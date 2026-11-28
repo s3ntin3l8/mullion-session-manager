@@ -12,20 +12,22 @@ import { sessions } from "../db/schema.js";
 export interface WorktreeIncludeSubject {
   /** Set by every Task Master spawn site (task-claim.ts, task-reconciler.ts,
    * task-auto-rebase.ts, ...). */
-  taskId?: number;
+  taskId?: number | null;
   /** Task Master's "nobody is watching" marker. */
   unattended?: boolean;
   /** The session that spawned this one (sessions.spawn_child). */
-  parentSessionId?: number;
+  parentSessionId?: number | null;
 }
 
-/** Whether a worktree cut for `subject` may get the `.worktreeinclude` copy. */
+/** Whether a worktree cut for `subject` may get the `.worktreeinclude` copy.
+ * `null` and `undefined` both mean "none", so a caller can pass a DB row's
+ * nullable columns straight through. */
 export function worktreeIncludeAllowed(
   app: FastifyInstance,
   subject: WorktreeIncludeSubject,
 ): boolean {
-  if (subject.taskId !== undefined || subject.unattended === true) return false;
-  if (subject.parentSessionId === undefined) return true;
+  if (subject.taskId != null || subject.unattended === true) return false;
+  if (subject.parentSessionId == null) return true;
   // A child inherits its parent's answer: a worker's child is still Task
   // Master's. An unknown parent is refused rather than assumed a human's.
   const [parent] = app.db

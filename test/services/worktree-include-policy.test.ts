@@ -131,6 +131,8 @@ describe("worktree-include policy", () => {
       expect(worktreeIncludeAllowed(app, {})).toBe(true);
       expect(worktreeIncludeAllowed(app, { taskId: 1 })).toBe(false);
       expect(worktreeIncludeAllowed(app, { unattended: true })).toBe(false);
+      // A DB row's nullable columns mean "none", not "a task".
+      expect(worktreeIncludeAllowed(app, { taskId: null, parentSessionId: null })).toBe(true);
     });
 
     it("gives a child its parent's answer, and refuses an unknown parent", async () => {

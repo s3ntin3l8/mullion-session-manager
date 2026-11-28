@@ -72,7 +72,10 @@ its reviewer's and rebase worker's, a worktree a Task Master session's own
 agent makes through the hook, and a worktree Mullion cuts for a child a Task
 Master session spawned. Those
 sessions run unattended, and a `.env` usually carries the project's dev
-secrets. Neither do the worktrees setup and scaffold generation cut.
+secrets. Neither do the worktrees setup and scaffold generation cut. One
+exception remains: a Claude Code child that a Task Master session spawned
+registers its own sub-agent worktree hook _with_ the copy, because the
+adapter only sees the session's own `taskId`, and a child carries none.
 
 Only the main checkout's own `.worktreeinclude` counts: a branch cannot widen
 the list for itself, and the list takes effect once the main checkout has it.

@@ -1427,7 +1427,7 @@ async function prepareWorktree(
   // THERE, not from the project's own host.
   const projectRootOnHost = placement.cwd;
   // `.worktreeinclude` (the dev secrets) for a human's worktree, never Task Master's.
-  const include = { copyWorktreeInclude: worktreeIncludeAllowed(app, params) };
+  const include = () => ({ copyWorktreeInclude: worktreeIncludeAllowed(app, params) });
   let worktree = params.worktree;
   if (params.isolate && worktree === undefined) {
     // Issue #1951 — the base ref is resolved HERE, on the placement host,
@@ -1467,7 +1467,7 @@ async function prepareWorktree(
       result = await resolveBackend(app, placement.hostId).checkoutBranchWorktree(
         cwd ?? projectRootOnHost,
         worktree.branch,
-        include,
+        include(),
       );
     } catch (err) {
       app.log.warn(
@@ -1507,7 +1507,7 @@ async function prepareWorktree(
       cwd ?? projectRootOnHost,
       worktree,
       `session-${Date.now()}`,
-      include,
+      include(),
     );
     if (!resolved.created || !resolved.path) {
       return {
