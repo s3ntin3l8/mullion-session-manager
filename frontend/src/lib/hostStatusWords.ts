@@ -1,5 +1,10 @@
 import type { Host } from "../api/index.js";
-import { deriveHostStatus, type HostStatusDisplay, type PingState } from "../hostStatus.js";
+import {
+  deriveHostStatus,
+  legacyChip,
+  type HostStatusDisplay,
+  type PingState,
+} from "../hostStatus.js";
 
 // Surfaces that name a host have no "Test connection" button, so there is
 // no click to report. deriveHostStatus treats "unknown" as "the user has
@@ -29,12 +34,21 @@ export function namedHostStatus(host: Host): {
 }
 
 /**
- * The words HostStatusLabel shows, as one plain string ("unreachable",
- * "unreachable parked"), or null when it shows nothing. For an accessible
- * name that has to say what the label says (SessionRow's aria-label, #3286).
+ * The words HostStatusLabel shows, as one plain string, in the order it shows
+ * them: the heartbeat's word, then the legacy chip, then "parked"
+ * ("unreachable", "unreachable needs re-pair parked"), or null when it shows
+ * nothing. For an accessible name that has to say what the label says
+ * (SessionRow's aria-label, #3286).
+ *
+ * The chip text comes from legacyChip — the one producer HostStatusLabel
+ * renders too, called the same way (no `long` option) — so a host on a
+ * removed-soon path is named as needing re-pair (#3532), and the chip and
+ * the accessible name cannot drift apart.
  */
 export function hostStatusWords(host: Host): string | null {
   const { display, parked } = namedHostStatus(host);
-  const words = [display?.label, parked ? PARKED_WORD : null].filter(Boolean);
+  const words = [display?.label, legacyChip(host)?.text, parked ? PARKED_WORD : null].filter(
+    Boolean,
+  );
   return words.length > 0 ? words.join(" ") : null;
 }
