@@ -54,6 +54,26 @@ describe("hostStatusWords", () => {
       const words = hostStatusWords(host);
       expect(words).toContain(legacyAgentLabels(host).short);
       expect(words).not.toContain(NEEDS_REPAIR_WORD);
+      expect(words).toBe("online outdated agent");
+    });
+
+    it("says not registered for a legacy agent that already supports the channel", () => {
+      const host = makeHost({
+        health: "online",
+        legacyAgent: true,
+        deprecatedKind: null,
+        mullionVersion: "0.3.62",
+      });
+      expect(legacyAgentLabels(host).short).toBe("not registered");
+      expect(hostStatusWords(host)).toBe("online not registered");
+    });
+
+    it("says the chip alone when the heartbeat shows no word", () => {
+      // A pending host with no click to report has no health label, but its
+      // legacy chip still renders, so the name must still say it.
+      expect(hostStatusWords(makeHost({ health: "pending", deprecatedKind: "manual-token" }))).toBe(
+        NEEDS_REPAIR_WORD,
+      );
     });
 
     it("keeps parked last for a drained host", () => {
