@@ -129,13 +129,13 @@ describe("the red-CI hold reasons", () => {
 describe("the cancelled-check hold (#3604)", () => {
   it("names the cancelled check, and is a CI hold shown even with an approval", () => {
     expect(needsHumanText("ci-cancelled", "CI/CD / test")).toBe(
-      "a CI check was cancelled and re-running it did not clear it: CI/CD / test",
+      "a CI check was cancelled and has not passed since: CI/CD / test",
     );
     expect(needsHumanText("ci-cancelled")).toBe(
-      "a CI check was cancelled and re-running it did not clear it",
+      "a CI check was cancelled and has not passed since",
     );
     expect(needsHumanText("ci-cancelled", "a, b", "short")).toBe(
-      "a CI check was cancelled and re-running it did not clear it (2 checks)",
+      "a CI check was cancelled and has not passed since (2 checks)",
     );
     expect(isCiHoldReason("ci-cancelled")).toBe(true);
     expect(isMergeNeedsHumanReason("ci-cancelled")).toBe(false);

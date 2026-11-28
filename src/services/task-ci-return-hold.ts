@@ -116,6 +116,8 @@ async function parkRedCiForHuman(
     redChecks: { name: string }[];
     mergeableState?: string;
     workerReason?: string;
+    /** `ci-cancelled` only: did GitHub accept at least one re-run of this head? */
+    rerunAttempted?: boolean;
   },
 ): Promise<void> {
   const names = park.redChecks.map((c) => c.name).join(", ");
@@ -145,16 +147,24 @@ async function parkRedCiForHuman(
       checks: park.redChecks.map((c) => c.name),
     },
     park.reason === "ci-cancelled"
-      ? "task reconcile: a check is cancelled on the head and re-running it did not clear it — parked for a human"
+      ? park.rerunAttempted
+        ? "task reconcile: a check is cancelled on the head and re-running it did not clear it — parked for a human"
+        : "task reconcile: a check is cancelled on the head and Mullion could not re-run it — parked for a human"
       : "task reconcile: a check is red on a head the worker was already returned for and no automatic step will clear it — parked for a human",
   );
   const required = requiredClause(park.mergeableState);
   // The comment is markdown GitHub renders and the check names and the worker's
   // text are not ours: neutralise mentions, issue/PR auto-links and markup in both.
   const safeNames = neutraliseCiHoldCommentText(names);
+  // `ci-cancelled`: GitHub refuses the merge only when a cancelled check is
+  // required (`blocked`), and the park also fires with no re-run spent (GitHub
+  // refused it, or the check is not an Actions run of this repo).
+  const cancelledRerun = park.rerunAttempted
+    ? " Re-running the Actions run that owns it did not clear it."
+    : " Mullion could not re-run it automatically (GitHub refused the re-run, or it is not an Actions run of this repository).";
   const body =
     park.reason === "ci-cancelled"
-      ? `A CI check on this task's PR was cancelled and has not passed since (${safeNames}), so GitHub will not merge this commit. Re-running the Actions run that owns it did not clear it.${required} The automatic loop has stopped; a human needs to re-run the check (the task then auto-approves once it passes) or push a new commit, which re-arms the task.`
+      ? `A CI check on this task's PR was cancelled and has not passed since (${safeNames})${park.mergeableState === "blocked" ? ", so GitHub will not merge this commit" : ""}.${cancelledRerun}${required} The automatic loop has stopped; a human needs to re-run the check (the task then auto-approves once it passes) or push a new commit, which re-arms the task.`
       : park.reason === "ci-unfixable"
         ? `The worker was sent back for a failing CI check on this task's PR (${safeNames}) and reported that no change to this PR can fix it: "${neutraliseCiHoldCommentText(park.workerReason ?? "")}".${required} Mullion has stopped re-running it. A human can approve the task and use "Merge anyway" if the check is not required, or fix the cause on the base branch and update this branch (which re-arms the task).`
         : `A CI check is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing, and re-running the failed jobs did not clear it.${required} The automatic loop has stopped; a human needs to re-run the check or push a fix.`;
@@ -383,6 +393,8 @@ export async function holdCancelledCi(
     headSha: current.headSha,
     redChecks: cancelledChecks,
     mergeableState: current.mergeableState,
+    // An accepted re-run of this head is what spent an attempt.
+    rerunAttempted: spent > 0,
   });
 }
 

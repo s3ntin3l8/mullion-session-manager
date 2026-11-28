@@ -187,6 +187,8 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     expect(body).toContain("(CI/CD / test)");
     expect(body).toContain("was cancelled");
     expect(body).toContain("At least one of them is a required check.");
+    expect(body).toContain("so GitHub will not merge this commit");
+    expect(body).toContain("Re-running the Actions run that owns it did not clear it.");
 
     // Parked: a later tick neither re-runs nor comments again.
     await nextTick(app, taskId);
@@ -208,6 +210,10 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     expect(row.ciHoldNote).toBe("CI/CD / test");
     expect(row.ciCancelledRerunCount).toBe(0);
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
+    // No re-run was accepted, so the comment must not claim one ran.
+    const body = mockCreatePullRequestReview.mock.calls[0][4].body as string;
+    expect(body).toContain("Mullion could not re-run it automatically");
+    expect(body).not.toContain("did not clear it");
 
     await app.close();
   });
@@ -218,11 +224,16 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     mockFetchCheckRunsForHead.mockResolvedValue([
       { name: "external/ci", conclusion: "cancelled", url: "https://ci.example.com/build/1" },
     ]);
+    // Not a required check: GitHub would merge, so the comment must not say otherwise.
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
 
     await reconcileTasks(app);
 
     expect(mockRerunFailedJobs).not.toHaveBeenCalled();
     expect((await getTask(app, taskId)).needsHumanReason).toBe("ci-cancelled");
+    const body = mockCreatePullRequestReview.mock.calls[0][4].body as string;
+    expect(body).toContain("None of them is a required check.");
+    expect(body).not.toContain("will not merge");
 
     await app.close();
   });

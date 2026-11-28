@@ -95,8 +95,8 @@ export function needsHumanText(
         : "CI still red after the worker and two reruns";
     case "ci-cancelled":
       return note
-        ? `a CI check was cancelled and re-running it did not clear it: ${note}`
-        : "a CI check was cancelled and re-running it did not clear it";
+        ? `a CI check was cancelled and has not passed since: ${note}`
+        : "a CI check was cancelled and has not passed since";
     case "review-inconclusive":
       return "the review ended without a verdict twice — retry the review or review by hand";
     case "no-progress":
