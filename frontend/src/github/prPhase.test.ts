@@ -191,7 +191,9 @@ describe("checksStatus — a check list the CI answer contradicts", () => {
   ];
 
   it("does not claim a pass when the CI answer is failing", () => {
-    expect(checksStatus(base({ otherChecks: green, ciStatus: "failure" }))).toMatchObject({
+    expect(
+      checksStatus(base({ otherChecks: green, listsOtherChecks: true, ciStatus: "failure" })),
+    ).toMatchObject({
       tone: "danger",
       label: "CI failing",
       text: "CI is failing; the check list is incomplete",
@@ -201,11 +203,11 @@ describe("checksStatus — a check list the CI answer contradicts", () => {
   it("does not claim a pass, or no checks, when the CI answer is still running", () => {
     expect(
       checksStatus(
-        base({ actionsRuns: [run("success")], otherChecks: [], ciStatus: "in_progress" }),
+        base({ actionsRuns: [run("success")], listsOtherChecks: true, ciStatus: "in_progress" }),
       ),
     ).toMatchObject({ tone: "warn", label: "CI running" });
     expect(
-      checksStatus(base({ otherChecks: [], ciStatus: "in_progress", ciKnown: true })).label,
+      checksStatus(base({ listsOtherChecks: true, ciStatus: "in_progress", ciKnown: true })).label,
     ).toBe("CI running");
   });
 

@@ -554,7 +554,9 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
         memo = entry;
       }
       const live = await memo.promise;
-      if (live.ok || !stale || !sameHead) {
+      // Here the entry is either missing or stale, so a same-head entry is a
+      // stale one.
+      if (live.ok || !sameHead) {
         runs = live.runs;
         runsAnswered = live.ok;
         actionsStatus = computeCiStatus(live.runs, { approvalPending: true });
