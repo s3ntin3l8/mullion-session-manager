@@ -409,6 +409,33 @@ describe("SessionRow", () => {
       expect(host?.textContent).toBe("mac-mini unreachable");
     });
 
+    // Issue #3532 — the legacy chip HostStatusLabel shows beside a host on a
+    // removed-soon path is in the badge's accessible name too.
+    it("says a manual-token host needs re-pair in the row's accessible name", () => {
+      hosts = [
+        makeHost({
+          id: "mac-mini",
+          name: "mac-mini",
+          health: "offline",
+          deprecatedKind: "manual-token",
+        }),
+      ];
+      render(
+        <SessionRow
+          session={{ ...SESSION, resolvedHostId: "mac-mini", liveBranch: "main" }}
+          project={PROJECT}
+          onOpen={vi.fn()}
+          onEnd={vi.fn()}
+        />,
+      );
+      expect(metaLine()?.querySelector(".session-host-badge")).toHaveTextContent("needs re-pair");
+      expect(
+        screen.getByRole("button", {
+          name: "Open session claude code, Working, mac-mini unreachable needs re-pair, main",
+        }),
+      ).toBeInTheDocument();
+    });
+
     it("shows a parked online host's state", () => {
       hosts = [makeHost({ id: "mac-mini", name: "mac-mini", health: "online", drained: true })];
       render(

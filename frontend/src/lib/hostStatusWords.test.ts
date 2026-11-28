@@ -3,6 +3,7 @@
 import { describe, it, expect } from "vitest";
 import { hostStatusWords, PARKED_WORD } from "./hostStatusWords.js";
 import { makeHost } from "../test/fixtures.js";
+import { legacyAgentLabels, NEEDS_REPAIR_WORD } from "../hostStatus.js";
 
 describe("hostStatusWords", () => {
   it("says the heartbeat's word", () => {
@@ -27,5 +28,46 @@ describe("hostStatusWords", () => {
     expect(
       hostStatusWords(makeHost({ health: "bogus" as unknown as "online", drained: false })),
     ).toBeNull();
+  });
+
+  // Issue #3532 — the legacy chip HostStatusLabel shows beside a host on a
+  // removed-soon path reaches the accessible name too, in the order shown.
+  describe("a host on a legacy path", () => {
+    it("says needs re-pair for a legacy agent with no token of its own", () => {
+      const words = hostStatusWords(
+        makeHost({ health: "online", deprecatedKind: "legacy-agent", legacyAgent: true }),
+      );
+      expect(words).toContain(NEEDS_REPAIR_WORD);
+      expect(words).toBe("online needs re-pair");
+    });
+
+    it("says needs re-pair for a manual-token host", () => {
+      const words = hostStatusWords(
+        makeHost({ health: "offline", deprecatedKind: "manual-token" }),
+      );
+      expect(words).toContain(NEEDS_REPAIR_WORD);
+      expect(words).toBe("unreachable needs re-pair");
+    });
+
+    it("says the short agent words for a legacy agent with no kind", () => {
+      const host = makeHost({ health: "online", legacyAgent: true, deprecatedKind: null });
+      const words = hostStatusWords(host);
+      expect(words).toContain(legacyAgentLabels(host).short);
+      expect(words).not.toContain(NEEDS_REPAIR_WORD);
+    });
+
+    it("keeps parked last for a drained host", () => {
+      const words = hostStatusWords(
+        makeHost({ health: "offline", deprecatedKind: "manual-token", drained: true }),
+      );
+      expect(words).toBe(`unreachable ${NEEDS_REPAIR_WORD} ${PARKED_WORD}`);
+    });
+
+    it("says nothing extra for a host on the current path", () => {
+      expect(hostStatusWords(makeHost({ health: "online", deprecatedKind: null }))).toBe("online");
+      expect(
+        hostStatusWords(makeHost({ health: "offline", drained: true, deprecatedKind: null })),
+      ).toBe("unreachable parked");
+    });
   });
 });
