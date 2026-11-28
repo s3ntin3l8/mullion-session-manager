@@ -2,7 +2,9 @@
 
 Task Master turns a GitHub issue — or a task created directly in the
 dashboard — into an autonomously-worked, reviewed, and promoted pull
-request: an agent claims the task into an isolated worktree, works it, an
+request: an agent claims the task into an isolated worktree (which, unlike a
+human's, never gets the project's `.worktreeinclude` files such as a `.env`:
+see [`sessions.md`](sessions.md#files-a-new-worktree-gets-worktreeinclude)), works it, an
 optional review agent looks at the diff, and a human decides whether to
 approve or send it back — the review agent itself can only trigger up to a
 bounded number of automatic rounds of rework (10 by default, unlimited if

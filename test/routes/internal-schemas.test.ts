@@ -225,6 +225,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           baseRef: { type: "string", minLength: 1 },
           seed: { type: "string", minLength: 1 },
           branchName: { type: "string" },
+          copyWorktreeInclude: { type: "boolean" },
         },
       },
     });
@@ -253,6 +254,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
         properties: {
           cwd: { type: "string", minLength: 1 },
           branch: { type: "string", minLength: 1 },
+          copyWorktreeInclude: { type: "boolean" },
         },
       },
     });

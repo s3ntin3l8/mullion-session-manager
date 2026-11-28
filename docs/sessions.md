@@ -32,6 +32,53 @@ it:
   rare (GitHub, a PR, a branch, a saved preview URL, Devices, Hosts, …) is
   found by typing.
 
+## Files a new worktree gets (`.worktreeinclude`)
+
+A new worktree has the repository's tracked files and nothing else: no
+`node_modules`, and none of the gitignored files a project needs to run, such
+as a `.env`. A project lists those in a `.worktreeinclude` file at its root,
+one path per line relative to the root (`#` starts a comment, blank lines are
+ignored):
+
+```
+# Without it the dev server refuses to boot.
+.env
+```
+
+When Mullion cuts a worktree for a session, it copies each listed file or
+directory from the project's **main checkout** (not from whichever worktree the
+session was launched in) into the new worktree:
+
+- an **isolated** session (the launcher's **Isolate in a new worktree**, or
+  **promote to worktree**), and a child spawned with `--isolate` by a session
+  that is not Task Master's;
+- a **Dock branch preview** ([`dock.md`](dock.md#branch-selection));
+- a Claude Code sub-agent's own worktree under `.wt/` (the `WorktreeCreate`
+  hook, [`agent-hooks.md`](agent-hooks.md)).
+
+The copy runs on the host that cut the worktree, so a remote host copies from
+its own checkout. It keeps each file's mode, never overwrites a file that is
+already there, skips symlinks (and symlinks inside a listed directory), and
+drops any path that leads outside the repository. A missing entry, or a
+missing `.worktreeinclude`, is simply skipped. List only gitignored paths: a
+copied file git does not ignore shows up as untracked, and an untracked file
+keeps an isolated worktree from being reclaimed.
+
+**A copied `.env` with a relative `DATABASE_URL` gives that worktree its own,
+empty database**, not the main checkout's data.
+
+**Task Master's worktrees never get the copy**: a task's worktree, its retry,
+its reviewer's and rebase worker's, a worktree a Task Master session's own
+agent makes through the hook, and a worktree Mullion cuts for a child a Task
+Master session spawned. Those
+sessions run unattended, and a `.env` usually carries the project's dev
+secrets. Neither do the worktrees setup and scaffold generation cut.
+
+Only the main checkout's own `.worktreeinclude` counts: a branch cannot widen
+the list for itself, and the list takes effect once the main checkout has it.
+A remote host whose agent predates this ignores the request and cuts the
+worktree without the copy.
+
 ## The launcher
 
 The choices come in one order, on desktop and on touch. Where and the agent's

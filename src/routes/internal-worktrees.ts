@@ -448,10 +448,18 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
     "/internal/git-worktree",
     { ...INTERNAL_RATE_LIMIT, schema: gitWorktreeCreateSchema },
     async (request, reply) => {
-      const { cwd, baseRef, seed, branchName } = request.body;
+      const { cwd, baseRef, seed, branchName, copyWorktreeInclude } = request.body;
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
-      return await createWorktree({ cwd: resolvedCwd, baseRef, seed, branchName });
+      // The copy runs HERE, on the host that cut the worktree, from this
+      // host's own main checkout (worktree-include.ts).
+      return await createWorktree({
+        cwd: resolvedCwd,
+        baseRef,
+        seed,
+        branchName,
+        copyWorktreeInclude,
+      });
     },
   );
 
@@ -488,10 +496,10 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
     "/internal/git-worktree/checkout",
     { ...INTERNAL_RATE_LIMIT, schema: gitWorktreeCheckoutSchema },
     async (request, reply) => {
-      const { cwd, branch } = request.body;
+      const { cwd, branch, copyWorktreeInclude } = request.body;
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
-      return await checkoutBranchWorktree(resolvedCwd, branch);
+      return await checkoutBranchWorktree(resolvedCwd, branch, { copyWorktreeInclude });
     },
   );
 

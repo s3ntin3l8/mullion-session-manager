@@ -216,6 +216,17 @@ describe("claudeCodeAdapter.prepareLaunch (issue #174)", () => {
     });
   });
 
+  it("tells the worktree hook not to copy .worktreeinclude for a Task Master session", () => {
+    const createCommand = (c: typeof ctx) =>
+      JSON.parse(claudeCodeAdapter.prepareLaunch(c).settingsFiles?.[0].contents ?? "{}").hooks
+        .WorktreeCreate[0].hooks[0].command as string;
+    const human = createCommand({ ...ctx, worktreesInDotWt: true });
+    expect(human).toMatch(/ create$/);
+    // The dev secrets a .env carries never reach an unattended worker.
+    const task = createCommand({ ...ctx, worktreesInDotWt: true, taskId: 7 });
+    expect(task).toMatch(/ create --no-include$/);
+  });
+
   it("sets MULLION_BROWSER_ENABLED on the MCP server env only when ctx.browserEnabled is on", () => {
     const mcpEnv = (c: typeof ctx) =>
       JSON.parse(claudeCodeAdapter.prepareLaunch(c).settingsFiles?.[1].contents ?? "{}").mcpServers

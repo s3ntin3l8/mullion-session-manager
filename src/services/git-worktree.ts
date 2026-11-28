@@ -18,6 +18,7 @@ import {
 } from "./git-env.js";
 import { getGitStatus } from "./git-status.js";
 import { listWorktrees } from "./git-refs.js";
+import { copyWorktreeIncludeFromMain } from "./worktree-include.js";
 
 // Worktree *creation* (issue #271) — the missing half of git-refs.ts's
 // read-only listWorktrees()/listBranches(). Mullion shipped and removed
@@ -213,6 +214,10 @@ export interface CreateWorktreeOptions {
   /** Base directory worktrees are created under. Defaults to
    * `<cwd>/.mullion-worktrees`. */
   baseDir?: string;
+  /** Copy what the main checkout's `.worktreeinclude` lists into the new
+   * worktree (worktree-include.ts). Off unless a caller asks: Task Master's
+   * worktrees must never get it. */
+  copyWorktreeInclude?: boolean;
 }
 
 export interface WorktreeResult {
@@ -412,6 +417,7 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
       detail: trimmedStderr.length > 0 ? trimmedStderr.slice(0, 300) : undefined,
     };
   }
+  if (opts.copyWorktreeInclude) await copyWorktreeIncludeFromMain(projectRoot, worktreePath);
   return { created: true, path: worktreePath, branch };
 }
 
@@ -439,6 +445,7 @@ const DOCK_PREVIEW_PREFIX = "dock-preview-";
 export async function checkoutBranchWorktree(
   cwd: string,
   branch: string,
+  { copyWorktreeInclude = false }: { copyWorktreeInclude?: boolean } = {},
 ): Promise<WorktreeResult | null> {
   if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes("..")) return null;
   if (branch.length === 0 || branch.startsWith("-")) return null;
@@ -454,6 +461,9 @@ export async function checkoutBranchWorktree(
   await runGit(projectRoot, ["worktree", "prune"]);
   const result = await runGit(projectRoot, ["worktree", "add", "--detach", worktreePath, branch]);
   if (result.code !== 0) return null;
+  // Only after a successful add: a leftover directory makes the add fail, so
+  // a re-used or stale preview is never copied over.
+  if (copyWorktreeInclude) await copyWorktreeIncludeFromMain(projectRoot, worktreePath);
   return { path: worktreePath, branch };
 }
 

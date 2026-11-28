@@ -513,6 +513,7 @@ const GIT_FIELD_DEFS = {
   // host). A boolean like `force` above, and optional everywhere it is not
   // listed as required.
   fromOrigin: { type: "boolean" },
+  copyWorktreeInclude: { type: "boolean" },
   orphanPaths: {
     type: "array",
     items: { type: "string", minLength: 1 },
@@ -644,6 +645,7 @@ export interface GitWorktreeCreateBody {
   baseRef: string;
   seed: string;
   branchName?: string;
+  copyWorktreeInclude?: boolean;
 }
 
 // Issue #271 — the agent-side counterpart of the primary's worktree-creation
@@ -653,7 +655,7 @@ export interface GitWorktreeCreateBody {
 // ever reaches a `git` argv.
 export const gitWorktreeCreateSchema = schemaFor({
   required: ["cwd", "baseRef", "seed"],
-  optional: ["branchName"],
+  optional: ["branchName", "copyWorktreeInclude"],
   overrides: { branchName: { type: "string" } },
 });
 
@@ -672,6 +674,7 @@ export const gitWorktreeRemoveSchema = schemaFor({
 export interface GitWorktreeCheckoutBody {
   cwd: string;
   branch: string;
+  copyWorktreeInclude?: boolean;
 }
 
 // Issue #345 — the agent-side counterpart of checkoutBranchWorktree, for a
@@ -680,6 +683,7 @@ export interface GitWorktreeCheckoutBody {
 // branch from a baseRef).
 export const gitWorktreeCheckoutSchema = schemaFor({
   required: ["cwd", "branch"],
+  optional: ["copyWorktreeInclude"],
 });
 
 export interface GitWorktreeForceRemoveBody {

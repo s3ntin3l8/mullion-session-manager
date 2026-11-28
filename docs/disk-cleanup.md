@@ -468,7 +468,10 @@ It is removed only when **all** of these hold:
   conflicts. Nothing is ever forced.
 
 **The branch is always kept**; only the directory goes, so a commit is never
-lost. What git ignores (`node_modules`, a local `.env`) goes with the directory.
+lost. What git ignores (`node_modules`, a local `.env`, including one
+`.worktreeinclude` copied in — see
+[`sessions.md`](sessions.md#files-a-new-worktree-gets-worktreeinclude)) does
+not make the tree dirty and goes with the directory.
 
 For remote sessions, Mullion compares worktree and session paths on the owning
 host, including symlink aliases and the agent-recorded launch directory when

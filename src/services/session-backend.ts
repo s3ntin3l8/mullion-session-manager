@@ -50,6 +50,7 @@ import {
   type RemoveListedWorktreeResult,
   type WorktreeResult,
 } from "./git-worktree.js";
+import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import { deleteBranch, type DeleteBranchResult } from "./git-branch-delete.js";
 import {
   checkoutBranch,
@@ -317,15 +318,22 @@ export interface SessionBackend {
   // git-level reason (bad baseRef, not a repo, a branch/path collision —
   // see git-worktree.ts's CreateWorktreeReason, issue #677); callers must
   // not proceed to spawn a session against a nonexistent path.
+  // `opts.copyWorktreeInclude` copies the main checkout's `.worktreeinclude`
+  // entries in, on that host (worktree-include.ts); never for Task Master.
   createWorktree(
     cwd: string,
     baseRef: string,
     seed: string,
     branchName?: string,
+    opts?: WorktreeIncludeOpts,
   ): Promise<CreateWorktreeResult>;
   // Checks out an existing branch into a fresh detached-HEAD worktree on
   // whichever host owns `cwd`'s filesystem (dock preview flow, issue #345).
-  checkoutBranchWorktree(cwd: string, branch: string): Promise<WorktreeResult | null>;
+  checkoutBranchWorktree(
+    cwd: string,
+    branch: string,
+    opts?: WorktreeIncludeOpts,
+  ): Promise<WorktreeResult | null>;
   // Issue #345 — force-removes a dock-preview worktree (`git worktree
   // remove --force`) on whichever host owns it. Distinct from
   // removeWorktreeIfClean below (never `--force`) — an HMR dev server
@@ -672,12 +680,17 @@ class LocalBackend implements SessionBackend {
     baseRef: string,
     seed: string,
     branchName?: string,
+    opts?: WorktreeIncludeOpts,
   ): Promise<CreateWorktreeResult> {
-    return createWorktree({ cwd, baseRef, seed, branchName });
+    return createWorktree({ cwd, baseRef, seed, branchName, ...opts });
   }
 
-  checkoutBranchWorktree(cwd: string, branch: string): Promise<WorktreeResult | null> {
-    return checkoutBranchWorktree(cwd, branch);
+  checkoutBranchWorktree(
+    cwd: string,
+    branch: string,
+    opts?: WorktreeIncludeOpts,
+  ): Promise<WorktreeResult | null> {
+    return checkoutBranchWorktree(cwd, branch, opts);
   }
 
   removeWorktree(worktreePath: string, parentCwd?: string): Promise<boolean> {
@@ -1113,17 +1126,22 @@ class RemoteBackend implements SessionBackend {
     baseRef: string,
     seed: string,
     branchName?: string,
+    opts?: WorktreeIncludeOpts,
   ): Promise<CreateWorktreeResult> {
     return this.changedWorktrees(
       "worktree create",
-      this.client.resolveCreateWorktree(cwd, baseRef, seed, branchName),
+      this.client.resolveCreateWorktree(cwd, baseRef, seed, branchName, opts),
     );
   }
 
-  checkoutBranchWorktree(cwd: string, branch: string): Promise<WorktreeResult | null> {
+  checkoutBranchWorktree(
+    cwd: string,
+    branch: string,
+    opts?: WorktreeIncludeOpts,
+  ): Promise<WorktreeResult | null> {
     return this.changedWorktrees(
       "worktree checkout",
-      this.client.resolveCheckoutBranchWorktree(cwd, branch),
+      this.client.resolveCheckoutBranchWorktree(cwd, branch, opts),
     );
   }
 

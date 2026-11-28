@@ -1009,12 +1009,11 @@ describe("claimTask", () => {
     // The pinned SHA, not the "HEAD" literal a pre-#484 remote claim used.
     expect(row.baseSha).toBe("deadbeefcafe");
     const branchName = deriveTaskBranchName(task);
-    expect(fakeBackend.createWorktree).toHaveBeenCalledWith(
-      "/remote/project",
-      "deadbeefcafe",
-      branchName,
-      branchName,
-    );
+    // A task's worktree never gets the project's `.worktreeinclude` files
+    // (the dev secrets in a `.env`): an unattended worker must not hold them.
+    const noCopy = { copyWorktreeInclude: false };
+    const asked = ["/remote/project", "deadbeefcafe", branchName, branchName, noCopy];
+    expect(fakeBackend.createWorktree).toHaveBeenCalledWith(...asked);
 
     await app.close();
   });

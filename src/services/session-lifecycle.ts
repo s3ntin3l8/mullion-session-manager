@@ -17,6 +17,8 @@ import { and, eq } from "drizzle-orm";
 // `app.db.transaction(...)` call site) is the correct, and only, place.
 import BetterSqlite3 from "better-sqlite3";
 import { projects, sessions } from "../db/schema.js";
+import type { WorktreeIncludeOpts } from "./worktree-include.js";
+import { worktreeIncludeAllowed } from "./worktree-include-policy.js";
 import {
   scaffoldSkillPath,
   scaffoldReviewerPath,
@@ -266,6 +268,7 @@ export async function resolveWorktreeCwd(
   baseCwd: string,
   intent: WorktreeIntent,
   seedHint: string,
+  include?: WorktreeIncludeOpts,
 ): Promise<CreateWorktreeResult> {
   const seed = intent.branchName && intent.branchName.length > 0 ? intent.branchName : seedHint;
   try {
@@ -275,6 +278,7 @@ export async function resolveWorktreeCwd(
       intent.baseRef!,
       seed,
       intent.branchName,
+      include,
     );
   } catch (err) {
     // Split the same way logPreviewWorktreeHostError (below) and
@@ -1422,6 +1426,8 @@ async function prepareWorktree(
   // The project root on the placement host — the worktree is cut from
   // THERE, not from the project's own host.
   const projectRootOnHost = placement.cwd;
+  // `.worktreeinclude` (the dev secrets) for a human's worktree, never Task Master's.
+  const include = { copyWorktreeInclude: worktreeIncludeAllowed(app, params) };
   let worktree = params.worktree;
   if (params.isolate && worktree === undefined) {
     // Issue #1951 — the base ref is resolved HERE, on the placement host,
@@ -1461,6 +1467,7 @@ async function prepareWorktree(
       result = await resolveBackend(app, placement.hostId).checkoutBranchWorktree(
         cwd ?? projectRootOnHost,
         worktree.branch,
+        include,
       );
     } catch (err) {
       app.log.warn(
@@ -1500,6 +1507,7 @@ async function prepareWorktree(
       cwd ?? projectRootOnHost,
       worktree,
       `session-${Date.now()}`,
+      include,
     );
     if (!resolved.created || !resolved.path) {
       return {

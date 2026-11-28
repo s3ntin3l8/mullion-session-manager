@@ -3,6 +3,7 @@ import { renderScrollback } from "./scrollback-render.js";
 import type { TerminalPalette } from "./terminal-query-reply.js";
 import type { TranscriptQuery, TranscriptResult } from "./session-transcript.js";
 import type { GitIdentity } from "./git-env.js";
+import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import type { SessionGithubAuth } from "./session-github-token.js";
 import type { FastifyInstance } from "fastify";
 import type { Readable } from "node:stream";
@@ -763,13 +764,16 @@ export class RemoteHostClient {
     baseRef: string,
     seed: string,
     branchName?: string,
+    opts?: WorktreeIncludeOpts,
   ): Promise<CreateWorktreeResult> {
     return this.request(
       "/internal/git-worktree",
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cwd, baseRef, seed, branchName }),
+        // An agent that predates copyWorktreeInclude strips it (ajv's
+        // removeAdditional) and cuts the worktree without the copy.
+        body: JSON.stringify({ cwd, baseRef, seed, branchName, ...opts }),
       },
       GIT_WORKTREE_REQUEST_TIMEOUT_MS,
     );
@@ -797,13 +801,14 @@ export class RemoteHostClient {
   resolveCheckoutBranchWorktree(
     cwd: string,
     branch: string,
+    opts?: WorktreeIncludeOpts,
   ): Promise<{ path: string; branch: string } | null> {
     return this.request(
       "/internal/git-worktree/checkout",
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cwd, branch }),
+        body: JSON.stringify({ cwd, branch, ...opts }),
       },
       GIT_WORKTREE_REQUEST_TIMEOUT_MS,
     );

@@ -1,0 +1,10 @@
+# .worktreeinclude: gitignored files a fresh worktree of this repo needs,
+# copied from the main checkout when the worktree is made (`make wt`, Claude
+# Code's worktree hook, Mullion's session worktrees and Dock branch
+# previews; never Task Master's task worktrees). One path per line, relative
+# to the repo root; `#` starts a comment. Existing files are never
+# overwritten, and nothing outside the repo or behind a symlink is copied.
+#
+# .env: without it the dev backend refuses to boot (no auth configured).
+# A relative DATABASE_URL in it gives each worktree its own, empty database.
+.env

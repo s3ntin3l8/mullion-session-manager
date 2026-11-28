@@ -178,7 +178,10 @@ describe("placement decides where a session runs (issue #1724)", () => {
     // The backend was asked for the REMOTE host...
     expect(backend.asked).toContain(`host:${hostId}`);
     // ...and the worktree was cut from the remote host's project root.
-    expect(backend.createWorktree).toHaveBeenCalledWith(REMOTE_CWD, "main", BRANCH, BRANCH);
+    // Unattended: no `.worktreeinclude` copy.
+    expect(backend.createWorktree).toHaveBeenCalledWith(REMOTE_CWD, "main", BRANCH, BRANCH, {
+      copyWorktreeInclude: false,
+    });
   });
 
   it("leaves a PINNED project exactly where it was", async () => {

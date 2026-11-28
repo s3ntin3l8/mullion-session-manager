@@ -136,7 +136,11 @@ function hookEntry(
   };
 }
 
-function worktreeHookEntry(execPath: string, scriptPath: string, mode: "create" | "remove") {
+function worktreeHookEntry(
+  execPath: string,
+  scriptPath: string,
+  mode: "create" | "remove" | "create --no-include",
+) {
   return {
     hooks: [
       {
@@ -162,6 +166,10 @@ export function buildClaudeHookSettings(
   forwarderPath: string,
   execPath: string = process.execPath,
   worktreeHookPath?: string,
+  // A Task Master session's own worktrees never get what `.worktreeinclude`
+  // lists (the dev secrets a `.env` carries): an unattended worker must not
+  // be handed them. See worktree-include.mjs.
+  worktreeInclude = true,
 ) {
   return {
     hooks: {
@@ -172,7 +180,13 @@ export function buildClaudeHookSettings(
       // worktree created, not on every Bash call.
       ...(worktreeHookPath
         ? {
-            WorktreeCreate: [worktreeHookEntry(execPath, worktreeHookPath, "create")],
+            WorktreeCreate: [
+              worktreeHookEntry(
+                execPath,
+                worktreeHookPath,
+                worktreeInclude ? "create" : "create --no-include",
+              ),
+            ],
             WorktreeRemove: [worktreeHookEntry(execPath, worktreeHookPath, "remove")],
           }
         : {}),
@@ -445,6 +459,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     ctx.forwarderPath,
     process.execPath,
     ctx.worktreesInDotWt ? resolveWorktreeHookPath() : undefined,
+    ctx.taskId === undefined,
   );
   const mcpConfigPath = claudeMcpConfigPath(ctx.sessionsDir, ctx.sessionId);
   const mcpConfig = buildClaudeMcpConfig(

@@ -226,7 +226,11 @@ describe("sessions route: the dock preview worktree", () => {
         // code) is what actually distinguishes "guard removed" from
         // "guard replaced by a coincidentally-passing failure."
         expect(created.statusCode).toBe(201);
-        expect(fakeBackend.checkoutBranchWorktree).toHaveBeenCalledWith("/remote/project", "main");
+        // A preview is a human's worktree: the remote host copies the
+        // project's `.worktreeinclude` files into it.
+        expect(fakeBackend.checkoutBranchWorktree).toHaveBeenCalledWith("/remote/project", "main", {
+          copyWorktreeInclude: true,
+        });
         expect(fakeBackend.spawn).toHaveBeenCalled();
         const body = created.json();
         expect(body.cwd).toBe("/remote/project/.mullion-worktrees/dock-preview-main-abc123");
