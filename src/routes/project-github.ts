@@ -511,19 +511,22 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
     const sameHead = entry?.headSha === detail.headSha ? entry : undefined;
     // Even for the right head, the poller's answer can be older than the
     // rollup this detail just read: a poll right after a push sees no runs
-    // yet, and the entry keeps that answer until the next poll. A CI answer
-    // the fresh rollup contradicts (or one that never came) is not reused.
-    const cached =
-      sameHead?.ciFetched === true && !ciContradictsRollup(sameHead.ciStatus, detail.checksRollup)
-        ? sameHead
-        : undefined;
+    // yet, and the entry keeps that answer until the next poll. An answer the
+    // fresh rollup contradicts is re-read rather than reused. Only a change of
+    // bucket is caught: a stale answer that happens to agree with the rollup
+    // (both red, say) is still reused. An entry whose own lookup failed keeps
+    // its old handling — no runs, the rollup alone — so a rate-limited poller
+    // does not turn every detail view into a retry.
+    const stale =
+      sameHead?.ciFetched === true && ciContradictsRollup(sameHead.ciStatus, detail.checksRollup);
+    const cached = sameHead && !stale ? sameHead : undefined;
     // No usable poller entry (the PR is new, a push moved the head past the
     // poller's last look, or the rollup has outgrown its runs): ask GitHub for
     // this head's runs directly — one REST call — instead of dropping them and
     // reporting "Checks unknown", or showing runs that say "all passed" next
     // to a red rollup.
     let runs = cached?.actionsRuns ?? [];
-    let runsAnswered = cached !== undefined;
+    let runsAnswered = cached?.ciFetched === true;
     let actionsStatus = cached?.ciStatus ?? null;
     if (!cached) {
       // Memoized briefly per head: the detail itself is cached 30s but this
@@ -551,9 +554,17 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
         memo = entry;
       }
       const live = await memo.promise;
-      runs = live.runs;
-      runsAnswered = live.ok;
-      actionsStatus = computeCiStatus(live.runs, { approvalPending: true });
+      if (live.ok || !stale || !sameHead) {
+        runs = live.runs;
+        runsAnswered = live.ok;
+        actionsStatus = computeCiStatus(live.runs, { approvalPending: true });
+      } else {
+        // The re-read failed: the poller's older answer still beats none —
+        // dropping it would leave the rollup alone to vouch for "ready".
+        runs = sameHead.actionsRuns;
+        runsAnswered = true;
+        actionsStatus = sameHead.ciStatus;
+      }
     }
     // Checks that are not Actions runs only show up in the head commit's rollup.
     const ciStatus = combineCiStatus(actionsStatus, detail.checksRollup);

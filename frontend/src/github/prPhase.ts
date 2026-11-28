@@ -218,8 +218,11 @@ export function checksStatus(input: PrStatusInput, jobsByRun?: Record<number, Ru
   // Nothing listed is red or running (or nothing is listed at all), but the
   // server's CI answer, which folds in the head commit's rollup, says
   // otherwise: the list is missing what is red or running, so it must not
-  // claim a pass (or "no checks") the Merge row contradicts.
+  // claim a pass (or "no checks") the Merge row contradicts. Only the detail
+  // lists the non-Actions checks (`otherChecks`); a list row never does, so
+  // there a red codecov alone is expected, not a sign of a stale list.
   if (
+    input.otherChecks !== undefined &&
     n.failed === 0 &&
     n.pending === 0 &&
     (input.ciStatus === "failure" || input.ciStatus === "in_progress")

@@ -200,9 +200,19 @@ describe("checksStatus — a check list the CI answer contradicts", () => {
 
   it("does not claim a pass, or no checks, when the CI answer is still running", () => {
     expect(
-      checksStatus(base({ actionsRuns: [run("success")], ciStatus: "in_progress" })),
+      checksStatus(
+        base({ actionsRuns: [run("success")], otherChecks: [], ciStatus: "in_progress" }),
+      ),
     ).toMatchObject({ tone: "warn", label: "CI running" });
-    expect(checksStatus(base({ ciStatus: "in_progress", ciKnown: true })).label).toBe("CI running");
+    expect(
+      checksStatus(base({ otherChecks: [], ciStatus: "in_progress", ciKnown: true })).label,
+    ).toBe("CI running");
+  });
+
+  it("leaves a list row alone: it never lists the non-Actions checks the CI answer counts", () => {
+    expect(checksStatus(base({ actionsRuns: [run("success")], ciStatus: "failure" })).text).toBe(
+      "All checks have passed",
+    );
   });
 
   it("leaves a list that already shows the failure alone", () => {

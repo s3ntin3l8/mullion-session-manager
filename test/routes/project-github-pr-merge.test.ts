@@ -541,6 +541,51 @@ describe("projects route", () => {
         fs.rmSync(projectCwd, { recursive: true, force: true });
       });
 
+      it("keeps the poller's answer when the re-read it contradicts fails: no ready, merge refused", async () => {
+        // Held runs read as in progress while the rollup already says green.
+        // If the live re-read fails, the rollup alone must not vouch for ready.
+        mockGithub(
+          gqlPr(64, {
+            headCommit: {
+              nodes: [
+                {
+                  commit: {
+                    statusCheckRollup: { state: "SUCCESS", contexts: { totalCount: 0, nodes: [] } },
+                  },
+                },
+              ],
+            },
+          }),
+          (url) => (url.includes("/actions/runs?head_sha=sha64") ? jsonResponse(403, {}) : null),
+        );
+        await warmCiCache(64, null, true, "sha64", [
+          {
+            name: "CI",
+            status: "in_progress",
+            conclusion: null,
+            htmlUrl: "https://github.com/acme/widgets/actions/runs/64",
+            headSha: "sha64",
+          },
+        ]);
+        const { getPRsStatus } = await import("../../src/services/github.js");
+        getPRsStatus("acme", "widgets")!.prs[0].ciStatus = "in_progress";
+        const app = await buildTestApp();
+        const { projectCwd, id } = await connectedProject(app);
+        const detail = await app.inject({
+          method: "GET",
+          url: `/api/projects/${id}/github/prs/64`,
+        });
+        expect(detail.json()).toMatchObject({ ciStatus: "in_progress", prPhase: "ci_pending" });
+        expect(detail.json().actionsRuns).toHaveLength(1);
+        const merge = await app.inject({
+          method: "POST",
+          url: `/api/projects/${id}/github/prs/64/merge`,
+          payload: { headSha: "sha64" },
+        });
+        expect(merge.statusCode).toBe(409);
+        fs.rmSync(projectCwd, { recursive: true, force: true });
+      });
+
       it("reuses the poller's runs for this head when the rollup agrees with them", async () => {
         let runLookups = 0;
         mockGithub(gqlPr(63), (url) => {
