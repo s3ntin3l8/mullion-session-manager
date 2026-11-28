@@ -25,7 +25,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(repo, ".gitignore"), ".env\n.wt/\n");
   fs.writeFileSync(path.join(repo, ".worktreeinclude"), "# dev secrets\n.env\n");
   git(repo, ["add", "."]);
-  git(repo, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init", "--no-verify"]);
+  git(repo, ["commit", "-m", "init", "--no-verify"]);
   fs.writeFileSync(path.join(repo, ".env"), "SECRET=1");
   fs.chmodSync(path.join(repo, ".env"), 0o600);
 });
