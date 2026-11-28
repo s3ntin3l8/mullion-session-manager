@@ -5,7 +5,7 @@ import { staticEnvUpdateSnippet } from "./lib/agentInstallCommand.js";
 
 // The result of Rotate token: the token the primary just minted (shown once —
 // the DB keeps it encrypted and no API returns it again) plus the .env change
-// that applies it on a host added with "Use my own token".
+// that applies it on a manual-token host (a row created before #3535).
 
 interface AgentInstallInstructionsProps {
   onClose: () => void;
@@ -33,13 +33,10 @@ export function AgentInstallInstructions({
       <CopyBlock label="Token" text={token} />
       <CopyBlock label="Agent's .env" text={staticEnvUpdateSnippet(token)} />
       <span className="create-modal-field-hint">
-        Put the token in the agent's .env as MULLION_AGENT_TOKEN, then restart the agent. Until you
-        do, it can no longer reach this primary. Re-running the installer would not apply it: the
-        installer never rewrites an existing .env.
-      </span>
-      <span className="create-modal-field-hint">
-        An agent installed with a generated token registered with a machine identity, and a new
-        token does not fix it: use Re-pair in the host row menu instead.
+        If this host's agent authenticates with a static token, put this line in its .env as
+        MULLION_AGENT_TOKEN and restart it; the installer never rewrites an existing .env, so edit
+        it directly. An agent that registered with a machine identity (installed with a generated
+        token, or paired) is not fixed by a new token: use Re-pair in the host row menu instead.
       </span>
     </Modal>
   );

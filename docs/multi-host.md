@@ -399,8 +399,8 @@ replacement to the same host row.
 
 **Rotate token** (click twice to confirm) mints a new token, shows it once and
 clears the host's session. The dialog shows the token and the one `.env` line
-that applies it, `MULLION_AGENT_TOKEN=<token>`, for a host added with **Use my
-own token**: set it in the agent's `.env` and restart the agent. The installer
+that applies it, `MULLION_AGENT_TOKEN=<token>`, for a manual-token host (a row
+created before #3535): set it in the agent's `.env` and restart the agent. The installer
 preserves an existing `.env`, so edit it directly. A new token does not fix an
 agent that was installed with a generated token or paired: it registered with
 a machine identity and has no token in its `.env` to rotate, so replace its

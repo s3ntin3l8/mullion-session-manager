@@ -30,8 +30,8 @@ export function pairingInstallCommand(primaryUrl: string, code: string, rePair: 
 }
 
 /**
- * What a host added with "Use my own token" changes after a rotate: that
- * agent never registers, the primary sends the row's token as a static
+ * What a manual-token host (a row created before #3535) changes after a
+ * rotate: that agent never registers, the primary sends the row's token as a static
  * bearer, and the agent checks it against MULLION_AGENT_TOKEN. install.sh
  * never rewrites an existing .env, so re-running the installer would not
  * apply the new token.
