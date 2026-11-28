@@ -123,6 +123,12 @@ export interface PrStatusInput {
   /** List only: the poller fetched this PR's head runs (possibly none). */
   ciFetched?: boolean;
   otherChecks?: GitHubOtherCheck[];
+  /**
+   * Detail only: this input lists the head's non-Actions checks, so a CI
+   * answer the listed checks don't explain means the list is out of date. A
+   * list row never lists them, so there a red codecov alone is expected.
+   */
+  listsOtherChecks?: boolean;
   prPhase?: PrPhase;
   isDraft?: boolean;
   state?: "OPEN" | "CLOSED" | "MERGED";
@@ -215,6 +221,29 @@ export function checkCounts(
 export function checksStatus(input: PrStatusInput, jobsByRun?: Record<number, RunJobs>): DimStatus {
   const n = checkCounts(input, jobsByRun);
   const total = n.failed + n.pending + n.passed + n.skipped;
+  // Nothing listed is red or running (or nothing is listed at all), but the
+  // server's CI answer, which folds in the head commit's rollup, says
+  // otherwise: the list is missing what is red or running, so it must not
+  // claim a pass (or "no checks") the Merge row contradicts. Only an input
+  // that lists the non-Actions checks (the detail) can tell; see
+  // `listsOtherChecks`.
+  if (
+    input.listsOtherChecks === true &&
+    n.failed === 0 &&
+    n.pending === 0 &&
+    (input.ciStatus === "failure" || input.ciStatus === "in_progress")
+  ) {
+    const failing = input.ciStatus === "failure";
+    return {
+      tone: failing ? "danger" : "warn",
+      glyph: failing ? "✗" : "⋯",
+      text: failing
+        ? "CI is failing; the check list is incomplete"
+        : "CI is still running; the check list is incomplete",
+      label: failing ? "CI failing" : "CI running",
+      short: failing ? "✗" : "⋯",
+    };
+  }
   if (total === 0) {
     // ciStatus null = the poller has no answer (not yet fetched or failed), as
     // opposed to a PR that genuinely has no runs.

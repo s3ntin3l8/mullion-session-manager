@@ -447,7 +447,8 @@ export function PrDetailView({
     );
   }
 
-  const statuses = prStatuses(pr, relayReview, jobsByRun);
+  // The detail lists the head's non-Actions checks (the list row does not).
+  const statuses = prStatuses({ ...pr, listsOtherChecks: true }, relayReview, jobsByRun);
   const entry = links.byPr.get(pr.number) ?? links.byBranch.get(pr.headBranch);
   const sessionAction = decideSessionAction(entry);
   const sessionLabel =
