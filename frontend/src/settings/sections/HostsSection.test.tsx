@@ -466,6 +466,8 @@ describe("HostsSection", () => {
 
     expect(await screen.findByText("New token for win-pc")).toBeInTheDocument();
     expect(screen.getAllByText(/new-token-abc/).length).toBeGreaterThan(0);
+    expect(screen.getByText("MULLION_AGENT_TOKEN=new-token-abc")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("MULLION_ENROLLMENT_TOKEN");
     expect(calls).toContain("POST /api/hosts/h1/rotate-token");
 
     await user.click(screen.getByRole("button", { name: "Done" }));
