@@ -183,6 +183,35 @@ describe("checksStatus", () => {
   });
 });
 
+describe("checksStatus — a check list the CI answer contradicts", () => {
+  // The poller read the head before its Actions runs existed: only the green
+  // non-Actions checks are listed, while the rollup already says red.
+  const green = [
+    { name: "CodeQL", state: "success" as const, url: null, source: "check_run" as const },
+  ];
+
+  it("does not claim a pass when the CI answer is failing", () => {
+    expect(checksStatus(base({ otherChecks: green, ciStatus: "failure" }))).toMatchObject({
+      tone: "danger",
+      label: "CI failing",
+      text: "CI is failing; the check list is incomplete",
+    });
+  });
+
+  it("does not claim a pass, or no checks, when the CI answer is still running", () => {
+    expect(
+      checksStatus(base({ actionsRuns: [run("success")], ciStatus: "in_progress" })),
+    ).toMatchObject({ tone: "warn", label: "CI running" });
+    expect(checksStatus(base({ ciStatus: "in_progress", ciKnown: true })).label).toBe("CI running");
+  });
+
+  it("leaves a list that already shows the failure alone", () => {
+    expect(checksStatus(base({ actionsRuns: [run("failure")], ciStatus: "failure" })).text).toBe(
+      "1 failing",
+    );
+  });
+});
+
 describe("checksStatus — runs awaiting approval", () => {
   it("shows runs held at action_required as pending, not failing", () => {
     const held = checksStatus(

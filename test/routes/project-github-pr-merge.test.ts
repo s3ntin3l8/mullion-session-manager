@@ -492,6 +492,82 @@ describe("projects route", () => {
         fs.rmSync(projectCwd, { recursive: true, force: true });
       });
 
+      it("re-reads the runs when the poller's entry for this head is older than its rollup", async () => {
+        // The poller looked right after the push, before Actions had created
+        // any runs, and holds that empty answer for the same head. The rollup
+        // the detail reads is already red; the runs must be read again, not
+        // shown as "nothing ran" next to it.
+        let runLookups = 0;
+        const failedRollup = {
+          headCommit: {
+            nodes: [
+              {
+                commit: {
+                  statusCheckRollup: { state: "FAILURE", contexts: { totalCount: 0, nodes: [] } },
+                },
+              },
+            ],
+          },
+        };
+        mockGithub(gqlPr(62, failedRollup), (url) => {
+          if (!url.includes("/actions/runs?head_sha=sha62")) return null;
+          runLookups += 1;
+          return jsonResponse(200, {
+            workflow_runs: [
+              {
+                name: "CI/CD",
+                status: "completed",
+                conclusion: "failure",
+                html_url: "https://github.com/acme/widgets/actions/runs/62",
+                head_sha: "sha62",
+              },
+            ],
+          });
+        });
+        await warmCiCache(62, null, true);
+        const app = await buildTestApp();
+        const { projectCwd, id } = await connectedProject(app);
+        const detail = await app.inject({
+          method: "GET",
+          url: `/api/projects/${id}/github/prs/62`,
+        });
+        expect(runLookups).toBe(1);
+        expect(detail.json()).toMatchObject({
+          ciStatus: "failure",
+          ciKnown: true,
+          prPhase: "ci_failing",
+          actionsRuns: [{ name: "CI/CD", conclusion: "failure" }],
+        });
+        fs.rmSync(projectCwd, { recursive: true, force: true });
+      });
+
+      it("reuses the poller's runs for this head when the rollup agrees with them", async () => {
+        let runLookups = 0;
+        mockGithub(gqlPr(63), (url) => {
+          if (url.includes("/actions/runs?head_sha=")) runLookups += 1;
+          return null;
+        });
+        await warmCiCache(63, "success", true, "sha63", [
+          {
+            name: "CI",
+            status: "completed",
+            conclusion: "success",
+            htmlUrl: "https://github.com/acme/widgets/actions/runs/63",
+            headSha: "sha63",
+          },
+        ]);
+        const app = await buildTestApp();
+        const { projectCwd, id } = await connectedProject(app);
+        const detail = await app.inject({
+          method: "GET",
+          url: `/api/projects/${id}/github/prs/63`,
+        });
+        expect(runLookups).toBe(0);
+        expect(detail.json()).toMatchObject({ ciStatus: "success", ciKnown: true });
+        expect(detail.json().actionsRuns).toHaveLength(1);
+        fs.rmSync(projectCwd, { recursive: true, force: true });
+      });
+
       it("shares one live runs lookup between concurrent detail requests and caches a failed one briefly", async () => {
         let runLookups = 0;
         mockGithub(gqlPr(61), (url) => {

@@ -44,6 +44,7 @@ import {
   computePRSummary,
   computeCiStatus,
   combineCiStatus,
+  ciContradictsRollup,
   fetchRunsForHeadChecked,
   getWorkflowRunJobs,
   getJobLogs,
@@ -507,12 +508,22 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
     const entry = getPRsStatus(ctx.repoRef.owner, ctx.repoRef.repo)?.prs.find(
       (p) => p.number === number,
     );
-    const cached = entry?.headSha === detail.headSha ? entry : undefined;
-    // No usable poller entry (the PR is new, or a push moved the head past the
-    // poller's last look): ask GitHub for this head's runs directly — one REST
-    // call — instead of dropping them and reporting "Checks unknown".
+    const sameHead = entry?.headSha === detail.headSha ? entry : undefined;
+    // Even for the right head, the poller's answer can be older than the
+    // rollup this detail just read: a poll right after a push sees no runs
+    // yet, and the entry keeps that answer until the next poll. A CI answer
+    // the fresh rollup contradicts (or one that never came) is not reused.
+    const cached =
+      sameHead?.ciFetched === true && !ciContradictsRollup(sameHead.ciStatus, detail.checksRollup)
+        ? sameHead
+        : undefined;
+    // No usable poller entry (the PR is new, a push moved the head past the
+    // poller's last look, or the rollup has outgrown its runs): ask GitHub for
+    // this head's runs directly — one REST call — instead of dropping them and
+    // reporting "Checks unknown", or showing runs that say "all passed" next
+    // to a red rollup.
     let runs = cached?.actionsRuns ?? [];
-    let runsAnswered = cached?.ciFetched === true;
+    let runsAnswered = cached !== undefined;
     let actionsStatus = cached?.ciStatus ?? null;
     if (!cached) {
       // Memoized briefly per head: the detail itself is cached 30s but this

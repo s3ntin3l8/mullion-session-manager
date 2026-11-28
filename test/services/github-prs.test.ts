@@ -6,6 +6,7 @@ import {
   getPRsStatus,
   normalizeRollupState,
   combineCiStatus,
+  ciContradictsRollup,
   parseOtherChecks,
   getWorkflowRunJobs,
   getJobLogs,
@@ -437,6 +438,24 @@ describe("non-Actions check helpers", () => {
     expect(combineCiStatus("success", "pending")).toBe("in_progress");
     expect(combineCiStatus("in_progress", "success")).toBe("in_progress");
     expect(combineCiStatus(null, "success")).toBe("success");
+  });
+
+  it("flags a cached CI answer the head's rollup has outgrown", () => {
+    // No rollup: nothing to contradict.
+    expect(ciContradictsRollup(null, null)).toBe(false);
+    expect(ciContradictsRollup("success", undefined)).toBe(false);
+    // Red rollup: only a failing answer agrees (no runs yet does not).
+    expect(ciContradictsRollup(null, "failure")).toBe(true);
+    expect(ciContradictsRollup("success", "failure")).toBe(true);
+    expect(ciContradictsRollup("failure", "failure")).toBe(false);
+    // Running rollup: only a running answer agrees.
+    expect(ciContradictsRollup("success", "pending")).toBe(true);
+    expect(ciContradictsRollup("in_progress", "pending")).toBe(false);
+    // Green rollup: a red or running answer is out of date; no runs is fine.
+    expect(ciContradictsRollup("in_progress", "success")).toBe(true);
+    expect(ciContradictsRollup("failure", "success")).toBe(true);
+    expect(ciContradictsRollup("success", "success")).toBe(false);
+    expect(ciContradictsRollup(null, "success")).toBe(false);
   });
 
   it("keeps only the rollup contexts that are not Actions runs", () => {

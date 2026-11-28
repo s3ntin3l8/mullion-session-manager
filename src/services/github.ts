@@ -231,6 +231,28 @@ export function combineCiStatus(
 }
 
 /**
+ * Whether a cached CI answer can't describe the head commit's rollup as it is
+ * now. The rollup counts the Actions runs too, so a rollup that is red or
+ * still running while the cached answer says otherwise (or green while it
+ * says a run is still going) means that answer was read at another moment —
+ * typically the poller looking at a fresh push before Actions had created any
+ * runs, then holding that empty answer for the same head. A null rollup says
+ * nothing.
+ *
+ * Erring towards "contradicts" only costs one more runs lookup: a non-Actions
+ * check (codecov) failing or pending on its own also lands here.
+ */
+export function ciContradictsRollup(
+  ci: GitHubCiStatus,
+  rollup: ChecksRollupState | undefined,
+): boolean {
+  if (!rollup) return false;
+  if (rollup === "failure") return ci !== "failure";
+  if (rollup === "pending") return ci !== "in_progress";
+  return ci === "failure" || ci === "in_progress";
+}
+
+/**
  * Keeps the rollup contexts that are not GitHub Actions runs. A check run
  * whose app is `github-actions` is already in `actionsRuns`.
  */
