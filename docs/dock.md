@@ -201,7 +201,14 @@ shows a branch selector the first time you start the monitor. You can:
   auto-created under `.mullion-worktrees/dock-preview-<sanitized-branch>-<hash>`,
   checked out with a **detached HEAD** rather than a real branch checkout.
   Preview worktrees are cleaned up when you switch branches or toggle the
-  monitor off.
+  monitor off. A new preview worktree gets what the project's
+  `.worktreeinclude` lists (a gitignored `.env`, say) copied in from the main
+  checkout, on the host that cut it, so a dev server that needs it boots; see
+  [`sessions.md`](sessions.md#files-a-new-worktree-gets-worktreeinclude). A
+  copied `.env` with a relative `DATABASE_URL` gives the preview its own,
+  empty database. The `worktreeRefresh` reset below leaves the copy alone (it
+  is gitignored), and a preview worktree that is already on disk is never
+  copied over.
 
 The selected branch or worktree is remembered per control in the browser:
 stopping a monitor (including after a Dock remount or page reload, or when

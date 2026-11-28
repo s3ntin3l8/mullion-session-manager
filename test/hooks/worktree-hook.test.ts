@@ -103,6 +103,24 @@ describe("worktree-hook", () => {
     expect(third).toBe(path.join(repo, ".wt", "empty-squat-3"));
   });
 
+  it("copies from the main checkout, never over what the worktree has, and not with include: false", () => {
+    fs.writeFileSync(path.join(repo, ".env"), "FROM_MAIN=1");
+    fs.writeFileSync(path.join(repo, ".worktreeinclude"), ".env\n");
+    // Run from inside another worktree: the source is still the main checkout.
+    const first = createWorktree({ cwd: repo, name: "first" });
+    fs.writeFileSync(path.join(first, ".env"), "MINE=1");
+    const second = createWorktree({ cwd: first, name: "second" });
+    expect(fs.readFileSync(path.join(second, ".env"), "utf8")).toBe("FROM_MAIN=1");
+    // Re-used, not re-copied over.
+    expect(createWorktree({ cwd: repo, name: "first" })).toBe(first);
+    expect(fs.readFileSync(path.join(first, ".env"), "utf8")).toBe("MINE=1");
+    // The copied .env is gitignored: the worktree stays clean.
+    expect(git(second, ["status", "--porcelain"])).toBe("");
+
+    const task = createWorktree({ cwd: repo, name: "task" }, { include: false });
+    expect(fs.existsSync(path.join(task, ".env"))).toBe(false);
+  });
+
   it("does not copy a symlinked .worktreeinclude entry", () => {
     const outside = path.join(tmp, "outside.txt");
     fs.writeFileSync(outside, "secret");
@@ -115,10 +133,11 @@ describe("worktree-hook", () => {
   it("runs as a script, also when reached through a symlinked directory", () => {
     const real = path.join(tmp, "releases", "1.0.0", "dist", "hooks");
     fs.mkdirSync(real, { recursive: true });
-    fs.copyFileSync(
-      path.resolve("src/hooks/worktree-hook.mjs"),
-      path.join(real, "worktree-hook.mjs"),
-    );
+    // The build copies src/hooks to dist/hooks whole: the hook's sibling
+    // import has to resolve there too.
+    for (const file of ["worktree-hook.mjs", "worktree-include.mjs"]) {
+      fs.copyFileSync(path.resolve("src/hooks", file), path.join(real, file));
+    }
     fs.symlinkSync(path.join(tmp, "releases", "1.0.0"), path.join(tmp, "current"));
     const script = path.join(tmp, "current", "dist", "hooks", "worktree-hook.mjs");
     const run = (mode: string, payload: object) =>
@@ -127,9 +146,20 @@ describe("worktree-hook", () => {
         encoding: "utf8",
         env: gitEnv(),
       });
+    fs.writeFileSync(path.join(repo, ".env"), "SECRET=1");
+    fs.writeFileSync(path.join(repo, ".worktreeinclude"), ".env\n");
     const out = run("create", { cwd: repo, name: "viascript" }).trim();
     expect(out).toBe(path.join(repo, ".wt", "viascript"));
     expect(fs.existsSync(out)).toBe(true);
+    expect(fs.existsSync(path.join(out, ".env"))).toBe(true);
+    // A Task Master session's hook is registered with --no-include.
+    const noInclude = execFileSync(process.execPath, [script, "create", "--no-include"], {
+      input: JSON.stringify({ cwd: repo, name: "task" }),
+      encoding: "utf8",
+      env: gitEnv(),
+    }).trim();
+    expect(fs.existsSync(path.join(noInclude, ".env"))).toBe(false);
+    run("remove", { worktree_path: noInclude });
     run("remove", { worktree_path: out });
     expect(fs.existsSync(out)).toBe(false);
   });

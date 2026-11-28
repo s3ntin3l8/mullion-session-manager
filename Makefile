@@ -145,6 +145,9 @@ wt: ## Create a developer worktree off origin/main: make wt name=<slug>
 	@$(MAKE) --no-print-directory git-safe
 	git fetch origin
 	git worktree add .wt/$(name) -b $(name) origin/main
+	@# Copy the gitignored files the main checkout's .worktreeinclude lists
+	@# (the .env a dev server needs to boot) into the new worktree.
+	node scripts/worktree-include.mjs .wt/$(name)
 	cd .wt/$(name) && npm ci && npm --prefix frontend ci
 
 git-safe: ## Make this clone safe for concurrent agents (turns git's auto-gc off; issue #1836)

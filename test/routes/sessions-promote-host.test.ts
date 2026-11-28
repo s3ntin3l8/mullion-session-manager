@@ -206,6 +206,35 @@ describe("promote lands the replacement where its worktree was cut (issue #1958)
     expect(backendFor(remote).createWorktree.mock.calls[0]?.[0]).toBe(REMOTE_CWD);
     expect(backendFor(LOCAL_HOST_ID).createWorktree).not.toHaveBeenCalled();
     expect(sessionRow(res.json().id as number)?.hostId).toBe(remote);
+    // A human's promote: the host copies the project's `.worktreeinclude` files.
+    expect(backendFor(remote).createWorktree.mock.calls[0]?.[4]).toEqual({
+      copyWorktreeInclude: true,
+    });
+  });
+
+  it("does not copy .worktreeinclude when promoting a Task Master session", async () => {
+    const remote = await addHost("task-agent", 0.2);
+    const projectId = await mappedProject("promote-task", remote);
+    const { backendFor } = installFakeBackends();
+    const created = await createSessionRecord(app, {
+      projectId,
+      command: "opencode",
+      hostId: remote,
+      cwd: REMOTE_CWD,
+      taskId: 42,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${created.row.id}/promote`,
+      payload: { baseRef: "main" },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(backendFor(remote).createWorktree.mock.calls[0]?.[4]).toEqual({
+      copyWorktreeInclude: false,
+    });
   });
 
   it("cleans up a failed spawn on the host the worktree was cut on", async () => {

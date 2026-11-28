@@ -61,8 +61,16 @@ Before pushing, run the full lint/typecheck/test/format gate.
 How this repo applies the conventions above — facts and commands, not rules.
 
 - **Worktrees:** `make wt name=<slug>` creates `.wt/<slug>` off the latest
-  `origin/main` and runs `npm ci` in the repo root **and** in `frontend/`. A
-  worktree made by hand needs both `npm ci`s before it can build or test.
+  `origin/main`, copies in what the main checkout's `.worktreeinclude` lists
+  (the gitignored `.env` the dev server needs to boot), and runs `npm ci` in
+  the repo root **and** in `frontend/`. A worktree made by hand needs both
+  `npm ci`s, and `node scripts/worktree-include.mjs <worktree>` for the `.env`,
+  before it can build, test or run `make dev`. A copied `.env` with a relative
+  `DATABASE_URL` gives that worktree its own, empty database. The list is read
+  from the main checkout, so it takes effect once that checkout has the file;
+  Task Master's task worktrees never get the copy (an unattended worker must
+  not hold the dev secrets). Details: `docs/sessions.md`, "Files a new
+  worktree gets".
 - **This clone is shared, so its automatic gc is off** (`gc.auto 0`, set by
   `make git-safe`, which `make wt` runs). A background `git gc` can delete a
   loose object that a concurrent push is creating, and the failure surfaces far

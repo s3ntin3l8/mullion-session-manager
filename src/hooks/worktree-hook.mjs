@@ -5,8 +5,13 @@
 // `isolation: "worktree"`, EnterWorktree, `--worktree`) otherwise land in
 // `.claude/worktrees/`, which no setting can change.
 //
-//   node <this file> create    stdin {cwd, name}      -> last stdout line: path
-//   node <this file> remove    stdin {worktree_path}
+//   node <this file> create [--no-include]  stdin {cwd, name} -> last stdout line: path
+//   node <this file> remove                 stdin {worktree_path}
+//
+// `create` copies what the main checkout's `.worktreeinclude` lists into the
+// new worktree (Claude Code skips that itself once a create hook exists; see
+// worktree-include.mjs). `--no-include` skips the copy: the adapter passes it
+// for a Task Master session, whose worktrees must never get the dev secrets.
 //
 // Plain JavaScript for the same dev/prod reason as forwarder.mjs. Everything
 // but the final path goes to stderr; a non-zero exit makes Claude Code fail
@@ -16,6 +21,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { copyWorktreeInclude } from "./worktree-include.mjs";
 
 const WT_DIR = ".wt";
 
@@ -74,33 +80,6 @@ function defaultBaseRef(root) {
   }
 }
 
-/** Copy the gitignored files `.worktreeinclude` lists (Claude Code skips this
- * once a create hook exists). One path per line; `#` comments and blank lines
- * ignored; anything escaping the repo root is dropped. */
-function copyWorktreeInclude(root, dest) {
-  let lines;
-  try {
-    lines = fs.readFileSync(path.join(root, ".worktreeinclude"), "utf8").split("\n");
-  } catch {
-    return;
-  }
-  for (const raw of lines) {
-    const rel = raw.trim();
-    if (!rel || rel.startsWith("#")) continue;
-    const from = path.resolve(root, rel);
-    const to = path.resolve(dest, rel);
-    if (!from.startsWith(root + path.sep) || !to.startsWith(dest + path.sep)) continue;
-    try {
-      // A symlink would copy whatever it points at, outside the repo.
-      if (fs.lstatSync(from).isSymbolicLink()) continue;
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.cpSync(from, to, { recursive: true, dereference: false });
-    } catch {
-      // Missing or unreadable entry: a worktree without it still works.
-    }
-  }
-}
-
 /** Whether `dir` is a registered worktree of the repo at `root`. */
 function isRegisteredWorktree(root, dir) {
   const listed = git(root, ["worktree", "list", "--porcelain"], { quiet: true });
@@ -138,7 +117,7 @@ function canReuseWorktree(dest, branch) {
   }
 }
 
-export function createWorktree({ cwd, name }) {
+export function createWorktree({ cwd, name }, { include = true } = {}) {
   const root = mainCheckoutRoot(cwd);
   const base = slugify(name);
   // Claude reuses a subagent name across sessions, and removeWorktree keeps a
@@ -179,7 +158,7 @@ export function createWorktree({ cwd, name }) {
       // Offline or no origin: branch from whatever we have.
     }
     git(root, ["worktree", "add", dest, "-b", branch, defaultBaseRef(root)]);
-    copyWorktreeInclude(root, dest);
+    if (include) copyWorktreeInclude(root, dest);
     return dest;
   }
   throw new Error(`no free worktree name for ${base} under ${WT_DIR}/`);
@@ -212,7 +191,8 @@ async function main() {
   for await (const chunk of process.stdin) raw += chunk;
   const input = JSON.parse(raw || "{}");
   if (mode === "create") {
-    process.stdout.write(`${createWorktree(input)}\n`);
+    const include = !process.argv.slice(3).includes("--no-include");
+    process.stdout.write(`${createWorktree(input, { include })}\n`);
   } else if (mode === "remove") {
     removeWorktree(input);
   } else {

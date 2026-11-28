@@ -853,7 +853,7 @@ describe("multi-host dock-preview worktrees (issue #345)", () => {
     const sessionId = session.id as number;
     const worktreePath = session.cwd as string;
 
-    expect(checkoutSpy).toHaveBeenCalledWith(cwd, "main");
+    expect(checkoutSpy).toHaveBeenCalledWith(cwd, "main", { copyWorktreeInclude: true });
     expect(worktreePath).toMatch(/\.mullion-worktrees\/dock-preview-main-/);
     expect(session.previewBranch).toBe("main");
     // The worktree exists on disk under the agent's own PROJECTS_ROOTS

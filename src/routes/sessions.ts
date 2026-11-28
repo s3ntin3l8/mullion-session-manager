@@ -74,6 +74,7 @@ import {
 } from "../services/session-live-info.js";
 import { sessionCwdOnHost } from "../services/session-host.js";
 import { noteHostReachable, warnHostThrottled } from "../services/host-warn-throttle.js";
+import { worktreeIncludeAllowed } from "../services/worktree-include-policy.js";
 
 // Throttled per (host, message) — see services/host-warn-throttle.ts.
 const LIVE_STATUS_BUSY_MESSAGE = "host busy, reporting default live status for its sessions";
@@ -1057,6 +1058,9 @@ export async function sessionsRoute(app: FastifyInstance) {
         repoCwd,
         { baseRef, branchName },
         `promote-${sessionId}-${Date.now()}`,
+        // A human's promote gets the `.worktreeinclude` copy; a Task Master
+        // session's (or a child of one) does not.
+        { copyWorktreeInclude: worktreeIncludeAllowed(app, row) },
       );
       if (!resolvedWorktree.created || !resolvedWorktree.path || !resolvedWorktree.branch) {
         if (resolvedWorktree.reason === "host-busy") {

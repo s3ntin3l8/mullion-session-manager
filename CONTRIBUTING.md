@@ -30,7 +30,18 @@ architecture/layout tour.
 Isolate your own concurrent agent sessions on this codebase under `.wt/`,
 e.g. `.wt/<slug>` — gitignored at the repo level. A new worktree does **not**
 inherit `node_modules`: run `npm ci` at the repo root **and**
-`cd frontend && npm ci` before testing or building.
+`cd frontend && npm ci` before testing or building. `make wt name=<slug>` does
+all of it, off the latest `origin/main`.
+
+Nor does it inherit gitignored files such as `.env`, without which `make dev`
+in the worktree refuses to boot ("no in-process auth is configured"). `make wt`
+copies what the main checkout's [`.worktreeinclude`](.worktreeinclude) lists
+(today just `.env`) into the new worktree, with its file mode, and never over
+a file the worktree already has; for a worktree made by hand, run
+`node scripts/worktree-include.mjs .wt/<slug>`. A copied `.env` whose
+`DATABASE_URL` is relative gives each worktree its **own, empty** database —
+not the main checkout's data. See [`docs/sessions.md`](docs/sessions.md#files-a-new-worktree-gets-worktreeinclude)
+for the rules.
 
 - **Path exclusion:** tooling configs that glob the repo (Vitest, ESLint)
   must exclude `.wt/**` to prevent duplicate workspace runs or dependency
