@@ -304,7 +304,8 @@ describe("open in the other browser (#3373)", () => {
       await waitFor(() => expect(toAgent()).toHaveAttribute("title", HANDOFF_FAILED), {
         timeout: 5000,
       });
-    });
+      // Its own budget, so vitest's 5s default can't cut the waitFor above short.
+    }, 10_000);
 
     it("is disabled with the switch's reason when the project has no session", async () => {
       resetStore({
