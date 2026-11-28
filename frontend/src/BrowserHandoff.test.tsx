@@ -299,7 +299,11 @@ describe("open in the other browser (#3373)", () => {
       await waitFor(() => expect(toAgent()).toHaveAttribute("title", HANDOFF_PENDING));
       expect(toAgent()).toHaveAttribute("aria-disabled", "true");
       await act(async () => release(jsonResponse(500, { message: "boom" })));
-      await waitFor(() => expect(toAgent()).toHaveAttribute("title", HANDOFF_FAILED));
+      // The error answer takes a few chained promises to render; on a loaded CI
+      // runner that outlasts waitFor's 1s default (a flake seen on #3607).
+      await waitFor(() => expect(toAgent()).toHaveAttribute("title", HANDOFF_FAILED), {
+        timeout: 5000,
+      });
     });
 
     it("is disabled with the switch's reason when the project has no session", async () => {
