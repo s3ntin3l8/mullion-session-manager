@@ -1108,10 +1108,8 @@ export function HostsSection() {
       <Presence when={Boolean(rotated)}>
         {rotated && (
           <AgentInstallInstructions
-            kind="rotate"
             token={rotated.token}
             hostName={rotated.name}
-            primaryUrl={window.location.origin}
             onClose={() => setRotated(null)}
           />
         )}

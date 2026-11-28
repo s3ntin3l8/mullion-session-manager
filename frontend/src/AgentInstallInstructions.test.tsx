@@ -8,29 +8,26 @@ const base = {
   onClose: vi.fn(),
   token: "tok-123",
   hostName: "win-pc",
-  primaryUrl: "http://dev-01:3100",
 };
 
 describe("AgentInstallInstructions", () => {
-  it("shows the token and both install commands for a new agent", () => {
-    render(<AgentInstallInstructions {...base} kind="install" />);
-    expect(screen.getByText("Connect win-pc")).toBeInTheDocument();
-    expect(screen.getAllByText(/tok-123/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/mullion-install\.ps1/)).toBeInTheDocument();
-    expect(screen.getByText(/mullion-install\.sh --role agent/)).toBeInTheDocument();
-  });
-
-  it("shows only the .env change for a rotated token", () => {
-    render(<AgentInstallInstructions {...base} kind="rotate" />);
+  it("shows the static .env change and points generated-token hosts at Re-pair", () => {
+    render(<AgentInstallInstructions {...base} />);
     expect(screen.getByText("New token for win-pc")).toBeInTheDocument();
-    expect(screen.getByText(/MULLION_ENROLLMENT_TOKEN=tok-123/)).toBeInTheDocument();
-    expect(screen.queryByText(/mullion-install\.ps1/)).not.toBeInTheDocument();
+    expect(screen.getByText("MULLION_AGENT_TOKEN=tok-123")).toBeInTheDocument();
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("MULLION_AGENT_TOKEN=tok-123");
+    expect(text).toContain("Re-pair");
+    // The agent no longer reads either enrollment-token variable (#3577).
+    expect(text).not.toContain("MULLION_ENROLLMENT_TOKEN");
+    expect(text).not.toContain("MULLION_AGENT_ENROLLMENT_TOKEN");
+    expect(screen.queryByText(/mullion-install/)).not.toBeInTheDocument();
   });
 
   it("copies a block to the clipboard", async () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    render(<AgentInstallInstructions {...base} kind="install" />);
+    render(<AgentInstallInstructions {...base} />);
     await user.click(screen.getByRole("button", { name: "Copy Token" }));
     expect(writeText).toHaveBeenCalledWith("tok-123");
     expect(await screen.findByText("Copied")).toBeInTheDocument();
