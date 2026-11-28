@@ -2562,6 +2562,39 @@ once **all** of the following hold:
    CI/CD re-run, not a fix), `check-run-red`, `check-run-still-running`,
    `no-check-runs`, `check-runs-unreadable` and `no-token-to-read-check-runs`.
 
+   **A cancelled check has a recovery path (`#3604`).** Nothing else in the
+   loop would ever clear `check-run-cancelled`: a cancelled check is not red
+   (`isRedCheckConclusion` excludes it), so the red-CI return never sends the
+   worker back for it and `holdRedCiWithoutProgress` never re-runs it, and the
+   task sat in `reviewing` with a clean verdict and only the throttled log line.
+   So the reconciler calls the gate as `ciAllowsAutoApprovalOrRecover`, which
+   hands a `check-run-cancelled` refusal (on either path) to `holdCancelledCi`
+   (`task-ci-return-hold.ts`):
+   - it re-runs the Actions run that OWNS each cancelled latest check (read
+     from the check's `details_url`, `rerunFailedJobs` with the `dispatch`
+     token — the same call the red-CI hold makes), at most
+     `MAX_CI_RERUNS_PER_HEAD` times per head, spaced `CI_RERUN_SETTLE_MS`
+     apart. The budget lives in its own columns, `ciCancelledRerunHeadSha` /
+     `ciCancelledRerunCount` (a different head reads as 0): `ciRerunCount` is
+     only reset when a worker is returned, which never happens here, and
+     stamping `ciReturnHeadSha` would stop a later red check on the same head
+     from returning the worker;
+   - when GitHub refuses the rerun, the budget is spent, or no cancelled check
+     is an Actions run of this repository, it parks the task through
+     `parkRedCiForHuman`: `needsHumanReason: "ci-cancelled"` plus
+     `autoReturnCapAnnouncedAt`, the check names in `ciHoldNote`,
+     `lastReviewedHeadSha` set to the head, and one PR comment naming the
+     cancelled checks (and, from `mergeable_state`, whether one is required);
+   - a rerun request that itself fails (rate limit, network) holds the tick
+     without parking.
+
+   A human push moves the head and `reannounceCappedTasksAfterHumanPush`
+   re-arms the task, exactly as for `ci-still-red`. A human who re-runs the
+   check by hand instead needs no push: the sweep still evaluates the parked
+   task, and once the latest check passes the gate approves it, lifting the
+   park first (`releaseCancelledCiPark`), since approving does not clear a
+   review-loop reason.
+
 5. **The PR's `mergeable` field reads exactly `true` (`#1334`)** —
    `mergeable === null` ("unknown," GitHub still computing after a push) is
    neither confirmed-clean nor confirmed-dirty, and this gate mirrors the

@@ -1348,6 +1348,9 @@ export const tasks = sqliteTable(
         "ci-status-stalled",
         "ci-unfixable",
         "ci-still-red",
+        // #3604 — a required check was CANCELLED on the head (not red), and
+        // re-running its Actions run did not clear it.
+        "ci-cancelled",
         // The review ended without a verdict even after its one automatic
         // re-arm (`flagExhaustedInconclusiveReviews`); set with the announce
         // stamp, cleared by Retry review, a human push or a later verdict.
@@ -1366,7 +1369,9 @@ export const tasks = sqliteTable(
     // jobs did not clear the check. Both are review-loop reasons: they are set
     // with the announce stamp above, cleared where it is cleared, and a human
     // push re-arms the task. `ciHoldNote` carries the check names and, for
-    // `ci-unfixable`, the worker's sanitised reason.
+    // `ci-unfixable`, the worker's sanitised reason. `ci-cancelled` (#3604) is
+    // the same park for a check whose latest run was CANCELLED, after re-runs of
+    // the run that owns it did not clear it; `ciHoldNote` names the checks.
     ciHoldNote: text("ci_hold_note"),
     // The PR head a human chose "Merge anyway" on while only NON-required checks
     // were red. `attemptMerge`'s `unstable` arm merges only while this equals the
@@ -1581,6 +1586,14 @@ export const tasks = sqliteTable(
     // Re-runs of the failed Actions jobs on `ciReturnHeadSha` (capped by
     // MAX_CI_RERUNS_PER_HEAD); reset whenever a new head is returned.
     ciRerunCount: integer("ci_rerun_count").notNull().default(0),
+    // #3604 — the head a CANCELLED check's Actions run was re-run on, and how
+    // many times. Separate from `ciRerunCount` above: no worker is returned for
+    // a cancelled check (it is not red), so nothing would reset that counter,
+    // and stamping `ciReturnHeadSha` would stop a later red check on the same
+    // head from returning the worker. The count belongs to this head column: a
+    // different head reads as 0.
+    ciCancelledRerunHeadSha: text("ci_cancelled_rerun_head_sha"),
+    ciCancelledRerunCount: integer("ci_cancelled_rerun_count").notNull().default(0),
     // #2904 — the head a coverage RE-UPLOAD was requested for, and how many
     // were requested on it. A DELIBERATELY separate counter from
     // `ciRerunCount` above: that one counts re-runs of a RED check on a head

@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
+  CI_CANCELLED_HINT,
+  CI_HOLD_HINT,
+  ciHoldHint,
   ciHoldNoteSummary,
   isCiHoldReason,
   isMergeNeedsHumanReason,
@@ -120,6 +123,28 @@ describe("the red-CI hold reasons", () => {
     expect(isCiHoldReason(null)).toBe(false);
     expect(isMergeNeedsHumanReason("ci-unfixable")).toBe(false);
     expect(isMergeNeedsHumanReason("ci-still-red")).toBe(false);
+  });
+});
+
+describe("the cancelled-check hold (#3604)", () => {
+  it("names the cancelled check, and is a CI hold shown even with an approval", () => {
+    expect(needsHumanText("ci-cancelled", "CI/CD / test")).toBe(
+      "a CI check was cancelled and re-running it did not clear it: CI/CD / test",
+    );
+    expect(needsHumanText("ci-cancelled")).toBe(
+      "a CI check was cancelled and re-running it did not clear it",
+    );
+    expect(needsHumanText("ci-cancelled", "a, b", "short")).toBe(
+      "a CI check was cancelled and re-running it did not clear it (2 checks)",
+    );
+    expect(isCiHoldReason("ci-cancelled")).toBe(true);
+    expect(isMergeNeedsHumanReason("ci-cancelled")).toBe(false);
+  });
+
+  it("tells the human to re-run the check, not to merge around a failure", () => {
+    expect(ciHoldHint("ci-cancelled")).toBe(CI_CANCELLED_HINT);
+    expect(ciHoldHint("ci-still-red")).toBe(CI_HOLD_HINT);
+    expect(ciHoldHint("ci-unfixable")).toBe(CI_HOLD_HINT);
   });
 });
 

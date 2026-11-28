@@ -1556,13 +1556,14 @@ export interface Task {
   // stamp above is set; the merge-tied ones ("rebase-exhausted",
   // "blocked-threads", "pr-closed", "ci-status-stalled") are set with mergeError and stand on their own; "review-post-failed" is set without the announce stamp.
   // "ci-unfixable" and "ci-still-red" are review-loop reasons about a red CI
-  // check: set with the announce stamp, and shown even when an approval is held.
+  // check, "ci-cancelled" about a cancelled one re-running did not clear (#3604):
+  // set with the announce stamp, and shown even when an approval is held.
   // "review-inconclusive" is also set with the announce stamp: the review ended
   // without a verdict even after its automatic re-arm.
   // See needsHuman.ts.
   needsHumanReason: NeedsHumanReason | null;
   // The failing check names (and, for "ci-unfixable", the worker's sanitised
-  // reason) behind the two CI-hold reasons above. Null otherwise.
+  // reason) behind the three CI-hold reasons above. Null otherwise.
   ciHoldNote: string | null;
   // "Merge anyway" is offered: a done task whose merge is held only by named
   // non-required checks (derived server-side from mergeError).

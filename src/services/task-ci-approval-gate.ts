@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { tasks } from "../db/schema.js";
+import type { projects, tasks } from "../db/schema.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import {
   isPassingCheckConclusion,
@@ -9,6 +9,7 @@ import {
 } from "./github.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { readPrCheckRuns, type PrCheckRuns } from "./pr-check-runs.js";
+import { holdCancelledCi, releaseCancelledCiPark } from "./task-ci-return-hold.js";
 
 /**
  * Is CI green enough for auto-approve (`attemptAutoApprove`'s last gate)?
@@ -47,6 +48,11 @@ import { readPrCheckRuns, type PrCheckRuns } from "./pr-check-runs.js";
  * Every refusal is logged with its actual reason (throttled to once per task
  * per hour — this runs each sweep tick), so a task waiting here is no longer
  * silent.
+ *
+ * A `check-run-cancelled` refusal is also acted on (`ciAllowsAutoApprovalOrRecover`,
+ * #3604): nothing else in the loop would ever re-run a cancelled check, so the
+ * task would sit here forever. `holdCancelledCi` re-runs the run that owns it,
+ * then parks the task for a human.
  */
 const LOST_RUN_WORKFLOWS: readonly string[] = ["CodeQL", "Dependency Review"];
 
@@ -90,11 +96,48 @@ type CiApprovalContext = {
   checkRuns?: PrCheckRuns;
 };
 
+/** The gate's answer: approve, or hold — and why. `cancelledChecks` names the
+ * latest check runs that were cancelled when that is the reason. */
+type CiApprovalVerdict =
+  { ok: true } | { ok: false; reason: string; cancelledChecks?: { name: string; url?: string }[] };
+
 export async function ciAllowsAutoApproval(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   current: CiApprovalContext,
 ): Promise<boolean> {
+  return (await ciApprovalVerdict(app, task, current)).ok;
+}
+
+/**
+ * `ciAllowsAutoApproval`, plus the recovery path for a cancelled check (#3604):
+ * when the only thing holding the approval is a cancelled latest check run, re-run
+ * the Actions run that owns it, and park the task for a human once that does not
+ * clear it (`holdCancelledCi`); a park whose check has since passed is lifted
+ * before the approval (`releaseCancelledCiPark`). The other refusals already have an owner (a red
+ * check returns the worker; a running one needs time) or need nothing re-run.
+ */
+export async function ciAllowsAutoApprovalOrRecover(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  current: CiApprovalContext & { mergeableState?: string },
+): Promise<boolean> {
+  const verdict = await ciApprovalVerdict(app, task, current);
+  if (verdict.ok) {
+    // A parked cancelled check a human has since re-run green: the park goes.
+    releaseCancelledCiPark(app, task);
+  } else if (verdict.cancelledChecks) {
+    await holdCancelledCi(app, task, project, current, verdict.cancelledChecks);
+  }
+  return verdict.ok;
+}
+
+async function ciApprovalVerdict(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  current: CiApprovalContext,
+): Promise<CiApprovalVerdict> {
   // The aggregate says every workflow run succeeded — but it EXCLUDES a
   // cancelled run, so a cancelled required check leaves it green while
   // GitHub's own merge gate still refuses the head (#3591). Read the check
@@ -102,11 +145,8 @@ export async function ciAllowsAutoApproval(
   // can merge, and check runs are what it reads.
   if (current.status === "success") {
     const verdict = await evaluateLatestChecks(app, task, current);
-    if (!verdict.ok) {
-      logWaiting(app, task, current, verdict.reason);
-      return false;
-    }
-    return true;
+    if (!verdict.ok) logWaiting(app, task, current, verdict.reason);
+    return verdict;
   }
 
   let reason: string;
@@ -131,22 +171,22 @@ export async function ciAllowsAutoApproval(
     } else {
       const verdict = await evaluateLatestChecks(app, task, current);
       if (!verdict.ok) {
-        reason = verdict.reason;
-      } else {
-        logOncePerHour(
-          app,
-          task.id,
-          "warn",
-          { headSha: current.headSha, failedRuns },
-          "task reconcile: auto-approve is ignoring workflow run(s) that failed without any failing check run (a run GitHub lost) — the latest run of every check name on the head is green",
-        );
-        return true;
+        logWaiting(app, task, current, verdict.reason);
+        return verdict;
       }
+      logOncePerHour(
+        app,
+        task.id,
+        "warn",
+        { headSha: current.headSha, failedRuns },
+        "task reconcile: auto-approve is ignoring workflow run(s) that failed without any failing check run (a run GitHub lost) — the latest run of every check name on the head is green",
+      );
+      return { ok: true };
     }
   }
 
   logWaiting(app, task, current, reason);
-  return false;
+  return { ok: false, reason };
 }
 
 /**
@@ -163,7 +203,7 @@ async function evaluateLatestChecks(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   current: CiApprovalContext,
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+): Promise<CiApprovalVerdict> {
   const token = current.checkRuns ? null : await resolveGitHubToken(app, current.repoRef, "read");
   const checks =
     current.checkRuns ??
@@ -197,8 +237,9 @@ async function evaluateLatestChecks(
     if (latestChecks.some((c) => c.conclusion === null)) {
       return { ok: false, reason: "check-run-still-running" };
     }
-    if (latestChecks.some((c) => c.conclusion === "cancelled")) {
-      return { ok: false, reason: "check-run-cancelled" };
+    const cancelledChecks = latestChecks.filter((c) => c.conclusion === "cancelled");
+    if (cancelledChecks.length > 0) {
+      return { ok: false, reason: "check-run-cancelled", cancelledChecks };
     }
     return { ok: false, reason: "check-run-red" };
   }

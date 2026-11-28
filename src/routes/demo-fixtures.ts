@@ -84,6 +84,7 @@ const taskFixtureProps = {
       "ci-status-stalled",
       "ci-unfixable",
       "ci-still-red",
+      "ci-cancelled",
       "review-inconclusive",
       "rate-limited",
       null,
