@@ -39,7 +39,7 @@ import { decideSessionAction } from "./ui/sidebar/linkDecisions.js";
 import { Markdown } from "./ui/Markdown.js";
 import { STATUS_PRESENTATION, formatStatusLabel } from "./sessionStatus.js";
 import {
-  CI_HOLD_HINT,
+  ciHoldHint,
   approvalStateText,
   isCiHoldReason,
   isMergeNeedsHumanReason,
@@ -763,7 +763,7 @@ export function TaskDetail({
           data-testid="ci-hold-needs-human"
         >
           {`Needs a human: ${needsHumanText(task.needsHumanReason, task.ciHoldNote)}`}
-          <div className="task-detail-review-hint">{CI_HOLD_HINT}</div>
+          <div className="task-detail-review-hint">{ciHoldHint(task.needsHumanReason)}</div>
         </div>
       )}
 

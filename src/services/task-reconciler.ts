@@ -183,7 +183,7 @@ import {
 import { PARKABLE_RATE_LIMIT_STATUSES, parkRateLimitedTask } from "./task-rate-limit-park.js";
 import { holdRedCiWithoutProgress } from "./task-ci-return-hold.js";
 import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
-import { ciAllowsAutoApproval } from "./task-ci-approval-gate.js";
+import { ciAllowsAutoApprovalOrRecover } from "./task-ci-approval-gate.js";
 import type { ReleaseMergeResult } from "../shared/types.js";
 export { REBASE_ATTEMPT_STALE_MS };
 
@@ -1936,7 +1936,8 @@ async function processReleaseRequests(app: FastifyInstance): Promise<void> {
 //      (`ciAllowsAutoApproval`). The aggregate alone is not enough: it
 //      EXCLUDES a cancelled workflow run, so a cancelled required check
 //      leaves it green while GitHub's own merge gate still refuses the head
-//      (#3591).
+//      (#3591). A cancelled check is re-run, then parked as `ci-cancelled`
+//      (`holdCancelledCi`, #3604) — nothing else would ever re-run it.
 //   5. The task is still "reviewing" at the moment of the write — enforced
 //      by approveTask's own CAS, not checked here; a human racing the
 //      sweep simply wins.
@@ -2839,7 +2840,7 @@ async function attemptAutoApprove(
   // not a stuck task.
   if (current.mergeable !== true) return;
 
-  if (!(await ciAllowsAutoApproval(app, task, current))) return;
+  if (!(await ciAllowsAutoApprovalOrRecover(app, task, project, current))) return;
 
   const outcome = await approveTask(app, task, project, "auto-approve");
   if (outcome.ok) {

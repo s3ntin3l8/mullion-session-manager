@@ -5,12 +5,14 @@ import type { projects } from "../db/schema.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { rerunFailedJobs } from "./github-write.js";
+import { actionsRunIdFromCheckUrl } from "./github.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { redactSecrets } from "./scaffold-failure.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { postReviewFindingsComment } from "./task-github-sync.js";
+import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 
 // A red check on a head the worker was ALREADY sent back for means it came back
 // without pushing: what is red is usually not the code (a lost runner, an
@@ -22,6 +24,15 @@ const MAX_CI_RERUNS_PER_HEAD = 2;
 const CI_RERUN_SETTLE_MS = 3 * 60_000;
 const MAX_CI_RERUN_ENTRIES = 500;
 const ciRerunRequestedAt = new Map<number, number>();
+
+/** Starts the settle window for a task's rerun (bounded, oldest evicted first). */
+function markRerunRequested(taskId: number): void {
+  if (!ciRerunRequestedAt.has(taskId) && ciRerunRequestedAt.size >= MAX_CI_RERUN_ENTRIES) {
+    const oldest = ciRerunRequestedAt.keys().next().value;
+    if (oldest !== undefined) ciRerunRequestedAt.delete(oldest);
+  }
+  ciRerunRequestedAt.set(taskId, Date.now());
+}
 
 /** Exported for tests only — the settle window is module-scope state. */
 export function resetCiRerunSettleForTests(): void {
@@ -88,7 +99,9 @@ async function readUnfixableDeclaration(
 /**
  * Park a task whose red check no further automatic step will clear, for a human.
  * `ci-unfixable`: the worker said so. `ci-still-red`: it pushed nothing and the
- * reruns did not clear it. Set BEFORE the post, CAS'd on the task still
+ * reruns did not clear it. `ci-cancelled`: a check's latest run was cancelled
+ * (not red, so no worker was returned) and re-running the Actions run that owns
+ * it did not clear it (#3604). Set BEFORE the post, CAS'd on the task still
  * reviewing and not yet parked (same reasoning as the round-cap notice in
  * `attemptReturnRedCiToWorker`); `lastReviewedHeadSha` is the head so only a
  * GENUINE later push re-arms it (`reannounceCappedTasksAfterHumanPush`).
@@ -98,11 +111,13 @@ async function parkRedCiForHuman(
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
   park: {
-    reason: "ci-unfixable" | "ci-still-red";
+    reason: "ci-unfixable" | "ci-still-red" | "ci-cancelled";
     headSha: string;
     redChecks: { name: string }[];
     mergeableState?: string;
     workerReason?: string;
+    /** `ci-cancelled` only: did GitHub accept at least one re-run of this head? */
+    rerunAttempted?: boolean;
   },
 ): Promise<void> {
   const names = park.redChecks.map((c) => c.name).join(", ");
@@ -131,16 +146,28 @@ async function parkRedCiForHuman(
       reason: park.reason,
       checks: park.redChecks.map((c) => c.name),
     },
-    "task reconcile: a check is red on a head the worker was already returned for and no automatic step will clear it — parked for a human",
+    park.reason === "ci-cancelled"
+      ? park.rerunAttempted
+        ? "task reconcile: a check is cancelled on the head and re-running it did not clear it — parked for a human"
+        : "task reconcile: a check is cancelled on the head and Mullion could not re-run it — parked for a human"
+      : "task reconcile: a check is red on a head the worker was already returned for and no automatic step will clear it — parked for a human",
   );
   const required = requiredClause(park.mergeableState);
   // The comment is markdown GitHub renders and the check names and the worker's
   // text are not ours: neutralise mentions, issue/PR auto-links and markup in both.
   const safeNames = neutraliseCiHoldCommentText(names);
+  // `ci-cancelled`: GitHub refuses the merge only when a cancelled check is
+  // required (`blocked`), and the park also fires with no re-run spent (GitHub
+  // refused it, or the check is not an Actions run of this repo).
+  const cancelledRerun = park.rerunAttempted
+    ? " Re-running the Actions run that owns it did not clear it."
+    : " Mullion could not re-run it automatically (GitHub refused the re-run, or it is not an Actions run of this repository).";
   const body =
-    park.reason === "ci-unfixable"
-      ? `The worker was sent back for a failing CI check on this task's PR (${safeNames}) and reported that no change to this PR can fix it: "${neutraliseCiHoldCommentText(park.workerReason ?? "")}".${required} Mullion has stopped re-running it. A human can approve the task and use "Merge anyway" if the check is not required, or fix the cause on the base branch and update this branch (which re-arms the task).`
-      : `A CI check is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing, and re-running the failed jobs did not clear it.${required} The automatic loop has stopped; a human needs to re-run the check or push a fix.`;
+    park.reason === "ci-cancelled"
+      ? `A CI check on this task's PR was cancelled and has not passed since (${safeNames})${park.mergeableState === "blocked" ? ", so GitHub will not merge this commit" : ""}.${cancelledRerun}${required} The automatic loop has stopped; a human needs to re-run the check (the task then auto-approves once it passes) or push a new commit, which re-arms the task.`
+      : park.reason === "ci-unfixable"
+        ? `The worker was sent back for a failing CI check on this task's PR (${safeNames}) and reported that no change to this PR can fix it: "${neutraliseCiHoldCommentText(park.workerReason ?? "")}".${required} Mullion has stopped re-running it. A human can approve the task and use "Merge anyway" if the check is not required, or fix the cause on the base branch and update this branch (which re-arms the task).`
+        : `A CI check is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing, and re-running the failed jobs did not clear it.${required} The automatic loop has stopped; a human needs to re-run the check or push a fix.`;
   await postReviewFindingsComment(app, task, project, { body });
 }
 
@@ -237,11 +264,7 @@ export async function holdRedCiWithoutProgress(
           )
           .run();
         if (counted.changes > 0) {
-          if (!ciRerunRequestedAt.has(task.id) && ciRerunRequestedAt.size >= MAX_CI_RERUN_ENTRIES) {
-            const oldest = ciRerunRequestedAt.keys().next().value;
-            if (oldest !== undefined) ciRerunRequestedAt.delete(oldest);
-          }
-          ciRerunRequestedAt.set(task.id, Date.now());
+          markRerunRequested(task.id);
           app.log.info(
             {
               taskId: task.id,
@@ -264,4 +287,137 @@ export async function holdRedCiWithoutProgress(
     mergeableState: current.mergeableState,
   });
   return true;
+}
+
+/**
+ * #3604 — the recovery path for auto-approve's `check-run-cancelled` hold.
+ *
+ * A cancelled check is not red (`isRedCheckConclusion` excludes it, so the
+ * red-CI return never sends the worker back for it), and `computeCiStatus`
+ * leaves it out of the aggregate, but GitHub's merge gate refuses the head
+ * until the job runs again. Usually a concurrency group cancelled it; nothing in
+ * the code is wrong, and nothing would ever re-run it. So, as for a red check
+ * the worker could not fix (`holdRedCiWithoutProgress`):
+ *
+ * 1. re-run the Actions run that OWNS each cancelled check (read from the
+ *    check's `details_url`, `rerunFailedJobs`), at most
+ *    `MAX_CI_RERUNS_PER_HEAD` times per head (`ciCancelledRerunHeadSha` /
+ *    `ciCancelledRerunCount`), spaced `CI_RERUN_SETTLE_MS` apart;
+ * 2. when GitHub refuses the rerun, the budget is spent, or no cancelled check
+ *    is an Actions run of this repo, park the task (`ci-cancelled`), with one PR
+ *    comment naming the checks. A human push re-arms it
+ *    (`reannounceCappedTasksAfterHumanPush`); a human re-run that passes lets
+ *    the auto-approve gate approve it.
+ *
+ * A rerun request that fails (rate limit, network) holds the tick without
+ * parking, so a blip never strands the task.
+ */
+export async function holdCancelledCi(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  current: { headSha: string; repoRef: GitHubRepoRef; mergeableState?: string },
+  cancelledChecks: { name: string; url?: string }[],
+): Promise<void> {
+  if (task.autoReturnCapAnnouncedAt !== null) return;
+  const lastRerunAt = ciRerunRequestedAt.get(task.id);
+  if (lastRerunAt !== undefined && Date.now() - lastRerunAt < CI_RERUN_SETTLE_MS) return;
+
+  const sameHead = task.ciCancelledRerunHeadSha === current.headSha;
+  const spent = sameHead ? task.ciCancelledRerunCount : 0;
+  const runIds = [
+    ...new Set(
+      cancelledChecks.flatMap((c) => {
+        const id = actionsRunIdFromCheckUrl(c.url, current.repoRef);
+        return id === undefined ? [] : [id];
+      }),
+    ),
+  ];
+  if (spent < MAX_CI_RERUNS_PER_HEAD && runIds.length > 0) {
+    // `dispatch`: re-running needs `actions: write` (see holdRedCiWithoutProgress).
+    const token = await resolveGitHubToken(app, current.repoRef, "dispatch");
+    if (token) {
+      let accepted = 0;
+      let failure: unknown;
+      for (const runId of runIds) {
+        try {
+          if (await rerunFailedJobs(token, current.repoRef.owner, current.repoRef.repo, runId)) {
+            accepted++;
+          }
+        } catch (err) {
+          failure = err;
+          app.log.warn(
+            { err, taskId: task.id, headSha: current.headSha, runId },
+            "task reconcile: could not ask GitHub to re-run the Actions run behind a cancelled check",
+          );
+        }
+      }
+      if (accepted === 0 && failure !== undefined) return;
+      if (accepted > 0) {
+        // CAS'd on the counter state read above, so two racing ticks cannot
+        // both spend the same attempt.
+        const counted = app.db
+          .update(tasks)
+          .set({ ciCancelledRerunHeadSha: current.headSha, ciCancelledRerunCount: spent + 1 })
+          .where(
+            and(
+              eq(tasks.id, task.id),
+              eq(tasks.status, "reviewing"),
+              task.ciCancelledRerunHeadSha === null
+                ? isNull(tasks.ciCancelledRerunHeadSha)
+                : eq(tasks.ciCancelledRerunHeadSha, task.ciCancelledRerunHeadSha),
+              eq(tasks.ciCancelledRerunCount, task.ciCancelledRerunCount),
+            ),
+          )
+          .run();
+        if (counted.changes > 0) {
+          markRerunRequested(task.id);
+          app.log.info(
+            {
+              taskId: task.id,
+              headSha: current.headSha,
+              checks: cancelledChecks.map((c) => c.name),
+              runs: accepted,
+              attempt: spent + 1,
+            },
+            "task reconcile: a check is cancelled on the head — re-ran the Actions run that owns it",
+          );
+        }
+        return;
+      }
+    }
+  }
+
+  await parkRedCiForHuman(app, task, project, {
+    reason: "ci-cancelled",
+    headSha: current.headSha,
+    redChecks: cancelledChecks,
+    mergeableState: current.mergeableState,
+    // An accepted re-run of this head is what spent an attempt.
+    rerunAttempted: spent > 0,
+  });
+}
+
+/**
+ * #3604 — a `ci-cancelled` park whose check now passes (a human re-ran it): lift
+ * the park before the approval lands. Approving does not clear a review-loop
+ * reason, so without this a done task would keep claiming a cancelled check
+ * needs a human. CAS'd on the reason, so a park a newer write replaced stays.
+ */
+export function releaseCancelledCiPark(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+): void {
+  if (task.needsHumanReason !== "ci-cancelled") return;
+  app.db
+    .update(tasks)
+    .set({ autoReturnCapAnnouncedAt: null, ...CLEARED_NEEDS_HUMAN })
+    .where(
+      and(
+        eq(tasks.id, task.id),
+        eq(tasks.status, "reviewing"),
+        eq(tasks.needsHumanReason, "ci-cancelled"),
+      ),
+    )
+    .run();
 }

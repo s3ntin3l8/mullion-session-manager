@@ -16,18 +16,20 @@ export type NeedsHumanReason =
   | "ci-status-stalled"
   | "ci-unfixable"
   | "ci-still-red"
+  | "ci-cancelled"
   | "review-inconclusive"
   | "rate-limited"
   | "worker-not-started";
 
-/** The two review-loop reasons that name a red CI check (`ciHoldNote` carries
- * the check names and, for `ci-unfixable`, the worker's reason). Unlike the
- * round-cap reasons they are shown even while the task still holds an approval,
- * which is exactly when they happen (a CI fix keeps the approval). */
+/** The review-loop reasons that name a parked CI check — red, or (#3604
+ * `ci-cancelled`) cancelled and not re-run (`ciHoldNote` carries the check
+ * names and, for `ci-unfixable`, the worker's reason). Unlike the round-cap
+ * reasons they are shown even while the task still holds an approval, which is
+ * exactly when they happen (a CI fix keeps the approval). */
 export function isCiHoldReason(
   reason: NeedsHumanReason | null | undefined,
-): reason is "ci-unfixable" | "ci-still-red" {
-  return reason === "ci-unfixable" || reason === "ci-still-red";
+): reason is "ci-unfixable" | "ci-still-red" | "ci-cancelled" {
+  return reason === "ci-unfixable" || reason === "ci-still-red" || reason === "ci-cancelled";
 }
 
 /** The card-sized stand-in for a `ciHoldNote`: the failing check's name when
@@ -46,6 +48,16 @@ export function ciHoldNoteSummary(note: string | null | undefined): string | nul
 /** What a human can do about a parked red check. */
 export const CI_HOLD_HINT =
   'Approve the task, then use "Merge anyway" if the failing check is not required. If it is required, fix the cause on the base branch and update this branch, which re-arms the task.';
+
+/** What a human can do about a parked cancelled check (#3604): nothing is
+ * broken, the check just has to run again. */
+export const CI_CANCELLED_HINT =
+  "Re-run the cancelled check on GitHub; the task approves itself once it passes. Pushing a new commit also re-arms the task.";
+
+/** The hint for a parked CI check, by reason. */
+export function ciHoldHint(reason: NeedsHumanReason | null | undefined): string {
+  return reason === "ci-cancelled" ? CI_CANCELLED_HINT : CI_HOLD_HINT;
+}
 
 /** The reasons tied to a merge that cannot proceed. Unlike the review-loop
  * reasons they do not depend on the round cap or its announce stamp. */
@@ -81,6 +93,10 @@ export function needsHumanText(
       return note
         ? `CI still red after the worker and two reruns: ${note}`
         : "CI still red after the worker and two reruns";
+    case "ci-cancelled":
+      return note
+        ? `a CI check was cancelled and has not passed since: ${note}`
+        : "a CI check was cancelled and has not passed since";
     case "review-inconclusive":
       return "the review ended without a verdict twice — retry the review or review by hand";
     case "no-progress":

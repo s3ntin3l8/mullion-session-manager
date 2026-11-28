@@ -712,6 +712,13 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   anyway** (it applies to that commit only; a new push voids it). If it is
   required, fix the cause on the base branch and update the PR's branch, which
   re-arms the task.
+- `ci-cancelled` — a CI check was cancelled (typically by a newer run
+  in the same concurrency group) and never ran again (GitHub will not merge the
+  commit while a cancelled check is required), and re-running its Actions run
+  (up to twice) did not clear it, or GitHub refused the re-run, or the check is
+  not an Actions run of the repository.
+  Re-run the check on GitHub: the task approves itself once it passes. Pushing a
+  new commit also re-arms the task.
 - `review-inconclusive` — both review attempts (the first and the automatic
   re-run) ended without a verdict. Click **Retry review**, or review the PR by
   hand.
