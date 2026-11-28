@@ -75,7 +75,9 @@ sessions run unattended, and a `.env` usually carries the project's dev
 secrets. Neither do the worktrees setup and scaffold generation cut. One
 exception remains: a Claude Code child that a Task Master session spawned
 registers its own sub-agent worktree hook _with_ the copy, because the
-adapter only sees the session's own `taskId`, and a child carries none.
+adapter only sees the session's own `taskId`, and a child carries none
+(the `WorktreeCreate` row in [`agent-hooks.md`](agent-hooks.md) describes
+the hook and its `create --no-include` form).
 
 Only the main checkout's own `.worktreeinclude` counts: a branch cannot widen
 the list for itself, and the list takes effect once the main checkout has it.
