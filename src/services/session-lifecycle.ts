@@ -31,6 +31,7 @@ import {
   cleanupPreviewWorktree,
   type CreateWorktreeResult,
 } from "./git-worktree.js";
+import { checkoutDockBranch, logWorktreeCreateFailure } from "./dock-branch-checkout.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveBackend, warnHostError, type SpawnOpts } from "./session-backend.js";
 import { previewRemover } from "./checkout-removal.js";
@@ -273,13 +274,16 @@ export async function resolveWorktreeCwd(
   const seed = intent.branchName && intent.branchName.length > 0 ? intent.branchName : seedHint;
   try {
     // Only called when baseRef is known to be present (guarded by caller)
-    return await resolveBackend(app, hostId).createWorktree(
+    const result = await resolveBackend(app, hostId).createWorktree(
       baseCwd,
       intent.baseRef!,
       seed,
       intent.branchName,
       include,
     );
+    // Issue #3620 — git's reason on the primary too, naming the host.
+    if (!result.created) logWorktreeCreateFailure(app, hostId, baseCwd, intent, result);
+    return result;
   } catch (err) {
     // Split the same way logPreviewWorktreeHostError (below) and
     // killSession already do: a HostRequestError means the agent is up and
@@ -1454,39 +1458,18 @@ async function prepareWorktree(
     };
   }
   if (worktree?.branch) {
-    // Issue #345 — dock-preview worktrees now work on remote hosts too:
-    // checkoutBranchWorktree, the worktreeRefresh sync tick, and cleanup
-    // are all routed through resolveBackend. Wrapped in try/catch (unlike
-    // the old local-only call, where the underlying runGit never rejects):
-    // a remote checkoutBranchWorktree can genuinely throw
-    // (HostUnreachableError/HostRequestError, same as every other
-    // resolveBackend() call reachable for a remote host — see killSession's
-    // own "must never surface as a 500" comment below).
-    let result;
-    try {
-      result = await resolveBackend(app, placement.hostId).checkoutBranchWorktree(
-        cwd ?? projectRootOnHost,
-        worktree.branch,
-        include(),
-      );
-    } catch (err) {
-      app.log.warn(
-        { hostId: placement.hostId, err },
-        "checkoutBranchWorktree: host unreachable or rejected the request",
-      );
-      if (isOutcomeUnknown(err)) {
-        return {
-          ok: false,
-          result: {
-            ok: false,
-            reason: "outcome-unknown",
-            detail: err instanceof Error ? err.message : String(err),
-          },
-        };
-      }
-      return fail("worktree-failed");
+    // Issue #3620 — ensured on that host first, and git's reason on failure;
+    // issue #345 — on whichever host the session is placed.
+    const result = await checkoutDockBranch(
+      app,
+      placement.hostId,
+      cwd ?? projectRootOnHost,
+      worktree.branch,
+      include(),
+    );
+    if (!result.ok) {
+      return { ok: false, result: { ok: false, reason: result.reason, detail: result.detail } };
     }
-    if (!result) return fail("worktree-failed");
     // Checks out an EXISTING branch detached — nothing to delete but the
     // directory.
     // The worktree is created on the PLACEMENT host (issue #1724) — the

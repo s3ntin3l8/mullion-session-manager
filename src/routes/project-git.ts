@@ -28,6 +28,7 @@ import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { getRemoteHostClient } from "../services/remote-host-client.js";
 import { resolveSessionCwdTargets } from "../services/session-cwd-targets.js";
 import { loadScopedProject } from "../services/session-git-scope.js";
+import { parseHostCwds } from "../services/host-cwds.js";
 import type { HostGitResult, HostHistoryValue } from "../services/host-git.js";
 import {
   resolveHostGitCommit,
@@ -733,15 +734,31 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
   // frontend only calls this when Source Control is opened (git-refs.ts's own
   // doc comment on why). Same "widget just doesn't render" 204 degradation
   // as /git-status.
-  app.get<{ Params: { id: string }; Querystring: { sessionId?: string; detail?: string } }>(
+  app.get<{
+    Params: { id: string };
+    Querystring: { sessionId?: string; detail?: string; hostId?: string };
+  }>(
     "/api/projects/:id/git-branches",
     { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
 
-      const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
-      if (!project) return reply;
+      const { hostId, sessionId } = request.query;
+      if (hostId !== undefined && sessionId !== undefined) {
+        return reply.badRequest("Specify either hostId or sessionId, not both");
+      }
+      const scoped = await loadScopedProject(app, projectId, sessionId, reply);
+      if (!scoped) return reply;
+      // Issue #3620 — `hostId` lists the branches of the project's checkout
+      // on THAT host (the Dock's "Run on" another host): the project's own
+      // host's local branches are not what that host can check out.
+      let project = scoped;
+      if (hostId !== undefined && hostId !== scoped.hostId) {
+        const cwdOnHost = parseHostCwds(scoped.hostCwds)[hostId];
+        if (!cwdOnHost) return reply.badRequest("Host is not a checkout of this project");
+        project = { ...scoped, hostId, cwd: cwdOnHost };
+      }
 
       // Issue #442 — opt-in isMerged enrichment (extra base-resolution +
       // `git branch --merged` spawns), set only by Source Control's own

@@ -45,6 +45,16 @@ const DETACHED_REFS: GitBranchesResult = {
   remoteBranches: [],
 };
 
+// The Mac's clone: `feature-x` is a branch it has too.
+const MAC_REFS: GitBranchesResult = {
+  branches: [
+    { name: "main", isCurrent: true },
+    { name: "feature-x", isCurrent: false },
+  ],
+  worktrees: [{ path: "/Users/x/aurora", branch: "main", isMain: true }],
+  remoteBranches: ["origin/main"],
+};
+
 let controls: unknown[];
 let previewsEnabled: boolean;
 // The Browser quick pick's running entries (services/browser-destinations.ts).
@@ -102,6 +112,8 @@ describe("Dock header and rows (#3589)", () => {
           : jsonResponse(destinationPreviewStatus, { error: "Previews are off" }),
       "GET /api/server-info": () => jsonResponse(200, { ...SERVER_INFO_FIXTURE, previewsEnabled }),
       "GET /api/projects/:id/dock": () => jsonResponse(200, controls),
+      // #3620 — the Mac's own branches, for a row that starts or runs there.
+      "GET /api/projects/:id/git-branches": () => jsonResponse(200, MAC_REFS),
       "GET /api/projects/:id/github": () => jsonResponse(204),
       "GET /api/projects/:id/github/prs": () => jsonResponse(204),
     });

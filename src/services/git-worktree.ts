@@ -236,9 +236,8 @@ export interface WorktreeResult {
 // the base ref exists" message regardless of what actually went wrong.
 // Mirrors git-branch-delete.ts's DeleteBranchResult shape exactly — same
 // `{ <verb>ed, reason?, detail? }` idiom, same truncated-stderr posture for
-// the catch-all reason. `checkoutBranchWorktree` has the identical `null`
-// defect but is left out of this change to keep the diff scoped to the
-// launcher/promote path that #677 was actually filed against.
+// the catch-all reason. `checkoutBranchWorktree` had the identical `null`
+// defect until #3620 (`CheckoutWorktreeFailure` below).
 export type CreateWorktreeReason =
   | "invalid-cwd"
   | "invalid-base-ref"
@@ -272,6 +271,42 @@ export interface CreateWorktreeResult {
   branch?: string;
   reason?: CreateWorktreeReason;
   detail?: string;
+  /** Issue #3620 — the git command that failed, for the warn log lines on
+   * the host that ran it and on the primary. Absent on an older agent. */
+  command?: string;
+}
+
+/**
+ * Issue #3620 — git's stderr cut down for an API message and a log line: the
+ * LAST few non-empty lines (git prints its `fatal:` reason last, after any
+ * hints), capped from the end. Empty when git printed nothing.
+ */
+export function gitStderrTail(stderr: string, maxLines = 3, maxChars = 300): string {
+  const lines = stderr
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
+  const tail = lines.slice(-maxLines).join("\n");
+  return tail.length > maxChars ? tail.slice(tail.length - maxChars) : tail;
+}
+
+/** Issue #3620 — why `checkoutBranchWorktree` could not check `branch` out:
+ * git's stderr (`gitStderrTail`) and the command that produced it. The
+ * success shape (`WorktreeResult`) has no `failed` key, so `"failed" in r`
+ * tells the two apart; `null` stays the detail-less failure an older agent
+ * (one that predates `reportFailure`) still answers. */
+export interface CheckoutWorktreeFailure {
+  failed: true;
+  detail: string;
+  command: string;
+}
+
+export type CheckoutWorktreeResult = WorktreeResult | CheckoutWorktreeFailure | null;
+
+export function isCheckoutFailure(
+  result: CheckoutWorktreeResult,
+): result is CheckoutWorktreeFailure {
+  return result !== null && "failed" in result && result.failed === true;
 }
 
 /** Classifies a failed `git worktree add`'s stderr into a CreateWorktreeReason.
@@ -385,15 +420,9 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
   // --set-upstream" prompt a plain new branch gets. Now that the base-ref
   // pickers default to `origin/<default>` rather than the current local
   // branch, this is load-bearing, not just hardening.
-  const result = await runGit(projectRoot, [
-    "worktree",
-    "add",
-    "--no-track",
-    "-b",
-    branch,
-    worktreePath,
-    baseRef,
-  ]);
+  const args = ["worktree", "add", "--no-track", "-b", branch, worktreePath, baseRef];
+  const command = `git ${args.join(" ")}`;
+  const result = await runGit(projectRoot, args);
   if (result.code !== 0) {
     if (result.code === null) {
       // Hermes review, this PR — runGit's `child.on("error")` handler also
@@ -403,18 +432,19 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
       // is still running when the timer fires), so non-empty stderr here
       // means this was a spawn error, not a timeout — classify it as such
       // instead of dropping the detail under a misleading "timeout" reason.
-      const trimmedStderr = result.stderr.trim();
-      if (trimmedStderr.length > 0) {
-        return { created: false, reason: "create-failed", detail: trimmedStderr.slice(0, 300) };
+      const tail = gitStderrTail(result.stderr);
+      if (tail.length > 0) {
+        return { created: false, reason: "create-failed", detail: tail, command };
       }
-      return { created: false, reason: "timeout" };
+      return { created: false, reason: "timeout", command };
     }
     const reason = classifyCreateFailure(result.stderr);
-    const trimmedStderr = result.stderr.trim();
+    const tail = gitStderrTail(result.stderr);
     return {
       created: false,
       reason,
-      detail: trimmedStderr.length > 0 ? trimmedStderr.slice(0, 300) : undefined,
+      detail: tail.length > 0 ? tail : undefined,
+      command,
     };
   }
   if (opts.copyWorktreeInclude) await copyWorktreeIncludeFromMain(projectRoot, worktreePath);
@@ -438,29 +468,45 @@ const DOCK_PREVIEW_PREFIX = "dock-preview-";
  * Prunes stale worktree registrations first — a crash or manual `rm -rf` of
  * a previous preview's directory leaves `git worktree add` refusing to reuse
  * that path forever otherwise, unlike a live "already checked out" conflict,
- * which `--detach` alone already avoids without needing `--force`. Returns
- * `null` when `cwd` isn't a git repo, the branch doesn't resolve, or the git
- * call fails; never throws.
+ * which `--detach` alone already avoids without needing `--force`. Returns a
+ * `CheckoutWorktreeFailure` carrying git's stderr (#3620) when `cwd` isn't a
+ * git repo, the branch doesn't resolve, or the git call fails; never throws.
  */
 export async function checkoutBranchWorktree(
   cwd: string,
   branch: string,
   { copyWorktreeInclude = false }: { copyWorktreeInclude?: boolean } = {},
-): Promise<WorktreeResult | null> {
-  if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes("..")) return null;
-  if (branch.length === 0 || branch.startsWith("-")) return null;
+): Promise<WorktreeResult | CheckoutWorktreeFailure> {
+  const refuse = (detail: string, command = "(not run)"): CheckoutWorktreeFailure => ({
+    failed: true,
+    detail,
+    command,
+  });
+  if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes(".."))
+    return refuse(`cwd "${cwd}" is not a valid absolute path`);
+  if (branch.length === 0 || branch.startsWith("-"))
+    return refuse(`"${branch}" is not a branch name`);
   const projectRoot = path.resolve(cwd);
 
   const baseDir = path.join(projectRoot, ".mullion-worktrees");
-  if (!isSafeAbsolutePath(baseDir)) return null;
+  if (!isSafeAbsolutePath(baseDir)) return refuse(`"${baseDir}" is not a valid absolute path`);
 
   const worktreePath = dockPreviewWorktreePath(projectRoot, branch);
 
   ensureExcluded(projectRoot, baseDir);
 
   await runGit(projectRoot, ["worktree", "prune"]);
-  const result = await runGit(projectRoot, ["worktree", "add", "--detach", worktreePath, branch]);
-  if (result.code !== 0) return null;
+  const args = ["worktree", "add", "--detach", worktreePath, branch];
+  const result = await runGit(projectRoot, args);
+  if (result.code !== 0) {
+    // Issue #3620 — git's own reason, not a bare null: "invalid reference:
+    // <branch>" is how a branch this clone does not have reads.
+    const tail = gitStderrTail(result.stderr);
+    return refuse(
+      tail.length > 0 ? tail : result.code === null ? "git timed out" : "git worktree add failed",
+      `git ${args.join(" ")}`,
+    );
+  }
   // Only after a successful add: a leftover directory makes the add fail, so
   // a re-used or stale preview is never copied over.
   if (copyWorktreeInclude) await copyWorktreeIncludeFromMain(projectRoot, worktreePath);

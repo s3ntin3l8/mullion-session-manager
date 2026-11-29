@@ -617,6 +617,8 @@ const GIT_FIELD_DEFS = {
     items: { type: "integer", minimum: 1, maximum: 65535 },
     maxItems: 4096,
   },
+  // Issue #3620 — the dock checkout's opt-in to git's stderr on a failure.
+  reportFailure: { type: "boolean" },
 } satisfies Record<string, FieldSchema>;
 
 type GitFieldName = keyof typeof GIT_FIELD_DEFS;
@@ -675,6 +677,10 @@ export interface GitWorktreeCheckoutBody {
   cwd: string;
   branch: string;
   copyWorktreeInclude?: boolean;
+  /** Issue #3620 — answer a git failure with `CheckoutWorktreeFailure`
+   * (git's stderr) instead of null. Opt-in: an older primary reads any
+   * truthy answer as a worktree. */
+  reportFailure?: boolean;
 }
 
 // Issue #345 — the agent-side counterpart of checkoutBranchWorktree, for a
@@ -683,7 +689,7 @@ export interface GitWorktreeCheckoutBody {
 // branch from a baseRef).
 export const gitWorktreeCheckoutSchema = schemaFor({
   required: ["cwd", "branch"],
-  optional: ["copyWorktreeInclude"],
+  optional: ["copyWorktreeInclude", "reportFailure"],
 });
 
 export interface GitWorktreeForceRemoveBody {

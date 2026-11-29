@@ -275,6 +275,21 @@ describe("internal routes: git worktree and branch operations", () => {
       expect(badBranch.statusCode).toBe(200);
       expect(badBranch.json()).toBeNull();
 
+      // #3620 — a primary that asks for it gets git's reason and the command;
+      // one that does not (an older primary) keeps the null above.
+      const withReason = await app.inject({
+        method: "POST",
+        url: "/internal/git-worktree/checkout",
+        headers: { authorization: `Bearer ${TOKEN}` },
+        payload: { cwd, branch: "no-such-branch", reportFailure: true },
+      });
+      expect(withReason.statusCode).toBe(200);
+      expect(withReason.json()).toMatchObject({
+        failed: true,
+        detail: expect.stringMatching(/invalid reference: no-such-branch/),
+        command: expect.stringMatching(/^git worktree add --detach .* no-such-branch$/),
+      });
+
       const outsideCwd = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/checkout",

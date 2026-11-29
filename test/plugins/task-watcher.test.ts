@@ -174,10 +174,10 @@ describe("taskWatcherPlugin: boot-time orphan worktree sweep (6.8/#283)", () => 
 
   it("never touches a dock-preview worktree — only the mullion-task- naming prefix is in scope", async () => {
     const cwd = createGitRepo();
-    const { checkoutBranchWorktree, createWorktree } =
+    const { checkoutBranchWorktree, createWorktree, isCheckoutFailure } =
       await import("../../src/services/git-worktree.js");
     const preview = await checkoutBranchWorktree(cwd, "main");
-    expect(preview).not.toBeNull();
+    if (isCheckoutFailure(preview)) throw new Error(preview.detail);
     // An actual orphan in the same project, used purely as a completion
     // signal for the fire-and-forget sweep (see waitUntil's own comment) —
     // its removal proves the sweep has run and finished for this project,
@@ -194,7 +194,7 @@ describe("taskWatcherPlugin: boot-time orphan worktree sweep (6.8/#283)", () => 
     await app.ready();
     await waitUntil(() => !fs.existsSync(orphanPath));
 
-    expect(fs.existsSync(preview!.path)).toBe(true);
+    expect(fs.existsSync(preview.path)).toBe(true);
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 

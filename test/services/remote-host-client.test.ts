@@ -1360,7 +1360,8 @@ describe("RemoteHostClient", () => {
       expect.objectContaining({
         method: "POST",
         headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-        body: JSON.stringify({ cwd: "/x/y", branch: "main" }),
+        // #3620 — always asks for git's reason on a failure.
+        body: JSON.stringify({ cwd: "/x/y", branch: "main", reportFailure: true }),
       }),
     );
   });

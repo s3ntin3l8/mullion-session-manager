@@ -9,6 +9,7 @@ import type {
 import { useDashboardStore } from "../store/index.js";
 import { CheckoutPrepareError } from "../store/slices/sessions.js";
 import { useShallow } from "zustand/react/shallow";
+import { useAsyncData } from "../hooks/useAsyncData.js";
 import type { DockerStatusPresentation } from "../dockerServiceStatus.js";
 import { dockerServiceStatus, isUpdateStillAvailable } from "../dockerServiceStatus.js";
 import type { CustomSelectOption } from "../ui/CustomSelect.js";
@@ -27,6 +28,8 @@ import {
   resolveSelectedValue,
   runningSessionFor,
   runsDevServer,
+  dockBranchOptions,
+  type DockBranchOption,
 } from "./dockHelpers.js";
 import type { DockerStackGroup } from "./dockHelpers.js";
 import { DOCKER_STACK_SESSION_NAME_PREFIX } from "../../../src/shared/constants.js";
@@ -560,10 +563,36 @@ export function useDockProject(
   const branches = gitRefs?.branches ?? [];
   const mainCheckout = worktrees.find((w) => w.isMain) ?? worktrees[0];
 
-  const branchesWithWorktrees = new Set(worktrees.map((w) => w.branch).filter((b) => b !== null));
-  const branchOptions = branches
-    .filter((b) => !branchesWithWorktrees.has(b.name))
-    .map((b) => ({ label: `${b.name} (preview)`, value: `branch:${b.name}`, branch: b.name }));
+  // #3620 — a Start on another host lists what THAT host can check out: its
+  // branches and origin's, fetched when the target changes (not on the
+  // poll — the route is rate-limited), never this host's local list.
+  const remoteTargetHostId =
+    project && targetHostId !== undefined && targetHostId !== project.hostId
+      ? targetHostId
+      : undefined;
+  const [targetRefs, setTargetRefs] = useState<{
+    hostId: string;
+    refs: GitBranchesResult | null;
+  } | null>(null);
+  useAsyncData(
+    () => api.getProjectGitBranches(projectId, false, remoteTargetHostId),
+    (refs) => setTargetRefs({ hostId: remoteTargetHostId!, refs: refs ?? null }),
+    () => setTargetRefs({ hostId: remoteTargetHostId!, refs: null }),
+    [projectId, remoteTargetHostId],
+    { enabled: remoteTargetHostId !== undefined },
+  );
+  const branchOptions = dockBranchOptions({
+    branches,
+    worktrees,
+    ...(remoteTargetHostId !== undefined
+      ? {
+          target: {
+            refs: targetRefs?.hostId === remoteTargetHostId ? targetRefs.refs : undefined,
+            ownHostLabel: hostLabel(project?.hostId),
+          },
+        }
+      : {}),
+  });
   const worktreeOptions = worktrees
     .filter((wt) => !isDockPreviewPath(wt.path))
     .map((wt) => ({
@@ -571,8 +600,11 @@ export function useDockProject(
       value: wt.path,
       branch: wt.branch ?? "",
     }));
-  const allOptions = [...worktreeOptions, ...branchOptions];
-  const showSelector = allOptions.length > 1;
+  const allOptions: DockBranchOption[] = [...worktreeOptions, ...branchOptions];
+  // On another host the field also says which checkout runs there (#3589),
+  // so it shows even when that host offers no branch besides its main one.
+  const showSelector =
+    allOptions.length > 1 || (remoteTargetHostId !== undefined && allOptions.length > 0);
 
   const runningFor = (control: DockControl) => runningSessionFor(control, dockSessions);
 
@@ -904,12 +936,17 @@ export function useDockProject(
     const effectiveWorktreeRefresh =
       control.worktreeRefresh ?? settings.dock?.defaultWorktreeRefresh ?? false;
 
-    const optionValues = new Set(allOptions.map((o) => o.value));
+    // A disabled branch (#3620: only on the project's own host) is listed,
+    // never selected: a remembered pick of it falls back like a gone one.
+    const optionValues = new Set(allOptions.filter((o) => !o.disabled).map((o) => o.value));
     const selectedValue = resolveSelectedValue({
       running,
       storedValue: dockControlWorktrees?.[control.id],
       optionValues,
-      refsLoaded: gitRefs !== undefined || gitRefsLoaded,
+      refsLoaded:
+        remoteTargetHostId !== undefined
+          ? targetRefs?.hostId === remoteTargetHostId
+          : gitRefs !== undefined || gitRefsLoaded,
       mainCheckoutPath: mainCheckout?.path,
       controlCwd: control.cwd,
     });

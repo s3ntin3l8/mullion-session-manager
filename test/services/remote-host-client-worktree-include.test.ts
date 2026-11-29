@@ -41,12 +41,17 @@ describe("RemoteHostClient worktree RPCs carry copyWorktreeInclude", () => {
   it("on /internal/git-worktree/checkout", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ path: "/p", branch: "main" }));
     await client().resolveCheckoutBranchWorktree("/x", "main", { copyWorktreeInclude: true });
-    expect(sentBody()).toEqual({ cwd: "/x", branch: "main", copyWorktreeInclude: true });
+    expect(sentBody()).toEqual({
+      cwd: "/x",
+      branch: "main",
+      copyWorktreeInclude: true,
+      reportFailure: true,
+    });
   });
 
   it("not at all when the caller does not ask", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ path: "/p", branch: "main" }));
     await client().resolveCheckoutBranchWorktree("/x", "main");
-    expect(sentBody()).toEqual({ cwd: "/x", branch: "main" });
+    expect(sentBody()).toEqual({ cwd: "/x", branch: "main", reportFailure: true });
   });
 });
