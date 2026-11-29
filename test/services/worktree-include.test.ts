@@ -10,6 +10,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
   checkoutBranchWorktree,
+  isCheckoutFailure,
   createWorktree,
   removeWorktreeIfClean,
   resumeTaskWorktree,
@@ -20,6 +21,7 @@ import {
   mainCheckoutRoot,
 } from "../../src/services/worktree-include.js";
 import { gitEnv } from "../../src/services/git-env.js";
+import { checkoutOk } from "../helpers/preview-worktree.js";
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnv() }).trim();
@@ -125,7 +127,7 @@ describe("resumeTaskWorktree", () => {
 
 describe("checkoutBranchWorktree (Dock branch previews)", () => {
   it("copies when asked, and the preview's live sync leaves the copy alone", async () => {
-    const res = await checkoutBranchWorktree(repo, "feature", { copyWorktreeInclude: true });
+    const res = await checkoutOk(repo, "feature", { copyWorktreeInclude: true });
     expect(res).not.toBeNull();
     const wt = res!.path;
     expect(fs.readFileSync(envIn(wt), "utf8")).toBe("SECRET=1");
@@ -142,16 +144,20 @@ describe("checkoutBranchWorktree (Dock branch previews)", () => {
   });
 
   it("does not copy over a preview that is already there", async () => {
-    const first = await checkoutBranchWorktree(repo, "feature", { copyWorktreeInclude: true });
+    const first = await checkoutOk(repo, "feature", { copyWorktreeInclude: true });
     fs.writeFileSync(envIn(first!.path), "EDITED=1");
     // A second checkout of the same branch lands on the same path: git refuses
     // it, so nothing is re-copied over the edited file.
-    expect(await checkoutBranchWorktree(repo, "feature", { copyWorktreeInclude: true })).toBeNull();
+    expect(
+      isCheckoutFailure(
+        await checkoutBranchWorktree(repo, "feature", { copyWorktreeInclude: true }),
+      ),
+    ).toBe(true);
     expect(fs.readFileSync(envIn(first!.path), "utf8")).toBe("EDITED=1");
   });
 
   it("copies nothing by default", async () => {
-    const res = await checkoutBranchWorktree(repo, "feature");
+    const res = await checkoutOk(repo, "feature");
     expect(fs.existsSync(envIn(res!.path))).toBe(false);
   });
 });

@@ -59,6 +59,7 @@ import { uploadInbound, downloadInbound } from "./remote-host-file-streams.js";
 import { RemoteHostTransport, type HostCredentials } from "./remote-host-transport.js";
 import type { PromoteDecision } from "../shared/promote-decision.js";
 import type {
+  CheckoutWorktreeResult,
   ClearOrphanedTaskWorktreeResult,
   ClearStalePreviewWorktreeResult,
   CommitWipChangesResult,
@@ -802,13 +803,17 @@ export class RemoteHostClient {
     cwd: string,
     branch: string,
     opts?: WorktreeIncludeOpts,
-  ): Promise<{ path: string; branch: string } | null> {
+  ): Promise<CheckoutWorktreeResult> {
     return this.request(
       "/internal/git-worktree/checkout",
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cwd, branch, ...opts }),
+        // Issue #3620 — `reportFailure` asks for git's stderr instead of a
+        // bare null. An agent that predates it strips the field (ajv's
+        // removeAdditional) and keeps answering null, which callers still
+        // read as a detail-less failure.
+        body: JSON.stringify({ cwd, branch, ...opts, reportFailure: true }),
       },
       GIT_WORKTREE_REQUEST_TIMEOUT_MS,
     );

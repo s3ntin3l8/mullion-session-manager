@@ -8,6 +8,7 @@ import {
 import { readCiUnfixableFile } from "../services/task-ci-unfixable-file.js";
 import {
   checkoutBranchWorktree,
+  isCheckoutFailure,
   clearOrphanedTaskWorktree,
   clearStalePreviewWorktree,
   ensureLocalBranch,
@@ -453,13 +454,29 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
       if (resolvedCwd === null) return;
       // The copy runs HERE, on the host that cut the worktree, from this
       // host's own main checkout (worktree-include.ts).
-      return await createWorktree({
+      const result = await createWorktree({
         cwd: resolvedCwd,
         baseRef,
         seed,
         branchName,
         copyWorktreeInclude,
       });
+      if (!result.created) {
+        // Issue #3620 — the agent's own record of git's reason; the primary
+        // logs its copy too, with the host it asked.
+        app.log.warn(
+          {
+            cwd: resolvedCwd,
+            branch: branchName,
+            baseRef,
+            command: result.command,
+            reason: result.reason,
+            stderr: result.detail,
+          },
+          "git worktree create failed",
+        );
+      }
+      return result;
     },
   );
 
@@ -496,10 +513,20 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
     "/internal/git-worktree/checkout",
     { ...INTERNAL_RATE_LIMIT, schema: gitWorktreeCheckoutSchema },
     async (request, reply) => {
-      const { cwd, branch, copyWorktreeInclude } = request.body;
+      const { cwd, branch, copyWorktreeInclude, reportFailure } = request.body;
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
-      return await checkoutBranchWorktree(resolvedCwd, branch, { copyWorktreeInclude });
+      const result = await checkoutBranchWorktree(resolvedCwd, branch, { copyWorktreeInclude });
+      if (!isCheckoutFailure(result)) return result;
+      // Issue #3620 — git's reason, logged here on the host that ran git and
+      // returned to a primary that asked for it (`reportFailure`). A primary
+      // that predates the field reads anything truthy as a worktree, so it
+      // still gets the bare null it understands.
+      app.log.warn(
+        { cwd: resolvedCwd, branch, command: result.command, stderr: result.detail },
+        "git worktree checkout failed",
+      );
+      return reportFailure === true ? result : null;
     },
   );
 

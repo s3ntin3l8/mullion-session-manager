@@ -1,4 +1,6 @@
 import {
+  checkoutBranchWorktree,
+  isCheckoutFailure,
   removeWorktree,
   trackPreviewWorktree,
   type PreviewWorktreeInfo,
@@ -17,4 +19,12 @@ export function trackLocalPreviewWorktree(
   };
   trackPreviewWorktree(sessionId, tracked);
   return tracked;
+}
+
+/** A checkout the test expects to succeed (#3620: a failure is now git's
+ * reason, not null). */
+export async function checkoutOk(...args: Parameters<typeof checkoutBranchWorktree>) {
+  const result = await checkoutBranchWorktree(...args);
+  if (isCheckoutFailure(result)) throw new Error(`checkout failed: ${result.detail}`);
+  return result;
 }

@@ -5,6 +5,9 @@ import { SelectMenu } from "./SelectMenu.js";
 export interface CustomSelectOption {
   value: string;
   label: string;
+  /** Listed but not pickable (#3620: a branch the target host cannot check
+   * out) — neither a click nor Enter selects it. */
+  disabled?: boolean;
 }
 
 export function CustomSelect({
@@ -108,8 +111,9 @@ export function CustomSelect({
     });
   }
 
-  function selectOption(optValue: string) {
-    onChange(optValue);
+  function selectOption(option: CustomSelectOption) {
+    if (option.disabled) return;
+    onChange(option.value);
     closeMenu();
   }
 
@@ -143,7 +147,7 @@ export function CustomSelect({
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       if (open && activeIndex >= 0 && activeIndex < visibleOptions.length) {
-        selectOption(visibleOptions[activeIndex].value);
+        selectOption(visibleOptions[activeIndex]);
       } else {
         openMenu();
       }
@@ -183,7 +187,7 @@ export function CustomSelect({
     if (e.key === "Enter") {
       e.preventDefault();
       if (activeIndex >= 0 && activeIndex < visibleOptions.length) {
-        selectOption(visibleOptions[activeIndex].value);
+        selectOption(visibleOptions[activeIndex]);
       }
       return;
     }
@@ -241,7 +245,7 @@ export function CustomSelect({
         options={visibleOptions}
         value={value}
         activeIndex={activeIndex}
-        onPick={(i) => selectOption(visibleOptions[i]!.value)}
+        onPick={(i) => selectOption(visibleOptions[i]!)}
         header={
           <>
             {searchable && (

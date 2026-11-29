@@ -101,10 +101,17 @@ export const gitApi = {
   // defaults to off so store.ts's refreshGitRefs call site (the 60s
   // background poll) stays literally unchanged and keeps paying for
   // exactly the one for-each-ref spawn it always has.
-  getProjectGitBranches: (projectId: number, detail?: boolean) =>
-    request<GitBranchesResult | undefined>(
-      `/api/projects/${projectId}/git-branches${detail ? "?detail=1" : ""}`,
-    ),
+  // `hostId` (#3620) lists the project's checkout on that host instead of on
+  // its own one (the Dock's "Run on" another host).
+  getProjectGitBranches: (projectId: number, detail?: boolean, hostId?: string) => {
+    const params = [
+      ...(detail ? ["detail=1"] : []),
+      ...(hostId !== undefined ? [`hostId=${encodeURIComponent(hostId)}`] : []),
+    ];
+    return request<GitBranchesResult | undefined>(
+      `/api/projects/${projectId}/git-branches${params.length > 0 ? `?${params.join("&")}` : ""}`,
+    );
+  },
 
   // Batch branches + open-PR list (issue #1007): replaces store/slices/
   // git.ts's former one-request-pair-per-project fan-out (22 requests for

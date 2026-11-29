@@ -1,4 +1,12 @@
-import type { DockControl, DockerServiceInfo, Project, Session } from "../api/index.js";
+import type {
+  DockControl,
+  DockerServiceInfo,
+  GitBranchInfo,
+  GitBranchesResult,
+  GitWorktreeInfo,
+  Project,
+  Session,
+} from "../api/index.js";
 import { STORAGE_KEYS, readJSON, writeJSON } from "../lib/persistedState.js";
 import { legacyDotClass, statusTone } from "../lib/statusTone.js";
 
@@ -876,11 +884,14 @@ export const REMOTE_CHECKOUT_VALUE_PREFIX = "remote-checkout:";
  */
 export function remoteSelectorDisplay(params: {
   selectedValue: string;
-  options: Array<{ value: string; label: string; branch?: string }>;
+  options: Array<{ value: string; label: string; branch?: string; disabled?: boolean }>;
   running: Session | undefined;
   remote: boolean;
   remoteHostRoot: string | undefined;
-}): { value: string; options: Array<{ value: string; label: string; branch?: string }> } {
+}): {
+  value: string;
+  options: Array<{ value: string; label: string; branch?: string; disabled?: boolean }>;
+} {
   const { selectedValue, options, running, remote, remoteHostRoot } = params;
   if (!remote || !running) return { value: selectedValue, options };
   const selected = options.find((o) => o.value === selectedValue);
@@ -929,4 +940,87 @@ export function runsDevServer(
   const rowPort =
     control.port ?? (soleCommand ? devServerPort(project.detectedDevServerPort) : null);
   return rowPort === devPort;
+}
+
+/** A branch preview in a dock row's selector: `branch:<name>`. */
+export interface DockBranchOption {
+  label: string;
+  value: string;
+  branch: string;
+  disabled?: boolean;
+}
+
+function upstreamGoneSuffix(branch: GitBranchInfo): string {
+  return branch.upstreamGone ? " — upstream gone" : "";
+}
+
+/**
+ * #3620 — the branch previews a dock row offers, for the host the Start runs
+ * on. On the project's own host: its local branches without a worktree of
+ * their own. On another host (`target`): what THAT host can check out — its
+ * own local branches, plus origin's branches (the start fetches one first),
+ * never the project host's local branches, which that host does not have; a
+ * branch only the project's host has is listed disabled, saying so. While
+ * the target host's list is loading or could not be read (`refs` undefined or
+ * null) it offers none rather than the project host's list. A branch whose
+ * upstream is gone (merged and deleted) says so on either host.
+ */
+export function dockBranchOptions(params: {
+  branches: GitBranchInfo[];
+  worktrees: GitWorktreeInfo[];
+  target?: {
+    refs: GitBranchesResult | null | undefined;
+    ownHostLabel: string;
+    /** The project host's view of origin (`origin/<name>`): a branch pushed
+     * from here that the target host has not fetched yet is still startable
+     * there, since the start fetches it first. */
+    ownRemoteBranches?: string[];
+  };
+}): DockBranchOption[] {
+  const { branches, worktrees, target } = params;
+  const checkedOut = (wts: GitWorktreeInfo[]) =>
+    new Set(wts.map((w) => w.branch).filter((b): b is string => b !== null));
+  const preview = (b: GitBranchInfo): DockBranchOption => ({
+    label: `${b.name} (preview)${upstreamGoneSuffix(b)}`,
+    value: `branch:${b.name}`,
+    branch: b.name,
+  });
+  if (!target) {
+    const own = checkedOut(worktrees);
+    return branches.filter((b) => !own.has(b.name)).map(preview);
+  }
+  const refs = target.refs;
+  if (!refs) return [];
+  const hostCheckedOut = checkedOut(refs.worktrees);
+  const hostLocal = new Set(refs.branches.map((b) => b.name));
+  const options = refs.branches.filter((b) => !hostCheckedOut.has(b.name)).map(preview);
+  const fromOrigin = new Set<string>();
+  for (const remote of refs.remoteBranches) {
+    if (!remote.startsWith("origin/")) continue;
+    const name = remote.slice("origin/".length);
+    if (name === "HEAD" || name.length === 0) continue;
+    fromOrigin.add(name);
+    if (hostLocal.has(name) || hostCheckedOut.has(name)) continue;
+    options.push({ label: `${name} (from origin)`, value: `branch:${name}`, branch: name });
+  }
+  const ownOrigin = new Set(
+    (target.ownRemoteBranches ?? [])
+      .filter((r) => r.startsWith("origin/"))
+      .map((r) => r.slice("origin/".length)),
+  );
+  for (const b of branches) {
+    if (hostLocal.has(b.name) || fromOrigin.has(b.name) || hostCheckedOut.has(b.name)) continue;
+    const pushed = ownOrigin.has(b.name) || (b.upstream === `origin/${b.name}` && !b.upstreamGone);
+    if (pushed) {
+      options.push({ label: `${b.name} (from origin)`, value: `branch:${b.name}`, branch: b.name });
+      continue;
+    }
+    options.push({
+      label: `${b.name} — only on ${target.ownHostLabel}; push it first${upstreamGoneSuffix(b)}`,
+      value: `branch:${b.name}`,
+      branch: b.name,
+      disabled: true,
+    });
+  }
+  return options;
 }

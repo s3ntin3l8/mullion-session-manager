@@ -9,6 +9,7 @@ import type {
 import { useDashboardStore } from "../store/index.js";
 import { CheckoutPrepareError } from "../store/slices/sessions.js";
 import { useShallow } from "zustand/react/shallow";
+import { useAsyncData } from "../hooks/useAsyncData.js";
 import type { DockerStatusPresentation } from "../dockerServiceStatus.js";
 import { dockerServiceStatus, isUpdateStillAvailable } from "../dockerServiceStatus.js";
 import type { CustomSelectOption } from "../ui/CustomSelect.js";
@@ -27,6 +28,8 @@ import {
   resolveSelectedValue,
   runningSessionFor,
   runsDevServer,
+  dockBranchOptions,
+  type DockBranchOption,
 } from "./dockHelpers.js";
 import type { DockerStackGroup } from "./dockHelpers.js";
 import { DOCKER_STACK_SESSION_NAME_PREFIX } from "../../../src/shared/constants.js";
@@ -186,6 +189,9 @@ export interface DockHostPicker {
    * host they run on; empty when nothing runs and it picks the next start's. */
   lockedBy: string[];
 }
+
+/** #3620 — how long a failed read of another host's branches waits to retry. */
+const TARGET_REFS_RETRY_MS = 15_000;
 
 export function useDockProject(
   projectId: number,
@@ -560,10 +566,53 @@ export function useDockProject(
   const branches = gitRefs?.branches ?? [];
   const mainCheckout = worktrees.find((w) => w.isMain) ?? worktrees[0];
 
-  const branchesWithWorktrees = new Set(worktrees.map((w) => w.branch).filter((b) => b !== null));
-  const branchOptions = branches
-    .filter((b) => !branchesWithWorktrees.has(b.name))
-    .map((b) => ({ label: `${b.name} (preview)`, value: `branch:${b.name}`, branch: b.name }));
+  // #3620 — a Start on another host lists what THAT host can check out: its
+  // branches and origin's, fetched when the target changes (not on the
+  // poll — the route is rate-limited), never this host's local list.
+  const remoteTargetHostId =
+    project && targetHostId !== undefined && targetHostId !== project.hostId
+      ? targetHostId
+      : undefined;
+  // A failed read (a 429, a host still waking up) is retried, and until one
+  // lands the list counts as not loaded: a remembered branch stays selected
+  // instead of falling back to the main checkout.
+  const [targetRefs, setTargetRefs] = useState<{
+    hostId: string;
+    refs: GitBranchesResult | null;
+    failed: boolean;
+  } | null>(null);
+  const [targetRefsAttempt, setTargetRefsAttempt] = useState(0);
+  useAsyncData(
+    () => api.getProjectGitBranches(projectId, false, remoteTargetHostId),
+    (refs) => setTargetRefs({ hostId: remoteTargetHostId!, refs: refs ?? null, failed: false }),
+    () => setTargetRefs({ hostId: remoteTargetHostId!, refs: null, failed: true }),
+    [projectId, remoteTargetHostId, targetRefsAttempt],
+    { enabled: remoteTargetHostId !== undefined },
+  );
+  const targetRefsFailed =
+    targetRefs !== null && targetRefs.hostId === remoteTargetHostId && targetRefs.failed;
+  // Keyed on the read itself, not the derived flag: each failed read is a new
+  // `targetRefs` object, so a retry that fails too arms the next one.
+  useEffect(() => {
+    if (!targetRefsFailed) return;
+    const timer = setTimeout(() => setTargetRefsAttempt((n) => n + 1), TARGET_REFS_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [targetRefsFailed, targetRefs]);
+  const targetRefsLoaded =
+    targetRefs !== null && targetRefs.hostId === remoteTargetHostId && !targetRefs.failed;
+  const branchOptions = dockBranchOptions({
+    branches,
+    worktrees,
+    ...(remoteTargetHostId !== undefined
+      ? {
+          target: {
+            refs: targetRefsLoaded ? targetRefs.refs : undefined,
+            ownHostLabel: hostLabel(project?.hostId),
+            ownRemoteBranches: gitRefs?.remoteBranches ?? [],
+          },
+        }
+      : {}),
+  });
   const worktreeOptions = worktrees
     .filter((wt) => !isDockPreviewPath(wt.path))
     .map((wt) => ({
@@ -571,8 +620,11 @@ export function useDockProject(
       value: wt.path,
       branch: wt.branch ?? "",
     }));
-  const allOptions = [...worktreeOptions, ...branchOptions];
-  const showSelector = allOptions.length > 1;
+  const allOptions: DockBranchOption[] = [...worktreeOptions, ...branchOptions];
+  // On another host the field also says which checkout runs there (#3589),
+  // so it shows even when that host offers no branch besides its main one.
+  const showSelector =
+    allOptions.length > 1 || (remoteTargetHostId !== undefined && allOptions.length > 0);
 
   const runningFor = (control: DockControl) => runningSessionFor(control, dockSessions);
 
@@ -788,7 +840,7 @@ export function useDockProject(
   useEffect(() => {
     const setWorktree = useDashboardStore.getState().setDockControlWorktree;
     if (!setWorktree) return;
-    const opts = new Set(allOptions.map((o) => o.value));
+    const opts = new Set(allOptions.filter((o) => !o.disabled).map((o) => o.value));
     for (const control of configuredControls) {
       const running = runningFor(control);
       if (!running) {
@@ -806,7 +858,7 @@ export function useDockProject(
       setWorktree(projectId, control.id, remembered);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- controls/sessions/gitRefs are the stable state inputs from which configuredControls/runningFor/allOptions are derived; dockControlWorktrees is omitted because this effect only writes to it and need not re-run on manual picks (syncedSessionByControlRef is what prevents clobbering an in-flight pick).
-  }, [projectId, controls, sessions, gitRefs]);
+  }, [projectId, controls, sessions, gitRefs, targetRefs]);
 
   const handleCheckUpdate = async (control: DockControl) => {
     try {
@@ -904,12 +956,17 @@ export function useDockProject(
     const effectiveWorktreeRefresh =
       control.worktreeRefresh ?? settings.dock?.defaultWorktreeRefresh ?? false;
 
-    const optionValues = new Set(allOptions.map((o) => o.value));
+    // A disabled branch (#3620: only on the project's own host) is listed,
+    // never selected: a remembered pick of it falls back like a gone one.
+    const optionValues = new Set(allOptions.filter((o) => !o.disabled).map((o) => o.value));
     const selectedValue = resolveSelectedValue({
       running,
       storedValue: dockControlWorktrees?.[control.id],
       optionValues,
-      refsLoaded: gitRefs !== undefined || gitRefsLoaded,
+      refsLoaded:
+        remoteTargetHostId !== undefined
+          ? targetRefsLoaded
+          : gitRefs !== undefined || gitRefsLoaded,
       mainCheckoutPath: mainCheckout?.path,
       controlCwd: control.cwd,
     });

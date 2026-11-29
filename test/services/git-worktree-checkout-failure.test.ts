@@ -1,0 +1,117 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  checkoutBranchWorktree,
+  createWorktree,
+  gitStderrTail,
+  isCheckoutFailure,
+} from "../../src/services/git-worktree.js";
+import { gitEnv } from "../../src/services/git-env.js";
+import { checkoutFailureDetail } from "../../src/services/dock-branch-checkout.js";
+import { RemoteHostClient } from "../../src/services/remote-host-client.js";
+
+// Issue #3620 — a checkout or worktree git refuses reports git's own reason
+// (the tail of its stderr) and the command, on every host, instead of a bare
+// null that every caller turned into "Failed to create worktree".
+
+function git(cwd: string, args: string[]) {
+  execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() });
+}
+
+describe("gitStderrTail", () => {
+  it("keeps the last lines, where git prints its fatal reason", () => {
+    const stderr = "hint: one\nhint: two\n\nPreparing worktree\nfatal: invalid reference: x\n";
+    expect(gitStderrTail(stderr)).toBe(
+      "hint: two\nPreparing worktree\nfatal: invalid reference: x",
+    );
+  });
+
+  it("caps from the end, so the reason survives a long message", () => {
+    const tail = gitStderrTail(`${"a".repeat(500)}\nfatal: no`, 3, 20);
+    expect(tail).toHaveLength(20);
+    expect(tail.endsWith("fatal: no")).toBe(true);
+  });
+
+  it("is empty when git printed nothing", () => {
+    expect(gitStderrTail("\n  \n")).toBe("");
+  });
+});
+
+describe("git's reason from a failed checkout or create", () => {
+  let repo: string;
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), "git-checkout-failure-"));
+    git(repo, ["init", "-b", "main"]);
+    fs.writeFileSync(path.join(repo, "a.txt"), "a");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-m", "initial", "--no-verify"]);
+  });
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("checkoutBranchWorktree: a branch the clone does not have", async () => {
+    const result = await checkoutBranchWorktree(repo, "feat-tasks-mode");
+    if (!isCheckoutFailure(result)) throw new Error("expected a failure");
+    expect(result.detail).toMatch(/invalid reference: feat-tasks-mode/);
+    expect(result.command).toMatch(/^git worktree add --detach .*dock-preview-.* feat-tasks-mode$/);
+  });
+
+  it("createWorktree: the command beside git's reason", async () => {
+    const result = await createWorktree({ cwd: repo, baseRef: "no-such-ref", seed: "s1" });
+    expect(result).toMatchObject({
+      created: false,
+      reason: "no-such-ref",
+      detail: expect.stringMatching(/invalid reference: no-such-ref/),
+      command: expect.stringMatching(/^git worktree add --no-track -b mullion\/s1 .* no-such-ref$/),
+    });
+  });
+});
+
+describe("checkoutFailureDetail", () => {
+  const failure = { failed: true as const, detail: "fatal: bad", command: "git x" };
+
+  it("names a ref the host lacks and could not fetch, then git's reason", () => {
+    expect(checkoutFailureDetail("b", "macbook", true, failure)).toBe(
+      "b is not in macbook's clone and could not be fetched from origin — fatal: bad",
+    );
+    expect(checkoutFailureDetail("b", "macbook", true, null)).toBe(
+      "b is not in macbook's clone and could not be fetched from origin",
+    );
+  });
+
+  it("says when an older host sent no reason", () => {
+    expect(checkoutFailureDetail("b", "macbook", false, null)).toBe(
+      "could not check out b on macbook (the host did not report git's reason)",
+    );
+  });
+});
+
+describe("RemoteHostClient checkout", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("passes git's reason through when the agent sends one", async () => {
+    const failure = { failed: true, detail: "fatal: invalid reference: x", command: "git x" };
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(failure), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const client = new RemoteHostClient({
+      hostId: "h1",
+      baseUrl: "http://example.invalid:1234/",
+      token: "tok",
+    });
+    await expect(client.resolveCheckoutBranchWorktree("/x/y", "x")).resolves.toEqual(failure);
+  });
+});

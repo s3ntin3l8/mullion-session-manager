@@ -131,6 +131,20 @@ not stored: a fresh Dock starts on the project's own placement again.
   inside it in the same directory there. A linked worktree exists here only, so
   starting one on another host is refused with a message; pick a branch preview
   instead, which is cut on that host.
+- With another host chosen, the branch previews listed are **that host's**
+  (#3620): its own local branches, plus origin's branches (`(from origin)`),
+  read from the host's agent when the choice changes
+  (`GET /api/projects/:id/git-branches?hostId=<host>`). A branch only this
+  host's clone has is listed disabled, `only on <host>; push it first`. A
+  branch whose upstream was deleted (merged, say) reads `upstream gone`, on
+  either host. A start fetches the branch from origin on that host first when
+  its clone lacks it (the branch preview's ensure step), and a checkout git
+  refuses is reported with git's own reason — the last lines of its stderr,
+  e.g. `x is not in <host>'s clone and could not be fetched from origin —
+fatal: invalid reference: x` —
+  in the toast and in a warn log line on both the agent and the primary
+  (host, checkout, branch and the git command). An agent older than this
+  reports only that the checkout failed.
 - A launch that fails on the host (a directory that does not exist there, say)
   is reported with the host's own reason, as a toast, and the control stays
   off. A control that exits within two minutes of its start (other than with

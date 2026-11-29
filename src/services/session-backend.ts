@@ -43,6 +43,7 @@ import {
   removeWorktreeIfClean,
   resumeTaskWorktree,
   syncWorktree,
+  type CheckoutWorktreeResult,
   type ClearOrphanedTaskWorktreeResult,
   type CreateWorktreeResult,
   type PruneWorktreesResult,
@@ -333,7 +334,7 @@ export interface SessionBackend {
     cwd: string,
     branch: string,
     opts?: WorktreeIncludeOpts,
-  ): Promise<WorktreeResult | null>;
+  ): Promise<CheckoutWorktreeResult>;
   // Issue #345 — force-removes a dock-preview worktree (`git worktree
   // remove --force`) on whichever host owns it. Distinct from
   // removeWorktreeIfClean below (never `--force`) — an HMR dev server
@@ -689,7 +690,7 @@ class LocalBackend implements SessionBackend {
     cwd: string,
     branch: string,
     opts?: WorktreeIncludeOpts,
-  ): Promise<WorktreeResult | null> {
+  ): Promise<CheckoutWorktreeResult> {
     return checkoutBranchWorktree(cwd, branch, opts);
   }
 
@@ -1138,7 +1139,7 @@ class RemoteBackend implements SessionBackend {
     cwd: string,
     branch: string,
     opts?: WorktreeIncludeOpts,
-  ): Promise<WorktreeResult | null> {
+  ): Promise<CheckoutWorktreeResult> {
     return this.changedWorktrees(
       "worktree checkout",
       this.client.resolveCheckoutBranchWorktree(cwd, branch, opts),

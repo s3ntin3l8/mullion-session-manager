@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
   checkoutBranchWorktree,
+  isCheckoutFailure,
   clearOrphanedTaskWorktree,
   cleanupPreviewWorktree,
   commitWipChanges,
@@ -28,7 +29,7 @@ import {
   syncWorktree,
   trackPreviewWorktree,
 } from "../../src/services/git-worktree.js";
-import { trackLocalPreviewWorktree } from "../helpers/preview-worktree.js";
+import { checkoutOk, trackLocalPreviewWorktree } from "../helpers/preview-worktree.js";
 import { listWorktrees } from "../../src/services/git-refs.js";
 import { gitEnv } from "../../src/services/git-env.js";
 import { clearGitStatusCacheForTests } from "../../src/services/git-status.js";
@@ -301,30 +302,32 @@ describe("checkoutBranchWorktree", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("returns null for a non-git-repo directory", async () => {
+  it("reports git's reason for a non-git-repo directory", async () => {
     const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), "non-git-"));
     try {
-      expect(await checkoutBranchWorktree(nonGit, "main")).toBeNull();
+      const result = await checkoutBranchWorktree(nonGit, "main");
+      expect(isCheckoutFailure(result)).toBe(true);
+      expect(result).toMatchObject({ detail: expect.stringMatching(/not a git repository/i) });
     } finally {
       fs.rmSync(nonGit, { recursive: true, force: true });
     }
   });
 
-  it("returns null for a relative cwd", async () => {
+  it("refuses a relative cwd", async () => {
     const relative = path.relative(process.cwd(), tmpDir);
-    expect(await checkoutBranchWorktree(relative, "main")).toBeNull();
+    expect(isCheckoutFailure(await checkoutBranchWorktree(relative, "main"))).toBe(true);
   });
 
-  it("returns null for an empty branch name", async () => {
-    expect(await checkoutBranchWorktree(tmpDir, "")).toBeNull();
+  it("refuses an empty branch name", async () => {
+    expect(isCheckoutFailure(await checkoutBranchWorktree(tmpDir, ""))).toBe(true);
   });
 
   it("rejects a branch name starting with '-'", async () => {
-    expect(await checkoutBranchWorktree(tmpDir, "-x")).toBeNull();
+    expect(isCheckoutFailure(await checkoutBranchWorktree(tmpDir, "-x"))).toBe(true);
   });
 
   it("creates a preview worktree under .mullion-worktrees with hash suffix", async () => {
-    const result = await checkoutBranchWorktree(tmpDir, "main");
+    const result = await checkoutOk(tmpDir, "main");
     expect(result).not.toBeNull();
     expect(result?.branch).toBe("main");
     expect(result?.path).toMatch(/dock-preview-main-[0-9a-f]{6}$/);
@@ -338,12 +341,12 @@ describe("checkoutBranchWorktree", () => {
     // the entire point of using --detach instead of the old --force, which
     // only worked here because it overrode git's "already checked out
     // elsewhere" safeguard rather than avoiding the conflict altogether.
-    const result = await checkoutBranchWorktree(tmpDir, "main");
+    const result = await checkoutOk(tmpDir, "main");
     expect(result).not.toBeNull();
   });
 
   it("checks out the preview with a DETACHED HEAD, not a real branch checkout", async () => {
-    const result = await checkoutBranchWorktree(tmpDir, "main");
+    const result = await checkoutOk(tmpDir, "main");
     expect(result).not.toBeNull();
     // The returned `branch` is the preview's *intent* — which branch this is
     // previewing — even though HEAD itself is detached.
@@ -377,7 +380,7 @@ describe("checkoutBranchWorktree", () => {
     fs.writeFileSync(path.join(tmpDir, "b.txt"), "b");
     commitAll(tmpDir, "feature commit");
 
-    const result = await checkoutBranchWorktree(tmpDir, "feature/my-feature");
+    const result = await checkoutOk(tmpDir, "feature/my-feature");
     expect(result).not.toBeNull();
     expect(fs.existsSync(result?.path ?? "")).toBe(true);
 
@@ -390,8 +393,8 @@ describe("checkoutBranchWorktree", () => {
     git(tmpDir, ["checkout", "-b", "feature--foo"]);
     git(tmpDir, ["checkout", "main"]);
 
-    const r1 = await checkoutBranchWorktree(tmpDir, "feature/foo");
-    const r2 = await checkoutBranchWorktree(tmpDir, "feature--foo");
+    const r1 = await checkoutOk(tmpDir, "feature/foo");
+    const r2 = await checkoutOk(tmpDir, "feature--foo");
     // Both should succeed with different paths (hash suffix disambiguates)
     expect(r1).not.toBeNull();
     expect(r2).not.toBeNull();
@@ -399,13 +402,13 @@ describe("checkoutBranchWorktree", () => {
   });
 
   it("adds .mullion-worktrees to .git/info/exclude", async () => {
-    await checkoutBranchWorktree(tmpDir, "main");
+    await checkoutOk(tmpDir, "main");
     const exclude = fs.readFileSync(path.join(tmpDir, ".git", "info", "exclude"), "utf8");
     expect(exclude).toContain("/.mullion-worktrees/");
   });
 
   it("recovers from a stale worktree registration left behind by a manual rm -rf (crash recovery)", async () => {
-    const first = await checkoutBranchWorktree(tmpDir, "main");
+    const first = await checkoutOk(tmpDir, "main");
     expect(first).not.toBeNull();
     // Simulate a crash: the directory is gone, but `.git/worktrees/<name>`
     // still remembers it — without the pre-add `worktree prune`, git refuses
@@ -413,7 +416,7 @@ describe("checkoutBranchWorktree", () => {
     // of this branch.
     fs.rmSync(first!.path, { recursive: true, force: true });
 
-    const second = await checkoutBranchWorktree(tmpDir, "main");
+    const second = await checkoutOk(tmpDir, "main");
     expect(second).not.toBeNull();
     expect(second?.path).toBe(first?.path);
     expect(fs.existsSync(second!.path)).toBe(true);
@@ -435,7 +438,7 @@ describe("removeWorktree", () => {
   });
 
   it("removes a preview worktree created by checkoutBranchWorktree", async () => {
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(created).not.toBeNull();
 
     const removed = await removeWorktree(created!.path, tmpDir);
@@ -444,7 +447,7 @@ describe("removeWorktree", () => {
   });
 
   it("removes a dirty worktree with --force", async () => {
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(created).not.toBeNull();
 
     // Dirty the worktree with an uncommitted change
@@ -463,7 +466,7 @@ describe("removeWorktree", () => {
   });
 
   it("serializes a concurrent sync and removal on the same path instead of racing", async () => {
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(created).not.toBeNull();
 
     // Whichever order the two land in, neither call may reject (a rejection
@@ -503,7 +506,7 @@ describe("syncWorktree", () => {
   });
 
   it("follows local commits on the default branch with no remote configured at all", async () => {
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(created).not.toBeNull();
 
     fs.writeFileSync(path.join(tmpDir, "b.txt"), "b");
@@ -517,7 +520,7 @@ describe("syncWorktree", () => {
 
   it("follows an unpushed commit on a non-default branch with no upstream", async () => {
     git(tmpDir, ["checkout", "-b", "topic"]);
-    const created = await checkoutBranchWorktree(tmpDir, "topic");
+    const created = await checkoutOk(tmpDir, "topic");
     expect(created).not.toBeNull();
 
     fs.writeFileSync(path.join(tmpDir, "c.txt"), "c");
@@ -546,7 +549,7 @@ describe("syncWorktree", () => {
         git(tmpDir, ["remote", "add", "origin", staleOrigin]);
         git(tmpDir, ["fetch", "origin"]);
 
-        const preview = await checkoutBranchWorktree(tmpDir, "main");
+        const preview = await checkoutOk(tmpDir, "main");
         expect(preview).not.toBeNull();
 
         // The primary advances main locally (never pushed) and has
@@ -606,12 +609,12 @@ describe("syncWorktree", () => {
   });
 
   it("returns false for an empty branch name", async () => {
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(await syncWorktree(created!.path, "")).toBe(false);
   });
 
   it("rejects a branch name starting with '-'", async () => {
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(await syncWorktree(created!.path, "-x")).toBe(false);
   });
 });
@@ -661,7 +664,7 @@ describe("cleanupPreviewWorktree (pendingRemoval retry)", () => {
 
     // Re-point the tracked entry at a real, removable worktree and confirm
     // a second cleanup attempt succeeds and clears it from the map.
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(created).not.toBeNull();
     trackLocalPreviewWorktree(sessionId, {
       worktreePath: created!.path,
@@ -759,7 +762,7 @@ describe("preview worktree host-routed remove/sync closures (issue #345)", () =>
   });
 
   it("a local tracked preview is removed through its remove closure (git, for a local checkout)", async () => {
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(created).not.toBeNull();
     trackLocalPreviewWorktree(sessionId, {
       worktreePath: created!.path,
@@ -1224,7 +1227,7 @@ describe("removeListedWorktree (issue #442)", () => {
   });
 
   it("under force, stops tracking a matched dock-preview session BEFORE removing it (preview-registry fix)", async () => {
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(created).not.toBeNull();
     // A distinct, high sessionId avoids colliding with anything else
     // touching the shared module-level previewWorktrees map in this file.
@@ -1247,7 +1250,7 @@ describe("removeListedWorktree (issue #442)", () => {
   });
 
   it("re-tracks a matched dock-preview session when the force removal itself fails (Hermes review, PR #505)", async () => {
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(created).not.toBeNull();
     const sessionId = Math.floor(Math.random() * 1_000_000) + 800_000;
     const previewInfo = {
@@ -1279,7 +1282,7 @@ describe("removeListedWorktree (issue #442)", () => {
   });
 
   it("does not touch the preview registry on the safe (non-force) path", async () => {
-    const created = await checkoutBranchWorktree(tmpDir, "main");
+    const created = await checkoutOk(tmpDir, "main");
     expect(created).not.toBeNull();
     const sessionId = Math.floor(Math.random() * 1_000_000) + 800_000;
     trackLocalPreviewWorktree(sessionId, {
@@ -1386,7 +1389,7 @@ describe("listTaskWorktreeDirs", () => {
   it("lists only task-worktree-prefixed directories, ignoring dock-preview and other entries", async () => {
     const task = await createWorktree({ cwd: tmpDir, baseRef: "main", seed: "mullion/task-9" });
     expect(task).not.toBeNull();
-    const preview = await checkoutBranchWorktree(tmpDir, "main");
+    const preview = await checkoutOk(tmpDir, "main");
     expect(preview).not.toBeNull();
     fs.mkdirSync(path.join(tmpDir, ".mullion-worktrees", "not-a-worktree-dir"));
 
@@ -1456,7 +1459,7 @@ describe("pruneWorktrees (issue #283)", () => {
   });
 
   it("skips a worktree under .mullion-worktrees that isn't a task worktree (e.g. a dock preview)", async () => {
-    const preview = await checkoutBranchWorktree(tmpDir, "main");
+    const preview = await checkoutOk(tmpDir, "main");
     expect(preview).not.toBeNull();
 
     const result = await pruneWorktrees(tmpDir, [preview!.path]);

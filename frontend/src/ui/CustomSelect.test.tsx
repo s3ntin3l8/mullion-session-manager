@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { CustomSelect } from "./CustomSelect.js";
+import { CustomSelect, type CustomSelectOption } from "./CustomSelect.js";
 import {
   installFakeVisualViewport,
   uninstallFakeVisualViewport,
@@ -218,7 +218,7 @@ describe("ui/CustomSelect's searchable menu (issue #2495)", () => {
   });
 
   async function openSearchable(
-    options = OPTIONS,
+    options: CustomSelectOption[] = OPTIONS,
     props: { emptyMessage?: string; onChange?: (value: string) => void } = {},
   ) {
     const user = userEvent.setup();
@@ -286,6 +286,23 @@ describe("ui/CustomSelect's searchable menu (issue #2495)", () => {
     expect(onChange).toHaveBeenCalledWith("a");
     // The menu closes on the selection.
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("does not pick a disabled option with Enter (#3620)", async () => {
+    const onChange = vi.fn();
+    const user = await openSearchable(
+      [
+        { value: "a", label: "Alpha" },
+        { value: "b", label: "Beta — only on this server", disabled: true },
+      ],
+      { onChange },
+    );
+    await user.type(screen.getByRole("combobox"), "beta");
+    expect(screen.getByRole("option")).toHaveAttribute("aria-disabled", "true");
+
+    await user.keyboard("{Enter}");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
   });
 
   it("moves the highlight with the arrow keys over the filtered list", async () => {

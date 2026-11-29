@@ -255,6 +255,8 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           cwd: { type: "string", minLength: 1 },
           branch: { type: "string", minLength: 1 },
           copyWorktreeInclude: { type: "boolean" },
+          // #3620 — the opt-in to git's reason on a failed checkout.
+          reportFailure: { type: "boolean" },
         },
       },
     });
