@@ -1866,8 +1866,12 @@ export class Session {
         this.attention.cancelDeferred("apiError");
       }
 
-      // Not a delivered hook, so it does not prove the hook pipeline.
-      const quota = this.mcodeRateLimit?.report(data, this.lastTitle);
+      // Not a delivered hook, so it does not prove the hook pipeline. Skipped
+      // during our own redraw repaint: a restart's reattach repaints an old
+      // Failed screen, which must not re-arm the grace window.
+      const quota = this.redrawNudge.suppressingOutput
+        ? null
+        : this.mcodeRateLimit?.report(data, this.lastTitle);
       if (quota) this.emitHookEvent(quota, now, { provesHookPipeline: false });
 
       if (data !== "") {

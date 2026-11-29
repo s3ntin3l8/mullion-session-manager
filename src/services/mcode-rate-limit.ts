@@ -64,12 +64,15 @@ import type { StopFailureHookMessage } from "./hook-protocol.js";
 /** The label task-rate-limit-grace.ts keys off. Must match exactly. */
 export const MCODE_RATE_LIMIT_ERROR_TYPE = "rate_limit";
 
-/** mcode's title for a settled failed turn: the `Failed` status first, as in
- * its default `status | session-name | app-name` layout. */
-const FAILED_TITLE_RE = /^Failed \| /;
+/** mcode joins its title segments with ` | `. Its default order is
+ * `status | session-name | app-name`, but the order is user-configurable
+ * (`terminalTitle`), so the status is looked for as any whole segment. */
+const TITLE_SEPARATOR = " | ";
 
-/** mcode's title while a turn runs (its title map: `run: "Working"`). */
-const WORKING_TITLE_RE = /^Working \| /;
+/** True when one of the title's segments is exactly `status`. */
+function titleHasStatus(title: string | null, status: string): boolean {
+  return title !== null && title.split(TITLE_SEPARATOR).includes(status);
+}
 
 /** The fixed sentences mcode's error formatter prints for a quota or rate
  * limit (see the module header). Words may be split by a wrap or by a cursor
@@ -88,8 +91,14 @@ const CODE_RE = /Code: (\d+)/;
  * is enough to hold it across a repaint without growing per session. */
 const TAIL_LIMIT = 4096;
 
+/** mcode's title for a settled failed turn (its title map: `fail: "Failed"`). */
 export function mcodeTitleIsFailed(title: string | null): boolean {
-  return title !== null && FAILED_TITLE_RE.test(title);
+  return titleHasStatus(title, "Failed");
+}
+
+/** mcode's title while a turn runs (its title map: `run: "Working"`). */
+function mcodeTitleIsWorking(title: string | null): boolean {
+  return titleHasStatus(title, "Working");
 }
 
 /**
@@ -112,8 +121,8 @@ export class McodeRateLimitDetector {
   observe(chunk: string, title: string | null): string | null {
     if (title !== this.title) {
       const wasFailed = mcodeTitleIsFailed(this.title);
-      const wasWorking = this.title !== null && WORKING_TITLE_RE.test(this.title);
-      const isWorking = title !== null && WORKING_TITLE_RE.test(title);
+      const wasWorking = mcodeTitleIsWorking(this.title);
+      const isWorking = mcodeTitleIsWorking(title);
       if ((wasFailed && !mcodeTitleIsFailed(title)) || (isWorking && !wasWorking)) {
         this.tail = "";
         this.reported = false;

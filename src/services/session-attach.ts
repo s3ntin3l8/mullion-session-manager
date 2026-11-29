@@ -77,7 +77,7 @@ export function attachSocketToSession(
   );
 
   // The requested cols/rows above may have been floored by
-  // clampTerminalSize (MIN_TERMINAL_COLS/ROWS, pty-manager.ts) — echo the
+  // clampTerminalSize (MIN_TERMINAL_COLS/ROWS, terminal-size.ts) — echo the
   // post-clamp size the session actually applied so the frontend's xterm
   // grid never silently drifts from the PTY it's attached to (issue: small
   // panes ignoring input). Defined here (needs `session`, `socket`) but sent

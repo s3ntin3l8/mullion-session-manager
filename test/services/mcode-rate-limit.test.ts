@@ -34,6 +34,12 @@ describe("mcodeTitleIsFailed", () => {
     expect(mcodeTitleIsFailed("Failed tests in src | bash")).toBe(false);
     expect(mcodeTitleIsFailed(null)).toBe(false);
   });
+
+  it("finds the status in any segment, since mcode's title order is configurable", () => {
+    expect(mcodeTitleIsFailed("MCode | You are working task 1678788 | Failed")).toBe(true);
+    expect(mcodeTitleIsFailed("You are working task 1678788 | Failed")).toBe(true);
+    expect(mcodeTitleIsFailed("Failed")).toBe(true);
+  });
 });
 
 describe("McodeRateLimitDetector", () => {
@@ -79,13 +85,33 @@ describe("McodeRateLimitDetector", () => {
     );
   });
 
-  it("forgets a quota line once the title leaves Failed, even without a Working title", () => {
+  it("ends the episode when the title leaves Failed, even without a Working title", () => {
+    // Pins the leave-Failed reset: the next turn fails on its quota again
+    // without this detector ever seeing Working (e.g. both titles landed in
+    // one PTY read), and must be reported a second time.
     const detector = new McodeRateLimitDetector();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
-    // The next turn fails again without this detector ever seeing Working
-    // (e.g. both titles landed in one PTY read): the old line must not count.
     expect(detector.observe("", "Ready | session | MCode")).toBeNull();
+    expect(detector.observe(QUOTA_SCREEN, FAILED)).toBe(
+      "Usage limit reached. (mcode error code 42212)",
+    );
+  });
+
+  it("forgets a quota line painted before the next turn starts", () => {
+    // Pins the enter-Working reset: a quota line left on screen under Done
+    // must not classify the next turn's unrelated failure.
+    const detector = new McodeRateLimitDetector();
+    expect(detector.observe(QUOTA_SCREEN, DONE)).toBeNull();
+    expect(detector.observe("", WORKING)).toBeNull();
     expect(detector.observe(OTHER_FAILURE_SCREEN, FAILED)).toBeNull();
+  });
+
+  it("works with a reordered title", () => {
+    const detector = new McodeRateLimitDetector();
+    expect(detector.observe("", "MCode | session | Working")).toBeNull();
+    expect(detector.observe(QUOTA_SCREEN, "MCode | session | Failed")).toBe(
+      "Usage limit reached. (mcode error code 42212)",
+    );
   });
 
   it("catches a sentence split across two reads", () => {

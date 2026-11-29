@@ -89,6 +89,24 @@ describe("PtyManager mcode rate-limit detection", () => {
     expect(apiErrorPings).toHaveLength(1);
   });
 
+  it("does not report a Failed screen that Mullion's own redraw repainted", async () => {
+    // A restart's reattach calls requestRedraw(), and mcode repaints an old
+    // Failed turn; that must not re-arm the grace window.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const session = await spawn("mcode");
+      await vi.advanceTimersByTimeAsync(700 + 500); // flush the spawn-time nudge
+
+      session.requestRedraw();
+      fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);
+
+      expect(session.toInfo().errorState).toBe("idle");
+      expect(stopFailures(session)).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not count a synthesized stop_failure as a delivered hook", async () => {
     const session = await spawn("mcode");
     fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);
