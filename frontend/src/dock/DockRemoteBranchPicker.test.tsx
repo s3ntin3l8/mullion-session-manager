@@ -4,7 +4,7 @@
 // and origin's, never the project host's local-only ones (those are listed
 // disabled, saying so). Through the real bottom `<Dock>`.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Dock } from "../Dock.js";
 import { useDashboardStore } from "../store/index.js";
@@ -35,6 +35,8 @@ const OWN_REFS: GitBranchesResult = {
     { name: "main", isCurrent: true },
     { name: "feat-tasks-mode", isCurrent: false, upstreamGone: true },
     { name: "shared", isCurrent: false },
+    // Pushed from here; the Mac has not fetched since.
+    { name: "fresh", isCurrent: false, upstream: "origin/fresh" },
   ],
   worktrees: [{ path: "/home/x/aurora", branch: "main", isMain: true }],
   remoteBranches: ["origin/main", "origin/shared", "origin/pushed"],
@@ -50,6 +52,7 @@ const MAC_REFS: GitBranchesResult = {
 };
 
 let branchRequests: MockFetchCtx[];
+let branchStatus: number[];
 
 describe("Dock: the branch picker for another host (#3620)", () => {
   let createSession: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<Session>>>;
@@ -57,6 +60,7 @@ describe("Dock: the branch picker for another host (#3620)", () => {
   beforeEach(() => {
     localStorage.clear();
     branchRequests = [];
+    branchStatus = [];
     const { fetchMock } = mockFetch({
       "GET /api/projects/:id/dock": () =>
         jsonResponse(200, [{ id: "dev", title: "Dev server", command: "make dev" }]),
@@ -64,7 +68,8 @@ describe("Dock: the branch picker for another host (#3620)", () => {
       "GET /api/projects/:id/github/prs": () => jsonResponse(204),
       "GET /api/projects/:id/git-branches": (ctx) => {
         branchRequests.push(ctx);
-        return jsonResponse(200, MAC_REFS);
+        const status = branchStatus.shift() ?? 200;
+        return status === 200 ? jsonResponse(200, MAC_REFS) : jsonResponse(status, {});
       },
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -121,6 +126,9 @@ describe("Dock: the branch picker for another host (#3620)", () => {
         "mac-only (preview)",
         "shared (from origin)",
         "pushed (from origin)",
+        // Pushed from the project's host, not fetched on the Mac yet: the
+        // start fetches it there, so it is offered, not disabled.
+        "fresh (from origin)",
         "feat-tasks-mode — only on this server; push it first — upstream gone",
       ]),
     );
@@ -151,5 +159,28 @@ describe("Dock: the branch picker for another host (#3620)", () => {
     expect(createSession.mock.calls[0][2]).toEqual(
       expect.objectContaining({ worktree: { branch: "pushed" }, targetHostId: "mac" }),
     );
+  });
+  it("retries a failed read of the host's branches instead of offering none", async () => {
+    branchStatus = [503];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderDock();
+      await screen.findByText("Dev server");
+      dd.pickDropdownOption(
+        screen.getByRole("combobox", { name: "Run dock controls on host" }),
+        "mac",
+      );
+      await waitFor(() => expect(branchRequests).toHaveLength(1));
+      // The failure lands, then the retry timer fires. (No waitFor here: its
+      // own timeout runs on the faked clock.)
+      for (let i = 0; i < 20 && branchRequests.length < 2; i++) {
+        await act(() => vi.advanceTimersByTimeAsync(1_000));
+      }
+      expect(branchRequests).toHaveLength(2);
+      await userEvent.click(picker());
+      expect(await screen.findByRole("option", { name: "mac-only (preview)" })).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

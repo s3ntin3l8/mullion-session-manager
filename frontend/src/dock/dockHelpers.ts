@@ -971,6 +971,10 @@ export function dockBranchOptions(params: {
   target?: {
     refs: GitBranchesResult | null | undefined;
     ownHostLabel: string;
+    /** The project host's view of origin (`origin/<name>`): a branch pushed
+     * from here that the target host has not fetched yet is still startable
+     * there, since the start fetches it first. */
+    ownRemoteBranches?: string[];
   };
 }): DockBranchOption[] {
   const { branches, worktrees, target } = params;
@@ -999,8 +1003,18 @@ export function dockBranchOptions(params: {
     if (hostLocal.has(name) || hostCheckedOut.has(name)) continue;
     options.push({ label: `${name} (from origin)`, value: `branch:${name}`, branch: name });
   }
+  const ownOrigin = new Set(
+    (target.ownRemoteBranches ?? [])
+      .filter((r) => r.startsWith("origin/"))
+      .map((r) => r.slice("origin/".length)),
+  );
   for (const b of branches) {
     if (hostLocal.has(b.name) || fromOrigin.has(b.name) || hostCheckedOut.has(b.name)) continue;
+    const pushed = ownOrigin.has(b.name) || (b.upstream === `origin/${b.name}` && !b.upstreamGone);
+    if (pushed) {
+      options.push({ label: `${b.name} (from origin)`, value: `branch:${b.name}`, branch: b.name });
+      continue;
+    }
     options.push({
       label: `${b.name} — only on ${target.ownHostLabel}; push it first${upstreamGoneSuffix(b)}`,
       value: `branch:${b.name}`,

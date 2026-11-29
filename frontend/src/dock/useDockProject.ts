@@ -190,6 +190,9 @@ export interface DockHostPicker {
   lockedBy: string[];
 }
 
+/** #3620 — how long a failed read of another host's branches waits to retry. */
+const TARGET_REFS_RETRY_MS = 15_000;
+
 export function useDockProject(
   projectId: number,
   {
@@ -570,25 +573,40 @@ export function useDockProject(
     project && targetHostId !== undefined && targetHostId !== project.hostId
       ? targetHostId
       : undefined;
+  // A failed read (a 429, a host still waking up) is retried, and until one
+  // lands the list counts as not loaded: a remembered branch stays selected
+  // instead of falling back to the main checkout.
   const [targetRefs, setTargetRefs] = useState<{
     hostId: string;
     refs: GitBranchesResult | null;
+    failed: boolean;
   } | null>(null);
+  const [targetRefsAttempt, setTargetRefsAttempt] = useState(0);
   useAsyncData(
     () => api.getProjectGitBranches(projectId, false, remoteTargetHostId),
-    (refs) => setTargetRefs({ hostId: remoteTargetHostId!, refs: refs ?? null }),
-    () => setTargetRefs({ hostId: remoteTargetHostId!, refs: null }),
-    [projectId, remoteTargetHostId],
+    (refs) => setTargetRefs({ hostId: remoteTargetHostId!, refs: refs ?? null, failed: false }),
+    () => setTargetRefs({ hostId: remoteTargetHostId!, refs: null, failed: true }),
+    [projectId, remoteTargetHostId, targetRefsAttempt],
     { enabled: remoteTargetHostId !== undefined },
   );
+  const targetRefsFailed =
+    targetRefs !== null && targetRefs.hostId === remoteTargetHostId && targetRefs.failed;
+  useEffect(() => {
+    if (!targetRefsFailed) return;
+    const timer = setTimeout(() => setTargetRefsAttempt((n) => n + 1), TARGET_REFS_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [targetRefsFailed]);
+  const targetRefsLoaded =
+    targetRefs !== null && targetRefs.hostId === remoteTargetHostId && !targetRefs.failed;
   const branchOptions = dockBranchOptions({
     branches,
     worktrees,
     ...(remoteTargetHostId !== undefined
       ? {
           target: {
-            refs: targetRefs?.hostId === remoteTargetHostId ? targetRefs.refs : undefined,
+            refs: targetRefsLoaded ? targetRefs.refs : undefined,
             ownHostLabel: hostLabel(project?.hostId),
+            ownRemoteBranches: gitRefs?.remoteBranches ?? [],
           },
         }
       : {}),
@@ -820,7 +838,7 @@ export function useDockProject(
   useEffect(() => {
     const setWorktree = useDashboardStore.getState().setDockControlWorktree;
     if (!setWorktree) return;
-    const opts = new Set(allOptions.map((o) => o.value));
+    const opts = new Set(allOptions.filter((o) => !o.disabled).map((o) => o.value));
     for (const control of configuredControls) {
       const running = runningFor(control);
       if (!running) {
@@ -838,7 +856,7 @@ export function useDockProject(
       setWorktree(projectId, control.id, remembered);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- controls/sessions/gitRefs are the stable state inputs from which configuredControls/runningFor/allOptions are derived; dockControlWorktrees is omitted because this effect only writes to it and need not re-run on manual picks (syncedSessionByControlRef is what prevents clobbering an in-flight pick).
-  }, [projectId, controls, sessions, gitRefs]);
+  }, [projectId, controls, sessions, gitRefs, targetRefs]);
 
   const handleCheckUpdate = async (control: DockControl) => {
     try {
@@ -945,7 +963,7 @@ export function useDockProject(
       optionValues,
       refsLoaded:
         remoteTargetHostId !== undefined
-          ? targetRefs?.hostId === remoteTargetHostId
+          ? targetRefsLoaded
           : gitRefs !== undefined || gitRefsLoaded,
       mainCheckoutPath: mainCheckout?.path,
       controlCwd: control.cwd,
