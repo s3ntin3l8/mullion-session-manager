@@ -15,26 +15,38 @@ import { Skeleton } from "./ui/Skeleton.js";
 // is clipped off screen so the shell doesn't grow a visible "Loading…"
 // next to its title. The dialog stays unmarked too — it contains the
 // status, and a busy ancestor would defer the announcement.
-export function SettingsLoadingFallback({ onClose }: { onClose: () => void }) {
+//
+// `page`: the phone, where Settings is a page above the tab bar and not a
+// dialog (SettingsShell's `modal={false}`), so the shell has no close button
+// to flash before the real one arrives without it.
+export function SettingsLoadingFallback({
+  onClose,
+  page = false,
+}: {
+  onClose: () => void;
+  page?: boolean;
+}) {
   return (
     <div className="settings-backdrop" onClick={onClose}>
       <div
-        className="settings-modal"
+        className={`settings-modal${page ? " settings-page" : ""}`}
         onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
+        role={page ? "region" : "dialog"}
+        aria-modal={page ? undefined : "true"}
         aria-label="Settings"
       >
         <div className="settings-modal-header">
           <h2 className="settings-modal-title">Settings</h2>
-          <button
-            className="settings-modal-close"
-            style={{ marginLeft: "auto" }}
-            onClick={onClose}
-            aria-label="Close settings"
-          >
-            <CloseIcon size={15} />
-          </button>
+          {!page && (
+            <button
+              className="settings-modal-close"
+              style={{ marginLeft: "auto" }}
+              onClick={onClose}
+              aria-label="Close settings"
+            >
+              <CloseIcon size={15} />
+            </button>
+          )}
         </div>
         <span className="visually-hidden" role="status">
           Loading settings

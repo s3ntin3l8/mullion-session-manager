@@ -30,6 +30,12 @@ export interface SettingsShellProps<Id extends string> {
   /** Starts on the section's content rather than the phone's nav list. */
   startOnContent: boolean;
   phone?: boolean;
+  /** False where the frame is a page rather than a dialog: Settings on the
+   * phone ends above the tab bar (mobile.css's .settings-host) like the
+   * views beside it under "More", so it has no close button of its own (the
+   * tab bar and back leave it) and is a named region. Project settings covers
+   * the whole screen at every size and stays modal. */
+  modal?: boolean;
   backStack?: boolean;
   /** Above the nav items (Settings' search box). */
   navTop?: ReactNode;
@@ -65,6 +71,7 @@ export function SettingsShell<Id extends string>({
   listLabel,
   startOnContent,
   phone = false,
+  modal = true,
   backStack = false,
   navTop,
   navEmpty,
@@ -125,22 +132,39 @@ export function SettingsShell<Id extends string>({
   // link the (desktop-hidden) back chevron comes first in DOM order, and
   // focusing a `display: none` element is a silent no-op.
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  // Only while modal: on the phone the tab bar under Settings stays usable,
+  // so Tab must be able to leave the frame for it, as `aria-modal` says.
   const { onKeyDown: onTrapKeyDown } = useFocusTrap({
-    active: true,
+    active: modal,
     containerRef: modalRef,
     initialFocusRef: closeBtnRef,
   });
+  // Not modal: focus still moves in as the page opens (to its heading, there
+  // being no close button), and back to what opened it as it closes, but only
+  // when nothing else took it. A tab bar entry tapped to leave Settings
+  // focuses itself first and keeps the focus; the trap's own restore would
+  // have taken it back to the opener.
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (modal) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    titleRef.current?.focus();
+    return () => {
+      const active = document.activeElement;
+      if ((!active || active === document.body) && opener?.isConnected) opener.focus();
+    };
+  }, [modal]);
 
   return (
     <div className="settings-backdrop" onClick={onClose}>
       <PhoneBackEntry key={backKey} active={phone || backStack} onBack={onBack} />
       <div
         ref={modalRef}
-        className="settings-modal"
+        className={`settings-modal${modal ? "" : " settings-page"}`}
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={onTrapKeyDown}
-        role="dialog"
-        aria-modal="true"
+        onKeyDown={modal ? onTrapKeyDown : undefined}
+        role={modal ? "dialog" : "region"}
+        aria-modal={modal ? "true" : undefined}
         aria-label={title}
       >
         <div className="settings-modal-header">
@@ -157,19 +181,21 @@ export function SettingsShell<Id extends string>({
               <ChevronLeftIcon size={16} />
             </button>
           )}
-          <h2 className="settings-modal-title">
+          <h2 ref={titleRef} className="settings-modal-title" tabIndex={modal ? undefined : -1}>
             {/* Phone drill-down: name the section you're in. */}
             {phone && !mobileNavOpen ? active.title : title}
           </h2>
-          <button
-            ref={closeBtnRef}
-            className="settings-modal-close"
-            style={{ marginLeft: "auto" }}
-            onClick={onClose}
-            aria-label={closeLabel}
-          >
-            <CloseIcon size={15} />
-          </button>
+          {modal && (
+            <button
+              ref={closeBtnRef}
+              className="settings-modal-close"
+              style={{ marginLeft: "auto" }}
+              onClick={onClose}
+              aria-label={closeLabel}
+            >
+              <CloseIcon size={15} />
+            </button>
+          )}
         </div>
         {banner}
         <div

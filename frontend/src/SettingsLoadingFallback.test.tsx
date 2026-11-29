@@ -36,4 +36,11 @@ describe("SettingsLoadingFallback", () => {
     await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it("as the phone's page it is a region with no close button, like the real one", () => {
+    render(<SettingsLoadingFallback onClose={vi.fn()} page />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("region", { name: "Settings" })).toHaveClass("settings-page");
+    expect(screen.queryByRole("button", { name: "Close settings" })).toBeNull();
+  });
 });

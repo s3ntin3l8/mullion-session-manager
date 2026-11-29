@@ -53,6 +53,50 @@ describe("Settings modal — focus management (P11)", () => {
     expect(first).toHaveFocus();
   });
 
+  it("is a page on the phone, not a dialog: a named region with no close button", () => {
+    render(<Settings onClose={vi.fn()} phone />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const page = screen.getByRole("region", { name: "Settings" });
+    expect(page).not.toHaveAttribute("aria-modal");
+    expect(page).toHaveClass("settings-page");
+    // The tab bar and back leave it, as they do the views beside it under More.
+    expect(screen.queryByRole("button", { name: "Close settings" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Settings", level: 2 })).toHaveFocus();
+  });
+
+  it("on the phone lets Tab leave for the tab bar, and gives focus back only if nothing took it", async () => {
+    const user = userEvent.setup();
+    function Shell({ open }: { open: boolean }) {
+      return (
+        <>
+          <button>Opener</button>
+          <button>Tasks</button>
+          {open && <Settings onClose={vi.fn()} phone />}
+        </>
+      );
+    }
+    const opener = () => screen.getByRole("button", { name: "Opener" });
+    const { rerender } = render(<Shell open={false} />);
+    opener().focus();
+    rerender(<Shell open />);
+    // No trap: Shift+Tab from the heading leaves the page.
+    await user.tab({ shift: true });
+    expect(screen.getByRole("region", { name: "Settings" })).not.toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    // Closed with focus inside it: back to what opened it.
+    screen.getByRole("heading", { name: "Settings", level: 2 }).focus();
+    rerender(<Shell open={false} />);
+    expect(opener()).toHaveFocus();
+
+    // Closed by a tab bar entry, which focused itself: it keeps the focus.
+    rerender(<Shell open />);
+    const tasks = screen.getByRole("button", { name: "Tasks" });
+    tasks.focus();
+    rerender(<Shell open={false} />);
+    expect(tasks).toHaveFocus();
+  });
+
   it("restores focus to the trigger element on close", () => {
     render(
       <button
