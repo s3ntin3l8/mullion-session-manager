@@ -335,7 +335,7 @@ describe("System image management and SDK licenses on an agent host (issue #3299
       const err = await conn.waitForMessage((m) => m.type === "error");
       expect(err).toEqual({
         type: "error",
-        message: `Host ${deadHostId} did not accept the AVD socket`,
+        message: "outbound channel is not connected (not falling back to the advertised URL)",
       });
       await conn.waitForClose();
     }

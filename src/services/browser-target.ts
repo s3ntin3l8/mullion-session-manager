@@ -17,6 +17,7 @@ import {
   type ExecutionContext,
 } from "./execution-context.js";
 import { LOCAL_HOST_ID, getHostRow } from "./host-registry.js";
+import { agentServesHost } from "./agent-identity.js";
 import { hostSupports, requireOperation } from "./host-agents.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
 import {
@@ -285,6 +286,35 @@ export async function resolveSessionBrowserTarget(
     return { ok: true, target: getOrBindEndpoint(app, sessionId, resolved.target) };
   }
   return resolved;
+}
+
+/** What a caller that names no (or a foreign) target is told. An older primary
+ * only sends `?projectId=`, which an agent cannot map to one checkout's
+ * browser, so the answer says what to do rather than a bare 400. */
+export const MISSING_TARGET_MESSAGE =
+  "This request names no browser target for this host (projectId, hostId and checkoutRoot are required). The primary is older than this agent: update the primary.";
+
+/** The browser target an agent browser route was asked for (issue #2448). The
+ * primary names it in the query; an agent never derives one from the project
+ * id alone, so a caller that omits it is refused instead of silently getting
+ * a project-wide browser shared across checkouts. */
+export function parseBrowserTarget(
+  app: FastifyInstance,
+  query: Record<string, string | undefined>,
+): BrowserTarget | null {
+  const projectId = Number(query.projectId);
+  const { hostId, checkoutRoot } = query;
+  if (!Number.isInteger(projectId) || !hostId || !checkoutRoot) return null;
+  // A target names the machine that runs it; this pool only holds this
+  // machine's browsers, so another host's target is a misrouted request.
+  if (!agentServesHost(app.config.SESSIONS_DIR, hostId)) return null;
+  return {
+    projectId,
+    hostId,
+    checkoutRoot,
+    endpoint: query.endpoint,
+    legacy: query.legacy === "1",
+  };
 }
 
 // Re-exported so every importer keeps this path (issue #2713).

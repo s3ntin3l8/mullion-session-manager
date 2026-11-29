@@ -6,9 +6,9 @@ import { identityStatePath, loadAgentIdentity } from "../services/agent-identity
 import { createMuxConnection, type MuxConnection } from "../services/ssh-agent-mux.js";
 import { serveChannel, type AgentStreamHandlers } from "../services/agent-channel-streams.js";
 import { acceptControlRelayConnection } from "./control-relay.js";
-import { attachSystemImageInstallSocket, attachSdkLicensesSocket } from "../routes/avds.js";
-import { attachSocketToBrowser } from "../routes/browser.js";
-import { MISSING_TARGET_MESSAGE, parseBrowserTarget } from "../routes/internal-browser.js";
+import { attachSystemImageInstallSocket, attachSdkLicensesSocket } from "../services/avd-attach.js";
+import { attachSocketToBrowser } from "../services/browser-attach.js";
+import { MISSING_TARGET_MESSAGE, parseBrowserTarget } from "../services/browser-target.js";
 import {
   acceptAttachStream,
   acceptConfiguredPreviewStream,
