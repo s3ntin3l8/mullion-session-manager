@@ -972,8 +972,8 @@ in "Token Plan usage limit reached … (2056)", code 42212) and `The model
 provider is rate limiting requests.` (429-class codes). `Session` feeds each
 PTY chunk of an mcode session to `McodeRateLimitDetector`
 (`src/services/mcode-rate-limit.ts`). It reports once per failed turn, and
-forgets a quota line when the next turn starts (`Working`), so it cannot
-classify a later failure. Any other failure is still not reported. mcode's
+forgets a quota line when the title leaves `Failed` or changes to `Working`, so
+it cannot classify a later failure; the words may be split by a wrap. Any other failure is still not reported. mcode's
 runtime-state SQLite holds the same error, but it is the live runtime's
 lease-guarded state and is deliberately not read. The notice carries no reset
 time, so the task gets the grace window, not a park until a reset.

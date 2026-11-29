@@ -75,6 +75,20 @@ describe("PtyManager mcode rate-limit detection", () => {
     expect(stopFailures(session)).toHaveLength(1);
   });
 
+  it("still rings the apiError ping: the triggering chunk does not cancel its own report", async () => {
+    // The report is emitted after the chunk's own cancelDeferred("apiError"),
+    // so the deferred ping it schedules survives that chunk and confirms.
+    const session = await spawn("mcode");
+    fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);
+
+    session.tick(Date.now() + 5_000);
+
+    const apiErrorPings = session
+      .getEvents()
+      .filter((e) => e.kind === "attention" && e.payload?.signal === "apiError");
+    expect(apiErrorPings).toHaveLength(1);
+  });
+
   it("does not count a synthesized stop_failure as a delivered hook", async () => {
     const session = await spawn("mcode");
     fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);

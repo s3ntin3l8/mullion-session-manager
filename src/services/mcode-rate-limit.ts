@@ -72,8 +72,14 @@ const FAILED_TITLE_RE = /^Failed \| /;
 const WORKING_TITLE_RE = /^Working \| /;
 
 /** The fixed sentences mcode's error formatter prints for a quota or rate
- * limit (see the module header). */
-const QUOTA_SCREEN_RE = /Usage limit reached\.|The model provider is rate limiting requests\./;
+ * limit (see the module header). Words may be split by a wrap or by a cursor
+ * move that stripping removes, hence `\s*` between them. */
+const QUOTA_SENTENCES = ["Usage limit reached.", "The model provider is rate limiting requests."];
+const QUOTA_SCREEN_RE = new RegExp(
+  QUOTA_SENTENCES.map(
+    (sentence) => `(${sentence.replace(".", "\\.").split(" ").join("\\s*")})`,
+  ).join("|"),
+);
 
 /** mcode prints the error code on its own line right after the sentence. */
 const CODE_RE = /Code: (\d+)/;
@@ -90,30 +96,38 @@ export function mcodeTitleIsFailed(title: string | null): boolean {
  * Per-session detector, fed every PTY chunk together with the session's
  * current title. Returns the error text to report the first time a failed
  * turn is seen to be a quota or rate limit, and null otherwise. Reports once
- * per failed episode; the episode ends when the title leaves `Failed`, and the
- * output seen so far is forgotten when the next turn starts (`Working`).
+ * per failed episode.
+ *
+ * Old output is forgotten on a title CHANGE, never per chunk: when the title
+ * leaves `Failed` (that episode is over) and when it enters `Working` (a new
+ * turn starts; mcode's only running status). Output painted while the title
+ * still reads `Working` is kept, because mcode can paint the error a moment
+ * before it retitles the window.
  */
 export class McodeRateLimitDetector {
   private tail = "";
   private reported = false;
+  private title: string | null = null;
 
   observe(chunk: string, title: string | null): string | null {
-    if (!mcodeTitleIsFailed(title)) {
-      this.reported = false;
-      // A new turn is running: drop the old turn's output so its quota line
-      // cannot classify a later, unrelated failure. Any other state keeps
-      // it, because mcode can paint the error a moment before it retitles.
-      if (title !== null && WORKING_TITLE_RE.test(title)) this.tail = "";
-      this.append(chunk);
-      return null;
+    if (title !== this.title) {
+      const wasFailed = mcodeTitleIsFailed(this.title);
+      const wasWorking = this.title !== null && WORKING_TITLE_RE.test(this.title);
+      const isWorking = title !== null && WORKING_TITLE_RE.test(title);
+      if ((wasFailed && !mcodeTitleIsFailed(title)) || (isWorking && !wasWorking)) {
+        this.tail = "";
+        this.reported = false;
+      }
+      this.title = title;
     }
     this.append(chunk);
-    if (this.reported) return null;
+    if (!mcodeTitleIsFailed(title) || this.reported) return null;
     const match = QUOTA_SCREEN_RE.exec(this.tail);
     if (!match) return null;
     this.reported = true;
+    const sentence = match[1] !== undefined ? QUOTA_SENTENCES[0] : QUOTA_SENTENCES[1];
     const code = CODE_RE.exec(this.tail.slice(match.index));
-    return code ? `${match[0]} (mcode error code ${code[1]})` : match[0];
+    return code ? `${sentence} (mcode error code ${code[1]})` : sentence;
   }
 
   /** `observe`, as the `stop_failure` hook message the session should get.

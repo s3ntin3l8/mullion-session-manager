@@ -63,6 +63,31 @@ describe("McodeRateLimitDetector", () => {
     expect(detector.observe("", FAILED)).toBe("Usage limit reached. (mcode error code 42212)");
   });
 
+  it("keeps an error painted before the flip across later chunks of the same turn", () => {
+    const detector = new McodeRateLimitDetector();
+    expect(detector.observe("", WORKING)).toBeNull();
+    expect(detector.observe(QUOTA_SCREEN, WORKING)).toBeNull();
+    // A cursor show / spinner stop still under the Working title.
+    expect(detector.observe("\x1b[?25h", WORKING)).toBeNull();
+    expect(detector.observe("", FAILED)).toBe("Usage limit reached. (mcode error code 42212)");
+  });
+
+  it("matches a sentence the pane wrapped", () => {
+    const detector = new McodeRateLimitDetector();
+    expect(detector.observe("The model provider is rate\r\nlimiting requests.\r\n", FAILED)).toBe(
+      "The model provider is rate limiting requests.",
+    );
+  });
+
+  it("forgets a quota line once the title leaves Failed, even without a Working title", () => {
+    const detector = new McodeRateLimitDetector();
+    expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
+    // The next turn fails again without this detector ever seeing Working
+    // (e.g. both titles landed in one PTY read): the old line must not count.
+    expect(detector.observe("", "Ready | session | MCode")).toBeNull();
+    expect(detector.observe(OTHER_FAILURE_SCREEN, FAILED)).toBeNull();
+  });
+
   it("catches a sentence split across two reads", () => {
     const detector = new McodeRateLimitDetector();
     expect(detector.observe("Usage limit ", FAILED)).toBeNull();
