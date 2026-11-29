@@ -2,13 +2,13 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import http from "node:http";
+import Fastify from "fastify";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { appVersion } from "../../src/routes/server-info.js";
 import { createPairedHost } from "../../src/services/host-registry.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
-import { seedHost, seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHost, seedHostResponse } from "../helpers/hosts.js";
 
 const tmpDb = path.join(os.tmpdir(), `hosts-test-${process.pid}.db`);
 
@@ -837,32 +837,26 @@ describe("hosts route (issue #26)", () => {
   // failure gets — see forwardHostRequestError's own doc comment and the
   // #244 precedent in projects.ts this mirrors.
   it("forwards a genuine 404 from the agent, not a misleading 'unreachable' 503", async () => {
-    const stubServer = http.createServer((_req, res) => {
-      res.writeHead(404, { "content-type": "application/json" });
-      res.end(JSON.stringify({ message: "no such route" }));
-    });
-    await new Promise<void>((resolve) => stubServer.listen(0, "127.0.0.1", resolve));
+    const agent = Fastify();
+    agent.get("/internal/config", async (_req, reply) =>
+      reply.code(404).send({ message: "no such route" }),
+    );
+    await agent.ready();
+    const app = await buildApp();
     try {
-      const address = stubServer.address();
-      if (address === null || typeof address === "string") {
-        throw new Error("expected a real bound address");
-      }
-
-      const app = await buildApp();
       const created = await seedHostResponse(app, {
         name: "old-agent",
-        baseUrl: `http://127.0.0.1:${address.port}`,
         token: "t",
       });
       const { id } = created.json();
+      connectTestChannel(app, agent, id);
 
       const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/config` });
       expect(res.statusCode).toBe(404);
       expect(res.json()).toMatchObject({ message: "no such route" });
-
-      await app.close();
     } finally {
-      await new Promise<void>((resolve) => stubServer.close(() => resolve()));
+      await app.close();
+      await agent.close();
     }
   });
 
@@ -880,29 +874,27 @@ describe("hosts route (issue #26)", () => {
       }) => Promise<void>,
     ) {
       let seen = "";
-      const server = http.createServer((req, res) => {
-        let body = "";
-        req.on("data", (c) => (body += c));
-        req.on("end", () => {
-          seen = `${req.method} ${req.url} ${body}`;
-          res.writeHead(stub.status, { "content-type": "application/json" });
-          res.end(typeof stub.body === "string" ? stub.body : JSON.stringify(stub.body));
-        });
+      const agent = Fastify();
+      agent.put("/internal/projects-roots", async (req, reply) => {
+        seen = `${req.method} ${req.url} ${JSON.stringify(req.body)}`;
+        return reply
+          .code(stub.status)
+          .header("content-type", "application/json")
+          .send(typeof stub.body === "string" ? stub.body : JSON.stringify(stub.body));
       });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      await agent.ready();
+      const app = await buildApp();
       try {
-        const address = server.address();
-        if (address === null || typeof address === "string") throw new Error("no address");
-        const app = await buildApp();
         const created = await seedHostResponse(app, {
           name: `roots-${Math.random()}`,
-          baseUrl: `http://127.0.0.1:${address.port}`,
           token: "t",
         });
-        await run({ app, id: created.json().id, received: () => seen });
-        await app.close();
+        const id = created.json().id;
+        connectTestChannel(app, agent, id);
+        await run({ app, id, received: () => seen });
       } finally {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await app.close();
+        await agent.close();
       }
     }
     const put = (app: Awaited<ReturnType<typeof buildApp>>, id: string, roots: unknown) =>
@@ -1066,26 +1058,23 @@ describe("hosts route (issue #26)", () => {
 
     async function startStubAgent(
       routes: Record<string, { status: number; body: unknown }>,
-    ): Promise<{ baseUrl: string; close: () => Promise<void> }> {
-      const server = http.createServer((req, res) => {
-        const path = (req.url ?? "").split("?")[0];
-        const route = routes[path];
-        if (!route) {
-          res.writeHead(404, { "content-type": "application/json" });
-          res.end(JSON.stringify({ message: "no such route" }));
-          return;
-        }
-        res.writeHead(route.status, { "content-type": "application/json" });
-        res.end(JSON.stringify(route.body));
-      });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const address = server.address();
-      if (address === null || typeof address === "string") {
-        throw new Error("expected a real bound address");
+    ): Promise<{
+      baseUrl: string;
+      connect: (app: Awaited<ReturnType<typeof buildApp>>, id: string) => void;
+      close: () => Promise<void>;
+    }> {
+      const agent = Fastify();
+      for (const [p, route] of Object.entries(routes)) {
+        agent.all(p, async (_req, reply) => reply.code(route.status).send(route.body));
       }
+      agent.setNotFoundHandler(async (_req, reply) =>
+        reply.code(404).send({ message: "no such route" }),
+      );
+      await agent.ready();
       return {
-        baseUrl: `http://127.0.0.1:${address.port}`,
-        close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+        baseUrl: "http://127.0.0.1:1",
+        connect: (app, id) => connectTestChannel(app, agent, id),
+        close: () => agent.close(),
       };
     }
 
@@ -1126,6 +1115,7 @@ describe("hosts route (issue #26)", () => {
           token: "t",
         });
         const { id } = created.json();
+        agent.connect(app, id);
 
         const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
@@ -1181,6 +1171,7 @@ describe("hosts route (issue #26)", () => {
           token: "t",
         });
         const { id } = created.json();
+        agent.connect(app, id);
 
         const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
@@ -1220,6 +1211,7 @@ describe("hosts route (issue #26)", () => {
           token: "t",
         });
         const { id } = created.json();
+        agent.connect(app, id);
 
         const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
@@ -1255,6 +1247,7 @@ describe("hosts route (issue #26)", () => {
           token: "t",
         });
         const { id } = created.json();
+        agent.connect(app, id);
 
         const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
@@ -1298,6 +1291,7 @@ describe("hosts route (issue #26)", () => {
           token: "t",
         });
         const { id } = created.json();
+        agent.connect(app, id);
 
         const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
         expect(res.statusCode).toBe(400);
@@ -1327,6 +1321,7 @@ describe("hosts route (issue #26)", () => {
           token: "t",
         });
         const { id } = created.json();
+        agent.connect(app, id);
 
         const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
         expect(res.statusCode).toBe(400);
@@ -1372,6 +1367,7 @@ describe("hosts route (issue #26)", () => {
           token: "t",
         });
         const { id } = created.json();
+        agent.connect(app, id);
 
         const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
 
@@ -1419,6 +1415,7 @@ describe("hosts route (issue #26)", () => {
           token: "t",
         });
         const { id } = created.json();
+        agent.connect(app, id);
 
         const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
 

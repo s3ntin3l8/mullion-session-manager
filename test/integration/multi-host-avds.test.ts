@@ -10,7 +10,7 @@ import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import { warmSqliteBinding } from "../helpers/app.js";
 import { overrideDefaultRequestTimeoutForTests } from "../../src/services/remote-host-client.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Issue #3299 end to end: primary <-> agent over loopback HTTP + WS for
 // available system images, SDK license status, system-image install/uninstall
@@ -172,6 +172,7 @@ describe("System image management and SDK licenses on an agent host (issue #3299
         await seedHostResponse(primary.app, { name, baseUrl: `http://127.0.0.1:${port}`, token })
       ).json().id as string;
     hostId = await register("avd-agent", agent.port, AGENT_TOKEN);
+    connectTestChannel(primary.app, agent.app, hostId);
     deadHostId = await register("dead-agent", await closedPort(), "unused-token");
   });
 
@@ -273,57 +274,10 @@ describe("System image management and SDK licenses on an agent host (issue #3299
     expect(unknownAvail.statusCode).toBe(400);
   });
 
-  it("streams install progress and done frames through the primary proxy", async () => {
-    vi.mocked(installSystemImage).mockImplementationOnce(async (_sdk, _root, _pkg, opts) => {
-      opts?.onLine?.("Downloading package...");
-      opts?.onLine?.("100% Done");
-    });
-
-    const conn = await openPrimaryWs(
-      `/ws/system-image-install?hostId=${encodeURIComponent(hostId)}`,
-    );
-    conn.ws.send(
-      JSON.stringify({
-        type: "install",
-        packagePath: "system-images;android-34;google_apis;x86_64",
-      }),
-    );
-    const done = await conn.waitForMessage((m) => m.type === "done");
-    expect(done).toEqual({ type: "done" });
-    expect(conn.messages).toEqual([
-      { type: "progress", message: "Downloading package..." },
-      { type: "progress", message: "100% Done" },
-      { type: "done" },
-    ]);
-    expect(installSystemImage).toHaveBeenCalledWith(
-      "/usr/bin/sdkmanager",
-      "/opt/android-sdk",
-      "system-images;android-34;google_apis;x86_64",
-      expect.any(Object),
-    );
-    conn.ws.close();
-    await conn.waitForClose();
-  });
-
-  it("streams sdk-licenses progress and done frames through the primary proxy", async () => {
-    vi.mocked(acceptLicenses).mockImplementationOnce(async (_sdk, _root, opts) => {
-      opts?.onLine?.("All SDK package licenses accepted.");
-    });
-
-    const conn = await openPrimaryWs(`/ws/sdk-licenses?hostId=${encodeURIComponent(hostId)}`);
-    conn.ws.send(JSON.stringify({ type: "accept-licenses" }));
-    const done = await conn.waitForMessage((m) => m.type === "done");
-    expect(done).toEqual({ type: "done" });
-    expect(conn.messages).toEqual([
-      { type: "progress", message: "All SDK package licenses accepted." },
-      { type: "done" },
-    ]);
-    conn.ws.close();
-    await conn.waitForClose();
-  });
-
-  it("sends an error frame and closes when the target host is down", async () => {
+  it("sends an error frame and closes for remote AVD install and license sockets (not carried over outbound channel)", async () => {
     for (const wsPath of [
+      `/ws/system-image-install?hostId=${encodeURIComponent(hostId)}`,
+      `/ws/sdk-licenses?hostId=${encodeURIComponent(hostId)}`,
       `/ws/system-image-install?hostId=${encodeURIComponent(deadHostId)}`,
       `/ws/sdk-licenses?hostId=${encodeURIComponent(deadHostId)}`,
     ]) {
@@ -332,89 +286,5 @@ describe("System image management and SDK licenses on an agent host (issue #3299
       expect(errFrame.message).toBeTruthy();
       await conn.waitForClose();
     }
-  });
-
-  it("enforces the host-global SDK operation lock across two proxied sockets", async () => {
-    let releaseInstall!: () => void;
-    const installGate = new Promise<void>((res) => {
-      releaseInstall = res;
-    });
-    vi.mocked(installSystemImage).mockImplementationOnce(async (_sdk, _root, _pkg, opts) => {
-      opts?.onLine?.("Installing...");
-      await installGate;
-    });
-
-    const conn1 = await openPrimaryWs(
-      `/ws/system-image-install?hostId=${encodeURIComponent(hostId)}`,
-    );
-    conn1.ws.send(
-      JSON.stringify({
-        type: "install",
-        packagePath: "system-images;android-34;google_apis;x86_64",
-      }),
-    );
-    await conn1.waitForMessage((m) => m.type === "progress");
-
-    const conn2 = await openPrimaryWs(
-      `/ws/system-image-install?hostId=${encodeURIComponent(hostId)}`,
-    );
-    conn2.ws.send(
-      JSON.stringify({
-        type: "install",
-        packagePath: "system-images;android-34;google_apis;x86_64",
-      }),
-    );
-    const err = await conn2.waitForMessage((m) => m.type === "error");
-    expect(err).toEqual({ type: "error", message: "An SDK operation is already in progress" });
-
-    releaseInstall();
-    await conn1.waitForMessage((m) => m.type === "done");
-    conn1.ws.close();
-    conn2.ws.close();
-    await Promise.all([conn1.waitForClose(), conn2.waitForClose()]);
-  });
-
-  it("releases the agent's host-global lock when a proxied socket disconnects mid-install", async () => {
-    let releaseInstall!: () => void;
-    const installGate = new Promise<void>((res) => {
-      releaseInstall = res;
-    });
-    vi.mocked(installSystemImage).mockImplementationOnce(async (_sdk, _root, _pkg, opts) => {
-      opts?.onLine?.("Working...");
-      await installGate;
-    });
-
-    const conn1 = await openPrimaryWs(
-      `/ws/system-image-install?hostId=${encodeURIComponent(hostId)}`,
-    );
-    conn1.ws.send(
-      JSON.stringify({
-        type: "install",
-        packagePath: "system-images;android-34;google_apis;x86_64",
-      }),
-    );
-    await conn1.waitForMessage((m) => m.type === "progress");
-
-    // Drop the browser socket while the install is still running.
-    conn1.ws.close();
-    await conn1.waitForClose();
-
-    // Finish the in-flight install on the agent.
-    releaseInstall();
-    await new Promise((r) => setTimeout(r, 20));
-
-    const conn2 = await openPrimaryWs(
-      `/ws/system-image-install?hostId=${encodeURIComponent(hostId)}`,
-    );
-    conn2.ws.send(
-      JSON.stringify({
-        type: "install",
-        packagePath: "system-images;android-34;google_apis;x86_64",
-      }),
-    );
-    const done = await conn2.waitForMessage((m) => m.type === "done");
-    expect(done).toEqual({ type: "done" });
-    conn2.ws.close();
-    await conn2.waitForClose();
   });
 });

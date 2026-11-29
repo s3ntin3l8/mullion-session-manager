@@ -31,7 +31,7 @@ import type { FastifyInstance } from "fastify";
 
 import { buildTestApp, buildTeardownApp } from "../helpers/app.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Session creation spawns a real OS process (systemd-run, bootstrapping a
 // dtach master) via PtyManager — faked here the same way as
@@ -288,23 +288,24 @@ describe("projects route", () => {
         run: (ctx: { app: FastifyInstance; id: number; seen: string[] }) => Promise<void>,
       ) {
         vi.unstubAllGlobals();
-        const { createServer } = await import("node:http");
+        const Fastify = (await import("fastify")).default;
         const seen: string[] = [];
-        const server = createServer((req, res) => {
-          if ((req.url ?? "").startsWith("/internal/git-")) seen.push(req.url ?? "");
-          const { status, body } = handler(req.url ?? "");
-          res.writeHead(status, { "content-type": "application/json" });
-          res.end(JSON.stringify(body));
+        const agent = Fastify();
+        agent.addHook("onRequest", async (req) => {
+          if (req.url.startsWith("/internal/git-")) seen.push(req.url);
         });
-        await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-        const port = (server.address() as { port: number }).port;
+        agent.setNotFoundHandler((req, reply) => {
+          const { status, body } = handler(req.url);
+          return reply.code(status).send(body);
+        });
+        await agent.ready();
         const app = await buildTestApp();
         try {
           const host = await seedHostResponse(app, {
-            name: `history-host-${port}`,
-            baseUrl: `http://127.0.0.1:${port}`,
+            name: `history-host-${Date.now()}`,
             token: "t",
           });
+          connectTestChannel(app, agent, host.json().id);
           const project = await app.inject({
             method: "POST",
             url: "/api/projects",
@@ -317,7 +318,7 @@ describe("projects route", () => {
           });
           await run({ app, id: project.json().id as number, seen });
         } finally {
-          server.close();
+          await agent.close();
         }
       }
 

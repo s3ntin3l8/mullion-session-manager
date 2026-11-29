@@ -2,14 +2,14 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import http from "node:http";
+import Fastify from "fastify";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { projects, sessions, tasks } from "../../src/db/schema.js";
 import { appVersion } from "../../src/routes/server-info.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 const tmpDb = path.join(os.tmpdir(), `hosts-update-guard-test-${process.pid}.db`);
 
@@ -59,29 +59,29 @@ describe("POST /api/hosts/:id/update/apply Task Master guard (issue #3180)", () 
 
   async function startStubAgent(
     routes: Record<string, { status: number; body: unknown }>,
-  ): Promise<{ baseUrl: string; calls: string[]; close: () => Promise<void> }> {
+  ): Promise<{
+    baseUrl: string;
+    calls: string[];
+    connect: (app: Awaited<ReturnType<typeof buildApp>>, id: string) => void;
+    close: () => Promise<void>;
+  }> {
     const calls: string[] = [];
-    const server = http.createServer((req, res) => {
-      const reqPath = (req.url ?? "").split("?")[0];
-      calls.push(reqPath);
-      const route = routes[reqPath];
-      if (!route) {
-        res.writeHead(404, { "content-type": "application/json" });
-        res.end(JSON.stringify({ message: "no such route" }));
-        return;
-      }
-      res.writeHead(route.status, { "content-type": "application/json" });
-      res.end(JSON.stringify(route.body));
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (address === null || typeof address === "string") {
-      throw new Error("expected a real bound address");
+    const agent = Fastify();
+    for (const [p, route] of Object.entries(routes)) {
+      agent.all(p, async (_req, reply) => reply.code(route.status).send(route.body));
     }
+    agent.addHook("onRequest", async (req) => {
+      calls.push(req.url.split("?")[0]!);
+    });
+    agent.setNotFoundHandler(async (_req, reply) =>
+      reply.code(404).send({ message: "no such route" }),
+    );
+    await agent.ready();
     return {
-      baseUrl: `http://127.0.0.1:${address.port}`,
+      baseUrl: "http://127.0.0.1:1",
       calls,
-      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+      connect: (app, id) => connectTestChannel(app, agent, id),
+      close: () => agent.close(),
     };
   }
 
@@ -121,6 +121,7 @@ describe("POST /api/hosts/:id/update/apply Task Master guard (issue #3180)", () 
         token: "t",
       });
       const { id: hostId } = created.json();
+      agent.connect(app, hostId);
 
       const [targetProject] = app.db
         .insert(projects)
@@ -269,6 +270,7 @@ describe("POST /api/hosts/:id/update/apply Task Master guard (issue #3180)", () 
         token: "t",
       });
       const { id: hostId } = created.json();
+      agent.connect(app, hostId);
 
       const [targetProject] = app.db
         .insert(projects)

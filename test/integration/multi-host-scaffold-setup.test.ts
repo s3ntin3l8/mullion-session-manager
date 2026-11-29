@@ -7,7 +7,7 @@ import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { CODEX_REVIEWER_DELEGATION_CLAUSE } from "../../src/services/mullion-scaffold.js";
 import { CANARY_FILE } from "../../src/services/scaffold-canary.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Issue #895 — end-to-end proof that `/setup/preview` and `/setup/apply`
 // actually work for a remote-hosted project, against two real buildApp()
@@ -169,6 +169,7 @@ describe("multi-host scaffold setup (issue #895)", () => {
       token: AGENT_TOKEN,
     });
     hostId = hostRes.json().id;
+    connectTestChannel(primary.app, agent.app, hostId);
 
     const projectRes = await primary.app.inject({
       method: "POST",

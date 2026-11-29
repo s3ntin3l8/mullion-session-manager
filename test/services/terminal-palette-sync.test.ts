@@ -64,7 +64,7 @@ describe("terminal palette sync", () => {
     expect(setPalette).not.toHaveBeenCalled();
   });
 
-  it("pushes to enrolled remote hosts only, skipping pending rows", async () => {
+  it("pushes to enrolled remote hosts with a connected channel, skipping pending/disconnected rows", async () => {
     setTerminalPalette(palette);
     mockListHosts.mockReturnValue([
       { id: "local", baseUrl: "http://self" },
@@ -72,7 +72,14 @@ describe("terminal palette sync", () => {
       { id: "h2", baseUrl: null },
       { id: "h3", baseUrl: "http://c" },
     ]);
-    await pushTerminalPaletteToHosts(app);
+    const channelApp = {
+      ...app,
+      agentChannels: new Map([
+        ["h1", { carriedOperations: [] }],
+        ["h3", { carriedOperations: [] }],
+      ]),
+    } as unknown as FastifyInstance;
+    await pushTerminalPaletteToHosts(channelApp);
     expect(getClient.mock.calls.map((c) => c[1])).toEqual(["h1", "h3"]);
   });
 

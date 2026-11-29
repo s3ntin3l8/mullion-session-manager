@@ -14,8 +14,7 @@ vi.mock("../../src/services/remote-host-client.js", async (importActual) => {
   real.make = () =>
     new actual.RemoteHostClient({
       hostId: "mac-1",
-      baseUrl: "http://example.invalid:1234",
-      token: "tok",
+      resolveTransport: () => ({ kind: "channel", channel: {} as never }),
     });
   return { ...actual, getRemoteHostClient: () => real.client };
 });
@@ -66,23 +65,22 @@ const READ_ONLY_CALLS: Record<
 
 describe("RemoteBackend read-only methods are idempotent on the wire (#2703)", () => {
   let wire: Wire[];
-  beforeEach(() => {
+  beforeEach(async () => {
     real.client = real.make!();
     wire = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = new URL(String(input));
+    const tunnel = await import("../../src/services/agent-channel-tunnel.js");
+    vi.spyOn(tunnel, "requestViaChannel").mockImplementation(
+      async (_hostId, _channel, reqPath, init) => {
         wire.push({
           method: init?.method ?? "GET",
-          path: url.pathname + url.search,
+          path: reqPath,
           body: typeof init?.body === "string" ? init.body : undefined,
         });
-        return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
-      }),
+        return {};
+      },
     );
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => vi.restoreAllMocks());
 
   it("has a driver for every READ_ONLY entry", () => {
     expect(READ_ONLY.filter((n) => !(n in READ_ONLY_CALLS))).toEqual([]);

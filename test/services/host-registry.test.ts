@@ -149,12 +149,14 @@ describe("host-registry", () => {
 
   it("deleteHost throws HostHasProjectsError when a remote host still owns projects", async () => {
     const app = await buildApp();
-    const summary = createHost(app, { name: "c", baseUrl: "http://c:1", token: "t" });
-    await app.inject({
+    const { seedHost } = await import("../helpers/hosts.js");
+    const summary = await seedHost(app, { name: "c", baseUrl: "http://c:1", token: "t" });
+    const projRes = await app.inject({
       method: "POST",
       url: "/api/projects",
       payload: { allowDuplicate: true, name: "p", cwd: "/x", hostId: summary.id },
     });
+    expect(projRes.statusCode).toBe(201);
     expect(() => deleteHost(app, summary.id)).toThrow(HostHasProjectsError);
     await app.close();
   });

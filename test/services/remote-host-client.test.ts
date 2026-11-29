@@ -1,37 +1,47 @@
 import { GIT_CLONE_TIMEOUT_MS } from "../../src/services/git-run.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { Readable } from "node:stream";
-import {
-  buildCanonicalString,
-  hashBody,
-  NONCE_HEADER,
-  SIGNATURE_HEADER,
-  TIMESTAMP_HEADER,
-  verify,
-} from "../../src/services/request-signature.js";
 
-// Issue #249 / roadmap 7.5 — the 5 non-request() sites (streams.attach,
-// browser.openSocket, streams.events, previews.ws, streams.sshAgent)
-// construct a real `ws` package WebSocket; mocked here the same way
-// `fetch` is stubbed above, so
-// the exact constructor args (in particular the headers option, which is
-// where signing/auth headers land) can be asserted without an actual
-// network connection attempt.
-const wsConstructorCalls: Array<[string, unknown]> = [];
-vi.mock("ws", () => ({
-  WebSocket: class MockWebSocket {
-    constructor(url: string, options: unknown) {
-      wsConstructorCalls.push([url, options]);
+const requestViaChannelMock = vi.fn(
+  async (
+    hostId: string,
+    _channel: unknown,
+    path: string,
+    init: RequestInit | undefined,
+    timeoutMs: number,
+  ) => {
+    const url = `http://example.invalid:1234${path}`;
+    const signal = init?.signal ?? AbortSignal.timeout(timeoutMs);
+    let res: Response;
+    try {
+      res = await fetch(url, { ...init, signal });
+    } catch (err) {
+      throw new HostUnreachableError(hostId, err);
     }
+    if (res.status >= 500) {
+      throw new HostUnreachableError(hostId, new Error(`HTTP ${res.status}`));
+    }
+    const text = await res.text();
+    if (!res.ok) {
+      throw new HostRequestError(hostId, res.status, text);
+    }
+    if (res.status === 204 || text.length === 0) return undefined;
+    return JSON.parse(text);
   },
-}));
+);
+
+vi.mock("../../src/services/agent-channel-tunnel.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    requestViaChannel: requestViaChannelMock,
+  };
+});
 
 const {
   RemoteHostClient,
   HostUnreachableError,
   HostRequestError,
   overrideDefaultRequestTimeoutForTests,
-  overrideTransferIdleTimeoutForTests,
 } = await import("../../src/services/remote-host-client.js");
 
 // The destructuring above shadows the class names with plain consts, so the
@@ -52,7 +62,7 @@ describe("RemoteHostClient", () => {
   beforeEach(() => {
     fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    wsConstructorCalls.length = 0;
+    requestViaChannelMock.mockClear();
   });
 
   afterEach(() => {
@@ -62,20 +72,10 @@ describe("RemoteHostClient", () => {
   function client() {
     return new RemoteHostClient({
       hostId: "h1",
-      baseUrl: "http://example.invalid:1234/",
-      token: "tok",
-    });
-  }
-
-  // Issue #249 / roadmap 7.5 — a session-credentialed client, the only kind
-  // that ever signs anything.
-  const DEFAULT_TEST_SESSION_SECRET = "session-secret"; // pragma: allowlist secret
-  function sessionClient(sessionSecret = DEFAULT_TEST_SESSION_SECRET) {
-    return new RemoteHostClient({
-      hostId: "h1",
-      baseUrl: "http://example.invalid:1234",
-      token: "session-id-as-token",
-      sessionSecret,
+      resolveTransport: () => ({
+        kind: "channel",
+        channel: { carriedOperations: ["channel-requests", "channel-streams"] } as never,
+      }),
     });
   }
 
@@ -123,251 +123,6 @@ describe("RemoteHostClient", () => {
     });
   });
 
-  describe("streamed file transfer", () => {
-    const drain = async (r: Readable) => {
-      const chunks: Buffer[] = [];
-      for await (const c of r) chunks.push(Buffer.from(c as Uint8Array));
-      return Buffer.concat(chunks);
-    };
-
-    // A response whose body never finishes, and errors once the request is aborted.
-    function stalledBodyResponse(signal: AbortSignal | undefined) {
-      return new Response(
-        new ReadableStream<Uint8Array>({
-          start(controller) {
-            signal?.addEventListener("abort", () => controller.error(new Error("aborted")), {
-              once: true,
-            });
-          },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-
-    describe("uploadProjectFile", () => {
-      it("streams the body to the agent under its own content type, with a signed-but-unhashed request", async () => {
-        fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
-          // read what was streamed
-          const sent = await new Response(init.body as ReadableStream).text();
-          expect(sent).toBe("hello world");
-          return jsonResponse(200, { path: "d/a.txt", size: 11 });
-        });
-        const res = await sessionClient().uploadProjectFile(
-          "/work/app",
-          "d/a.txt",
-          Readable.from(["hello ", "world"]),
-          { mkdirs: true },
-        );
-        expect(res).toEqual({ path: "d/a.txt", size: 11 });
-        const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit & { duplex: string }];
-        expect(url).toBe(
-          "http://example.invalid:1234/internal/project-files/upload?cwd=%2Fwork%2Fapp&path=d%2Fa.txt&mkdirs=1",
-        );
-        expect(init.method).toBe("POST");
-        expect(init.duplex).toBe("half");
-        expect((init.headers as Record<string, string>)["content-type"]).toBe(
-          "application/vnd.mullion.file-stream",
-        );
-        // the body is exempt from hashing, but the request is still signed
-        const headers = init.headers as Record<string, string>;
-        expect(headers[SIGNATURE_HEADER]).toBeTruthy();
-        const canonical = buildCanonicalString({
-          method: "POST",
-          requestTarget: "/internal/project-files/upload?cwd=%2Fwork%2Fapp&path=d%2Fa.txt&mkdirs=1",
-          timestamp: headers[TIMESTAMP_HEADER]!,
-          nonce: headers[NONCE_HEADER]!,
-          bodyHashed: false,
-          bodyHash: "",
-        });
-        expect(verify(DEFAULT_TEST_SESSION_SECRET, canonical, headers[SIGNATURE_HEADER]!)).toBe(
-          true,
-        );
-      });
-
-      it("turns the agent's 4xx into a HostRequestError carrying its body, and drains the rest", async () => {
-        fetchMock.mockResolvedValue(jsonResponse(409, { message: "exists", code: "conflict" }));
-        const body = new Readable({ read() {} });
-        const ended = new Promise<void>((resolve) => body.on("end", resolve));
-        const err = (await client()
-          .uploadProjectFile("/w", "a", body)
-          .catch((e: unknown) => e)) as RequestError;
-        expect(err).toBeInstanceOf(HostRequestError);
-        expect(err.statusCode).toBe(409);
-        expect(JSON.parse(err.body)).toMatchObject({ code: "conflict" });
-        body.push("the rest of a big file");
-        body.push(null);
-        await ended; // discarded, so the caller can answer its own client
-      });
-
-      it("treats a 5xx as the host being unreachable", async () => {
-        fetchMock.mockResolvedValue(new Response("boom", { status: 502 }));
-        await expect(
-          client().uploadProjectFile("/w", "a", Readable.from(["x"])),
-        ).rejects.toBeInstanceOf(HostUnreachableError);
-      });
-
-      it("maps a connection failure to HostUnreachableError", async () => {
-        fetchMock.mockRejectedValue(new TypeError("fetch failed"));
-        await expect(
-          client().uploadProjectFile("/w", "a", Readable.from(["x"])),
-        ).rejects.toBeInstanceOf(HostUnreachableError);
-      });
-
-      it("does not hang on a response whose body stalls after the headers arrive", async () => {
-        const restore = overrideTransferIdleTimeoutForTests(60);
-        try {
-          fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
-            await new Response(init.body as ReadableStream).text();
-            return stalledBodyResponse(init.signal ?? undefined);
-          });
-          await expect(
-            client().uploadProjectFile("/w", "a", Readable.from(["x"])),
-          ).rejects.toBeInstanceOf(HostUnreachableError);
-        } finally {
-          restore();
-        }
-      });
-
-      it("aborts when the upload itself goes idle", async () => {
-        const restore = overrideTransferIdleTimeoutForTests(60);
-        try {
-          fetchMock.mockImplementation(
-            (_url: string, init: RequestInit) =>
-              new Promise((_resolve, reject) => {
-                init.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
-                  once: true,
-                });
-              }),
-          );
-          const body = new Readable({ read() {} }); // never produces a byte
-          await expect(client().uploadProjectFile("/w", "a", body)).rejects.toBeInstanceOf(
-            HostUnreachableError,
-          );
-        } finally {
-          restore();
-        }
-      });
-
-      it("rejects a nonsense idle-timeout override", () => {
-        expect(() => overrideTransferIdleTimeoutForTests(0)).toThrow(RangeError);
-        expect(() => overrideTransferIdleTimeoutForTests(2 ** 31)).toThrow(RangeError);
-      });
-    });
-
-    describe("downloadProjectFile", () => {
-      it("posts the JSON request (hashed) and returns the stream with its size and name", async () => {
-        fetchMock.mockResolvedValue(
-          new Response("bytes!", { status: 200, headers: { "content-length": "6" } }),
-        );
-        const dl = await sessionClient().downloadProjectFile("/work/app", "dir/file.bin");
-        expect(dl).toMatchObject({ size: 6, path: "dir/file.bin", name: "file.bin" });
-        expect((await drain(dl.stream)).toString()).toBe("bytes!");
-        const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-        expect(url).toBe("http://example.invalid:1234/internal/project-files/download");
-        expect(JSON.parse(init.body as string)).toEqual({ cwd: "/work/app", path: "dir/file.bin" });
-        const headers = init.headers as Record<string, string>;
-        const canonical = buildCanonicalString({
-          method: "POST",
-          requestTarget: "/internal/project-files/download",
-          timestamp: headers[TIMESTAMP_HEADER]!,
-          nonce: headers[NONCE_HEADER]!,
-          bodyHashed: true,
-          bodyHash: hashBody(init.body as string),
-        });
-        expect(verify(DEFAULT_TEST_SESSION_SECRET, canonical, headers[SIGNATURE_HEADER]!)).toBe(
-          true,
-        );
-      });
-
-      it.each([
-        ["missing", undefined],
-        ["empty", ""],
-        ["not a number", "abc"],
-      ])("reports an unknown size (not 0) when Content-Length is %s", async (_label, value) => {
-        const headers: Record<string, string> = {};
-        if (value !== undefined) headers["content-length"] = value;
-        // a streaming body, so the runtime adds no length of its own
-        const body = new ReadableStream<Uint8Array>({
-          start(c) {
-            c.enqueue(new TextEncoder().encode("abc"));
-            c.close();
-          },
-        });
-        fetchMock.mockResolvedValue(new Response(body, { status: 200, headers }));
-        const dl = await client().downloadProjectFile("/w", "f");
-        expect(dl.size).toBeNull();
-        expect((await drain(dl.stream)).toString()).toBe("abc");
-      });
-
-      it("turns the agent's refusal into a HostRequestError before any byte is returned", async () => {
-        fetchMock.mockResolvedValue(jsonResponse(404, { message: "nope", code: "not_found" }));
-        const err = (await client()
-          .downloadProjectFile("/w", "missing")
-          .catch((e: unknown) => e)) as RequestError;
-        expect(err).toBeInstanceOf(HostRequestError);
-        expect(JSON.parse(err.body)).toMatchObject({ code: "not_found" });
-      });
-
-      it("maps a 5xx and a connection failure to HostUnreachableError", async () => {
-        fetchMock.mockResolvedValueOnce(new Response("x", { status: 503 }));
-        await expect(client().downloadProjectFile("/w", "f")).rejects.toBeInstanceOf(
-          HostUnreachableError,
-        );
-        fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
-        await expect(client().downloadProjectFile("/w", "f")).rejects.toBeInstanceOf(
-          HostUnreachableError,
-        );
-      });
-
-      it("retries once with refreshed credentials after a 401", async () => {
-        const c = new RemoteHostClient({
-          hostId: "h1",
-          baseUrl: "http://example.invalid:1234",
-          token: "old-token",
-          sessionSecret: "old-secret", // pragma: allowlist secret
-          refreshCredentials: () => ({ token: "new-token", sessionSecret: "new-secret" }), // pragma: allowlist secret
-        });
-        fetchMock
-          .mockResolvedValueOnce(new Response("no", { status: 401 }))
-          .mockResolvedValueOnce(
-            new Response("ok", { status: 200, headers: { "content-length": "2" } }),
-          );
-        const dl = await c.downloadProjectFile("/w", "f");
-        expect((await drain(dl.stream)).toString()).toBe("ok");
-        expect(fetchMock).toHaveBeenCalledTimes(2);
-        const second = fetchMock.mock.calls[1]![1] as RequestInit;
-        expect((second.headers as Record<string, string>).authorization).toBe("Bearer new-token");
-      });
-
-      it("ends the stream with an error when the body goes idle mid-download", async () => {
-        const restore = overrideTransferIdleTimeoutForTests(60);
-        try {
-          fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
-            return new Response(
-              new ReadableStream<Uint8Array>({
-                start(controller) {
-                  controller.enqueue(new TextEncoder().encode("partial"));
-                  init.signal?.addEventListener(
-                    "abort",
-                    () => controller.error(new Error("idle")),
-                    {
-                      once: true,
-                    },
-                  );
-                },
-              }),
-              { status: 200, headers: { "content-length": "999" } },
-            );
-          });
-          const dl = await client().downloadProjectFile("/w", "f");
-          await expect(drain(dl.stream)).rejects.toThrow();
-        } finally {
-          restore();
-        }
-      });
-    });
-  });
-
   describe("overrideDefaultRequestTimeoutForTests (issue #1634)", () => {
     it("widens the default request budget, restores 5s, and nests cleanly", async () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
@@ -402,138 +157,6 @@ describe("RemoteHostClient", () => {
     );
   });
 
-  it("sets the bearer token and strips a trailing slash from baseUrl", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, []));
-    await client().discover();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://example.invalid:1234/internal/discover",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
-    );
-  });
-
-  // Issue #245 / roadmap 7.1. Issue #249 / roadmap 7.5: refreshCredentials
-  // returns {token, sessionSecret} together (renamed from refreshToken,
-  // which only returned a bare string) — see remote-host-client.ts's own
-  // comment on why a rotated session must refresh both fields as one unit.
-  describe("retry-once-on-401 (session-credentialed hosts only)", () => {
-    it("retries once with fresh credentials from refreshCredentials() on a 401, and succeeds", async () => {
-      const refreshCredentials = vi
-        .fn()
-        .mockReturnValue({ token: "fresh-tok", sessionSecret: null });
-      const c = new RemoteHostClient({
-        hostId: "h1",
-        baseUrl: "http://example.invalid:1234",
-        token: "stale-tok",
-        refreshCredentials,
-      });
-      fetchMock
-        .mockResolvedValueOnce(new Response(null, { status: 401 }))
-        .mockResolvedValueOnce(jsonResponse(200, []));
-
-      await expect(c.discover()).resolves.toEqual([]);
-
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        1,
-        "http://example.invalid:1234/internal/discover",
-        expect.objectContaining({
-          headers: expect.objectContaining({ Authorization: "Bearer stale-tok" }),
-        }),
-      );
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        2,
-        "http://example.invalid:1234/internal/discover",
-        expect.objectContaining({
-          headers: expect.objectContaining({ Authorization: "Bearer fresh-tok" }),
-        }),
-      );
-      expect(refreshCredentials).toHaveBeenCalledTimes(1);
-    });
-
-    it("never retries more than once, even if the retry also 401s", async () => {
-      const refreshCredentials = vi
-        .fn()
-        .mockReturnValue({ token: "still-fresh-tok", sessionSecret: null });
-      const c = new RemoteHostClient({
-        hostId: "h1",
-        baseUrl: "http://example.invalid:1234",
-        token: "stale-tok",
-        refreshCredentials,
-      });
-      fetchMock.mockResolvedValue(new Response(null, { status: 401 }));
-
-      await expect(c.discover()).rejects.toThrow(HostRequestError);
-
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(refreshCredentials).toHaveBeenCalledTimes(1);
-    });
-
-    it("does not retry when refreshCredentials() returns unchanged credentials (nothing to gain)", async () => {
-      const refreshCredentials = vi
-        .fn()
-        .mockReturnValue({ token: "stale-tok", sessionSecret: null });
-      const c = new RemoteHostClient({
-        hostId: "h1",
-        baseUrl: "http://example.invalid:1234",
-        token: "stale-tok",
-        refreshCredentials,
-      });
-      fetchMock.mockResolvedValue(new Response(null, { status: 401 }));
-
-      await expect(c.discover()).rejects.toThrow(HostRequestError);
-
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    });
-
-    it("retries when only sessionSecret changed (token identical)", async () => {
-      const refreshCredentials = vi
-        .fn()
-        .mockReturnValue({ token: "same-tok", sessionSecret: "new-secret" }); // pragma: allowlist secret
-      const c = new RemoteHostClient({
-        hostId: "h1",
-        baseUrl: "http://example.invalid:1234",
-        token: "same-tok",
-        sessionSecret: "old-secret", // pragma: allowlist secret
-        refreshCredentials,
-      });
-      fetchMock
-        .mockResolvedValueOnce(new Response(null, { status: 401 }))
-        .mockResolvedValueOnce(jsonResponse(200, []));
-
-      await expect(c.discover()).resolves.toEqual([]);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-    });
-
-    it("never retries a manually-registered host (no refreshCredentials at all)", async () => {
-      fetchMock.mockResolvedValue(new Response(null, { status: 401 }));
-
-      await expect(client().discover()).rejects.toThrow(HostRequestError);
-
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    });
-
-    it("does not retry a non-401 4xx", async () => {
-      const refreshCredentials = vi
-        .fn()
-        .mockReturnValue({ token: "fresh-tok", sessionSecret: null });
-      const c = new RemoteHostClient({
-        hostId: "h1",
-        baseUrl: "http://example.invalid:1234",
-        token: "tok",
-        refreshCredentials,
-      });
-      fetchMock.mockResolvedValue(new Response(null, { status: 404 }));
-
-      await expect(c.discover()).rejects.toThrow(HostRequestError);
-
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(refreshCredentials).not.toHaveBeenCalled();
-    });
-  });
-
-  // Issue #647 / roadmap 7.8.
   describe("agent self-update (getUpdateStatus / applyUpdate)", () => {
     it("resolves this agent's update status via GET /internal/updates/status", async () => {
       const status = { phase: "idle" as const };
@@ -541,9 +164,7 @@ describe("RemoteHostClient", () => {
       await expect(client().getUpdateStatus()).resolves.toEqual(status);
       expect(fetchMock).toHaveBeenCalledWith(
         "http://example.invalid:1234/internal/updates/status",
-        expect.objectContaining({
-          headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-        }),
+        expect.objectContaining({}),
       );
     });
 
@@ -569,31 +190,6 @@ describe("RemoteHostClient", () => {
       expect(JSON.parse(init.body)).toEqual(body);
     });
 
-    it("signs applyUpdate's body for a session-credentialed client", async () => {
-      fetchMock.mockResolvedValue(jsonResponse(202, { phase: "downloading", version: "0.1.5" }));
-      const body = {
-        version: "0.1.5",
-        assetUrl: "https://github.com/x/y/a.tgz",
-        checksumUrl: "https://github.com/x/y/a.tgz.sha256",
-      };
-
-      await sessionClient("the-secret").applyUpdate(body);
-
-      const [, init] = fetchMock.mock.calls[0] as [
-        string,
-        { headers: Record<string, string>; body: string },
-      ];
-      const canonicalString = buildCanonicalString({
-        method: "POST",
-        requestTarget: "/internal/updates/apply",
-        timestamp: init.headers[TIMESTAMP_HEADER],
-        nonce: init.headers[NONCE_HEADER],
-        bodyHashed: true,
-        bodyHash: hashBody(init.body),
-      });
-      expect(verify("the-secret", canonicalString, init.headers[SIGNATURE_HEADER])).toBe(true);
-    });
-
     it("surfaces a 404 apply response as HostRequestError (old agent build signal)", async () => {
       fetchMock.mockResolvedValue(new Response("not found", { status: 404 }));
       await expect(
@@ -616,9 +212,7 @@ describe("RemoteHostClient", () => {
     await expect(client().resolveConfig()).resolves.toEqual(config);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/config",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+      expect.objectContaining({}),
     );
   });
 
@@ -642,9 +236,7 @@ describe("RemoteHostClient", () => {
       await expect(client().resolveCapacity()).resolves.toEqual(report);
       expect(fetchMock).toHaveBeenCalledWith(
         "http://example.invalid:1234/internal/capacity",
-        expect.objectContaining({
-          headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-        }),
+        expect.objectContaining({}),
       );
     });
 
@@ -700,9 +292,7 @@ describe("RemoteHostClient", () => {
     await expect(client().resolveGitHubRepo("/x/y")).resolves.toEqual({ owner: "o", repo: "r" });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/github-repo?cwd=%2Fx%2Fy",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+      expect.objectContaining({}),
     );
   });
 
@@ -716,9 +306,7 @@ describe("RemoteHostClient", () => {
     await expect(client().resolveGitBranch("/x/y")).resolves.toBe("main");
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-branch?cwd=%2Fx%2Fy",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+      expect.objectContaining({}),
     );
   });
 
@@ -730,9 +318,7 @@ describe("RemoteHostClient", () => {
     await expect(client().getAgentBundleState()).resolves.toEqual({ disabled: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/bundle-sync/status",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+      expect.objectContaining({}),
     );
   });
 
@@ -744,7 +330,6 @@ describe("RemoteHostClient", () => {
       "http://example.invalid:1234/internal/bundle-sync/remove",
       expect.objectContaining({
         method: "POST",
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
         body: JSON.stringify({ disabled: true }),
       }),
     );
@@ -768,9 +353,7 @@ describe("RemoteHostClient", () => {
     await expect(client().resolveAgentRules("/x/y")).resolves.toEqual(targets);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/agent-rules?cwd=%2Fx%2Fy",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+      expect.objectContaining({}),
     );
   });
 
@@ -805,9 +388,7 @@ describe("RemoteHostClient", () => {
     await expect(client().resolveExistingRuleFileNames("/x/y")).resolves.toEqual(["CLAUDE.md"]);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/agent-rules/exists?cwd=%2Fx%2Fy",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+      expect.objectContaining({}),
     );
   });
 
@@ -829,9 +410,7 @@ describe("RemoteHostClient", () => {
     await expect(client().resolveGitStatus("/x/y")).resolves.toEqual({ isRepo: true, status });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-status?cwd=%2Fx%2Fy",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+      expect.objectContaining({}),
     );
   });
 
@@ -1254,9 +833,7 @@ describe("RemoteHostClient", () => {
     await expect(client().resolveGitBranches("/x/y")).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-branches?cwd=%2Fx%2Fy",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+      expect.objectContaining({}),
     );
   });
 
@@ -1311,7 +888,6 @@ describe("RemoteHostClient", () => {
       "http://example.invalid:1234/internal/git-branch-delete",
       expect.objectContaining({
         method: "POST",
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
         body: JSON.stringify({ cwd: "/x/y", name: "feature", force: true }),
       }),
     );
@@ -1327,7 +903,6 @@ describe("RemoteHostClient", () => {
       "http://example.invalid:1234/internal/git-worktree/remove-listed",
       expect.objectContaining({
         method: "POST",
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
         body: JSON.stringify({
           cwd: "/x/y",
           worktreePath: "/x/y/.mullion-worktrees/foo",
@@ -1345,7 +920,6 @@ describe("RemoteHostClient", () => {
       "http://example.invalid:1234/internal/git-worktree/prune-metadata",
       expect.objectContaining({
         method: "POST",
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
         body: JSON.stringify({ cwd: "/x/y" }),
       }),
     );
@@ -1359,7 +933,6 @@ describe("RemoteHostClient", () => {
       "http://example.invalid:1234/internal/git-worktree/checkout",
       expect.objectContaining({
         method: "POST",
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
         // #3620 — always asks for git's reason on a failure.
         body: JSON.stringify({ cwd: "/x/y", branch: "main", reportFailure: true }),
       }),
@@ -1382,7 +955,6 @@ describe("RemoteHostClient", () => {
       "http://example.invalid:1234/internal/git-worktree/force-remove",
       expect.objectContaining({
         method: "POST",
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
         body: JSON.stringify({
           worktreePath: "/x/y/.mullion-worktrees/foo",
           parentCwd: "/x/y",
@@ -1400,7 +972,6 @@ describe("RemoteHostClient", () => {
       "http://example.invalid:1234/internal/git-worktree/sync",
       expect.objectContaining({
         method: "POST",
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
         body: JSON.stringify({ worktreePath: "/x/y/.mullion-worktrees/foo", branch: "main" }),
       }),
     );
@@ -1414,9 +985,7 @@ describe("RemoteHostClient", () => {
     await expect(client().resolveGitDiffStats("/x/y")).resolves.toEqual({ isRepo: true, stats });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-diff?cwd=%2Fx%2Fy",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+      expect.objectContaining({}),
     );
   });
 
@@ -1444,9 +1013,7 @@ describe("RemoteHostClient", () => {
     expect(result.toString("utf8")).toBe(original);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/sessions/42/scrollback",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+      expect.objectContaining({}),
     );
   });
 
@@ -1503,95 +1070,6 @@ describe("RemoteHostClient", () => {
     const result = await client().resolveScrollback("never-spawned");
     expect(Buffer.isBuffer(result)).toBe(true);
     expect(result.length).toBe(0);
-  });
-
-  it("never follows redirects, closing the SSRF bypass a 3xx response would otherwise open (Hermes review, PR #34)", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, []));
-    await client().discover();
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ redirect: "manual" }),
-    );
-
-    fetchMock.mockClear();
-    await client().ping();
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ redirect: "manual" }),
-    );
-  });
-
-  it("pins every outbound transport to a validated address (issue #250)", async () => {
-    // The complement to the redirect test above: `redirect: "manual"` stops
-    // a 3xx from moving the target, this stops DNS from moving it. Only the
-    // wiring is asserted here — that the guard itself is correct is
-    // pinned-connect.test.ts's job, and neither this fetch stub nor undici's
-    // MockAgent can exercise a real connect.
-    fetchMock.mockResolvedValue(jsonResponse(200, []));
-    await client().discover();
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ dispatcher: expect.anything() }),
-    );
-
-    // ping() builds its own fetch rather than going through rawFetch, so it
-    // has to be checked separately or it silently stays unpinned.
-    fetchMock.mockClear();
-    await client().ping();
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ dispatcher: expect.anything() }),
-    );
-
-    // ...and a WS upgrade takes an http(s).Agent, which no dispatcher covers.
-    client().streams.attach({ id: "s1", cwd: "/tmp", command: "bash", cols: 80, rows: 24 });
-    const [, wsOptions] = wsConstructorCalls[0] as [string, { agent?: unknown }];
-    expect(wsOptions.agent).toBeDefined();
-  });
-
-  it("streams.attach's request target stays well under Node's 16 KB header limit at max-legal env (issue #822)", () => {
-    // streams.attach() has nowhere to put `env` but the WS upgrade's query
-    // string — a GET has no body, and `ws` exposes no custom-body-on-upgrade
-    // option — so it shares Node's default --max-http-header-size (16 KB)
-    // with the request line, the Bearer token, and the three HMAC signature
-    // headers. This pins MAX_SESSION_ENV_ENTRIES/MAX_SESSION_ENV_VALUE_LENGTH
-    // (session-lifecycle.ts) as load-bearing: raising either without
-    // re-running this test is how the old 64x4096 bound (~263 KB encoded,
-    // well past --max-http-header-size) would have shipped a remote
-    // reattach whose WS upgrade request target can't fit the limit.
-    const worstCaseEnv: Record<string, string> = {};
-    for (let i = 0; i < 16; i++) {
-      worstCaseEnv[`VAR_${i}`] = "x".repeat(256);
-    }
-    client().streams.attach({
-      id: "s1",
-      cwd: "/home/bjoern/projects/some-reasonably-long-project-path",
-      command: "claude --dangerously-skip-permissions",
-      cols: 80,
-      rows: 24,
-      projectId: 123,
-      env: worstCaseEnv,
-    });
-    const [url] = wsConstructorCalls[0] as [string, unknown];
-    const requestTarget = url.slice(url.indexOf("/internal/"));
-    // Leaves several KB of headroom for the Bearer token + HMAC headers,
-    // which are all short, fixed-shape strings (see signatureHeaders).
-    expect(requestTarget.length).toBeLessThan(8 * 1024);
-  });
-
-  it("refuses to dial a baseUrl that has since become disallowed (issue #250)", async () => {
-    // baseUrl is read from a DB row on every request, so the check that ran
-    // when the host was registered isn't a check on what's being dialed now.
-    // A lookup would never catch this one — it isn't consulted for a literal.
-    const imdsClient = new RemoteHostClient({
-      hostId: "h1",
-      baseUrl: "http://169.254.169.254",
-      token: "tok",
-    });
-    const err = await imdsClient.discover().catch((e) => e);
-    expect(err).toBeInstanceOf(HostUnreachableError);
-    expect((err as UnreachableError).ssrfBlocked).not.toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("throws HostUnreachableError on a network failure", async () => {
@@ -1955,7 +1433,6 @@ describe("RemoteHostClient", () => {
         method: "POST",
         body: buffer,
         headers: expect.objectContaining({
-          Authorization: "Bearer tok",
           "content-type": "image/png",
         }),
       }),
@@ -1978,7 +1455,6 @@ describe("RemoteHostClient", () => {
         method: "POST",
         body: buffer,
         headers: expect.objectContaining({
-          Authorization: "Bearer tok",
           "content-type": "application/octet-stream",
         }),
       }),
@@ -2010,361 +1486,6 @@ describe("RemoteHostClient", () => {
     expect(await client().ping()).toBe(false);
   });
 
-  // Issue #249 / roadmap 7.5.
-  describe("HMAC request signing (session-credentialed hosts only)", () => {
-    it("sends no signature headers at all for a static-token (non-session) client", async () => {
-      fetchMock.mockResolvedValue(jsonResponse(200, []));
-      await client().discover();
-      const [, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }];
-      expect(init.headers[SIGNATURE_HEADER]).toBeUndefined();
-      expect(init.headers[TIMESTAMP_HEADER]).toBeUndefined();
-      expect(init.headers[NONCE_HEADER]).toBeUndefined();
-    });
-
-    it("sends a signature that verifies against the session secret, plus a fresh timestamp/nonce", async () => {
-      fetchMock.mockResolvedValue(jsonResponse(200, []));
-      await sessionClient("the-secret").discover();
-
-      const [, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }];
-      const signature = init.headers[SIGNATURE_HEADER];
-      const timestamp = init.headers[TIMESTAMP_HEADER];
-      const nonce = init.headers[NONCE_HEADER];
-      expect(signature).toEqual(expect.any(String));
-      expect(Number(timestamp)).toBeCloseTo(Date.now(), -2);
-      expect(nonce).toEqual(expect.any(String));
-
-      const canonicalString = buildCanonicalString({
-        method: "GET",
-        requestTarget: "/internal/discover",
-        timestamp,
-        nonce,
-        bodyHashed: true,
-        bodyHash: hashBody(""),
-      });
-      expect(verify("the-secret", canonicalString, signature)).toBe(true);
-    });
-
-    it("hashes the actual JSON body for a POST request", async () => {
-      fetchMock.mockResolvedValue(jsonResponse(200, {}));
-      await sessionClient("the-secret").spawn({
-        id: "s1",
-        cwd: "/x",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-
-      const [, init] = fetchMock.mock.calls[0] as [
-        string,
-        { headers: Record<string, string>; body: string },
-      ];
-      const canonicalString = buildCanonicalString({
-        method: "POST",
-        requestTarget: "/internal/sessions",
-        timestamp: init.headers[TIMESTAMP_HEADER],
-        nonce: init.headers[NONCE_HEADER],
-        bodyHashed: true,
-        bodyHash: hashBody(init.body),
-      });
-      expect(verify("the-secret", canonicalString, init.headers[SIGNATURE_HEADER])).toBe(true);
-    });
-
-    it("uses a different nonce on every call", async () => {
-      fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, [])));
-      const c = sessionClient();
-      await c.discover();
-      await c.discover();
-      const nonce1 = (fetchMock.mock.calls[0][1] as { headers: Record<string, string> }).headers[
-        NONCE_HEADER
-      ];
-      const nonce2 = (fetchMock.mock.calls[1][1] as { headers: Record<string, string> }).headers[
-        NONCE_HEADER
-      ];
-      expect(nonce1).not.toBe(nonce2);
-    });
-
-    it("does not hash the body for an unsigned-body path (uploadImage -> /internal/uploads)", async () => {
-      fetchMock.mockResolvedValue(jsonResponse(200, { path: "/x/y.png" }));
-      await sessionClient("the-secret").uploadImage(
-        "/x",
-        Buffer.from("real-image-bytes"),
-        "image/png",
-      );
-
-      const [, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }];
-      const canonicalString = buildCanonicalString({
-        method: "POST",
-        requestTarget: "/internal/uploads?cwd=%2Fx&mime=image%2Fpng",
-        timestamp: init.headers[TIMESTAMP_HEADER],
-        nonce: init.headers[NONCE_HEADER],
-        bodyHashed: false,
-        bodyHash: "",
-      });
-      expect(verify("the-secret", canonicalString, init.headers[SIGNATURE_HEADER])).toBe(true);
-    });
-
-    it("re-signs with a fresh nonce and the fresh secret on a 401 retry, not the stale one", async () => {
-      const refreshCredentials = vi
-        .fn()
-        .mockReturnValue({ token: "new-session-id", sessionSecret: "new-secret" }); // pragma: allowlist secret
-      const c = new RemoteHostClient({
-        hostId: "h1",
-        baseUrl: "http://example.invalid:1234",
-        token: "old-session-id",
-        sessionSecret: "old-secret", // pragma: allowlist secret
-        refreshCredentials,
-      });
-      fetchMock
-        .mockResolvedValueOnce(new Response(null, { status: 401 }))
-        .mockResolvedValueOnce(jsonResponse(200, []));
-
-      await expect(c.discover()).resolves.toEqual([]);
-
-      const [, firstInit] = fetchMock.mock.calls[0] as [
-        string,
-        { headers: Record<string, string> },
-      ];
-      const [, secondInit] = fetchMock.mock.calls[1] as [
-        string,
-        { headers: Record<string, string> },
-      ];
-      // Different nonces — the retry is a fresh signing pass, not a replay
-      // of the first attempt's headers.
-      expect(firstInit.headers[NONCE_HEADER]).not.toBe(secondInit.headers[NONCE_HEADER]);
-
-      // The second attempt's signature verifies against the NEW secret, not
-      // the old one (which would make a second consecutive 401 permanent).
-      const secondCanonical = buildCanonicalString({
-        method: "GET",
-        requestTarget: "/internal/discover",
-        timestamp: secondInit.headers[TIMESTAMP_HEADER],
-        nonce: secondInit.headers[NONCE_HEADER],
-        bodyHashed: true,
-        bodyHash: hashBody(""),
-      });
-      expect(verify("new-secret", secondCanonical, secondInit.headers[SIGNATURE_HEADER])).toBe(
-        true,
-      );
-      expect(verify("old-secret", secondCanonical, secondInit.headers[SIGNATURE_HEADER])).toBe(
-        false,
-      );
-    });
-
-    describe("the 5 non-request() sites", () => {
-      it("streams.attach signs the WS upgrade for a session-credentialed host", () => {
-        sessionClient("the-secret").streams.attach({
-          id: "s1",
-          cwd: "/x",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        const [url, options] = wsConstructorCalls[0] as [
-          string,
-          { headers: Record<string, string> },
-        ];
-        expect(url).toMatch(/^ws:\/\/example\.invalid:1234\/internal\/ws\/attach\?/);
-        const requestTarget = url.replace("ws://example.invalid:1234", "");
-        const canonicalString = buildCanonicalString({
-          method: "GET",
-          requestTarget,
-          timestamp: options.headers[TIMESTAMP_HEADER],
-          nonce: options.headers[NONCE_HEADER],
-          bodyHashed: true,
-          bodyHash: hashBody(""),
-        });
-        expect(verify("the-secret", canonicalString, options.headers[SIGNATURE_HEADER])).toBe(true);
-      });
-
-      it("streams.attach sends no signature headers for a static-token host", () => {
-        client().streams.attach({ id: "s1", cwd: "/x", command: "bash", cols: 80, rows: 24 });
-        const [, options] = wsConstructorCalls[0] as [string, { headers: Record<string, string> }];
-        expect(options.headers[SIGNATURE_HEADER]).toBeUndefined();
-      });
-
-      it("browser.openSocket signs the WS upgrade for a session-credentialed host", () => {
-        sessionClient("the-secret").browser.openSocket(1, { projectId: 2 } as never); // only the signed upgrade is under test
-        const [url, options] = wsConstructorCalls[0] as [
-          string,
-          { headers: Record<string, string> },
-        ];
-        const requestTarget = url.replace("ws://example.invalid:1234", "");
-        const canonicalString = buildCanonicalString({
-          method: "GET",
-          requestTarget,
-          timestamp: options.headers[TIMESTAMP_HEADER],
-          nonce: options.headers[NONCE_HEADER],
-          bodyHashed: true,
-          bodyHash: hashBody(""),
-        });
-        expect(verify("the-secret", canonicalString, options.headers[SIGNATURE_HEADER])).toBe(true);
-      });
-
-      it("streams.events signs the WS upgrade for a session-credentialed host", () => {
-        sessionClient("the-secret").streams.events();
-        const [url, options] = wsConstructorCalls[0] as [
-          string,
-          { headers: Record<string, string> },
-        ];
-        expect(url).toBe("ws://example.invalid:1234/internal/ws/events");
-        const canonicalString = buildCanonicalString({
-          method: "GET",
-          requestTarget: "/internal/ws/events",
-          timestamp: options.headers[TIMESTAMP_HEADER],
-          nonce: options.headers[NONCE_HEADER],
-          bodyHashed: true,
-          bodyHash: hashBody(""),
-        });
-        expect(verify("the-secret", canonicalString, options.headers[SIGNATURE_HEADER])).toBe(true);
-      });
-
-      // Issue #1459 — the opt-in cursors flag: `requestTarget` (built BEFORE
-      // being used for either the URL or the signature) must be the
-      // identical "/internal/ws/events?cursors=1" string in both places, or
-      // the agent's own preValidation signature check (request.url, which
-      // includes the query string verbatim) would reject a perfectly
-      // legitimate request.
-      it("streams.events({cursors:true}) signs and dials /internal/ws/events?cursors=1 — the identical requestTarget in both the URL and the signature", () => {
-        sessionClient("the-secret").streams.events({ cursors: true });
-        const [url, options] = wsConstructorCalls[0] as [
-          string,
-          { headers: Record<string, string> },
-        ];
-        expect(url).toBe("ws://example.invalid:1234/internal/ws/events?cursors=1");
-        const canonicalString = buildCanonicalString({
-          method: "GET",
-          requestTarget: "/internal/ws/events?cursors=1",
-          timestamp: options.headers[TIMESTAMP_HEADER],
-          nonce: options.headers[NONCE_HEADER],
-          bodyHashed: true,
-          bodyHash: hashBody(""),
-        });
-        expect(verify("the-secret", canonicalString, options.headers[SIGNATURE_HEADER])).toBe(true);
-      });
-
-      it("streams.events() with no options omits the cursors query param — unchanged from before issue #1459", () => {
-        sessionClient("the-secret").streams.events();
-        const [url] = wsConstructorCalls[0] as [string, unknown];
-        expect(url).toBe("ws://example.invalid:1234/internal/ws/events");
-      });
-
-      // Regression test (Hermes review, PR #564 round 4): without this,
-      // `ws`'s 100 MiB default leaves both callers (relayRemoteEventsHost,
-      // remote-event-subscriber.ts) exposed to an oversized frame from a
-      // buggy or compromised agent.
-      it("streams.events bounds inbound frames at 1 MiB, matching plugins/websocket.ts's own server-side cap", () => {
-        sessionClient("the-secret").streams.events();
-        const [, options] = wsConstructorCalls[0] as [string, { maxPayload: number }];
-        expect(options.maxPayload).toBe(1024 * 1024);
-      });
-
-      it("streams.sshAgent signs the WS upgrade for a session-credentialed host", () => {
-        sessionClient("the-secret").streams.sshAgent();
-        const [url, options] = wsConstructorCalls[0] as [
-          string,
-          { headers: Record<string, string> },
-        ];
-        expect(url).toBe("ws://example.invalid:1234/internal/ws/ssh-agent");
-        const canonicalString = buildCanonicalString({
-          method: "GET",
-          requestTarget: "/internal/ws/ssh-agent",
-          timestamp: options.headers[TIMESTAMP_HEADER],
-          nonce: options.headers[NONCE_HEADER],
-          bodyHashed: true,
-          bodyHash: hashBody(""),
-        });
-        expect(verify("the-secret", canonicalString, options.headers[SIGNATURE_HEADER])).toBe(true);
-      });
-
-      it("streams.sshAgent bounds inbound frames at 1 MiB, matching plugins/websocket.ts's own server-side cap", () => {
-        sessionClient("the-secret").streams.sshAgent();
-        const [, options] = wsConstructorCalls[0] as [string, { maxPayload: number }];
-        expect(options.maxPayload).toBe(1024 * 1024);
-      });
-
-      it("previews.ws signs the WS upgrade for a session-credentialed host", () => {
-        sessionClient("the-secret").previews.ws(5173, "/hmr");
-        const [url, options] = wsConstructorCalls[0] as [
-          string,
-          { headers: Record<string, string> },
-        ];
-        const requestTarget = url.replace("ws://example.invalid:1234", "");
-        const canonicalString = buildCanonicalString({
-          method: "GET",
-          requestTarget,
-          timestamp: options.headers[TIMESTAMP_HEADER],
-          nonce: options.headers[NONCE_HEADER],
-          bodyHashed: true,
-          bodyHash: hashBody(""),
-        });
-        expect(verify("the-secret", canonicalString, options.headers[SIGNATURE_HEADER])).toBe(true);
-      });
-
-      it("previews.http signs the request and does not hash the (streamed) body", async () => {
-        fetchMock.mockResolvedValue(new Response("upstream body", { status: 200 }));
-        await sessionClient("the-secret").previews.http(5173, "/index.html", {
-          method: "GET",
-          headers: new Headers(),
-        });
-        const [, init] = fetchMock.mock.calls[0] as [string, { headers: Headers }];
-        const canonicalString = buildCanonicalString({
-          method: "GET",
-          requestTarget: "/internal/preview/5173/index.html",
-          timestamp: init.headers.get(TIMESTAMP_HEADER)!,
-          nonce: init.headers.get(NONCE_HEADER)!,
-          bodyHashed: false,
-          bodyHash: "",
-        });
-        expect(verify("the-secret", canonicalString, init.headers.get(SIGNATURE_HEADER)!)).toBe(
-          true,
-        );
-      });
-
-      // Independent review finding: init.headers here is seeded from a
-      // BROWSER-controlled request forwarded through the preview proxy — a
-      // browser must not be able to inject its own signature/auth headers
-      // and have them survive to the outbound request.
-      it("previews.http strips caller-supplied authorization/signature headers before setting its own", async () => {
-        fetchMock.mockResolvedValue(new Response("upstream body", { status: 200 }));
-        const maliciousHeaders = new Headers({
-          authorization: "Bearer attacker-controlled",
-          [SIGNATURE_HEADER]: "attacker-controlled-signature",
-          [TIMESTAMP_HEADER]: "attacker-controlled-timestamp",
-          [NONCE_HEADER]: "attacker-controlled-nonce",
-        });
-        await sessionClient("the-secret").previews.http(5173, "/index.html", {
-          method: "GET",
-          headers: maliciousHeaders,
-        });
-
-        const [, init] = fetchMock.mock.calls[0] as [string, { headers: Headers }];
-        expect(init.headers.get("authorization")).toBe("Bearer session-id-as-token");
-        expect(init.headers.get(SIGNATURE_HEADER)).not.toBe("attacker-controlled-signature");
-        expect(init.headers.get(TIMESTAMP_HEADER)).not.toBe("attacker-controlled-timestamp");
-        expect(init.headers.get(NONCE_HEADER)).not.toBe("attacker-controlled-nonce");
-      });
-
-      it("previews.http for a static-token host strips a browser-injected signature header entirely, rather than passing it through unsigned", async () => {
-        fetchMock.mockResolvedValue(new Response("upstream body", { status: 200 }));
-        const maliciousHeaders = new Headers({
-          [SIGNATURE_HEADER]: "attacker-controlled-signature",
-          [TIMESTAMP_HEADER]: "attacker-controlled-timestamp",
-          [NONCE_HEADER]: "attacker-controlled-nonce",
-        });
-        await client().previews.http(5173, "/index.html", {
-          method: "GET",
-          headers: maliciousHeaders,
-        });
-
-        const [, init] = fetchMock.mock.calls[0] as [string, { headers: Headers }];
-        expect(init.headers.has(SIGNATURE_HEADER)).toBe(false);
-        expect(init.headers.has(TIMESTAMP_HEADER)).toBe(false);
-        expect(init.headers.has(NONCE_HEADER)).toBe(false);
-      });
-    });
-  });
-
-  // Issue #1851 — the READ-ONLY clone health check. The agent-side check runs
   // `git fsck`, which has a 30s budget of its own (git-doctor.ts's
   // GIT_TIMEOUT_MS), so the proxy's default 5s would abandon the request
   // while the agent is still working and report a perfectly healthy host as

@@ -161,43 +161,35 @@ describe("the remote agent is told which branches are abandoned (#3229)", () => 
   function client() {
     return new RemoteHostClient({
       hostId: "h1",
-      baseUrl: "http://example.invalid:1234/",
-      token: "tok",
-    });
-  }
-
-  function jsonResponse(body: unknown) {
-    return new Response(JSON.stringify(body), {
-      status: 200,
-      headers: { "content-type": "application/json" },
+      resolveTransport: () => ({ kind: "channel", channel: {} as never }),
     });
   }
 
   it("sends the abandoned names with the clear-orphan request", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ cleared: true }));
-    vi.stubGlobal("fetch", fetchMock);
+    const tunnel = await import("../../src/services/agent-channel-tunnel.js");
+    const spy = vi.spyOn(tunnel, "requestViaChannel").mockResolvedValue({ cleared: true });
     try {
       await client().resolveClearOrphanedTaskWorktree("/w", "/w/a", "mullion/task-1-a", [
         "mullion/task-1-a",
       ]);
-      const init = fetchMock.mock.calls[0][1] as RequestInit;
+      const init = spy.mock.calls[0][3] as RequestInit;
       const body = JSON.parse(String(init.body));
       expect(body.abandonedBranchNames).toEqual(["mullion/task-1-a"]);
     } finally {
-      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
     }
   });
 
   it("omits the field when nothing was abandoned", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ cleared: true }));
-    vi.stubGlobal("fetch", fetchMock);
+    const tunnel = await import("../../src/services/agent-channel-tunnel.js");
+    const spy = vi.spyOn(tunnel, "requestViaChannel").mockResolvedValue({ cleared: true });
     try {
       await client().resolveClearOrphanedTaskWorktree("/w", "/w/a", "mullion/task-1-a");
-      const init = fetchMock.mock.calls[0][1] as RequestInit;
+      const init = spy.mock.calls[0][3] as RequestInit;
       const body = JSON.parse(String(init.body));
       expect(body.abandonedBranchNames).toBeUndefined();
     } finally {
-      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
     }
   });
 });

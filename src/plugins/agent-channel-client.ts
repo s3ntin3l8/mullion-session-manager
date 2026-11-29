@@ -75,10 +75,11 @@ function isLoopbackHost(hostname: string): boolean {
   return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h);
 }
 
-export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
+/** Stream handlers backed by this agent instance's own `/internal/ws/*` handlers. */
+export function createAgentStreamHandlers(app: FastifyInstance): AgentStreamHandlers {
   // The same bodies the inbound /internal/ws/* routes run (#2571), so a stream
   // carried over the channel is validated and behaves identically.
-  const streamHandlers: AgentStreamHandlers = {
+  return {
     validateAttach: attachQueryError,
     attach: (socket, query) => acceptAttachStream(app, socket, query),
     events: (socket, query) => acceptEventsStream(app, socket, query),
@@ -94,6 +95,10 @@ export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
     validateDevice: (query) => deviceQueryError(app, query, query.id ?? ""),
     device: (socket, query) => acceptDeviceStream(app, socket, query, query.id ?? ""),
   };
+}
+
+export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
+  const streamHandlers = createAgentStreamHandlers(app);
   const status: AgentChannelClientStatus = {
     state: "idle",
     hostId: null,

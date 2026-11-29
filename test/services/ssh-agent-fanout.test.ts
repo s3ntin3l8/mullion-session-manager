@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import type { FastifyInstance } from "fastify";
 import { createMuxConnection, type MuxChannel } from "../../src/services/ssh-agent-mux.js";
 import type { ConnectedBridge } from "../../src/plugins/agent-bridge.js";
-import { bindChannelHost, unbindChannelHost } from "../../src/services/agent-channel-tunnel.js";
+import { bindChannelHost } from "../../src/services/agent-channel-tunnel.js";
 import { SSH_AGENTC_SIGN_REQUEST } from "../../src/services/ssh-agent-filter.js";
 
 // Two complementary test styles, mirroring the two closest existing
@@ -105,6 +105,7 @@ function bridgeDouble(extra: Partial<ConnectedBridge> = {}): ConnectedBridge {
 }
 
 function fakeApp(connectedBridgeCount = 1): FastifyInstance {
+  const ready = { carriedOperations: ["channel-requests", "channel-streams"] };
   const connectedBridges = new Map();
   for (let i = 0; i < connectedBridgeCount; i++) {
     connectedBridges.set(`bridge-${i}`, {
@@ -122,6 +123,10 @@ function fakeApp(connectedBridgeCount = 1): FastifyInstance {
   return {
     log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
     connectedBridges,
+    agentChannels: new Map([
+      ["agent-a", ready],
+      ["agent-b", ready],
+    ]),
   } as unknown as FastifyInstance;
 }
 
@@ -226,6 +231,7 @@ describe("startSshAgentFanout — connection lifecycle", () => {
     listHostsMock.mockReturnValue([fakeHost("agent-a")]);
     openSshAgentStreamMock.mockImplementation(() => new MockSocket());
     const app = fakeApp(1);
+    app.agentChannels.delete("agent-a");
     // Bound to the channel (streams negotiated) but no connected channel.
     bindChannelHost(app, "agent-a", ["channel-requests", "channel-streams"]);
 
@@ -236,7 +242,9 @@ describe("startSshAgentFanout — connection lifecycle", () => {
     expect(app.log.debug).toHaveBeenCalled();
 
     // Channel up: the route's reconcile forces the reconnect straight away.
-    unbindChannelHost(app, "agent-a");
+    app.agentChannels.set("agent-a", {
+      carriedOperations: ["channel-requests", "channel-streams"],
+    } as never);
     handle.reconcile({ forceReconnect: ["agent-a"] });
     expect(getRemoteHostClientMock).toHaveBeenCalledTimes(1);
   });

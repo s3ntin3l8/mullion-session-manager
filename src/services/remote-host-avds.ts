@@ -5,13 +5,14 @@ import type {
   CreateAvdResult,
   SystemImage,
 } from "./avd-manager.js";
+import { HostUnreachableError } from "./remote-host-errors.js";
 
 /** The client's `request`, bound. An omitted timeout means the client default. */
 export type AvdRequest = <T>(path: string, init?: RequestInit, timeoutMs?: number) => Promise<T>;
 
 export interface AvdsClientDeps {
+  hostId: string;
   request: AvdRequest;
-  openInbound: (requestTarget: string) => NodeWebSocket;
 }
 
 /** `avdmanager list avd` / `list device` have a 15 s agent-side timeout. */
@@ -24,7 +25,7 @@ const AVAILABLE_SYSTEM_IMAGES_TIMEOUT_MS = 70_000;
  * create that just succeeded on the agent. */
 const AVD_CREATE_TIMEOUT_MS = 150_000;
 
-export function createAvdsClient({ request, openInbound }: AvdsClientDeps) {
+export function createAvdsClient({ hostId, request }: AvdsClientDeps) {
   return {
     async list(): Promise<string[]> {
       return (await request<{ avds: string[] }>("/internal/avds", undefined, AVD_LIST_TIMEOUT_MS))
@@ -50,14 +51,18 @@ export function createAvdsClient({ request, openInbound }: AvdsClientDeps) {
       return request<{ pending: boolean }>("/internal/sdk-licenses/status");
     },
 
-    /** Stream `sdkmanager --install` / `--uninstall` progress on this host over the inbound transport. */
     openInstallSocket(): NodeWebSocket {
-      return openInbound("/internal/ws/system-image-install");
+      throw new HostUnreachableError(
+        hostId,
+        new Error("system-image-install stream is not carried over the outbound channel"),
+      );
     },
 
-    /** Stream `sdkmanager --licenses` acceptance on this host over the inbound transport. */
     openLicensesSocket(): NodeWebSocket {
-      return openInbound("/internal/ws/sdk-licenses");
+      throw new HostUnreachableError(
+        hostId,
+        new Error("sdk-licenses stream is not carried over the outbound channel"),
+      );
     },
 
     async deviceProfiles(): Promise<string[]> {

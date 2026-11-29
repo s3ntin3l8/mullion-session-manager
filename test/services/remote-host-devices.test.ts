@@ -20,10 +20,6 @@ const SPEC = {
   reservedPorts: [],
 };
 
-const unusedOpenInbound = () => {
-  throw new Error("unexpected openInbound call");
-};
-
 const unusedOpenChannel = () => {
   throw new Error("unexpected openChannel call");
 };
@@ -33,7 +29,6 @@ describe("remote-host-devices", () => {
     const request = vi.fn().mockResolvedValue({});
     const devices = createDevicesClient({
       request,
-      openInbound: unusedOpenInbound,
       openChannel: unusedOpenChannel,
     });
     await devices.spawn(SPEC);
@@ -54,7 +49,6 @@ describe("remote-host-devices", () => {
     const request = vi.fn().mockResolvedValue({});
     const devices = createDevicesClient({
       request,
-      openInbound: unusedOpenInbound,
       openChannel: unusedOpenChannel,
     });
     await devices.terminate("7", "emulator", "android");
@@ -70,7 +64,6 @@ describe("remote-host-devices", () => {
     const request = vi.fn();
     const devices = createDevicesClient({
       request,
-      openInbound: unusedOpenInbound,
       openChannel: unusedOpenChannel,
     });
     request.mockResolvedValueOnce({
@@ -112,7 +105,6 @@ describe("remote-host-devices", () => {
       .mockResolvedValueOnce({ devices: [discoveredDevice] });
     const devices = createDevicesClient({
       request,
-      openInbound: unusedOpenInbound,
       openChannel: unusedOpenChannel,
     });
     await expect(devices.live()).resolves.toEqual({ devices: [], ports: { "7": 5554 } });
@@ -128,7 +120,6 @@ describe("remote-host-devices", () => {
     const request = vi.fn().mockResolvedValueOnce({ ok: true });
     const devices = createDevicesClient({
       request,
-      openInbound: unusedOpenInbound,
       openChannel: unusedOpenChannel,
     });
     await expect(devices.pair("192.168.1.23:41234", "123456")).resolves.toBeUndefined();
@@ -154,7 +145,6 @@ describe("remote-host-devices", () => {
     const request = vi.fn().mockResolvedValueOnce({ simulators: sims });
     const devices = createDevicesClient({
       request,
-      openInbound: unusedOpenInbound,
       openChannel: unusedOpenChannel,
     });
     await expect(devices.simulators()).resolves.toEqual(sims);
@@ -174,7 +164,6 @@ describe("remote-host-devices", () => {
       .mockResolvedValueOnce({ simulator: sim });
     const client = createDevicesClient({
       request,
-      openInbound: unusedOpenInbound,
       openChannel: unusedOpenChannel,
     });
     await expect(client.simulatorCatalog()).resolves.toEqual(catalog);
@@ -196,7 +185,6 @@ describe("remote-host-devices", () => {
     const old = vi.fn().mockRejectedValue(new HostRequestError("h", 404, "nope"));
     const oldClient = createDevicesClient({
       request: old,
-      openInbound: unusedOpenInbound,
       openChannel: unusedOpenChannel,
     });
     await expect(oldClient.simulatorCatalog()).resolves.toBeNull();
@@ -205,7 +193,6 @@ describe("remote-host-devices", () => {
     const broken = vi.fn().mockRejectedValue(new HostRequestError("h", 500, "boom"));
     const brokenClient = createDevicesClient({
       request: broken,
-      openInbound: unusedOpenInbound,
       openChannel: unusedOpenChannel,
     });
     await expect(brokenClient.simulatorCatalog()).rejects.toThrow(HostRequestError);
@@ -217,7 +204,6 @@ describe("remote-host-devices", () => {
     await expect(
       createDevicesClient({
         request: some,
-        openInbound: unusedOpenInbound,
         openChannel: unusedOpenChannel,
       }).kinds(),
     ).resolves.toEqual({ deviceKinds: ["physical", "emulator"], platforms: ["android"] });
@@ -225,7 +211,6 @@ describe("remote-host-devices", () => {
     await expect(
       createDevicesClient({
         request: none,
-        openInbound: unusedOpenInbound,
         openChannel: unusedOpenChannel,
       }).kinds(),
     ).resolves.toEqual({ deviceKinds: [], platforms: [] });
@@ -235,7 +220,6 @@ describe("remote-host-devices", () => {
     await expect(
       createDevicesClient({
         request: ios,
-        openInbound: unusedOpenInbound,
         openChannel: unusedOpenChannel,
       }).kinds(),
     ).resolves.toEqual({ deviceKinds: ["physical"], platforms: ["android", "ios"] });
@@ -246,14 +230,12 @@ describe("remote-host-devices", () => {
     await expect(
       createDevicesClient({
         request: old,
-        openInbound: unusedOpenInbound,
         openChannel: unusedOpenChannel,
       }).kinds(),
     ).resolves.toBeNull();
     await expect(
       createDevicesClient({
         request: old,
-        openInbound: unusedOpenInbound,
         openChannel: unusedOpenChannel,
       }).simulators(),
     ).resolves.toBeNull();
@@ -261,55 +243,44 @@ describe("remote-host-devices", () => {
     await expect(
       createDevicesClient({
         request: broken,
-        openInbound: unusedOpenInbound,
         openChannel: unusedOpenChannel,
       }).kinds(),
     ).rejects.toThrow();
     await expect(
       createDevicesClient({
         request: broken,
-        openInbound: unusedOpenInbound,
         openChannel: unusedOpenChannel,
       }).simulators(),
     ).rejects.toThrow();
   });
 
-  it("prefers the channel for the device socket, and falls back to the inbound route for a legacy peer", () => {
-    const openInbound = vi.fn((target: string) => target as unknown as NodeWebSocket);
-    const openChannel = vi.fn((): NodeWebSocket | null => null);
-    const devices = createDevicesClient({ request: vi.fn(), openInbound, openChannel });
-    // A legacy peer (no channel negotiated): the inbound route is dialed.
-    devices.openSocket("7", { kind: "emulator" });
-    expect(openChannel).toHaveBeenCalledWith("device", "7", { id: "7", kind: "emulator" });
-    expect(openInbound).toHaveBeenCalledWith("/internal/ws/device/7?kind=emulator");
-
-    // A host that negotiated the channel: the inbound route is never dialed.
+  it("opens the device socket over the outbound channel", () => {
     const channelSocket = {} as NodeWebSocket;
-    openChannel.mockReturnValue(channelSocket);
-    const bound = createDevicesClient({ request: vi.fn(), openInbound, openChannel });
-    expect(bound.openSocket("8", { kind: "physical", serial: "1.2.3.4:5555" })).toBe(channelSocket);
+    const openChannel = vi.fn(() => channelSocket);
+    const devices = createDevicesClient({ request: vi.fn(), openChannel });
+    expect(devices.openSocket("8", { kind: "physical", serial: "1.2.3.4:5555" })).toBe(
+      channelSocket,
+    );
     expect(openChannel).toHaveBeenLastCalledWith("device", "8", {
       id: "8",
       kind: "physical",
       serial: "1.2.3.4:5555",
     });
-    expect(openInbound).toHaveBeenCalledTimes(1);
   });
 
-  it("builds the socket target with only the query values that are set", () => {
-    const openInbound = vi.fn((target: string) => target as unknown as NodeWebSocket);
+  it("builds the channel query with only the query values that are set", () => {
+    const openChannel = vi.fn(() => ({}) as NodeWebSocket);
     const devices = createDevicesClient({
       request: vi.fn(),
-      openInbound,
-      openChannel: vi.fn(() => null),
+      openChannel,
     });
     devices.openSocket("7", { kind: "physical", serial: "1.2.3.4:5555" });
     devices.openSocket("7", { kind: "emulator", avdName: "a b", port: "5554" });
     devices.openSocket("8", { kind: "emulator", platform: "ios", udid: "U-1" });
-    expect(openInbound.mock.calls.map(([target]) => target)).toEqual([
-      "/internal/ws/device/7?kind=physical&serial=1.2.3.4%3A5555",
-      "/internal/ws/device/7?kind=emulator&avdName=a+b&port=5554",
-      "/internal/ws/device/8?kind=emulator&platform=ios&udid=U-1",
+    expect(openChannel.mock.calls).toEqual([
+      ["device", "7", { id: "7", kind: "physical", serial: "1.2.3.4:5555" }],
+      ["device", "7", { id: "7", kind: "emulator", avdName: "a b", port: "5554" }],
+      ["device", "8", { id: "8", kind: "emulator", platform: "ios", udid: "U-1" }],
     ]);
   });
 });

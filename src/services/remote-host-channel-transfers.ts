@@ -9,6 +9,7 @@ import {
   mapChannelError,
   RESPONSE_TOO_LARGE_HEADER,
   refusalForStatus,
+  unsupportedOperationError,
   type HostTransport,
 } from "./agent-channel-tunnel.js";
 import {
@@ -17,10 +18,10 @@ import {
   HostUnreachableError,
 } from "./remote-host-errors.js";
 
-/** A transport the exchange must not leave: the channel, or its absence. */
-type BoundTransport = Exclude<HostTransport, { kind: "inbound" }>;
-
-function channelOf(hostId: string, transport: BoundTransport) {
+function channelOf(hostId: string, transport: HostTransport) {
+  if (transport.kind === "unsupported") {
+    throw unsupportedOperationError(hostId, transport.operation);
+  }
   if (transport.kind === "channel-down") throw channelDownError(hostId);
   return transport.channel;
 }
@@ -39,7 +40,7 @@ function channelOf(hostId: string, transport: BoundTransport) {
  */
 export async function uploadOverChannel(
   hostId: string,
-  transport: BoundTransport,
+  transport: HostTransport,
   requestTarget: string,
   body: Readable,
   idleTimeoutMs: number,
@@ -77,7 +78,7 @@ export async function uploadOverChannel(
  */
 export async function downloadOverChannel(
   hostId: string,
-  transport: BoundTransport,
+  transport: HostTransport,
   cwd: string,
   relPath: string,
   idleTimeoutMs: number,
@@ -125,7 +126,7 @@ export async function downloadOverChannel(
  */
 export async function previewHttpOverChannel(
   hostId: string,
-  transport: BoundTransport,
+  transport: HostTransport,
   requestTarget: string,
   init: { method: string; body?: ReadableStream<Uint8Array> },
   headers: Headers,

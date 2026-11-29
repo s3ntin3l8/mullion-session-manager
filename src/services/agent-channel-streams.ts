@@ -2,7 +2,12 @@ import type { FastifyInstance } from "fastify";
 import type { WebSocket as NodeWebSocket } from "ws";
 import type { ConnectedAgentChannel } from "../shared/agent-channel.js";
 import { ChannelSocket } from "./channel-socket.js";
-import { createRequestSink, type ChannelSink, type HostTransport } from "./agent-channel-tunnel.js";
+import {
+  createRequestSink,
+  unsupportedOperationError,
+  type ChannelSink,
+  type HostTransport,
+} from "./agent-channel-tunnel.js";
 import { isHostIdApproved } from "./host-registry.js";
 import { HOST_AWAITING_APPROVAL_MESSAGE } from "./remote-host-errors.js";
 import type { MuxChannel } from "./ssh-agent-mux.js";
@@ -109,9 +114,7 @@ export function attachStreamQuery(opts: {
 /**
  * Picks the stream transport from negotiated support: the stream over the
  * host's outbound channel when it negotiated `channel-streams`; a stream that
- * fails as unreachable when it negotiated it and the channel is down (never the
- * advertised URL: a stream must not silently change transport); null for a
- * legacy peer, which keeps the inbound WebSocket.
+ * fails as unreachable when the channel is down or lacks `channel-streams`.
  */
 export function openStreamOnTransport(
   app: FastifyInstance | undefined,
@@ -119,12 +122,14 @@ export function openStreamOnTransport(
   kind: AgentChannelStreamKind,
   identity: string,
   query?: Record<string, string>,
-): NodeWebSocket | null {
-  if (!app || !transport || transport.kind === "inbound") return null;
-  if (transport.kind === "channel-down") {
+): NodeWebSocket {
+  if (!app || !transport || transport.kind === "channel-down") {
     return failedChannelStream(
       "outbound channel is not connected (not falling back to the advertised URL)",
     );
+  }
+  if (transport.kind === "unsupported") {
+    return failedChannelStream(unsupportedOperationError(transport.hostId, transport.operation));
   }
   if (!isHostIdApproved(app, transport.channel.hostId)) {
     return failedChannelStream(HOST_AWAITING_APPROVAL_MESSAGE);
@@ -132,11 +137,12 @@ export function openStreamOnTransport(
   return openChannelStream(app, transport.channel, kind, query, identity);
 }
 
-/** A stream whose channel is down. Fails like an unreachable host would,
- * asynchronously so the caller can attach its listeners first. */
-export function failedChannelStream(message: string): NodeWebSocket {
+/** A stream whose channel is down or unsupported. Fails asynchronously so the
+ * caller can attach its listeners first. */
+export function failedChannelStream(reason: string | Error): NodeWebSocket {
   const socket = new ChannelSocket({ expectHead: true });
-  setImmediate(() => socket.failToOpen(new Error(message)));
+  const err = reason instanceof Error ? reason : new Error(reason);
+  setImmediate(() => socket.failToOpen(err));
   return socket as unknown as NodeWebSocket;
 }
 

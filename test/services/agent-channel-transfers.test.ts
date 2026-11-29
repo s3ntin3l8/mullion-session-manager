@@ -183,14 +183,8 @@ async function rig(opts: { download?: Buffer; agentCap?: number } = {}): Promise
   const transport = { current: "up" as Rig["transport"]["current"] };
   const client = new RemoteHostClient({
     hostId: "h1",
-    baseUrl: "http://127.0.0.1:1",
-    token: "unused",
     resolveTransport: () =>
-      transport.current === "up"
-        ? { kind: "channel", channel: entry }
-        : transport.current === "down"
-          ? { kind: "channel-down" }
-          : { kind: "inbound" },
+      transport.current === "up" ? { kind: "channel", channel: entry } : { kind: "channel-down" },
   });
   closers.push(async () => {
     primaryMux.close();
@@ -493,23 +487,19 @@ describe("a bound host whose channel is down (#2620)", () => {
   });
 });
 
-describe("a host that never bound the channel (#2620)", () => {
-  it("keeps the inbound path for ping, downloads, uploads and preview forwards", async () => {
+describe("a host with no connected channel", () => {
+  it("never dials inbound for ping, downloads, uploads or preview forwards", async () => {
     const r = await rig();
-    r.transport.current = "inbound";
-    fetchSpy.mockImplementation(async () => new Response("ok", { status: 200 }));
-    expect(await r.client.ping()).toBe(true);
-    expect(String(fetchSpy.mock.calls[0]![0])).toBe("http://127.0.0.1:1/health");
-    await r.client.previews.http(1, "/", { method: "GET", headers: new Headers() });
-    expect(String(fetchSpy.mock.calls[1]![0])).toBe("http://127.0.0.1:1/internal/preview/1/");
-    await r.client.downloadProjectFile("/p", "f").catch(() => undefined);
-    expect(String(fetchSpy.mock.calls[2]![0])).toBe(
-      "http://127.0.0.1:1/internal/project-files/download",
-    );
-    await r.client
-      .uploadProjectFile("/p", "f", Readable.from([Buffer.from("x")]))
-      .catch(() => undefined);
-    expect(String(fetchSpy.mock.calls[3]![0])).toContain("/internal/project-files/upload?");
+    r.transport.current = "down";
+    expect(await r.client.ping()).toBe(false);
+    await expect(
+      r.client.previews.http(1, "/", { method: "GET", headers: new Headers() }),
+    ).rejects.toThrow(HostUnreachableError);
+    await expect(r.client.downloadProjectFile("/p", "f")).rejects.toThrow(HostUnreachableError);
+    await expect(
+      r.client.uploadProjectFile("/p", "f", Readable.from([Buffer.from("x")])),
+    ).rejects.toThrow(HostUnreachableError);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
 

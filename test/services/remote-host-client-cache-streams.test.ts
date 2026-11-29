@@ -103,16 +103,13 @@ describe("getRemoteHostClient streams (#2635)", () => {
     expect(server.dialed).toEqual([]);
   });
 
-  it("keeps the inbound WebSocket for a host that never bound a channel", async () => {
+  it("fails every stream as not connected for a host with a baseUrl that never bound a channel", async () => {
     const server = await inboundServer();
     const { app, openChannel } = await setup({ baseUrl: server.url, channel: "never" });
-    const streams = openAll(app);
-    await vi.waitFor(() => expect(server.dialed.length).toBe(4));
+    const errors = await Promise.all(openAll(app).map(errorOf));
+    for (const e of errors) expect(e.message).toContain("not connected");
     expect(openChannel).not.toHaveBeenCalled();
-    for (const s of streams) {
-      (s as unknown as Stream).once("error", () => {});
-      (s as unknown as Stream).terminate();
-    }
+    expect(server.dialed).toEqual([]);
   });
 
   it("opens streams for a host with no baseUrl and a live channel", async () => {
@@ -140,31 +137,5 @@ describe("RemoteHostClient construction sites (#2635)", () => {
     };
     walk(path.resolve(__dirname, "../../src"));
     expect(sites).toEqual([]);
-  });
-});
-
-// MULLION_ALLOW_TAILNET_HOSTS reaches the transport only through the client
-// the cache builds (remote-host-client-cache.ts); a client built by hand
-// would not catch that wiring being dropped.
-describe("getRemoteHostClient and MULLION_ALLOW_TAILNET_HOSTS", () => {
-  const tailnetClient = async (flag: boolean) => {
-    if (flag) process.env.MULLION_ALLOW_TAILNET_HOSTS = "true";
-    try {
-      const { app } = await setup({ baseUrl: "http://100.101.102.103:4000", channel: "never" });
-      return getRemoteHostClient(app, HOST) as unknown as {
-        transport: { pinnedDispatcher(): unknown };
-      };
-    } finally {
-      delete process.env.MULLION_ALLOW_TAILNET_HOSTS;
-    }
-  };
-
-  it("dials a tailnet baseUrl when the flag is on", async () => {
-    expect((await tailnetClient(true)).transport.pinnedDispatcher()).toBeDefined();
-  });
-
-  it("refuses it when the flag is off", async () => {
-    const client = await tailnetClient(false);
-    expect(() => client.transport.pinnedDispatcher()).toThrow();
   });
 });

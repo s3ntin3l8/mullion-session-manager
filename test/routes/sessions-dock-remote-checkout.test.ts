@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import os from "node:os";
@@ -7,7 +8,7 @@ import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
 import { eq, ne } from "drizzle-orm";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Issue #3620 — a Dock start of a branch on another host ("Run on: macbook").
 // The remote agent is scripted at the HTTP level (global fetch), so the
@@ -44,6 +45,8 @@ function json(status: number, body: unknown): Response {
 
 describe("Dock start of a branch on another host (#3620)", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
+  let agent: FastifyInstance | null = null;
+  let disconnect: (() => void) | null = null;
   let calls: AgentCall[];
   let routes: Record<string, (body: Record<string, unknown>) => Response>;
 
@@ -58,8 +61,13 @@ describe("Dock start of a branch on another host (#3620)", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
   });
-  afterEach(() => {
-    vi.unstubAllGlobals();
+  afterEach(async () => {
+    disconnect?.();
+    disconnect = null;
+    if (agent) {
+      await agent.close();
+      agent = null;
+    }
     vi.restoreAllMocks();
     app.db.delete(sessions).run();
     app.db.delete(projects).run();
@@ -68,19 +76,22 @@ describe("Dock start of a branch on another host (#3620)", () => {
 
   /** The agent: each scripted path answers; anything else is a 404 (an agent
    * without the route). */
-  function stubAgent() {
+  async function stubAgent(hostId: string) {
     calls = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL, init?: RequestInit) => {
-        const url = new URL(String(input));
-        const body =
-          typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
-        calls.push({ path: url.pathname, body });
-        const route = routes[url.pathname];
-        return route ? route(body) : json(404, { message: "Not Found" });
-      }),
-    );
+    agent = Fastify();
+    agent.post("/internal/*", async (req, reply) => {
+      const urlPath = (req.raw.url ?? "").split("?")[0]!;
+      const body = (req.body as Record<string, unknown> | undefined) ?? {};
+      calls.push({ path: urlPath, body });
+      const route = routes[urlPath];
+      const res = route ? route(body) : json(404, { message: "Not Found" });
+      return reply
+        .code(res.status)
+        .type(res.headers.get("content-type") ?? "application/json")
+        .send(await res.text());
+    });
+    await agent.ready();
+    disconnect = connectTestChannel(app, agent, hostId);
   }
 
   async function setup() {
@@ -110,7 +121,7 @@ describe("Dock start of a branch on another host (#3620)", () => {
       .set({ hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }) })
       .where(eq(projects.id, projectId))
       .run();
-    stubAgent();
+    await stubAgent(hostId);
     return { projectId, hostId };
   }
 

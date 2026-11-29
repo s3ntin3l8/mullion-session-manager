@@ -745,6 +745,17 @@ export function channelDownError(hostId: string): HostUnreachableError {
 }
 
 /**
+ * The error when a connected agent's channel did not negotiate `operation`
+ * (e.g. an older agent lacking `channel-streams`).
+ */
+export function unsupportedOperationError(hostId: string, operation: string): HostUnreachableError {
+  return new HostUnreachableError(
+    hostId,
+    new Error(`the agent is too old for "${operation}" — update the agent`),
+  );
+}
+
+/**
  * Issue #2451 — RemoteHostClient.request() over the channel. Same taxonomy as
  * the inbound path: a 4xx is HostRequestError, a 5xx or a transport failure
  * HostUnreachableError. Differences that matter: the credential is the channel
@@ -1079,42 +1090,34 @@ export function isChannelHostBound(
 }
 
 /**
- * Whether the primary has any way to reach a host: an address to dial
- * (`baseUrl`), or an outbound channel the agent dials in on — connected right
- * now, or bound from an earlier connection (#2636). A manual host with neither
- * has nothing to reach yet, so the fan-outs and syncs skip it.
+ * Whether the primary has an outbound channel path to a host: connected right
+ * now, or bound from an earlier connection (#2636). A host with neither has
+ * nothing to reach yet, so the fan-outs and syncs skip it.
  */
-export function hasReachablePath(
-  app: FastifyInstance,
-  host: { id: string; baseUrl: string | null },
-): boolean {
-  return (
-    host.baseUrl !== null ||
-    app.agentChannels?.has(host.id) === true ||
-    isChannelHostBound(app, host.id)
-  );
+export function hasReachablePath(app: FastifyInstance, host: { id: string }): boolean {
+  return app.agentChannels?.has(host.id) === true || isChannelHostBound(app, host.id);
 }
 
 export type HostTransport =
   | { kind: "channel"; channel: ConnectedAgentChannel }
-  /** Negotiated the channel, which is down right now: fail, do not dial inbound. */
+  /** Channel is not connected: fail, do not dial inbound. */
   | { kind: "channel-down" }
-  | { kind: "inbound" };
+  /** Connected channel did not negotiate this operation (agent is too old). */
+  | { kind: "unsupported"; hostId: string; operation: string };
 
-/** Chosen from negotiated support, not from whether a socket happens to be open. */
+/** Chosen from negotiated support on the connected channel. */
 export function resolveHostTransport(
   app: FastifyInstance,
   hostId: string,
   operation: string = AGENT_CHANNEL_REQUESTS_OPERATION,
 ): HostTransport {
   const channel = app.agentChannels?.get(hostId);
-  if (channel && channel.carriedOperations.includes(operation)) {
-    return { kind: "channel", channel };
+  if (channel) {
+    return channel.carriedOperations.includes(operation)
+      ? { kind: "channel", channel }
+      : { kind: "unsupported", hostId, operation };
   }
-  const key = (app.agentChannels as unknown as object) ?? app;
-  return boundHosts.get(key)?.get(hostId)?.has(operation)
-    ? { kind: "channel-down" }
-    : { kind: "inbound" };
+  return { kind: "channel-down" };
 }
 
 /**

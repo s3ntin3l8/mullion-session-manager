@@ -7,7 +7,7 @@ import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import type { SessionGithubAuth } from "./session-github-token.js";
 import type { FastifyInstance } from "fastify";
 import type { Readable } from "node:stream";
-import { WebSocket as NodeWebSocket } from "ws";
+import type { WebSocket as NodeWebSocket } from "ws";
 import type { HostCapacityReport } from "./host-capacity.js";
 import { DEFAULT_GENERATION_TIMEOUT_MS, type GenerationTurnResult } from "./scaffold-turn.js";
 import type { CloneResult } from "./git-clone.js";
@@ -42,7 +42,6 @@ import { createAvdsClient, type AvdsClient } from "./remote-host-avds.js";
 import { createDevicesClient, type DevicesClient } from "./remote-host-devices.js";
 import { createStreamsClient, type StreamsClient } from "./remote-host-streams.js";
 import { createPreviewsClient, type PreviewsClient } from "./remote-host-previews.js";
-import { probeHealth } from "./host-health-probe.js";
 
 export {
   HostOutcomeUnknownError,
@@ -55,8 +54,7 @@ import type {
   SpawnResult,
   SpawnSessionOptions,
 } from "./remote-host-client-types.js";
-import { uploadInbound, downloadInbound } from "./remote-host-file-streams.js";
-import { RemoteHostTransport, type HostCredentials } from "./remote-host-transport.js";
+import { RemoteHostTransport } from "./remote-host-transport.js";
 import type { PromoteDecision } from "../shared/promote-decision.js";
 import type {
   CheckoutWorktreeResult,
@@ -388,21 +386,23 @@ export class RemoteHostClient {
 
   constructor(opts: {
     hostId: string;
-    baseUrl: string | null;
-    token: string;
-    sessionSecret?: string | null;
-    refreshCredentials?: () => HostCredentials | null;
     resolveTransport?: (operation?: string) => HostTransport;
     isApproved?: () => boolean;
     channelApp?: FastifyInstance;
-    allowSharedNat?: boolean;
   }) {
     this.hostId = opts.hostId;
     this.transport = new RemoteHostTransport(opts);
     this.channelApp = opts.channelApp;
+    this.avds = createAvdsClient({
+      hostId: this.hostId,
+      request: this.boundRequest,
+    });
+    this.browser = createBrowserClient({
+      hostId: this.hostId,
+      request: this.boundRequest,
+    });
     this.previews = createPreviewsClient({
       transport: this.transport,
-      openInbound: (target) => this.inboundStream(target, false),
       openChannel: (kind, identity, query) => this.channelStream(kind, identity, query),
     });
   }
@@ -427,24 +427,16 @@ export class RemoteHostClient {
   private readonly boundRequest: git.GitRequest = (path, init, timeoutMs) =>
     this.request(path, init, timeoutMs);
 
-  readonly avds: AvdsClient = createAvdsClient({
-    request: this.boundRequest,
-    openInbound: (target) => this.inboundStream(target, false),
-  });
+  readonly avds: AvdsClient;
 
   readonly devices: DevicesClient = createDevicesClient({
     request: this.boundRequest,
-    openInbound: (target) => this.inboundStream(target, false),
     openChannel: (kind, identity, query) => this.channelStream(kind, identity, query),
   });
 
-  readonly browser: BrowserClient = createBrowserClient({
-    request: this.boundRequest,
-    openInbound: (target) => this.inboundStream(target, false),
-  });
+  readonly browser: BrowserClient;
 
   readonly streams: StreamsClient = createStreamsClient({
-    openInbound: (target, capPayload) => this.inboundStream(target, capPayload),
     openChannel: (kind, identity, query) => this.channelStream(kind, identity, query),
   });
 
@@ -1239,10 +1231,7 @@ export class RemoteHostClient {
     if (opts.mkdirs) query.set("mkdirs", "1");
     const requestTarget = `/internal/project-files/upload?${query.toString()}`;
     const t = this.requestTransport();
-    if (t.kind !== "inbound") {
-      return uploadOverChannel(this.hostId, t, requestTarget, body, transferIdleTimeoutMs, opts);
-    }
-    return uploadInbound(this.transport, requestTarget, body, transferIdleTimeoutMs);
+    return uploadOverChannel(this.hostId, t, requestTarget, body, transferIdleTimeoutMs, opts);
   }
 
   /**
@@ -1250,17 +1239,14 @@ export class RemoteHostClient {
    * download. Resolves once the agent has accepted the request (every refusal
    * — not found, too large, a directory — is a HostRequestError thrown
    * BEFORE any byte is returned); the bytes then flow through `stream` under
-   * an idle timeout. One 401 retry with refreshed credentials, as request().
+   * an idle timeout.
    */
   async downloadProjectFile(
     cwd: string,
     relPath: string,
   ): Promise<{ stream: Readable; size: number | null; path: string; name: string }> {
     const t = this.requestTransport();
-    if (t.kind !== "inbound") {
-      return downloadOverChannel(this.hostId, t, cwd, relPath, transferIdleTimeoutMs);
-    }
-    return downloadInbound(this.transport, cwd, relPath, transferIdleTimeoutMs);
+    return downloadOverChannel(this.hostId, t, cwd, relPath, transferIdleTimeoutMs);
   }
 
   async searchProjectFiles(cwd: string, query: string): Promise<ProjectSearchListing> {
@@ -1928,34 +1914,19 @@ export class RemoteHostClient {
     return (await this.request<{ content: string | null }>(route)).content;
   }
 
-  /** The bearer+signature-authed inbound WebSocket to one `/internal/ws/*` route. */
-  private inboundStream(requestTarget: string, capPayload: boolean): NodeWebSocket {
-    return new NodeWebSocket(`${this.transport.wsBaseUrl}${requestTarget}`, {
-      headers: {
-        authorization: `Bearer ${this.transport.token}`,
-        ...this.transport.signatureHeaders("GET", requestTarget, undefined),
-      },
-      ...(capPayload ? { maxPayload: 1024 * 1024 } : {}),
-      ...this.transport.pinnedWsOptions(),
-    });
-  }
-
-  /** Issue #2571 — a stream over the outbound channel, or null for the inbound
-   * transport (see openStreamOnTransport). */
+  /** Issue #2571 — a stream over the outbound channel (see openStreamOnTransport). */
   private channelStream(
     kind: AgentChannelStreamKind,
     identity: string,
     query?: Record<string, string>,
-  ): NodeWebSocket | null {
+  ): NodeWebSocket {
     this.transport.assertApproved();
     const transport = this.transport.resolveTransport?.(AGENT_CHANNEL_STREAMS_OPERATION);
     return openStreamOnTransport(this.channelApp, transport, kind, identity, query);
   }
 
   /** Best-effort reachability probe for the Settings hosts panel's "test
-   * connection" action — deliberately doesn't use `request()`'s bearer
-   * header/timeout semantics that throw on any non-2xx, since a healthy
-   * agent's /health is intentionally unauthenticated. */
+   * connection" action. */
   async ping(): Promise<boolean> {
     return (await this.probe()) !== "down";
   }
@@ -1964,41 +1935,16 @@ export class RemoteHostClient {
   async probe(): Promise<"ok" | "busy" | "down"> {
     const transport = this.requestTransport();
     // Issue #3441 — an unapproved host receives no /internal/* requests, but
-    // its channel connection or /health still keeps its row online while pending.
+    // its channel connection still keeps its row online while pending.
     if (!this.transport.isHostApproved()) {
-      if (transport.kind === "channel") return "ok";
-      if (transport.kind === "channel-down" || this.transport.baseUrl === "") return "down";
-      return probeHealth(
-        this.transport.baseUrl,
-        defaultRequestTimeoutMs,
-        () => this.transport.pinnedDispatcher({ allowUnapproved: true }),
-        {
-          hostId: this.hostId,
-          log: this.channelApp?.log,
-        },
-      );
+      return transport.kind === "channel" ? "ok" : "down";
     }
-    // A host bound to its outbound channel is as reachable as the channel is,
-    // and one small round trip through it proves the agent answers. It never
-    // probes /health (#2620): there may be no address to probe (#2572), and a
-    // bound host must not be judged by a transport it does not use.
-    if (transport.kind === "channel-down") return "down";
-    if (transport.kind === "channel" || this.transport.baseUrl === "") {
-      // Saturated (transfers/previews hold slots) is busy, not down; the
-      // heartbeat bounds how long that may last.
-      return this.request("/internal/protocol", { method: "GET" }, defaultRequestTimeoutMs).then(
-        () => "ok",
-        (err: unknown) => (isHostBusyError(err) ? "busy" : "down"),
-      );
-    }
-    return probeHealth(
-      this.transport.baseUrl,
-      defaultRequestTimeoutMs,
-      () => this.transport.pinnedDispatcher(),
-      {
-        hostId: this.hostId,
-        log: this.channelApp?.log,
-      },
+    if (transport.kind !== "channel") return "down";
+    // Saturated (transfers/previews hold slots) is busy, not down; the
+    // heartbeat bounds how long that may last.
+    return this.request("/internal/protocol", { method: "GET" }, defaultRequestTimeoutMs).then(
+      () => "ok",
+      (err: unknown) => (isHostBusyError(err) ? "busy" : "down"),
     );
   }
 

@@ -9,7 +9,7 @@
 // picker.
 
 import type { FastifyInstance } from "fastify";
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 // Must come before any import below that could itself trigger loading
 // "node-pty"/"node:child_process" — see mock-pty.ts's header comment for
 // the empirically confirmed hoisting/ordering failure mode.
@@ -27,7 +27,7 @@ import type * as TaskReconciler from "../../src/services/task-reconciler.js";
 // The relay's landed-check memo (issue #1630) — cleared per test so one
 // test's answer is not the next one's.
 import { gitEnv } from "../../src/services/git-env.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Session creation spawns a real OS process (systemd-run, bootstrapping a
 // dtach master) via PtyManager — faked here the same way as
@@ -395,24 +395,17 @@ describe("projects route", () => {
         ).json().id as number;
       const badId = await mk("mixed-bad", "/outside-roots-marker");
       const goodId = await mk("mixed-good", "/good-cwd");
-      // The agent rejects the bad cwd (outside its PROJECTS_ROOTS) with a 403
-      // and answers the other project normally.
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockImplementation(async (input: unknown) => {
-          const url = String(input instanceof Request ? input.url : input);
-          if (url.includes("outside-roots-marker")) {
-            return new Response(JSON.stringify({ message: "outside roots" }), {
-              status: 403,
-              headers: { "content-type": "application/json" },
-            });
-          }
-          return new Response(JSON.stringify({ isRepo: false }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        }),
-      );
+      const { default: Fastify } = await import("fastify");
+      const stubAgent = Fastify();
+      stubAgent.get("/internal/git-status", async (req, reply) => {
+        const cwd = (req.query as { cwd?: string }).cwd ?? "";
+        if (cwd.includes("outside-roots-marker")) {
+          return reply.code(403).send({ message: "outside roots" });
+        }
+        return { isRepo: false };
+      });
+      await stubAgent.ready();
+      const disconnect = connectTestChannel(app, stubAgent, host.json().id);
       const warn = vi.spyOn(app.log, "warn");
       const info = vi.spyOn(app.log, "info");
 
@@ -432,18 +425,25 @@ describe("projects route", () => {
       expect(omitted).toHaveLength(1);
       expect(info.mock.calls.filter(([, msg]) => msg === "host reachable again")).toHaveLength(0);
 
-      vi.unstubAllGlobals();
+      disconnect();
+      await stubAgent.close();
       resetHostWarnThrottle();
       await app.close();
     });
 
     describe("remote host git status problems (issue #1612)", () => {
+      let replyBody: unknown = { isRepo: false };
       async function remoteProject(app: FastifyInstance) {
+        const { default: Fastify } = await import("fastify");
+        const agent = Fastify();
+        agent.get("/internal/git-status", async () => replyBody);
+        await agent.ready();
         const host = await seedHostResponse(app, {
           name: "problem-host",
           baseUrl: "http://127.0.0.1:1",
           token: "t",
         });
+        connectTestChannel(app, agent, host.json().id);
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -456,20 +456,10 @@ describe("projects route", () => {
         });
         return project.json().id as number;
       }
-      const stubAgent = (body: unknown) =>
-        vi.stubGlobal(
-          "fetch",
-          vi.fn().mockImplementation(
-            async () =>
-              new Response(JSON.stringify(body), {
-                status: 200,
-                headers: { "content-type": "application/json" },
-              }),
-          ),
-        );
+      const stubAgent = (body: unknown) => {
+        replyBody = body;
+      };
       const problem = { reason: "bare-repo", message: "core.bare = true on the agent" };
-
-      afterEach(() => vi.unstubAllGlobals());
 
       it("reports the agent's problem in the batch and the per-project 503", async () => {
         const app = await buildApp();

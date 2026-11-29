@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -11,7 +11,14 @@ import {
 } from "../../src/services/git-worktree.js";
 import { gitEnv } from "../../src/services/git-env.js";
 import { checkoutFailureDetail } from "../../src/services/dock-branch-checkout.js";
-import { RemoteHostClient } from "../../src/services/remote-host-client.js";
+
+const requestViaChannelMock = vi.hoisted(() => vi.fn());
+vi.mock("../../src/services/agent-channel-tunnel.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, requestViaChannel: requestViaChannelMock };
+});
+
+const { RemoteHostClient } = await import("../../src/services/remote-host-client.js");
 
 // Issue #3620 — a checkout or worktree git refuses reports git's own reason
 // (the tail of its stderr) and the command, on every host, instead of a bare
@@ -92,25 +99,19 @@ describe("checkoutFailureDetail", () => {
 });
 
 describe("RemoteHostClient checkout", () => {
-  let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {
-    fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+    requestViaChannelMock.mockReset();
   });
-  afterEach(() => vi.unstubAllGlobals());
 
   it("passes git's reason through when the agent sends one", async () => {
     const failure = { failed: true, detail: "fatal: invalid reference: x", command: "git x" };
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify(failure), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
+    requestViaChannelMock.mockResolvedValue(failure);
     const client = new RemoteHostClient({
       hostId: "h1",
-      baseUrl: "http://example.invalid:1234/",
-      token: "tok",
+      resolveTransport: () => ({
+        kind: "channel",
+        channel: { carriedOperations: ["channel-requests", "channel-streams"] } as never,
+      }),
     });
     await expect(client.resolveCheckoutBranchWorktree("/x/y", "x")).resolves.toEqual(failure);
   });

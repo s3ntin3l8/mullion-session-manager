@@ -289,20 +289,25 @@ describe("streams over the outbound channel (#2571)", () => {
 });
 
 describe("transport selection for streams (#2571)", () => {
-  it("keeps the inbound transport for a legacy peer and never falls back once bound", () => {
+  it("is channel-down when disconnected, unsupported when lacking channel-streams, and channel when negotiated", () => {
     const channels = new Map<string, ConnectedAgentChannel>();
     const app = { agentChannels: channels } as unknown as FastifyInstance;
-    // Never negotiated: inbound.
-    expect(resolveHostTransport(app, "h", AGENT_CHANNEL_STREAMS_OPERATION).kind).toBe("inbound");
-    // Requests-only agent: requests ride the channel, streams stay inbound.
+    expect(resolveHostTransport(app, "h", AGENT_CHANNEL_STREAMS_OPERATION).kind).toBe(
+      "channel-down",
+    );
+    // Requests-only agent: requests ride the channel, streams report unsupported.
     channels.set("h", {
       hostId: "h",
       carriedOperations: ["channel-requests"],
     } as unknown as ConnectedAgentChannel);
     bindChannelHost(app, "h", ["channel-requests"]);
     expect(resolveHostTransport(app, "h").kind).toBe("channel");
-    expect(resolveHostTransport(app, "h", AGENT_CHANNEL_STREAMS_OPERATION).kind).toBe("inbound");
-    // Streams negotiated, then the link is lost: channel-down, never inbound.
+    expect(resolveHostTransport(app, "h", AGENT_CHANNEL_STREAMS_OPERATION)).toEqual({
+      kind: "unsupported",
+      hostId: "h",
+      operation: AGENT_CHANNEL_STREAMS_OPERATION,
+    });
+    // Streams negotiated, then the link is lost: channel-down.
     channels.set("h", {
       hostId: "h",
       carriedOperations: ["channel-requests", "channel-streams"],
@@ -314,21 +319,25 @@ describe("transport selection for streams (#2571)", () => {
       "channel-down",
     );
     unbindChannelHost(app, "h");
-    expect(resolveHostTransport(app, "h", AGENT_CHANNEL_STREAMS_OPERATION).kind).toBe("inbound");
+    expect(resolveHostTransport(app, "h", AGENT_CHANNEL_STREAMS_OPERATION).kind).toBe(
+      "channel-down",
+    );
   });
 
-  it("RemoteHostClient opens streams over the channel, and fails them when it is down", async () => {
+  it("RemoteHostClient opens streams over the channel, and fails them when it is down or unsupported", async () => {
     const r = await rig();
-    let mode: "up" | "down" = "up";
+    let mode: "up" | "down" | "unsupported" = "up";
     const ops: Array<string | undefined> = [];
     const client = new RemoteHostClient({
       hostId: "h1",
-      baseUrl: "http://127.0.0.1:1",
-      token: "unused",
       channelApp: r.app,
       resolveTransport: (op) => {
         ops.push(op);
-        return mode === "up" ? { kind: "channel", channel: r.entry } : { kind: "channel-down" };
+        if (mode === "up") return { kind: "channel", channel: r.entry };
+        if (mode === "unsupported") {
+          return { kind: "unsupported", hostId: "h1", operation: op ?? "channel-streams" };
+        }
+        return { kind: "channel-down" };
       },
     });
     const ev = client.streams.events({ cursors: true }) as never as ChannelSocket;
@@ -372,6 +381,18 @@ describe("transport selection for streams (#2571)", () => {
     }) as never as ChannelSocket;
     const err = new Promise<Error>((res) => down.once("error", res));
     expect((await err).message).toContain("not falling back");
+
+    mode = "unsupported";
+    const old = client.streams.attach({
+      id: "s9",
+      cwd: "/w",
+      command: "bash",
+      cols: 1,
+      rows: 1,
+    }) as never as ChannelSocket;
+    const oldErr = await new Promise<Error>((res) => old.once("error", res));
+    expect(oldErr.name).toBe("HostUnreachableError");
+    expect(oldErr.message).toContain("update the agent");
   });
 });
 
@@ -381,8 +402,6 @@ describe("preview WebSockets over the channel (#2620)", () => {
     const ops: Array<string | undefined> = [];
     const client = new RemoteHostClient({
       hostId: "h1",
-      baseUrl: "http://127.0.0.1:1",
-      token: "unused",
       channelApp: r.app,
       resolveTransport: (op) => {
         ops.push(op);
@@ -420,8 +439,6 @@ describe("preview WebSockets over the channel (#2620)", () => {
 
     const down = new RemoteHostClient({
       hostId: "h1",
-      baseUrl: "http://127.0.0.1:1",
-      token: "unused",
       channelApp: r.app,
       resolveTransport: () => ({ kind: "channel-down" }),
     });
@@ -611,8 +628,6 @@ describe("the device panel's socket over the channel (#3273)", () => {
     const r = await rig();
     const client = new RemoteHostClient({
       hostId: "h1",
-      baseUrl: "http://127.0.0.1:1",
-      token: "unused",
       channelApp: r.app,
       resolveTransport: () => ({ kind: "channel", channel: r.entry }),
     });
@@ -634,8 +649,6 @@ describe("the device panel's socket over the channel (#3273)", () => {
     const r = await rig();
     const client = new RemoteHostClient({
       hostId: "h1",
-      baseUrl: "http://127.0.0.1:1",
-      token: "unused",
       channelApp: r.app,
       resolveTransport: () => ({ kind: "channel-down" }),
     });

@@ -67,7 +67,7 @@ vi.mock("../../src/services/settings.js", () => ({
 
 const { startRemoteEventSubscriber } =
   await import("../../src/services/remote-event-subscriber.js");
-import { bindChannelHost, unbindChannelHost } from "../../src/services/agent-channel-tunnel.js";
+import { bindChannelHost } from "../../src/services/agent-channel-tunnel.js";
 
 function fakeHost(
   id: string,
@@ -85,9 +85,16 @@ function fakeHost(
 }
 
 function fakeApp(): FastifyInstance {
+  const ready = { carriedOperations: ["channel-requests", "channel-streams"] };
   return {
     log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
     db: {},
+    agentChannels: new Map([
+      ["agent-a", ready],
+      ["agent-b", ready],
+      ["remote-a", ready],
+      ["remote-b", ready],
+    ]),
   } as unknown as FastifyInstance;
 }
 
@@ -151,6 +158,7 @@ describe("startRemoteEventSubscriber", () => {
     listHostsMock.mockReturnValue([fakeHost("agent-a")]);
     openEventsStreamMock.mockImplementation(() => new MockSocket());
     const app = fakeApp();
+    app.agentChannels.delete("agent-a");
     // Bound to the channel (streams negotiated) but no connected channel.
     bindChannelHost(app, "agent-a", ["channel-requests", "channel-streams"]);
 
@@ -160,7 +168,9 @@ describe("startRemoteEventSubscriber", () => {
     expect(app.log.warn).not.toHaveBeenCalled();
 
     // Channel up: the route's reconcile forces the reconnect straight away.
-    unbindChannelHost(app, "agent-a");
+    app.agentChannels.set("agent-a", {
+      carriedOperations: ["channel-requests", "channel-streams"],
+    } as never);
     handle.reconcile({ forceReconnect: ["agent-a"] });
     expect(getRemoteHostClientMock).toHaveBeenCalledTimes(1);
     handle.stop();

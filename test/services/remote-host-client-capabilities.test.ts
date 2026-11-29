@@ -9,43 +9,41 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+const requestViaChannelMock = vi.fn();
+vi.mock("../../src/services/agent-channel-tunnel.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, requestViaChannel: requestViaChannelMock };
+});
+
 const { RemoteHostClient } = await import("../../src/services/remote-host-client.js");
 const { XCODE_PROBE_WORST_CASE_MS } = await import("../../src/services/xcode-probe-budget.js");
 
 function client() {
   return new RemoteHostClient({
     hostId: "h1",
-    baseUrl: "http://example.invalid:1234/",
-    token: "tok",
+    resolveTransport: () => ({ kind: "channel", channel: {} as never }),
   });
 }
 
 describe("RemoteHostClient.detectCapabilities budget (#3511)", () => {
-  let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {
-    fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+    requestViaChannelMock.mockReset();
   });
   afterEach(() => {
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
   it("sizes its own timeout above the agent's worst-case Xcode probe", async () => {
-    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ capabilities: ["xcode"] }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
+    requestViaChannelMock.mockResolvedValue({ capabilities: ["xcode"] });
 
     await expect(client().detectCapabilities()).resolves.toEqual({ capabilities: ["xcode"] });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://example.invalid:1234/internal/capabilities",
+    expect(requestViaChannelMock).toHaveBeenCalledWith(
+      "h1",
       expect.anything(),
+      "/internal/capabilities",
+      undefined,
+      XCODE_PROBE_WORST_CASE_MS + 10_000,
     );
-    expect(timeoutSpy.mock.calls.at(-1)?.[0]).toBe(XCODE_PROBE_WORST_CASE_MS + 10_000);
     // 2 attempts × 3 steps × 30 s.
     expect(XCODE_PROBE_WORST_CASE_MS).toBe(180_000);
   });

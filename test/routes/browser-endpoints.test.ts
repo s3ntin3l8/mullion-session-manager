@@ -21,7 +21,7 @@ import { sessionBrowserTarget } from "../../src/services/session-browser-targets
 import { gitEnv } from "../../src/services/git-env.js";
 import { BROWSER_TARGET_SCHEMA } from "../../src/routes/internal-schemas.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Issue #2688 — a session's browser endpoint is decided when the session first
 // binds a browser, from the preview it serves, and is the same on the primary,
@@ -96,6 +96,7 @@ describe("browser endpoints (#2688)", () => {
       token: TOKEN,
     });
     const hostId = res.json().id as string;
+    connectTestChannel(primary, agent, hostId);
     primary.hostAgentTracker?.record(hostId, {
       agents: null,
       capabilities: null,
