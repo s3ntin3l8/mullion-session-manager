@@ -958,6 +958,26 @@ So the credentials really do travel mcode-process → MCP child, and no secret
 is written into any host-global file. The live host's `config.yaml` and
 `permission.json` were byte-identical before and after.
 
+**An mcode quota or rate limit is read off the terminal, not a hook.** mcode
+(checked against 0.7.6) has no `StopFailure` event, and it does not fire `Stop`
+for a failed turn, so a worker whose Token Plan ran out used to sit at
+"generating" with no signal. That is the Codex situation (#1734), and it
+gets the same answer: Mullion synthesizes the `stop_failure` itself, with
+`errorType: "rate_limit"` and `provesHookPipeline: false`, so Task Master's
+rate-limit grace applies. The signal is mcode's own screen. Its window title
+reads `Failed | <session> | MCode` once a turn has failed, and its error
+formatter prints a fixed sentence for the two quota branches: `Usage limit
+reached.` (402 or usage-limit codes, or "usage limit" in the provider text, as
+in "Token Plan usage limit reached … (2056)", code 42212) and `The model
+provider is rate limiting requests.` (429-class codes). `Session` feeds each
+PTY chunk of an mcode session to `McodeRateLimitDetector`
+(`src/services/mcode-rate-limit.ts`). It reports once per failed turn, and
+forgets a quota line when the next turn starts (`Working`), so it cannot
+classify a later failure. Any other failure is still not reported. mcode's
+runtime-state SQLite holds the same error, but it is the live runtime's
+lease-guarded state and is deliberately not read. The notice carries no reset
+time, so the task gets the grace window, not a park until a reset.
+
 Second, mcode runs a plugin hook as a **child process whose environment is a
 strict whitelist** (`PATH`, `HOME`, `LANG`, `TERM`, `SHELL`, `USER`, `TMPDIR`,
 `TEMP`, `TMP`, …) — `MULLION_HOOK_SOCKET`, `MULLION_HOOK_TOKEN` and

@@ -1,0 +1,139 @@
+// Detect an mcode (MiniMax Code) turn that failed on a provider quota or rate
+// limit, and report it the way the other CLIs already report theirs.
+//
+// THE PROBLEM
+//
+// Task Master's rate-limit grace keys off one exact string:
+// `recordRateLimitEvent` (task-rate-limit-grace.ts) fires only when
+// `info.errorDetail === "rate_limit"`, which a `stop_failure` hook message
+// with `errorType: "rate_limit"` sets. Claude Code, agy and opencode send one;
+// Codex gets one synthesized from its rollout (codex-rate-limit.ts, #1734).
+// mcode sent nothing, so a worker whose Token Plan was exhausted sat at
+// "generating" until the reconciler gave up on it and relaunched it into the
+// same wall, every 30 minutes (branchDAM task 1678788: sessions 4517, 4546,
+// 4547 and 4549 each failed within seconds of launch).
+//
+// WHY NOT A HOOK
+//
+// Read out of mcode 0.7.6's own bundle and confirmed against the live
+// session's hook record:
+//
+// 1. mcode's plugin hook surface is SessionStart, SessionEnd,
+//    UserPromptSubmit, PreToolUse, PermissionRequest, PostToolUse,
+//    SubagentStart, SubagentStop, Stop, PreCompact and PostCompact. There is
+//    no StopFailure; a plugin that declares one gets HOOK_EVENT_UNSUPPORTED.
+// 2. `Stop` does not fire for a failed turn. Session 4549's only hook-driven
+//    event was the UserPromptSubmit `generating`; the turn then failed
+//    (mcode's own ledger: turn status `failed`, error code 42212, "Token Plan
+//    usage limit reached ... (2056)") and no Stop arrived.
+// 3. Its Stop payload would not have helped anyway: it carries only
+//    `stop_hook_active` and `last_assistant_message`.
+//
+// WHERE THE SIGNAL IS
+//
+// The terminal. mcode writes its session state into the window title as
+// `<status> | <session name> | MCode`, and a settled failed turn's status is
+// `Failed` (mcode's title map: `fail: "Failed"`; `error: "Error"` is a
+// different, session-level state). The failed turn's error is then painted
+// on screen through mcode's error formatter, whose quota branches print a
+// FIXED sentence, independent of the provider's own wording:
+//
+//   "Usage limit reached."                          (402, usage-limit /
+//                                                    credits-exhausted codes,
+//                                                    or "usage limit" text)
+//   "The model provider is rate limiting requests." (429 / rate-limited codes)
+//
+// Both are matched only while the title says `Failed`, and only from output
+// painted since the session last left that state, so a quota line from an
+// earlier turn cannot classify a later, unrelated failure.
+//
+// mcode's private files (its runtime-state SQLite also records the error) are
+// deliberately not read: that is the live runtime's own lease-guarded state.
+//
+// HOW IT IS REPORTED
+//
+// As the SAME `stop_failure` hook message the other adapters send, with
+// `errorType: "rate_limit"`. Its handler (hook-handlers.ts) sets
+// `errorState`/`errorDetail`, which is all the grace window and the
+// reconciler need. A non-quota failure is left alone: it is not reported at
+// all, exactly as before.
+import { stripVTControlCharacters } from "node:util";
+import { commandIsMcode } from "./hook-adapters/index.js";
+import type { StopFailureHookMessage } from "./hook-protocol.js";
+
+/** The label task-rate-limit-grace.ts keys off. Must match exactly. */
+export const MCODE_RATE_LIMIT_ERROR_TYPE = "rate_limit";
+
+/** mcode's title for a settled failed turn: the `Failed` status first, as in
+ * its default `status | session-name | app-name` layout. */
+const FAILED_TITLE_RE = /^Failed \| /;
+
+/** mcode's title while a turn runs (its title map: `run: "Working"`). */
+const WORKING_TITLE_RE = /^Working \| /;
+
+/** The fixed sentences mcode's error formatter prints for a quota or rate
+ * limit (see the module header). */
+const QUOTA_SCREEN_RE = /Usage limit reached\.|The model provider is rate limiting requests\./;
+
+/** mcode prints the error code on its own line right after the sentence. */
+const CODE_RE = /Code: (\d+)/;
+
+/** How much stripped output is kept. A failed-turn notice is a few lines; this
+ * is enough to hold it across a repaint without growing per session. */
+const TAIL_LIMIT = 4096;
+
+export function mcodeTitleIsFailed(title: string | null): boolean {
+  return title !== null && FAILED_TITLE_RE.test(title);
+}
+
+/**
+ * Per-session detector, fed every PTY chunk together with the session's
+ * current title. Returns the error text to report the first time a failed
+ * turn is seen to be a quota or rate limit, and null otherwise. Reports once
+ * per failed episode; the episode ends when the title leaves `Failed`, and the
+ * output seen so far is forgotten when the next turn starts (`Working`).
+ */
+export class McodeRateLimitDetector {
+  private tail = "";
+  private reported = false;
+
+  observe(chunk: string, title: string | null): string | null {
+    if (!mcodeTitleIsFailed(title)) {
+      this.reported = false;
+      // A new turn is running: drop the old turn's output so its quota line
+      // cannot classify a later, unrelated failure. Any other state keeps
+      // it, because mcode can paint the error a moment before it retitles.
+      if (title !== null && WORKING_TITLE_RE.test(title)) this.tail = "";
+      this.append(chunk);
+      return null;
+    }
+    this.append(chunk);
+    if (this.reported) return null;
+    const match = QUOTA_SCREEN_RE.exec(this.tail);
+    if (!match) return null;
+    this.reported = true;
+    const code = CODE_RE.exec(this.tail.slice(match.index));
+    return code ? `${match[0]} (mcode error code ${code[1]})` : match[0];
+  }
+
+  /** `observe`, as the `stop_failure` hook message the session should get.
+   * Not a delivered hook: emit it with `provesHookPipeline: false`, the same
+   * opt-out the codex sweep uses. */
+  report(chunk: string, title: string | null): StopFailureHookMessage | null {
+    const error = this.observe(chunk, title);
+    return error === null
+      ? null
+      : { kind: "stop_failure", error, errorType: MCODE_RATE_LIMIT_ERROR_TYPE };
+  }
+
+  private append(chunk: string): void {
+    if (chunk === "") return;
+    this.tail = (this.tail + stripVTControlCharacters(chunk)).slice(-TAIL_LIMIT);
+  }
+}
+
+/** A detector for an mcode session, null for any other command (via the
+ * sanctioned `commandIsMcode` lookup; the command itself is never parsed). */
+export function mcodeRateLimitDetectorFor(command: string): McodeRateLimitDetector | null {
+  return commandIsMcode(command) ? new McodeRateLimitDetector() : null;
+}

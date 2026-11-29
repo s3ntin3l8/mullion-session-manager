@@ -1,0 +1,93 @@
+// An mcode session's quota failure, read off its terminal, reaches the session
+// as a rate-limit stop_failure (mcode-rate-limit.ts). mcode fires no hook for a
+// failed turn, so without this a quota-exhausted worker sat at "generating".
+
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  bundleSyncMock,
+  cgroupInventoryMock,
+  childProcessMock,
+  createPtyManagerFixture,
+  destroyPtyManagerFixture,
+  fakePtyChildren,
+  nodePtyMock,
+  resetPtyManagerMocks,
+  waitForSpawn,
+} from "../helpers/pty-manager-harness.js";
+
+vi.mock("node-pty", () => nodePtyMock());
+vi.mock("../../src/services/bundle-sync.js", () => bundleSyncMock());
+vi.mock("node:child_process", async (importOriginal) => childProcessMock(await importOriginal()));
+vi.mock("../../src/services/cgroup-inventory.js", () => cgroupInventoryMock());
+
+const { PtyManager } = await import("../../src/services/pty-manager.js");
+
+const title = (text: string): string => `\x1b]0;${text}\x07`;
+const FAILED_TITLE = title("Failed | You are working task 1678788 (GitHub issue #671) a | MCode");
+const WORKING_TITLE = title("Working | You are working task 1678788 (GitHub issue #671) a | MCode");
+const QUOTA_SCREEN =
+  "\x1b[31mUsage limit reached.\r\nCode: 42212\r\n" +
+  "Check /usage or switch provider, then resend the message. Your prompt is preserved.\x1b[39m\r\n";
+
+describe("PtyManager mcode rate-limit detection", () => {
+  let sessionsDir: string;
+  let manager: InstanceType<typeof PtyManager>;
+
+  beforeEach(() => {
+    resetPtyManagerMocks();
+    ({ sessionsDir, manager } = createPtyManagerFixture(PtyManager));
+  });
+
+  afterEach(async () => {
+    await destroyPtyManagerFixture({ sessionsDir, manager });
+  });
+
+  async function spawn(command: string) {
+    const session = manager.getOrCreate({ id: "1", cwd: "/tmp", command, cols: 80, rows: 24 });
+    await waitForSpawn(session);
+    return session;
+  }
+
+  function stopFailures(session: Awaited<ReturnType<typeof spawn>>) {
+    return session.getEvents().filter((e) => e.kind === "stop_failure");
+  }
+
+  it("turns a Failed title with mcode's usage-limit notice into a rate-limit stop_failure", async () => {
+    const session = await spawn("mcode");
+    fakePtyChildren[0].emitData(WORKING_TITLE);
+    expect(session.toInfo().errorState).toBe("idle");
+
+    fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);
+
+    expect(session.toInfo()).toMatchObject({ errorState: "api_error", errorDetail: "rate_limit" });
+    expect(stopFailures(session)).toHaveLength(1);
+    expect(stopFailures(session)[0].payload).toMatchObject({
+      error: "Usage limit reached. (mcode error code 42212)",
+    });
+  });
+
+  it("reports the failed turn once, however often mcode repaints it", async () => {
+    const session = await spawn("mcode");
+    fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);
+    fakePtyChildren[0].emitData(QUOTA_SCREEN);
+    fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);
+
+    expect(stopFailures(session)).toHaveLength(1);
+  });
+
+  it("does not count a synthesized stop_failure as a delivered hook", async () => {
+    const session = await spawn("mcode");
+    fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);
+
+    expect(session.toInfo().errorState).toBe("api_error");
+    expect(manager.areHooksProven("1")).toBe(false);
+  });
+
+  it("ignores the same screen in a session that is not mcode", async () => {
+    const session = await spawn("bash");
+    fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);
+
+    expect(session.toInfo().errorState).toBe("idle");
+    expect(stopFailures(session)).toHaveLength(0);
+  });
+});

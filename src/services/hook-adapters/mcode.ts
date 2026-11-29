@@ -957,7 +957,10 @@ export function removeMcodePlugin(): void {
  * the core Claude mapper, which does not piggyback a `cwd_changed` onto
  * every event the way `mapClaudeCodeEvent` does), `tool_failure` (needs
  * `PostToolUseFailure`), `stop_failure` (needs `StopFailure`), `subagent`
- * (needs `SubagentStart` / `SubagentStop`).
+ * (needs `SubagentStart` / `SubagentStop`). A quota or rate-limited turn does
+ * reach the session as a `stop_failure`, but Mullion synthesizes it from the
+ * terminal (mcode-rate-limit.ts), the same way the codex sweep does, so it is
+ * not listed here either.
  */
 const MCODE_EMITS: readonly HookMessageKind[] = [
   // SessionStart → session_start.
