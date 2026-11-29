@@ -149,7 +149,7 @@ describe("startRemoteEventSubscriber", () => {
     handle.reconcile();
     expect(getRemoteHostClientMock).not.toHaveBeenCalled();
 
-    channels.set("outbound", { carriedOperations: [] });
+    channels.set("outbound", { carriedOperations: ["channel-streams"] });
     handle.reconcile();
     expect(getRemoteHostClientMock).toHaveBeenCalledWith(app, "outbound");
   });

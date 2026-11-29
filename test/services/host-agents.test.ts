@@ -564,10 +564,21 @@ describe("requireOperation / requireLaunchOptions (issue #2569)", () => {
     expect(requireOperation(appWith(null), "peer", "updates")).toMatchObject({ ok: false });
   });
 
+  it("reports a channel-down host with no cached protocol as unreachable rather than unsupported", () => {
+    const app = appWith(null) as unknown as { agentChannels?: Map<string, unknown> };
+    app.agentChannels = new Map();
+    const gate = requireOperation(app as never, "peer", "browser-targets");
+    expect(gate).toEqual({
+      ok: false,
+      code: "unreachable",
+      message: "Host peer is unreachable",
+    });
+  });
+
   it("refuses an operation the host lacks, naming it with the Update hint", () => {
     const gate = requireOperation(appWith(current), "peer", "browser");
     expect(gate).toMatchObject({ ok: false, code: "unsupported", missing: ["browser"] });
-    expect(gate.ok === false && gate.updateHint).toMatch(/Update/);
+    expect(!gate.ok && gate.code === "unsupported" && gate.updateHint).toMatch(/Update/);
     expect(gate.ok === false && gate.message).toContain("peer");
   });
 

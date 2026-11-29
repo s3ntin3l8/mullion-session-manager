@@ -6,6 +6,9 @@ import { identityStatePath, loadAgentIdentity } from "../services/agent-identity
 import { createMuxConnection, type MuxConnection } from "../services/ssh-agent-mux.js";
 import { serveChannel, type AgentStreamHandlers } from "../services/agent-channel-streams.js";
 import { acceptControlRelayConnection } from "./control-relay.js";
+import { attachSystemImageInstallSocket, attachSdkLicensesSocket } from "../routes/avds.js";
+import { attachSocketToBrowser } from "../routes/browser.js";
+import { MISSING_TARGET_MESSAGE, parseBrowserTarget } from "../routes/internal-browser.js";
 import {
   acceptAttachStream,
   acceptConfiguredPreviewStream,
@@ -94,6 +97,27 @@ export function createAgentStreamHandlers(app: FastifyInstance): AgentStreamHand
     // the agent's own `/internal/ws/device/:id` route runs.
     validateDevice: (query) => deviceQueryError(app, query, query.id ?? ""),
     device: (socket, query) => acceptDeviceStream(app, socket, query, query.id ?? ""),
+    // The browser pane's socket (#3616): same preValidation and attach as
+    // `/internal/ws/browser/:sessionId`.
+    validateBrowser: (query) => {
+      if (!app.browserEnabled) return "Browser feature is disabled";
+      const sessionId = Number(query.sessionId);
+      if (!Number.isInteger(sessionId)) return "Invalid sessionId";
+      if (!parseBrowserTarget(app, query)) return MISSING_TARGET_MESSAGE;
+      return null;
+    },
+    browser: (socket, query) => {
+      const sessionId = Number(query.sessionId);
+      const target = parseBrowserTarget(app, query);
+      if (!target) {
+        socket.close();
+        return;
+      }
+      void attachSocketToBrowser(app, socket as unknown as NodeWebSocket, { sessionId, target });
+    },
+    systemImageInstall: (socket) =>
+      attachSystemImageInstallSocket(app, socket as unknown as NodeWebSocket),
+    sdkLicenses: (socket) => attachSdkLicensesSocket(app, socket as unknown as NodeWebSocket),
   };
 }
 

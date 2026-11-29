@@ -93,6 +93,10 @@ async function rig(overrides: Partial<AgentStreamHandlers> = {}): Promise<Rig> {
     configuredPreview: echo("configured-preview"),
     validateDevice: (q) => (q.id ? null : "id must be a number"),
     device: echo("device"),
+    validateBrowser: (q) => (q.sessionId ? null : "Invalid sessionId"),
+    browser: echo("browser"),
+    systemImageInstall: echo("system-image-install"),
+    sdkLicenses: echo("sdk-licenses"),
     ...overrides,
   };
   agentMux.onChannel((channel) => serveChannel(app, channel, TOKEN, handlers));

@@ -179,7 +179,7 @@ describe("startSshAgentFanout — connection lifecycle", () => {
     const fanout = startSshAgentFanout(app);
     fanout.reconcile();
     expect(getRemoteHostClientMock).not.toHaveBeenCalled();
-    channels.set("outbound", { carriedOperations: [] });
+    channels.set("outbound", { carriedOperations: ["channel-streams"] });
     fanout.reconcile();
     expect(getRemoteHostClientMock).toHaveBeenCalledWith(app, "outbound");
   });

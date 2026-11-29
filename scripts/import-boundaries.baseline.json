@@ -12,9 +12,39 @@
   ],
   "inversions": [
     {
+      "from": "src/plugins/agent-channel-client.ts",
+      "to": "src/routes/avds.ts",
+      "note": "deliberate — the outbound channel stream adapter delegates to the same AVD/SDK WebSocket attach handlers the /internal/ws/* routes own."
+    },
+    {
+      "from": "src/plugins/agent-channel-client.ts",
+      "to": "src/routes/browser.ts",
+      "note": "deliberate — the outbound channel stream adapter delegates to attachSocketToBrowser owned by routes/browser.ts."
+    },
+    {
+      "from": "src/plugins/agent-channel-client.ts",
+      "to": "src/routes/internal-browser.ts",
+      "note": "deliberate — the outbound channel stream adapter reuses parseBrowserTarget and MISSING_TARGET_MESSAGE so channel-opened browser streams validate identically to /internal/ws/browser/:sessionId."
+    },
+    {
       "from": "src/plugins/control-socket-ops.ts",
       "to": "src/routes/events.ts",
       "note": "deliberate — the control socket re-enters the routes through app.inject(), by design (docs/architecture.md)."
+    },
+    {
+      "from": "src/plugins/agent-channel-client.ts",
+      "to": "src/routes/avds.ts",
+      "note": "deliberate — the outbound channel stream adapter delegates to the same AVD/SDK WebSocket attach handlers the /internal/ws/* routes own."
+    },
+    {
+      "from": "src/plugins/agent-channel-client.ts",
+      "to": "src/routes/browser.ts",
+      "note": "deliberate — the outbound channel stream adapter delegates to attachSocketToBrowser owned by routes/browser.ts."
+    },
+    {
+      "from": "src/plugins/agent-channel-client.ts",
+      "to": "src/routes/internal-browser.ts",
+      "note": "deliberate — the outbound channel stream adapter reuses parseBrowserTarget and MISSING_TARGET_MESSAGE so channel-opened browser streams validate identically to /internal/ws/browser/:sessionId."
     },
     {
       "from": "src/plugins/control-socket-ops.ts",

@@ -93,7 +93,7 @@ describe("startControlRelayFanout — connection lifecycle (#1656)", () => {
     const fanout = startControlRelayFanout(app);
     fanout.reconcile();
     expect(openControlRelayStreamMock).not.toHaveBeenCalled();
-    channels.set("outbound", { carriedOperations: [] });
+    channels.set("outbound", { carriedOperations: ["channel-streams"] });
     fanout.reconcile();
     expect(openControlRelayStreamMock).toHaveBeenCalledTimes(1);
     fanout.stop();

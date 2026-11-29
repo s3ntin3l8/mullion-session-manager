@@ -394,12 +394,12 @@ export class RemoteHostClient {
     this.transport = new RemoteHostTransport(opts);
     this.channelApp = opts.channelApp;
     this.avds = createAvdsClient({
-      hostId: this.hostId,
       request: this.boundRequest,
+      openChannel: (kind, identity, query) => this.channelStream(kind, identity, query),
     });
     this.browser = createBrowserClient({
-      hostId: this.hostId,
       request: this.boundRequest,
+      openChannel: (kind, identity, query) => this.channelStream(kind, identity, query),
     });
     this.previews = createPreviewsClient({
       transport: this.transport,

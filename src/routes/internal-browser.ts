@@ -22,14 +22,14 @@ import {
 /** What a caller that names no (or a foreign) target is told. An older primary
  * only sends `?projectId=`, which an agent cannot map to one checkout's
  * browser, so the answer says what to do rather than a bare 400. */
-const MISSING_TARGET_MESSAGE =
+export const MISSING_TARGET_MESSAGE =
   "This request names no browser target for this host (projectId, hostId and checkoutRoot are required). The primary is older than this agent: update the primary.";
 
 /** The browser target an agent browser route was asked for (issue #2448). The
  * primary names it in the query; an agent never derives one from the project
  * id alone, so a caller that omits it is refused instead of silently getting
  * a project-wide browser shared across checkouts. */
-function parseBrowserTarget(
+export function parseBrowserTarget(
   app: FastifyInstance,
   query: Record<string, string | undefined>,
 ): BrowserTarget | null {

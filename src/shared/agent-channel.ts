@@ -80,7 +80,8 @@ export const AGENT_CHANNEL_REQUESTS_OPERATION = "channel-requests";
 
 /** Advertised by an agent that also serves streams over the channel (#2571):
  * terminal attach, events, the control relay and the ssh-agent stream, plus
- * (#2620) the two preview WebSockets and (#3273) the device panel's socket.
+ * (#2620) the two preview WebSockets, (#3273) the device panel's socket, and
+ * (#3616) the browser pane and AVD install/license WebSockets.
  * Preview HTTP and the file-browser transfers are request/response exchanges,
  * so they ride `channel-requests`. */
 export const AGENT_CHANNEL_STREAMS_OPERATION = "channel-streams";
@@ -94,6 +95,9 @@ export const AGENT_CHANNEL_STREAM_KINDS = [
   "preview",
   "configured-preview",
   "device",
+  "browser",
+  "system-image-install",
+  "sdk-licenses",
 ] as const;
 export type AgentChannelStreamKind = (typeof AGENT_CHANNEL_STREAM_KINDS)[number];
 

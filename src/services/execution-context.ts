@@ -108,7 +108,7 @@ export async function resolveExecutionContext(
   }
 
   const host = getHostRow(app, hostId);
-  if (!host || (hostId !== LOCAL_HOST_ID && !host.baseUrl && !host.machineCredentialEnc)) {
+  if (!host || (hostId !== LOCAL_HOST_ID && !host.machineCredentialEnc)) {
     return fail("host_unavailable", `Host ${hostId} is not available`);
   }
   if (!isHostApproved(host)) {

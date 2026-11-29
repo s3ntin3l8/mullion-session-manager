@@ -1,6 +1,6 @@
 import type { WebSocket as NodeWebSocket } from "ws";
+import type { AgentChannelStreamKind } from "../shared/agent-channel.js";
 import { browserTargetQuery, type BrowserTarget } from "./browser-manager.js";
-import { HostUnreachableError } from "./remote-host-errors.js";
 
 // RemoteHostClient browser facet (issue #3289 / #3302; convention in
 // remote-host-devices.ts).
@@ -13,11 +13,22 @@ export type BrowserRequest = <T>(
 ) => Promise<T>;
 
 export interface BrowserClientDeps {
-  hostId: string;
   request: BrowserRequest;
+  openChannel: (
+    kind: AgentChannelStreamKind,
+    identity: string,
+    query?: Record<string, string>,
+  ) => NodeWebSocket;
 }
 
-export function createBrowserClient({ hostId, request }: BrowserClientDeps) {
+function browserStreamQuery(sessionId: number, target: BrowserTarget): Record<string, string> {
+  return {
+    sessionId: String(sessionId),
+    ...Object.fromEntries(new URLSearchParams(browserTargetQuery(target))),
+  };
+}
+
+export function createBrowserClient({ request, openChannel }: BrowserClientDeps) {
   function post(path: string, target: BrowserTarget, body?: unknown): Promise<unknown> {
     return request(`${path}?${browserTargetQuery(target)}`, {
       method: "POST",
@@ -40,11 +51,8 @@ export function createBrowserClient({ hostId, request }: BrowserClientDeps) {
       return post(`/internal/sessions/${sessionId}/browser/find`, target, body);
     },
 
-    openSocket(_sessionId: number, _target: BrowserTarget): NodeWebSocket {
-      throw new HostUnreachableError(
-        hostId,
-        new Error("browser stream is not carried over the outbound channel"),
-      );
+    openSocket(sessionId: number, target: BrowserTarget): NodeWebSocket {
+      return openChannel("browser", `browser:${sessionId}`, browserStreamQuery(sessionId, target));
     },
   };
 }

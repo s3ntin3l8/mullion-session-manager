@@ -1,5 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { hasReachablePath, isStreamChannelDown } from "./agent-channel-tunnel.js";
+import {
+  hasReachablePath,
+  isStreamChannelDown,
+  isStreamUnsupported,
+} from "./agent-channel-tunnel.js";
 import type { WebSocket as NodeWebSocket } from "ws";
 import { listHosts } from "./host-registry.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
@@ -54,6 +58,8 @@ function isNotificationEvent(value: unknown): value is NotificationEvent {
   );
 }
 
+const UNSUPPORTED_RETRY_MS = 10 * 60_000;
+
 interface HostSubscription {
   hostId: string;
   stopped: boolean;
@@ -68,6 +74,7 @@ interface HostSubscription {
   // forever, at up to once every 30s. Reset to false on a successful
   // "open", so a NEW failure streak after a working connection still logs.
   hasLoggedFailure: boolean;
+  unsupported: boolean;
 }
 
 export interface RemoteEventSubscriberHandle {
@@ -130,8 +137,10 @@ export function startRemoteEventSubscriber(
 
   function scheduleReconnect(sub: HostSubscription): void {
     if (sub.stopped || stopped) return;
-    const delay = RECONNECT_DELAYS_MS[Math.min(sub.attempt, RECONNECT_DELAYS_MS.length - 1)];
-    sub.attempt++;
+    const delay = sub.unsupported
+      ? UNSUPPORTED_RETRY_MS
+      : RECONNECT_DELAYS_MS[Math.min(sub.attempt, RECONNECT_DELAYS_MS.length - 1)];
+    if (!sub.unsupported) sub.attempt++;
     sub.reconnectTimer = setTimeout(() => {
       sub.reconnectTimer = null;
       connect(sub);
@@ -153,6 +162,17 @@ export function startRemoteEventSubscriber(
         { hostId: sub.hostId },
         "[remote-event-subscriber] channel down, waiting for it to come up",
       );
+      return;
+    }
+    if (isStreamUnsupported(app, sub.hostId)) {
+      if (!sub.unsupported) {
+        sub.unsupported = true;
+        app.log.info(
+          { hostId: sub.hostId },
+          "[remote-event-subscriber] this agent does not support channel streams (update it); live events unavailable",
+        );
+      }
+      scheduleReconnect(sub);
       return;
     }
 
@@ -189,6 +209,7 @@ export function startRemoteEventSubscriber(
       sub.connectTimeoutTimer = null;
       sub.attempt = 0; // reset backoff on a successful connect
       sub.hasLoggedFailure = false; // a fresh failure streak should log again
+      sub.unsupported = false;
       // Over the outbound channel (#2571) the agent says explicitly that this
       // stream re-establishes one the lost link carried; the events replay
       // snapshot on connect is what resynchronizes it.
@@ -317,6 +338,7 @@ export function startRemoteEventSubscriber(
         reconnectTimer: null,
         connectTimeoutTimer: null,
         hasLoggedFailure: false,
+        unsupported: false,
       };
       subscriptions.set(hostId, sub);
       connect(sub);

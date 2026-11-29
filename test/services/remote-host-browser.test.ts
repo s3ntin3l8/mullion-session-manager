@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
+import type { WebSocket as NodeWebSocket } from "ws";
 import { createBrowserClient } from "../../src/services/remote-host-browser.js";
 import type { BrowserTarget } from "../../src/services/browser-manager.js";
-import { HostUnreachableError } from "../../src/services/remote-host-errors.js";
 
 // The browser facet behind RemoteHostClient.browser (#3302): what path,
-// query, headers and body each call uses.
+// query, headers, body and socket target each call uses.
 
 const TARGET: BrowserTarget = {
   projectId: 4,
@@ -14,10 +14,14 @@ const TARGET: BrowserTarget = {
   legacy: false,
 };
 
+const unusedOpenChannel = () => {
+  throw new Error("unexpected openChannel call");
+};
+
 describe("remote-host-browser", () => {
   it("omits content-type and body on post when body is undefined (#2688)", async () => {
     const request = vi.fn().mockResolvedValue({ ok: true });
-    const browser = createBrowserClient({ hostId: "agent-1", request });
+    const browser = createBrowserClient({ request, openChannel: unusedOpenChannel });
 
     await expect(browser.post("/internal/browser/close", TARGET)).resolves.toEqual({ ok: true });
 
@@ -35,7 +39,7 @@ describe("remote-host-browser", () => {
 
   it("sets JSON content-type and stringified body on post, action and find", async () => {
     const request = vi.fn().mockResolvedValue({ ok: true });
-    const browser = createBrowserClient({ hostId: "agent-1", request });
+    const browser = createBrowserClient({ request, openChannel: unusedOpenChannel });
 
     await browser.post("/internal/sessions/9/browser-target", TARGET, { target: TARGET });
     await browser.action(9, TARGET, { action: "snapshot" });
@@ -55,8 +59,21 @@ describe("remote-host-browser", () => {
     expect(JSON.parse(request.mock.calls[2][1].body)).toEqual({ text: "Submit" });
   });
 
-  it("throws HostUnreachableError on openSocket since browser WS is not on the outbound channel", () => {
-    const browser = createBrowserClient({ hostId: "agent-1", request: vi.fn() });
-    expect(() => browser.openSocket(9, TARGET)).toThrow(HostUnreachableError);
+  it("opens the browser stream over the outbound channel with the target query", () => {
+    const openChannel = vi.fn(
+      (_kind: string, identity: string) => identity as unknown as NodeWebSocket,
+    );
+    const browser = createBrowserClient({ request: vi.fn(), openChannel });
+
+    browser.openSocket(9, TARGET);
+
+    expect(openChannel).toHaveBeenCalledWith("browser", "browser:9", {
+      sessionId: "9",
+      projectId: "4",
+      hostId: "agent-1",
+      checkoutRoot: "/work/app",
+      legacy: "0",
+      endpoint: "ep-1",
+    });
   });
 });

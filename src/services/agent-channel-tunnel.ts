@@ -1130,3 +1130,13 @@ export function resolveHostTransport(
 export function isStreamChannelDown(app: FastifyInstance, hostId: string): boolean {
   return resolveHostTransport(app, hostId, AGENT_CHANNEL_STREAMS_OPERATION).kind === "channel-down";
 }
+
+/**
+ * Whether a host's channel is connected but does not advertise `channel-streams`
+ * (an agent older than v0.3.65). Fan-outs treat this like an unsupported stream
+ * and back off to a 10-minute retry with one info log instead of warning in a
+ * reconnect loop.
+ */
+export function isStreamUnsupported(app: FastifyInstance, hostId: string): boolean {
+  return resolveHostTransport(app, hostId, AGENT_CHANNEL_STREAMS_OPERATION).kind === "unsupported";
+}

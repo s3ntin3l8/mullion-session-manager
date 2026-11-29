@@ -23,32 +23,19 @@ import { getRemoteHostClient } from "./remote-host-client.js";
 const REMOTE_WORKTREE_CACHE_TTL_MS = 10_000;
 
 /**
- * The host fields that identify WHICH agent answers for a host id: its
- * address and the credentials presented to it. The same set
- * `getRemoteHostClient` compares to decide whether its cached client is still
- * the right one — a changed URL or credential may point at a different agent
- * (or at one that now refuses us), so the listing cached under the old one is
+ * The host fields that identify WHICH agent answers for a host id: its id and
+ * machine credential. Re-pairing a host issues a new machine credential (which
+ * may point at a different agent), so a listing cached under the old one is
  * not reused.
  */
 export interface RemoteHostIdentity {
   id: string;
-  baseUrl: string | null;
-  authTokenEnc: string | null;
-  sessionIdEnc: string | null;
-  sessionSecretEnc: string | null;
-  /** When the session credential above stops being the one presented. */
-  sessionExpiresAt: Date | null;
+  machineCredentialEnc: string | null;
 }
 
 /** The identity of a host's agent, as one comparable string. */
 function remoteHostIdentity(host: RemoteHostIdentity): string {
-  return [
-    host.baseUrl,
-    host.authTokenEnc,
-    host.sessionIdEnc,
-    host.sessionSecretEnc,
-    host.sessionExpiresAt?.getTime() ?? null,
-  ].join(" ");
+  return `${host.id} ${host.machineCredentialEnc ?? ""}`;
 }
 
 interface CacheEntry {

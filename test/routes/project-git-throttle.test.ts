@@ -36,7 +36,13 @@ describe("unreachable-host throttle wiring", () => {
   async function seedRemote(app: Awaited<ReturnType<typeof buildApp>>, hostId: string) {
     app.db
       .insert(hosts)
-      .values({ id: hostId, name: hostId, baseUrl: "http://127.0.0.1:1", approvedAt: new Date() })
+      .values({
+        id: hostId,
+        name: hostId,
+        baseUrl: "http://127.0.0.1:1",
+        machineCredentialEnc: "test-cred",
+        approvedAt: new Date(),
+      })
       .run();
     const projectId = app.db
       .insert(projects)
@@ -217,7 +223,12 @@ describe("unreachable-host throttle wiring", () => {
     try {
       app.db
         .insert(hosts)
-        .values({ id: "gone-host", name: "gone", baseUrl: "http://127.0.0.1:1" })
+        .values({
+          id: "gone-host",
+          name: "gone",
+          baseUrl: "http://127.0.0.1:1",
+          machineCredentialEnc: "test-cred",
+        })
         .run();
       const log = { warn: vi.fn(), info: vi.fn() };
       warnHostThrottled(log, "gone-host", {}, MSG_REFS);

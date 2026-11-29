@@ -164,6 +164,11 @@ export interface AgentStreamHandlers {
    *  async: the iOS availability check the device gate runs is. */
   validateDevice(query: Record<string, string | undefined>): string | null | Promise<string | null>;
   device(socket: ChannelSocket, query: Record<string, string | undefined>): void;
+  /** Returns why the browser socket must be refused, or null (#3616). */
+  validateBrowser(query: Record<string, string | undefined>): string | null;
+  browser(socket: ChannelSocket, query: Record<string, string | undefined>): void;
+  systemImageInstall(socket: ChannelSocket): void;
+  sdkLicenses(socket: ChannelSocket): void;
 }
 
 function parseStreamHead(raw: string): ChannelStreamOpenHead | null {
@@ -227,6 +232,7 @@ export function serveChannel(
     if (kind === "preview") return handlers.validatePreview(query);
     if (kind === "configured-preview") return handlers.validateConfiguredPreview(query);
     if (kind === "device") return await handlers.validateDevice(query);
+    if (kind === "browser") return handlers.validateBrowser(query);
     return null;
   };
 
@@ -261,6 +267,9 @@ export function serveChannel(
       else if (head.stream === "preview") handlers.preview(socket, query);
       else if (head.stream === "configured-preview") handlers.configuredPreview(socket, query);
       else if (head.stream === "device") handlers.device(socket, query);
+      else if (head.stream === "browser") handlers.browser(socket, query);
+      else if (head.stream === "system-image-install") handlers.systemImageInstall(socket);
+      else if (head.stream === "sdk-licenses") handlers.sdkLicenses(socket);
       else handlers.sshAgent(socket);
     } catch (err) {
       app.log.warn({ err, stream: head.stream }, "[agent-channel] stream handler failed");

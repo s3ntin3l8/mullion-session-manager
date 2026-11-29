@@ -178,7 +178,9 @@ async function resolveTarget(
     .all();
   if (!project) return { ok: false, status: 400, message: "Project not found" };
   const gate = requireOperation(app, result.context.hostId, BROWSER_TARGETS_OPERATION);
-  if (!gate.ok) return { ok: false, status: 501, message: gate.message };
+  if (!gate.ok) {
+    return { ok: false, status: gate.code === "unreachable" ? 503 : 501, message: gate.message };
+  }
   const sessionId = "sessionId" in ref && typeof ref.sessionId === "number" ? ref.sessionId : null;
   if (sessionId === null) {
     return { ok: true, target: browserTargetFromContext(project, result.context) };
@@ -204,7 +206,7 @@ function bindingUnavailableReason(app: FastifyInstance, target: BrowserTarget): 
       : `The browser's checkout ${target.checkoutRoot} no longer exists`;
   }
   const host = getHostRow(app, target.hostId);
-  if (!host || (!host.baseUrl && !host.machineCredentialEnc)) {
+  if (!host || !host.machineCredentialEnc) {
     return `The browser's host ${target.hostId} is no longer available`;
   }
   return null;
@@ -242,7 +244,13 @@ export async function resolveSessionBrowserTarget(
           };
         }
         const gate = requireOperation(app, target.hostId, BROWSER_TARGETS_OPERATION);
-        if (!gate.ok) return { ok: false, status: 501, message: gate.message };
+        if (!gate.ok) {
+          return {
+            ok: false,
+            status: gate.code === "unreachable" ? 503 : 501,
+            message: gate.message,
+          };
+        }
         if (target.hostId === LOCAL_HOST_ID) return { ok: true, target };
         if (binding.targetEndpoint === null) {
           // Not fixed yet (a spawn-time binding): decide it now, once.

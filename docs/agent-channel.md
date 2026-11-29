@@ -87,14 +87,14 @@ framing, `authorization`, the request-signature headers and `x-mullion-*`, and
 answers with all response headers (a repeated `set-cookie` is an array); the
 other paths keep the narrow `content-type`/`accept`/`x-mullion-*` set and a
 `content-type`-only answer, plus `content-length` where the response has one. The
-health ping is `GET /internal/protocol` over the channel, not `/health`. The
-browser WebSocket stays on the inbound transport.
+health ping is `GET /internal/protocol` over the channel, not `/health`.
 
 ## Streams (#2571)
 
 Every stream opener passes `{ stream: true }` to `openChannel`: the attach and
 events streams, the control relay (both ends), the ssh-agent fan-out, each
-per-SSH-connection ssh-agent session channel and the device panel's socket.
+per-SSH-connection ssh-agent session channel, the device panel's socket, the
+browser pane's socket, and the AVD install/license sockets.
 The mux counts streams separately from requests: a stream counter is incremented on a stream open and
 released on close (or a failed open), and `AGENT_CHANNEL_MAX_STREAM_CHANNELS` (32)
 applies to that counter only. A stream open that has to queue because the total

@@ -11,7 +11,11 @@
 
 import fp from "fastify-plugin";
 import type net from "node:net";
-import { hasReachablePath, isStreamChannelDown } from "../services/agent-channel-tunnel.js";
+import {
+  hasReachablePath,
+  isStreamChannelDown,
+  isStreamUnsupported,
+} from "../services/agent-channel-tunnel.js";
 import type { FastifyInstance } from "fastify";
 import type { WebSocket as NodeWebSocket } from "ws";
 import { handleConnection, relayedSessionDenied } from "./control-socket.js";
@@ -216,6 +220,17 @@ export function startControlRelayFanout(app: FastifyInstance): ControlRelayFanou
         { hostId: f.hostId },
         "[control-relay-fanout] channel down, waiting for it to come up",
       );
+      return;
+    }
+    if (isStreamUnsupported(app, f.hostId)) {
+      if (!f.unsupported) {
+        f.unsupported = true;
+        app.log.info(
+          { hostId: f.hostId },
+          "[control-relay-fanout] this agent has no control relay (update it); sessions there keep reporting the control socket unavailable",
+        );
+      }
+      scheduleReconnect(f);
       return;
     }
     let socket: NodeWebSocket;
