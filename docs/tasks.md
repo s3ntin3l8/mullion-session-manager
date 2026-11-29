@@ -486,7 +486,9 @@ holding such a task, and the board opens on the first of them. A task opens
 full screen with its actions at the bottom. More lists the right sidebar's
 views, then Settings; a view, Settings and the Inbox each open above the tab bar,
 which stays visible: tapping another entry closes what is open, and another
-view from More replaces it. The board's cards, the new-task form, the filter
+view from More replaces it. Settings is a page there like the views, with no
+close button of its own. An empty board's note sits below the status headers,
+which take one row each. The board's cards, the new-task form, the filter
 sheet and a task's detail are drawn at touch size there: 14-15px for a card's
 or a row's main line, nothing under 12px, and 44px buttons (an inline link or chip gets a hit area larger than it draws). The back gesture closes a
 sheet, then the Inbox or Settings, then a detail inside a view, then the view; it switches mode only to

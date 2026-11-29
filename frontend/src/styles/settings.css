@@ -127,6 +127,16 @@
   box-shadow: 0 40px 90px -20px rgba(0, 0, 0, 0.7);
   animation: cmuxPop var(--motion-fade) var(--motion-ease);
 }
+/* Settings as a page (the phone, SettingsShell's `modal={false}`): it is
+   where "More" leads, like the sidebar views, so it neither pops in nor
+   casts a dialog's shadow. */
+.settings-modal.settings-page {
+  animation: none;
+  box-shadow: none;
+}
+.settings-page .settings-modal-title:focus {
+  outline: none;
+}
 .settings-modal-header {
   display: flex;
   align-items: center;

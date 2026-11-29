@@ -123,6 +123,18 @@
     flex: 1 0 auto;
     min-height: 14rem;
   }
+  /* The columns are stacked full-width rows here, so the note laid over the
+     lanes would lie on their headers ("Failed" under "Done"): it goes in the
+     flow after them instead, centred in the space left below, as on the
+     stacked board (task-board.css). */
+  .kanban-unified-tasks .task-board-lanes > .task-board-empty {
+    position: static;
+    order: 1;
+    flex: 1 0 auto;
+  }
+  .kanban-unified-tasks .task-board-lanes:has(> .task-board-empty) > .task-lane {
+    flex: 0 0 auto;
+  }
   .kanban-unified-tasks .tasks-board {
     overflow: visible;
   }
@@ -141,6 +153,11 @@
      untouched: that same empty body is a live drop target there. */
   .kanban-column-is-empty .kanban-column-body {
     display: none;
+  }
+  /* ...and is only as tall as that header: the column's desktop basis
+     (160px) would otherwise leave a blank block under each empty status. */
+  .kanban-unified-columns .kanban-column-is-empty {
+    flex: 0 0 auto;
   }
   .kanban-lane-body {
     /* Was a horizontally-scrolling strip of fixed-width cards nested inside

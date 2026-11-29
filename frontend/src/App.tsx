@@ -1781,7 +1781,11 @@ export function App() {
               setSettingsRetryKey((k) => k + 1);
             }}
           >
-            <Suspense fallback={<SettingsLoadingFallback onClose={() => setSettingsOpen(false)} />}>
+            <Suspense
+              fallback={
+                <SettingsLoadingFallback onClose={() => setSettingsOpen(false)} page={isMobile} />
+              }
+            >
               {/* useRetriableLazy deliberately returns a NEW component
                   identity per settingsRetryKey — that's the whole retry
                   mechanism (see its own comment) — so this intentionally
