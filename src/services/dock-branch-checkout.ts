@@ -34,8 +34,12 @@ export function checkoutFailureDetail(
   missingEverywhere: boolean,
   failure: CheckoutWorktreeFailure | null,
 ): string {
+  // `missingEverywhere` is the ensure step's `false`: not in the host's clone
+  // AND the fetch from origin failed — absent there, or the fetch itself
+  // (network, auth) failed; the message claims no more than that. `branch`
+  // may be a tag or SHA (`mullion dock switch`), so it is not called one.
   const head = missingEverywhere
-    ? `branch ${branch} not found on ${hostName} or origin`
+    ? `${branch} is not in ${hostName}'s clone and could not be fetched from origin`
     : `could not check out ${branch} on ${hostName}`;
   if (failure) return `${head} — ${failure.detail}`;
   return missingEverywhere ? head : `${head} (the host did not report git's reason)`;

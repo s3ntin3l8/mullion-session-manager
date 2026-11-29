@@ -150,7 +150,7 @@ describe("Dock start of a branch on another host (#3620)", () => {
 
     expect(res.statusCode).toBe(502);
     expect(res.json().message).toBe(
-      "branch feat-tasks-mode not found on macbook or origin — fatal: invalid reference: feat-tasks-mode",
+      "feat-tasks-mode is not in macbook's clone and could not be fetched from origin — fatal: invalid reference: feat-tasks-mode",
     );
     // Ensured first, then checked out, on the Mac's own checkout.
     expect(paths()).toEqual(["/internal/git-ensure-branch", "/internal/git-worktree/checkout"]);

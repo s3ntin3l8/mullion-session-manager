@@ -591,11 +591,13 @@ export function useDockProject(
   );
   const targetRefsFailed =
     targetRefs !== null && targetRefs.hostId === remoteTargetHostId && targetRefs.failed;
+  // Keyed on the read itself, not the derived flag: each failed read is a new
+  // `targetRefs` object, so a retry that fails too arms the next one.
   useEffect(() => {
     if (!targetRefsFailed) return;
     const timer = setTimeout(() => setTargetRefsAttempt((n) => n + 1), TARGET_REFS_RETRY_MS);
     return () => clearTimeout(timer);
-  }, [targetRefsFailed]);
+  }, [targetRefsFailed, targetRefs]);
   const targetRefsLoaded =
     targetRefs !== null && targetRefs.hostId === remoteTargetHostId && !targetRefs.failed;
   const branchOptions = dockBranchOptions({

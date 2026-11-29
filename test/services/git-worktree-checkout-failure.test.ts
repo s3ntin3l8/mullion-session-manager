@@ -75,12 +75,12 @@ describe("git's reason from a failed checkout or create", () => {
 describe("checkoutFailureDetail", () => {
   const failure = { failed: true as const, detail: "fatal: bad", command: "git x" };
 
-  it("names a branch neither the host nor origin has, then git's reason", () => {
+  it("names a ref the host lacks and could not fetch, then git's reason", () => {
     expect(checkoutFailureDetail("b", "macbook", true, failure)).toBe(
-      "branch b not found on macbook or origin — fatal: bad",
+      "b is not in macbook's clone and could not be fetched from origin — fatal: bad",
     );
     expect(checkoutFailureDetail("b", "macbook", true, null)).toBe(
-      "branch b not found on macbook or origin",
+      "b is not in macbook's clone and could not be fetched from origin",
     );
   });
 

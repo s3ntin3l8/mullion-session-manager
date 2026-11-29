@@ -161,7 +161,8 @@ describe("Dock: the branch picker for another host (#3620)", () => {
     );
   });
   it("retries a failed read of the host's branches instead of offering none", async () => {
-    branchStatus = [503];
+    // Two failures in a row: the second retry has to be armed too.
+    branchStatus = [503, 503];
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       renderDock();
@@ -173,10 +174,10 @@ describe("Dock: the branch picker for another host (#3620)", () => {
       await waitFor(() => expect(branchRequests).toHaveLength(1));
       // The failure lands, then the retry timer fires. (No waitFor here: its
       // own timeout runs on the faked clock.)
-      for (let i = 0; i < 20 && branchRequests.length < 2; i++) {
+      for (let i = 0; i < 40 && branchRequests.length < 3; i++) {
         await act(() => vi.advanceTimersByTimeAsync(1_000));
       }
-      expect(branchRequests).toHaveLength(2);
+      expect(branchRequests).toHaveLength(3);
       await userEvent.click(picker());
       expect(await screen.findByRole("option", { name: "mac-only (preview)" })).toBeVisible();
     } finally {

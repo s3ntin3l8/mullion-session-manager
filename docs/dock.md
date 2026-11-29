@@ -140,7 +140,8 @@ not stored: a fresh Dock starts on the project's own placement again.
   either host. A start fetches the branch from origin on that host first when
   its clone lacks it (the branch preview's ensure step), and a checkout git
   refuses is reported with git's own reason — the last lines of its stderr,
-  e.g. `branch x not found on <host> or origin — fatal: invalid reference: x` —
+  e.g. `x is not in <host>'s clone and could not be fetched from origin —
+fatal: invalid reference: x` —
   in the toast and in a warn log line on both the agent and the primary
   (host, checkout, branch and the git command). An agent older than this
   reports only that the checkout failed.
