@@ -21,9 +21,11 @@ vi.mock("node:child_process", async (importOriginal) => childProcessMock(await i
 vi.mock("../../src/services/cgroup-inventory.js", () => cgroupInventoryMock());
 
 const { PtyManager } = await import("../../src/services/pty-manager.js");
+const { NUDGE_REPAINT_GRACE_MS } = await import("../../src/services/redraw-nudge.js");
 
 const title = (text: string): string => `\x1b]0;${text}\x07`;
 const FAILED_TITLE = title("Failed | You are working task 1678788 (GitHub issue #671) a | MCode");
+const READY_TITLE = title("Ready | You are working task 1678788 (GitHub issue #671) a | MCode");
 const WORKING_TITLE = title("Working | You are working task 1678788 (GitHub issue #671) a | MCode");
 const QUOTA_SCREEN =
   "\x1b[31mUsage limit reached.\r\nCode: 42212\r\n" +
@@ -45,6 +47,9 @@ describe("PtyManager mcode rate-limit detection", () => {
   async function spawn(command: string) {
     const session = manager.getOrCreate({ id: "1", cwd: "/tmp", command, cols: 80, rows: 24 });
     await waitForSpawn(session);
+    // mcode titles itself before any turn runs; a session whose FIRST title is
+    // already Failed is treated as a pre-existing failure.
+    fakePtyChildren[0].emitData(READY_TITLE);
     return session;
   }
 
@@ -95,7 +100,9 @@ describe("PtyManager mcode rate-limit detection", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const session = await spawn("mcode");
-      await vi.advanceTimersByTimeAsync(700 + 500); // flush the spawn-time nudge
+      // Flush the spawn-time nudge: redraw-nudge.ts's dip (300 ms), restore
+      // (400 ms) and repaint grace.
+      await vi.advanceTimersByTimeAsync(300 + 400 + NUDGE_REPAINT_GRACE_MS);
 
       session.requestRedraw();
       fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);

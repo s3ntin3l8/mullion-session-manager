@@ -26,6 +26,17 @@ const RATE_SCREEN =
 const OTHER_FAILURE_SCREEN =
   "\x1b[31mThe model provider is temporarily unavailable.\r\nCode: 50002\x1b[39m\r\n";
 
+const READY = "Ready | You are working task 1678788 (GitHub issue #671) a | MCode";
+
+/** A detector that has seen the session's first title, the way a live mcode
+ * session shows one before any turn runs. A detector whose FIRST title is
+ * already Failed treats that failure as pre-existing (see its own test). */
+function started(): McodeRateLimitDetector {
+  const detector = new McodeRateLimitDetector();
+  detector.observe("", READY);
+  return detector;
+}
+
 describe("mcodeTitleIsFailed", () => {
   it("matches only mcode's Failed status", () => {
     expect(mcodeTitleIsFailed(FAILED)).toBe(true);
@@ -40,11 +51,17 @@ describe("mcodeTitleIsFailed", () => {
     expect(mcodeTitleIsFailed("You are working task 1678788 | Failed")).toBe(true);
     expect(mcodeTitleIsFailed("Failed")).toBe(true);
   });
+
+  it("reads a title with two status words as ambiguous, not Failed", () => {
+    // The session name is free text and can itself be a status word.
+    expect(mcodeTitleIsFailed("Done | Failed | MCode")).toBe(false);
+    expect(mcodeTitleIsFailed("Failed | Working | MCode")).toBe(false);
+  });
 });
 
 describe("McodeRateLimitDetector", () => {
   it("reports a usage-limit failure with its code", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe("", WORKING)).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).toBe(
       "Usage limit reached. (mcode error code 42212)",
@@ -52,25 +69,25 @@ describe("McodeRateLimitDetector", () => {
   });
 
   it("reports a rate-limit failure", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe(RATE_SCREEN, FAILED)).toBe(
       "The model provider is rate limiting requests. (mcode error code 429)",
     );
   });
 
   it("reports the sentence alone when no code was painted", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe("Usage limit reached.\r\n", FAILED)).toBe("Usage limit reached.");
   });
 
   it("catches an error painted before the title flips to Failed", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe(QUOTA_SCREEN, WORKING)).toBeNull();
     expect(detector.observe("", FAILED)).toBe("Usage limit reached. (mcode error code 42212)");
   });
 
   it("keeps an error painted before the flip across later chunks of the same turn", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe("", WORKING)).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, WORKING)).toBeNull();
     // A cursor show / spinner stop still under the Working title.
@@ -79,7 +96,7 @@ describe("McodeRateLimitDetector", () => {
   });
 
   it("matches a sentence the pane wrapped", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe("The model provider is rate\r\nlimiting requests.\r\n", FAILED)).toBe(
       "The model provider is rate limiting requests.",
     );
@@ -89,7 +106,7 @@ describe("McodeRateLimitDetector", () => {
     // Pins the leave-Failed reset: the next turn fails on its quota again
     // without this detector ever seeing Working (e.g. both titles landed in
     // one PTY read), and must be reported a second time.
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
     expect(detector.observe("", "Ready | session | MCode")).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).toBe(
@@ -100,14 +117,32 @@ describe("McodeRateLimitDetector", () => {
   it("forgets a quota line painted before the next turn starts", () => {
     // Pins the enter-Working reset: a quota line left on screen under Done
     // must not classify the next turn's unrelated failure.
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe(QUOTA_SCREEN, DONE)).toBeNull();
     expect(detector.observe("", WORKING)).toBeNull();
     expect(detector.observe(OTHER_FAILURE_SCREEN, FAILED)).toBeNull();
   });
 
-  it("works with a reordered title", () => {
+  it("does not report a failure a session named like a status could fake", () => {
+    const detector = started();
+    expect(detector.observe(QUOTA_SCREEN, "Done | Failed | MCode")).toBeNull();
+  });
+
+  it("does not report a failure already showing in the first title it sees", () => {
+    // A restarted server reattaches to a session whose turn failed (and was
+    // reported) before this Session existed; its repaint must not re-report.
     const detector = new McodeRateLimitDetector();
+    expect(detector.observe(QUOTA_SCREEN, FAILED)).toBeNull();
+    expect(detector.observe(QUOTA_SCREEN, FAILED)).toBeNull();
+    // The next turn's failure is reported as usual.
+    expect(detector.observe("", WORKING)).toBeNull();
+    expect(detector.observe(QUOTA_SCREEN, FAILED)).toBe(
+      "Usage limit reached. (mcode error code 42212)",
+    );
+  });
+
+  it("works with a reordered title", () => {
+    const detector = started();
     expect(detector.observe("", "MCode | session | Working")).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, "MCode | session | Failed")).toBe(
       "Usage limit reached. (mcode error code 42212)",
@@ -115,38 +150,38 @@ describe("McodeRateLimitDetector", () => {
   });
 
   it("catches a sentence split across two reads", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe("Usage limit ", FAILED)).toBeNull();
     expect(detector.observe("reached.\r\n", FAILED)).toBe("Usage limit reached.");
   });
 
   it("reports once per failed turn, however often the screen repaints", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).toBeNull();
     expect(detector.observe("spinner", FAILED)).toBeNull();
   });
 
   it("reports again for the next failed turn", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
     expect(detector.observe("working on it", WORKING)).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
   });
 
   it("leaves a failure that is not a quota or rate limit alone", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe(OTHER_FAILURE_SCREEN, FAILED)).toBeNull();
   });
 
   it("does not report a quota line while the turn has not failed", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe(QUOTA_SCREEN, DONE)).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, null)).toBeNull();
   });
 
   it("forgets an earlier turn's quota line once a new turn runs", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
     // The next turn starts, then fails on something else.
     expect(detector.observe("", WORKING)).toBeNull();
@@ -156,7 +191,7 @@ describe("McodeRateLimitDetector", () => {
 
 describe("McodeRateLimitDetector.report", () => {
   it("wraps a detected quota as a rate-limit stop_failure", () => {
-    const detector = new McodeRateLimitDetector();
+    const detector = started();
     expect(detector.report(QUOTA_SCREEN, FAILED)).toEqual({
       kind: "stop_failure",
       error: "Usage limit reached. (mcode error code 42212)",

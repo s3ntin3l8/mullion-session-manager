@@ -69,9 +69,27 @@ export const MCODE_RATE_LIMIT_ERROR_TYPE = "rate_limit";
  * (`terminalTitle`), so the status is looked for as any whole segment. */
 const TITLE_SEPARATOR = " | ";
 
-/** True when one of the title's segments is exactly `status`. */
-function titleHasStatus(title: string | null, status: string): boolean {
-  return title !== null && title.split(TITLE_SEPARATOR).includes(status);
+/** Every status word in mcode's title map (0.7.6). */
+const TITLE_STATUSES: ReadonlySet<string> = new Set([
+  "Ready",
+  "Working",
+  "Needs approval",
+  "Needs input",
+  "Needs login",
+  "Done",
+  "Failed",
+  "Stopped",
+  "Error",
+]);
+
+/** The title's status: its one segment that is a status word. The session
+ * name is free text (a session title or a workspace basename) and can itself
+ * be a status word, so a title with more than one is ambiguous and yields null:
+ * detection fails closed rather than misreading a `Done` turn as `Failed`. */
+function mcodeTitleStatus(title: string | null): string | null {
+  if (title === null) return null;
+  const statuses = title.split(TITLE_SEPARATOR).filter((segment) => TITLE_STATUSES.has(segment));
+  return statuses.length === 1 ? statuses[0] : null;
 }
 
 /** The fixed sentences mcode's error formatter prints for a quota or rate
@@ -93,12 +111,12 @@ const TAIL_LIMIT = 4096;
 
 /** mcode's title for a settled failed turn (its title map: `fail: "Failed"`). */
 export function mcodeTitleIsFailed(title: string | null): boolean {
-  return titleHasStatus(title, "Failed");
+  return mcodeTitleStatus(title) === "Failed";
 }
 
 /** mcode's title while a turn runs (its title map: `run: "Working"`). */
 function mcodeTitleIsWorking(title: string | null): boolean {
-  return titleHasStatus(title, "Working");
+  return mcodeTitleStatus(title) === "Working";
 }
 
 /**
@@ -112,13 +130,22 @@ function mcodeTitleIsWorking(title: string | null): boolean {
  * turn starts; mcode's only running status). Output painted while the title
  * still reads `Working` is kept, because mcode can paint the error a moment
  * before it retitles the window.
+ *
+ * A failure already showing in the first title this detector sees is not
+ * reported: that is a turn that failed before this Session existed, repainted
+ * when a restarted server reattaches, and its rate limit was already reported.
  */
 export class McodeRateLimitDetector {
   private tail = "";
   private reported = false;
   private title: string | null = null;
+  private seenTitle = false;
 
   observe(chunk: string, title: string | null): string | null {
+    if (!this.seenTitle && title !== null) {
+      this.seenTitle = true;
+      if (mcodeTitleIsFailed(title)) this.reported = true;
+    }
     if (title !== this.title) {
       const wasFailed = mcodeTitleIsFailed(this.title);
       const wasWorking = mcodeTitleIsWorking(this.title);

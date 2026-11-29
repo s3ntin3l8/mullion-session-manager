@@ -1001,21 +1001,25 @@ rate-limit grace applies.
 The signal is mcode's own screen. Its window title has a `Failed` status
 segment once a turn has failed (`Failed | <session> | MCode` in the default
 order; the order is configurable through mcode's `terminalTitle`, so the status
-is matched as any whole `|`-separated segment). Its error formatter prints a
-fixed sentence for the two quota branches: `Usage limit reached.` (402 or
-usage-limit codes, or "usage limit" in the provider text, as in "Token Plan
-usage limit reached … (2056)", code 42212) and `The model provider is rate
-limiting requests.` (429-class codes).
+is matched as any whole `|`-separated segment; the session name is free text, so
+a title with two status words is ambiguous and never reads as `Failed`). Its
+error formatter prints a fixed sentence for the two quota branches: `Usage limit
+reached.` (402 or usage-limit codes, or "usage limit" in the provider text, as
+in "Token Plan usage limit reached … (2056)", code 42212) and `The model
+provider is rate limiting requests.` (429-class codes).
 
 `Session` feeds each PTY chunk of an mcode session to `McodeRateLimitDetector`
-(`src/services/mcode-rate-limit.ts`), except during Mullion's own redraw
-repaint, so a restart's reattach cannot re-report a turn that already ended. It
-reports once per failed turn and forgets a quota line when the title leaves
-`Failed` or changes to `Working`, so the line cannot classify a later failure.
-Words split by a wrap still match. Any other failure is still not reported.
-mcode's runtime-state SQLite holds the same error, but it is the live runtime's
-lease-guarded state and is deliberately not read. The notice carries no reset
-time, so the task gets the grace window, not a park until a reset.
+(`src/services/mcode-rate-limit.ts`). A turn that already ended is not
+re-reported: a browser attach's `requestRedraw()` repaint is skipped (the
+`redrawNudge.suppressingOutput` gate), and a restarted server's reattach, whose
+nudge does not suppress, gives a fresh detector whose first title is already
+`Failed`, which it treats as reported. It reports once per failed turn and
+forgets a quota line when the title leaves `Failed` or changes to `Working`, so
+the line cannot classify a later failure. Words split by a wrap still match. Any
+other failure is still not reported. mcode's runtime-state SQLite holds the same
+error, but it is the live runtime's lease-guarded state and is deliberately not
+read. The notice carries no reset time, so the task gets the grace window, not a
+park until a reset.
 
 **mcode and skip-permissions.** The other four agents get their permission
 bypass from their own CLI flag (`getSkipPermissionFlag` appends e.g.
