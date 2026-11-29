@@ -1,4 +1,5 @@
 import type { WebSocket as NodeWebSocket } from "ws";
+import type { AgentChannelStreamKind } from "../shared/agent-channel.js";
 import type {
   AvailableSystemImage,
   CreateAvdInput,
@@ -11,7 +12,11 @@ export type AvdRequest = <T>(path: string, init?: RequestInit, timeoutMs?: numbe
 
 export interface AvdsClientDeps {
   request: AvdRequest;
-  openInbound: (requestTarget: string) => NodeWebSocket;
+  openChannel: (
+    kind: AgentChannelStreamKind,
+    identity: string,
+    query?: Record<string, string>,
+  ) => NodeWebSocket;
 }
 
 /** `avdmanager list avd` / `list device` have a 15 s agent-side timeout. */
@@ -24,7 +29,7 @@ const AVAILABLE_SYSTEM_IMAGES_TIMEOUT_MS = 70_000;
  * create that just succeeded on the agent. */
 const AVD_CREATE_TIMEOUT_MS = 150_000;
 
-export function createAvdsClient({ request, openInbound }: AvdsClientDeps) {
+export function createAvdsClient({ request, openChannel }: AvdsClientDeps) {
   return {
     async list(): Promise<string[]> {
       return (await request<{ avds: string[] }>("/internal/avds", undefined, AVD_LIST_TIMEOUT_MS))
@@ -50,14 +55,12 @@ export function createAvdsClient({ request, openInbound }: AvdsClientDeps) {
       return request<{ pending: boolean }>("/internal/sdk-licenses/status");
     },
 
-    /** Stream `sdkmanager --install` / `--uninstall` progress on this host over the inbound transport. */
     openInstallSocket(): NodeWebSocket {
-      return openInbound("/internal/ws/system-image-install");
+      return openChannel("system-image-install", "system-image-install");
     },
 
-    /** Stream `sdkmanager --licenses` acceptance on this host over the inbound transport. */
     openLicensesSocket(): NodeWebSocket {
-      return openInbound("/internal/ws/sdk-licenses");
+      return openChannel("sdk-licenses", "sdk-licenses");
     },
 
     async deviceProfiles(): Promise<string[]> {

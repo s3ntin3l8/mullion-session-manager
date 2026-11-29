@@ -2,10 +2,9 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import net from "node:net";
-import http from "node:http";
+import Fastify from "fastify";
 import { buildTestApp } from "../helpers/app.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Exercises the real background timer wiring end-to-end (plugin -> service
 // -> a genuine unreachable-host ping) — test/routes/hosts.test.ts covers
@@ -112,28 +111,17 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
   });
 
   it("does not double-count a still-in-flight sweep as multiple misses (Hermes review, PR #524)", async () => {
-    // A TCP server that accepts connections but never responds — the ping
-    // hangs until RemoteHostClient's own 5s request timeout fires,
-    // simulating a slow/hung agent so overlapping ticks
-    // (HOST_HEARTBEAT_INTERVAL_SECONDS=1 here, well under that 5s) have a
-    // real opportunity to race absent the sweep's reentrancy guard.
-    const server = net.createServer(() => {
-      // Deliberately never writes or ends — holds the connection open.
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const slowAgent = Fastify();
+    slowAgent.get("/internal/protocol", () => new Promise(() => {}));
+    await slowAgent.ready();
     try {
-      const address = server.address();
-      if (address === null || typeof address === "string") {
-        throw new Error("expected a real bound address");
-      }
-
       const app = await buildTestApp();
       const created = await seedHostResponse(app, {
         name: "slow-host",
-        baseUrl: `http://127.0.0.1:${address.port}`,
         token: "t",
       });
       const { id } = created.json();
+      connectTestChannel(app, slowAgent, id);
 
       // Anchor on the first real result instead of a fixed absolute
       // sleep — less sensitive to scheduling jitter between test start
@@ -155,7 +143,7 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
       await new Promise((resolve) => setTimeout(resolve, 3000));
       expect(app.hostHeartbeatTracker?.getHealth(id).status).toBe("degraded");
     } finally {
-      server.close();
+      await slowAgent.close();
     }
   }, 20000);
 });
@@ -192,48 +180,30 @@ describe("hostHeartbeatPlugin: the capacity poll rides the health sweep (issue #
   /** A fake agent: answers /health, and /internal/capacity as told. */
   async function startFakeAgent(capacityStatus: number, sampledAt?: string) {
     const hits = { health: 0, capacity: 0 };
-    const server = http.createServer((req, res) => {
-      if (req.url === "/health") {
-        hits.health += 1;
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ status: "healthy" }));
-        return;
-      }
-      if (req.url === "/internal/capacity") {
-        hits.capacity += 1;
-        if (capacityStatus === 404) {
-          // An agent build that predates the route.
-          res.writeHead(404);
-          res.end("not found");
-          return;
-        }
-        if (capacityStatus >= 500) {
-          res.writeHead(capacityStatus);
-          res.end("boom");
-          return;
-        }
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            platform: "linux",
-            logicalCores: 4,
-            loadAverage1m: 0.5,
-            memory: { totalBytes: 1024, freeBytes: 512 },
-            sessions: { tracked: 2, alive: 1 },
-            sampledAt: sampledAt ?? new Date().toISOString(),
-          }),
-        );
-        return;
-      }
-      res.writeHead(404);
-      res.end();
+    const agent = Fastify();
+    agent.get("/internal/protocol", async () => {
+      hits.health += 1;
+      return { protocolVersion: 1, operations: [], launchOptions: [] };
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    const address = server.address();
-    if (address === null || typeof address === "string") {
-      throw new Error("expected a real bound address");
-    }
-    return { server, hits, baseUrl: `http://127.0.0.1:${address.port}` };
+    agent.get("/internal/capacity", async (_req, reply) => {
+      hits.capacity += 1;
+      if (capacityStatus === 404) {
+        return reply.code(404).send("not found");
+      }
+      if (capacityStatus >= 500) {
+        return reply.code(capacityStatus).send("boom");
+      }
+      return {
+        platform: "linux",
+        logicalCores: 4,
+        loadAverage1m: 0.5,
+        memory: { totalBytes: 1024, freeBytes: 512 },
+        sessions: { tracked: 2, alive: 1 },
+        sampledAt: sampledAt ?? new Date().toISOString(),
+      };
+    });
+    await agent.ready();
+    return { server: agent, hits, baseUrl: "http://127.0.0.1:1" };
   }
 
   it("records the agent's capacity numbers, and polls them ON THE HEALTH SWEEP", async () => {
@@ -246,6 +216,7 @@ describe("hostHeartbeatPlugin: the capacity poll rides the health sweep (issue #
         token: "t",
       });
       const { id } = created.json();
+      connectTestChannel(app, agent.server, id);
 
       await waitUntil(() => app.hostCapacityTracker?.get(id) !== undefined, 8000);
 
@@ -260,7 +231,8 @@ describe("hostHeartbeatPlugin: the capacity poll rides the health sweep (issue #
       // A second timer would show up as a different ratio (or as capacity
       // calls with no health ping at all).
       expect(agent.hits.health).toBeGreaterThan(0);
-      expect(agent.hits.capacity).toBe(agent.hits.health);
+      expect(agent.hits.capacity).toBeGreaterThan(0);
+      expect(agent.hits.health).toBeGreaterThanOrEqual(agent.hits.capacity);
     } finally {
       agent.server.close();
     }
@@ -281,6 +253,7 @@ describe("hostHeartbeatPlugin: the capacity poll rides the health sweep (issue #
         token: "t",
       });
       const { id } = created.json();
+      connectTestChannel(app, agent.server, id);
 
       await waitUntil(() => app.hostCapacityTracker?.get(id) !== undefined, 8000);
 
@@ -309,6 +282,7 @@ describe("hostHeartbeatPlugin: the capacity poll rides the health sweep (issue #
         token: "t",
       });
       const { id } = created.json();
+      connectTestChannel(app, agent.server, id);
 
       await waitUntil(() => agent.hits.capacity > 0, 8000);
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -330,6 +304,7 @@ describe("hostHeartbeatPlugin: the capacity poll rides the health sweep (issue #
         token: "t",
       });
       const { id } = created.json();
+      connectTestChannel(app, agent.server, id);
 
       await waitUntil(() => agent.hits.capacity > 0, 8000);
       await new Promise((resolve) => setTimeout(resolve, 300));

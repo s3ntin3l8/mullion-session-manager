@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { startFixturePageServer, type FixturePageServer } from "./support/fixture-page-server.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Issue #407's checklist item "Multi-host: ... confirm ... browser navigate
 // ... work[s] through RemoteHostClient proxying. The plan calls this 'the
@@ -135,6 +135,7 @@ describe("multi-host proxy — browser automation (issue #407)", () => {
   let hostId: string;
   let projectId: number;
   let sessionId: number;
+  let disconnectChannel: (() => void) | undefined;
 
   beforeAll(async () => {
     fs.rmSync(primaryDb, { force: true });
@@ -159,6 +160,12 @@ describe("multi-host proxy — browser automation (issue #407)", () => {
       token: AGENT_TOKEN,
     });
     hostId = hostRes.json().id;
+    disconnectChannel = connectTestChannel(primary.app, agent.app, hostId);
+    const pingRes = await primary.app.inject({
+      method: "POST",
+      url: `/api/hosts/${hostId}/ping`,
+    });
+    expect(pingRes.statusCode).toBe(200);
 
     const projectRes = await primary.app.inject({
       method: "POST",
@@ -185,6 +192,7 @@ describe("multi-host proxy — browser automation (issue #407)", () => {
   });
 
   afterAll(async () => {
+    disconnectChannel?.();
     await primary.app.close();
     await agent.app.close();
     await fixture.close();

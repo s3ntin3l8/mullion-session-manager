@@ -9,7 +9,7 @@ import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { pendingBrowserCloses, previews, projects, sessions } from "../../src/db/schema.js";
 import { AGENT_OPERATIONS, PROTOCOL_VERSION } from "../../src/shared/agent-protocol.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 import {
   closeSessionBrowserBindings,
   getOrBindEndpoint,
@@ -319,6 +319,7 @@ describe("legacy browser cookie jar and mixed-version closes (#2701)", () => {
       try {
         const ops = AGENT_OPERATIONS.filter((op) => op !== "browser-endpoints");
         const hostId = await addHost(port, ops);
+        connectTestChannel(primary, old, hostId, { token: TOKEN });
         const dir = "/work/old-agent";
         const projectId = primary.db
           .insert(projects)
@@ -369,6 +370,7 @@ describe("legacy browser cookie jar and mixed-version closes (#2701)", () => {
       try {
         const ops = AGENT_OPERATIONS.filter((op) => op !== "browser-endpoints");
         const hostId = await addHost(port, ops);
+        connectTestChannel(primary, old, hostId, { token: TOKEN });
         const dir = "/work/old-agent-bound";
         const projectId = primary.db
           .insert(projects)
@@ -413,6 +415,7 @@ describe("legacy browser cookie jar and mixed-version closes (#2701)", () => {
           port,
           AGENT_OPERATIONS.filter((op) => op !== "browser-endpoints"),
         );
+        connectTestChannel(primary, agent, hostId, { token: TOKEN });
         const dir = "/work/downgraded";
         const projectId = primary.db
           .insert(projects)

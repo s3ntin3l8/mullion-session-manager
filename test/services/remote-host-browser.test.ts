@@ -14,14 +14,14 @@ const TARGET: BrowserTarget = {
   legacy: false,
 };
 
-const unusedOpenInbound = () => {
-  throw new Error("unexpected openInbound call");
+const unusedOpenChannel = () => {
+  throw new Error("unexpected openChannel call");
 };
 
 describe("remote-host-browser", () => {
   it("omits content-type and body on post when body is undefined (#2688)", async () => {
     const request = vi.fn().mockResolvedValue({ ok: true });
-    const browser = createBrowserClient({ request, openInbound: unusedOpenInbound });
+    const browser = createBrowserClient({ request, openChannel: unusedOpenChannel });
 
     await expect(browser.post("/internal/browser/close", TARGET)).resolves.toEqual({ ok: true });
 
@@ -39,7 +39,7 @@ describe("remote-host-browser", () => {
 
   it("sets JSON content-type and stringified body on post, action and find", async () => {
     const request = vi.fn().mockResolvedValue({ ok: true });
-    const browser = createBrowserClient({ request, openInbound: unusedOpenInbound });
+    const browser = createBrowserClient({ request, openChannel: unusedOpenChannel });
 
     await browser.post("/internal/sessions/9/browser-target", TARGET, { target: TARGET });
     await browser.action(9, TARGET, { action: "snapshot" });
@@ -59,14 +59,21 @@ describe("remote-host-browser", () => {
     expect(JSON.parse(request.mock.calls[2][1].body)).toEqual({ text: "Submit" });
   });
 
-  it("opens the browser WS with the target query", () => {
-    const openInbound = vi.fn((target: string) => target as unknown as NodeWebSocket);
-    const browser = createBrowserClient({ request: vi.fn(), openInbound });
+  it("opens the browser stream over the outbound channel with the target query", () => {
+    const openChannel = vi.fn(
+      (_kind: string, identity: string) => identity as unknown as NodeWebSocket,
+    );
+    const browser = createBrowserClient({ request: vi.fn(), openChannel });
 
     browser.openSocket(9, TARGET);
 
-    expect(openInbound).toHaveBeenCalledWith(
-      "/internal/ws/browser/9?projectId=4&hostId=agent-1&checkoutRoot=%2Fwork%2Fapp&legacy=0&endpoint=ep-1",
-    );
+    expect(openChannel).toHaveBeenCalledWith("browser", "browser:9", {
+      sessionId: "9",
+      projectId: "4",
+      hostId: "agent-1",
+      checkoutRoot: "/work/app",
+      legacy: "0",
+      endpoint: "ep-1",
+    });
   });
 });

@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { eq, ne } from "drizzle-orm";
 import { hosts, projects } from "../../src/db/schema.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Issue #3620 — GET /api/projects/:id/git-branches?hostId=<host> lists the
 // project's checkout on THAT host (the Dock's "Run on" another host), through
@@ -24,6 +25,8 @@ const MAC_REFS = {
 
 describe("GET /api/projects/:id/git-branches?hostId (#3620)", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
+  let agent: FastifyInstance | null = null;
+  let disconnect: (() => void) | null = null;
   let agentUrls: string[];
   let localCwd: string;
 
@@ -38,8 +41,13 @@ describe("GET /api/projects/:id/git-branches?hostId (#3620)", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
   });
-  afterEach(() => {
-    vi.unstubAllGlobals();
+  afterEach(async () => {
+    disconnect?.();
+    disconnect = null;
+    if (agent) {
+      await agent.close();
+      agent = null;
+    }
     app.db.delete(projects).run();
     app.db.delete(hosts).where(ne(hosts.id, "local")).run();
     fs.rmSync(localCwd, { recursive: true, force: true });
@@ -64,20 +72,13 @@ describe("GET /api/projects/:id/git-branches?hostId (#3620)", () => {
       .where(eq(projects.id, row.id))
       .run();
     agentUrls = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL) => {
-        const url = new URL(String(input));
-        agentUrls.push(`${url.pathname}${url.search}`);
-        if (url.pathname === "/internal/git-branches") {
-          return new Response(JSON.stringify(MAC_REFS), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        }
-        return new Response("{}", { status: 404 });
-      }),
-    );
+    agent = Fastify();
+    agent.get("/internal/git-branches", async (req) => {
+      agentUrls.push(req.raw.url ?? "/internal/git-branches");
+      return MAC_REFS;
+    });
+    await agent.ready();
+    disconnect = connectTestChannel(app, agent, hostId);
     return { projectId: row.id, hostId };
   }
 

@@ -12,6 +12,7 @@ import {
   type HostProtocolStatus,
 } from "../shared/agent-protocol.js";
 import { getRemoteHostClient, HostRequestError } from "./remote-host-client.js";
+import { resolveHostTransport } from "./agent-channel-tunnel.js";
 import { hosts } from "../db/schema.js";
 
 /**
@@ -378,7 +379,12 @@ export interface UnsupportedGate {
   /** Human-readable, names the host and what it lacks; ends with the hint. */
   message: string;
 }
-export type OperationGate = { ok: true } | UnsupportedGate;
+export interface UnreachableGate {
+  ok: false;
+  code: "unreachable";
+  message: string;
+}
+export type OperationGate = { ok: true } | UnsupportedGate | UnreachableGate;
 
 /** The refusal for `op` on `hostId`: also what a 404 from an agent without the route maps to. */
 export function unsupportedOperation(hostId: string, op: string): UnsupportedGate {
@@ -391,16 +397,33 @@ export function unsupportedOperation(hostId: string, op: string): UnsupportedGat
   };
 }
 
+/** The refusal when `hostId` has no connected channel and no cached protocol yet. */
+export function unreachableOperation(hostId: string): UnreachableGate {
+  return {
+    ok: false,
+    code: "unreachable",
+    message: `Host ${hostId} is unreachable`,
+  };
+}
+
 /**
  * Gates an operation on the host's negotiated support. A host whose protocol
  * has not been read yet is read as the legacy baseline (issue #2596); callers
- * that can wait use `gateOperation`, which makes one bounded read first. The
- * local host always passes (as does an app with no tracker, i.e. no negotiation
- * machinery at all); a host outside the primary's protocol range fails
- * every operation.
+ * that can wait use `gateOperation`, which makes one bounded read first. When
+ * the channel is down and no protocol is cached, the host is unreachable (not
+ * legacy/unsupported). The local host always passes (as does an app with no
+ * tracker, i.e. no negotiation machinery at all); a host outside the primary's
+ * protocol range fails every operation.
  */
 export function requireOperation(app: FastifyInstance, hostId: string, op: string): OperationGate {
   if (hostId === LOCAL_HOST_ID || !app.hostAgentTracker) return { ok: true };
+  if (
+    app.agentChannels &&
+    resolveHostTransport(app, hostId).kind !== "channel" &&
+    !hostProtocol(app, hostId)
+  ) {
+    return unreachableOperation(hostId);
+  }
   const protocol = effectiveProtocol(app, hostId);
   // "updates" is the remedy for an incompatible protocol, so it is never
   // blocked by one (only by the agent not having the route at all).

@@ -37,7 +37,7 @@ describe("resolveExecutionContext", () => {
   async function addHost(opts: { platform?: string; baseUrl?: string | null } = {}) {
     const res = await seedHostResponse(app, {
       name: `ec-host-${++n}`,
-      ...(opts.baseUrl === null ? {} : { baseUrl: opts.baseUrl ?? "http://127.0.0.1:1" }),
+      baseUrl: opts.baseUrl === undefined ? "http://127.0.0.1:1" : opts.baseUrl,
       token: "t".repeat(24),
     });
     const id = res.json().id as string;

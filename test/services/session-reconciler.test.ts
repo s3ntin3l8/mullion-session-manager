@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import http from "node:http";
 import { EventEmitter } from "node:events";
 import type { SessionLiveness } from "../../src/services/session-process.js";
 import { seedHostResponse } from "../helpers/hosts.js";
@@ -1229,41 +1228,22 @@ describe("reconcileExitedSessions", () => {
       // session; this one only cares about the remote group below.
       mockMasterAlive(app, true);
       let omittedId: string | null = null;
-
-      const server = http.createServer((req, res) => {
-        if (req.url !== "/internal/sessions/liveness") {
-          res.writeHead(404);
-          res.end();
-          return;
-        }
-        let body = "";
-        req.on("data", (chunk) => (body += chunk));
-        req.on("end", () => {
-          const { ids } = JSON.parse(body) as { ids: string[] };
-          // Simulate agent version skew / a partial response: every
-          // requested id gets an answer EXCEPT `omittedId`. Built via
-          // Map/fromEntries rather than a keyed assignment onto a plain
-          // object (CodeQL: remote property injection on a request-derived
-          // key — this is a test-only fake server with no real attack
-          // surface, but the safer shape is just as easy to write).
-          const entries = ids.filter((id) => id !== omittedId).map((id) => [id, true] as const);
-          const payload = JSON.stringify(Object.fromEntries(entries));
-          res.writeHead(200, {
-            "content-type": "application/json",
-            "content-length": Buffer.byteLength(payload),
-          });
-          res.end(payload);
-        });
+      const Fastify = (await import("fastify")).default;
+      const agent = Fastify();
+      agent.post("/internal/sessions/liveness", async (req) => {
+        const { ids } = req.body as { ids: string[] };
+        return Object.fromEntries(
+          ids.filter((id) => id !== omittedId).map((id) => [id, true] as const),
+        );
       });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const address = server.address();
-      if (address === null || typeof address === "string") throw new Error("expected a bound port");
+      await agent.ready();
 
+      const { connectTestChannel } = await import("../helpers/hosts.js");
       const host = await seedHostResponse(app, {
         name: "partial-liveness",
-        baseUrl: `http://127.0.0.1:${address.port}`,
         token: "t",
       });
+      connectTestChannel(app, agent, host.json().id);
       const project = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -1294,8 +1274,7 @@ describe("reconcileExitedSessions", () => {
       // server.close()'s callback otherwise hangs until every keep-alive
       // connection closes on its own — fetch()'s undici client holds one
       // open well past this test's assertions.
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await agent.close();
     });
 
     // Issue #1265 — the coverage this file was missing: a REACHABLE remote
@@ -1308,34 +1287,20 @@ describe("reconcileExitedSessions", () => {
       const app = await openTestApp();
       mockMasterAlive(app, true);
 
-      const server = http.createServer((req, res) => {
-        if (req.url !== "/internal/sessions/liveness") {
-          res.writeHead(404);
-          res.end();
-          return;
-        }
-        let body = "";
-        req.on("data", (chunk) => (body += chunk));
-        req.on("end", () => {
-          const { ids } = JSON.parse(body) as { ids: string[] };
-          const entries = ids.map((id) => [id, false] as const);
-          const payload = JSON.stringify(Object.fromEntries(entries));
-          res.writeHead(200, {
-            "content-type": "application/json",
-            "content-length": Buffer.byteLength(payload),
-          });
-          res.end(payload);
-        });
+      const Fastify = (await import("fastify")).default;
+      const agent = Fastify();
+      agent.post("/internal/sessions/liveness", async (req) => {
+        const { ids } = req.body as { ids: string[] };
+        return Object.fromEntries(ids.map((id) => [id, false] as const));
       });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const address = server.address();
-      if (address === null || typeof address === "string") throw new Error("expected a bound port");
+      await agent.ready();
 
+      const { connectTestChannel } = await import("../helpers/hosts.js");
       const host = await seedHostResponse(app, {
         name: "confirmed-dead",
-        baseUrl: `http://127.0.0.1:${address.port}`,
         token: "t",
       });
+      connectTestChannel(app, agent, host.json().id);
       const project = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -1360,8 +1325,7 @@ describe("reconcileExitedSessions", () => {
       // kill()/discardPendingSeed side effects above it are local-only.
       expect(rows.find((s) => s.id === remoteRow.id)?.status).toBe("exited");
 
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await agent.close();
     });
 
     it("logs a host that stays unreachable once across repeated ticks, then again after it recovers (#2778)", async () => {
@@ -1412,19 +1376,19 @@ describe("reconcileExitedSessions", () => {
       // bug (always 400s) is a fundamentally different situation from a
       // network blip — it'll recur every cycle rather than resolve on its
       // own — so the warn log should say so distinctly.
-      const server = http.createServer((req, res) => {
-        res.writeHead(400, { "content-type": "text/plain" });
-        res.end("bad request");
-      });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const address = server.address();
-      if (address === null || typeof address === "string") throw new Error("expected a bound port");
+      const Fastify = (await import("fastify")).default;
+      const agent = Fastify();
+      agent.post("/internal/sessions/liveness", async (_req, reply) =>
+        reply.code(400).send("bad request"),
+      );
+      await agent.ready();
 
+      const { connectTestChannel } = await import("../helpers/hosts.js");
       const host = await seedHostResponse(app, {
         name: "buggy-liveness",
-        baseUrl: `http://127.0.0.1:${address.port}`,
         token: "t",
       });
+      connectTestChannel(app, agent, host.json().id);
       const project = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -1449,8 +1413,7 @@ describe("reconcileExitedSessions", () => {
       const rows = res.json() as Array<{ id: number; status: string }>;
       expect(rows.find((s) => s.id === row.id)?.status).toBe("active");
 
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await agent.close();
     });
   });
 

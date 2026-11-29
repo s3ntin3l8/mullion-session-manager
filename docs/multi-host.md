@@ -2420,18 +2420,17 @@ lost until a restart on a network that has the address. The fallback is
 loopback only, and a primary still exits. `HOST=127.0.0.1` remains the right
 setting for an outbound-only agent.
 
-Everything except the browser WebSocket (`/internal/ws/browser/:id`, which
-still dials the advertised URL) rides the channel, so a host with no URL can do
-terminal attach, live events, the control relay, ssh-agent fan-out, previews and
-file transfers; the browser WebSocket fails as unreachable with "no advertised
-address" until it moves too.
+Everything rides the outbound channel (terminal attach, live events, the control
+relay, ssh-agent fan-out, previews, file transfers, the device panel, the
+browser WebSocket, and AVD install/license sockets); the primary never dials a
+host's stored address.
 
-What "reachable" means for the subsystems that select remote hosts (#2636): a
-host with a `baseUrl`, **or** one bound to the outbound channel (connected or
-not; `hasReachablePath`). Live events, the control relay, ssh-agent forwarding,
-bundle sync and terminal-palette sync all use that test, so an outbound-only host
-gets them over its channel. Each fan-out reconnects when a host's channel comes
-up (or is replaced), and a manual host with neither a URL nor a channel is still
+What "reachable" means for the subsystems that select remote hosts (#2636,
+#3616): a host bound to the outbound channel (connected or bound earlier in this
+process; `hasReachablePath`). Live events, the control relay, ssh-agent
+forwarding, bundle sync and terminal-palette sync all use that test, so an
+outbound-only host gets them over its channel. Each fan-out reconnects when a
+host's channel comes up (or is replaced), and a host without a channel is
 skipped without error. Project creation, per-host project paths and the project
 modal accept an outbound-only host as soon as it has a machine identity, even
 between channel connections. The duplicate-row flag never matches two rows by
@@ -2480,9 +2479,7 @@ must be reachable from wherever the agent roams.
 ### Clearing a host's address
 
 An agent with a machine identity connects out, so the primary needs no address
-for it; the stored `baseUrl` is only what the in-app browser WebSocket dials. An
-address left over from before the agent moved to the channel (a LAN address on a
-laptop that now roams) therefore only produces `EHOSTUNREACH` from that one path.
+for it; the primary never dials `baseUrl`.
 
 Edit the host (Settings → Hosts → ⋯ → Edit) and empty **Base URL** to clear it,
 or `PATCH /api/hosts/:id` with `{ "baseUrl": null }`. The row then reads "outbound

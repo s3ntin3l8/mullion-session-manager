@@ -4,7 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { closeDb } from "../../src/db/client.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 const tmpDb = path.join(os.tmpdir(), `skills-test-${process.pid}.db`);
 process.env.DATABASE_URL = `file:${tmpDb}`;
@@ -485,6 +485,7 @@ describe("skills routes", () => {
         baseUrl: `http://127.0.0.1:${port}`,
         token: "skills-remote-token",
       });
+      connectTestChannel(primary, agentApp, host.json().id);
       const project = await primary.inject({
         method: "POST",
         url: "/api/projects",
@@ -525,6 +526,7 @@ describe("skills routes", () => {
         baseUrl: `http://127.0.0.1:${port}`,
         token: "skills-remote-token",
       });
+      connectTestChannel(primary, agentApp, host.json().id);
       const project = await primary.inject({
         method: "POST",
         url: "/api/projects",
@@ -561,6 +563,9 @@ describe("skills routes", () => {
       const host = await seedHostResponse(primary, {
         name: "skills-wrong-token-host",
         baseUrl: `http://127.0.0.1:${port}`,
+        token: "a-completely-different-token",
+      });
+      connectTestChannel(primary, agentApp, host.json().id, {
         token: "a-completely-different-token",
       });
       const project = await primary.inject({

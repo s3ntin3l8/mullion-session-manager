@@ -1,4 +1,10 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+const requestViaChannelMock = vi.fn().mockResolvedValue({ ok: true });
+vi.mock("../../src/services/agent-channel-tunnel.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, requestViaChannel: requestViaChannelMock };
+});
 
 const { RemoteHostClient } = await import("../../src/services/remote-host-client.js");
 
@@ -7,30 +13,18 @@ const { RemoteHostClient } = await import("../../src/services/remote-host-client
 // otherwise a slow but successful launch on a loaded Mac reads as an unknown
 // outcome.
 describe("RemoteHostClient.spawn's budget", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it("gives a spawn time for the agent's launch to finish", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify({ ok: true }), {
-            status: 201,
-            headers: { "content-type": "application/json" },
-          }),
-      ),
+    const client = new RemoteHostClient({
+      hostId: "h1",
+      resolveTransport: () => ({ kind: "channel", channel: {} as never }),
+    });
+    await client.spawn({ id: "1", cwd: "/w", command: "bash", cols: 80, rows: 24 });
+    expect(requestViaChannelMock).toHaveBeenCalledWith(
+      "h1",
+      expect.anything(),
+      "/internal/sessions",
+      expect.anything(),
+      45_000,
     );
-    const timeout = vi.spyOn(AbortSignal, "timeout");
-    try {
-      const client = new RemoteHostClient({
-        hostId: "h1",
-        baseUrl: "http://example.invalid:1234/",
-        token: "tok",
-      });
-      await client.spawn({ id: "1", cwd: "/w", command: "bash", cols: 80, rows: 24 });
-      expect(timeout).toHaveBeenCalledWith(45_000);
-    } finally {
-      timeout.mockRestore();
-    }
   });
 });

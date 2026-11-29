@@ -337,13 +337,12 @@ interface UpdateProjectBody {
  * Returns the offending host id, or null when the map is fine.
  */
 /**
- * Whether a host is somewhere a project can be pinned: reachable, or an
- * outbound-only agent (#2636) with a machine identity that is between
- * connections. The same set the project modal offers.
+ * Whether a host is somewhere a project can be pinned: has a machine identity
+ * or a connected/bound outbound channel. The same set the project modal offers.
  */
 function isHostRegistered(
   app: FastifyInstance,
-  host: { id: string; baseUrl: string | null; hasMachineIdentity: boolean },
+  host: { id: string; hasMachineIdentity: boolean },
 ): boolean {
   return host.hasMachineIdentity || hasReachablePath(app, host);
 }
@@ -1190,13 +1189,12 @@ export async function projectsRoute(app: FastifyInstance) {
       if (hostId !== LOCAL_HOST_ID && !targetHost) {
         return reply.badRequest(`Unknown hostId ${hostId}`);
       }
-      // A host added without a Base URL is still waiting for its agent: there
-      // is nowhere to run the project yet.
+      // A host without a machine identity or connected channel is still waiting
+      // for its agent: there is nowhere to run the project yet.
       if (
         targetHost &&
         !isHostRegistered(app, {
           id: targetHost.id,
-          baseUrl: targetHost.baseUrl,
           hasMachineIdentity: targetHost.machineCredentialEnc !== null,
         })
       ) {

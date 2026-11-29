@@ -462,6 +462,7 @@ describe("browser execution targets", () => {
     function fakeSocket() {
       const socket = new EventEmitter() as EventEmitter & Record<string, unknown>;
       Object.assign(socket, { OPEN: 1, readyState: 1, bufferedAmount: 0 });
+      socket.send = vi.fn();
       socket.close = vi.fn(() => {
         socket.readyState = 3;
       });

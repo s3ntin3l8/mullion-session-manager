@@ -1,10 +1,27 @@
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import type { FastifyInstance } from "fastify";
 import { hosts } from "../../src/db/schema.js";
+import {
+  AGENT_CHANNEL_MAX_CHANNELS,
+  bindChannelHost,
+  serveChannelRequest,
+  unbindChannelHost,
+} from "../../src/services/agent-channel-tunnel.js";
+import {
+  serveChannel,
+  type AgentStreamHandlers,
+} from "../../src/services/agent-channel-streams.js";
+import { createMuxConnection } from "../../src/services/ssh-agent-mux.js";
+import {
+  AGENT_CHANNEL_REQUESTS_OPERATION,
+  AGENT_CHANNEL_STREAMS_OPERATION,
+  type ConnectedAgentChannel,
+} from "../../src/shared/agent-channel.js";
 
 export interface SeedHostInput {
   name: string;
-  baseUrl?: string;
+  baseUrl?: string | null;
   token?: string;
 }
 
@@ -19,6 +36,8 @@ export async function seedHost(app: FastifyInstance, input: SeedHostInput) {
   const id = crypto.randomUUID();
   const minted = input.token === undefined ? crypto.randomBytes(32).toString("hex") : undefined;
   const token = input.token ?? minted!;
+  const hasIdentity =
+    input.baseUrl === null ? false : Boolean(input.baseUrl) || Boolean(input.token);
   const [row] = app.db
     .insert(hosts)
     .values({
@@ -26,6 +45,13 @@ export async function seedHost(app: FastifyInstance, input: SeedHostInput) {
       name: input.name,
       baseUrl: input.baseUrl ?? null,
       authTokenEnc: app.encryption.encryptString(token),
+      ...(hasIdentity
+        ? {
+            machineCredentialEnc: app.encryption.encryptString(
+              crypto.randomBytes(32).toString("hex"),
+            ),
+          }
+        : {}),
       origin: "manual",
       approvedAt: new Date(),
     })
@@ -56,5 +82,100 @@ export async function seedHostResponse(app: FastifyInstance, input: SeedHostInpu
     statusCode: 201,
     json: <T = typeof host>() => host as T,
     body: JSON.stringify(host),
+  };
+}
+
+class InMemoryMuxSocket extends EventEmitter {
+  readonly OPEN = 1;
+  readyState = 1;
+  bufferedAmount = 0;
+  peer!: InMemoryMuxSocket;
+
+  send(data: Buffer | string, _opts?: unknown, cb?: () => void): void {
+    const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    queueMicrotask(() => {
+      if (this.peer.readyState === 1) {
+        this.peer.emit("message", buf, true);
+      }
+    });
+    cb?.();
+  }
+
+  close(): void {
+    if (this.readyState !== 1) return;
+    this.readyState = 3;
+    this.peer.readyState = 3;
+    queueMicrotask(() => {
+      this.emit("close", 1000, Buffer.alloc(0));
+      this.peer.emit("close", 1000, Buffer.alloc(0));
+    });
+  }
+
+  terminate(): void {
+    this.close();
+  }
+}
+
+/**
+ * Connects `primary` to `agent` over an in-memory outbound channel mux so
+ * `primary` reaches `agent`'s `/internal/*` routes without opening a TCP port.
+ * Returns a cleanup function that tears down the channel and unbinds the host.
+ */
+export function connectTestChannel(
+  primary: FastifyInstance,
+  agent: FastifyInstance,
+  hostId: string,
+  opts: {
+    operations?: readonly string[];
+    token?: string;
+    streamHandlers?: AgentStreamHandlers;
+  } = {},
+): () => void {
+  const operations = opts.operations ?? [
+    AGENT_CHANNEL_REQUESTS_OPERATION,
+    AGENT_CHANNEL_STREAMS_OPERATION,
+  ];
+  const primaryWs = new InMemoryMuxSocket();
+  const agentWs = new InMemoryMuxSocket();
+  primaryWs.peer = agentWs;
+  agentWs.peer = primaryWs;
+
+  const primaryMux = createMuxConnection(primaryWs as never, {
+    channelIdParity: "even",
+    maxChannels: AGENT_CHANNEL_MAX_CHANNELS,
+  });
+  const agentMux = createMuxConnection(agentWs as never, {
+    channelIdParity: "odd",
+    maxChannels: AGENT_CHANNEL_MAX_CHANNELS,
+  });
+
+  const token =
+    opts.token ?? agent.agentChannelRequestToken ?? agent.config?.MULLION_AGENT_TOKEN ?? "";
+  agentMux.onChannel((ch) => {
+    if (opts.streamHandlers) {
+      serveChannel(agent, ch, token, opts.streamHandlers, hostId);
+    } else {
+      serveChannelRequest(agent, ch, token);
+    }
+  });
+
+  const entry: ConnectedAgentChannel = {
+    hostId,
+    socket: primaryWs as never,
+    connectedAt: Date.now(),
+    protocolVersion: 1,
+    negotiatedOperations: [...operations],
+    carriedOperations: [...operations],
+    mux: primaryMux,
+    terminal: null,
+    close: () => primaryWs.close(),
+  };
+  primary.agentChannels.set(hostId, entry);
+  bindChannelHost(primary, hostId, operations);
+
+  return () => {
+    primary.agentChannels.delete(hostId);
+    unbindChannelHost(primary, hostId);
+    primaryWs.close();
   };
 }

@@ -2,7 +2,6 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import http from "node:http";
 import net from "node:net";
 import crypto from "node:crypto";
 import type * as ChildProcess from "node:child_process";
@@ -21,7 +20,7 @@ import {
 } from "../../src/services/device-store.js";
 import { DeviceActionError } from "../../src/services/device-drivers/types.js";
 import type { DeviceInfo, DeviceVideoPacket } from "../../src/services/device-drivers/types.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Issue #3200 end to end: a real agent app and a real primary in one process,
 // the primary's /api/devices* and /ws/device/:id driving devices that live on
@@ -177,6 +176,10 @@ describe("devices on an agent host (issue #3200)", () => {
         await seedHostResponse(primary.app, { name, baseUrl: `http://127.0.0.1:${port}`, token })
       ).json().id as string;
     hostId = await register("device-agent", agent.port, AGENT_TOKEN);
+    const { createAgentStreamHandlers } = await import("../../src/plugins/agent-channel-client.js");
+    connectTestChannel(primary.app, agent.app, hostId, {
+      streamHandlers: createAgentStreamHandlers(agent.app),
+    });
     deadHostId = await register("dead-agent", await closedPort(), "unused-token");
 
     const dev = agent.app.device;
@@ -652,21 +655,25 @@ describe("devices on an agent host (issue #3200)", () => {
 
     it("falls back to 502/500 with a generic message when an agent 424 has a garbage body or out-of-range deviceStatus", async () => {
       let nextReply: { body: string } = { body: "not-json" };
-      const stubServer = http.createServer((_req, res) => {
-        res.statusCode = 424;
-        res.setHeader("content-type", "application/json");
-        res.end(nextReply.body);
+      const { default: Fastify } = await import("fastify");
+      const stubAgent = Fastify();
+      stubAgent.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) =>
+        done(null, body),
+      );
+      stubAgent.all("/*", async (_req, reply) => {
+        return reply.code(424).header("content-type", "application/json").send(nextReply.body);
       });
-      await new Promise<void>((resolve) => stubServer.listen(0, "127.0.0.1", resolve));
-      const { port } = stubServer.address() as net.AddressInfo;
+      await stubAgent.ready();
       let stubHostId: string | undefined;
+      let disconnect: (() => void) | undefined;
       try {
         const reg = await seedHostResponse(primary.app, {
           name: "bad-424-agent",
-          baseUrl: `http://127.0.0.1:${port}`,
+          baseUrl: "http://127.0.0.1:1",
           token: "t",
         });
         stubHostId = reg.json().id as string;
+        disconnect = connectTestChannel(primary.app, stubAgent, stubHostId);
         const row = insertDevice(primary.app, {
           kind: "emulator",
           avdName: "far",
@@ -701,10 +708,11 @@ describe("devices on an agent host (issue #3200)", () => {
         expect(badActionStatus.statusCode).toBe(502);
         expect(badActionStatus.json().message).toBe(`the device failed on host ${stubHostId}`);
       } finally {
+        disconnect?.();
         if (stubHostId) {
           await primary.app.inject({ method: "DELETE", url: `/api/hosts/${stubHostId}` });
         }
-        await new Promise<void>((resolve) => stubServer.close(() => resolve()));
+        await stubAgent.close();
       }
     });
 
@@ -1182,23 +1190,21 @@ describe("devices on an agent host (issue #3200)", () => {
     });
 
     it("translates a 404 from an older agent on the AVD routes into an actionable 400", async () => {
-      const { createServer } = await import("node:http");
-      const oldAgent = createServer((req, res) => {
-        res.statusCode = 404;
-        res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ message: `Route ${req.method}:${req.url} not found` }));
+      const { default: Fastify } = await import("fastify");
+      const oldAgent = Fastify();
+      oldAgent.all("/*", async (req, reply) => {
+        return reply.code(404).send({ message: `Route ${req.method}:${req.url} not found` });
       });
-      await new Promise<void>((resolve) => oldAgent.listen(0, "127.0.0.1", () => resolve()));
-      const address = oldAgent.address();
-      if (!address || typeof address === "string") throw new Error("Expected TCP address");
+      await oldAgent.ready();
 
       const oldHostId = (
         await seedHostResponse(primary.app, {
           name: "old-agent",
-          baseUrl: `http://127.0.0.1:${address.port}`,
+          baseUrl: "http://127.0.0.1:1",
           token: "unused-token",
         })
       ).json().id as string;
+      const disconnect = connectTestChannel(primary.app, oldAgent, oldHostId);
 
       try {
         for (const url of [
@@ -1228,8 +1234,9 @@ describe("devices on an agent host (issue #3200)", () => {
           `Host ${oldHostId} does not report AVDs — update its agent.`,
         );
       } finally {
+        disconnect();
         await primary.app.inject({ method: "DELETE", url: `/api/hosts/${oldHostId}` });
-        await new Promise<void>((resolve) => oldAgent.close(() => resolve()));
+        await oldAgent.close();
       }
     });
   });

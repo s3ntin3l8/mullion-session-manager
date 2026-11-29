@@ -25,7 +25,7 @@ import type * as TaskReconciler from "../../src/services/task-reconciler.js";
 // The relay's landed-check memo (issue #1630) — cleared per test so one
 // test's answer is not the next one's.
 import { gitEnv } from "../../src/services/git-env.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Session creation spawns a real OS process (systemd-run, bootstrapping a
 // dtach master) via PtyManager — faked here the same way as
@@ -367,38 +367,36 @@ describe("projects route", () => {
     // The remote PLAN: the plan is computed by the agent that owns the
     // clone, exactly like the check.
     it("asks a remote host for the plan, without confirming anything", async () => {
-      const { createServer } = await import("node:http");
+      const Fastify = (await import("fastify")).default;
       const bodies: unknown[] = [];
-      const server = createServer((req, res) => {
-        let raw = "";
-        req.on("data", (chunk) => {
-          raw += chunk;
-        });
-        req.on("end", () => {
-          bodies.push(JSON.parse(raw || "{}"));
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              gitDir: "/remote/.git",
-              quarantine: ["abcdef"],
-              willFetch: true,
-              indexesToRebuild: ["/remote"],
-              indexesToSkip: [],
-              actionable: true,
-            }),
-          );
-        });
+      const agent = Fastify();
+      agent.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => {
+        try {
+          done(null, body ? JSON.parse(body as string) : undefined);
+        } catch (err) {
+          done(err as Error);
+        }
       });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const port = (server.address() as { port: number }).port;
+      agent.post("/internal/git-repair", async (req) => {
+        bodies.push(req.body ?? {});
+        return {
+          gitDir: "/remote/.git",
+          quarantine: ["abcdef"],
+          willFetch: true,
+          indexesToRebuild: ["/remote"],
+          indexesToSkip: [],
+          actionable: true,
+        };
+      });
+      await agent.ready();
 
       try {
         const app = await buildApp();
         const host = await seedHostResponse(app, {
           name: "git-repair-plan-host",
-          baseUrl: `http://127.0.0.1:${port}`,
           token: "t",
         });
+        connectTestChannel(app, agent, host.json().id);
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -425,7 +423,7 @@ describe("projects route", () => {
 
         await app.close();
       } finally {
-        server.close();
+        await agent.close();
       }
     });
 
@@ -459,21 +457,25 @@ describe("projects route", () => {
     });
 
     it("says the host REJECTED the repair when the agent answers with an error", async () => {
-      const { createServer } = await import("node:http");
-      const server = createServer((_req, res) => {
-        res.writeHead(404, { "content-type": "application/json" });
-        res.end(JSON.stringify({ message: "no such route" }));
+      const Fastify = (await import("fastify")).default;
+      const agent = Fastify();
+      agent.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => {
+        try {
+          done(null, body ? JSON.parse(body as string) : undefined);
+        } catch (err) {
+          done(err as Error);
+        }
       });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const port = (server.address() as { port: number }).port;
+      agent.setNotFoundHandler((_req, reply) => reply.code(404).send({ message: "no such route" }));
+      await agent.ready();
 
       try {
         const app = await buildApp();
         const host = await seedHostResponse(app, {
           name: "git-repair-old-host",
-          baseUrl: `http://127.0.0.1:${port}`,
           token: "t",
         });
+        connectTestChannel(app, agent, host.json().id);
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -496,7 +498,7 @@ describe("projects route", () => {
 
         await app.close();
       } finally {
-        server.close();
+        await agent.close();
       }
     });
   });
@@ -631,32 +633,36 @@ describe("projects route", () => {
     // that owns it, and the answer comes back from there. The 503 case above
     // alone would not have caught a proxy timeout or a wrong URL.
     it("reports a remote project's clone health, from that host", async () => {
-      const { createServer } = await import("node:http");
+      const Fastify = (await import("fastify")).default;
       const seen: string[] = [];
-      const server = createServer((req, res) => {
-        seen.push(req.url ?? "");
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            gitDir: "/remote/.git",
-            zeroByteObjects: [],
-            otherZeroByteFiles: [],
-            fsckErrors: [],
-            healthy: true,
-            timedOut: false,
-          }),
-        );
+      const agent = Fastify();
+      agent.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => {
+        try {
+          done(null, body ? JSON.parse(body as string) : undefined);
+        } catch (err) {
+          done(err as Error);
+        }
       });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const port = (server.address() as { port: number }).port;
+      agent.addHook("onRequest", async (req) => {
+        seen.push(req.url);
+      });
+      agent.get("/internal/git-health", async () => ({
+        gitDir: "/remote/.git",
+        zeroByteObjects: [],
+        otherZeroByteFiles: [],
+        fsckErrors: [],
+        healthy: true,
+        timedOut: false,
+      }));
+      await agent.ready();
 
       try {
         const app = await buildApp();
         const host = await seedHostResponse(app, {
           name: "git-health-live-host",
-          baseUrl: `http://127.0.0.1:${port}`,
           token: "t",
         });
+        connectTestChannel(app, agent, host.json().id);
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -682,7 +688,7 @@ describe("projects route", () => {
 
         await app.close();
       } finally {
-        server.close();
+        await agent.close();
       }
     });
 
@@ -690,21 +696,25 @@ describe("projects route", () => {
     // an agent that predates /internal/git-health, say. Calling that host
     // "unreachable" is a different (and wrong) fact.
     it("says the host REJECTED the check when the agent answers with an error", async () => {
-      const { createServer } = await import("node:http");
-      const server = createServer((_req, res) => {
-        res.writeHead(404, { "content-type": "application/json" });
-        res.end(JSON.stringify({ message: "no such route" }));
+      const Fastify = (await import("fastify")).default;
+      const agent = Fastify();
+      agent.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => {
+        try {
+          done(null, body ? JSON.parse(body as string) : undefined);
+        } catch (err) {
+          done(err as Error);
+        }
       });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const port = (server.address() as { port: number }).port;
+      agent.setNotFoundHandler((_req, reply) => reply.code(404).send({ message: "no such route" }));
+      await agent.ready();
 
       try {
         const app = await buildApp();
         const host = await seedHostResponse(app, {
           name: "git-health-old-host",
-          baseUrl: `http://127.0.0.1:${port}`,
           token: "t",
         });
+        connectTestChannel(app, agent, host.json().id);
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -726,7 +736,7 @@ describe("projects route", () => {
 
         await app.close();
       } finally {
-        server.close();
+        await agent.close();
       }
     });
   });

@@ -136,6 +136,9 @@ export async function viaRemote<T>(
 ): Promise<HostGitResult<T>> {
   const gate = await gateOperation(app, hostId, op);
   if (!gate.ok) {
+    if (gate.code === "unreachable") {
+      return { ok: false, reason: "unreachable", detail: gate.message };
+    }
     return { ok: false, reason: "unsupported", updateHint: gate.updateHint, detail: gate.message };
   }
   try {

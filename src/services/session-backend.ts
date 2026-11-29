@@ -987,7 +987,9 @@ class RemoteBackend implements SessionBackend {
 
   async getTranscript(id: string, query: TranscriptQuery): Promise<TranscriptResult> {
     const gate = await gateOperation(this.app, this.hostId, "session-transcript");
-    if (!gate.ok) return { ok: false, status: 501, error: gate.message };
+    if (!gate.ok) {
+      return { ok: false, status: gate.code === "unreachable" ? 503 : 501, error: gate.message };
+    }
     try {
       return await this.client.resolveTranscript(id, query);
     } catch (err) {
@@ -1029,7 +1031,9 @@ class RemoteBackend implements SessionBackend {
 
   async prompt(id: string, opts: { text: string; submit: boolean }): Promise<PromptOutcome> {
     const gate = await gateOperation(this.app, this.hostId, "session-control");
-    if (!gate.ok) return { ok: false, status: 501, error: gate.message };
+    if (!gate.ok) {
+      return { ok: false, status: gate.code === "unreachable" ? 503 : 501, error: gate.message };
+    }
     try {
       const delivered = await this.client.resolvePrompt(id, opts);
       return { ok: true, outputOffset: delivered.outputOffset, afterSeq: delivered.afterSeq };

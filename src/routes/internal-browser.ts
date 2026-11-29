@@ -13,40 +13,14 @@ import type { BrowserTarget } from "../services/browser-manager.js";
 import { agentServesHost } from "../services/agent-identity.js";
 import { BROWSER_TARGET_SCHEMA, SESSION_ID_PARAMS_SCHEMA } from "./internal-schemas.js";
 import { browserTargetKey } from "../services/browser-manager.js";
+import { MISSING_TARGET_MESSAGE, parseBrowserTarget } from "../services/browser-target.js";
 import {
   rememberSessionBrowserTarget,
   sessionBrowserTarget,
   touchSessionBrowserTarget,
 } from "../services/session-browser-targets.js";
 
-/** What a caller that names no (or a foreign) target is told. An older primary
- * only sends `?projectId=`, which an agent cannot map to one checkout's
- * browser, so the answer says what to do rather than a bare 400. */
-const MISSING_TARGET_MESSAGE =
-  "This request names no browser target for this host (projectId, hostId and checkoutRoot are required). The primary is older than this agent: update the primary.";
-
-/** The browser target an agent browser route was asked for (issue #2448). The
- * primary names it in the query; an agent never derives one from the project
- * id alone, so a caller that omits it is refused instead of silently getting
- * a project-wide browser shared across checkouts. */
-function parseBrowserTarget(
-  app: FastifyInstance,
-  query: Record<string, string | undefined>,
-): BrowserTarget | null {
-  const projectId = Number(query.projectId);
-  const { hostId, checkoutRoot } = query;
-  if (!Number.isInteger(projectId) || !hostId || !checkoutRoot) return null;
-  // A target names the machine that runs it; this pool only holds this
-  // machine's browsers, so another host's target is a misrouted request.
-  if (!agentServesHost(app.config.SESSIONS_DIR, hostId)) return null;
-  return {
-    projectId,
-    hostId,
-    checkoutRoot,
-    endpoint: query.endpoint,
-    legacy: query.legacy === "1",
-  };
-}
+export { MISSING_TARGET_MESSAGE, parseBrowserTarget };
 
 /**
  * The agent's per-target browser routes (issue #2448). Registered from

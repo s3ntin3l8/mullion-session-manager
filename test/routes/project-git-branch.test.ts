@@ -31,7 +31,7 @@ import { gitEnv } from "../../src/services/git-env.js";
 import { resolveGitHubToken } from "../../src/services/github-integration.js";
 
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Session creation spawns a real OS process (systemd-run, bootstrapping a
 // dtach master) via PtyManager — faked here the same way as
@@ -459,6 +459,7 @@ describe("projects route", () => {
         baseUrl: `http://127.0.0.1:${address.port}`,
         token: AGENT_TOKEN,
       });
+      connectTestChannel(primary, agentApp, host.json().id);
       const project = await primary.inject({
         method: "POST",
         url: "/api/projects",
@@ -1009,25 +1010,34 @@ describe("projects route", () => {
     it("runs on the owning agent for a remote project", async () => {
       const app = await buildApp();
       const calls: Array<[string, unknown]> = [];
-      vi.stubGlobal(
-        "fetch",
-        vi.fn((url: string, init?: RequestInit) => {
-          const { pathname } = new URL(url);
-          calls.push([pathname, init?.body ? JSON.parse(String(init.body)) : undefined]);
-          const body =
-            pathname === "/internal/git-branches"
-              ? { branches: [], worktrees: [], remoteBranches: [] }
-              : { ok: false, reason: "conflicts", detail: "origin/main", conflicts: ["a.txt"] };
-          return Promise.resolve(
-            new Response(JSON.stringify(body), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-          );
-        }),
-      );
+      const Fastify = (await import("fastify")).default;
+      const agent = Fastify();
+      agent.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => {
+        try {
+          done(null, body ? JSON.parse(body as string) : undefined);
+        } catch (err) {
+          done(err as Error);
+        }
+      });
+      agent.get("/internal/git-branches", async (req) => {
+        calls.push(["/internal/git-branches", req.query]);
+        return { branches: [], worktrees: [], remoteBranches: [] };
+      });
+      agent.post("/internal/git-rebase", async (req) => {
+        calls.push(["/internal/git-rebase", req.body]);
+        return { ok: false, reason: "conflicts", detail: "origin/main", conflicts: ["a.txt"] };
+      });
+      await agent.ready();
       try {
         const id = await remoteProject(app, "http://agent.invalid:9");
+        const projectRow = await import("../../src/db/schema.js").then((s) =>
+          app.db
+            .select()
+            .from(s.projects)
+            .all()
+            .find((p) => p.id === id),
+        );
+        connectTestChannel(app, agent, projectRow!.hostId!);
         const res = await post(app, `/api/projects/${id}/git-rebase`, { onto: "origin/main" });
         expect(res.json()).toEqual({
           ok: false,
@@ -1037,7 +1047,7 @@ describe("projects route", () => {
         });
         expect(calls).toContainEqual(["/internal/git-rebase", { cwd: "/x", onto: "origin/main" }]);
       } finally {
-        vi.unstubAllGlobals();
+        await agent.close();
         await app.close();
       }
     });

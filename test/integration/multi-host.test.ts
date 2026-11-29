@@ -11,7 +11,7 @@ import { WebSocket as NodeWebSocket } from "ws";
 import { overrideDefaultRequestTimeoutForTests } from "../../src/services/remote-host-client.js";
 import { redeemPairingCode } from "../../src/services/agent-pairing-redeem.js";
 import { identityStatePath, loadAgentIdentity } from "../../src/services/agent-identity.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 import {
   SIGNATURE_HEADER,
   TIMESTAMP_HEADER,
@@ -233,6 +233,10 @@ describe("multi-host proxy (issue #26)", () => {
       token: AGENT_TOKEN,
     });
     hostId = hostRes.json().id;
+    const { createAgentStreamHandlers } = await import("../../src/plugins/agent-channel-client.js");
+    connectTestChannel(primary.app, agent.app, hostId, {
+      streamHandlers: createAgentStreamHandlers(agent.app),
+    });
 
     const projectRes = await primary.app.inject({
       method: "POST",
@@ -817,6 +821,10 @@ describe("multi-host dock-preview worktrees (issue #345)", () => {
       token: AGENT_TOKEN,
     });
     hostId = hostRes.json().id;
+    const { createAgentStreamHandlers } = await import("../../src/plugins/agent-channel-client.js");
+    connectTestChannel(primary.app, agent.app, hostId, {
+      streamHandlers: createAgentStreamHandlers(agent.app),
+    });
 
     const projectRes = await primary.app.inject({
       method: "POST",
@@ -997,10 +1005,10 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
         await waitUntil(async () => {
           const res = await primary.app.inject({ method: "GET", url: "/api/hosts" });
           const hosts = res.json() as Array<{ id: string; baseUrl: string | null }>;
-          return (
-            Array.isArray(hosts) &&
-            hosts.some((h) => h.id !== "local" && h.baseUrl === `http://127.0.0.1:${agentPort}`)
-          );
+          const match = Array.isArray(hosts)
+            ? hosts.find((h) => h.id !== "local" && h.baseUrl === `http://127.0.0.1:${agentPort}`)
+            : undefined;
+          return match !== undefined && primary.app.agentChannels.has(match.id);
         }, 10_000);
 
         const hostsRes = await primary.app.inject({ method: "GET", url: "/api/hosts" });
@@ -1184,6 +1192,7 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
       MULLION_AGENT_TOKEN: "manual-static-token",
       PROJECTS_ROOTS: os.tmpdir(),
     });
+    let disconnect: (() => void) | undefined;
     try {
       const created = await seedHostResponse(primary.app, {
         name: "manual-regression",
@@ -1192,6 +1201,7 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
       });
       expect(created.statusCode).toBe(201);
       const hostId = created.json().id as string;
+      disconnect = connectTestChannel(primary.app, agent.app, hostId);
 
       const res = await primary.app.inject({
         method: "GET",
@@ -1207,6 +1217,7 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
       });
       expect(rejectedRes.statusCode).toBe(401);
     } finally {
+      disconnect?.();
       await agent.app.close();
     }
   });

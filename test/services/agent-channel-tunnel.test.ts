@@ -98,8 +98,6 @@ async function rig(routes: Routes): Promise<Rig> {
   const transport = { current: "up" as "up" | "down" };
   const client = new RemoteHostClient({
     hostId: "h1",
-    baseUrl: "http://127.0.0.1:1",
-    token: "unused",
     resolveTransport: () =>
       transport.current === "up" ? { kind: "channel", channel: entry } : { kind: "channel-down" },
   });
@@ -636,9 +634,9 @@ describe("request/response over the outbound channel (#2451)", () => {
 });
 
 describe("resolveHostTransport", () => {
-  it("is inbound until the channel negotiates the request transport, then sticky", () => {
+  it("is channel-down when disconnected, channel when negotiated, and unsupported when lacking the op", () => {
     const app = { agentChannels: new Map() } as unknown as FastifyInstance;
-    expect(resolveHostTransport(app, "h").kind).toBe("inbound");
+    expect(resolveHostTransport(app, "h").kind).toBe("channel-down");
     bindChannelHost(app, "h");
     expect(resolveHostTransport(app, "h").kind).toBe("channel-down");
     const channel = {
@@ -647,8 +645,14 @@ describe("resolveHostTransport", () => {
     app.agentChannels.set("h", channel);
     expect(resolveHostTransport(app, "h")).toEqual({ kind: "channel", channel });
     app.agentChannels.set("h", { carriedOperations: [] } as unknown as ConnectedAgentChannel);
-    expect(resolveHostTransport(app, "h").kind).toBe("channel-down");
+    expect(resolveHostTransport(app, "h")).toEqual({
+      kind: "unsupported",
+      hostId: "h",
+      operation: "channel-requests",
+    });
     unbindChannelHost(app, "h");
-    expect(resolveHostTransport(app, "h").kind).toBe("inbound");
+    expect(resolveHostTransport(app, "h").kind).toBe("unsupported");
+    app.agentChannels.clear();
+    expect(resolveHostTransport(app, "h").kind).toBe("channel-down");
   });
 });

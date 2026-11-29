@@ -1106,7 +1106,8 @@ below for you, then retries the failed install once accepted.
 
 All four endpoints accept an optional `?hostId=` query parameter (issue
 #3299): for an agent host, the GET routes dispatch through `getAvdHost` and the
-WebSockets proxy over `RemoteHostClient.avds` (`inboundStream`) to
-`/internal/ws/system-image-install` and `/internal/ws/sdk-licenses`. The
-SDK-operation lock is per-host, and a closing browser socket does not cancel an
-in-flight install on the agent (the lock is released when `sdkmanager` exits).
+WebSockets proxy over `RemoteHostClient.avds` (outbound channel stream kinds
+`system-image-install` and `sdk-licenses`) to the agent's install/license
+handlers. The SDK-operation lock is per-host, and a closing browser socket does
+not cancel an in-flight install on the agent (the lock is released when
+`sdkmanager` exits).

@@ -1,5 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { hasReachablePath, isStreamChannelDown } from "./agent-channel-tunnel.js";
+import {
+  hasReachablePath,
+  isStreamChannelDown,
+  isStreamUnsupported,
+} from "./agent-channel-tunnel.js";
 import type { WebSocket as NodeWebSocket } from "ws";
 import { listHosts } from "./host-registry.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
@@ -47,6 +51,8 @@ const FAILURE_RELOG_INTERVAL = 5;
 const CONNECT_TIMEOUT_MESSAGE = "[ssh-agent-fanout] connect timed out, terminating and retrying";
 const CONNECT_TIMEOUT_MS = 10_000;
 
+const UNSUPPORTED_RETRY_MS = 10 * 60_000;
+
 interface HostFanout {
   hostId: string;
   stopped: boolean;
@@ -61,6 +67,7 @@ interface HostFanout {
    * open, not merely decremented, so a later streak logs its own first
    * failure immediately rather than picking up mid-interval. */
   consecutiveFailureCount: number;
+  unsupported: boolean;
 }
 
 export interface SshAgentFanoutHandle {
@@ -244,8 +251,10 @@ export function startSshAgentFanout(app: FastifyInstance): SshAgentFanoutHandle 
 
   function scheduleReconnect(f: HostFanout): void {
     if (f.stopped || stopped) return;
-    const delay = RECONNECT_DELAYS_MS[Math.min(f.attempt, RECONNECT_DELAYS_MS.length - 1)];
-    f.attempt++;
+    const delay = f.unsupported
+      ? UNSUPPORTED_RETRY_MS
+      : RECONNECT_DELAYS_MS[Math.min(f.attempt, RECONNECT_DELAYS_MS.length - 1)];
+    if (!f.unsupported) f.attempt++;
     f.reconnectTimer = setTimeout(() => {
       f.reconnectTimer = null;
       connect(f);
@@ -272,6 +281,17 @@ export function startSshAgentFanout(app: FastifyInstance): SshAgentFanoutHandle 
         { hostId: f.hostId },
         "[ssh-agent-fanout] channel down, waiting for it to come up",
       );
+      return;
+    }
+    if (isStreamUnsupported(app, f.hostId)) {
+      if (!f.unsupported) {
+        f.unsupported = true;
+        app.log.info(
+          { hostId: f.hostId },
+          "[ssh-agent-fanout] this agent does not support channel streams (update it); ssh-agent forwarding unavailable",
+        );
+      }
+      scheduleReconnect(f);
       return;
     }
 
@@ -304,6 +324,7 @@ export function startSshAgentFanout(app: FastifyInstance): SshAgentFanoutHandle 
       f.connectTimeoutTimer = null;
       f.attempt = 0; // reset backoff on a successful connect
       f.consecutiveFailureCount = 0;
+      f.unsupported = false;
 
       // Primary dials OUT here — "odd" to match the agent's own "even" pin
       // (routes/internal.ts's `/internal/ws/ssh-agent` handler, PR5b). A
@@ -445,6 +466,7 @@ export function startSshAgentFanout(app: FastifyInstance): SshAgentFanoutHandle 
         reconnectTimer: null,
         connectTimeoutTimer: null,
         consecutiveFailureCount: 0,
+        unsupported: false,
       };
       fanouts.set(hostId, f);
       connect(f);

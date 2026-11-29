@@ -10,7 +10,7 @@ import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 import { PREVIEW_COOKIE_NAME } from "../../src/services/preview-auth.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Two real buildApp() instances in one process — a primary (issue #28's own
 // preview proxy) and an agent (issue #26) — proving the whole two-hop
@@ -196,6 +196,10 @@ describe("multi-host preview proxy (issue #28 phase 6)", () => {
       token: AGENT_TOKEN,
     });
     hostId = hostRes.json().id;
+    const { createAgentStreamHandlers } = await import("../../src/plugins/agent-channel-client.js");
+    connectTestChannel(primary.app, agent.app, hostId, {
+      streamHandlers: createAgentStreamHandlers(agent.app),
+    });
 
     const projectRes = await primary.app.inject({
       method: "POST",

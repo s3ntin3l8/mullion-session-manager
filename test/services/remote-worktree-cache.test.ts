@@ -258,7 +258,7 @@ describe("the remote worktree listing cache", () => {
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
-  it("does not reuse a listing fetched under different host credentials", async () => {
+  it("does not reuse a listing fetched under a different machine credential", async () => {
     const { hostId, projectId, sessionId } = await remoteSession("/srv/repo-wt/feat");
     const spy = listsWorktrees(["/srv/repo-wt/feat"]);
 
@@ -267,32 +267,9 @@ describe("the remote worktree listing cache", () => {
     });
     expect(spy).toHaveBeenCalledTimes(1);
 
-    // The host's credentials rotate: the listing may now come from a
-    // different agent, so it must not be reused.
-    app.db.update(hosts).set({ authTokenEnc: "rotated" }).where(eq(hosts.id, hostId)).run();
-
-    expect(await resolveExecutionContext(app, { projectId, sessionId })).toMatchObject({
-      ok: true,
-    });
-    expect(spy).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not reuse a listing once the host's session credential expires", async () => {
-    const { hostId, projectId, sessionId } = await remoteSession("/srv/repo-wt/feat");
-    const spy = listsWorktrees(["/srv/repo-wt/feat"]);
-
-    expect(await resolveExecutionContext(app, { projectId, sessionId })).toMatchObject({
-      ok: true,
-    });
-    expect(spy).toHaveBeenCalledTimes(1);
-
-    // The session credential lapses: the agent now answers with a different
-    // one, so the listing fetched under the old one is not reused.
-    app.db
-      .update(hosts)
-      .set({ sessionExpiresAt: new Date(Date.now() + 60_000) })
-      .where(eq(hosts.id, hostId))
-      .run();
+    // The host is re-paired with a new machine credential: the listing may
+    // now come from a different agent, so it must not be reused.
+    app.db.update(hosts).set({ machineCredentialEnc: "rotated" }).where(eq(hosts.id, hostId)).run();
 
     expect(await resolveExecutionContext(app, { projectId, sessionId })).toMatchObject({
       ok: true,

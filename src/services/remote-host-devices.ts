@@ -25,10 +25,9 @@ import type { DeviceUnavailable } from "../shared/types.js";
 
 // RemoteHostClient facet convention (issue #3289 / #3301):
 // - Each domain lives in `src/services/remote-host-<domain>.ts` and exports a
-//   `create<Domain>Client({ request, openInbound })` factory (omit `openInbound`
-//   if the domain has no WebSocket routes). `request` and `openInbound` are
-//   bound on RemoteHostClient so every call still goes through
-//   RemoteHostTransport (signing, assertAllowedUrl, redirect:"manual").
+//   `create<Domain>Client({ request, openChannel })` factory (omit `openChannel`
+//   if the domain has no WebSocket routes). `request` and `openChannel` are
+//   bound on RemoteHostClient so every call goes through the outbound channel.
 // - Facet methods drop the domain prefix (e.g. `devices.spawn(spec)`,
 //   `devices.openSocket(id, query)` instead of `spawnDevice` / `openDeviceWs`).
 // - RemoteHostClient exposes one `readonly <domain> = create<Domain>Client(...)`
@@ -47,17 +46,12 @@ export type DeviceRequest = <T>(path: string, init?: RequestInit, timeoutMs?: nu
 
 export interface DevicesClientDeps {
   request: DeviceRequest;
-  openInbound: (requestTarget: string) => NodeWebSocket;
-  /**
-   * The outbound-channel stream opener (#2571) — null when this host is
-   * reached inbound (a legacy peer), and a refusal (not a fallback) when its
-   * channel is down.
-   */
+  /** The outbound-channel stream opener (#2571). */
   openChannel: (
     kind: AgentChannelStreamKind,
     identity: string,
     query?: Record<string, string>,
-  ) => NodeWebSocket | null;
+  ) => NodeWebSocket;
 }
 
 /** The agent's own budget for one of these calls is longer than the client's
@@ -75,16 +69,6 @@ const jsonPost = (body: unknown): RequestInit => ({
 
 const devicePath = (id: string, op: string) => `/internal/devices/${encodeURIComponent(id)}/${op}`;
 
-/** The request target of an agent's `/internal/ws/device/:id`. */
-function deviceWsTarget(id: string, query: DeviceWsQuery): string {
-  const params = new URLSearchParams({ kind: query.kind });
-  for (const key of ["avdName", "serial", "label", "port", "platform", "udid"] as const) {
-    const value = query[key];
-    if (value !== undefined) params.set(key, value);
-  }
-  return `/internal/ws/device/${encodeURIComponent(id)}?${params.toString()}`;
-}
-
 /** The open head's query for a `device` stream: the route's query plus the
  * `id` the route takes from its path. */
 function deviceStreamQuery(id: string, query: DeviceWsQuery): Record<string, string> {
@@ -100,7 +84,7 @@ function deviceStreamQuery(id: string, query: DeviceWsQuery): Record<string, str
   };
 }
 
-export function createDevicesClient({ request, openInbound, openChannel }: DevicesClientDeps) {
+export function createDevicesClient({ request, openChannel }: DevicesClientDeps) {
   return {
     /** The device kinds and platforms this host can run, or null when the agent
      * predates the device routes (a 404), which a caller must tell apart from
@@ -208,14 +192,10 @@ export function createDevicesClient({ request, openInbound, openChannel }: Devic
       return request(devicePath(id, "action"), jsonPost(action), DEVICE_REQUEST_TIMEOUT_MS);
     },
 
-    /** The device panel's video/input socket on this host. Over the host's
-     * outbound channel when it negotiated `channel-streams` (#3273); the
-     * inbound transport for a legacy peer, and a refusal (never a fallback)
-     * when a channel-bound host's channel is down. */
+    /** The device panel's video/input socket on this host, over the host's
+     * outbound channel (#3273). */
     openSocket(id: string, query: DeviceWsQuery): NodeWebSocket {
-      const viaChannel = openChannel("device", id, deviceStreamQuery(id, query));
-      if (viaChannel) return viaChannel;
-      return openInbound(deviceWsTarget(id, query));
+      return openChannel("device", id, deviceStreamQuery(id, query));
     },
   };
 }

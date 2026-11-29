@@ -87,14 +87,14 @@ framing, `authorization`, the request-signature headers and `x-mullion-*`, and
 answers with all response headers (a repeated `set-cookie` is an array); the
 other paths keep the narrow `content-type`/`accept`/`x-mullion-*` set and a
 `content-type`-only answer, plus `content-length` where the response has one. The
-health ping is `GET /internal/protocol` over the channel, not `/health`. The
-browser WebSocket stays on the inbound transport.
+health ping is `GET /internal/protocol` over the channel, not `/health`.
 
 ## Streams (#2571)
 
 Every stream opener passes `{ stream: true }` to `openChannel`: the attach and
 events streams, the control relay (both ends), the ssh-agent fan-out, each
-per-SSH-connection ssh-agent session channel and the device panel's socket.
+per-SSH-connection ssh-agent session channel, the device panel's socket, the
+browser pane's socket, and the AVD install/license sockets.
 The mux counts streams separately from requests: a stream counter is incremented on a stream open and
 released on close (or a failed open), and `AGENT_CHANNEL_MAX_STREAM_CHANNELS` (32)
 applies to that counter only. A stream open that has to queue because the total
@@ -126,16 +126,19 @@ end). In-flight requests and peer-opened channels no
 longer eat stream slots, and 32 open streams still leave
 `AGENT_CHANNEL_REQUEST_RESERVED_CHANNELS` (32) free for requests.
 
-Terminal attach, the events stream, the control relay, ssh-agent forwarding
-and the device panel's socket ride the channel when the host negotiated
+Terminal attach, the events stream, the control relay, ssh-agent forwarding,
+preview WebSockets, the device panel's socket, the browser pane's socket, and
+the AVD install/license sockets ride the channel when the host negotiated
 `channel-streams`. Each stream is one mux channel
 (`src/services/agent-channel-streams.ts`):
 
 1. The primary opens a channel and sends an open head line: `{"stream":
-"attach"|"events"|"control-relay"|"ssh-agent"|"preview"|"configured-preview"|"device","query":{...},"resumed":true?,"notices":true}`.
+"attach"|"events"|"control-relay"|"ssh-agent"|"preview"|"configured-preview"|"device"|"browser"|"system-image-install"|"sdk-licenses","query":{...},"resumed":true?,"notices":true}`.
    `query` is the query string of the matching `/internal/ws/*` route — for
    `device` that is the query of `/internal/ws/device/:id` plus the `id` the
-   route takes from its path. `notices` says the primary reads the FAILURE
+   route takes from its path, for `browser` it is the browser target query plus
+   `sessionId`, and `system-image-install` / `sdk-licenses` carry no query.
+   `notices` says the primary reads the FAILURE
    NOTICE (step 3), so the agent may tell it why a stream died.
 2. The agent answers one accept head line, `{"status":200,"resumed"?,"notices":true}`,
    or a refusal (`400` for an attach that fails validation, `404` for an unknown

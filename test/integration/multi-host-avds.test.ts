@@ -10,7 +10,7 @@ import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import { warmSqliteBinding } from "../helpers/app.js";
 import { overrideDefaultRequestTimeoutForTests } from "../../src/services/remote-host-client.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Issue #3299 end to end: primary <-> agent over loopback HTTP + WS for
 // available system images, SDK license status, system-image install/uninstall
@@ -172,6 +172,10 @@ describe("System image management and SDK licenses on an agent host (issue #3299
         await seedHostResponse(primary.app, { name, baseUrl: `http://127.0.0.1:${port}`, token })
       ).json().id as string;
     hostId = await register("avd-agent", agent.port, AGENT_TOKEN);
+    const { createAgentStreamHandlers } = await import("../../src/plugins/agent-channel-client.js");
+    connectTestChannel(primary.app, agent.app, hostId, {
+      streamHandlers: createAgentStreamHandlers(agent.app),
+    });
     deadHostId = await register("dead-agent", await closedPort(), "unused-token");
   });
 
@@ -328,8 +332,11 @@ describe("System image management and SDK licenses on an agent host (issue #3299
       `/ws/sdk-licenses?hostId=${encodeURIComponent(deadHostId)}`,
     ]) {
       const conn = await openPrimaryWs(wsPath);
-      const errFrame = await conn.waitForMessage((m) => m.type === "error");
-      expect(errFrame.message).toBeTruthy();
+      const err = await conn.waitForMessage((m) => m.type === "error");
+      expect(err).toEqual({
+        type: "error",
+        message: "outbound channel is not connected (not falling back to the advertised URL)",
+      });
       await conn.waitForClose();
     }
   });

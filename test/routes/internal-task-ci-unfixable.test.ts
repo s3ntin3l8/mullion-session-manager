@@ -91,30 +91,33 @@ describe("GET /internal/task-ci-unfixable (agent role)", () => {
 });
 
 describe("RemoteHostClient.resolveReadTaskCiUnfixable", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => vi.restoreAllMocks());
 
   const client = () =>
-    new RemoteHostClient({ hostId: "h1", baseUrl: "http://example.invalid:1234/", token: "tok" });
-  const json = (status: number, body: unknown) =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "content-type": "application/json" },
+    new RemoteHostClient({
+      hostId: "h1",
+      resolveTransport: () => ({ kind: "channel", channel: {} as never }),
     });
 
   it("GETs /internal/task-ci-unfixable and unwraps { content }", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(json(200, { content: "outage" }));
-    vi.stubGlobal("fetch", fetchMock);
+    const tunnel = await import("../../src/services/agent-channel-tunnel.js");
+    const spy = vi.spyOn(tunnel, "requestViaChannel").mockResolvedValue({ content: "outage" });
     await expect(client().resolveReadTaskCiUnfixable(7, HEAD)).resolves.toBe("outage");
-    expect(fetchMock).toHaveBeenCalledWith(
-      `http://example.invalid:1234/internal/task-ci-unfixable?taskId=7&headSha=${HEAD}`,
+    expect(spy).toHaveBeenCalledWith(
+      "h1",
       expect.anything(),
+      `/internal/task-ci-unfixable?taskId=7&headSha=${HEAD}`,
+      undefined,
+      expect.any(Number),
     );
   });
 
   it("resolves null for an absent file, and throws (not null) on a 404 from an old peer", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, { content: null })));
+    const tunnel = await import("../../src/services/agent-channel-tunnel.js");
+    vi.spyOn(tunnel, "requestViaChannel")
+      .mockResolvedValueOnce({ content: null })
+      .mockRejectedValueOnce(new HostRequestError("h1", 404, "nf"));
     await expect(client().resolveReadTaskCiUnfixable(7, HEAD)).resolves.toBeNull();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("nf", { status: 404 })));
     await expect(client().resolveReadTaskCiUnfixable(7, HEAD)).rejects.toThrow(HostRequestError);
   });
 });

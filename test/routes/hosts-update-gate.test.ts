@@ -2,11 +2,10 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
+import Fastify from "fastify";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 const tmpDb = path.join(os.tmpdir(), `hosts-update-gate-${process.pid}.db`);
 
@@ -25,23 +24,25 @@ describe("per-host update probe, gated on negotiated support (issue #2569)", () 
 
   it("reports updatable: false without asking a host that did not negotiate updates", async () => {
     const hits: string[] = [];
-    const server = http.createServer((req, res) => {
-      hits.push(req.url ?? "");
-      res.setHeader("content-type", "application/json");
-      res.end(
-        JSON.stringify({ role: "agent", version: "0.0.1", projectsRoots: [], sessionsDir: "/x" }),
-      );
+    const agent = Fastify();
+    agent.get("/internal/config", async () => ({
+      role: "agent",
+      version: "0.0.1",
+      projectsRoots: [],
+      sessionsDir: "/x",
+    }));
+    agent.addHook("onRequest", async (req) => {
+      hits.push(req.url);
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    await agent.ready();
+    const app = await buildApp();
     try {
-      const app = await buildApp();
       const created = await seedHostResponse(app, {
         name: "legacy-protocol-agent",
-        baseUrl,
         token: "t",
       });
       const { id } = created.json();
+      connectTestChannel(app, agent, id);
       app.hostAgentTracker?.record(id, {
         agents: null,
         capabilities: null,
@@ -56,7 +57,7 @@ describe("per-host update probe, gated on negotiated support (issue #2569)", () 
       expect(hits).not.toContain("/internal/updates/status");
       await app.close();
     } finally {
-      server.close();
+      await agent.close();
     }
   });
 });

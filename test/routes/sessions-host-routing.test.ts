@@ -10,11 +10,9 @@ import {
   setupSessionsRouteLifecycle,
 } from "../helpers/sessions-routes.js";
 import { describe, expect, it, vi } from "vitest";
-import type { AddressInfo } from "node:net";
-import http from "node:http";
 import { eq } from "drizzle-orm";
 import { projects, sessions } from "../../src/db/schema.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 // Session creation spawns real OS processes (systemd-run, dtach) via
 // PtyManager — faked here the same way as test/helpers/pty-manager-harness.ts,
 // so these files exercise the route/DB layer without depending on a real
@@ -85,12 +83,10 @@ describe("sessions route: which host owns a session operation", () => {
     it("says a host that ANSWERED with an error rejected the request, not that it is unreachable (issue #2010)", async () => {
       // One host that is up and refuses (its INTERNAL_RATE_LIMIT answers 429)
       // and one that is down, in the SAME app: each row must be told apart.
-      const refusing = http.createServer((_req, res) => {
-        res.statusCode = 429;
-        res.end("Too Many Requests");
-      });
-      await new Promise<void>((resolve) => refusing.listen(0, "127.0.0.1", resolve));
-      const { port } = refusing.address() as AddressInfo;
+      const Fastify = (await import("fastify")).default;
+      const refusing = Fastify();
+      refusing.setNotFoundHandler((_req, reply) => reply.code(429).send("Too Many Requests"));
+      await refusing.ready();
       const app = await buildApp();
       try {
         const projectId = await createProject(app);
@@ -99,15 +95,9 @@ describe("sessions route: which host owns a session operation", () => {
           expect(res.statusCode).toBe(201);
           return res.json().id as string;
         };
-        const refusingHostId = await addHost("rate-limited", `http://127.0.0.1:${port}`);
-        // A real dead peer: an ephemeral port that was listening and is now
-        // closed refuses the connection (port 1 is a fetch "bad port" that is
-        // rejected before any socket is opened).
-        const closed = http.createServer();
-        await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
-        const closedPort = (closed.address() as AddressInfo).port;
-        await new Promise((resolve) => closed.close(resolve));
-        const downHostId = await addHost("sleepy-laptop", `http://127.0.0.1:${closedPort}`);
+        const refusingHostId = await addHost("rate-limited", "http://127.0.0.1:1");
+        connectTestChannel(app, refusing, refusingHostId);
+        const downHostId = await addHost("sleepy-laptop", "http://127.0.0.1:2");
         const insert = (hostId: string) =>
           app.db
             .insert(sessions)
@@ -133,7 +123,7 @@ describe("sessions route: which host owns a session operation", () => {
         );
       } finally {
         await app.close();
-        await new Promise((resolve) => refusing.close(resolve));
+        await refusing.close();
       }
     });
 

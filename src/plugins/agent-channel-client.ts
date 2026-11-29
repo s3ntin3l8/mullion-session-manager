@@ -6,6 +6,9 @@ import { identityStatePath, loadAgentIdentity } from "../services/agent-identity
 import { createMuxConnection, type MuxConnection } from "../services/ssh-agent-mux.js";
 import { serveChannel, type AgentStreamHandlers } from "../services/agent-channel-streams.js";
 import { acceptControlRelayConnection } from "./control-relay.js";
+import { attachSystemImageInstallSocket, attachSdkLicensesSocket } from "../services/avd-attach.js";
+import { attachSocketToBrowser } from "../services/browser-attach.js";
+import { MISSING_TARGET_MESSAGE, parseBrowserTarget } from "../services/browser-target.js";
 import {
   acceptAttachStream,
   acceptConfiguredPreviewStream,
@@ -75,10 +78,11 @@ function isLoopbackHost(hostname: string): boolean {
   return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h);
 }
 
-export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
+/** Stream handlers backed by this agent instance's own `/internal/ws/*` handlers. */
+export function createAgentStreamHandlers(app: FastifyInstance): AgentStreamHandlers {
   // The same bodies the inbound /internal/ws/* routes run (#2571), so a stream
   // carried over the channel is validated and behaves identically.
-  const streamHandlers: AgentStreamHandlers = {
+  return {
     validateAttach: attachQueryError,
     attach: (socket, query) => acceptAttachStream(app, socket, query),
     events: (socket, query) => acceptEventsStream(app, socket, query),
@@ -93,7 +97,32 @@ export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
     // the agent's own `/internal/ws/device/:id` route runs.
     validateDevice: (query) => deviceQueryError(app, query, query.id ?? ""),
     device: (socket, query) => acceptDeviceStream(app, socket, query, query.id ?? ""),
+    // The browser pane's socket (#3616): same preValidation and attach as
+    // `/internal/ws/browser/:sessionId`.
+    validateBrowser: (query) => {
+      if (!app.browserEnabled) return "Browser feature is disabled";
+      const sessionId = Number(query.sessionId);
+      if (!Number.isInteger(sessionId)) return "Invalid sessionId";
+      if (!parseBrowserTarget(app, query)) return MISSING_TARGET_MESSAGE;
+      return null;
+    },
+    browser: (socket, query) => {
+      const sessionId = Number(query.sessionId);
+      const target = parseBrowserTarget(app, query);
+      if (!target) {
+        socket.close();
+        return;
+      }
+      void attachSocketToBrowser(app, socket as unknown as NodeWebSocket, { sessionId, target });
+    },
+    systemImageInstall: (socket) =>
+      attachSystemImageInstallSocket(app, socket as unknown as NodeWebSocket),
+    sdkLicenses: (socket) => attachSdkLicensesSocket(app, socket as unknown as NodeWebSocket),
   };
+}
+
+export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
+  const streamHandlers = createAgentStreamHandlers(app);
   const status: AgentChannelClientStatus = {
     state: "idle",
     hostId: null,

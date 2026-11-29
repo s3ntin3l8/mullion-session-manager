@@ -2,7 +2,12 @@ import type { FastifyInstance } from "fastify";
 import type { WebSocket as NodeWebSocket } from "ws";
 import type { ConnectedAgentChannel } from "../shared/agent-channel.js";
 import { ChannelSocket } from "./channel-socket.js";
-import { createRequestSink, type ChannelSink, type HostTransport } from "./agent-channel-tunnel.js";
+import {
+  createRequestSink,
+  unsupportedOperationError,
+  type ChannelSink,
+  type HostTransport,
+} from "./agent-channel-tunnel.js";
 import { isHostIdApproved } from "./host-registry.js";
 import { HOST_AWAITING_APPROVAL_MESSAGE } from "./remote-host-errors.js";
 import type { MuxChannel } from "./ssh-agent-mux.js";
@@ -109,9 +114,7 @@ export function attachStreamQuery(opts: {
 /**
  * Picks the stream transport from negotiated support: the stream over the
  * host's outbound channel when it negotiated `channel-streams`; a stream that
- * fails as unreachable when it negotiated it and the channel is down (never the
- * advertised URL: a stream must not silently change transport); null for a
- * legacy peer, which keeps the inbound WebSocket.
+ * fails as unreachable when the channel is down or lacks `channel-streams`.
  */
 export function openStreamOnTransport(
   app: FastifyInstance | undefined,
@@ -119,12 +122,14 @@ export function openStreamOnTransport(
   kind: AgentChannelStreamKind,
   identity: string,
   query?: Record<string, string>,
-): NodeWebSocket | null {
-  if (!app || !transport || transport.kind === "inbound") return null;
-  if (transport.kind === "channel-down") {
+): NodeWebSocket {
+  if (!app || !transport || transport.kind === "channel-down") {
     return failedChannelStream(
       "outbound channel is not connected (not falling back to the advertised URL)",
     );
+  }
+  if (transport.kind === "unsupported") {
+    return failedChannelStream(unsupportedOperationError(transport.hostId, transport.operation));
   }
   if (!isHostIdApproved(app, transport.channel.hostId)) {
     return failedChannelStream(HOST_AWAITING_APPROVAL_MESSAGE);
@@ -132,11 +137,12 @@ export function openStreamOnTransport(
   return openChannelStream(app, transport.channel, kind, query, identity);
 }
 
-/** A stream whose channel is down. Fails like an unreachable host would,
- * asynchronously so the caller can attach its listeners first. */
-export function failedChannelStream(message: string): NodeWebSocket {
+/** A stream whose channel is down or unsupported. Fails asynchronously so the
+ * caller can attach its listeners first. */
+export function failedChannelStream(reason: string | Error): NodeWebSocket {
   const socket = new ChannelSocket({ expectHead: true });
-  setImmediate(() => socket.failToOpen(new Error(message)));
+  const err = reason instanceof Error ? reason : new Error(reason);
+  setImmediate(() => socket.failToOpen(err));
   return socket as unknown as NodeWebSocket;
 }
 
@@ -158,6 +164,11 @@ export interface AgentStreamHandlers {
    *  async: the iOS availability check the device gate runs is. */
   validateDevice(query: Record<string, string | undefined>): string | null | Promise<string | null>;
   device(socket: ChannelSocket, query: Record<string, string | undefined>): void;
+  /** Returns why the browser socket must be refused, or null (#3616). */
+  validateBrowser(query: Record<string, string | undefined>): string | null;
+  browser(socket: ChannelSocket, query: Record<string, string | undefined>): void;
+  systemImageInstall(socket: ChannelSocket): void;
+  sdkLicenses(socket: ChannelSocket): void;
 }
 
 function parseStreamHead(raw: string): ChannelStreamOpenHead | null {
@@ -221,6 +232,7 @@ export function serveChannel(
     if (kind === "preview") return handlers.validatePreview(query);
     if (kind === "configured-preview") return handlers.validateConfiguredPreview(query);
     if (kind === "device") return await handlers.validateDevice(query);
+    if (kind === "browser") return handlers.validateBrowser(query);
     return null;
   };
 
@@ -255,6 +267,9 @@ export function serveChannel(
       else if (head.stream === "preview") handlers.preview(socket, query);
       else if (head.stream === "configured-preview") handlers.configuredPreview(socket, query);
       else if (head.stream === "device") handlers.device(socket, query);
+      else if (head.stream === "browser") handlers.browser(socket, query);
+      else if (head.stream === "system-image-install") handlers.systemImageInstall(socket);
+      else if (head.stream === "sdk-licenses") handlers.sdkLicenses(socket);
       else handlers.sshAgent(socket);
     } catch (err) {
       app.log.warn({ err, stream: head.stream }, "[agent-channel] stream handler failed");

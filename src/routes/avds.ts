@@ -1,23 +1,13 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { WebSocket } from "@fastify/websocket";
 import type { WebSocket as NodeWebSocket } from "ws";
-import {
-  listAvailableSystemImages,
-  installSystemImage,
-  uninstallSystemImage,
-  acceptLicenses,
-  listInstalledSystemImages,
-} from "../services/avd-manager.js";
-import type { AvailableSystemImage } from "../services/avd-manager.js";
-import {
-  AvdValidationError,
-  getAvdHost,
-  getSdkHostState,
-  type AvdHost,
-} from "../services/avd-host.js";
+import { AvdValidationError, getAvdHost, type AvdHost } from "../services/avd-host.js";
+import { attachSdkLicensesSocket, attachSystemImageInstallSocket } from "../services/avd-attach.js";
 import { getHostRow, LOCAL_HOST_ID } from "../services/host-registry.js";
 import { getRemoteHostClient, HostRequestError } from "../services/remote-host-client.js";
 import { forwardHostRequestError, replyHostUnreachable } from "../services/host-error-reply.js";
+
+export { attachSdkLicensesSocket, attachSystemImageInstallSocket };
 
 // AVD (Android Virtual Device) provisioning — the counterpart to
 // routes/devices.ts (which only RUNS an AVD that already exists on the
@@ -140,13 +130,16 @@ export function proxyToRemoteAvdSocket(
     pendingMessages.length = 0;
     closeBrowser();
   });
+  let refused = false;
   upstream.on("error", (err) => {
     clearTimeout(openTimer);
     pendingMessages.length = 0;
+    if (refused) return;
     app.log.error({ err, hostId }, "remote AVD ws upstream error");
-    fail(`Host ${hostId} did not accept the AVD socket`);
+    fail(err instanceof Error && err.message ? err.message : `Host ${hostId} is unreachable`);
   });
   upstream.once("unexpected-response", (_req, res) => {
+    refused = true;
     clearTimeout(openTimer);
     pendingMessages.length = 0;
     res.resume?.();
@@ -165,257 +158,6 @@ export function proxyToRemoteAvdSocket(
   upstream.on("message", (data, isBinary) => {
     if (browserSocket.readyState !== browserSocket.OPEN) return;
     browserSocket.send(data, { binary: isBinary });
-  });
-}
-
-/**
- * Handles a `/ws/system-image-install` or `/internal/ws/system-image-install`
- * WebSocket against this host's own Android SDK.
- */
-export function attachSystemImageInstallSocket(app: FastifyInstance, socket: WebSocket): void {
-  const state = getSdkHostState(app);
-  let active = false;
-
-  socket.on("message", async (raw) => {
-    if (active) {
-      socket.send(JSON.stringify({ type: "error", message: "Operation already in progress" }));
-      return;
-    }
-
-    let msg: { type?: string; packagePath?: string };
-    try {
-      msg = JSON.parse(String(raw));
-    } catch {
-      socket.send(JSON.stringify({ type: "error", message: "Invalid JSON" }));
-      return;
-    }
-
-    if (msg.type !== "install" && msg.type !== "uninstall") {
-      socket.send(
-        JSON.stringify({ type: "error", message: 'type must be "install" or "uninstall"' }),
-      );
-      return;
-    }
-
-    if (!msg.packagePath || !msg.packagePath.startsWith("system-images;")) {
-      socket.send(JSON.stringify({ type: "error", message: "Invalid packagePath" }));
-      return;
-    }
-
-    // The platform reason FIRST: on a platform the panel does not exist on,
-    // "set DEVICE_ENABLED=true" would be advice that cannot help. Below
-    // that, this socket's original combined message — its own contract,
-    // asserted as such by this file's own tests.
-    if (!app.deviceEmulatorSupported) {
-      socket.send(JSON.stringify({ type: "error", message: app.deviceEmulatorUnavailableMessage }));
-      return;
-    }
-
-    if (!app.config.DEVICE_ENABLED || !app.config.DEVICE_SDKMANAGER_PATH) {
-      socket.send(
-        JSON.stringify({
-          type: "error",
-          message: "Device panel is disabled or DEVICE_SDKMANAGER_PATH is not configured",
-        }),
-      );
-      return;
-    }
-
-    if (!app.config.DEVICE_ANDROID_SDK_ROOT) {
-      socket.send(
-        JSON.stringify({ type: "error", message: "DEVICE_ANDROID_SDK_ROOT is not configured" }),
-      );
-      return;
-    }
-
-    // Validate packagePath against the allowlist (installed + available).
-    const installed = listInstalledSystemImages(app.config.DEVICE_ANDROID_SDK_ROOT);
-    let available: AvailableSystemImage[];
-    try {
-      available = await listAvailableSystemImages(
-        app.config.DEVICE_SDKMANAGER_PATH,
-        app.config.DEVICE_ANDROID_SDK_ROOT,
-      );
-    } catch {
-      available = [];
-    }
-    const allPaths = new Set([
-      ...installed.map((img) => img.packagePath),
-      ...available.map((img) => img.packagePath),
-    ]);
-    if (!allPaths.has(msg.packagePath)) {
-      socket.send(
-        JSON.stringify({
-          type: "error",
-          message: "packagePath is not in the installed or available images list",
-        }),
-      );
-      return;
-    }
-
-    // Reject concurrent operations.
-    if (state.sdkOperationInProgress) {
-      socket.send(
-        JSON.stringify({
-          type: "error",
-          message: "An SDK operation is already in progress",
-        }),
-      );
-      return;
-    }
-
-    state.sdkOperationInProgress = true;
-    active = true;
-    const onLine = (line: string) => {
-      if (socket.readyState === socket.OPEN) {
-        socket.send(JSON.stringify({ type: "progress", message: line }));
-      }
-    };
-
-    try {
-      if (msg.type === "install") {
-        await installSystemImage(
-          app.config.DEVICE_SDKMANAGER_PATH,
-          app.config.DEVICE_ANDROID_SDK_ROOT,
-          msg.packagePath,
-          { onLine },
-        );
-      } else {
-        await uninstallSystemImage(
-          app.config.DEVICE_SDKMANAGER_PATH,
-          app.config.DEVICE_ANDROID_SDK_ROOT,
-          msg.packagePath,
-          { onLine },
-        );
-      }
-      if (socket.readyState === socket.OPEN) {
-        socket.send(JSON.stringify({ type: "done" }));
-      }
-    } catch (err) {
-      if (socket.readyState === socket.OPEN) {
-        socket.send(
-          JSON.stringify({
-            type: "error",
-            message: err instanceof Error ? err.message : String(err),
-            ...(err instanceof Error && "code" in err
-              ? { code: (err as { code?: string }).code }
-              : {}),
-          }),
-        );
-      }
-    } finally {
-      state.sdkOperationInProgress = false;
-      active = false;
-      // Invalidate the available-images cache so the next GET refreshes
-      // from the network — the just-installed/uninstalled image's
-      // `installed` flag would otherwise stay stale for up to 5 min.
-      state.availableImagesCache.clear();
-    }
-  });
-
-  socket.on("close", () => {
-    active = false;
-  });
-}
-
-/**
- * Handles a `/ws/sdk-licenses` or `/internal/ws/sdk-licenses` WebSocket
- * against this host's own Android SDK.
- */
-export function attachSdkLicensesSocket(app: FastifyInstance, socket: WebSocket): void {
-  const state = getSdkHostState(app);
-  let active = false;
-
-  socket.on("message", async (raw) => {
-    if (active) {
-      socket.send(
-        JSON.stringify({ type: "error", message: "License acceptance already in progress" }),
-      );
-      return;
-    }
-
-    let msg: { type?: string };
-    try {
-      msg = JSON.parse(String(raw));
-    } catch {
-      socket.send(JSON.stringify({ type: "error", message: "Invalid JSON" }));
-      return;
-    }
-
-    if (msg.type !== "accept-licenses") {
-      socket.send(JSON.stringify({ type: "error", message: 'type must be "accept-licenses"' }));
-      return;
-    }
-
-    // The platform reason FIRST: on a platform the panel does not exist on,
-    // "set DEVICE_ENABLED=true" would be advice that cannot help. Below
-    // that, this socket's original combined message — its own contract,
-    // asserted as such by this file's own tests.
-    if (!app.deviceEmulatorSupported) {
-      socket.send(JSON.stringify({ type: "error", message: app.deviceEmulatorUnavailableMessage }));
-      return;
-    }
-
-    if (!app.config.DEVICE_ENABLED || !app.config.DEVICE_SDKMANAGER_PATH) {
-      socket.send(
-        JSON.stringify({
-          type: "error",
-          message: "Device panel is disabled or DEVICE_SDKMANAGER_PATH is not configured",
-        }),
-      );
-      return;
-    }
-
-    if (!app.config.DEVICE_ANDROID_SDK_ROOT) {
-      socket.send(
-        JSON.stringify({ type: "error", message: "DEVICE_ANDROID_SDK_ROOT is not configured" }),
-      );
-      return;
-    }
-
-    // Reject concurrent operations.
-    if (state.sdkOperationInProgress) {
-      socket.send(
-        JSON.stringify({
-          type: "error",
-          message: "An SDK operation is already in progress",
-        }),
-      );
-      return;
-    }
-
-    state.sdkOperationInProgress = true;
-    active = true;
-    const onLine = (line: string) => {
-      if (socket.readyState === socket.OPEN) {
-        socket.send(JSON.stringify({ type: "progress", message: line }));
-      }
-    };
-
-    try {
-      await acceptLicenses(app.config.DEVICE_SDKMANAGER_PATH, app.config.DEVICE_ANDROID_SDK_ROOT, {
-        onLine,
-      });
-      if (socket.readyState === socket.OPEN) {
-        socket.send(JSON.stringify({ type: "done" }));
-      }
-    } catch (err) {
-      if (socket.readyState === socket.OPEN) {
-        socket.send(
-          JSON.stringify({
-            type: "error",
-            message: err instanceof Error ? err.message : String(err),
-          }),
-        );
-      }
-    } finally {
-      state.sdkOperationInProgress = false;
-      active = false;
-    }
-  });
-
-  socket.on("close", () => {
-    active = false;
   });
 }
 

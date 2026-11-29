@@ -1,7 +1,6 @@
 import type { WebSocket as NodeWebSocket } from "ws";
 import type { AgentChannelStreamKind } from "../shared/agent-channel.js";
 import { previewHttpOverChannel } from "./remote-host-channel-transfers.js";
-import { HostUnreachableError } from "./remote-host-errors.js";
 import type { RemoteHostTransport } from "./remote-host-transport.js";
 import { SIGNATURE_HEADER, TIMESTAMP_HEADER, NONCE_HEADER } from "./request-signature.js";
 
@@ -35,87 +34,34 @@ export interface PreviewHttpInit {
 }
 
 export interface PreviewsClientDeps {
-  /**
-   * The host's transport: its bearer token, its signature headers, its SSRF
-   * pinning — and its own view of how this host is reached right now (the
-   * inbound address, or the outbound channel).
-   */
   transport: RemoteHostTransport;
-  /** The bearer+signature-authed inbound WebSocket to one `/internal/ws/*` route. */
-  openInbound: (requestTarget: string) => NodeWebSocket;
-  /**
-   * The outbound-channel stream opener (issue #2571) — null when this host is
-   * reached inbound, and a refusal (not a fallback) when its channel is down.
-   */
+  /** The outbound-channel stream opener (issue #2571). */
   openChannel: (
     kind: AgentChannelStreamKind,
     identity: string,
     query?: Record<string, string>,
-  ) => NodeWebSocket | null;
+  ) => NodeWebSocket;
 }
 
-export function createPreviewsClient({ transport, openInbound, openChannel }: PreviewsClientDeps) {
-  /**
-   * The shared half of http() and configuredHttp(): forwards one preview
-   * request to the agent, over the outbound channel when this host is reached
-   * that way and over the advertised address otherwise.
-   */
+export function createPreviewsClient({ transport, openChannel }: PreviewsClientDeps) {
   async function forwardPreviewRequest(
     requestTarget: string,
     init: PreviewHttpInit,
   ): Promise<Response> {
     const headers = new Headers(init.headers);
-    // Issue #249 / roadmap 7.5 — `init.headers` here is seeded from a
-    // BROWSER-controlled request forwarded through the preview proxy
-    // (preview-proxy.ts), unlike every other call site in the client, which
-    // only ever builds its own headers from scratch. Delete-then-set, never
-    // just set-without-delete: this route's own request body is exempt from
-    // hashing (isUnsignedBodyPath), so if the auth/signature headers below
-    // were only conditionally set (empty for a static-Bearer host) a
-    // browser could otherwise inject its own x-request-signature/
-    // -timestamp/-nonce and have them pass straight through unexamined.
     headers.delete("authorization");
     headers.delete(SIGNATURE_HEADER);
     headers.delete(TIMESTAMP_HEADER);
     headers.delete(NONCE_HEADER);
     const t = transport.requestTransport();
-    if (t.kind !== "inbound") {
-      return previewHttpOverChannel(
-        transport.hostId,
-        t,
-        requestTarget,
-        init,
-        headers,
-        PREVIEW_REQUEST_TIMEOUT_MS,
-      );
-    }
-    headers.set("authorization", `Bearer ${transport.token}`);
-    for (const [key, value] of Object.entries(
-      transport.signatureHeaders(init.method, requestTarget, undefined),
-    )) {
-      headers.set(key, value);
-    }
-    try {
-      return await fetch(`${transport.baseUrl}${requestTarget}`, {
-        method: init.method,
-        headers,
-        ...(init.body !== undefined ? { body: init.body, duplex: init.duplex } : {}),
-        // "manual" here for the same reason request()'s own comment gives:
-        // a followed redirect would resend this bearer token whichever way
-        // the redirect's target points, cross-origin-redirect stripping
-        // rules notwithstanding — never rely on that instead of just not
-        // following. The dev server's own 3xx (relayed by the agent's
-        // /internal/preview handler as an ordinary response status, not an
-        // HTTP-level redirect of *this* fetch) reaches this method as an
-        // ordinary non-ok Response either way, which the caller forwards
-        // to the browser unchanged.
-        redirect: "manual",
-        signal: AbortSignal.timeout(PREVIEW_REQUEST_TIMEOUT_MS),
-        dispatcher: transport.pinnedDispatcher(),
-      } as RequestInit & { duplex?: "half" });
-    } catch (err) {
-      throw new HostUnreachableError(transport.hostId, err);
-    }
+    return previewHttpOverChannel(
+      transport.hostId,
+      t,
+      requestTarget,
+      init,
+      headers,
+      PREVIEW_REQUEST_TIMEOUT_MS,
+    );
   }
 
   return {
@@ -161,10 +107,7 @@ export function createPreviewsClient({ transport, openInbound, openChannel }: Pr
      * own the open/error/close lifecycle and the actual frame piping.
      */
     configuredWs(url: string): NodeWebSocket {
-      const viaChannel = openChannel("configured-preview", url, { url });
-      if (viaChannel) return viaChannel;
-      const requestTarget = `/internal/ws/configured-preview?${new URLSearchParams({ url })}`;
-      return openInbound(requestTarget);
+      return openChannel("configured-preview", url, { url });
     },
 
     /**
@@ -184,14 +127,10 @@ export function createPreviewsClient({ transport, openInbound, openChannel }: Pr
      * not diverging on here in isolation.
      */
     ws(port: number, pathAndQuery: string): NodeWebSocket {
-      const viaChannel = openChannel("preview", `${port}${pathAndQuery}`, {
+      return openChannel("preview", `${port}${pathAndQuery}`, {
         port: String(port),
         path: pathAndQuery,
       });
-      if (viaChannel) return viaChannel;
-      const query = new URLSearchParams({ port: String(port), path: pathAndQuery });
-      const requestTarget = `/internal/ws/preview?${query.toString()}`;
-      return openInbound(requestTarget);
     },
   };
 }

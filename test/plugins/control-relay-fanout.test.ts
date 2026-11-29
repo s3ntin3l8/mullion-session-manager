@@ -37,7 +37,7 @@ vi.mock("../../src/services/host-registry.js", () => ({
 }));
 
 const { startControlRelayFanout } = await import("../../src/plugins/control-relay-fanout.js");
-import { bindChannelHost, unbindChannelHost } from "../../src/services/agent-channel-tunnel.js";
+import { bindChannelHost } from "../../src/services/agent-channel-tunnel.js";
 
 const host = (id: string, extra: Partial<{ isLocal: boolean; baseUrl: string | null }> = {}) => ({
   id,
@@ -50,8 +50,15 @@ const host = (id: string, extra: Partial<{ isLocal: boolean; baseUrl: string | n
 });
 
 function fakeApp(): FastifyInstance {
+  const ready = { carriedOperations: ["channel-requests", "channel-streams"] };
   return {
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+    agentChannels: new Map([
+      ["a", ready],
+      ["b", ready],
+      ["agent-a", ready],
+      ["agent-b", ready],
+    ]),
   } as unknown as FastifyInstance;
 }
 
@@ -86,7 +93,7 @@ describe("startControlRelayFanout — connection lifecycle (#1656)", () => {
     const fanout = startControlRelayFanout(app);
     fanout.reconcile();
     expect(openControlRelayStreamMock).not.toHaveBeenCalled();
-    channels.set("outbound", { carriedOperations: [] });
+    channels.set("outbound", { carriedOperations: ["channel-streams"] });
     fanout.reconcile();
     expect(openControlRelayStreamMock).toHaveBeenCalledTimes(1);
     fanout.stop();
@@ -96,6 +103,7 @@ describe("startControlRelayFanout — connection lifecycle (#1656)", () => {
     listHostsMock.mockReturnValue([host("agent-a")]);
     openControlRelayStreamMock.mockImplementation(() => new MockSocket());
     const app = fakeApp();
+    app.agentChannels.delete("agent-a");
     // Bound to the channel (streams negotiated) but no connected channel.
     bindChannelHost(app, "agent-a", ["channel-requests", "channel-streams"]);
 
@@ -105,7 +113,9 @@ describe("startControlRelayFanout — connection lifecycle (#1656)", () => {
     expect(app.log.warn).not.toHaveBeenCalled();
 
     // Channel up: the route's reconcile forces the reconnect straight away.
-    unbindChannelHost(app, "agent-a");
+    app.agentChannels.set("agent-a", {
+      carriedOperations: ["channel-requests", "channel-streams"],
+    } as never);
     handle.reconcile({ forceReconnect: ["agent-a"] });
     expect(openControlRelayStreamMock).toHaveBeenCalledTimes(1);
     handle.stop();

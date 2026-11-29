@@ -8,7 +8,7 @@ import type * as RemoteHostClientModule from "../../src/services/remote-host-cli
 import { eq } from "drizzle-orm";
 import { projects, sessions } from "../../src/db/schema.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
-import { seedHostResponse } from "../helpers/hosts.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 // Issue #73 — GET /api/projects/:id/dock merging in discovered Compose
 // services, and the two docker/check-update + docker/update routes.
@@ -1516,6 +1516,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         token: AGENT_TOKEN,
       });
       const hostId = hostRes.json().id as string;
+      connectTestChannel(app, agentApp, hostId);
       const projectId = await createProject(app, { cwd: agentCwd, hostId });
 
       const res = await app.inject({ method: "GET", url: `/api/projects/${projectId}/dock` });

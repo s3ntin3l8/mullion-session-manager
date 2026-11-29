@@ -1,4 +1,5 @@
 import type { WebSocket as NodeWebSocket } from "ws";
+import type { AgentChannelStreamKind } from "../shared/agent-channel.js";
 import { browserTargetQuery, type BrowserTarget } from "./browser-manager.js";
 
 // RemoteHostClient browser facet (issue #3289 / #3302; convention in
@@ -13,10 +14,21 @@ export type BrowserRequest = <T>(
 
 export interface BrowserClientDeps {
   request: BrowserRequest;
-  openInbound: (requestTarget: string) => NodeWebSocket;
+  openChannel: (
+    kind: AgentChannelStreamKind,
+    identity: string,
+    query?: Record<string, string>,
+  ) => NodeWebSocket;
 }
 
-export function createBrowserClient({ request, openInbound }: BrowserClientDeps) {
+function browserStreamQuery(sessionId: number, target: BrowserTarget): Record<string, string> {
+  return {
+    sessionId: String(sessionId),
+    ...Object.fromEntries(new URLSearchParams(browserTargetQuery(target))),
+  };
+}
+
+export function createBrowserClient({ request, openChannel }: BrowserClientDeps) {
   function post(path: string, target: BrowserTarget, body?: unknown): Promise<unknown> {
     return request(`${path}?${browserTargetQuery(target)}`, {
       method: "POST",
@@ -40,8 +52,7 @@ export function createBrowserClient({ request, openInbound }: BrowserClientDeps)
     },
 
     openSocket(sessionId: number, target: BrowserTarget): NodeWebSocket {
-      const requestTarget = `/internal/ws/browser/${sessionId}?${browserTargetQuery(target)}`;
-      return openInbound(requestTarget);
+      return openChannel("browser", `browser:${sessionId}`, browserStreamQuery(sessionId, target));
     },
   };
 }

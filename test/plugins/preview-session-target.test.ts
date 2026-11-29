@@ -50,7 +50,7 @@ describe("preview proxy session targets", () => {
   async function addHost(baseUrl: string | null = "http://127.0.0.1:1") {
     const res = await seedHostResponse(app, {
       name: `st-host-${++n}`,
-      ...(baseUrl === null ? {} : { baseUrl }),
+      baseUrl,
       token: "t".repeat(24),
     });
     return res.json().id as string;

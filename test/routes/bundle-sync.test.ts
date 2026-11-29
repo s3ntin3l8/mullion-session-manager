@@ -289,6 +289,7 @@ describe("POST /api/bundle-sync/remove", () => {
     it("calls removeAgentBundle on a registered agent host, and the primary's own removal still succeeds", async () => {
       const app = await buildTestApp();
       const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
+      const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
       const host = {
         id: createPairedHost(app, {
           hostname: "agent-1",
@@ -296,6 +297,7 @@ describe("POST /api/bundle-sync/remove", () => {
           baseUrl: "http://agent-1.example:4000",
         }).hostId,
       };
+      bindChannelHost(app, host.id);
       const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 2, legacySwept: 0 });
       mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
 
@@ -321,6 +323,7 @@ describe("POST /api/bundle-sync/remove", () => {
       await app.inject({ method: "POST", url: "/api/bundle-sync/resync" });
 
       const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
+      const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
       const host = {
         id: createPairedHost(app, {
           hostname: "unreachable-agent",
@@ -328,6 +331,7 @@ describe("POST /api/bundle-sync/remove", () => {
           baseUrl: "http://nope.example:4000",
         }).hostId,
       };
+      bindChannelHost(app, host.id);
       const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
       mockGetRemoteHostClient.mockReturnValue({
         removeAgentBundle: vi
@@ -423,6 +427,9 @@ describe("POST /api/bundle-sync/remove", () => {
       };
       const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
       const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 1, legacySwept: 0 });
+      const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
+      bindChannelHost(app, badHost.id);
+      bindChannelHost(app, goodHost.id);
       mockGetRemoteHostClient.mockImplementation((_app: unknown, hostId: string) => {
         if (hostId === badHost.id) {
           return {
@@ -472,6 +479,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     const app = await buildTestApp();
     await setInjectMullionBundle(app, false);
     const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
+    const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
     const host = {
       id: createPairedHost(app, {
         hostname: "agent-1",
@@ -479,6 +487,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
         baseUrl: "http://agent-1.example:4000",
       }).hostId,
     };
+    bindChannelHost(app, host.id);
     const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
     mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
 
@@ -529,6 +538,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     const app = await buildTestApp();
     await setInjectMullionBundle(app, true);
     const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
+    const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
     const host = {
       id: createPairedHost(app, {
         hostname: "agent-1",
@@ -536,6 +546,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
         baseUrl: "http://agent-1.example:4000",
       }).hostId,
     };
+    bindChannelHost(app, host.id);
     const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
     mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
 
@@ -562,6 +573,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     const app = await buildTestApp();
     await setInjectMullionBundle(app, true);
     const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
+    const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
     const host = {
       id: createPairedHost(app, {
         hostname: "agent-1",
@@ -569,6 +581,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
         baseUrl: "http://agent-1.example:4000",
       }).hostId,
     };
+    bindChannelHost(app, host.id);
     const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
     mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
 
@@ -594,6 +607,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     const app = await buildTestApp();
     await setInjectMullionBundle(app, true);
     const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
+    const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
     const host = {
       id: createPairedHost(app, {
         hostname: "agent-1",
@@ -601,6 +615,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
         baseUrl: "http://agent-1.example:4000",
       }).hostId,
     };
+    bindChannelHost(app, host.id);
     const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
     mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
 
@@ -619,6 +634,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     const app = await buildTestApp();
     await setInjectMullionBundle(app, false);
     const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
+    const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
     const host = {
       id: createPairedHost(app, {
         hostname: "unreachable-agent",
@@ -626,6 +642,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
         baseUrl: "http://nope.example:4000",
       }).hostId,
     };
+    bindChannelHost(app, host.id);
     const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
     mockGetRemoteHostClient.mockReturnValue({
       removeAgentBundle: vi

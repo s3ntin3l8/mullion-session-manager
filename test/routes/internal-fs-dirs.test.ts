@@ -67,28 +67,23 @@ describe("GET /internal/fs/dirs (agent role)", () => {
 });
 
 describe("RemoteHostClient.listDirectories", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => vi.restoreAllMocks());
 
   it("requests /internal/fs/dirs with the path encoded and the hidden flag", async () => {
+    const tunnel = await import("../../src/services/agent-channel-tunnel.js");
     const listing = { path: "/srv", parent: "/", directories: [], truncated: false };
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(listing), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
+    const spy = vi.spyOn(tunnel, "requestViaChannel").mockResolvedValue(listing);
     const client = new RemoteHostClient({
       hostId: "h1",
-      baseUrl: "http://example.invalid:1234/",
-      token: "tok",
+      resolveTransport: () => ({ kind: "channel", channel: {} as never }),
     });
     await expect(client.listDirectories("/srv/a b", true)).resolves.toEqual(listing);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://example.invalid:1234/internal/fs/dirs?path=%2Fsrv%2Fa%20b&hidden=1",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
-      }),
+    expect(spy).toHaveBeenCalledWith(
+      "h1",
+      expect.anything(),
+      "/internal/fs/dirs?path=%2Fsrv%2Fa%20b&hidden=1",
+      undefined,
+      expect.any(Number),
     );
   });
 });
