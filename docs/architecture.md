@@ -617,7 +617,9 @@ export`/`import --standalone`, re-keying the imported session to the
   `set_project_tooling`/`delete_device` are full-scope-only, refused for an
   in-session agent's own session-scoped token). Copied byte-for-byte into `dist/mcp/`
   by `make build`; exec'd by `src/cli/mullion.mjs`'s `mullion mcp` command —
-  see [`cli.md`](cli.md).
+  see [`cli.md`](cli.md). Which MCP protocol revision it speaks (2025-11-25
+  today), and the decision on 2026-07-28, SDK v2, tasks and skills over MCP:
+  [`mcp-protocol.md`](mcp-protocol.md).
 - `src/hooks/` — plain-JavaScript (not TypeScript) files loaded directly by
   an agent's own hook runner or plugin loader, not imported by the server
   process: `forwarder.mjs` bridges a shell-command-hook agent's stdin JSON
