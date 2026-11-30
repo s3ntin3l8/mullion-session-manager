@@ -35,7 +35,7 @@ export const AGENTS_REQUEST_TIMEOUT_MS = 20_000;
 const PROJECTS_ROOTS_REQUEST_TIMEOUT_MS = 15_000;
 
 /** What the agent's port probe answers for a conflict (null = none). */
-export interface DockPortCheckAnswer {
+interface DockPortCheckAnswer {
   port: number;
   /** The agent-side session whose output announced the port; its pty id is the
    * primary's session id. */
@@ -45,7 +45,7 @@ export interface DockPortCheckAnswer {
 /** A loopback bind probe plus a scan of live sessions: well under a second. */
 const DOCK_PORT_CHECK_TIMEOUT_MS = 10_000;
 
-export interface RemoteDockerServices {
+interface RemoteDockerServices {
   /** `docker compose` availability on the agent host (it picks the logs command). */
   composeAvailable: boolean;
   /** Every Compose service whose working directory is inside the asked cwd.
@@ -53,7 +53,7 @@ export interface RemoteDockerServices {
   services: ComposeService[];
 }
 
-export type DockerComposeAction = "restart" | "stop" | "start" | "check-update" | "will-recreate";
+type DockerComposeAction = "restart" | "stop" | "start" | "check-update" | "will-recreate";
 
 // `check-update` pulls an image: well beyond the client's 5 s default, and
 // still under the agent's own compose timeouts.

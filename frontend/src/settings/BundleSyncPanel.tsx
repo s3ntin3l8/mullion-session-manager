@@ -22,9 +22,9 @@ import { Row, SecondaryButton } from "../ui/primitives.js";
 // filesystem, matching project-setup.ts's existing "hostId === local only"
 // precedent for actions that only make sense on the host that owns the
 // filesystem. A remote host's own bundle sync status is out of scope here;
-// see issue #944's own text for the alternative (wiring
-// RemoteHostClient.detectAgents() -> /internal/agents) if that's ever taken
-// up as a follow-up.
+// see issue #944's own text for the alternative (wiring the remote agent
+// list, now RemoteHostClient's `config.agents()` -> /internal/agents) if
+// that's ever taken up as a follow-up.
 
 // Claude Code and opencode have a per-session fallback (content is injected
 // directly into a session's own context at SessionStart) — codex and agy
