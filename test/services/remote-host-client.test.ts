@@ -85,7 +85,7 @@ describe("RemoteHostClient", () => {
       jsonResponse(200, { generation: "stable", stable: true, relations: ["inside"] }),
     );
     try {
-      await client().compareWorktreePaths("/work/tree", [{ id: "1", cwd: "/work/alias" }]);
+      await client().sessions.compareWorktreePaths("/work/tree", [{ id: "1", cwd: "/work/alias" }]);
       expect(timeout).toHaveBeenCalledWith(30_000);
     } finally {
       timeout.mockRestore();
@@ -539,7 +539,7 @@ describe("RemoteHostClient", () => {
         jsonResponse(200, { outcome: "ok", exitCode: 0, logPath: "/s/1.setup.log" }),
       );
       try {
-        await expect(client().resolveRunSetup("/r/wt", "npm ci", "1")).resolves.toEqual({
+        await expect(client().sessions.runSetup("/r/wt", "npm ci", "1")).resolves.toEqual({
           outcome: "ok",
           exitCode: 0,
           logPath: "/s/1.setup.log",
@@ -556,7 +556,7 @@ describe("RemoteHostClient", () => {
         timeout.mockRestore();
       }
       fetchMock.mockResolvedValue(jsonResponse(200, { content: "log", truncated: false }));
-      await expect(client().resolveSetupLog("a b")).resolves.toEqual({
+      await expect(client().sessions.setupLog("a b")).resolves.toEqual({
         content: "log",
         truncated: false,
       });
@@ -570,7 +570,7 @@ describe("RemoteHostClient", () => {
       fetchMock.mockResolvedValue(
         jsonResponse(200, { dirs: ["/x/y/.mullion-worktrees/mullion-task-1"] }),
       );
-      await expect(client().resolveTaskWorktreeDirs("/x/y")).resolves.toEqual([
+      await expect(client().sessions.taskWorktreeDirs("/x/y")).resolves.toEqual([
         "/x/y/.mullion-worktrees/mullion-task-1",
       ]);
       expect(fetchMock).toHaveBeenCalledWith(
@@ -586,10 +586,12 @@ describe("RemoteHostClient", () => {
           branch: "mullion/task-1",
         }),
       );
-      await expect(client().resolveResumeTaskWorktree("/x/y", "mullion/task-1")).resolves.toEqual({
-        path: "/x/y/.mullion-worktrees/mullion-task-1",
-        branch: "mullion/task-1",
-      });
+      await expect(client().sessions.resumeTaskWorktree("/x/y", "mullion/task-1")).resolves.toEqual(
+        {
+          path: "/x/y/.mullion-worktrees/mullion-task-1",
+          branch: "mullion/task-1",
+        },
+      );
       expect(fetchMock).toHaveBeenCalledWith(
         "http://example.invalid:1234/internal/git-worktree/resume",
         expect.objectContaining({
@@ -606,14 +608,14 @@ describe("RemoteHostClient", () => {
     it("resolveResumeTaskWorktree resolves null (not an error) for a git-level resume failure", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, null));
       await expect(
-        client().resolveResumeTaskWorktree("/x/y", "mullion/task-1"),
+        client().sessions.resumeTaskWorktree("/x/y", "mullion/task-1"),
       ).resolves.toBeNull();
     });
 
     // #760
     it("resolveReadTaskReviewFindings GETs /internal/task-review-findings and unwraps { content }", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { content: "## Round 0\n\nLooks good." }));
-      await expect(client().resolveReadTaskReviewFindings(7, 0)).resolves.toBe(
+      await expect(client().sessions.readTaskReviewFindings(7, 0)).resolves.toBe(
         "## Round 0\n\nLooks good.",
       );
       expect(fetchMock).toHaveBeenCalledWith(
@@ -624,7 +626,7 @@ describe("RemoteHostClient", () => {
 
     it("resolveReadTaskReviewFindings resolves null (not an error) for a genuinely absent file — a real 200 response", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { content: null }));
-      await expect(client().resolveReadTaskReviewFindings(7, 0)).resolves.toBeNull();
+      await expect(client().sessions.readTaskReviewFindings(7, 0)).resolves.toBeNull();
     });
 
     // #760's own stated safety requirement — the #590 lesson (HostRequestError
@@ -636,19 +638,21 @@ describe("RemoteHostClient", () => {
     // inconclusive comment.
     it("resolveReadTaskReviewFindings throws HostRequestError (not null) on a 404 — a peer build too old to have this route (version skew)", async () => {
       fetchMock.mockResolvedValue(new Response("not found", { status: 404 }));
-      await expect(client().resolveReadTaskReviewFindings(7, 0)).rejects.toThrow(HostRequestError);
+      await expect(client().sessions.readTaskReviewFindings(7, 0)).rejects.toThrow(
+        HostRequestError,
+      );
     });
 
     it("resolveReadTaskReviewFindings throws HostUnreachableError on a network failure, same as every other call", async () => {
       fetchMock.mockRejectedValue(new TypeError("fetch failed"));
-      await expect(client().resolveReadTaskReviewFindings(7, 0)).rejects.toThrow(
+      await expect(client().sessions.readTaskReviewFindings(7, 0)).rejects.toThrow(
         HostUnreachableError,
       );
     });
 
     it("resolveDeleteTaskReviewFindings DELETEs /internal/task-review-findings with taskId/round", async () => {
       fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
-      await client().resolveDeleteTaskReviewFindings(7, 0);
+      await client().sessions.deleteTaskReviewFindings(7, 0);
       expect(fetchMock).toHaveBeenCalledWith(
         "http://example.invalid:1234/internal/task-review-findings?taskId=7&round=0",
         expect.objectContaining({ method: "DELETE" }),
@@ -658,7 +662,7 @@ describe("RemoteHostClient", () => {
     // #778 — mirrors resolveReadTaskReviewFindings's own shape/tests exactly.
     it("resolveReadTaskCommitTitle GETs /internal/task-commit-title and unwraps { content }", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { content: "fix: handle the edge case" }));
-      await expect(client().resolveReadTaskCommitTitle(7)).resolves.toBe(
+      await expect(client().sessions.readTaskCommitTitle(7)).resolves.toBe(
         "fix: handle the edge case",
       );
       expect(fetchMock).toHaveBeenCalledWith(
@@ -669,22 +673,22 @@ describe("RemoteHostClient", () => {
 
     it("resolveReadTaskCommitTitle resolves null (not an error) for a genuinely absent file — a real 200 response", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { content: null }));
-      await expect(client().resolveReadTaskCommitTitle(7)).resolves.toBeNull();
+      await expect(client().sessions.readTaskCommitTitle(7)).resolves.toBeNull();
     });
 
     it("resolveReadTaskCommitTitle throws HostRequestError (not null) on a 404 — a peer build too old to have this route (version skew)", async () => {
       fetchMock.mockResolvedValue(new Response("not found", { status: 404 }));
-      await expect(client().resolveReadTaskCommitTitle(7)).rejects.toThrow(HostRequestError);
+      await expect(client().sessions.readTaskCommitTitle(7)).rejects.toThrow(HostRequestError);
     });
 
     it("resolveReadTaskCommitTitle throws HostUnreachableError on a network failure, same as every other call", async () => {
       fetchMock.mockRejectedValue(new TypeError("fetch failed"));
-      await expect(client().resolveReadTaskCommitTitle(7)).rejects.toThrow(HostUnreachableError);
+      await expect(client().sessions.readTaskCommitTitle(7)).rejects.toThrow(HostUnreachableError);
     });
 
     it("resolveReadTaskRereviewRequest GETs /internal/task-rereview-request and unwraps { content }", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { content: "grew into a refactor" }));
-      await expect(client().resolveReadTaskRereviewRequest(7, 1234)).resolves.toBe(
+      await expect(client().sessions.readTaskRereviewRequest(7, 1234)).resolves.toBe(
         "grew into a refactor",
       );
       expect(fetchMock).toHaveBeenCalledWith(
@@ -695,9 +699,9 @@ describe("RemoteHostClient", () => {
 
     it("resolveReadTaskRereviewRequest resolves null for an absent file, and throws (not null) on a 404 from an old peer", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { content: null }));
-      await expect(client().resolveReadTaskRereviewRequest(7, 1234)).resolves.toBeNull();
+      await expect(client().sessions.readTaskRereviewRequest(7, 1234)).resolves.toBeNull();
       fetchMock.mockResolvedValue(new Response("not found", { status: 404 }));
-      await expect(client().resolveReadTaskRereviewRequest(7, 1234)).rejects.toThrow(
+      await expect(client().sessions.readTaskRereviewRequest(7, 1234)).rejects.toThrow(
         HostRequestError,
       );
     });
@@ -724,7 +728,7 @@ describe("RemoteHostClient", () => {
       const baseRefTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       timeoutSpy.mockClear();
-      await client().resolveResumeTaskWorktree("/x", "mullion/task-1");
+      await client().sessions.resumeTaskWorktree("/x", "mullion/task-1");
       const resumeTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       timeoutSpy.mockClear();
@@ -752,7 +756,7 @@ describe("RemoteHostClient", () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { outcome: "ok", stdout: "generated text" }));
 
       await expect(
-        client().resolveRunGenerationTurn(
+        client().sessions.runGenerationTurn(
           "/x",
           "demo",
           "origin/main",
@@ -793,7 +797,7 @@ describe("RemoteHostClient", () => {
         Promise.resolve(jsonResponse(200, { outcome: "ok", stdout: "done" })),
       );
 
-      await client().resolveRunGenerationTurn("/x", "demo", "HEAD", "claude", "prompt", 300_000);
+      await client().sessions.runGenerationTurn("/x", "demo", "HEAD", "claude", "prompt", 300_000);
       const generationTurnTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       // Exact margin, not just "greater than" — a mullion-reviewer pass on
@@ -1008,7 +1012,7 @@ describe("RemoteHostClient", () => {
     fetchMock.mockResolvedValue(
       jsonResponse(200, { b64: Buffer.from(original, "utf8").toString("base64") }),
     );
-    const result = await client().resolveScrollback("42");
+    const result = await client().sessions.scrollback("42");
     expect(Buffer.isBuffer(result)).toBe(true);
     expect(result.toString("utf8")).toBe(original);
     expect(fetchMock).toHaveBeenCalledWith(
@@ -1021,7 +1025,7 @@ describe("RemoteHostClient", () => {
     const page = { ok: true, entries: [], nextSeq: 1999, more: false };
     fetchMock.mockResolvedValue(jsonResponse(200, page));
     expect(
-      await client().resolveTranscript("42", { afterSeq: 5, limit: 20, fullTools: true }),
+      await client().sessions.transcript("42", { afterSeq: 5, limit: 20, fullTools: true }),
     ).toEqual(page);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/sessions/42/transcript?afterSeq=5&limit=20&tools=1",
@@ -1031,13 +1035,13 @@ describe("RemoteHostClient", () => {
 
   it("resolveRenderedScrollback asks the agent for mode=rendered and returns its text (issue #2112)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { text: "the screen" }));
-    expect(await client().resolveRenderedScrollback("42")).toBe("the screen");
+    expect(await client().sessions.renderedScrollback("42")).toBe("the screen");
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/sessions/42/scrollback?mode=rendered",
       expect.anything(),
     );
     fetchMock.mockResolvedValue(jsonResponse(200, {}));
-    expect(await client().resolveRenderedScrollback("never-spawned")).toBe("");
+    expect(await client().sessions.renderedScrollback("never-spawned")).toBe("");
   });
 
   it("resolveRenderedScrollback renders the raw bytes itself when an older agent ignores mode=rendered (issue #2112)", async () => {
@@ -1046,7 +1050,7 @@ describe("RemoteHostClient", () => {
     fetchMock.mockResolvedValue(
       jsonResponse(200, { b64: Buffer.from(raw, "utf8").toString("base64") }),
     );
-    expect(await client().resolveRenderedScrollback("42")).toBe("final answer");
+    expect(await client().sessions.renderedScrollback("42")).toBe("final answer");
   });
 
   it("the old-agent fallback drops the leading terminal-mode preamble, so a live alt-screen session keeps its history (issue #2112)", async () => {
@@ -1059,7 +1063,7 @@ describe("RemoteHostClient", () => {
     fetchMock.mockResolvedValue(
       jsonResponse(200, { b64: Buffer.from(preamble + ring, "utf8").toString("base64") }),
     );
-    const text = await client().resolveRenderedScrollback("42");
+    const text = await client().sessions.renderedScrollback("42");
     expect(text).toContain("shell line 0");
     expect(text).toContain("shell line 59");
     expect(text.endsWith("TUI screen")).toBe(true);
@@ -1067,7 +1071,7 @@ describe("RemoteHostClient", () => {
 
   it("resolves an empty Buffer for a session id the agent has never tracked", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { b64: "" }));
-    const result = await client().resolveScrollback("never-spawned");
+    const result = await client().sessions.scrollback("never-spawned");
     expect(Buffer.isBuffer(result)).toBe(true);
     expect(result.length).toBe(0);
   });
@@ -1100,13 +1104,13 @@ describe("RemoteHostClient", () => {
 
   it("returns undefined for a 204 response without attempting to parse a body", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
-    await expect(client().terminate("1")).resolves.toBeUndefined();
+    await expect(client().sessions.terminate("1")).resolves.toBeUndefined();
   });
 
   it("posts a review-gate decision to /internal/sessions/:id/review-gate and returns its ok flag (issue #178)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
     await expect(
-      client().resolveReviewGate("1", undefined, "denied", "looks unsafe"),
+      client().sessions.reviewGate("1", undefined, "denied", "looks unsafe"),
     ).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/sessions/1/review-gate",
@@ -1123,7 +1127,7 @@ describe("RemoteHostClient", () => {
 
   it("posts an explicit gateId when given (issue: correlate concurrent permission gates)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
-    await expect(client().resolveReviewGate("1", "gate-42", "approved")).resolves.toBe(true);
+    await expect(client().sessions.reviewGate("1", "gate-42", "approved")).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/sessions/1/review-gate",
       expect.objectContaining({
@@ -1135,12 +1139,12 @@ describe("RemoteHostClient", () => {
 
   it("resolveReviewGate returns false when the agent reports nothing was pending", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { ok: false }));
-    await expect(client().resolveReviewGate("1", undefined, "approved")).resolves.toBe(false);
+    await expect(client().sessions.reviewGate("1", undefined, "approved")).resolves.toBe(false);
   });
 
   it("posts an attention ack to /internal/sessions/:id/attention/ack and returns its ok flag (issue #1472)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
-    await expect(client().acknowledgeAttention("1")).resolves.toBe(true);
+    await expect(client().sessions.acknowledgeAttention("1")).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/sessions/1/attention/ack",
       expect.objectContaining({ method: "POST" }),
@@ -1149,13 +1153,13 @@ describe("RemoteHostClient", () => {
 
   it("acknowledgeAttention returns false when the agent reports nothing to acknowledge (issue #1472)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { ok: false }));
-    await expect(client().acknowledgeAttention("1")).resolves.toBe(false);
+    await expect(client().sessions.acknowledgeAttention("1")).resolves.toBe(false);
   });
 
   it("acknowledgeAttention throws HostRequestError on a 404 from an agent that predates this route (version skew, issue #1472)", async () => {
     fetchMock.mockResolvedValue(new Response("Not Found", { status: 404 }));
     const err = await client()
-      .acknowledgeAttention("1")
+      .sessions.acknowledgeAttention("1")
       .catch((e) => e);
     expect(err).toBeInstanceOf(HostRequestError);
     expect((err as RequestError).statusCode).toBe(404);
@@ -1163,7 +1167,7 @@ describe("RemoteHostClient", () => {
 
   it("posts a prompt to /internal/sessions/:id/prompt and returns the output offset (issue #1951)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { outputOffset: 42 }));
-    await expect(client().resolvePrompt("7", { text: "hi", submit: true })).resolves.toEqual({
+    await expect(client().sessions.prompt("7", { text: "hi", submit: true })).resolves.toEqual({
       outputOffset: 42,
     });
     expect(fetchMock).toHaveBeenCalledWith(
@@ -1180,7 +1184,7 @@ describe("RemoteHostClient", () => {
       new Response(JSON.stringify({ status: 501, error: "no framing" }), { status: 422 }),
     );
     const err = await client()
-      .resolvePrompt("7", { text: "hi", submit: true })
+      .sessions.prompt("7", { text: "hi", submit: true })
       .catch((e) => e);
     expect(err).toBeInstanceOf(HostRequestError);
     expect((err as RequestError).statusCode).toBe(422);
@@ -1195,7 +1199,7 @@ describe("RemoteHostClient", () => {
       jsonResponse(200, { matched: false, timedOut: true, outputOffset: 9 }),
     );
     await expect(
-      client().resolveWaitOutput("7", {
+      client().sessions.waitOutput("7", {
         match: "OK",
         regex: false,
         timeoutMs: 1000,
@@ -1214,7 +1218,7 @@ describe("RemoteHostClient", () => {
   it("resolveWaitOutput throws HostRequestError on a 404 from an agent that predates the route (version skew, issue #1951)", async () => {
     fetchMock.mockResolvedValue(new Response("Not Found", { status: 404 }));
     const err = await client()
-      .resolveWaitOutput("7", { match: "OK", regex: false, timeoutMs: 1000 })
+      .sessions.waitOutput("7", { match: "OK", regex: false, timeoutMs: 1000 })
       .catch((e) => e);
     expect(err).toBeInstanceOf(HostRequestError);
     expect((err as RequestError).statusCode).toBe(404);
@@ -1249,24 +1253,24 @@ describe("RemoteHostClient", () => {
   });
 
   it("bypasses fetch entirely for an empty ids array", async () => {
-    await expect(client().bulkLiveStatus([], 1000)).resolves.toEqual({});
-    await expect(client().bulkIsMasterAlive([])).resolves.toEqual({});
+    await expect(client().sessions.liveStatus([], 1000)).resolves.toEqual({});
+    await expect(client().sessions.liveness([])).resolves.toEqual({});
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("caches bulkLiveStatus for the same id set within the TTL window", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { "1": null }));
     const c = client();
-    await c.bulkLiveStatus(["1"], 1000);
-    await c.bulkLiveStatus(["1"], 1000);
+    await c.sessions.liveStatus(["1"], 1000);
+    await c.sessions.liveStatus(["1"], 1000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not reuse the cache for a different idleThresholdMs", async () => {
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { "1": null })));
     const c = client();
-    await c.bulkLiveStatus(["1"], 1000);
-    await c.bulkLiveStatus(["1"], 2000);
+    await c.sessions.liveStatus(["1"], 1000);
+    await c.sessions.liveStatus(["1"], 2000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -1280,8 +1284,8 @@ describe("RemoteHostClient", () => {
     );
     const c = client();
 
-    const p1 = c.bulkLiveStatus(["1", "2"], 1000);
-    const p2 = c.bulkLiveStatus(["2", "1"], 1000); // same key regardless of id order
+    const p1 = c.sessions.liveStatus(["1", "2"], 1000);
+    const p2 = c.sessions.liveStatus(["2", "1"], 1000); // same key regardless of id order
     resolveFetch(jsonResponse(200, { "1": null, "2": null }));
 
     const [r1, r2] = await Promise.all([p1, p2]);
@@ -1298,11 +1302,11 @@ describe("RemoteHostClient", () => {
     it("fails immediately, without another request, while the host is down", async () => {
       fetchMock.mockImplementation(refuse);
       const c = client();
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
-      await expect(c.bulkLiveStatus(["2"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
+      await expect(c.sessions.liveStatus(["2"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
@@ -1310,35 +1314,35 @@ describe("RemoteHostClient", () => {
       vi.useFakeTimers();
       fetchMock.mockImplementation(refuse);
       const c = client();
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
 
       // Cooldown over: the read still fails fast, but one probe goes out. Two
       // reads in the same tick must not fire two probes.
       vi.advanceTimersByTime(10_001);
       fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { "1": null })));
-      const first = c.bulkLiveStatus(["1"], 1000);
-      const second = c.bulkLiveStatus(["1"], 1000);
+      const first = c.sessions.liveStatus(["1"], 1000);
+      const second = c.sessions.liveStatus(["1"], 1000);
       await expect(first).rejects.toBeInstanceOf(HostUnreachableError);
       await expect(second).rejects.toBeInstanceOf(HostUnreachableError);
       expect(fetchMock).toHaveBeenCalledTimes(2);
 
       // The probe succeeded, so the next read is served normally.
       await vi.advanceTimersByTimeAsync(0);
-      await expect(c.bulkLiveStatus(["1"], 1000)).resolves.toEqual({ "1": null });
+      await expect(c.sessions.liveStatus(["1"], 1000)).resolves.toEqual({ "1": null });
     });
 
     it("stays down, and waits another cooldown, when the probe fails too", async () => {
       vi.useFakeTimers();
       fetchMock.mockImplementation(refuse);
       const c = client();
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
 
       vi.advanceTimersByTime(10_001);
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
       await vi.advanceTimersByTimeAsync(0);
       expect(fetchMock).toHaveBeenCalledTimes(2);
 
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
@@ -1346,7 +1350,7 @@ describe("RemoteHostClient", () => {
       vi.useFakeTimers();
       fetchMock.mockImplementation(refuse);
       const c = client();
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
 
       vi.advanceTimersByTime(10_001);
       fetchMock.mockImplementation(
@@ -1355,28 +1359,28 @@ describe("RemoteHostClient", () => {
             setTimeout(() => resolve(jsonResponse(200, { "1": null })), 3_000);
           }),
       );
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
 
       await vi.advanceTimersByTimeAsync(3_000);
-      await expect(c.bulkLiveStatus(["1"], 1000)).resolves.toEqual({ "1": null });
+      await expect(c.sessions.liveStatus(["1"], 1000)).resolves.toEqual({ "1": null });
     });
 
     it("a successful fresh read clears the down marker", async () => {
       fetchMock.mockImplementation(refuse);
       const c = client();
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostUnreachableError);
 
       fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { "1": null })));
-      await c.bulkLiveStatus(["1"], 1000, undefined, { fresh: true });
+      await c.sessions.liveStatus(["1"], 1000, undefined, { fresh: true });
 
-      await expect(c.bulkLiveStatus(["1"], 1000)).resolves.toEqual({ "1": null });
+      await expect(c.sessions.liveStatus(["1"], 1000)).resolves.toEqual({ "1": null });
     });
 
     it("does not treat a host that answers with an error as down", async () => {
       fetchMock.mockImplementation(() => Promise.resolve(new Response("{}", { status: 429 })));
       const c = client();
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostRequestError);
-      await expect(c.bulkLiveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostRequestError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostRequestError);
+      await expect(c.sessions.liveStatus(["1"], 1000)).rejects.toBeInstanceOf(HostRequestError);
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
@@ -1387,16 +1391,16 @@ describe("RemoteHostClient", () => {
       Promise.resolve(jsonResponse(200, { "1": { n: (n += 1) } })),
     );
     const c = client();
-    const first = await c.bulkLiveStatus(["1"], 1000);
+    const first = await c.sessions.liveStatus(["1"], 1000);
     // Within the TTL a plain read is served from the cache...
-    expect(await c.bulkLiveStatus(["1"], 1000)).toBe(first);
+    expect(await c.sessions.liveStatus(["1"], 1000)).toBe(first);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     // ...a fresh one always asks the host...
-    const fresh = await c.bulkLiveStatus(["1"], 1000, undefined, { fresh: true });
+    const fresh = await c.sessions.liveStatus(["1"], 1000, undefined, { fresh: true });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fresh).not.toBe(first);
     // ...but does not displace what the dashboard's list poll cached.
-    expect(await c.bulkLiveStatus(["1"], 1000)).toBe(first);
+    expect(await c.sessions.liveStatus(["1"], 1000)).toBe(first);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -1409,8 +1413,8 @@ describe("RemoteHostClient", () => {
         }),
     );
     const c = client();
-    const stale = c.bulkLiveStatus(["1"], 1000);
-    const fresh = c.bulkLiveStatus(["1"], 1000, undefined, { fresh: true });
+    const stale = c.sessions.liveStatus(["1"], 1000);
+    const fresh = c.sessions.liveStatus(["1"], 1000, undefined, { fresh: true });
     // The fresh read is its own request: it could otherwise be handed an
     // answer that was already on the wire before the prompt it follows.
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -1423,7 +1427,9 @@ describe("RemoteHostClient", () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { path: "/remote/cwd/.mullion-uploads/x.png" }));
     const buffer = Buffer.from("fake png bytes");
 
-    await expect(client().uploadImage("/remote/cwd", buffer, "image/png")).resolves.toEqual({
+    await expect(
+      client().sessions.uploadImage("/remote/cwd", buffer, "image/png"),
+    ).resolves.toEqual({
       path: "/remote/cwd/.mullion-uploads/x.png",
     });
 
@@ -1445,7 +1451,9 @@ describe("RemoteHostClient", () => {
     );
     const buffer = Buffer.from("pdf bytes");
 
-    await expect(client().uploadFile("/remote/cwd", buffer, "My Doc.pdf")).resolves.toEqual({
+    await expect(
+      client().sessions.uploadFile("/remote/cwd", buffer, "My Doc.pdf"),
+    ).resolves.toEqual({
       path: "/remote/cwd/.mullion-uploads/u/My_Doc.pdf",
     });
 
@@ -1467,7 +1475,7 @@ describe("RemoteHostClient", () => {
       Promise.resolve(jsonResponse(200, { path: "/x/.mullion-uploads/y.png" })),
     );
 
-    await client().uploadImage("/x", Buffer.from("a"), "image/png");
+    await client().sessions.uploadImage("/x", Buffer.from("a"), "image/png");
     const uploadTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
     timeoutSpy.mockClear();

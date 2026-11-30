@@ -124,7 +124,7 @@ export async function refreshSessionGithubAuth(
     try {
       const auth = await resolveSessionGithubAuth(app, entry.input);
       if (entry.hostId === LOCAL_HOST_ID) deliverLocalSessionGithubAuth(sessionId, auth);
-      else await getRemoteHostClient(app, entry.hostId).sendSessionGithubAuth(sessionId, auth);
+      else await getRemoteHostClient(app, entry.hostId).sessions.sendGithubAuth(sessionId, auth);
       entry.expiresAt = auth.expiresAt;
     } catch (err) {
       // The host may be offline; the next tick tries again while the old

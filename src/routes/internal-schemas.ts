@@ -1040,8 +1040,8 @@ export interface RunGenerationTurnBody {
 // — the same value every current production caller already sends
 // (generateScaffoldContent's own `opts.timeoutMs ?? DEFAULT_GENERATION_TIMEOUT_MS`).
 // Without this, nothing would stop a future caller from forwarding a larger
-// value here while RemoteHostClient.resolveRunGenerationTurn's own network
-// timeout (GENERATION_TURN_REQUEST_TIMEOUT_MS, remote-host-client.ts — a
+// value here while RemoteHostClient.sessions.runGenerationTurn's own network
+// timeout (GENERATION_TURN_REQUEST_TIMEOUT_MS, remote-host-sessions.ts — a
 // FIXED 420s, sized off this same 5-minute constant plus a fixed worktree/
 // network margin) stays put — the primary's own HTTP request could then
 // abort and report the host unreachable/the turn failed while the agent's

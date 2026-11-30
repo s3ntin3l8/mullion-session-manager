@@ -129,7 +129,7 @@ describe("request/response over the outbound channel (#2451)", () => {
       }));
     });
     const big = Buffer.alloc(1_500_000, 7);
-    await expect(r.client.uploadImage("/work", big, "image/png")).resolves.toEqual({
+    await expect(r.client.sessions.uploadImage("/work", big, "image/png")).resolves.toEqual({
       path: "/up/1500000",
     });
   });
@@ -172,7 +172,9 @@ describe("request/response over the outbound channel (#2451)", () => {
       );
       agent.get("/internal/config", async (_req, reply) => reply.code(503).send({}));
     });
-    await expect(r.client.uploadImage("/w", Buffer.from("x"), "text/plain")).rejects.toMatchObject({
+    await expect(
+      r.client.sessions.uploadImage("/w", Buffer.from("x"), "text/plain"),
+    ).rejects.toMatchObject({
       constructor: HostRequestError,
       statusCode: 422,
     });
@@ -186,12 +188,12 @@ describe("request/response over the outbound channel (#2451)", () => {
       "spawn",
       "/internal/sessions",
       (c: RemoteHostClient) =>
-        c.spawn({ id: "s1", cwd: "/w", command: "claude", cols: 80, rows: 24 }),
+        c.sessions.spawn({ id: "s1", cwd: "/w", command: "claude", cols: 80, rows: 24 }),
     ],
     [
       "prompt",
       "/internal/sessions/s1/prompt",
-      (c: RemoteHostClient) => c.resolvePrompt("s1", { text: "hi", submit: true }),
+      (c: RemoteHostClient) => c.sessions.prompt("s1", { text: "hi", submit: true }),
     ],
     [
       "git mutation",
@@ -201,7 +203,7 @@ describe("request/response over the outbound channel (#2451)", () => {
     [
       "upload",
       "/internal/uploads",
-      (c: RemoteHostClient) => c.uploadFile("/w", Buffer.from("x"), "a.txt"),
+      (c: RemoteHostClient) => c.sessions.uploadFile("/w", Buffer.from("x"), "a.txt"),
     ],
   ])(
     "does not repeat a %s whose result is unknown after a disconnect, nor fall back to inbound",
@@ -262,7 +264,9 @@ describe("request/response over the outbound channel (#2451)", () => {
         return { path: "/x" };
       });
     });
-    const pending = r.client.uploadFile("/w", Buffer.from("x"), "a.txt").catch((e: unknown) => e);
+    const pending = r.client.sessions
+      .uploadFile("/w", Buffer.from("x"), "a.txt")
+      .catch((e: unknown) => e);
     await sleep(50);
     (r.entry as { terminal: string | null }).terminal = "expired";
     r.entry.close(4004, "credential expired");
@@ -277,7 +281,9 @@ describe("request/response over the outbound channel (#2451)", () => {
     });
     (r.entry as { terminal: string | null }).terminal = "expired";
     r.entry.close(4004, "credential expired");
-    const pending = r.client.uploadFile("/w", Buffer.from("x"), "a.txt").catch((e: unknown) => e);
+    const pending = r.client.sessions
+      .uploadFile("/w", Buffer.from("x"), "a.txt")
+      .catch((e: unknown) => e);
     const err = await pending;
     expect(err).toBeInstanceOf(HostRequestError);
     expect((err as HostRequestError).statusCode).toBe(401);

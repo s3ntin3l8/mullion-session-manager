@@ -8,6 +8,7 @@ import type * as ChildProcess from "node:child_process";
 import { CODEX_REVIEWER_DELEGATION_CLAUSE } from "../../src/services/mullion-scaffold.js";
 import { CANARY_FILE } from "../../src/services/scaffold-canary.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import type { SessionsClient } from "../../src/services/remote-host-sessions.js";
 
 // Issue #895 — end-to-end proof that `/setup/preview` and `/setup/apply`
 // actually work for a remote-hosted project, against two real buildApp()
@@ -300,15 +301,25 @@ describe("multi-host scaffold setup (issue #895)", () => {
   // Issue #1101 — /setup/generate's own 501 guard is gone; this is the
   // end-to-end proof it now genuinely works for a remote-hosted project,
   // reaching the AGENT app's own POST /internal/run-generation-turn (via
-  // RemoteHostClient.resolveRunGenerationTurn), which runs the
+  // RemoteHostClient.sessions.runGenerationTurn), which runs the
   // create-worktree/spawn/teardown lifecycle on the AGENT's own filesystem
   // — never on the primary's.
   it("/setup/generate succeeds for a remote-hosted project — the generation turn runs on the AGENT, not locally", async () => {
     const remoteHostClientModule = await import("../../src/services/remote-host-client.js");
-    const turnSpy = vi.spyOn(
-      remoteHostClientModule.RemoteHostClient.prototype,
-      "resolveRunGenerationTurn",
-    );
+    // The sessions facet is per client instance, and the client cache is keyed
+    // by the (encapsulated) Fastify instance the route runs in — so the spies
+    // go on whichever client the route actually gets.
+    const realGetClient = remoteHostClientModule.getRemoteHostClient;
+    const turnSpies: MockInstance<SessionsClient["runGenerationTurn"]>[] = [];
+    const getClientSpy = vi
+      .spyOn(remoteHostClientModule, "getRemoteHostClient")
+      .mockImplementation((app, id) => {
+        const client = realGetClient(app, id);
+        if (!vi.isMockFunction(client.sessions.runGenerationTurn)) {
+          turnSpies.push(vi.spyOn(client.sessions, "runGenerationTurn"));
+        }
+        return client;
+      });
 
     const res = await primary.app.inject({
       method: "POST",
@@ -328,10 +339,11 @@ describe("multi-host scaffold setup (issue #895)", () => {
       ]),
     );
 
-    expect(turnSpy).toHaveBeenCalled();
+    const turnCalls = turnSpies.flatMap((spy) => spy.mock.calls);
+    expect(turnCalls.length).toBeGreaterThan(0);
     // Every argument came from THIS project's own real cwd/resolved baseRef
     // — never a hardcoded/local stand-in.
-    const [turnCwd, turnSlug] = turnSpy.mock.calls[0];
+    const [turnCwd, turnSlug] = turnCalls[0];
     expect(turnCwd).toBe(cwd);
     expect(turnSlug).toBe("gendemo");
 
@@ -345,7 +357,8 @@ describe("multi-host scaffold setup (issue #895)", () => {
     );
     expect(skill).toContain("Real invariant.");
 
-    turnSpy.mockRestore();
+    getClientSpy.mockRestore();
+    for (const spy of turnSpies) spy.mockRestore();
   });
 
   // Issue #2535 — report and restructure through /internal/run-generation-turn:

@@ -16,7 +16,7 @@ vi.mock("../../src/services/agent-channel-tunnel.js", async (importOriginal) => 
 
 const { RemoteHostClient } = await import("../../src/services/remote-host-client.js");
 
-describe("RemoteHostClient.resolveResumeTaskWorktree from origin (#3194)", () => {
+describe("RemoteHostClient.sessions.resumeTaskWorktree from origin (#3194)", () => {
   beforeEach(() => {
     requestViaChannelMock.mockReset();
   });
@@ -34,7 +34,7 @@ describe("RemoteHostClient.resolveResumeTaskWorktree from origin (#3194)", () =>
       branch: "mullion/task-1",
     });
     await expect(
-      client().resolveResumeTaskWorktree("/x/y", "mullion/task-1", { fromOrigin: true }),
+      client().sessions.resumeTaskWorktree("/x/y", "mullion/task-1", { fromOrigin: true }),
     ).resolves.toEqual({
       path: "/x/y/.mullion-worktrees/mullion-task-1",
       branch: "mullion/task-1",
@@ -54,7 +54,7 @@ describe("RemoteHostClient.resolveResumeTaskWorktree from origin (#3194)", () =>
   it("sends fromOrigin: false when the caller does not ask for it", async () => {
     requestViaChannelMock.mockResolvedValue(null);
     await expect(
-      client().resolveResumeTaskWorktree("/x/y", "mullion/task-1", { fromOrigin: false }),
+      client().sessions.resumeTaskWorktree("/x/y", "mullion/task-1", { fromOrigin: false }),
     ).resolves.toBeNull();
     expect(requestViaChannelMock).toHaveBeenCalledWith(
       "h1",

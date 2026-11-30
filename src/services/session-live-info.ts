@@ -146,7 +146,7 @@ function sessionBrowser(app: FastifyInstance, row: typeof sessions.$inferSelect)
 // internally: every call site already knows it (either passed in directly,
 // as withLiveStatus does, or batched up-front via the projectId->hostId map
 // GET /api/sessions (routes/sessions.ts) builds, same reasoning as its own
-// bulkLiveStatus batching there). Before this, this function called
+// sessions.liveStatus batching there). Before this, this function called
 // resolveProjectHostId(app, row.projectId) itself — one extra synchronous
 // better-sqlite3 SELECT *per session, per request* on top of the list
 // route's own already-batched lookup, hit on every 4s poll tick from every

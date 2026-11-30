@@ -9,7 +9,7 @@ const clientMock = vi.hoisted(() => ({
 
 vi.mock("../../src/services/remote-host-client.js", async (importActual) => ({
   ...(await importActual<typeof RemoteHostClientModule>()),
-  getRemoteHostClient: () => clientMock,
+  getRemoteHostClient: () => ({ sessions: clientMock }),
 }));
 
 import { resolveBackend } from "../../src/services/session-backend.js";

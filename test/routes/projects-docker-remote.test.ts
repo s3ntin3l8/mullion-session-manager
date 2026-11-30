@@ -18,19 +18,25 @@ const agent = vi.hoisted(() => ({
 }));
 vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   const actual = await importOriginal<typeof RemoteHostClientModule>();
-  const client = new Proxy(
-    {},
-    {
-      get:
-        (_t, method: string) =>
-        async (...args: unknown[]) => {
-          agent.calls.push({ method, args });
-          const fn = agent.scripted[method];
-          if (!fn) throw new Error(`host unreachable (${method} not scripted)`);
-          return fn(...args);
+  // A facet (client.sessions) is a nested fake whose calls are recorded as
+  // "<facet>.<method>".
+  const fake = (prefix: string): object =>
+    new Proxy(
+      {},
+      {
+        get: (_t, name: string) => {
+          if (prefix === "" && name === "sessions") return fake("sessions.");
+          const method = prefix + name;
+          return async (...args: unknown[]) => {
+            agent.calls.push({ method, args });
+            const fn = agent.scripted[method];
+            if (!fn) throw new Error(`host unreachable (${method} not scripted)`);
+            return fn(...args);
+          };
         },
-    },
-  );
+      },
+    );
+  const client = fake("");
   return { ...actual, getRemoteHostClient: () => client };
 });
 
@@ -232,7 +238,7 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
     async function stackRestart(mode: "alive" | "dead" | "omitted" | "unreachable") {
       agent.scripted = {
         resolveDockerServices: () => ({ composeAvailable: true, services: [service()] }),
-        bulkIsMasterAlive: (ids) => {
+        "sessions.liveness": (ids) => {
           if (mode === "unreachable") throw new Error("down");
           if (mode === "omitted") return {};
           return Object.fromEntries((ids as string[]).map((id) => [id, mode === "alive"]));
@@ -258,7 +264,7 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
         url: `/api/projects/${projectId}/docker/stack/restart`,
         payload: { controlId: "docker:sanctuary:web" },
       });
-      const consulted = agent.calls.some((c) => c.method === "bulkIsMasterAlive");
+      const consulted = agent.calls.some((c) => c.method === "sessions.liveness");
       await app.close();
       return { res, row, consulted };
     }

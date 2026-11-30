@@ -90,7 +90,7 @@ describe("GET /internal/task-ci-unfixable (agent role)", () => {
   });
 });
 
-describe("RemoteHostClient.resolveReadTaskCiUnfixable", () => {
+describe("RemoteHostClient.sessions.readTaskCiUnfixable", () => {
   afterEach(() => vi.restoreAllMocks());
 
   const client = () =>
@@ -102,7 +102,7 @@ describe("RemoteHostClient.resolveReadTaskCiUnfixable", () => {
   it("GETs /internal/task-ci-unfixable and unwraps { content }", async () => {
     const tunnel = await import("../../src/services/agent-channel-tunnel.js");
     const spy = vi.spyOn(tunnel, "requestViaChannel").mockResolvedValue({ content: "outage" });
-    await expect(client().resolveReadTaskCiUnfixable(7, HEAD)).resolves.toBe("outage");
+    await expect(client().sessions.readTaskCiUnfixable(7, HEAD)).resolves.toBe("outage");
     expect(spy).toHaveBeenCalledWith(
       "h1",
       expect.anything(),
@@ -117,7 +117,7 @@ describe("RemoteHostClient.resolveReadTaskCiUnfixable", () => {
     vi.spyOn(tunnel, "requestViaChannel")
       .mockResolvedValueOnce({ content: null })
       .mockRejectedValueOnce(new HostRequestError("h1", 404, "nf"));
-    await expect(client().resolveReadTaskCiUnfixable(7, HEAD)).resolves.toBeNull();
-    await expect(client().resolveReadTaskCiUnfixable(7, HEAD)).rejects.toThrow(HostRequestError);
+    await expect(client().sessions.readTaskCiUnfixable(7, HEAD)).resolves.toBeNull();
+    await expect(client().sessions.readTaskCiUnfixable(7, HEAD)).rejects.toThrow(HostRequestError);
   });
 });

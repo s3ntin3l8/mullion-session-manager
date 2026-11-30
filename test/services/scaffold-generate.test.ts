@@ -606,7 +606,8 @@ describe("generateScaffoldContent", () => {
 // dispatches per host (LOCAL_HOST_ID above vs. a remote host below) instead
 // of always running in this process. Mirrors
 // test/integration/multi-host-scaffold-setup.test.ts's own "spy on
-// RemoteHostClient.prototype, alongside a real registered host row" pattern
+// RemoteHostClient.prototype (or, for a facet, on the cached client's own
+// facet), alongside a real registered host row" pattern
 // — a real buildApp() + POST /api/hosts row is needed for
 // getRemoteHostClient(app, hostId) to resolve a client at all, but the
 // client's own network calls are mocked so no real HTTP round trip (or
@@ -633,7 +634,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
       .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveHostBaseRef")
       .mockResolvedValue({ baseRef: "origin/main", sha: "deadbeef" });
     const turnSpy = vi
-      .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveRunGenerationTurn")
+      .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).sessions, "runGenerationTurn")
       // Issue #1910 — a remote agent on 0.3.9/0.3.10 (shipped in PR #1134 before
       // PR #1167 added `sandboxed` in 0.3.11) omits `sandboxed` from the "ok"
       // result; GenerationTurnResult marks it optional so this wire shape is
@@ -704,7 +705,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
       .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveHostBaseRef")
       .mockResolvedValue({ baseRef: "HEAD", sha: null });
     const turnSpy = vi
-      .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveRunGenerationTurn")
+      .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).sessions, "runGenerationTurn")
       .mockResolvedValueOnce({
         outcome: "ok",
         stdout,
@@ -760,7 +761,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
       .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveHostBaseRef")
       .mockResolvedValue({ baseRef: "HEAD", sha: null });
     const turnSpy = vi
-      .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveRunGenerationTurn")
+      .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).sessions, "runGenerationTurn")
       .mockResolvedValue({ outcome: "worktree-error", detail: "not a git repository" });
 
     await expect(
@@ -790,7 +791,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
       .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveHostBaseRef")
       .mockResolvedValue({ baseRef: "HEAD", sha: null });
     const turnSpy = vi
-      .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveRunGenerationTurn")
+      .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).sessions, "runGenerationTurn")
       .mockResolvedValue({ outcome: "spawn-error", detail: "exit code 1: boom" });
 
     await expect(
@@ -820,7 +821,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
       .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveHostBaseRef")
       .mockResolvedValue({ baseRef: "HEAD", sha: null });
     const turnSpy = vi
-      .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveRunGenerationTurn")
+      .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).sessions, "runGenerationTurn")
       .mockResolvedValue({ outcome: "unsupported-agent", detail: "nope" });
 
     await expect(
@@ -845,7 +846,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
   it("maps a genuinely unreachable remote host to GenerationSpawnError, not a raw network exception", async () => {
     // No mocking at all here — hostId's own baseUrl (http://127.0.0.1:1) is
     // unreachable by construction, so both resolveHostBaseRef (falls back to
-    // "HEAD", never throws) and resolveRunGenerationTurn (genuinely fails)
+    // "HEAD", never throws) and sessions.runGenerationTurn (genuinely fails)
     // exercise the real RemoteHostClient/viaRemote network-failure path.
     const { app, hostId } = await makeRemoteHost();
 

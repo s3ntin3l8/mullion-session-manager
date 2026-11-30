@@ -10,13 +10,13 @@ import { EventEmitter } from "node:events";
 
 const { mockClient } = vi.hoisted(() => ({
   mockClient: {
-    resolveReviewGate: vi.fn(),
+    reviewGate: vi.fn(),
     acknowledgeAttention: vi.fn(),
   },
 }));
 vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  getRemoteHostClient: () => mockClient,
+  getRemoteHostClient: () => ({ sessions: mockClient }),
 }));
 
 vi.mock("node-pty", () => ({
@@ -83,7 +83,7 @@ describe("remote session control calls with an unknown outcome", () => {
     "%s: an unknown outcome is a 502 that says it may have been delivered",
     async (suffix) => {
       const { app, sessionId } = await setup();
-      mockClient.resolveReviewGate.mockRejectedValue(
+      mockClient.reviewGate.mockRejectedValue(
         new HostOutcomeUnknownError("h1", new Error("closed")),
       );
       mockClient.acknowledgeAttention.mockRejectedValue(

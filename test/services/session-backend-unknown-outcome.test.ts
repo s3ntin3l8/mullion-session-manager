@@ -5,19 +5,22 @@ import { describe, expect, it, vi } from "vitest";
 const lost = vi.hoisted(() => ({ err: undefined as unknown }));
 const reject = vi.hoisted(() => () => Promise.reject(lost.err));
 const clientMock = vi.hoisted(() => ({
-  spawn: reject,
-  terminate: reject,
-  uploadImage: reject,
-  uploadFile: reject,
-  resolveReviewGate: reject,
-  acknowledgeAttention: reject,
-  resolvePendingPromote: reject,
-  resolveStashSeed: reject,
+  sessions: {
+    spawn: reject,
+    terminate: reject,
+    uploadImage: reject,
+    uploadFile: reject,
+    reviewGate: reject,
+    acknowledgeAttention: reject,
+    pendingPromote: reject,
+    stashSeed: reject,
+    resumeTaskWorktree: reject,
+    deleteTaskReviewFindings: reject,
+  },
   resolveSyncWorktree: reject,
   resolveCreateWorktree: reject,
   resolveCheckoutBranchWorktree: reject,
   resolveRemoveWorktree: reject,
-  resolveResumeTaskWorktree: reject,
   resolveRemoveWorktreeIfClean: reject,
   resolvePruneWorktrees: reject,
   resolveClearOrphanedTaskWorktree: reject,
@@ -28,7 +31,6 @@ const clientMock = vi.hoisted(() => ({
   resolveGitBranchPull: reject,
   resolveRemoveListedWorktree: reject,
   resolvePruneWorktreeMetadata: reject,
-  resolveDeleteTaskReviewFindings: reject,
 }));
 
 vi.mock("../../src/services/remote-host-client.js", async (importActual) => ({

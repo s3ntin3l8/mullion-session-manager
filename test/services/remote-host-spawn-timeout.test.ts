@@ -18,7 +18,7 @@ describe("RemoteHostClient.spawn's budget", () => {
       hostId: "h1",
       resolveTransport: () => ({ kind: "channel", channel: {} as never }),
     });
-    await client.spawn({ id: "1", cwd: "/w", command: "bash", cols: 80, rows: 24 });
+    await client.sessions.spawn({ id: "1", cwd: "/w", command: "bash", cols: 80, rows: 24 });
     expect(requestViaChannelMock).toHaveBeenCalledWith(
       "h1",
       expect.anything(),
