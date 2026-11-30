@@ -105,9 +105,9 @@ const primarySessionsDir = path.join(
   os.tmpdir(),
   `multi-host-e2e-primary-sessions-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
 );
-const agentSessionsDir = path.join(
-  os.tmpdir(),
-  `multi-host-e2e-agent-sessions-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
+// mkdtempSync (owner-only) — the agent's seeded machine identity lives here.
+const agentSessionsDir = fs.mkdtempSync(
+  path.join(os.tmpdir(), `multi-host-e2e-agent-sessions-${process.pid}-`),
 );
 
 async function buildAndListen(env: Record<string, string>) {

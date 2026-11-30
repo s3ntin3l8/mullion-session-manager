@@ -166,10 +166,9 @@ async function buildAndListen(env: Record<string, string>, port = 0) {
   // env so an explicit override still wins, keeps every instance isolated
   // regardless of how many this file ends up building.
   const withSessionsDir: Record<string, string> = {
-    SESSIONS_DIR: path.join(
-      os.tmpdir(),
-      `multi-host-sessions-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
-    ),
+    // mkdtempSync (atomic, owner-only): an agent's seeded identity is
+    // written here (CodeQL js/insecure-temporary-file).
+    SESSIONS_DIR: fs.mkdtempSync(path.join(os.tmpdir(), `multi-host-sessions-${process.pid}-`)),
     ...env,
   };
   // Issue #3618 — an agent boots only with a stored machine identity. One
