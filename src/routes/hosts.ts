@@ -67,8 +67,12 @@ interface UpdateHostBody {
 
 // Issue #3619 — the answer to a PATCH whose only field is the removed address.
 export const HOST_ADDRESS_REMOVED =
-  "a host stores no address: it connects over its outbound channel " +
+  "baseUrl was removed: a host stores no address, it connects over its outbound channel " +
   "(Re-pair it in Settings → Hosts if it cannot connect)";
+
+// The answer to a PATCH left with nothing to set: an unknown field (a typo for
+// `drained`, say) is stripped by the schema before the handler sees it.
+export const HOST_NOTHING_TO_UPDATE = "nothing to update: send name, drained or role";
 
 // Issue #3617 — the answer to a PATCH that still sends a per-host token.
 export const PER_HOST_TOKEN_REMOVED =
@@ -278,9 +282,11 @@ export async function hostsRoute(app: FastifyInstance) {
       }
       // Issue #3619 — drop the removed address; with nothing left to set the
       // update would otherwise fail inside drizzle (`No values to set`, a 500).
+      // Name the address only when the body really carried one.
+      const hadBaseUrl = Object.prototype.hasOwnProperty.call(request.body, "baseUrl");
       const { baseUrl: _baseUrl, ...body } = request.body;
       if (Object.keys(body).length === 0) {
-        return reply.badRequest(HOST_ADDRESS_REMOVED);
+        return reply.badRequest(hadBaseUrl ? HOST_ADDRESS_REMOVED : HOST_NOTHING_TO_UPDATE);
       }
       // Issue #1725 — the DRAIN flag is a placement decision, not an edit of
       // the local host's identity, and it is the one thing about the primary

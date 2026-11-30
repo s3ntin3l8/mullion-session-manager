@@ -210,7 +210,9 @@ returned **exactly once** in `machine_credential`.
 
 A host's per-host token can no longer be set or rotated (issue #3617):
 `PATCH /api/hosts/:id` answers `400` to a `token` field, and the response to a
-suspected leak is **Revoke identity** followed by **Re-pair**.
+suspected leak is **Revoke identity** followed by **Re-pair**. A host stores no
+address either (issue #3619): a stale `baseUrl` field is ignored, and a body
+that carries nothing else is answered `400`.
 
 #### Identity events
 
@@ -281,10 +283,10 @@ Pairing activity shows whether the agent has redeemed the code and connected:
   Hosts UI shows "Paired, never connected" with the usual _Revoke identity_
   and _Delete host_ actions. A healthy outbound-only host is not flagged: its
   channel connects.
-- **connected** — paired _and_ the primary's heartbeat reaches it. While the
-  outbound-channel rollout is incomplete a paired host that advertises no URL
-  stays `paired`, not `connected`; pairing success is deliberately separate
-  from transport reachability.
+- **connected** — paired _and_ its outbound channel is up, so the primary's
+  heartbeat reaches it. Until the channel connects a paired host stays
+  `paired`, not `connected`; pairing success is deliberately separate from
+  transport reachability.
 - **revoked** — the host's machine identity was revoked by an operator. The
   agent can no longer connect; **Re-pair** restores it. Cancelled codes also
   have a revoked state, but are hidden from Pairing activity.
@@ -2396,11 +2398,10 @@ usual re-attach scrollback replay / events replay snapshot resynchronizes it.
   idempotent request, or a 5xx HTTP response. The transport does not retry; callers
   that poll (probes, reconcilers) try again on their next tick.
 
-**Troubleshooting.** A host with no URL that never leaves `pending`: its channel
+**Troubleshooting.** A host that never leaves `pending`: its channel
 has not connected; check the agent's log for `[agent-channel]` lines and that
 `MULLION_PRIMARY_URL` is reachable from the agent (outbound `https`/`wss` is
-the only network requirement). An operation failing with "no advertised
-address" is a stream that has not migrated yet (above). Host shows offline but
+the only network requirement). Host shows offline but
 the agent runs: check `channel.ready`
 on `GET /api/hosts` and the agent's `agentChannelStatus` (`rejected` = identity
 or protocol refused, `superseded` = another daemon shares the credential,

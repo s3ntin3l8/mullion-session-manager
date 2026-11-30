@@ -6,7 +6,11 @@ import Fastify from "fastify";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { appVersion } from "../../src/routes/server-info.js";
-import { HOST_ADDRESS_REMOVED, PER_HOST_TOKEN_REMOVED } from "../../src/routes/hosts.js";
+import {
+  HOST_ADDRESS_REMOVED,
+  HOST_NOTHING_TO_UPDATE,
+  PER_HOST_TOKEN_REMOVED,
+} from "../../src/routes/hosts.js";
 import { createPairedHost, getHostRow } from "../../src/services/host-registry.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
 import { connectTestChannel, seedHost, seedHostResponse } from "../helpers/hosts.js";
@@ -417,6 +421,15 @@ describe("hosts route (issue #26)", () => {
       expect(patched.statusCode).toBe(400);
       expect(patched.json().message).toBe(HOST_ADDRESS_REMOVED);
     }
+    // A body whose only field the schema strips (a typo for `drained`) is not
+    // blamed on the address.
+    const typo = await app.inject({
+      method: "PATCH",
+      url: `/api/hosts/${id}`,
+      payload: { drain: true },
+    });
+    expect(typo.statusCode).toBe(400);
+    expect(typo.json().message).toBe(HOST_NOTHING_TO_UPDATE);
     expect(getHostRow(app, id)).toEqual(before);
 
     const renamed = await app.inject({
