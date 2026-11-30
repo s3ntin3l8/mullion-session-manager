@@ -7,6 +7,7 @@ import {
   backgroundsLongCalls,
   normalizeWaitArgs,
   serverInstructions,
+  waitDefaultNote,
   toolDescription,
 } from "../../src/mcp/tools.mjs";
 
@@ -1226,6 +1227,32 @@ describe("host-aware waits (Claude Code backgrounds long tool calls)", () => {
     // A tool without descriptionFor keeps its plain description.
     const plain = tool("list_sessions");
     expect(toolDescription(plain, "claude-code")).toBe(plain.description);
+  });
+
+  it("states the capped default and max when the client limits a tool call", () => {
+    const env = { MCP_TOOL_TIMEOUT: "120000" };
+    const long = waitDefaultNote("claude-code", { env });
+    expect(long).toContain("default timeout is 115s (max 115)");
+    expect(long).toContain("no wait here runs past 115s");
+    const short = waitDefaultNote("codex", { env });
+    expect(short).toContain("default timeout is 50s");
+    expect(short).toContain("no wait here runs past 115s");
+    // A cap above the server's own max changes nothing.
+    expect(waitDefaultNote("claude-code", { env: { MCP_TOOL_TIMEOUT: "99999999" } })).not.toContain(
+      "limits a single tool call",
+    );
+    expect(waitDefaultNote("claude-code", { env: {} })).toContain("(max 3600)");
+  });
+
+  it("prompt_session's wait wording follows the host and points at wait_for_session", () => {
+    const t = tool("prompt_session");
+    const long = toolDescription(t, "claude-code");
+    expect(long).toContain(`${LONG_WAIT_DEFAULT_SECONDS}s`);
+    expect(long).toContain("On timedOut:true call wait_for_session to keep waiting");
+    const short = toolDescription(t, "codex");
+    expect(short).toContain(`${WAIT_DEFAULT_SECONDS}s`);
+    expect(short).toContain("on timedOut:true call wait_for_session to keep waiting");
+    expect(t.description).toBe(toolDescription(t, undefined));
   });
 
   it("wait handlers use the host's default and pass the call's abort signal through", async () => {

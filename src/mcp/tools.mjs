@@ -481,15 +481,27 @@ export function backgroundsLongCalls(host) {
   return host === "claude-code";
 }
 
-/** The wait-default sentence a wait tool's description carries for `host`. */
-export function waitDefaultNote(host) {
+/** The wait-default sentence a wait tool's description carries for `host`.
+ * When this process's env carries a client per-call cap (MCP_TOOL_TIMEOUT,
+ * see toolTimeoutCapMs) the stated default and max are the capped ones, so
+ * the agent plans with what it will actually get. `again` is what to do on
+ * a timeout (prompt_session continues with wait_for_session). */
+export function waitDefaultNote(host, { again = "call it again", env = process.env } = {}) {
+  const cap = toolTimeoutCapMs(env);
+  const capSeconds = cap === undefined ? undefined : Math.floor(cap / 1000);
+  const limit = (seconds) => (capSeconds === undefined ? seconds : Math.min(seconds, capSeconds));
+  const max = limit(WAIT_MAX_TIMEOUT_MS / 1000);
+  const capNote =
+    capSeconds !== undefined && capSeconds < WAIT_MAX_TIMEOUT_MS / 1000
+      ? ` Your client limits a single tool call (MCP_TOOL_TIMEOUT), so no wait here runs past ${capSeconds}s.`
+      : "";
   return backgroundsLongCalls(host)
-    ? `The default timeout is ${LONG_WAIT_DEFAULT_SECONDS}s (max 3600): prefer one long call to ` +
-        "repeated short ones — in the main conversation a call still running after two minutes " +
-        "moves to the background and you are told when it settles, so keep working meanwhile. On " +
-        "timedOut:true call it again."
-    : `The default timeout is ${WAIT_DEFAULT_SECONDS}s so it fits an MCP tool-call budget: on ` +
-        "timedOut:true just call it again.";
+    ? `The default timeout is ${limit(LONG_WAIT_DEFAULT_SECONDS)}s (max ${max}): prefer one long ` +
+        "call to repeated short ones — in the main conversation a call still running after two " +
+        "minutes moves to the background and you are told when it settles, so keep working " +
+        `meanwhile. On timedOut:true ${again}.${capNote}`
+    : `The default timeout is ${limit(WAIT_DEFAULT_SECONDS)}s so it fits an MCP tool-call budget: ` +
+        `on timedOut:true ${again === "call it again" ? "just call it again" : again}.${capNote}`;
 }
 
 /** A tool's description as `tools/list` shows it to `host`: a tool whose
@@ -500,10 +512,11 @@ export function toolDescription(tool, host) {
 }
 
 /** A client-side cap on any single tool call (Claude Code's MCP_TOOL_TIMEOUT,
- * in ms), when this server's environment carries one (it does when the
- * variable is set where the CLI was started and the CLI passes its
- * environment down): a wait longer than it would be killed by the client
- * instead of returning timedOut. Absent, no cap applies. */
+ * in ms), when this server's environment carries one: a wait longer than it
+ * would be killed by the client instead of returning timedOut. Best effort —
+ * the adapters write a fixed env map for this server, so it only appears if
+ * the client's stdio transport passes its own environment down (an MCP SDK
+ * client's default env allowlist would not). Absent, no cap applies. */
 function toolTimeoutCapMs(env) {
   const raw = Number(env?.MCP_TOOL_TIMEOUT);
   if (!Number.isFinite(raw) || raw <= 0) return undefined;
@@ -675,19 +688,26 @@ const waitForOutput = {
   },
 };
 
-const promptSession = {
-  name: "prompt_session",
-  description:
+function promptSessionDescription(host) {
+  return (
     "Type a prompt into a child session you spawned (Claude Code, Codex or opencode) and submit " +
     "it as a new turn — the way to give a worker a follow-up after spawn_child_session. With " +
     "wait:true it then blocks server-side until the child's turn ends (finished, or it needs a " +
     "permission/plan/question answer, errored, or exited) and returns the wait result alongside " +
-    "{delivered, submitted, outputOffset, afterSeq} (pass outputOffset and afterSeq to wait_for_output as afterOffset/afterSeq); on wait.timedOut:true call wait_for_session to keep waiting. " +
+    "{delivered, submitted, outputOffset, afterSeq} (pass outputOffset and afterSeq to wait_for_output as afterOffset/afterSeq). " +
+    `For the wait: ${waitDefaultNote(host, { again: "call wait_for_session to keep waiting" })} ` +
     "Refused with 409 `agent_blocked` while the child is waiting on a dialog (typing would " +
     "answer it — resolve that first), 409 `agent_busy` if you pass wait:true while the child is " +
     "mid-turn (prompt without wait to queue the message, or wait_for_session first), and 501 for " +
     "a shell or unsupported agent. Session scope " +
-    "may only prompt its own children. Text is limited to 32 KB; control characters are dropped.",
+    "may only prompt its own children. Text is limited to 32 KB; control characters are dropped."
+  );
+}
+
+const promptSession = {
+  name: "prompt_session",
+  description: promptSessionDescription(undefined),
+  descriptionFor: promptSessionDescription,
   inputSchema: {
     type: "object",
     required: ["sessionId", "text"],
