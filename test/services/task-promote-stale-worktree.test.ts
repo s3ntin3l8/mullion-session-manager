@@ -311,15 +311,17 @@ describe("promoteTaskToPR", () => {
       };
       const clean = { ...dirty, files: [], isClean: true };
       const client = {
-        resolveGitStatus: vi
-          .fn()
-          .mockResolvedValueOnce({ isRepo: true, status: dirty })
-          .mockResolvedValueOnce({ isRepo: true, status: clean }),
-        resolveResyncStaleWorktree: vi
-          .fn()
-          .mockResolvedValue({ outcome: "resynced", tree: "t", matchedCommit: "m", head: "h" }),
-        resolveHostBaseRef: vi.fn().mockResolvedValue({ baseRef: "main", sha: null }),
-        resolvePushBranch: vi.fn().mockResolvedValue({ ok: true }),
+        git: {
+          status: vi
+            .fn()
+            .mockResolvedValueOnce({ isRepo: true, status: dirty })
+            .mockResolvedValueOnce({ isRepo: true, status: clean }),
+          resyncStaleWorktree: vi
+            .fn()
+            .mockResolvedValue({ outcome: "resynced", tree: "t", matchedCommit: "m", head: "h" }),
+          baseRef: vi.fn().mockResolvedValue({ baseRef: "main", sha: null }),
+          pushBranch: vi.fn().mockResolvedValue({ ok: true }),
+        },
       };
       mockGetRemoteHostClient.mockReturnValue(client);
       const result = await promoteTaskToPR(
@@ -329,11 +331,8 @@ describe("promoteTaskToPR", () => {
       );
 
       expect(result).toMatchObject({ ok: true });
-      expect(client.resolveResyncStaleWorktree).toHaveBeenCalledWith(
-        "/remote/wt",
-        "mullion/task-1",
-      );
-      expect(client.resolveGitStatus).toHaveBeenCalledTimes(2);
+      expect(client.git.resyncStaleWorktree).toHaveBeenCalledWith("/remote/wt", "mullion/task-1");
+      expect(client.git.status).toHaveBeenCalledTimes(2);
     });
   });
 });

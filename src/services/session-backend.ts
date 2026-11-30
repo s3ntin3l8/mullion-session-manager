@@ -1135,7 +1135,7 @@ class RemoteBackend implements SessionBackend {
   ): Promise<CreateWorktreeResult> {
     return this.changedWorktrees(
       "worktree create",
-      this.client.resolveCreateWorktree(cwd, baseRef, seed, branchName, opts),
+      this.client.git.createWorktree(cwd, baseRef, seed, branchName, opts),
     );
   }
 
@@ -1146,19 +1146,19 @@ class RemoteBackend implements SessionBackend {
   ): Promise<CheckoutWorktreeResult> {
     return this.changedWorktrees(
       "worktree checkout",
-      this.client.resolveCheckoutBranchWorktree(cwd, branch, opts),
+      this.client.git.checkoutBranchWorktree(cwd, branch, opts),
     );
   }
 
   removeWorktree(worktreePath: string, parentCwd?: string): Promise<boolean> {
     return this.changedWorktrees(
       "worktree remove",
-      this.client.resolveRemoveWorktree(worktreePath, parentCwd),
+      this.client.git.removeWorktree(worktreePath, parentCwd),
     );
   }
 
   syncWorktree(worktreePath: string, branch: string): Promise<boolean> {
-    return this.mutating("worktree sync", this.client.resolveSyncWorktree(worktreePath, branch));
+    return this.mutating("worktree sync", this.client.git.syncWorktree(worktreePath, branch));
   }
 
   resumeTaskWorktree(
@@ -1187,14 +1187,14 @@ class RemoteBackend implements SessionBackend {
   removeWorktreeIfClean(worktreePath: string, parentCwd?: string): Promise<RemoveIfCleanResult> {
     return this.changedWorktrees(
       "worktree remove",
-      this.client.resolveRemoveWorktreeIfClean(worktreePath, parentCwd),
+      this.client.git.removeWorktreeIfClean(worktreePath, parentCwd),
     );
   }
 
   pruneWorktrees(cwd: string, orphanPaths: string[]): Promise<PruneWorktreesResult> {
     return this.changedWorktrees(
       "worktree prune",
-      this.client.resolvePruneWorktrees(cwd, orphanPaths),
+      this.client.git.pruneWorktrees(cwd, orphanPaths),
     );
   }
 
@@ -1206,7 +1206,7 @@ class RemoteBackend implements SessionBackend {
   ): Promise<ClearOrphanedTaskWorktreeResult> {
     return this.changedWorktrees(
       "worktree clear",
-      this.client.resolveClearOrphanedTaskWorktree(
+      this.client.git.clearOrphanedTaskWorktree(
         cwd,
         worktreePath,
         branchName,
@@ -1216,11 +1216,11 @@ class RemoteBackend implements SessionBackend {
   }
 
   deleteBranch(cwd: string, name: string, opts?: { force?: boolean }): Promise<DeleteBranchResult> {
-    return this.mutating("branch delete", this.client.resolveDeleteBranch(cwd, name, opts?.force));
+    return this.mutating("branch delete", this.client.git.deleteBranch(cwd, name, opts?.force));
   }
 
   checkoutBranch(cwd: string, branch: string): Promise<GitBranchOpResult> {
-    return this.mutating("branch checkout", this.client.resolveGitCheckout(cwd, branch));
+    return this.mutating("branch checkout", this.client.git.checkout(cwd, branch));
   }
 
   createBranch(
@@ -1231,12 +1231,12 @@ class RemoteBackend implements SessionBackend {
   ): Promise<GitBranchOpResult> {
     return this.mutating(
       "branch create",
-      this.client.resolveGitBranchCreate(cwd, name, startPoint, opts?.checkout),
+      this.client.git.branchCreate(cwd, name, startPoint, opts?.checkout),
     );
   }
 
   rebaseBranch(cwd: string, onto?: string): Promise<GitBranchOpResult> {
-    return this.mutating("rebase", this.client.resolveGitRebase(cwd, onto));
+    return this.mutating("rebase", this.client.git.rebase(cwd, onto));
   }
 
   pullBranch(
@@ -1244,10 +1244,7 @@ class RemoteBackend implements SessionBackend {
     branch: string,
     expectedWorktree: string | null,
   ): Promise<GitBranchOpResult> {
-    return this.mutating(
-      "branch pull",
-      this.client.resolveGitBranchPull(cwd, branch, expectedWorktree),
-    );
+    return this.mutating("branch pull", this.client.git.branchPull(cwd, branch, expectedWorktree));
   }
 
   removeListedWorktree(
@@ -1257,12 +1254,12 @@ class RemoteBackend implements SessionBackend {
   ): Promise<RemoveListedWorktreeResult> {
     return this.changedWorktrees(
       "worktree remove",
-      this.client.resolveRemoveListedWorktree(cwd, worktreePath, opts?.force),
+      this.client.git.removeListedWorktree(cwd, worktreePath, opts?.force),
     );
   }
 
   pruneWorktreeMetadata(cwd: string): Promise<{ pruned: boolean }> {
-    return this.changedWorktrees("worktree prune", this.client.resolvePruneWorktreeMetadata(cwd));
+    return this.changedWorktrees("worktree prune", this.client.git.pruneWorktreeMetadata(cwd));
   }
 
   // #760 — mirrors LocalBackend's own pair exactly, over the wire. `null`

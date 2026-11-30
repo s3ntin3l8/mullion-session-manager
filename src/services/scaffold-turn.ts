@@ -36,7 +36,7 @@ export const DEFAULT_GENERATION_TIMEOUT_MS = 5 * 60 * 1000;
  * #1144/#1159) added the field, and
  * `RemoteHostClient.sessions.runGenerationTurn` does a raw fetch-and-cast
  * with no runtime validation (same version-skew posture as `SpawnResult`,
- * `AgentConfig`, and `resolveGitBranches` in `remote-host-client.ts`): a
+ * `AgentConfig`, and `git.branches` in `remote-host-git.ts`): a
  * remote agent on a 0.3.9 or 0.3.10 build omits `sandboxed`, and
  * `generateScaffoldContent` defaults it to `false` so the unsandboxed
  * warning still surfaces rather than assuming the turn was sandboxed. A

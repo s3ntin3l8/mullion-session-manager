@@ -37,7 +37,7 @@ vi.mock("../../src/services/github-write.js", () => ({
   createPullRequestReview: mockCreatePullRequestReview,
 }));
 // #484 — computeTaskDiffStat's remote-hosted branch dispatches to
-// getRemoteHostClient(app, hostId).resolveGitDiffStats(...); mocked so
+// getRemoteHostClient(app, hostId).git.diffStats(...); mocked so
 // those tests don't need a registered host row.
 vi.mock("../../src/services/remote-host-client.js", () => ({
   getRemoteHostClient: mockGetRemoteHostClient,
@@ -489,7 +489,7 @@ describe("task-github-sync", () => {
         isRepo: true,
         stats: { filesChanged: 1, insertions: 2, deletions: 0 },
       });
-      mockGetRemoteHostClient.mockReturnValue({ resolveGitDiffStats: mockResolveGitDiffStats });
+      mockGetRemoteHostClient.mockReturnValue({ git: { diffStats: mockResolveGitDiffStats } });
 
       const result = await computeTaskDiffStat(
         app,
@@ -510,7 +510,9 @@ describe("task-github-sync", () => {
     it("#484 — returns undefined (not a throw) when the remote host is unreachable", async () => {
       const remoteProject = { cwd: "/remote/project", hostId: "remote-host-1" };
       mockGetRemoteHostClient.mockReturnValue({
-        resolveGitDiffStats: vi.fn().mockRejectedValue(new Error("host unreachable")),
+        git: {
+          diffStats: vi.fn().mockRejectedValue(new Error("host unreachable")),
+        },
       });
 
       const result = await computeTaskDiffStat(

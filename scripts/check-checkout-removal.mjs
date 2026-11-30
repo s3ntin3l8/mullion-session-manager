@@ -67,6 +67,11 @@ export const ALLOWLIST = [
   { scope: "src/services/session-backend.ts#interface SessionBackend", why: "the seam" },
   { scope: "src/services/session-backend.ts#LocalBackend", why: "the local backend" },
   { scope: "src/services/session-backend.ts#RemoteBackend", why: "the remote backend" },
+  {
+    scope: "src/services/remote-host-git.ts#createGitClient",
+    why: "the remote client's git facet: the six wire calls to those agent endpoints (#3625)",
+    count: 6,
+  },
   { scope: "src/routes/internal-worktrees.ts#import", why: "the agent endpoints' imports" },
   {
     scope: "src/routes/internal-worktrees.ts#registerWorktreeRoutes",

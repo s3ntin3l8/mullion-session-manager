@@ -152,7 +152,7 @@ export async function loadProjectRepoContext(
 
   const result = await resolveRepoRefResult(app, project);
   if (!result.ok) {
-    // "unsupported" (an old agent build predating the resolveGitHubRepo
+    // "unsupported" (an old agent build predating the github-repo
     // route — a bare 404) vs. "unreachable" (anything else: a real
     // transport failure, or the agent responding with a non-404 rejection)
     // — both were collapsed into a single unconditional "host unreachable"

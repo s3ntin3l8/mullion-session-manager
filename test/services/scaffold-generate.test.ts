@@ -606,8 +606,8 @@ describe("generateScaffoldContent", () => {
 // dispatches per host (LOCAL_HOST_ID above vs. a remote host below) instead
 // of always running in this process. Mirrors
 // test/integration/multi-host-scaffold-setup.test.ts's own "spy on
-// RemoteHostClient.prototype (or, for a facet, on the cached client's own
-// facet), alongside a real registered host row" pattern
+// the cached client's own facet (getRemoteHostClient(app, hostId).git /
+// .sessions), alongside a real registered host row" pattern
 // — a real buildApp() + POST /api/hosts row is needed for
 // getRemoteHostClient(app, hostId) to resolve a client at all, but the
 // client's own network calls are mocked so no real HTTP round trip (or
@@ -631,7 +631,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
     const { app, hostId } = await makeRemoteHost();
 
     const baseRefSpy = vi
-      .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveHostBaseRef")
+      .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).git, "baseRef")
       .mockResolvedValue({ baseRef: "origin/main", sha: "deadbeef" });
     const turnSpy = vi
       .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).sessions, "runGenerationTurn")
@@ -702,7 +702,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
       "Real invariant. See src/routes/listings.ts and src/domain/missing.ts.\n",
     );
     const baseRefSpy = vi
-      .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveHostBaseRef")
+      .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).git, "baseRef")
       .mockResolvedValue({ baseRef: "HEAD", sha: null });
     const turnSpy = vi
       .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).sessions, "runGenerationTurn")
@@ -758,7 +758,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
     const { app, hostId } = await makeRemoteHost();
 
     const baseRefSpy = vi
-      .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveHostBaseRef")
+      .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).git, "baseRef")
       .mockResolvedValue({ baseRef: "HEAD", sha: null });
     const turnSpy = vi
       .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).sessions, "runGenerationTurn")
@@ -788,7 +788,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
     const { app, hostId } = await makeRemoteHost();
 
     const baseRefSpy = vi
-      .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveHostBaseRef")
+      .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).git, "baseRef")
       .mockResolvedValue({ baseRef: "HEAD", sha: null });
     const turnSpy = vi
       .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).sessions, "runGenerationTurn")
@@ -818,7 +818,7 @@ describe("generateScaffoldContent — remote-hosted project (issue #1101)", () =
     const { app, hostId } = await makeRemoteHost();
 
     const baseRefSpy = vi
-      .spyOn(remoteHostClientModule.RemoteHostClient.prototype, "resolveHostBaseRef")
+      .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).git, "baseRef")
       .mockResolvedValue({ baseRef: "HEAD", sha: null });
     const turnSpy = vi
       .spyOn(remoteHostClientModule.getRemoteHostClient(app, hostId).sessions, "runGenerationTurn")

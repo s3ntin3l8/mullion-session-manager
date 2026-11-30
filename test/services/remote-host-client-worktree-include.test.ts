@@ -28,7 +28,7 @@ describe("RemoteHostClient worktree RPCs carry copyWorktreeInclude", () => {
 
   it("on /internal/git-worktree", async () => {
     requestViaChannelMock.mockResolvedValue({ created: true, path: "/p", branch: "b" });
-    await client().resolveCreateWorktree("/x", "main", "s", "b", { copyWorktreeInclude: true });
+    await client().git.createWorktree("/x", "main", "s", "b", { copyWorktreeInclude: true });
     expect(requestViaChannelMock.mock.calls[0][2]).toBe("/internal/git-worktree");
     expect(sentBody()).toEqual({
       cwd: "/x",
@@ -41,7 +41,7 @@ describe("RemoteHostClient worktree RPCs carry copyWorktreeInclude", () => {
 
   it("on /internal/git-worktree/checkout", async () => {
     requestViaChannelMock.mockResolvedValue({ path: "/p", branch: "main" });
-    await client().resolveCheckoutBranchWorktree("/x", "main", { copyWorktreeInclude: true });
+    await client().git.checkoutBranchWorktree("/x", "main", { copyWorktreeInclude: true });
     expect(sentBody()).toEqual({
       cwd: "/x",
       branch: "main",
@@ -52,7 +52,7 @@ describe("RemoteHostClient worktree RPCs carry copyWorktreeInclude", () => {
 
   it("not at all when the caller does not ask", async () => {
     requestViaChannelMock.mockResolvedValue({ path: "/p", branch: "main" });
-    await client().resolveCheckoutBranchWorktree("/x", "main");
+    await client().git.checkoutBranchWorktree("/x", "main");
     expect(sentBody()).toEqual({ cwd: "/x", branch: "main", reportFailure: true });
   });
 });

@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // because this one needs getRemoteHostClient mocked.
 const mockResolveGitDiffStats = vi.fn();
 vi.mock("../../src/services/remote-host-client.js", () => ({
-  getRemoteHostClient: () => ({ resolveGitDiffStats: mockResolveGitDiffStats }),
+  getRemoteHostClient: () => ({ git: { diffStats: mockResolveGitDiffStats } }),
 }));
 vi.mock("../../src/services/host-git.js", () => ({
   resolveHostGitLog: vi

@@ -31,9 +31,9 @@ describe("RemoteHostClient git read sharing", () => {
     requestViaChannelMock.mockResolvedValue(status);
     const c = client();
     const results = await Promise.all([
-      c.resolveGitStatus("/x/y"),
-      c.resolveGitStatus("/x/y"),
-      c.resolveGitStatus("/x/y"),
+      c.git.status("/x/y"),
+      c.git.status("/x/y"),
+      c.git.status("/x/y"),
     ]);
     expect(requestViaChannelMock).toHaveBeenCalledTimes(1);
     expect(results[2]).toEqual(status);
@@ -43,39 +43,39 @@ describe("RemoteHostClient git read sharing", () => {
     vi.useFakeTimers();
     requestViaChannelMock.mockImplementation(() => Promise.resolve(status));
     const c = client();
-    await c.resolveGitStatus("/x/y");
-    await c.resolveGitStatus("/x/y");
+    await c.git.status("/x/y");
+    await c.git.status("/x/y");
     expect(requestViaChannelMock).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(3_001);
-    await c.resolveGitStatus("/x/y");
+    await c.git.status("/x/y");
     expect(requestViaChannelMock).toHaveBeenCalledTimes(2);
   });
 
   it("different cwds and different bases are separate reads", async () => {
     requestViaChannelMock.mockImplementation(() => Promise.resolve(diff));
     const c = client();
-    await c.resolveGitDiffStats("/a", "AUTO");
-    await c.resolveGitDiffStats("/a", "AUTO");
-    await c.resolveGitDiffStats("/b", "AUTO");
-    await c.resolveGitDiffStats("/a", "origin/main");
-    await c.resolveGitDiffStats("/a");
+    await c.git.diffStats("/a", "AUTO");
+    await c.git.diffStats("/a", "AUTO");
+    await c.git.diffStats("/b", "AUTO");
+    await c.git.diffStats("/a", "origin/main");
+    await c.git.diffStats("/a");
     expect(requestViaChannelMock).toHaveBeenCalledTimes(4);
   });
 
   it("a fresh read always reaches the agent and refreshes the cache", async () => {
     requestViaChannelMock.mockImplementation(() => Promise.resolve(status));
     const c = client();
-    await c.resolveGitStatus("/x/y");
-    await c.resolveGitStatus("/x/y", { fresh: true });
-    await c.resolveGitStatus("/x/y", { fresh: true });
+    await c.git.status("/x/y");
+    await c.git.status("/x/y", { fresh: true });
+    await c.git.status("/x/y", { fresh: true });
     expect(requestViaChannelMock).toHaveBeenCalledTimes(3);
     expect(requestViaChannelMock.mock.calls[1]?.[2]).toContain("fresh=1");
 
     // Concurrent fresh reads do not join one another either.
     requestViaChannelMock.mockClear();
     await Promise.all([
-      c.resolveGitDiffStats("/x/y", "AUTO", { fresh: true }),
-      c.resolveGitDiffStats("/x/y", "AUTO", { fresh: true }),
+      c.git.diffStats("/x/y", "AUTO", { fresh: true }),
+      c.git.diffStats("/x/y", "AUTO", { fresh: true }),
     ]);
     expect(requestViaChannelMock).toHaveBeenCalledTimes(2);
   });
@@ -85,22 +85,22 @@ describe("RemoteHostClient git read sharing", () => {
     const dirty = { isRepo: true, status: { branch: "main", files: ["a"], isClean: false } };
     requestViaChannelMock.mockResolvedValueOnce(stale);
     const c = client();
-    await expect(c.resolveGitStatus("/x/y")).resolves.toEqual(stale);
+    await expect(c.git.status("/x/y")).resolves.toEqual(stale);
 
     requestViaChannelMock.mockResolvedValueOnce(dirty);
-    await expect(c.resolveGitStatus("/x/y", { fresh: true })).resolves.toEqual(dirty);
+    await expect(c.git.status("/x/y", { fresh: true })).resolves.toEqual(dirty);
 
     requestViaChannelMock.mockClear();
-    await expect(c.resolveGitStatus("/x/y")).resolves.toEqual(dirty);
+    await expect(c.git.status("/x/y")).resolves.toEqual(dirty);
     expect(requestViaChannelMock).not.toHaveBeenCalled();
   });
 
   it("never caches a failure", async () => {
     requestViaChannelMock.mockRejectedValueOnce(new HostUnreachableError("h1", "down"));
     const c = client();
-    await expect(c.resolveGitStatus("/x/y")).rejects.toBeInstanceOf(HostUnreachableError);
+    await expect(c.git.status("/x/y")).rejects.toBeInstanceOf(HostUnreachableError);
     requestViaChannelMock.mockResolvedValue(status);
-    await expect(c.resolveGitStatus("/x/y")).resolves.toEqual(status);
+    await expect(c.git.status("/x/y")).resolves.toEqual(status);
     expect(requestViaChannelMock).toHaveBeenCalledTimes(2);
   });
 });

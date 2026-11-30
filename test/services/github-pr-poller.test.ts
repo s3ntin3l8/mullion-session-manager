@@ -69,7 +69,7 @@ vi.mock("../../src/services/git-remote.js", () => ({
   parseGitRemote: () => ({ owner: "test-owner", repo: "test-repo" }),
 }));
 
-// Remote-host resolution (issue #222) — resolveGitHubRepo is the only method
+// Remote-host resolution (issue #222) — git.githubRepo is the only method
 // the poller calls on the client. HostRequestError also needs a real export
 // (not just a mock fn) since resolveRemoteRepoRef does `instanceof` on it.
 vi.mock("../../src/services/remote-host-client.js", () => ({
@@ -128,7 +128,7 @@ describe("startGitHubPRPoller", () => {
     mockResolveChecksReadToken.mockResolvedValue(null);
     mockResolveGitHubRepo.mockReset();
     mockGetRemoteHostClient.mockReset();
-    mockGetRemoteHostClient.mockReturnValue({ resolveGitHubRepo: mockResolveGitHubRepo });
+    mockGetRemoteHostClient.mockReturnValue({ git: { githubRepo: mockResolveGitHubRepo } });
   });
 
   it("starts interval immediately when no local projects exist", () => {

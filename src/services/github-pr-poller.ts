@@ -63,7 +63,7 @@ async function resolveRemoteRepoRef(
   row: { cwd: string; hostId: string },
 ): Promise<GitHubRepoRef | null> {
   try {
-    return await getRemoteHostClient(app, row.hostId).resolveGitHubRepo(row.cwd);
+    return await getRemoteHostClient(app, row.hostId).git.githubRepo(row.cwd);
   } catch (err) {
     const message =
       err instanceof HostRequestError

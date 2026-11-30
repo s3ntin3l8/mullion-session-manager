@@ -113,6 +113,6 @@ describe("RemoteHostClient checkout", () => {
         channel: { carriedOperations: ["channel-requests", "channel-streams"] } as never,
       }),
     });
-    await expect(client.resolveCheckoutBranchWorktree("/x/y", "x")).resolves.toEqual(failure);
+    await expect(client.git.checkoutBranchWorktree("/x/y", "x")).resolves.toEqual(failure);
   });
 });

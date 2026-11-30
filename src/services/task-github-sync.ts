@@ -306,9 +306,9 @@ async function runSync(
  * the diff itself can't be produced; never throws.
  *
  * #484 — dispatches to `getDiffStats` locally or
- * `/internal/git-diff` (already existing, `resolveGitDiffStats`) remotely,
+ * `/internal/git-diff` (already existing, `git.diffStats`) remotely,
  * since `task.worktreePath` only exists on whichever host actually owns
- * it. `resolveGitDiffStats` returns `{ isRepo, stats }`; both `isRepo:
+ * it. `git.diffStats` returns `{ isRepo, stats }`; both `isRepo:
  * false` and `stats: null` collapse to `undefined` here, the same value
  * the local branch already produces for a failed/absent diff — the value
  * `syncTaskTransition`'s callers already treat as "post the comment with
@@ -333,7 +333,7 @@ export async function computeTaskDiffStat(
     return stats ?? undefined;
   }
   try {
-    const { stats } = await getRemoteHostClient(app, worktreeHostId).resolveGitDiffStats(
+    const { stats } = await getRemoteHostClient(app, worktreeHostId).git.diffStats(
       task.worktreePath,
       task.baseSha,
     );

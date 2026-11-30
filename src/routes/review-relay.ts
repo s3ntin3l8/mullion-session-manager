@@ -243,15 +243,15 @@ async function trustedLiveCwd(projectCwd: string, liveCwd: string): Promise<stri
  * branch a hook reported, then from `git status` in the launch cwd. A
  * remote-hosted session has **no local PTY** —
  * the PTY lives on the agent host — so its branch is resolved through
- * `RemoteHostClient.resolveGitStatus`, the same call the project list makes
+ * `RemoteHostClient.git.status`, the same call the project list makes
  * for a remote **session**'s cwd (routes/projects.ts).
  *
- * `resolveGitStatus`, not `resolveGitBranch`: the latter is a bare
+ * `git.status`, not `git.branch`: the latter is a bare
  * `<cwd>/.git/HEAD` read that deliberately does not follow a worktree's
  * `.git` *file* redirect (a session's cwd is often a worktree), and it
  * reports a detached HEAD as a short SHA rather than the `"(detached)"`
  * sentinel the caller checks for. `git status` — which is what
- * `resolveGitStatus` runs on the agent — follows worktree redirects and
+ * `git.status` runs on the agent — follows worktree redirects and
  * normalizes a detached HEAD the same way the local path does, so the two
  * hosts behave the same.
  *
@@ -282,7 +282,7 @@ async function resolveSessionBranch(
   if (hostId !== LOCAL_HOST_ID) {
     try {
       const client = getRemoteHostClient(app, hostId);
-      const result = await client.resolveGitStatus(cwd);
+      const result = await client.git.status(cwd);
       // Not a repo (or a repo whose status could not be read) — no branch.
       if (!result.isRepo) return null;
       return result.status?.branch ?? null;

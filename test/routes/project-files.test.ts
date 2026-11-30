@@ -9,6 +9,7 @@ import {
   vi,
   type MockInstance,
 } from "vitest";
+import { spyOnRemoteGit } from "../helpers/remote-git-spy.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -21,7 +22,6 @@ import { projects, sessions } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
 import { gitEnv } from "../../src/services/git-env.js";
 import * as remoteHostClientModule from "../../src/services/remote-host-client.js";
-import { RemoteHostClient } from "../../src/services/remote-host-client.js";
 import { MuxBusyError } from "../../src/services/ssh-agent-mux.js";
 import { bindChannelHost, unbindChannelHost } from "../../src/services/agent-channel-tunnel.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
@@ -1058,7 +1058,7 @@ describe("project-files routes", () => {
         .values({ projectId, name: "wt", command: "bash", cwd: sibling })
         .returning({ id: sessions.id })
         .get().id;
-      const spy = vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue({
+      const spy = spyOnRemoteGit("branches").mockResolvedValue({
         branches: [],
         worktrees: [{ path: sibling, branch: "feat", isMain: false }] as never,
         remoteBranches: [],

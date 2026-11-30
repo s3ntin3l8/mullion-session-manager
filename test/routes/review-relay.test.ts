@@ -990,12 +990,8 @@ describe("review-request routes", () => {
     expect(res.statusCode).toBe(404);
     expect(res.json().message).toContain("pass prNumber");
 
-    mocks.getRemoteHostClient.mockReturnValue({
-      resolveGitStatus: vi.fn(async () => ({
-        isRepo: true,
-        status: { branch: "abc1234" },
-      })),
-    });
+    const status = vi.fn(async () => ({ isRepo: true, status: { branch: "abc1234" } }));
+    mocks.getRemoteHostClient.mockReturnValue({ git: { status } });
     const remote = await post(remoteSessionId, {});
     expect(remote.statusCode).toBe(404);
     expect(remote.json().message).toContain("pass prNumber");
@@ -1242,19 +1238,19 @@ describe("review-request routes", () => {
   });
 
   it("resolves a remote-host session's branch on its host and dispatches (#1628)", async () => {
-    const resolveGitStatus = vi.fn(async () => ({
+    const gitStatus = vi.fn(async () => ({
       isRepo: true,
       status: { branch: "feat/remote" },
     }));
-    mocks.getRemoteHostClient.mockReturnValue({ resolveGitStatus });
+    mocks.getRemoteHostClient.mockReturnValue({ git: { status: gitStatus } });
     const res = await post(remoteSessionId, {});
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ status: "dispatched", repo: "acme/widgets", prNumber: 42 });
     expect(mocks.getRemoteHostClient).toHaveBeenCalledWith(expect.anything(), "some-agent-host");
-    // resolveGitStatus, NOT resolveGitBranch: the latter is a bare .git/HEAD
+    // git.status, NOT git.branch: the latter is a bare .git/HEAD
     // read that does not follow a worktree's .git file redirect, and reports
     // a detached HEAD as a short SHA instead of the "(detached)" sentinel.
-    expect(resolveGitStatus).toHaveBeenCalledWith("/srv/remote");
+    expect(gitStatus).toHaveBeenCalledWith("/srv/remote");
     expect(mocks.findPullRequestByHead).toHaveBeenCalledWith(
       "ghs_token",
       "acme",
@@ -1268,18 +1264,16 @@ describe("review-request routes", () => {
   });
 
   it("404s a remote-host session whose cwd is not a repo (#1628)", async () => {
-    mocks.getRemoteHostClient.mockReturnValue({
-      resolveGitStatus: vi.fn(async () => ({ isRepo: false, status: null })),
-    });
+    const status = vi.fn(async () => ({ isRepo: false, status: null }));
+    mocks.getRemoteHostClient.mockReturnValue({ git: { status } });
     const res = await post(remoteSessionId, {});
     expect(res.statusCode).toBe(404);
     expect(res.json().message).toContain("branch");
   });
 
   it("404s a remote-host session whose status has no branch (#1628)", async () => {
-    mocks.getRemoteHostClient.mockReturnValue({
-      resolveGitStatus: vi.fn(async () => ({ isRepo: true, status: null })),
-    });
+    const status = vi.fn(async () => ({ isRepo: true, status: null }));
+    mocks.getRemoteHostClient.mockReturnValue({ git: { status } });
     const res = await post(remoteSessionId, {});
     expect(res.statusCode).toBe(404);
     expect(res.json().message).toContain("branch");
@@ -1287,9 +1281,11 @@ describe("review-request routes", () => {
 
   it("404s a remote-host session whose host cannot resolve a branch (#1628)", async () => {
     mocks.getRemoteHostClient.mockReturnValue({
-      resolveGitStatus: vi.fn(async () => {
-        throw new Error("host unreachable");
-      }),
+      git: {
+        status: vi.fn(async () => {
+          throw new Error("host unreachable");
+        }),
+      },
     });
     const res = await post(remoteSessionId, {});
     expect(res.statusCode).toBe(404);

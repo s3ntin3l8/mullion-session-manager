@@ -36,9 +36,13 @@ describe("projects route - remote host outcome unknown", () => {
     });
     const clientModule = await import("../../src/services/remote-host-client.js");
     vi.spyOn(clientModule, "getRemoteHostClient").mockReturnValue({
-      resolveGitPull: vi
-        .fn()
-        .mockRejectedValue(new HostOutcomeUnknownError(host.json().id, new Error("link dropped"))),
+      git: {
+        pull: vi
+          .fn()
+          .mockRejectedValue(
+            new HostOutcomeUnknownError(host.json().id, new Error("link dropped")),
+          ),
+      },
     } as never);
 
     const res = await app.inject({
@@ -68,9 +72,13 @@ describe("projects route - remote host outcome unknown", () => {
     });
     const clientModule = await import("../../src/services/remote-host-client.js");
     vi.spyOn(clientModule, "getRemoteHostClient").mockReturnValue({
-      resolveDeleteBranch: vi
-        .fn()
-        .mockRejectedValue(new HostOutcomeUnknownError(host.json().id, new Error("link dropped"))),
+      git: {
+        deleteBranch: vi
+          .fn()
+          .mockRejectedValue(
+            new HostOutcomeUnknownError(host.json().id, new Error("link dropped")),
+          ),
+      },
     } as never);
 
     const res = await app.inject({

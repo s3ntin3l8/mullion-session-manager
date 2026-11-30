@@ -111,7 +111,7 @@ describe("host-git.ts", () => {
 
     it("remote: proxies via the remote client with fresh:true", async () => {
       const mockResolveGitStatus = vi.fn().mockResolvedValue({ isRepo: true, status: cleanStatus });
-      mockGetRemoteHostClient.mockReturnValue({ resolveGitStatus: mockResolveGitStatus });
+      mockGetRemoteHostClient.mockReturnValue({ git: { status: mockResolveGitStatus } });
 
       const result = await resolveHostGitStatus(fakeApp, "remote-host-1", "/remote/worktree");
 
@@ -121,7 +121,9 @@ describe("host-git.ts", () => {
 
     it("remote: HostRequestError maps to reason 'unsupported'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveGitStatus: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        git: {
+          status: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        },
       });
 
       const result = await resolveHostGitStatus(fakeApp, "remote-host-1", "/remote/worktree");
@@ -135,9 +137,11 @@ describe("host-git.ts", () => {
 
     it("remote: HostUnreachableError maps to reason 'unreachable' with a detail", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveGitStatus: vi
-          .fn()
-          .mockRejectedValue(new HostUnreachableError("h1", new Error("ECONNREFUSED"))),
+        git: {
+          status: vi
+            .fn()
+            .mockRejectedValue(new HostUnreachableError("h1", new Error("ECONNREFUSED"))),
+        },
       });
 
       const result = await resolveHostGitStatus(fakeApp, "remote-host-1", "/remote/worktree");
@@ -159,9 +163,11 @@ describe("host-git.ts", () => {
     // themselves individually, without each one needing its own try/catch.
     it("remote: an outcome-unknown error maps to reason 'outcome-unknown', not 'unreachable' (#2621)", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveGitStatus: vi
-          .fn()
-          .mockRejectedValue(new HostOutcomeUnknownError("h1", new Error("channel closed"))),
+        git: {
+          status: vi
+            .fn()
+            .mockRejectedValue(new HostOutcomeUnknownError("h1", new Error("channel closed"))),
+        },
       });
 
       const result = await resolveHostGitStatus(fakeApp, "remote-host-1", "/x");
@@ -171,7 +177,9 @@ describe("host-git.ts", () => {
 
     it("remote: an unrelated thrown error resolves ok:false, reason:unreachable — never re-thrown", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveGitStatus: vi.fn().mockRejectedValue(new Error("boom")),
+        git: {
+          status: vi.fn().mockRejectedValue(new Error("boom")),
+        },
       });
 
       await expect(resolveHostGitStatus(fakeApp, "remote-host-1", "/x")).resolves.toEqual({
@@ -183,11 +191,13 @@ describe("host-git.ts", () => {
 
     it("remote: a non-404 HostRequestError (e.g. a genuine 400) is 'unreachable', not the durable-sounding 'unsupported'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveGitStatus: vi
-          .fn()
-          .mockRejectedValue(
-            new HostRequestError("h1", 400, "cwd must be within this agent's PROJECTS_ROOTS"),
-          ),
+        git: {
+          status: vi
+            .fn()
+            .mockRejectedValue(
+              new HostRequestError("h1", 400, "cwd must be within this agent's PROJECTS_ROOTS"),
+            ),
+        },
       });
 
       const result = await resolveHostGitStatus(fakeApp, "remote-host-1", "/x");
@@ -216,7 +226,7 @@ describe("host-git.ts", () => {
       const mockResolveHostBaseRef = vi
         .fn()
         .mockResolvedValue({ baseRef: "origin/main", sha: "cafef00d" });
-      mockGetRemoteHostClient.mockReturnValue({ resolveHostBaseRef: mockResolveHostBaseRef });
+      mockGetRemoteHostClient.mockReturnValue({ git: { baseRef: mockResolveHostBaseRef } });
 
       const result = await resolveHostBaseRef(fakeApp, "remote-host-1", "/remote/project");
 
@@ -226,9 +236,9 @@ describe("host-git.ts", () => {
 
     it("remote: an unreachable host maps to reason 'unreachable'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveHostBaseRef: vi
-          .fn()
-          .mockRejectedValue(new HostUnreachableError("h1", new Error("timeout"))),
+        git: {
+          baseRef: vi.fn().mockRejectedValue(new HostUnreachableError("h1", new Error("timeout"))),
+        },
       });
 
       const result = await resolveHostBaseRef(fakeApp, "remote-host-1", "/remote/project");
@@ -239,9 +249,9 @@ describe("host-git.ts", () => {
 
     it("remote: a busy host maps to reason 'busy' with retryable flag", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveHostBaseRef: vi
-          .fn()
-          .mockRejectedValue(new HostBusyError("h1", new Error("concurrency cap"))),
+        git: {
+          baseRef: vi.fn().mockRejectedValue(new HostBusyError("h1", new Error("concurrency cap"))),
+        },
       });
 
       const result = await resolveHostBaseRef(fakeApp, "remote-host-1", "/remote/project");
@@ -262,7 +272,7 @@ describe("host-git.ts", () => {
 
     it("remote: proxies the push (and its token) to the remote client", async () => {
       const mockResolvePushBranch = vi.fn().mockResolvedValue({ ok: true });
-      mockGetRemoteHostClient.mockReturnValue({ resolvePushBranch: mockResolvePushBranch });
+      mockGetRemoteHostClient.mockReturnValue({ git: { pushBranch: mockResolvePushBranch } });
 
       const result = await pushHostBranch(
         fakeApp,
@@ -284,7 +294,7 @@ describe("host-git.ts", () => {
       const mockResolvePushBranch = vi
         .fn()
         .mockResolvedValue({ ok: false, detail: "non-fast-forward" });
-      mockGetRemoteHostClient.mockReturnValue({ resolvePushBranch: mockResolvePushBranch });
+      mockGetRemoteHostClient.mockReturnValue({ git: { pushBranch: mockResolvePushBranch } });
 
       const result = await pushHostBranch(
         fakeApp,
@@ -299,7 +309,9 @@ describe("host-git.ts", () => {
 
     it("remote: an old agent build (404) maps to reason 'unsupported'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolvePushBranch: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        git: {
+          pushBranch: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        },
       });
 
       const result = await pushHostBranch(
@@ -339,7 +351,7 @@ describe("host-git.ts", () => {
 
     it("remote: proxies to the remote client's own per-file diff route, unwrapping {patch}", async () => {
       const mockResolveGitFileDiff = vi.fn().mockResolvedValue({ patch: "diff text" });
-      mockGetRemoteHostClient.mockReturnValue({ resolveGitFileDiff: mockResolveGitFileDiff });
+      mockGetRemoteHostClient.mockReturnValue({ git: { fileDiff: mockResolveGitFileDiff } });
 
       const result = await resolveHostFileDiff(
         fakeApp,
@@ -354,9 +366,9 @@ describe("host-git.ts", () => {
 
     it("remote: an unreachable host maps to reason 'unreachable'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveGitFileDiff: vi
-          .fn()
-          .mockRejectedValue(new HostUnreachableError("h1", new Error("timeout"))),
+        git: {
+          fileDiff: vi.fn().mockRejectedValue(new HostUnreachableError("h1", new Error("timeout"))),
+        },
       });
 
       const result = await resolveHostFileDiff(fakeApp, "remote-host-1", "/x", "AGENTS.md");
@@ -387,7 +399,9 @@ describe("host-git.ts", () => {
     it("remote: proxies the message to the remote client's own commit-wip route", async () => {
       const mockResolveCommitWipChanges = vi.fn().mockResolvedValue({ committed: true });
       mockGetRemoteHostClient.mockReturnValue({
-        resolveCommitWipChanges: mockResolveCommitWipChanges,
+        git: {
+          commitWipChanges: mockResolveCommitWipChanges,
+        },
       });
 
       const result = await commitHostWipChanges(
@@ -408,7 +422,9 @@ describe("host-git.ts", () => {
 
     it("remote: a git-level 'nothing to commit' no-op surfaces as ok:true with the inner committed:false — not conflated with a transport failure", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveCommitWipChanges: vi.fn().mockResolvedValue({ committed: false }),
+        git: {
+          commitWipChanges: vi.fn().mockResolvedValue({ committed: false }),
+        },
       });
 
       const result = await commitHostWipChanges(fakeApp, "remote-host-1", "/remote/worktree");
@@ -418,7 +434,9 @@ describe("host-git.ts", () => {
 
     it("remote: an old agent build (404) maps to reason 'unsupported'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveCommitWipChanges: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        git: {
+          commitWipChanges: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        },
       });
 
       const result = await commitHostWipChanges(fakeApp, "remote-host-1", "/remote/worktree");
@@ -456,9 +474,9 @@ describe("host-git.ts", () => {
       expect(result).toEqual({ ok: true, value: null });
     });
 
-    it("remote: proxies to the remote client's resolveGitHubRepo", async () => {
+    it("remote: proxies to the remote client's git.githubRepo", async () => {
       const mockResolveGitHubRepo = vi.fn().mockResolvedValue({ owner: "acme", repo: "widgets" });
-      mockGetRemoteHostClient.mockReturnValue({ resolveGitHubRepo: mockResolveGitHubRepo });
+      mockGetRemoteHostClient.mockReturnValue({ git: { githubRepo: mockResolveGitHubRepo } });
 
       const result = await resolveRepoRefResult(fakeApp, {
         cwd: "/remote/project",
@@ -471,9 +489,11 @@ describe("host-git.ts", () => {
 
     it("remote: an unreachable host maps to reason 'unreachable', not a thrown error", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveGitHubRepo: vi
-          .fn()
-          .mockRejectedValue(new HostUnreachableError("h1", new Error("ECONNREFUSED"))),
+        git: {
+          githubRepo: vi
+            .fn()
+            .mockRejectedValue(new HostUnreachableError("h1", new Error("ECONNREFUSED"))),
+        },
       });
 
       const result = await resolveRepoRefResult(fakeApp, {
@@ -487,7 +507,9 @@ describe("host-git.ts", () => {
 
     it("remote: an old agent build (404) maps to reason 'unsupported'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveGitHubRepo: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        git: {
+          githubRepo: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        },
       });
 
       const result = await resolveRepoRefResult(fakeApp, {
@@ -523,9 +545,11 @@ describe("host-git.ts", () => {
 
     it("remote: collapses ok:false (any reason) to null, matching the pre-move bare catch's behavior", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        resolveGitHubRepo: vi
-          .fn()
-          .mockRejectedValue(new HostUnreachableError("h1", new Error("timeout"))),
+        git: {
+          githubRepo: vi
+            .fn()
+            .mockRejectedValue(new HostUnreachableError("h1", new Error("timeout"))),
+        },
       });
 
       const result = await resolveRepoRef(fakeApp, {

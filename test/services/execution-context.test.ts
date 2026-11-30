@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { spyOnRemoteGit } from "../helpers/remote-git-spy.js";
 import { eq } from "drizzle-orm";
 import os from "node:os";
 import path from "node:path";
@@ -7,7 +8,7 @@ import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
 import { resolveExecutionContext } from "../../src/services/execution-context.js";
-import { HostRequestError, RemoteHostClient } from "../../src/services/remote-host-client.js";
+import { HostRequestError } from "../../src/services/remote-host-client.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
 const tmpDb = path.join(os.tmpdir(), `execution-context-test-${process.pid}.db`);
@@ -105,7 +106,7 @@ describe("resolveExecutionContext", () => {
       context: { hostId: b, cwd: "/srv/other/p/sub", checkoutRoot: "/srv/other/p" },
     });
     // the project's own path is NOT a valid root on host B
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue({
+    spyOnRemoteGit("branches").mockResolvedValue({
       branches: [],
       worktrees: [],
       remoteBranches: [],
@@ -141,7 +142,7 @@ describe("resolveExecutionContext", () => {
       context: { hostId: w, platform: "win32", checkoutRoot: "C:\\Work\\Proj" },
     });
     const sibling = addSession(projectId, "C:\\Work\\Proj2", w);
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue({
+    spyOnRemoteGit("branches").mockResolvedValue({
       branches: [],
       worktrees: [],
       remoteBranches: [],
@@ -157,7 +158,7 @@ describe("resolveExecutionContext", () => {
   it("accepts a remote sibling worktree the agent lists, and refuses an unlisted one", async () => {
     const b = await addHost();
     const projectId = addProject({ cwd: "/srv/repo", hostId: b });
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue({
+    spyOnRemoteGit("branches").mockResolvedValue({
       branches: [],
       worktrees: [{ path: "/srv/repo-wt/feat", branch: "feat", isMain: false }] as never,
       remoteBranches: [],
@@ -177,7 +178,7 @@ describe("resolveExecutionContext", () => {
   it("is host_unavailable when the remote host can't be reached, with no fallback", async () => {
     const b = await addHost();
     const projectId = addProject({ cwd: "/srv/repo", hostId: b });
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockRejectedValue(new Error("down"));
+    spyOnRemoteGit("branches").mockRejectedValue(new Error("down"));
     const sessionId = addSession(projectId, "/srv/repo-wt", null);
     expect(await resolveExecutionContext(app, { projectId, sessionId })).toMatchObject({
       ok: false,
@@ -188,7 +189,7 @@ describe("resolveExecutionContext", () => {
   it("is invalid_context (not unreachable) when the agent answers 400, with its parsed reason", async () => {
     const b = await addHost();
     const projectId = addProject({ cwd: "/srv/repo", hostId: b });
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockRejectedValue(
+    spyOnRemoteGit("branches").mockRejectedValue(
       new HostRequestError(
         b,
         400,
@@ -207,9 +208,7 @@ describe("resolveExecutionContext", () => {
   it("is host_unavailable (check the token) when the agent answers 401", async () => {
     const b = await addHost();
     const projectId = addProject({ cwd: "/srv/repo", hostId: b });
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockRejectedValue(
-      new HostRequestError(b, 401, "unauthorized"),
-    );
+    spyOnRemoteGit("branches").mockRejectedValue(new HostRequestError(b, 401, "unauthorized"));
     const sessionId = addSession(projectId, "/srv/repo-wt", null);
     expect(await resolveExecutionContext(app, { projectId, sessionId })).toMatchObject({
       ok: false,
@@ -230,9 +229,7 @@ describe("resolveExecutionContext", () => {
   it("is unsupported when the agent predates worktree listing", async () => {
     const b = await addHost();
     const projectId = addProject({ cwd: "/srv/repo", hostId: b });
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockRejectedValue(
-      new HostRequestError("nf", 404, ""),
-    );
+    spyOnRemoteGit("branches").mockRejectedValue(new HostRequestError("nf", 404, ""));
     const sessionId = addSession(projectId, "/srv/repo-wt", null);
     expect(await resolveExecutionContext(app, { projectId, sessionId })).toMatchObject({
       ok: false,

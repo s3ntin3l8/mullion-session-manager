@@ -247,7 +247,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
      * remote-hosted task. Mirrors /internal/git-worktree/resume's
      * `WorktreeResult | null` shape; `null` (not thrown) means the resume
      * failed for a git-level reason, same "not applicable, not unreachable"
-     * posture as the client's resolveCreateWorktree.
+     * posture as the client's git.createWorktree.
      *
      * Issue #3194 — `opts.fromOrigin` asks the agent to fetch the branch from
      * `origin` when it does not have it locally: a retry re-placed onto this
@@ -517,7 +517,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
     /** Fetches the scrollback replay buffer (Phase 4, #187) from whichever
      * agent actually runs this session's PTY, base64-decoded back into a
      * Buffer here so callers (session-backend.ts's RemoteBackend) never see
-     * the wire encoding. Mirrors resolveGitStatus/resolveGitBranch's plain-GET
+     * the wire encoding. Mirrors git.status/git.branch's plain-GET
      * shape — no request body, cwd-free (the agent resolves scrollback by
      * session id alone via its own app.pty). */
     async scrollback(id: string): Promise<Buffer> {

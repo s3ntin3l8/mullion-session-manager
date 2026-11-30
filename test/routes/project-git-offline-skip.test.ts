@@ -9,7 +9,8 @@ import { buildApp } from "../../src/app.js";
 import * as remoteHostClient from "../../src/services/remote-host-client.js";
 import { resetHostWarnThrottle } from "../../src/services/host-warn-throttle.js";
 
-type Client = Record<string, ReturnType<typeof vi.fn>>;
+// The git calls live on the client's `git` facet.
+type Client = { git: Record<string, ReturnType<typeof vi.fn>> };
 
 // `object`: a fake may nest a facet (`config: { … }`).
 function stubClient(client: object) {
@@ -64,8 +65,10 @@ describe("batch git polls skip an offline host (#2991)", () => {
       const { hostId, projectId, sessionId } = await seed(app);
       app.hostHeartbeatTracker?.markOffline(hostId);
       const client: Client = {
-        resolveGitStatus: vi.fn().mockResolvedValue(STATUS),
-        resolveGitDiffStats: vi.fn().mockResolvedValue(DIFF),
+        git: {
+          status: vi.fn().mockResolvedValue(STATUS),
+          diffStats: vi.fn().mockResolvedValue(DIFF),
+        },
       };
       stubClient(client);
 
@@ -79,8 +82,8 @@ describe("batch git polls skip an offline host (#2991)", () => {
         url: `/api/projects/git-diff-stats?sessionIds=${sessionId}`,
       });
       expect(diffs.json()).toEqual({});
-      expect(client.resolveGitStatus).not.toHaveBeenCalled();
-      expect(client.resolveGitDiffStats).not.toHaveBeenCalled();
+      expect(client.git.status).not.toHaveBeenCalled();
+      expect(client.git.diffStats).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
@@ -91,8 +94,10 @@ describe("batch git polls skip an offline host (#2991)", () => {
     try {
       const { projectId, sessionId } = await seed(app);
       const client: Client = {
-        resolveGitStatus: vi.fn().mockResolvedValue(STATUS),
-        resolveGitDiffStats: vi.fn().mockResolvedValue(DIFF),
+        git: {
+          status: vi.fn().mockResolvedValue(STATUS),
+          diffStats: vi.fn().mockResolvedValue(DIFF),
+        },
       };
       stubClient(client);
 
@@ -107,7 +112,7 @@ describe("batch git polls skip an offline host (#2991)", () => {
         method: "GET",
         url: `/api/projects/git-diff-stats?sessionIds=${sessionId}`,
       });
-      expect(client.resolveGitDiffStats).toHaveBeenCalledTimes(1);
+      expect(client.git.diffStats).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
     }
@@ -119,14 +124,14 @@ describe("batch git polls skip an offline host (#2991)", () => {
       const { hostId, sessionId } = await seed(app);
       app.hostHeartbeatTracker?.recordFailure(hostId);
       expect(app.hostHeartbeatTracker?.getHealth(hostId).status).toBe("degraded");
-      const client: Client = { resolveGitDiffStats: vi.fn().mockResolvedValue(DIFF) };
+      const client: Client = { git: { diffStats: vi.fn().mockResolvedValue(DIFF) } };
       stubClient(client);
       const res = await app.inject({
         method: "GET",
         url: `/api/projects/git-diff-stats?sessionIds=${sessionId}`,
       });
       expect(Object.keys(res.json() as object)).toHaveLength(1);
-      expect(client.resolveGitDiffStats).toHaveBeenCalledTimes(1);
+      expect(client.git.diffStats).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
     }
@@ -138,10 +143,10 @@ describe("batch git polls skip an offline host (#2991)", () => {
       const { hostId, projectId, cwd } = await seed(app);
       app.hostHeartbeatTracker?.markOffline(hostId);
       const client: Client = {
-        resolveGitBranches: vi
-          .fn()
-          .mockResolvedValue({ branches: [], worktrees: [], remoteBranches: [] }),
-        resolveGitHubRepo: vi.fn().mockResolvedValue(null),
+        git: {
+          branches: vi.fn().mockResolvedValue({ branches: [], worktrees: [], remoteBranches: [] }),
+          githubRepo: vi.fn().mockResolvedValue(null),
+        },
       };
       stubClient(client);
       const res = await app.inject({
@@ -152,10 +157,9 @@ describe("batch git polls skip an offline host (#2991)", () => {
       const body = res.json() as { branches: object; prs: object };
       expect(body.branches).toEqual({});
       expect(body.prs).toEqual({});
-      const asked = [
-        ...client.resolveGitBranches.mock.calls,
-        ...client.resolveGitHubRepo.mock.calls,
-      ].map(([c]) => c);
+      const asked = [...client.git.branches.mock.calls, ...client.git.githubRepo.mock.calls].map(
+        ([c]) => c,
+      );
       expect(asked).not.toContain(cwd);
     } finally {
       await app.close();
@@ -166,18 +170,18 @@ describe("batch git polls skip an offline host (#2991)", () => {
     const app = await buildApp();
     try {
       const { hostId, sessionId } = await seed(app);
-      const client: Client = { resolveGitDiffStats: vi.fn().mockResolvedValue(DIFF) };
+      const client: Client = { git: { diffStats: vi.fn().mockResolvedValue(DIFF) } };
       stubClient(client);
       const url = `/api/projects/git-diff-stats?sessionIds=${sessionId}`;
 
       app.hostHeartbeatTracker?.markOffline(hostId);
       await app.inject({ method: "GET", url });
-      expect(client.resolveGitDiffStats).not.toHaveBeenCalled();
+      expect(client.git.diffStats).not.toHaveBeenCalled();
 
       app.hostHeartbeatTracker?.recordSuccess(hostId);
       const res = await app.inject({ method: "GET", url });
       expect(Object.keys(res.json() as object)).toHaveLength(1);
-      expect(client.resolveGitDiffStats).toHaveBeenCalledTimes(1);
+      expect(client.git.diffStats).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
     }
@@ -195,7 +199,7 @@ describe("GET /api/projects skips an offline remote host (#2991)", () => {
       const { hostId, projectId, cwd } = await seed(app);
       app.hostHeartbeatTracker?.markOffline(hostId);
       const client = {
-        resolveGitBranch: vi.fn().mockResolvedValue("main"),
+        git: { branch: vi.fn().mockResolvedValue("main") },
         config: { existingRuleFileNames: vi.fn().mockResolvedValue(["CLAUDE.md"]) },
       };
       stubClient(client);
@@ -208,7 +212,7 @@ describe("GET /api/projects skips an offline remote host (#2991)", () => {
       // Other remote projects seeded by earlier tests are still asked; this
       // project's own cwd must not be.
       const askedCwds = [
-        ...client.resolveGitBranch.mock.calls,
+        ...client.git.branch.mock.calls,
         ...client.config.existingRuleFileNames.mock.calls,
       ].map(([c]) => c);
       expect(askedCwds).not.toContain(cwd);
@@ -222,7 +226,7 @@ describe("GET /api/projects skips an offline remote host (#2991)", () => {
     try {
       const { projectId } = await seed(app);
       const client = {
-        resolveGitBranch: vi.fn().mockResolvedValue("main"),
+        git: { branch: vi.fn().mockResolvedValue("main") },
         config: { existingRuleFileNames: vi.fn().mockResolvedValue(["CLAUDE.md"]) },
       };
       stubClient(client);

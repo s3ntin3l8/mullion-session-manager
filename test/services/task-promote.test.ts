@@ -186,6 +186,20 @@ function baseProject(overrides: Partial<typeof projects.$inferSelect> = {}) {
   } as typeof projects.$inferSelect;
 }
 
+// A remote task worktree's clean `git.status` read.
+const CLEAN_REMOTE_STATUS = {
+  isRepo: true,
+  status: {
+    branch: "mullion/task-1",
+    hash: "abc123",
+    ahead: 0,
+    behind: 0,
+    files: [],
+    isClean: true,
+    hasConflicts: false,
+  },
+};
+
 describe("promoteTaskToPR", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -207,20 +221,11 @@ describe("promoteTaskToPR", () => {
 
   it("#484 — promotes a remote-hosted task through the remote host proxy", async () => {
     const mockClient = {
-      resolveGitStatus: vi.fn().mockResolvedValue({
-        isRepo: true,
-        status: {
-          branch: "mullion/task-1",
-          hash: "abc123",
-          ahead: 0,
-          behind: 0,
-          files: [],
-          isClean: true,
-          hasConflicts: false,
-        },
-      }),
-      resolveHostBaseRef: vi.fn().mockResolvedValue({ baseRef: "main", sha: null }),
-      resolvePushBranch: vi.fn().mockResolvedValue({ ok: true }),
+      git: {
+        status: vi.fn().mockResolvedValue(CLEAN_REMOTE_STATUS),
+        baseRef: vi.fn().mockResolvedValue({ baseRef: "main", sha: null }),
+        pushBranch: vi.fn().mockResolvedValue({ ok: true }),
+      },
     };
     mockGetRemoteHostClient.mockReturnValue(mockClient);
 
@@ -234,12 +239,12 @@ describe("promoteTaskToPR", () => {
     );
 
     expect(result).toMatchObject({ ok: true, prNumber: 9 });
-    expect(mockClient.resolveGitStatus).toHaveBeenCalledWith(
+    expect(mockClient.git.status).toHaveBeenCalledWith(
       "/remote/project/.mullion-worktrees/mullion-task-1",
       { fresh: true },
     );
-    expect(mockClient.resolveHostBaseRef).toHaveBeenCalledWith("/remote/project");
-    expect(mockClient.resolvePushBranch).toHaveBeenCalledWith(
+    expect(mockClient.git.baseRef).toHaveBeenCalledWith("/remote/project");
+    expect(mockClient.git.pushBranch).toHaveBeenCalledWith(
       "/remote/project/.mullion-worktrees/mullion-task-1",
       "mullion/task-1",
       "ghp_token",
@@ -249,7 +254,9 @@ describe("promoteTaskToPR", () => {
 
   it("#484 — surfaces remote-not-supported (not a generic failure) when the host's agent build predates the promotion proxy routes", async () => {
     mockGetRemoteHostClient.mockReturnValue({
-      resolveGitStatus: vi.fn().mockRejectedValue(new HostRequestError("remote-host-1", 404, "")),
+      git: {
+        status: vi.fn().mockRejectedValue(new HostRequestError("remote-host-1", 404, "")),
+      },
     });
 
     const result = await promoteTaskToPR(
@@ -270,9 +277,11 @@ describe("promoteTaskToPR", () => {
 
   it("#484 — surfaces a retryable push-failed (not remote-not-supported) when the host is merely unreachable", async () => {
     mockGetRemoteHostClient.mockReturnValue({
-      resolveGitStatus: vi
-        .fn()
-        .mockRejectedValue(new HostUnreachableError("remote-host-1", new Error("ECONNREFUSED"))),
+      git: {
+        status: vi
+          .fn()
+          .mockRejectedValue(new HostUnreachableError("remote-host-1", new Error("ECONNREFUSED"))),
+      },
     });
 
     const result = await promoteTaskToPR(
@@ -291,28 +300,19 @@ describe("promoteTaskToPR", () => {
   });
 
   // Independent review, PR #590 — every prior remote-hosted push test in
-  // this file mocks resolvePushBranch as a success (or fails earlier, at
-  // resolveGitStatus/resolveHostBaseRef); pushForPromotion's own transport-
+  // this file mocks git.pushBranch as a success (or fails earlier, at
+  // git.status/git.baseRef); pushForPromotion's own transport-
   // failure branches (host-git.ts's pushHostBranch returning ok:false, as
   // opposed to a git-level push failure) had no coverage until now.
   it("#484 — surfaces push-failed when the push itself hits an unreachable host, after status/base-ref both succeeded", async () => {
     mockGetRemoteHostClient.mockReturnValue({
-      resolveGitStatus: vi.fn().mockResolvedValue({
-        isRepo: true,
-        status: {
-          branch: "mullion/task-1",
-          hash: "abc123",
-          ahead: 0,
-          behind: 0,
-          files: [],
-          isClean: true,
-          hasConflicts: false,
-        },
-      }),
-      resolveHostBaseRef: vi.fn().mockResolvedValue({ baseRef: "main", sha: null }),
-      resolvePushBranch: vi
-        .fn()
-        .mockRejectedValue(new HostUnreachableError("remote-host-1", new Error("ECONNREFUSED"))),
+      git: {
+        status: vi.fn().mockResolvedValue(CLEAN_REMOTE_STATUS),
+        baseRef: vi.fn().mockResolvedValue({ baseRef: "main", sha: null }),
+        pushBranch: vi
+          .fn()
+          .mockRejectedValue(new HostUnreachableError("remote-host-1", new Error("ECONNREFUSED"))),
+      },
     });
 
     const result = await promoteTaskToPR(
@@ -335,20 +335,11 @@ describe("promoteTaskToPR", () => {
 
   it("#484 — surfaces push-failed (not remote-not-supported) when the push route itself is version-skewed", async () => {
     mockGetRemoteHostClient.mockReturnValue({
-      resolveGitStatus: vi.fn().mockResolvedValue({
-        isRepo: true,
-        status: {
-          branch: "mullion/task-1",
-          hash: "abc123",
-          ahead: 0,
-          behind: 0,
-          files: [],
-          isClean: true,
-          hasConflicts: false,
-        },
-      }),
-      resolveHostBaseRef: vi.fn().mockResolvedValue({ baseRef: "main", sha: null }),
-      resolvePushBranch: vi.fn().mockRejectedValue(new HostRequestError("remote-host-1", 404, "")),
+      git: {
+        status: vi.fn().mockResolvedValue(CLEAN_REMOTE_STATUS),
+        baseRef: vi.fn().mockResolvedValue({ baseRef: "main", sha: null }),
+        pushBranch: vi.fn().mockRejectedValue(new HostRequestError("remote-host-1", 404, "")),
+      },
     });
 
     const result = await promoteTaskToPR(
@@ -1701,20 +1692,11 @@ describe("openDraftPRForTask", () => {
 
   it("#484 — opens a draft PR for a remote-hosted task through the remote host proxy", async () => {
     const mockClient = {
-      resolveGitStatus: vi.fn().mockResolvedValue({
-        isRepo: true,
-        status: {
-          branch: "mullion/task-1",
-          hash: "abc123",
-          ahead: 0,
-          behind: 0,
-          files: [],
-          isClean: true,
-          hasConflicts: false,
-        },
-      }),
-      resolveHostBaseRef: vi.fn().mockResolvedValue({ baseRef: "main", sha: null }),
-      resolvePushBranch: vi.fn().mockResolvedValue({ ok: true }),
+      git: {
+        status: vi.fn().mockResolvedValue(CLEAN_REMOTE_STATUS),
+        baseRef: vi.fn().mockResolvedValue({ baseRef: "main", sha: null }),
+        pushBranch: vi.fn().mockResolvedValue({ ok: true }),
+      },
     };
     mockGetRemoteHostClient.mockReturnValue(mockClient);
 
@@ -1738,7 +1720,9 @@ describe("openDraftPRForTask", () => {
 
   it("#484 — surfaces remote-not-supported without recording a sync error, when the host's agent build predates the proxy routes (version skew, not a real sync problem)", async () => {
     mockGetRemoteHostClient.mockReturnValue({
-      resolveGitStatus: vi.fn().mockRejectedValue(new HostRequestError("remote-host-1", 404, "")),
+      git: {
+        status: vi.fn().mockRejectedValue(new HostRequestError("remote-host-1", 404, "")),
+      },
     });
 
     const result = await openDraftPRForTask(

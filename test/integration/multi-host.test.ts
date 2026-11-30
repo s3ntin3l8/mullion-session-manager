@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { spyOnRemoteGit, restoreRemoteGitSpies } from "../helpers/remote-git-spy.js";
 import os from "node:os";
 import path from "node:path";
 import type { Socket } from "node:net";
@@ -783,7 +784,7 @@ describe("multi-host proxy (issue #26)", () => {
 // singletons AND the temp filesystem (see git-worktree.ts's own doc comment
 // on why those are process-wide, not app-scoped). The directory would
 // appear and disappear identically either way. So this test asserts the
-// MECHANISM — spying on RemoteHostClient.prototype's resolve* methods —
+// MECHANISM — spying on RemoteHostClient's git facet methods —
 // alongside the filesystem outcome, not the filesystem outcome alone.
 describe("multi-host dock-preview worktrees (issue #345)", () => {
   let agent: Awaited<ReturnType<typeof buildAndListen>>;
@@ -841,15 +842,8 @@ describe("multi-host dock-preview worktrees (issue #345)", () => {
   });
 
   it("creates the preview worktree on the AGENT (via RemoteHostClient, not local git), and cleans it up on DELETE", async () => {
-    const remoteHostClientModule = await import("../../src/services/remote-host-client.js");
-    const checkoutSpy = vi.spyOn(
-      remoteHostClientModule.RemoteHostClient.prototype,
-      "resolveCheckoutBranchWorktree",
-    );
-    const removeSpy = vi.spyOn(
-      remoteHostClientModule.RemoteHostClient.prototype,
-      "resolveRemoveWorktree",
-    );
+    const checkoutSpy = spyOnRemoteGit("checkoutBranchWorktree");
+    const removeSpy = spyOnRemoteGit("removeWorktree");
 
     const created = await primary.app.inject({
       method: "POST",
@@ -891,8 +885,7 @@ describe("multi-host dock-preview worktrees (issue #345)", () => {
       }).toString(),
     ).toBe("");
 
-    checkoutSpy.mockRestore();
-    removeSpy.mockRestore();
+    restoreRemoteGitSpies();
   });
 });
 

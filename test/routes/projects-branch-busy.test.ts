@@ -5,7 +5,7 @@ import { buildApp } from "../../src/app.js";
 import { HostBusyError } from "../../src/services/remote-host-errors.js";
 
 describe("POST /api/projects/:id guarded branch operations on a busy host", () => {
-  it("503s retryable when resolveGitBranches fails because the host is busy", async () => {
+  it("503s retryable when git.branches fails because the host is busy", async () => {
     const app = await buildApp();
     try {
       app.db
@@ -20,9 +20,11 @@ describe("POST /api/projects/:id guarded branch operations on a busy host", () =
 
       const remoteHostClientModule = await import("../../src/services/remote-host-client.js");
       const clientSpy = vi.spyOn(remoteHostClientModule, "getRemoteHostClient").mockReturnValue({
-        resolveGitBranches: vi
-          .fn()
-          .mockRejectedValue(new HostBusyError("busy-host", new Error("slot cap"))),
+        git: {
+          branches: vi
+            .fn()
+            .mockRejectedValue(new HostBusyError("busy-host", new Error("slot cap"))),
+        },
       } as never);
 
       try {
@@ -56,7 +58,9 @@ describe("POST /api/projects/:id guarded branch operations on a busy host", () =
 
       const remoteHostClientModule = await import("../../src/services/remote-host-client.js");
       const clientSpy = vi.spyOn(remoteHostClientModule, "getRemoteHostClient").mockReturnValue({
-        resolveGitBranches: vi.fn().mockResolvedValue({ branches: [], worktrees: [] }),
+        git: {
+          branches: vi.fn().mockResolvedValue({ branches: [], worktrees: [] }),
+        },
       } as never);
       const sessionBackendModule = await import("../../src/services/session-backend.js");
       const backendSpy = vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue({

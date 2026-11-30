@@ -129,7 +129,7 @@ function load(
   if (running) return running;
   const generation = cache.generation;
   const request = (async () => {
-    const listed = await getRemoteHostClient(app, hostId).resolveGitBranches(root);
+    const listed = await getRemoteHostClient(app, hostId).git.branches(root);
     const paths = listed?.worktrees.map((wt) => wt.path) ?? [];
     // A worktree change that landed while this listing was in flight makes
     // it describe the agent as it was — do not cache it.
