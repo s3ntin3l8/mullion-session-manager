@@ -12,14 +12,7 @@ import { overrideDefaultRequestTimeoutForTests } from "../../src/services/remote
 import { redeemPairingCode } from "../../src/services/agent-pairing-redeem.js";
 import { identityStatePath, loadAgentIdentity } from "../../src/services/agent-identity.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
-import {
-  SIGNATURE_HEADER,
-  TIMESTAMP_HEADER,
-  NONCE_HEADER,
-  buildCanonicalString,
-  hashBody,
-  sign,
-} from "../../src/services/request-signature.js";
+import { AGENT_CHANNEL_AUTH_HEADER } from "../../src/services/agent-channel-tunnel.js";
 
 // Two real buildApp() instances in one process — one "agent" (a remote
 // host), one "primary" — proving the whole proxy chain end-to-end: register
@@ -135,6 +128,8 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const { buildApp } = await import("../../src/app.js");
 
+// The primary DB still records a per-host token for a seeded host row; the
+// agent itself never reads it (issue #3618).
 const AGENT_TOKEN = "integration-agent-token";
 const primaryDb = path.join(
   os.tmpdir(),
@@ -177,6 +172,18 @@ async function buildAndListen(env: Record<string, string>, port = 0) {
     ),
     ...env,
   };
+  // Issue #3618 — an agent boots only with a stored machine identity. One
+  // that is not paired against a real primary here gets a seeded identity
+  // and an unreachable primary URL (port 1 fails fast); the test reaches it
+  // over connectTestChannel instead.
+  if (withSessionsDir.MULLION_ROLE === "agent" && !withSessionsDir.MULLION_PRIMARY_URL) {
+    fs.mkdirSync(withSessionsDir.SESSIONS_DIR, { recursive: true });
+    fs.writeFileSync(
+      identityStatePath(withSessionsDir.SESSIONS_DIR),
+      JSON.stringify({ hostId: "seeded-agent-host", machineCredential: "a1".repeat(32) }),
+    );
+    withSessionsDir.MULLION_PRIMARY_URL = "http://127.0.0.1:1";
+  }
   const prev: Record<string, string | undefined> = {};
   for (const key of Object.keys(withSessionsDir)) {
     prev[key] = process.env[key];
@@ -222,7 +229,6 @@ describe("multi-host proxy (issue #26)", () => {
 
     agent = await buildAndListen({
       MULLION_ROLE: "agent",
-      MULLION_AGENT_TOKEN: AGENT_TOKEN,
       PROJECTS_ROOTS: os.tmpdir(),
     });
     primary = await buildAndListen({ DATABASE_URL: `file:${primaryDb}` });
@@ -554,7 +560,7 @@ describe("multi-host proxy (issue #26)", () => {
         const res = await agent.app.inject({
           method: "GET",
           url: `/internal/dev-server-status?port=${address.port}&scheme=http`,
-          headers: { authorization: `Bearer ${AGENT_TOKEN}` },
+          headers: { [AGENT_CHANNEL_AUTH_HEADER]: agent.app.agentChannelRequestToken },
         });
         expect(res.statusCode).toBe(200);
         expect(res.json()).toEqual({ online: true });
@@ -808,7 +814,6 @@ describe("multi-host dock-preview worktrees (issue #345)", () => {
 
     agent = await buildAndListen({
       MULLION_ROLE: "agent",
-      MULLION_AGENT_TOKEN: AGENT_TOKEN,
       PROJECTS_ROOTS: repoRoot,
     });
     primary = await buildAndListen({
@@ -1062,7 +1067,9 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
     }
   });
 
-  it("an agent's own current session id IS accepted as an inbound /internal/* bearer token once registered — but ONLY when properly signed (issue #249 / roadmap 7.5)", async () => {
+  // Issue #3618 — the registered session no longer authenticates anything
+  // inbound: the agent accepts /internal/* only from its outbound channel.
+  it("rejects the agent's own current session id as an inbound /internal/* bearer token", async () => {
     const agentPort = await reserveFreePort();
     const sessionsDir = await pairAgent({
       label: "ws-reg-1",
@@ -1080,116 +1087,31 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
     );
     try {
       await waitUntil(() => agent.app.agentSession !== undefined);
-      const { sessionId, sessionSecret } = agent.app.agentSession!;
-
-      // The discriminating case (Hermes/advisor's own framing): a session id
-      // presented as a bare bearer token, with NO signature headers at all,
-      // must be rejected — this is what actually separates "signature
-      // required whenever a session credential matched" from a
-      // presence-driven check a leaked session id could just omit.
-      const unsigned = await agent.app.inject({
+      const { sessionId } = agent.app.agentSession!;
+      const res = await agent.app.inject({
         method: "GET",
         url: "/internal/discover",
         headers: { authorization: `Bearer ${sessionId}` },
       });
-      expect(unsigned.statusCode).toBe(401);
-
-      // Correctly signed, it IS accepted — proving the session id is a
-      // genuinely valid credential, not that the route is unreachable.
-      const timestamp = String(Date.now());
-      const nonce = "test-nonce-1";
-      const canonicalString = buildCanonicalString({
-        method: "GET",
-        requestTarget: "/internal/discover",
-        timestamp,
-        nonce,
-        bodyHashed: true,
-        bodyHash: hashBody(""),
-      });
-      const signed = await agent.app.inject({
+      expect(res.statusCode).toBe(401);
+      // The channel replay token is what does work.
+      const ok = await agent.app.inject({
         method: "GET",
         url: "/internal/discover",
-        headers: {
-          authorization: `Bearer ${sessionId}`,
-          [SIGNATURE_HEADER]: sign(sessionSecret, canonicalString),
-          [TIMESTAMP_HEADER]: timestamp,
-          [NONCE_HEADER]: nonce,
-        },
+        headers: { [AGENT_CHANNEL_AUTH_HEADER]: agent.app.agentChannelRequestToken },
       });
-      expect(signed.statusCode).toBe(200);
-
-      // The SAME nonce replayed must be rejected, even though the signature
-      // itself is still valid.
-      const replayed = await agent.app.inject({
-        method: "GET",
-        url: "/internal/discover",
-        headers: {
-          authorization: `Bearer ${sessionId}`,
-          [SIGNATURE_HEADER]: sign(sessionSecret, canonicalString),
-          [TIMESTAMP_HEADER]: timestamp,
-          [NONCE_HEADER]: nonce,
-        },
-      });
-      expect(replayed.statusCode).toBe(401);
-
-      // A structurally-valid-looking but wrong-secret signature must be
-      // rejected too — not just obviously-garbage input.
-      const forgedCanonical = buildCanonicalString({
-        method: "GET",
-        requestTarget: "/internal/discover",
-        timestamp: String(Date.now()),
-        nonce: "test-nonce-forged",
-        bodyHashed: true,
-        bodyHash: hashBody(""),
-      });
-      const forged = await agent.app.inject({
-        method: "GET",
-        url: "/internal/discover",
-        headers: {
-          authorization: `Bearer ${sessionId}`,
-          [SIGNATURE_HEADER]: sign("wrong-secret-entirely", forgedCanonical),
-          [TIMESTAMP_HEADER]: String(Date.now()),
-          [NONCE_HEADER]: "test-nonce-forged",
-        },
-      });
-      expect(forged.statusCode).toBe(401);
-
-      // A stale timestamp, correctly signed for THAT stale timestamp, must
-      // still be rejected — the drift window is enforced regardless of
-      // signature validity.
-      const staleTimestamp = String(Date.now() - 60_000);
-      const staleNonce = "test-nonce-stale";
-      const staleCanonical = buildCanonicalString({
-        method: "GET",
-        requestTarget: "/internal/discover",
-        timestamp: staleTimestamp,
-        nonce: staleNonce,
-        bodyHashed: true,
-        bodyHash: hashBody(""),
-      });
-      const stale = await agent.app.inject({
-        method: "GET",
-        url: "/internal/discover",
-        headers: {
-          authorization: `Bearer ${sessionId}`,
-          [SIGNATURE_HEADER]: sign(sessionSecret, staleCanonical),
-          [TIMESTAMP_HEADER]: staleTimestamp,
-          [NONCE_HEADER]: staleNonce,
-        },
-      });
-      expect(stale.statusCode).toBe(401);
+      expect(ok.statusCode).toBe(200);
     } finally {
       await agent.app.close();
     }
   });
 
-  it("a manually-registered static-token host is completely unaffected by any of this (regression)", async () => {
-    // No MULLION_PRIMARY_URL and no identity at all — the exact shape of "a
-    // manual host today," proving agentEnrollmentPlugin's early return leaves
-    // this path byte-for-byte unchanged.
+  it("a host row seeded with a per-host token is still reached over its channel (regression)", async () => {
+    // An agent never paired against this primary (buildAndListen seeds an
+    // identity for an unreachable one): the primary reaches it only over the
+    // channel.
     const agent = await buildAndListen({
       MULLION_ROLE: "agent",
-      MULLION_AGENT_TOKEN: "manual-static-token",
       PROJECTS_ROOTS: os.tmpdir(),
     });
     let disconnect: (() => void) | undefined;
@@ -1222,16 +1144,9 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
     }
   });
 
-  // Issue #249 / roadmap 7.5 — the highest-complexity part of this feature
-  // per the phase plan: 3 of the 5 non-request() signing sites are WS
-  // upgrades, where only the `ws` package's client (not the browser
-  // WebSocket) can carry a signature header, and the signature can only
-  // ever cover the upgrade request itself. This proves the real thing end
-  // to end: RemoteHostClient.streams.attach()'s signature is actually accepted
-  // by internal.ts's real onRequest/preValidation verification, through an
-  // actual WS handshake over the primary's own /ws/terminal proxy — not
-  // just that each side's logic is independently correct in isolation.
-  it("a session-credentialed host's WS terminal attach succeeds through the primary's own /ws/terminal proxy (signed WS upgrade, end to end)", async () => {
+  // The real WS terminal attach, end to end through the primary's own
+  // /ws/terminal proxy and the agent's outbound channel.
+  it("a paired host's WS terminal attach succeeds through the primary's own /ws/terminal proxy (end to end)", async () => {
     const agentPort = await reserveFreePort();
     const sessionsDir = await pairAgent({
       label: "ws-reg-1",
@@ -1295,10 +1210,8 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
         ws.addEventListener("close", () => resolve("close"), { once: true });
         ws.addEventListener("error", () => resolve("close"), { once: true });
       });
-      // A forged/unsigned/wrong signature would have this upgrade rejected
-      // (internal.ts's onRequest fires before the upgrade completes) —
-      // "open" here specifically proves the agent accepted the signature
-      // RemoteHostClient.streams.attach() actually sent.
+      // internal.ts's onRequest fires before the upgrade completes, so
+      // "open" proves the replayed upgrade carried the channel token.
       expect(outcome).toBe("open");
       ws.close();
     } finally {
@@ -1306,16 +1219,12 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
     }
   });
 
-  // Independent review, PR #531: the positive WS-attach test above only
-  // proves a CORRECTLY signed upgrade is accepted; it doesn't prove a
-  // forged/missing one is rejected before attachSocketToSession ever spawns
-  // a session. /internal/ws/attach runs `${SHELL} -lc "<command>"` for any
-  // request bearing a valid credential (docs/multi-host.md) — a bypass here
-  // specifically is arbitrary command execution, so this connects directly
-  // to the agent's own WS endpoint (bypassing RemoteHostClient, which
-  // always signs correctly) to prove a bad signature closes the connection
-  // before any PTY is spawned.
-  it("a session-credentialed agent rejects /internal/ws/attach with a missing or forged signature, without spawning a session", async () => {
+  // /internal/ws/attach runs `${SHELL} -lc "<command>"` for any request
+  // bearing a valid credential (docs/multi-host.md), so this connects
+  // directly to the agent's own WS endpoint to prove a session-id bearer —
+  // bare or with signature headers — closes the connection before any PTY is
+  // spawned (issue #3618).
+  it("a paired agent rejects /internal/ws/attach presenting its session id, without spawning a session", async () => {
     const agentPort = await reserveFreePort();
     const sessionsDir = await pairAgent({
       label: "ws-reg-1",
@@ -1339,45 +1248,24 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
       const query = "id=s-forged&cwd=%2Ftmp&command=bash&cols=80&rows=24";
       const requestTarget = `/internal/ws/attach?${query}`;
 
-      // No signature headers at all — the discriminating case for a WS
-      // upgrade, same as the plain-GET one already covered for HTTP.
-      const unsigned = new NodeWebSocket(`ws://127.0.0.1:${agentPort}${requestTarget}`, {
-        headers: { authorization: `Bearer ${sessionId}` },
-      });
-      const unsignedOutcome = await new Promise<"open" | "close">((resolve) => {
-        unsigned.once("open", () => resolve("open"));
-        unsigned.once("close", () => resolve("close"));
-        unsigned.once("unexpected-response", () => resolve("close"));
-        unsigned.once("error", () => resolve("close"));
-      });
-      expect(unsignedOutcome).toBe("close");
-
-      // Structurally valid but wrong-secret signature.
-      const timestamp = String(Date.now());
-      const nonce = "forged-ws-nonce";
-      const canonicalString = buildCanonicalString({
-        method: "GET",
-        requestTarget,
-        timestamp,
-        nonce,
-        bodyHashed: true,
-        bodyHash: hashBody(""),
-      });
-      const forged = new NodeWebSocket(`ws://127.0.0.1:${agentPort}${requestTarget}`, {
-        headers: {
+      const attempt = async (headers: Record<string, string>) => {
+        const ws = new NodeWebSocket(`ws://127.0.0.1:${agentPort}${requestTarget}`, { headers });
+        return new Promise<"open" | "close">((resolve) => {
+          ws.once("open", () => resolve("open"));
+          ws.once("close", () => resolve("close"));
+          ws.once("unexpected-response", () => resolve("close"));
+          ws.once("error", () => resolve("close"));
+        });
+      };
+      expect(await attempt({ authorization: `Bearer ${sessionId}` })).toBe("close");
+      expect(
+        await attempt({
           authorization: `Bearer ${sessionId}`,
-          [SIGNATURE_HEADER]: sign("wrong-secret-entirely", canonicalString),
-          [TIMESTAMP_HEADER]: timestamp,
-          [NONCE_HEADER]: nonce,
-        },
-      });
-      const forgedOutcome = await new Promise<"open" | "close">((resolve) => {
-        forged.once("open", () => resolve("open"));
-        forged.once("close", () => resolve("close"));
-        forged.once("unexpected-response", () => resolve("close"));
-        forged.once("error", () => resolve("close"));
-      });
-      expect(forgedOutcome).toBe("close");
+          "x-request-signature": "0".repeat(64),
+          "x-request-timestamp": String(Date.now()),
+          "x-request-nonce": "ws-nonce-3618",
+        }),
+      ).toBe("close");
 
       // Neither attempt reached attachSocketToSession's getOrCreate — no
       // new PTY was ever spawned.
@@ -1518,10 +1406,9 @@ describe("graceful agent deregistration (issue #248 / roadmap 7.3)", () => {
     ).toBe(true);
   });
 
-  it("a manually-registered static-token host has no deregistration path and degrades to heartbeat-only detection with no error", async () => {
+  it("an agent that never registered has no deregistration path and degrades to heartbeat-only detection with no error", async () => {
     const agent = await buildAndListen({
       MULLION_ROLE: "agent",
-      MULLION_AGENT_TOKEN: "manual-static-token-deregister",
       PROJECTS_ROOTS: os.tmpdir(),
     });
     const created = await seedHostResponse(primary.app, {

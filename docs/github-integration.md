@@ -187,7 +187,7 @@ This requires one-time setup by whoever operates the Mullion instance:
 2. Set `GITHUB_OAUTH_CLIENT_ID` to that app's client id in the **primary's**
    environment and restart. This is a public identifier, not a secret —
    safe to bake into the built frontend bundle or a log line, unlike
-   `DB_ENCRYPTION_KEY`/`MULLION_AGENT_TOKEN`. (Agent hosts never need this —
+   `DB_ENCRYPTION_KEY`. (Agent hosts never need this —
    GitHub integration is primary-only, same as the rest of the DB.)
 3. Settings → GitHub now shows a "Connect with GitHub" button. Click
    it, and follow the device code / `github.com/login/device` flow shown in

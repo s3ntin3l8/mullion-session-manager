@@ -40,7 +40,7 @@ MULLION_SESSION_SECRET=$(openssl rand -hex 32)   # required alongside it
   cookies (a WebSocket upgrade can't send custom headers from a browser, so
   `/ws/terminal` only ever authenticates via the cookie, minted by the login
   step above).
-- Treat this the same as `MULLION_AGENT_TOKEN` (real entropy, not a
+- Treat this as a real secret (real entropy, not a
   memorable password) — a leaked token is full dashboard access, including
   spawning/attaching to any terminal.
 

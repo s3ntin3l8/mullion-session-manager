@@ -303,7 +303,7 @@ fi
 # exact `= "1"` comparison: a role that templates a YAML boolean
 # (`mullion_pairing_code_stdin: true`) delivers "True", and the exact
 # comparison then read NOTHING — the piped pairing code was never taken, so
-# the install fell through to the "no complete credential path" warning and
+# the install fell through to the "no machine identity" warning and
 # left an agent that crash-loops.
 STDIN_PAIRING_CODE=false
 if [ "$ROLE" = "agent" ]; then
@@ -670,29 +670,15 @@ if [ -f "$MULLION_HOME/.env" ]; then
   echo "==> $MULLION_HOME/.env already exists, keeping its existing settings"
   if [ "$ROLE" = "agent" ]; then
     # The one exception: values the caller passed on THIS run for what an
-    # install is asked to fix up (the Windows bootstrap's -BindHost/-Port, and
-    # the per-agent token it generates for an .env that has no credential), so
+    # install is asked to fix up (the Windows bootstrap's -BindHost/-Port), so
     # re-running the installer with them is not a silent no-op.
     if [ -n "${MULLION_AGENT_HOST:-}" ]; then set_env_value HOST "$MULLION_AGENT_HOST"; echo "==> set HOST in $MULLION_HOME/.env"; fi
     if [ -n "${MULLION_AGENT_PORT:-}" ]; then set_env_value PORT "$MULLION_AGENT_PORT"; echo "==> set PORT in $MULLION_HOME/.env"; fi
-    # Issue #3577 — "no credential" is not the same as "no primary URL". A
-    # pre-removal agent's .env kept MULLION_PRIMARY_URL next to the
-    # now-ignored MULLION_ENROLLMENT_TOKEN and has no agent-identity.json, so a
-    # URL alone leaves it unable to boot (src/app.ts's fail-closed check). A
-    # URL is only a credential when a loadable identity sits where the agent
-    # reads it; otherwise the caller's manual token is exactly what this
-    # repair exists to write.
-    if [ -n "${MULLION_AGENT_TOKEN:-}" ] && is_blank "$(env_value MULLION_AGENT_TOKEN)" &&
-      { is_blank "$(env_value MULLION_PRIMARY_URL)" ||
-        ! identity_file_is_usable "$(pair_identity_file "$PAIR_SESSIONS_DIR")"; }; then
-      set_env_value MULLION_AGENT_TOKEN "$MULLION_AGENT_TOKEN"
-      echo "==> set MULLION_AGENT_TOKEN in $MULLION_HOME/.env (it had no credential)"
-    fi
   fi
   # Hermes review, PR #529: content untouched, but permissions still
   # tightened — a legacy .env written at the ambient umask (644), or one
   # an operator hand-templated per this section's own docs, can hold
-  # MULLION_AGENT_TOKEN just as much as a freshly-generated one.
+  # secrets just as much as a freshly-generated one.
   chmod 600 "$MULLION_HOME/.env"
 elif [ "$ROLE" = "primary" ]; then
   echo "==> Writing $MULLION_HOME/.env (primary)"
@@ -771,7 +757,7 @@ EOF
   chmod 600 "$MULLION_HOME/.env"
   # Issue #1458 — mirrors app.ts's ACTUAL boot condition (same "must mirror
   # the real check, not just 'is anything set'" lesson as the agent
-  # branch's own HAS_MANUAL_TOKEN/HAS_PAIRING_IDENTITY check above, Hermes
+  # branch's own HAS_PAIRING_IDENTITY check above, Hermes
   # review PR #529 fourth round): AUTH_TOKEN with no SESSION_SECRET is
   # still a fail-closed boot, not a configured one, so it must not silently
   # suppress this warning. Without one of the two complete paths above (or
@@ -804,8 +790,8 @@ else
   # written here: a pairing code is redeemed once into agent-identity.json
   # (issue #3437).
   # Independent review, PR #529: same umask-077-in-a-subshell reasoning as
-  # the primary branch above — this file can hold MULLION_AGENT_TOKEN, so it
-  # must never exist at the ambient umask even momentarily.
+  # the primary branch above — this file can hold secrets, so it must never
+  # exist at the ambient umask even momentarily.
   #
   # Hermes review, PR #529 (fifth round): an earlier version of this
   # interpolated every MULLION_AGENT_* value directly inside an unquoted
@@ -844,13 +830,10 @@ EOF
     fi
     cat >>"$MULLION_HOME/.env" <<'EOF'
 
-# --- Pick ONE of the credential paths below; src/app.ts refuses to
-# boot an agent with none configured. See docs/multi-host.md. ---
-
-# Path 1 (recommended): one-time pairing code (from Settings -> Hosts -> Add host
-# or an automation token) redeemed during install into $SESSIONS_DIR/agent-identity.json
-# (only MULLION_PRIMARY_URL is set here; MULLION_AGENT_TOKEN stays empty).
-# The legacy MULLION_ENROLLMENT_TOKEN bootstrap has been removed (issue #3577).
+# --- Credential: a one-time pairing code (from Settings -> Hosts -> Add host
+# or an automation token) redeemed during install into
+# $SESSIONS_DIR/agent-identity.json; only MULLION_PRIMARY_URL is set here.
+# src/app.ts refuses to boot an agent without one. See docs/multi-host.md. ---
 EOF
     printf 'MULLION_PRIMARY_URL=%s\n' "${MULLION_AGENT_PRIMARY_URL:-}" >>"$MULLION_HOME/.env"
     # Issue #2572: an agent that dials the primary needs no advertised address
@@ -862,12 +845,6 @@ EOF
       printf '# MULLION_AGENT_ADVERTISE_URL=   # only for a primary that must dial this agent (docs/multi-host.md)\n' >>"$MULLION_HOME/.env"
     fi
     printf 'MULLION_AGENT_NAME=%s\n' "${MULLION_AGENT_NAME:-}" >>"$MULLION_HOME/.env"
-    cat >>"$MULLION_HOME/.env" <<'EOF'
-
-# Path 2 (legacy): static token for an existing manual-token host row
-# (new hosts must use Path 1 pairing instead). Set this INSTEAD of Path 1 above.
-EOF
-    printf 'MULLION_AGENT_TOKEN=%s\n' "${MULLION_AGENT_TOKEN:-}" >>"$MULLION_HOME/.env"
     # A private Git Bash (the Windows bootstrap's download) is not on any
     # PATH, so sessions are told where it is. src/services/session-shell.ts
     # reads this first — it is also Claude Code's own setting for the same.
@@ -884,35 +861,24 @@ EOF
     echo "WARNING: PROJECTS_ROOTS is empty in the generated .env — this agent will boot but have no discoverable projects. Set MULLION_AGENT_PROJECTS_ROOTS before running this script, or edit \$MULLION_HOME/.env by hand." >&2
   fi
   # Hermes review, PR #529 (fourth round): must mirror src/app.ts's ACTUAL
-  # condition (hasManualToken OR (hasPrimaryUrl AND a stored
-  # agent-identity.json)), not just "both vars empty". Issue #3577 removed
-  # the MULLION_ENROLLMENT_TOKEN bootstrap, so a primary URL alone is no
-  # longer a credential path. is_blank (hoisted above the role branches,
-  # issue #1458) mirrors src/app.ts's `.trim() === ""` check using the same
-  # bash-native whitespace strip as EXISTING_ROLE above (no sed, no dialect
-  # ambiguity).
-  HAS_MANUAL_TOKEN=false
-  is_blank "${MULLION_AGENT_TOKEN:-}" || HAS_MANUAL_TOKEN=true
+  # condition (MULLION_PRIMARY_URL AND a stored agent-identity.json), not just
+  # "a URL is set". Issue #3618 removed the static-token path, so the paired
+  # identity is the only one. is_blank (hoisted above the role branches, issue
+  # #1458) mirrors src/app.ts's `.trim() === ""` check.
   HAS_PAIRING_IDENTITY=false
   if ! is_blank "${MULLION_AGENT_PRIMARY_URL:-}" &&
     identity_file_is_usable "$(pair_identity_file "$PAIR_SESSIONS_DIR")"; then
     HAS_PAIRING_IDENTITY=true
   fi
-  if [ "$HAS_MANUAL_TOKEN" = false ] && [ "$HAS_PAIRING_IDENTITY" = false ]; then
-    # Unlike PROJECTS_ROOTS, this one IS fail-closed — but only at
-    # process-boot time (src/app.ts's own check), which under
-    # `Restart=on-failure` means `enable --now` below starts a unit that
-    # immediately crash-loops (every ~2s) until .env is filled in, rather
-    # than install.sh itself catching it up front. Warning here so that
-    # noisy journald spam isn't the first sign something's missing. Names
-    # the .env KEYS the operator would actually grep for
-    # (MULLION_AGENT_TOKEN, written via the printf append above), not the
-    # install.sh-side input variable names.
-    echo "WARNING: this agent has no complete credential path in the generated .env — neither MULLION_AGENT_TOKEN, nor MULLION_PRIMARY_URL with a paired agent-identity.json, are set. It will fail to boot at all (src/app.ts's fail-closed check) and crash-loop under systemd until one full path is configured. Set MULLION_AGENT_TOKEN, or MULLION_AGENT_PRIMARY_URL with MULLION_AGENT_PAIRING_CODE, before running this script, or edit \$MULLION_HOME/.env by hand." >&2
+  if [ "$HAS_PAIRING_IDENTITY" = false ]; then
+    # Fail-closed only at process-boot time (src/app.ts's own check), which
+    # under `Restart=on-failure` means `enable --now` below starts a unit that
+    # immediately crash-loops until the host is paired. Warned here so that
+    # journald spam isn't the first sign something's missing.
+    echo "WARNING: this agent has no machine identity — MULLION_PRIMARY_URL with a paired agent-identity.json is not set up. It will fail to boot at all (src/app.ts's fail-closed check) and crash-loop under systemd until it is paired. Set MULLION_AGENT_PRIMARY_URL and pass a pairing code (MULLION_AGENT_PAIRING_CODE_STDIN=1) when running this script." >&2
   fi
-  # Hermes review, PR #529: this file holds a per-agent MULLION_AGENT_TOKEN
-  # — a real secret, written with whatever the default umask happens to be
-  # otherwise. Same restriction as the primary's .env above.
+  # Hermes review, PR #529: this file can hold secrets, written with whatever
+  # the default umask happens to be otherwise. Same restriction as the primary's .env above.
   chmod 600 "$MULLION_HOME/.env"
 fi
 
@@ -1404,13 +1370,11 @@ else
   cat <<EOF
 
 Next steps (see https://github.com/$REPO/blob/main/docs/multi-host.md):
-  - If you paired with a one-time code or used self-registration (Path 1 in
-    $MULLION_HOME/.env), this agent should already be connecting to the
-    primary — check Settings -> Hosts on the primary, or watch this
-    service's logs: $SERVICE_LOG_HINT
-  - If you used a manual token (Path 2), register this host by hand on
-    the primary: Settings -> Hosts -> Add host, with this host's reachable
-    base URL and the MULLION_AGENT_TOKEN value from $MULLION_HOME/.env.
+  - If you paired with a one-time code, this agent should already be
+    connecting to the primary — check Settings -> Hosts on the primary, or
+    watch this service's logs: $SERVICE_LOG_HINT
+  - Not paired yet? Re-run this script with MULLION_AGENT_PAIRING_CODE_STDIN=1
+    (and MULLION_AGENT_PAIRING_FORCE=1 on an existing install).
   - Check GET /health on this host once it's reachable from the primary.
 EOF
 fi

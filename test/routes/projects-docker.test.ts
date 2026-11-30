@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import { projects, sessions } from "../../src/db/schema.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
 
 // Issue #73 — GET /api/projects/:id/dock merging in discovered Compose
 // services, and the two docker/check-update + docker/update routes.
@@ -1490,9 +1491,8 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       // restoring a previously-unset var must `delete`, not reassign.
       const agentEnv = {
         MULLION_ROLE: "agent",
-        MULLION_AGENT_TOKEN: AGENT_TOKEN,
         PROJECTS_ROOTS: os.tmpdir(),
-        SESSIONS_DIR: uniqueSessionsDir("projects-docker"),
+        ...pairedAgentEnv(uniqueSessionsDir("projects-docker")),
       };
       const prevEnv: Record<string, string | undefined> = {};
       for (const key of Object.keys(agentEnv)) {

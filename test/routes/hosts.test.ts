@@ -10,6 +10,7 @@ import { PER_HOST_TOKEN_REMOVED } from "../../src/routes/hosts.js";
 import { createPairedHost, getHostRow } from "../../src/services/host-registry.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
 import { connectTestChannel, seedHost, seedHostResponse } from "../helpers/hosts.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 
 const tmpDb = path.join(os.tmpdir(), `hosts-test-${process.pid}.db`);
 
@@ -1542,7 +1543,7 @@ describe("hosts route (issue #26)", () => {
 
   it("does not register a heartbeat tracker on the agent role", async () => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "hosts-test-agent-token";
+    seedAgentIdentity();
     process.env.PROJECTS_ROOTS = os.tmpdir();
     try {
       const app = await buildApp();
@@ -1551,7 +1552,7 @@ describe("hosts route (issue #26)", () => {
       await app.close();
     } finally {
       delete process.env.MULLION_ROLE;
-      delete process.env.MULLION_AGENT_TOKEN;
+      clearAgentIdentity();
       delete process.env.PROJECTS_ROOTS;
     }
   });

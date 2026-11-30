@@ -22,6 +22,7 @@ import { gitEnv } from "../../src/services/git-env.js";
 import { BROWSER_TARGET_SCHEMA } from "../../src/routes/internal-schemas.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
 
 // Issue #2688 — a session's browser endpoint is decided when the session first
 // binds a browser, from the preview it serves, and is the same on the primary,
@@ -60,9 +61,8 @@ describe("browser endpoints (#2688)", () => {
     const prev: Record<string, string | undefined> = {};
     const agentEnv = {
       MULLION_ROLE: "agent",
-      MULLION_AGENT_TOKEN: TOKEN,
       PROJECTS_ROOTS: os.tmpdir(),
-      SESSIONS_DIR: uniqueSessionsDir("browser-endpoints"),
+      ...pairedAgentEnv(uniqueSessionsDir("browser-endpoints")),
     };
     for (const [k, v] of Object.entries(agentEnv)) {
       prev[k] = process.env[k];

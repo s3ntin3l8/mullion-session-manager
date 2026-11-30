@@ -1,21 +1,30 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { buildApp } from "../src/app.js";
+import { setDotenvPathForTests } from "../src/plugins/env.js";
+import {
+  LEGACY_AGENT_TOKEN_NOTICE,
+  legacyHostDeprecationNotices,
+  resetLegacyHostDeprecationNotices,
+} from "../src/services/legacy-host-deprecation.js";
 import { buildTestApp } from "./helpers/app.js";
+import { clearAgentIdentity, seedAgentIdentity } from "./helpers/internal-routes.js";
 
 // Multi-host support (issue #26) role branch — see src/app.ts and
-// src/plugins/env.ts. This PR only wires the role flag, the fail-closed boot
-// check, and the DB-less agent plugin/route split; the internal API itself
-// (and so any actually-useful agent behavior) lands in a follow-up PR.
+// src/plugins/env.ts: the role flag, the fail-closed boot check, and the
+// DB-less agent plugin/route split.
 describe("buildApp role branch (issue #26)", () => {
   afterEach(async () => {
     delete process.env.MULLION_ROLE;
     delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
   });
 
   it("defaults to primary and keeps every existing route registered", async () => {
     const app = await buildTestApp();
     expect(app.config.MULLION_ROLE).toBe("primary");
-    expect(app.config.MULLION_AGENT_TOKEN).toBe("");
     expect(app.hasDecorator("db")).toBe(true);
     expect(app.hasDecorator("pty")).toBe(true);
 
@@ -23,21 +32,23 @@ describe("buildApp role branch (issue #26)", () => {
     expect(res.statusCode).toBe(200);
   });
 
-  it("refuses to boot as agent with no shared token", async () => {
+  it("refuses to boot as agent with no machine identity, naming the pairing route", async () => {
     process.env.MULLION_ROLE = "agent";
-    delete process.env.MULLION_AGENT_TOKEN;
-    await expect(buildApp()).rejects.toThrow(/MULLION_AGENT_TOKEN/);
+    await expect(buildApp()).rejects.toThrow(/MULLION_AGENT_PAIRING_CODE_STDIN=1/);
   });
 
-  it("refuses to boot as agent with a whitespace-only token", async () => {
-    process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "   ";
-    await expect(buildApp()).rejects.toThrow(/MULLION_AGENT_TOKEN/);
-  });
-
-  it("boots as a DB-less agent when a token is set, skipping DB-backed routes", async () => {
+  // Issue #3618 — the static token is no longer a credential.
+  it("refuses to boot as agent with only MULLION_AGENT_TOKEN and no identity", async () => {
     process.env.MULLION_ROLE = "agent";
     process.env.MULLION_AGENT_TOKEN = "test-token";
+    await expect(buildApp()).rejects.toThrow(
+      /stored agent-identity\.json[\s\S]*MULLION_AGENT_PAIRING_FORCE=1/,
+    );
+  });
+
+  it("boots as a DB-less agent with a stored identity, skipping DB-backed routes", async () => {
+    process.env.MULLION_ROLE = "agent";
+    seedAgentIdentity();
 
     const app = await buildTestApp();
     expect(app.config.MULLION_ROLE).toBe("agent");
@@ -58,5 +69,75 @@ describe("buildApp role branch (issue #26)", () => {
     expect(projects.statusCode).toBe(404);
     const terminal = await app.inject({ method: "GET", url: "/ws/terminal?sessionId=1" });
     expect(terminal.statusCode).toBe(404);
+  });
+});
+
+// Issue #3618 — a leftover MULLION_AGENT_TOKEN line in an existing .env is
+// ignored, with one startup notice.
+describe("a leftover MULLION_AGENT_TOKEN on an agent (issue #3618)", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    resetLegacyHostDeprecationNotices();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "leftover-agent-token-"));
+    process.env.MULLION_ROLE = "agent";
+    seedAgentIdentity();
+  });
+
+  afterEach(() => {
+    setDotenvPathForTests(null);
+    delete process.env.MULLION_ROLE;
+    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function bootAndCountNotices(): Promise<number> {
+    const lines: string[] = [];
+    const origWrite = process.stdout.write.bind(process.stdout);
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation(((
+      chunk: string | Uint8Array,
+      ...rest: unknown[]
+    ) => {
+      lines.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+      return (origWrite as (...args: unknown[]) => boolean)(chunk, ...rest);
+    }) as typeof process.stdout.write);
+    try {
+      const app = await buildApp();
+      await app.close();
+    } finally {
+      spy.mockRestore();
+    }
+    return lines.filter((line) => line.includes("MULLION_AGENT_TOKEN is set")).length;
+  }
+
+  it("boots with the line in .env and logs the notice once, without the value", async () => {
+    const envPath = path.join(dir, ".env");
+    fs.writeFileSync(envPath, "MULLION_AGENT_TOKEN=leftover-static-token\n"); // pragma: allowlist secret
+    setDotenvPathForTests(envPath);
+    expect(await bootAndCountNotices()).toBe(1);
+    expect([...legacyHostDeprecationNotices()]).toEqual([LEGACY_AGENT_TOKEN_NOTICE]);
+    expect(LEGACY_AGENT_TOKEN_NOTICE).not.toContain("leftover-static-token");
+  });
+
+  it("logs nothing when the line is empty", async () => {
+    const envPath = path.join(dir, ".env");
+    fs.writeFileSync(envPath, "MULLION_AGENT_TOKEN=\n");
+    setDotenvPathForTests(envPath);
+    expect(await bootAndCountNotices()).toBe(0);
+  });
+
+  it("also notices a leftover in the process environment", async () => {
+    process.env.MULLION_AGENT_TOKEN = "leftover-from-env";
+    expect(await bootAndCountNotices()).toBe(1);
+  });
+
+  it("never notices on the primary role", async () => {
+    delete process.env.MULLION_ROLE;
+    clearAgentIdentity();
+    process.env.MULLION_AGENT_TOKEN = "leftover-from-env";
+    const app = await buildTestApp();
+    await app.close();
+    expect([...legacyHostDeprecationNotices()]).toEqual([]);
   });
 });

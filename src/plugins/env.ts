@@ -1,7 +1,6 @@
 import fp from "fastify-plugin";
 import env from "@fastify/env";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { normalizePairingOrigin } from "../shared/pairing-link.js";
 import { parseEnv } from "node:util";
 import {
@@ -161,8 +160,7 @@ export const schema = {
     // MULLION_AUTH_TOKEN, an *enabled* in-process auth with no session
     // secret is a real invariant violation (an unsigned cookie is
     // forgeable), so src/app.ts refuses to boot in that combination rather
-    // than silently degrading, mirroring the MULLION_AGENT_TOKEN boot check
-    // just above. Generate with `openssl rand -hex 32`; rotating it
+    // than silently degrading, mirroring the agent-role identity boot check. Generate with `openssl rand -hex 32`; rotating it
     // invalidates all existing sessions (a deliberate way to force
     // re-login).
     MULLION_SESSION_SECRET: {
@@ -175,22 +173,6 @@ export const schema = {
       type: "string",
       default: "",
       pattern: "^(?:[1-9]\\d*%)?$",
-    },
-    // Shared secret an "agent" role's internal API (src/routes/internal.ts)
-    // requires on every request, including the /internal/ws/attach upgrade —
-    // see src/app.ts's fail-closed boot check: role "agent" with an empty
-    // token refuses to start. Unused when role is "primary" — per-remote-
-    // host tokens will live in the `hosts` table instead.
-    //
-    // Treat this as a full host-compromise credential, not a lightweight
-    // API key: /internal/ws/attach runs `${SHELL} -lc "<command>"` for any
-    // request bearing a valid token, so a leaked token is arbitrary command
-    // execution on the agent host. Generate it with real entropy (e.g.
-    // `openssl rand -hex 32`), scope it per agent, and rotate it the same
-    // way you would an SSH key with shell access to that box.
-    MULLION_AGENT_TOKEN: {
-      type: "string",
-      default: "",
     },
     // Seconds between the primary's liveness sweeps of every registered
     // remote host (issue #246 / roadmap 7.2) — a poll of each host's
@@ -237,9 +219,8 @@ export const schema = {
     // Agent side — where to find the primary. The credential itself is the
     // persisted `agent-identity.json` under SESSIONS_DIR (redeemed once from
     // a pairing code, issue #3437); there is no bootstrap token in the
-    // environment any more (issue #3577). An enrolled agent has no
-    // MULLION_AGENT_TOKEN at all — its inbound credential is the session the
-    // primary issues on registration.
+    // environment any more (issue #3577), and no static inbound token either
+    // (issue #3618): the primary reaches it only over its outbound channel.
     MULLION_PRIMARY_URL: {
       type: "string",
       default: "",
@@ -269,9 +250,8 @@ export const schema = {
     // MULLION_OIDC_* keys below, for issue #30) also requires
     // MULLION_SESSION_SECRET, since the login endpoint mints a signed
     // session cookie for browser clients; a bearer Authorization header
-    // works either way for scripts/curl. Treat this the same as
-    // MULLION_AGENT_TOKEN: real entropy (openssl rand -hex 32), not a
-    // memorable password.
+    // works either way for scripts/curl. Use real entropy (openssl rand -hex
+    // 32), not a memorable password.
     MULLION_AUTH_TOKEN: {
       type: "string",
       default: "",
@@ -281,7 +261,7 @@ export const schema = {
     // this app's existing "every half-configured combination refuses to
     // boot" invariant (src/app.ts: partial OIDC, auth-without-session-secret,
     // a whitespace-only token, PREVIEW_AUTH_REQUIRED-without-auth,
-    // agent-role-without-MULLION_AGENT_TOKEN) by closing the one gap that
+    // agent-role-without-a-machine-identity) by closing the one gap that
     // wasn't half-configured, just silently unconfigured: with nothing set
     // here, authPlugin installs no onRequest hook at all
     // (src/plugins/auth.ts's own early return) and the dashboard is reachable
@@ -340,7 +320,7 @@ export const schema = {
     },
     // GitHub OAuth App client id (issue #27) — a public identifier, not a
     // secret, so it's fine to bake into a built frontend bundle or log line
-    // unlike DB_ENCRYPTION_KEY/MULLION_AGENT_TOKEN above. Empty by default:
+    // unlike DB_ENCRYPTION_KEY above. Empty by default:
     // device-flow connect (Phase 4) is opt-in and simply doesn't render/
     // route until an operator registers a GitHub OAuth App (Device Flow
     // enabled) and sets this — a PAT still works with no client id at all.
@@ -1026,54 +1006,6 @@ export function loadDotenvOverrides(path = ".env"): NodeJS.Dict<string> {
   return parseEnv(readFileSync(path, "utf8"));
 }
 
-// Issue #1719 (roadmap 8.5) — re-reads the env file ON DEMAND, so a
-// long-running process can pick up a value an operator changed while it was
-// running.
-//
-// WHY THIS EXISTS: an agent's static MULLION_AGENT_TOKEN is read from this
-// file once, at boot. If an admin rotates it on the primary while the agent's
-// laptop is ASLEEP, the agent comes back holding a value the primary no longer
-// presents — and nothing ever re-reads the file, so the inbound gate rejects
-// the primary until someone restarts the agent. (The enrolling agent's own
-// machine credential lives in agent-identity.json, not here: it rotates
-// through the primary's renewal response — issue #3577.) This helper is what
-// lets the agent notice the new value and recover WITHOUT a redeploy — the
-// whole point of #1719's "re-establishes a valid credential instead of
-// failing permanently" bullet.
-//
-// WHICH FILE: the same file the launcher sources. scripts/run-with-env.sh
-// (the launchd job's exec target) reads "$MULLION_HOME/.env", so that is the
-// file an operator edits on an installed agent; a dev checkout has no
-// MULLION_HOME and uses the ".env" at cwd — the same default
-// loadDotenvOverrides() uses. The resolution deliberately mirrors the
-// launcher rather than inventing a path of its own.
-//
-// Same shape as loadDotenvOverrides: a missing file yields an empty result
-// rather than an error.
-//
-// Returns the PARSED values only — it does NOT write into process.env and
-// does NOT mutate app.config. The caller decides what to do with a changed
-// value (see agent-enrollment.ts's own credential-recovery path).
-//
-// `mullionHome` is the install root the running process already holds in
-// app.config. When it is set, THAT install's .env is read — "$MULLION_HOME/
-// .env", the file scripts/run-with-env.sh sources and the file an operator
-// edits. When it is empty (a dev checkout), the ".env" at cwd is used, and
-// that default path is NEVER read under test: a test run must not be able to
-// pick up the developer's real .env and present its secrets to a primary.
-export function reloadDotenvOverrides(mullionHome?: string): NodeJS.Dict<string> {
-  if (mullionHome && mullionHome.length > 0) {
-    return readDotenvFile(join(mullionHome, ".env"));
-  }
-  if (process.env.NODE_ENV === "test") return {};
-  return readDotenvFile(".env");
-}
-
-function readDotenvFile(path: string): NodeJS.Dict<string> {
-  if (!existsSync(path)) return {};
-  return parseEnv(readFileSync(path, "utf8"));
-}
-
 export const envPlugin = fp(async (app) => {
   await app.register(env, {
     schema: schema,
@@ -1164,7 +1096,6 @@ declare module "fastify" {
       PROJECTS_ROOTS_LOCKED: boolean;
       CRS_CONFIG_DIR: string;
       MULLION_ROLE: "primary" | "agent";
-      MULLION_AGENT_TOKEN: string;
       HOST_HEARTBEAT_INTERVAL_SECONDS: number;
       HOST_AGENTS_TTL_SECONDS: number;
       MULLION_UPLOAD_RETENTION_DAYS: number;

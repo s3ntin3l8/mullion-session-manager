@@ -11,6 +11,8 @@ import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import { warmSqliteBinding } from "../helpers/app.js";
 import { overrideDefaultRequestTimeoutForTests } from "../../src/services/remote-host-client.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
+import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 
 // Issue #3299 end to end: primary <-> agent over loopback HTTP + WS for
 // available system images, SDK license status, system-image install/uninstall
@@ -157,7 +159,7 @@ describe("System image management and SDK licenses on an agent host (issue #3299
     agent = await buildAndListen(
       {
         MULLION_ROLE: "agent",
-        MULLION_AGENT_TOKEN: AGENT_TOKEN,
+        ...pairedAgentEnv(uniqueSessionsDir("multi-host-avds-agent")),
         DEVICE_ENABLED: "true",
         DEVICE_AVDMANAGER_PATH: "/usr/bin/avdmanager",
         DEVICE_SDKMANAGER_PATH: "/usr/bin/sdkmanager",

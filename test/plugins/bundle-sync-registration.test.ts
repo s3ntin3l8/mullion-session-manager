@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { buildTestApp } from "../helpers/app.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 
 // Issue #1089 (A9) — bundleSyncPlugin's own doc comment (src/plugins/
 // bundle-sync.ts) explains why it must be registered on BOTH src/app.ts role
@@ -23,7 +24,7 @@ import { buildTestApp } from "../helpers/app.js";
 describe("bundleSyncPlugin registration (issue #1089, A9)", () => {
   afterEach(() => {
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
   });
 
   it("registers on the primary role", async () => {
@@ -34,7 +35,7 @@ describe("bundleSyncPlugin registration (issue #1089, A9)", () => {
 
   it("registers on the agent role", async () => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "test-token";
+    seedAgentIdentity();
     const app = await buildTestApp();
     expect(app.config.MULLION_ROLE).toBe("agent");
     expect(app.hasPlugin("bundle-sync")).toBe(true);

@@ -4,6 +4,7 @@ import path from "node:path";
 import net from "node:net";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
+import { seedAgentIdentity } from "../helpers/internal-routes.js";
 
 // Issue #2639 — an agent host has no database; its hook-socket browser serves
 // exactly the target the primary sent at spawn, never one derived from the
@@ -65,7 +66,7 @@ describe("hook-socket browser on an agent host (issue #2639)", () => {
   let app: Awaited<ReturnType<typeof buildApp>> | null = null;
   const savedEnv = {
     MULLION_ROLE: process.env.MULLION_ROLE,
-    MULLION_AGENT_TOKEN: process.env.MULLION_AGENT_TOKEN,
+    MULLION_PRIMARY_URL: process.env.MULLION_PRIMARY_URL,
   };
 
   afterEach(async () => {
@@ -84,7 +85,10 @@ describe("hook-socket browser on an agent host (issue #2639)", () => {
     opts: { remember?: boolean } = {},
   ) {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "agent-hook-test-token";
+    // Issue #3618 — an agent boots only with a stored identity. Its own host
+    // id matches the targets below unless a test wrote a different one.
+    if (!fs.existsSync(identityStatePath(process.env.SESSIONS_DIR!))) seedAgentIdentity("agent-1");
+    else process.env.MULLION_PRIMARY_URL = "http://127.0.0.1:1";
     process.env.BROWSER_ENABLED = "true";
     app = await buildApp();
     await app.ready();

@@ -5,7 +5,7 @@ import {
   createBundleSyncHarness,
   mockScaffoldGenerateModule,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
 } from "../helpers/internal-routes.js";
 import os from "node:os";
 import path from "node:path";
@@ -28,8 +28,6 @@ const { runGenerationTurnInScratchWorktree } =
 const { buildApp } = await import("../../src/app.js");
 const { clearAgentsCacheForTests } = await import("../../src/services/agent-detect.js");
 const { gitEnv } = await import("../../src/services/git-env.js");
-
-const TOKEN = INTERNAL_TEST_TOKEN;
 
 describe("internal routes: scaffold proxy and generation turn", () => {
   const env = createInternalAgentEnv();
@@ -70,7 +68,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/read-files",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, paths: ["README.md", "MISSING.md"] },
       });
       expect(res.statusCode).toBe(200);
@@ -88,7 +86,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const missing = await app.inject({
         method: "POST",
         url: "/internal/read-files",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(missing.statusCode).toBe(400);
@@ -97,7 +95,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const outside = await app.inject({
         method: "POST",
         url: "/internal/read-files",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd: outsideRoots, paths: ["a"] },
       });
       expect(outside.statusCode).toBe(400);
@@ -115,7 +113,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/write-files",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {
           cwd,
           entries: [{ path: "AGENTS.md", kind: "file", contents: "hi\n" }],
@@ -146,7 +144,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/write-files",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {
           cwd,
           entries: [
@@ -177,7 +175,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const noContents = await app.inject({
         method: "POST",
         url: "/internal/write-files",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, entries: [{ path: "AGENTS.md", kind: "file" }] },
       });
       expect(noContents.statusCode).toBe(400);
@@ -185,7 +183,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const noTarget = await app.inject({
         method: "POST",
         url: "/internal/write-files",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, entries: [{ path: "a-link", kind: "symlink" }] },
       });
       expect(noTarget.statusCode).toBe(400);
@@ -200,7 +198,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const missing = await app.inject({
         method: "POST",
         url: "/internal/write-files",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(missing.statusCode).toBe(400);
@@ -209,7 +207,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const outside = await app.inject({
         method: "POST",
         url: "/internal/write-files",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd: outsideRoots, entries: [{ path: "a", kind: "file", contents: "x" }] },
       });
       expect(outside.statusCode).toBe(400);
@@ -228,7 +226,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-commit-wip",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, message: "chore: scaffold Mullion integration (demo)" },
       });
       expect(res.statusCode).toBe(200);
@@ -255,7 +253,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-commit-wip",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd },
       });
       expect(res.statusCode).toBe(200);
@@ -271,7 +269,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const missing = await app.inject({
         method: "POST",
         url: "/internal/git-commit-wip",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(missing.statusCode).toBe(400);
@@ -280,7 +278,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const outside = await app.inject({
         method: "POST",
         url: "/internal/git-commit-wip",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd: outsideRoots },
       });
       expect(outside.statusCode).toBe(400);
@@ -327,7 +325,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
         const res = await app.inject({
           method: "POST",
           url: "/internal/scaffold-scan",
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
           payload: { cwd },
         });
         expect(res.statusCode).toBe(200);
@@ -347,7 +345,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
         const res = await app.inject({
           method: "POST",
           url: "/internal/scaffold-scan",
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
           payload: { cwd },
         });
         expect(res.statusCode).toBe(200);
@@ -367,7 +365,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
         const missing = await app.inject({
           method: "POST",
           url: "/internal/scaffold-scan",
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
           payload: {},
         });
         expect(missing.statusCode).toBe(400);
@@ -378,7 +376,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
         const outside = await app.inject({
           method: "POST",
           url: "/internal/scaffold-scan",
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
           payload: { cwd: outsideRoots },
         });
         expect(outside.statusCode).toBe(400);
@@ -392,7 +390,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
         const res = await app.inject({
           method: "POST",
           url: "/internal/scaffold-scan",
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
           payload: { cwd: "/tmp/whatever", slug: "not-a-real-field" },
         });
         expect(res.statusCode).toBe(400);
@@ -424,7 +422,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/run-generation-turn",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload,
       });
       expect(res.statusCode).toBe(200);
@@ -464,7 +462,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const unsupported = await app.inject({
         method: "POST",
         url: "/internal/run-generation-turn",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: body,
       });
       expect(unsupported.statusCode).toBe(200);
@@ -476,7 +474,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const worktreeFailed = await app.inject({
         method: "POST",
         url: "/internal/run-generation-turn",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: body,
       });
       expect(worktreeFailed.statusCode).toBe(200);
@@ -488,7 +486,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const spawnFailed = await app.inject({
         method: "POST",
         url: "/internal/run-generation-turn",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: body,
       });
       expect(spawnFailed.statusCode).toBe(200);
@@ -504,7 +502,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const missing = await app.inject({
         method: "POST",
         url: "/internal/run-generation-turn",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(missing.statusCode).toBe(400);
@@ -514,7 +512,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const outside = await app.inject({
         method: "POST",
         url: "/internal/run-generation-turn",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {
           cwd: outsideRoots,
           slug: "demo",
@@ -542,7 +540,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const tooLarge = await app.inject({
         method: "POST",
         url: "/internal/run-generation-turn",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {
           cwd,
           slug: "demo",
@@ -559,7 +557,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const atLimit = await app.inject({
         method: "POST",
         url: "/internal/run-generation-turn",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {
           cwd,
           slug: "demo",
@@ -595,7 +593,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
         const res = await app.inject({
           method: "POST",
           url: "/internal/run-generation-turn",
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
           payload: {
             cwd,
             slug: "demo",

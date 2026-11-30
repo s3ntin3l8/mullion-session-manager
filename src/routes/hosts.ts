@@ -473,8 +473,8 @@ export async function hostsRoute(app: FastifyInstance) {
       return await getRemoteHostClient(app, id).resolveConfig();
     } catch (err) {
       // The agent responded and said no — a build too old to have
-      // /internal/config yet (404) forwards verbatim; a rotated
-      // MULLION_AGENT_TOKEN (401/403) still folds into the same 503 as a
+      // /internal/config yet (404) forwards verbatim; a rejected
+      // credential (401/403) still folds into the same 503 as a
       // genuine connectivity failure (forwardHostRequestError's own #458
       // anti-login-confusion precedent) since raw-forwarding it would read
       // to a browser like "you need to log in," which it isn't. Either way

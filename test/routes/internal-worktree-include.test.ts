@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
 } from "../helpers/internal-routes.js";
 import os from "node:os";
 import path from "node:path";
@@ -25,8 +25,6 @@ vi.mock("node:child_process", async (importOriginal) =>
 vi.mock("../../src/services/bundle-sync.js", () => bundleSyncHarness.mockModule());
 const { buildApp } = await import("../../src/app.js");
 const { gitEnv } = await import("../../src/services/git-env.js");
-
-const TOKEN = INTERNAL_TEST_TOKEN;
 
 describe("internal routes: .worktreeinclude is copied on the agent that cuts the worktree", () => {
   const env = createInternalAgentEnv();
@@ -68,7 +66,7 @@ describe("internal routes: .worktreeinclude is copied on the agent that cuts the
     app.inject({
       method: "POST",
       url,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload,
     });
 

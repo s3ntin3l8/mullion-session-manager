@@ -1,7 +1,6 @@
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import os from "node:os";
-import { reloadDotenvOverrides } from "./env.js";
 import { formatPrimaryRedirectMessage } from "../services/agent-pairing-redeem.js";
 import {
   identityStatePath,
@@ -12,17 +11,20 @@ import {
 
 // Issue #245 / roadmap 7.1 — the agent-side half of agent-initiated
 // registration. Agent-role-only, and inert unless this agent has a stored
-// machine identity (a manual-token-only agent — today's flow, unchanged —
-// never calls out anywhere). The agent stays DB-less throughout: everything
+// machine identity (src/app.ts refuses to boot an agent without one). The agent stays DB-less throughout: everything
 // here is in-memory, re-established on every boot from the persisted
 // `agent-identity.json` that a one-time pairing code redeemed (issue #3437).
 // Issue #3577 removed the legacy MULLION_ENROLLMENT_TOKEN bootstrap: with no
 // stored identity there is nothing to register with, and src/app.ts refuses
 // to boot.
+// Issue #3618 — the session no longer authenticates anything inbound (an
+// agent accepts /internal/* requests only from its outbound channel). What
+// remains: its expiry paces the renewal that keeps the machine credential
+// fresh, and its id authenticates the best-effort deregister call. The
+// primary still sends a session secret; nothing here reads it.
 export interface AgentSession {
   hostId: string;
   sessionId: string;
-  sessionSecret: string;
   expiresAt: Date;
   // Issue #2568 — the machine credential the primary returned with this
   // session, when it returned one (kept only long enough to persist it).
@@ -32,7 +34,6 @@ export interface AgentSession {
 interface RegisterResponse {
   host_id: string;
   session_id: string;
-  session_secret: string;
   expires_at: string;
   // Issue #2568 — present on every identity-authenticated renewal; absent
   // from an older primary (the stored identity then stays as it is).
@@ -133,7 +134,6 @@ async function callRegister(
   return {
     hostId: json.host_id,
     sessionId: json.session_id,
-    sessionSecret: json.session_secret,
     expiresAt: new Date(json.expires_at),
     machineCredential: json.machine_credential,
   };
@@ -229,37 +229,6 @@ export const agentEnrollmentPlugin = fp(async (app: FastifyInstance) => {
     );
   }
 
-  // Issue #1719 (roadmap 8.5) — the static credential this agent holds is read
-  // from the env file ONCE, at boot (env.ts's loadDotenvOverrides). An admin
-  // who rotates it on the primary while this laptop is ASLEEP leaves the agent
-  // holding a value the primary no longer accepts — and because nothing ever
-  // re-reads the file, the agent is permanently stranded until someone
-  // restarts it.
-  //
-  // This re-reads the file and refreshes the credential the process holds, so
-  // the agent recovers WITHOUT a redeploy. MULLION_AGENT_TOKEN is the STATIC
-  // credential the primary presents to this agent, checked by
-  // routes/internal.ts against app.config; a rotated static token leaves the
-  // agent unable to SERVE the primary until it restarts, so app.config has to
-  // be refreshed. The enrolling agent's own credential is the persisted
-  // agent-identity.json, which rotates through the primary's renewal response
-  // (persistIdentity), not through the env file — issue #3577.
-  function refreshCredentialsFromEnvFile(): boolean {
-    const reloaded = reloadDotenvOverrides(app.config.MULLION_HOME);
-    let changed = false;
-
-    const agentToken = reloaded.MULLION_AGENT_TOKEN;
-    if (agentToken && agentToken !== app.config.MULLION_AGENT_TOKEN) {
-      app.config.MULLION_AGENT_TOKEN = agentToken;
-      changed = true;
-    }
-
-    if (changed) {
-      app.log.info("[agent-enrollment] credentials refreshed from the env file");
-    }
-    return changed;
-  }
-
   function isRedirect(err: unknown): err is RegisterRejectedError {
     return err instanceof RegisterRejectedError && err.status >= 300 && err.status < 400;
   }
@@ -281,8 +250,7 @@ export const agentEnrollmentPlugin = fp(async (app: FastifyInstance) => {
     if (stopped) return;
     if (renewInFlight) return;
     if (!app.agentSession) return;
-    // src/app.ts refuses to boot an enrolling agent without one, so this is
-    // only ever null for a manual-token-only agent — which never reaches here.
+    // src/app.ts refuses to boot an agent without one; kept as a type guard.
     const currentIdentity = identity;
     if (!currentIdentity) return;
     renewInFlight = true;
@@ -322,10 +290,9 @@ export const agentEnrollmentPlugin = fp(async (app: FastifyInstance) => {
   async function registerWithRetry(): Promise<void> {
     if (registerInFlight) return;
     if (identityRejected) return;
-    // Issue #3577 — there is no bootstrap token to fall back to. An enrolling
-    // agent always has a stored identity (src/app.ts refuses to boot one
-    // without); this guard only keeps a manual-token agent's stray call from
-    // reaching the primary with no credential.
+    // Issue #3577 — there is no bootstrap token to fall back to. An agent
+    // always has a stored identity (src/app.ts refuses to boot one without);
+    // this guard never lets a call reach the primary with no credential.
     const currentIdentity = identity;
     if (!currentIdentity) return;
     registerInFlight = true;
@@ -374,37 +341,23 @@ export const agentEnrollmentPlugin = fp(async (app: FastifyInstance) => {
     }
   }
 
-  // Issue #1719 (roadmap 8.5) — the host just came back from a suspend.
-  // Everything the agent holds may have gone stale while it slept: the
-  // session credential on the primary's side, and the static token this
-  // process read from the env file at boot. So: refresh the static token
-  // first, then revalidate immediately rather than waiting for the next
-  // renewal tick — which, for a credential TTL measured in hours, could be
-  // far too late.
-  //
-  // Registered for EVERY agent, including the manual-token-only one that
-  // returns early below: a manual-token agent holds no session to renew, but
-  // its static token can still have been rotated, and its inbound gate
-  // (routes/internal.ts) reads app.config.
+  // Issue #1719 (roadmap 8.5) — the host just came back from a suspend. The
+  // session credential on the primary's side may have gone stale while it
+  // slept, so revalidate immediately rather than waiting for the next renewal
+  // tick — which, for a credential TTL measured in hours, could be far too late.
   const unsubscribeResume = app.suspendWatcher.onResume(() => {
     if (stopped) return;
-    refreshCredentialsFromEnvFile();
     app.log.info("[agent-enrollment] resumed from a suspend, revalidating the credential");
     if (app.agentSession) {
       void renew();
     } else if (app.config.MULLION_PRIMARY_URL && identity) {
-      // Only a paired agent re-registers from scratch. A manual-token-only
-      // agent has no session to establish and no machine credential to
-      // present — its whole credential is the static token the refresh above
-      // already picked up, so there is nothing to register.
       void registerWithRetry();
     }
   });
 
   if (!app.config.MULLION_PRIMARY_URL || !identity) {
-    // Manual-token-only agent (today's flow, unchanged): it never calls out
-    // to the primary, so there is no session to renew — but the resume
-    // handler above still refreshes its static token.
+    // Unreachable in production (src/app.ts's boot check), kept so the plugin
+    // never calls out without a credential.
     app.addHook("onClose", () => {
       unsubscribeResume();
     });
@@ -421,9 +374,8 @@ export const agentEnrollmentPlugin = fp(async (app: FastifyInstance) => {
   // Issue #248 / roadmap 7.3 — awaitable so server.ts's `await app.close()`
   // actually waits for the (bounded, best-effort) deregister call before
   // process.exit(). Only fires if this agent ever successfully registered
-  // — a still-retrying agent (never got a session) or one whose plugin body
-  // never ran at all (manual-token-only, see the early return above) has
-  // nothing to tell the primary and silently does nothing, exactly #248's
+  // — a still-retrying agent (never got a session) has nothing to tell the
+  // primary and silently does nothing, exactly #248's
   // "degrades to heartbeat-only detection with no error" requirement.
   app.addHook("onClose", async () => {
     stopped = true;
@@ -447,12 +399,11 @@ export interface AgentEnrollmentState {
 declare module "fastify" {
   interface FastifyInstance {
     agentEnrollment?: AgentEnrollmentState;
-    // Issue #245 / roadmap 7.1 — this agent's own current session
-    // credential, set once registration succeeds. internal.ts's onRequest
-    // gate checks an inbound bearer token against this (in addition to the
-    // static MULLION_AGENT_TOKEN check it already does) — additively, per
-    // the phase's dual-mode-auth invariant. undefined until the first
-    // successful registration, and again after onClose.
+    // Issue #245 / roadmap 7.1 — this agent's current registration with the
+    // primary, set once registration succeeds. Paces renewal and
+    // authenticates deregister; never an inbound credential (issue #3618).
+    // undefined until the first successful registration, and again after
+    // onClose.
     agentSession?: AgentSession;
   }
 }

@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
 } from "../helpers/internal-routes.js";
 import os from "node:os";
 import path from "node:path";
@@ -24,8 +24,6 @@ const { clearAgentsCacheForTests } = await import("../../src/services/agent-dete
 const { gitEnv } = await import("../../src/services/git-env.js");
 const { taskReviewFindingsPath, taskCommitTitlePath, taskRereviewRequestPath } =
   await import("../../src/services/task-prompt.js");
-
-const TOKEN = INTERNAL_TEST_TOKEN;
 
 describe("internal routes: task master proxy and task artifacts", () => {
   const env = createInternalAgentEnv();
@@ -81,7 +79,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const cached = await app.inject({
         method: "GET",
         url: `/internal/git-status?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(cached.json()).toMatchObject({ status: { isClean: true } });
 
@@ -91,7 +89,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const freshRes = await app.inject({
         method: "GET",
         url: `/internal/git-status?cwd=${encodeURIComponent(cwd)}&fresh=1`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(freshRes.statusCode).toBe(200);
       expect(freshRes.json()).toMatchObject({ isRepo: true, status: { isClean: false } });
@@ -131,7 +129,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: `/internal/git-base-ref?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ baseRef: "origin/main", sha: expectedSha, fetched: true });
@@ -151,7 +149,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: `/internal/git-base-ref?cwd=${encodeURIComponent(notARepo)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ baseRef: "HEAD", sha: null, fetched: true });
@@ -166,7 +164,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const missing = await app.inject({
         method: "GET",
         url: "/internal/git-base-ref",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(missing.statusCode).toBe(400);
 
@@ -174,7 +172,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const outside = await app.inject({
         method: "GET",
         url: `/internal/git-base-ref?cwd=${encodeURIComponent(outsideRoots)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(outside.statusCode).toBe(400);
 
@@ -203,7 +201,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-push",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd: worktreePath, branch, token: "ghp_supersecrettoken" },
       });
       expect(res.statusCode).toBe(200);
@@ -242,7 +240,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-push",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         // A branch that doesn't exist locally — a deterministic git-level
         // failure with no network involved.
         payload: {
@@ -268,7 +266,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const missing = await app.inject({
         method: "POST",
         url: "/internal/git-push",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(missing.statusCode).toBe(400);
@@ -277,7 +275,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const outside = await app.inject({
         method: "POST",
         url: "/internal/git-push",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd: outsideRoots, branch: "main", token: "x" },
       });
       expect(outside.statusCode).toBe(400);
@@ -295,7 +293,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: `/internal/git-worktree/task-dirs?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({
@@ -312,7 +310,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const missing = await app.inject({
         method: "GET",
         url: "/internal/git-worktree/task-dirs",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(missing.statusCode).toBe(400);
 
@@ -320,7 +318,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const outside = await app.inject({
         method: "GET",
         url: `/internal/git-worktree/task-dirs?cwd=${encodeURIComponent(outsideRoots)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(outside.statusCode).toBe(400);
 
@@ -343,7 +341,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/resume",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, branchName: branch },
       });
       expect(res.statusCode).toBe(200);
@@ -364,7 +362,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const noBranch = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/resume",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, branchName: "mullion/task-999" },
       });
       expect(noBranch.statusCode).toBe(200);
@@ -373,7 +371,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const notTaskShaped = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/resume",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, branchName: "main" },
       });
       expect(notTaskShaped.statusCode).toBe(200);
@@ -389,7 +387,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const missing = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/resume",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(missing.statusCode).toBe(400);
@@ -398,7 +396,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const outside = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/resume",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd: outsideRoots, branchName: "mullion/task-1-test" },
       });
       expect(outside.statusCode).toBe(400);
@@ -414,7 +412,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/task-review-findings?taskId=999&round=0",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ content: null });
@@ -429,7 +427,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/task-review-findings?taskId=7&round=0",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ content: "## Round 0\n\nLooks good." });
@@ -446,7 +444,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/task-review-findings?taskId=8&round=0",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.json()).toEqual({ content: null });
 
@@ -459,7 +457,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/task-review-findings?taskId=abc&round=0",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(400);
       await app.close();
@@ -473,7 +471,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "DELETE",
         url: "/internal/task-review-findings?taskId=9&round=0",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(204);
       expect(fs.existsSync(findingsPath)).toBe(false);
@@ -482,7 +480,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const again = await app.inject({
         method: "DELETE",
         url: "/internal/task-review-findings?taskId=9&round=0",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(again.statusCode).toBe(204);
 
@@ -499,7 +497,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: `/internal/task-review-findings?taskId=${encodeURIComponent("../../etc/passwd")}&round=0`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(400);
       await app.close();
@@ -516,7 +514,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/task-commit-title?taskId=999",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ content: null });
@@ -531,7 +529,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/task-commit-title?taskId=7",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ content: "fix: handle the edge case" });
@@ -548,7 +546,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/task-commit-title?taskId=8",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.json()).toEqual({ content: null });
 
@@ -561,7 +559,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/task-commit-title?taskId=abc",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(400);
       await app.close();
@@ -572,7 +570,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: `/internal/task-commit-title?taskId=${encodeURIComponent("../../etc/passwd")}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(400);
       await app.close();
@@ -585,7 +583,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/task-rereview-request?taskId=999&key=1",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ content: null });
@@ -603,12 +601,12 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const a = await app.inject({
         method: "GET",
         url: "/internal/task-rereview-request?taskId=7&key=100",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       const b = await app.inject({
         method: "GET",
         url: "/internal/task-rereview-request?taskId=7&key=101",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(a.json()).toEqual({ content: "grew into a refactor" });
       expect(b.json()).toEqual({ content: "(no reason given)" });
@@ -628,7 +626,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
         const res = await app.inject({
           method: "GET",
           url,
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
         });
         expect(res.statusCode).toBe(400);
       }

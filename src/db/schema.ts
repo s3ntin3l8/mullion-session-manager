@@ -52,7 +52,7 @@ export const users = sqliteTable("users", {
 // against an inbound `Authorization: Bearer` for a *registered* session —
 // treat it as a secret, not an identifier: until #249 (7.5, HMAC signing)
 // lands, it alone is a registered agent's entire inbound credential, doing
-// the same job authTokenEnc/MULLION_AGENT_TOKEN does for a manual host
+// the same job authTokenEnc (the static agent token) did for a manual host
 // today, so it's generated and stored with the same rigor (32 random
 // bytes, encrypted at rest) rather than a plain crypto.randomUUID().
 export const hosts = sqliteTable("hosts", {
@@ -97,7 +97,7 @@ export const hosts = sqliteTable("hosts", {
   role: text("role", { enum: HOST_ROLES }).notNull().default("worker"),
   // Issue #2568 / epic #2230 — the MACHINE CREDENTIAL: a long-lived,
   // renewable secret bound to this row's id, kept apart from the 24 h
-  // request-signing session above. The agent persists {hostId, credential}
+  // registration session above. The agent persists {hostId, credential}
   // and re-registers with them instead of the bootstrap token, so identity
   // is matched by host id, never by baseUrl. Mirrors bridges' session shape
   // (bridge-registry.ts): encrypted at rest, a previous credential kept for a

@@ -46,7 +46,7 @@ export function replyHostUnreachable(
 
 export function forwardHostRequestError(reply: FastifyReply, err: HostRequestError) {
   // Independent review, PR #458 — a 401/403 from the agent means its own
-  // bearer-token check rejected us (a rotated MULLION_AGENT_TOKEN, e.g.) —
+  // credential check rejected us —
   // an infrastructure/config problem, not something about THIS specific
   // edit. Forwarding it raw would read to a browser like "you need to log
   // in," which it isn't (and no other RemoteHostClient caller in this repo

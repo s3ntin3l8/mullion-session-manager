@@ -343,8 +343,10 @@ describeOnWindows("deploy/windows/mullion-install.ps1", () => {
       180_000,
     );
 
+    // Issue #3618 — the primary reaches an agent only over its outbound
+    // channel, so no static agent token is generated, written or reported.
     it.skipIf(!gitBash || !hasNode26)(
-      "generates a per-agent token on a fresh install and reports it exactly once",
+      "never generates or forwards a static agent token on a fresh install",
       async () => {
         const release = fakeRelease();
         const root = installRoot();
@@ -363,191 +365,10 @@ describeOnWindows("deploy/windows/mullion-install.ps1", () => {
           { env: { CLAUDE_CODE_GIT_BASH_PATH: gitBash! } },
         );
         expect(res.code).toBe(0);
-        const done = res.events.at(-1)!;
-        const token = String(done.agentToken);
-        expect(token).toMatch(/^[0-9a-f]{64}$/);
-
+        expect(res.events.at(-1)!.agentToken).toBeUndefined();
         const rec = JSON.parse(fs.readFileSync(release.record, "utf8"));
-        // The installer got it through its environment, with the bind address,
-        // and never on its command line.
-        expect(rec).toMatchObject({
-          agentToken: token,
-          host: "10.0.0.5",
-          port: "4000",
-        });
-        // Issue #3577 — no enrollment token is forwarded any more.
+        expect(rec).toMatchObject({ agentToken: null, host: "10.0.0.5", port: "4000" });
         expect(rec.token).toBeUndefined();
-        expect(JSON.stringify(rec.args)).not.toContain(token);
-        // Reported once: the final line, and nowhere else in what is printed.
-        expect(res.stdout.split(token)).toHaveLength(2);
-      },
-      180_000,
-    );
-
-    it.skipIf(!gitBash || !hasNode26)(
-      "prints a generated token once as text without -Json",
-      async () => {
-        const release = fakeRelease();
-        const res = await bootstrap(
-          ["-InstallRoot", installRoot(), "-ReleaseBaseUrl", release.url],
-          {
-            env: { CLAUDE_CODE_GIT_BASH_PATH: gitBash! },
-          },
-        );
-        expect(res.code).toBe(0);
-        const token = JSON.parse(fs.readFileSync(release.record, "utf8")).agentToken as string;
-        expect(token).toMatch(/^[0-9a-f]{64}$/);
-        expect(res.stdout.split(token)).toHaveLength(2);
-      },
-      180_000,
-    );
-
-    it.skipIf(!gitBash || !hasNode26)(
-      "generates nothing when a token, a primary URL or an existing .env is there",
-      async () => {
-        const cases: Array<{
-          name: string;
-          args: string[];
-          env: Record<string, string>;
-          env0?: boolean;
-        }> = [
-          { name: "agent token", args: [], env: { MULLION_AGENT_TOKEN: "given-by-caller" } },
-          { name: "primary url", args: ["-PrimaryUrl", "https://primary.example"], env: {} },
-          { name: "existing .env with a credential", args: [], env: {}, env0: true },
-        ];
-        for (const c of cases) {
-          const release = fakeRelease();
-          const root = installRoot();
-          if (c.env0) {
-            fs.mkdirSync(root, { recursive: true });
-            fs.writeFileSync(path.join(root, ".env"), "MULLION_AGENT_TOKEN=already-there\n");
-          }
-          const res = await bootstrap(
-            ["-Json", "-InstallRoot", root, "-ReleaseBaseUrl", release.url, ...c.args],
-            { env: { CLAUDE_CODE_GIT_BASH_PATH: gitBash!, ...c.env } },
-          );
-          expect(res.code, c.name).toBe(0);
-          expect(res.events.at(-1)!.agentToken, c.name).toBeUndefined();
-          const rec = JSON.parse(fs.readFileSync(release.record, "utf8"));
-          expect(rec.agentToken, c.name).toBe(c.env.MULLION_AGENT_TOKEN ?? null);
-        }
-      },
-      240_000,
-    );
-
-    it.skipIf(!gitBash || !hasNode26)(
-      "generates a token for an existing .env that has no credential",
-      async () => {
-        const release = fakeRelease();
-        const root = installRoot();
-        fs.mkdirSync(root, { recursive: true });
-        // What a first run that failed halfway leaves behind.
-        fs.writeFileSync(
-          path.join(root, ".env"),
-          "MULLION_ROLE=agent\nMULLION_AGENT_TOKEN=\nMULLION_PRIMARY_URL=\n",
-        );
-        const res = await bootstrap(
-          ["-Json", "-InstallRoot", root, "-ReleaseBaseUrl", release.url],
-          { env: { CLAUDE_CODE_GIT_BASH_PATH: gitBash! } },
-        );
-        expect(res.code).toBe(0);
-        const token = String(res.events.at(-1)!.agentToken);
-        expect(token).toMatch(/^[0-9a-f]{64}$/);
-        expect(JSON.parse(fs.readFileSync(release.record, "utf8")).agentToken).toBe(token);
-      },
-      180_000,
-    );
-
-    // Issue #3577 review — MULLION_PRIMARY_URL alone is not a credential: the
-    // agent needs a loadable agent-identity.json beside it, or src/app.ts's
-    // fail-closed check crash-loops it. A re-run must generate and report the
-    // manual token for such an .env instead of assuming it is paired.
-    it.skipIf(!gitBash || !hasNode26)(
-      "generates a token for an existing .env whose primary URL has no paired identity",
-      async () => {
-        for (const identity of [null, "{}"]) {
-          const release = fakeRelease();
-          const root = installRoot();
-          const sessions = path.join(root, "data", "sessions");
-          fs.mkdirSync(sessions, { recursive: true });
-          if (identity !== null) {
-            fs.writeFileSync(path.join(sessions, "agent-identity.json"), identity);
-          }
-          fs.writeFileSync(
-            path.join(root, ".env"),
-            `MULLION_ROLE=agent\nSESSIONS_DIR=${sessions}\nMULLION_PRIMARY_URL=https://primary.example\n`,
-          );
-          const res = await bootstrap(
-            ["-Json", "-InstallRoot", root, "-ReleaseBaseUrl", release.url],
-            { env: { CLAUDE_CODE_GIT_BASH_PATH: gitBash! } },
-          );
-          expect(res.code, String(identity)).toBe(0);
-          const token = String(res.events.at(-1)!.agentToken);
-          expect(token, String(identity)).toMatch(/^[0-9a-f]{64}$/);
-          expect(JSON.parse(fs.readFileSync(release.record, "utf8")).agentToken).toBe(token);
-        }
-      },
-      240_000,
-    );
-
-    it.skipIf(!gitBash || !hasNode26)(
-      "leaves an existing .env whose primary URL has a loadable identity alone",
-      async () => {
-        const release = fakeRelease();
-        const root = installRoot();
-        const sessions = path.join(root, "data", "sessions");
-        fs.mkdirSync(sessions, { recursive: true });
-        fs.writeFileSync(
-          path.join(sessions, "agent-identity.json"),
-          JSON.stringify({ hostId: "host-1", machineCredential: "ab".repeat(32) }), // pragma: allowlist secret
-        );
-        fs.writeFileSync(
-          path.join(root, ".env"),
-          `MULLION_ROLE=agent\nSESSIONS_DIR=${sessions}\nMULLION_PRIMARY_URL=https://primary.example\n`,
-        );
-        const res = await bootstrap(
-          ["-Json", "-InstallRoot", root, "-ReleaseBaseUrl", release.url],
-          { env: { CLAUDE_CODE_GIT_BASH_PATH: gitBash! } },
-        );
-        expect(res.code).toBe(0);
-        expect(res.events.at(-1)!.agentToken).toBeUndefined();
-        expect(JSON.parse(fs.readFileSync(release.record, "utf8")).agentToken).toBeNull();
-      },
-      180_000,
-    );
-
-    // Issue #3577 review — install.sh reads the .env under Git Bash, so a
-    // hand-written SESSIONS_DIR such as /c/Users/me/Mullion/data/sessions is a
-    // path it can resolve, though Windows' own path rules call it rooted and
-    // would look under C:\c\Users\... The script must read the same value the
-    // same way, or it decides the identity is missing, generates a token, and
-    // reports one install.sh (which finds the identity) never wrote.
-    it.skipIf(!gitBash || !hasNode26)(
-      "reads a quoted, Git-Bash-path SESSIONS_DIR the way install.sh does",
-      async () => {
-        const release = fakeRelease();
-        const root = installRoot();
-        const sessions = path.join(root, "data", "sessions");
-        fs.mkdirSync(sessions, { recursive: true });
-        fs.writeFileSync(
-          path.join(sessions, "agent-identity.json"),
-          JSON.stringify({ hostId: "host-1", machineCredential: "cd".repeat(32) }), // pragma: allowlist secret
-        );
-        const drive = /^([A-Za-z]):[\\/](.*)$/.exec(sessions);
-        expect(drive).not.toBeNull();
-        const posix = `/${drive![1]!.toLowerCase()}/${drive![2]!.replaceAll("\\", "/")}`;
-        fs.writeFileSync(
-          path.join(root, ".env"),
-          `MULLION_ROLE=agent\nSESSIONS_DIR="${posix}"  # a Git Bash path\n` +
-            "MULLION_PRIMARY_URL=https://primary.example\n",
-        );
-        const res = await bootstrap(
-          ["-Json", "-InstallRoot", root, "-ReleaseBaseUrl", release.url],
-          { env: { CLAUDE_CODE_GIT_BASH_PATH: gitBash! } },
-        );
-        expect(res.code).toBe(0);
-        expect(res.events.at(-1)!.agentToken).toBeUndefined();
-        expect(JSON.parse(fs.readFileSync(release.record, "utf8")).agentToken).toBeNull();
       },
       180_000,
     );

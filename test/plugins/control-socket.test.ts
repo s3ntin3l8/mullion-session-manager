@@ -21,6 +21,7 @@ import {
   waitUntil,
   collectFrames,
 } from "../helpers/control-socket.js";
+import { seedAgentIdentity } from "../helpers/internal-routes.js";
 
 const ptyMock = createControlSocketPtyMock();
 vi.mock("../../src/services/hook-adapters/codex-trust.js", () => ({
@@ -165,11 +166,10 @@ describe("controlSocketPlugin (issue #185)", () => {
 
   it("does not register for MULLION_ROLE=agent", async () => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "agent-token-0123456789";
+    seedAgentIdentity();
     app = await buildApp();
     await app.ready();
     expect(app.hasDecorator("controlServer")).toBe(false);
-    delete process.env.MULLION_AGENT_TOKEN;
   });
 
   describe("auth disabled (default)", () => {

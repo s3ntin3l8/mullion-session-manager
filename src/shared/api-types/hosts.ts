@@ -17,7 +17,7 @@ export type HostHealthStatus = "pending" | "online" | "degraded" | "offline";
  *   has to dial at the address it stored (a host enrolled with the fleet
  *   secret before machine identities existed).
  * - `"manual-token"` — a host whose agent still authenticates with the
- *   row's own static per-host token (`MULLION_AGENT_TOKEN`), a credential
+ *   row's own static per-host token (the old agent token), a credential
  *   that never expires.
  *
  * The two kinds overlap (a manual-token host is dialled by address too), so

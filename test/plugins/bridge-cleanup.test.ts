@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from "vitest";
 import { buildApp } from "../../src/app.js";
+import { clearAgentIdentity } from "../helpers/internal-routes.js";
 
 // Hermes review on PR #1071 — close the Codecov gap on bridge-cleanup.ts by
 // exercising the same real timer wiring host-heartbeat.test.ts does for its
@@ -48,7 +49,7 @@ describe("bridgeCleanupPlugin (PR #1071 review — Hermes)", () => {
     // worker that forgets to restore) doesn't leak across files — same
     // posture as test/plugins/host-heartbeat.test.ts:37-39.
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
     delete process.env.PROJECTS_ROOTS;
   });
 
@@ -134,7 +135,7 @@ describe("bridgeCleanupPlugin (PR #1071 review — Hermes)", () => {
 
     // onClose fires clearInterval at least once, and one of those calls
     // is our bridge handle. Other plugins (browser, pty reconciler, git
-    // fetcher, request-nonce, preview-proxy, ...) each clear their own
+    // fetcher, preview-proxy, ...) each clear their own
     // timers too — we don't assert on the absolute count, just on
     // presence of our specific handle. A `clearedHandles` count of 0 here
     // would mean clearInterval wasn't called at all; a count without our

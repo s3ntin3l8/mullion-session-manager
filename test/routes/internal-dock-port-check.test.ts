@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
 } from "../helpers/internal-routes.js";
 import net from "node:net";
 import path from "node:path";
@@ -23,8 +23,6 @@ vi.mock("node:child_process", async (importOriginal) =>
 );
 vi.mock("../../src/services/bundle-sync.js", () => bundleSyncHarness.mockModule());
 const { buildApp } = await import("../../src/app.js");
-
-const headers = { authorization: `Bearer ${INTERNAL_TEST_TOKEN}` };
 
 function listen(): Promise<net.Server> {
   return new Promise((resolve) => {
@@ -59,7 +57,7 @@ describe("POST /internal/dock-port-check", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/dock-port-check",
-      headers,
+      headers: agentAuth(app),
       payload,
     });
     await app.close();
@@ -99,7 +97,7 @@ describe("POST /internal/dock-port-check", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/dock-port-check",
-      headers,
+      headers: agentAuth(app),
       payload: { cwd, command: "npm run dev" },
     });
     await app.close();

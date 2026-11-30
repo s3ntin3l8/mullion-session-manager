@@ -12,6 +12,8 @@ import { overrideDefaultRequestTimeoutForTests } from "../../src/services/remote
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 import { projects, sessions } from "../../src/db/schema.js";
 import type { ManagedBrowser } from "../../src/services/browser-manager.js";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
+import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -144,7 +146,7 @@ describe("Browser pane socket over the outbound channel (issue #3616)", () => {
     await warmSqliteBinding();
     agent = await buildAndListen({
       MULLION_ROLE: "agent",
-      MULLION_AGENT_TOKEN: "browser-agent-token",
+      ...pairedAgentEnv(uniqueSessionsDir("multi-host-browser-agent")),
       BROWSER_ENABLED: "true",
     });
     primary = await buildAndListen({

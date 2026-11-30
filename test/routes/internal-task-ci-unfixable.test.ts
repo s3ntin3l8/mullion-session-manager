@@ -5,23 +5,23 @@ import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { HostRequestError, RemoteHostClient } from "../../src/services/remote-host-client.js";
 import { taskCiUnfixablePath } from "../../src/services/task-prompt.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
+import { agentAuth } from "../helpers/agent-identity.js";
 
 // The agent's GET /internal/task-ci-unfixable (the proxy target of
 // SessionBackend.readTaskCiUnfixable for a remote-hosted worker) and the
 // RemoteHostClient method that calls it.
-const TOKEN = "ci-unfixable-agent-token";
-const headers = { authorization: `Bearer ${TOKEN}` };
 const HEAD = "e".repeat(40);
 
 describe("GET /internal/task-ci-unfixable (agent role)", () => {
   beforeAll(() => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = TOKEN;
+    seedAgentIdentity();
   });
 
   afterAll(() => {
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
     closeDb();
   });
 
@@ -30,7 +30,7 @@ describe("GET /internal/task-ci-unfixable (agent role)", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/task-ci-unfixable?taskId=999&headSha=${HEAD}`,
-      headers,
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ content: null });
@@ -48,7 +48,7 @@ describe("GET /internal/task-ci-unfixable (agent role)", () => {
       app.inject({
         method: "GET",
         url: `/internal/task-ci-unfixable?taskId=${taskId}&headSha=${sha}`,
-        headers,
+        headers: agentAuth(app),
       });
 
     expect((await get(7, HEAD)).json()).toEqual({ content: "upstream advisory, no patch" });
@@ -73,7 +73,7 @@ describe("GET /internal/task-ci-unfixable (agent role)", () => {
       `/internal/task-ci-unfixable?taskId=1&headSha=${encodeURIComponent("../../etc/passwd")}`,
       `/internal/task-ci-unfixable?taskId=1&headSha=${HEAD}/../x`,
     ]) {
-      const res = await app.inject({ method: "GET", url, headers });
+      const res = await app.inject({ method: "GET", url, headers: agentAuth(app) });
       expect(res.statusCode, url).toBe(400);
     }
     await app.close();

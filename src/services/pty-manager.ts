@@ -1056,7 +1056,7 @@ export class Session {
     this.hookEmits = getAdapterEmits(this.command);
     this.mcodeRateLimit = mcodeRateLimitDetectorFor(this.command);
     // 24 random bytes -> 48 hex chars: same order of magnitude as the
-    // MULLION_AGENT_TOKEN/MULLION_AUTH_TOKEN guidance elsewhere in this repo
+    // MULLION_AUTH_TOKEN guidance elsewhere in this repo
     // (openssl rand -hex 32) — see loadOrCreateHookToken() above for why
     // this is read-or-minted against a per-session file rather than always
     // freshly generated.

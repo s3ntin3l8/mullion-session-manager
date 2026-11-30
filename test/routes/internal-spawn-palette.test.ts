@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 // Must come before any import below that could load "node-pty" or
 // "node:child_process" (see test/routes/sessions-palette.test.ts).
 import { createNodePtyMock } from "../helpers/mock-pty.js";
@@ -11,6 +12,7 @@ import {
   resetTerminalPalette,
   setTerminalPalette,
 } from "../../src/services/terminal-query-reply.js";
+import { agentAuth } from "../helpers/agent-identity.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -21,7 +23,6 @@ vi.mock("node:child_process", async (importOriginal) =>
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 
-const TOKEN = "test-agent-token";
 const tmpDb = path.join(os.tmpdir(), `internal-spawn-palette-test-${process.pid}.db`);
 const DARK = { foreground: "#abb2bf", background: "#282c34", cursor: "#528bff" };
 const LIGHT = { foreground: "#1d1d1d", background: "#f2f2f2", cursor: "#1d1d1d" };
@@ -45,7 +46,7 @@ describe("POST /internal/sessions palette (agent role)", () => {
     process.env.DATABASE_URL = `file:${tmpDb}`;
     projectsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "internal-spawn-palette-root-"));
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = TOKEN;
+    seedAgentIdentity();
     process.env.PROJECTS_ROOTS = projectsRoot;
   });
   afterEach(() => resetTerminalPalette());
@@ -55,7 +56,7 @@ describe("POST /internal/sessions palette (agent role)", () => {
     fs.rmSync(projectsRoot, { recursive: true, force: true });
     delete process.env.DATABASE_URL;
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
     delete process.env.PROJECTS_ROOTS;
   });
 
@@ -66,7 +67,7 @@ describe("POST /internal/sessions palette (agent role)", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id,
         cwd: projectsRoot,

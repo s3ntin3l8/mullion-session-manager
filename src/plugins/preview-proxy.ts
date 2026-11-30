@@ -763,35 +763,30 @@ type PreviewAuthDecision =
 // ran on the *next* insert after crossing the threshold, it didn't cap
 // anything proactively. Now: a hard `maxEntries` cap with unconditional
 // oldest-first eviction on every insert past capacity (Map iterates in
-// insertion order, same eviction shape as nonce-store.ts's
-// NonceStore.checkAndRecord — see that file's own comment for the full
-// rationale), plus a periodic sweep of genuinely expired entries (mirrors
-// plugins/request-nonce.ts's SWEEP_INTERVAL_MS timer) so a bursty-then-quiet
-// attacker's entries don't just sit at the cap forever between bursts.
+// insertion order), plus a periodic sweep of genuinely expired entries so a
+// bursty-then-quiet attacker's entries don't just sit at the cap forever
+// between bursts.
 //
-// Per-app-instance (decorated onto `app` below, not a module-level Map) —
-// same per-instance-not-module-level reasoning nonce-store.ts documents for
-// its own store: state must not leak across the many buildApp() instances a
+// Per-app-instance (decorated onto `app` below, not a module-level Map):
+// state must not leak across the many buildApp() instances a
 // single test run creates. Every test in this file/preview-ws-proxy.test.ts
 // already builds a fresh app per case, so this also removes the previous
 // module-level resetPreviewAuthFailuresForTests()/
 // resetPreviewRequestCountsForTests() reset dance entirely — a
-// clearForTests() method is kept on the class itself (mirroring
-// NonceStore's own) for the rare case a single test wants to exhaust and
+// clearForTests() method is kept on the class itself for the rare case a single test wants to exhaust and
 // then reset a counter within one still-open app instance.
 interface FixedWindowEntry {
   count: number;
   windowStart: number;
 }
 
-// ~40 bytes/entry (nonce-store.ts's own estimate for a similarly-shaped
-// entry) — 10,000 entries is a few hundred KB, comfortably above any
+// ~40 bytes/entry — 10,000 entries is a few hundred KB, comfortably above any
 // realistic distinct-IP count for a single preview host in one window, while
 // still bounding a burst from an attacker cycling through addresses.
 // Exported for test/plugins/preview-proxy.test.ts's direct unit test of
 // FixedWindowCounter's eviction — driving 10,001 real HTTP requests through
 // app.inject() just to exercise the cap would make that test impractically
-// slow, same reasoning nonce-store.test.ts's own MAX_NONCES tests apply.
+// slow.
 export const PREVIEW_TRACKER_MAX_ENTRIES = 10_000;
 
 export class FixedWindowCounter {
@@ -826,7 +821,7 @@ export class FixedWindowCounter {
 
   /** Drops entries whose window has fully expired — called on a periodic
    * timer (see previewProxyPlugin below), not on every hit, so this stays
-   * bounded without a per-hit sweep cost (mirrors NonceStore.sweep). */
+   * bounded without a per-hit sweep cost. */
   sweep(now: number = Date.now()): void {
     for (const [key, entry] of this.counts) {
       if (now - entry.windowStart > this.windowMs) this.counts.delete(key);
@@ -879,8 +874,7 @@ function isPreviewRequestRateLimited(
   return app.previewRequestCounts!.hit(remoteAddress, max);
 }
 
-// Finding AS10 — same periodic-sweep reasoning as
-// plugins/request-nonce.ts's SWEEP_INTERVAL_MS.
+// Finding AS10 — the periodic sweep interval for both trackers.
 const PREVIEW_TRACKER_SWEEP_INTERVAL_MS = 60_000;
 
 declare module "fastify" {
@@ -1000,8 +994,7 @@ export const previewProxyPlugin = fp(async (app: FastifyInstance) => {
   // FixedWindowCounter's own comment above), created only once this plugin
   // is actually going to install its hook (PREVIEW_BASE_HOST configured —
   // the empty-baseHost branch above already returned). A single shared
-  // timer sweeps both, unref'd (mirrors plugins/request-nonce.ts's own
-  // NonceStore sweep timer exactly) so it never keeps the process alive on
+  // timer sweeps both, unref'd so it never keeps the process alive on
   // its own, and cleared on close so repeated buildApp()/close() cycles in
   // a single test run don't accumulate timers.
   app.previewAuthFailures = new FixedWindowCounter(PREVIEW_AUTH_FAILURE_WINDOW_MS);

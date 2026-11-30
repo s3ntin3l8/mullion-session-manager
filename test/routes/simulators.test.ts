@@ -10,6 +10,8 @@ import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { createPairedHost } from "../../src/services/host-registry.js";
 import { HostRequestError, HostUnreachableError } from "../../src/services/remote-host-errors.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
+import { agentAuth } from "../helpers/agent-identity.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -105,7 +107,7 @@ describe("GET /api/simulators and GET /internal/simulators", () => {
     delete process.env.DEVICE_IOS_ENABLED;
     delete process.env.DEVICE_IDB_COMPANION_PATH;
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
   });
 
   it("lists iOS simulators on the local host when iOS is available", async () => {
@@ -273,7 +275,7 @@ describe("GET /api/simulators and GET /internal/simulators", () => {
 
   it("serves GET /internal/simulators behind internal auth and handles simctl failure", async () => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "secret-agent-token";
+    seedAgentIdentity();
     execFileMock.mockImplementation((_cmd, _args, _opts, cb) => {
       cb(null, Buffer.from(SIMCTL_SAMPLE), Buffer.alloc(0));
       return {};
@@ -286,7 +288,7 @@ describe("GET /api/simulators and GET /internal/simulators", () => {
     const ok = await app.inject({
       method: "GET",
       url: "/internal/simulators",
-      headers: { authorization: "Bearer secret-agent-token" },
+      headers: agentAuth(app),
     });
     expect(ok.statusCode).toBe(200);
     expect(ok.json().simulators).toHaveLength(2);
@@ -298,7 +300,7 @@ describe("GET /api/simulators and GET /internal/simulators", () => {
     const fail = await app.inject({
       method: "GET",
       url: "/internal/simulators",
-      headers: { authorization: "Bearer secret-agent-token" },
+      headers: agentAuth(app),
     });
     expect(fail.statusCode).toBe(502);
     expect(fail.json().message).toMatch(/simctl stderr/);
