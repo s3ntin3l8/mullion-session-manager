@@ -9,7 +9,7 @@ import {
   vi,
   type MockInstance,
 } from "vitest";
-import { spyOnRemoteGit } from "../helpers/remote-git-spy.js";
+import { restoreRemoteGitSpies, spyOnRemoteGit } from "../helpers/remote-git-spy.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -1058,14 +1058,14 @@ describe("project-files routes", () => {
         .values({ projectId, name: "wt", command: "bash", cwd: sibling })
         .returning({ id: sessions.id })
         .get().id;
-      const spy = spyOnRemoteGit("branches").mockResolvedValue({
+      spyOnRemoteGit("branches").mockResolvedValue({
         branches: [],
         worktrees: [{ path: sibling, branch: "feat", isMain: false }] as never,
         remoteBranches: [],
       });
       const url = `/api/projects/${projectId}/file?path=.env&sessionId=${sessionId}`;
       expect((await primary.inject({ method: "GET", url })).json().content).toBe("WT=1\n");
-      spy.mockRestore();
+      restoreRemoteGitSpies();
       // The host goes away entirely. The resolver may still have the
       // worktree listing cached (#2583), but the file read itself reaches
       // the agent, so the request still fails with 503.
