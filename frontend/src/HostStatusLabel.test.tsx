@@ -86,67 +86,31 @@ describe("HostStatusLabel (issue #1892)", () => {
     expect(screen.queryByText("unreachable")).toBeNull();
   });
 
-  // Issue #2969
-  it("flags an outdated agent beside the health word, with the upgrade explanation on hover", () => {
-    render(
-      <HostStatusLabel
-        host={makeHost({ health: "online", legacyAgent: true, mullionVersion: "0.3.50" })}
-      />,
-    );
-    expect(screen.getByText("online")).toBeInTheDocument();
-    const chip = screen.getByText("outdated agent");
-    expect(chip).toHaveAttribute("title", expect.stringMatching(/v0\.3\.50.*Upgrade the agent/s));
-  });
-
-  it("shows no outdated-agent chip for a current agent", () => {
-    render(<HostStatusLabel host={makeHost({ health: "online", legacyAgent: false })} />);
-    expect(screen.queryByText("outdated agent")).toBeNull();
-  });
-
-  it("says not registered, not outdated, for a flagged agent on a current build", () => {
-    render(
-      <HostStatusLabel
-        host={makeHost({ health: "online", legacyAgent: true, mullionVersion: "0.3.62" })}
-      />,
-    );
-    expect(screen.getByText("not registered")).toBeInTheDocument();
-    expect(screen.queryByText("outdated agent")).toBeNull();
-  });
-
-  // Issue #3578 (follows #3476) — the "needs re-pair" chip.
-  it("marks a legacy agent as needs re-pair and says support ends in the next release", () => {
-    render(
-      <HostStatusLabel
-        host={makeHost({
-          health: "online",
-          legacyAgent: true,
-          deprecatedKind: "legacy-agent",
-          mullionVersion: "0.3.50",
-        })}
-      />,
-    );
-    expect(screen.getByText("online")).toBeInTheDocument();
+  // Issue #3578 / #3619 — the "needs re-pair" chip.
+  it("marks a host with no machine identity as needs re-pair, with the fix on hover", () => {
+    render(<HostStatusLabel host={makeHost({ health: "pending", needsRepair: true })} />);
     const chip = screen.getByText("needs re-pair");
-    expect(chip).toHaveAttribute("title", expect.stringMatching(/release after this one/));
-    expect(chip).toHaveAttribute("title", expect.stringMatching(/Re-pair/));
-    expect(chip).toHaveAttribute("title", expect.stringMatching(/MULLION_PRIMARY_URL/));
+    expect(chip).toHaveAttribute("title", expect.stringMatching(/no machine identity/));
+    expect(chip).toHaveAttribute("title", expect.stringMatching(/Re-pair in the host row menu/));
   });
 
-  it("marks a manual-token host as needs re-pair and says support ends in the next release", () => {
-    render(
-      <HostStatusLabel host={makeHost({ health: "online", deprecatedKind: "manual-token" })} />,
-    );
-    const chip = screen.getByText("needs re-pair");
-    expect(chip).toHaveAttribute("title", expect.stringMatching(/release after this one/));
-    expect(chip).toHaveAttribute("title", expect.stringMatching(/Re-pair/));
-    expect(chip).toHaveAttribute("title", expect.stringMatching(/MULLION_AGENT_TOKEN/));
-  });
-
-  it("shows no needs re-pair chip for a host on the current path", () => {
+  it("shows no needs re-pair chip for a paired host", () => {
     const { container } = render(
-      <HostStatusLabel host={makeHost({ health: "online", deprecatedKind: null })} />,
+      <HostStatusLabel
+        host={makeHost({ health: "online", needsRepair: false, hasMachineIdentity: true })}
+      />,
     );
-    expect(screen.queryByText(/needs re-pair/)).toBeNull();
+    expect(screen.getByText("online")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/needs re-pair/);
+  });
+
+  it("shows no needs re-pair chip for a revoked host (it reads as revoked instead)", () => {
+    const { container } = render(
+      <HostStatusLabel
+        host={makeHost({ health: "offline", needsRepair: false, machineIdentityRevoked: true })}
+      />,
+    );
+    expect(screen.getByText("Identity revoked")).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/needs re-pair/);
   });
 });

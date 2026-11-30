@@ -68,27 +68,27 @@ function stubFetch(opts: {
 describe("HostsSection", () => {
   beforeEach(() => {
     useDashboardStore.setState({
-      hosts: [makeHost({ id: "h1", name: "win-pc", baseUrl: null })],
+      hosts: [makeHost({ id: "h1", name: "win-pc", hasMachineIdentity: true })],
     });
   });
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("shows a host that has no baseUrl yet as waiting for its agent", () => {
+  it("shows a host whose agent has not connected yet as waiting, with no address line", () => {
     stubFetch({});
     render(<HostsSection />);
-    expect(screen.getByText(/waiting for the agent to register/)).toBeInTheDocument();
+    expect(screen.getByText(/waiting for the agent to connect/)).toBeInTheDocument();
+    expect(screen.queryByText(/http:\/\//)).toBeNull();
   });
 
-  it("shows an outbound-only host as connected without an address (issue #2572)", () => {
+  it("shows an online host as connected over the outbound channel (issue #2572)", () => {
     stubFetch({});
     useDashboardStore.setState({
       hosts: [
         makeHost({
           id: "h1",
           name: "laptop",
-          baseUrl: null,
           health: "online",
           hasMachineIdentity: true,
         }),
@@ -126,131 +126,55 @@ describe("HostsSection", () => {
     expect(screen.getByText("2 leaked browsers")).toBeInTheDocument();
   });
 
-  it("flags an outdated agent with both versions in the explanation (issue #2969, #3573)", () => {
+  // Issue #3573 / #3578 / #3619 — the row shows the same chip as the places
+  // that name a host, so a host with no machine identity says "needs re-pair"
+  // where the operator looks.
+  it("shows needs re-pair for a host with no machine identity (issue #3619)", () => {
     stubFetch({});
     useDashboardStore.setState({
       hosts: [
-        makeHost({ id: "local", name: "This machine", isLocal: true, mullionVersion: "0.3.62" }),
-        // Issue #3573 — the shape the API really returns for a legacy agent:
-        // a deprecatedKind comes with EVERY legacyAgent (the server derives
-        // both flags from the same row), so the row reads the qualified chip
-        // and the hover still names both versions.
-        makeHost({
-          id: "old",
-          name: "macbook",
-          baseUrl: "http://192.168.2.92:3000",
-          legacyAgent: true,
-          deprecatedKind: "legacy-agent",
-          mullionVersion: "0.3.50",
-        }),
-        makeHost({ id: "new", name: "current", legacyAgent: false }),
+        makeHost({ id: "local", name: "This machine", isLocal: true }),
+        makeHost({ id: "old", name: "macbook", needsRepair: true }),
+        makeHost({ id: "new", name: "current", needsRepair: false, hasMachineIdentity: true }),
       ],
     });
     render(<HostsSection />);
-    const badge = screen.getByText("needs re-pair");
-    expect(badge).toHaveAttribute("title", expect.stringMatching(/v0\.3\.50.*v0\.3\.62/s));
-    expect(badge).toHaveAttribute("title", expect.stringMatching(/release after this one/));
-    expect(badge).toHaveAttribute("title", expect.stringMatching(/Re-pair/));
+    const chip = screen.getByText("needs re-pair");
+    expect(chip).toHaveAttribute("title", expect.stringMatching(/no machine identity/));
+    expect(chip).toHaveAttribute("title", expect.stringMatching(/Re-pair in the host row menu/));
     expect(screen.getAllByText("needs re-pair")).toHaveLength(1);
+    expect(screen.getByText(/no machine identity ·/)).toBeInTheDocument();
   });
 
-  it("tells a current-build legacy agent to set MULLION_PRIMARY_URL, not to upgrade (issue #2969, #3573, #3578)", () => {
-    stubFetch({});
-    useDashboardStore.setState({
-      hosts: [
-        makeHost({
-          id: "h",
-          name: "mac",
-          legacyAgent: true,
-          deprecatedKind: "legacy-agent",
-          mullionVersion: "0.3.62",
-        }),
-      ],
-    });
-    render(<HostsSection />);
-    const label = screen.getByText("needs re-pair");
-    expect(label).toHaveAttribute("title", expect.stringMatching(/MULLION_PRIMARY_URL/));
-    expect(label).toHaveAttribute("title", expect.stringMatching(/release after this one/));
-    expect(label).toHaveAttribute("title", expect.stringMatching(/Re-pair/));
-    expect(screen.queryByText(/outdated agent/)).toBeNull();
-  });
-
-  // Issue #3573 / #3578 — the row shows the same chip as the places that name
-  // a host, so a deprecated host says "needs re-pair" where the operator looks.
-  it("shows needs re-pair for a manual-token host that is also a legacy agent (issue #3573, #3578)", () => {
+  it("shows no chip for a paired host or a revoked one (issue #3619)", () => {
     stubFetch({});
     useDashboardStore.setState({
       hosts: [
         makeHost({
           id: "h",
           name: "macbook",
-          baseUrl: "http://192.168.2.92:3000",
-          legacyAgent: true,
-          deprecatedKind: "manual-token",
-          mullionVersion: "0.3.50",
-        }),
-      ],
-    });
-    render(<HostsSection />);
-    const chip = screen.getByText("needs re-pair");
-    expect(chip).toHaveAttribute("title", expect.stringContaining("release after this one"));
-    expect(chip).toHaveAttribute("title", expect.stringContaining("Re-pair"));
-    // The hover names the credential that has to change.
-    expect(chip).toHaveAttribute("title", expect.stringContaining("MULLION_AGENT_TOKEN"));
-    // The unqualified legacy-agent words are never the chip on their own.
-    expect(screen.queryByText(/^outdated agent$/)).toBeNull();
-  });
-
-  it("shows needs re-pair for a manual-token host that is not a legacy agent (issue #3573, #3578)", () => {
-    stubFetch({});
-    useDashboardStore.setState({
-      hosts: [
-        makeHost({
-          id: "h",
-          name: "macbook",
-          baseUrl: "http://192.168.2.92:3000",
-          legacyAgent: false,
-          deprecatedKind: "manual-token",
-        }),
-      ],
-    });
-    render(<HostsSection />);
-    const chip = screen.getByText("needs re-pair");
-    expect(chip).toHaveAttribute("title", expect.stringContaining("release after this one"));
-    expect(chip).toHaveAttribute("title", expect.stringContaining("Re-pair"));
-  });
-
-  it("shows no chip for a host with a live machine identity (issue #3573, #3578)", () => {
-    stubFetch({});
-    useDashboardStore.setState({
-      hosts: [
-        makeHost({
-          id: "h",
-          name: "macbook",
-          baseUrl: "http://192.168.2.92:3000",
           hasMachineIdentity: true,
           hasLiveMachineIdentity: true,
-          legacyAgent: false,
-          deprecatedKind: null,
+          needsRepair: false,
+        }),
+        makeHost({
+          id: "r",
+          name: "revoked-box",
+          machineIdentityRevoked: true,
+          needsRepair: false,
         }),
       ],
     });
     render(<HostsSection />);
     expect(screen.queryByText(/needs re-pair/)).toBeNull();
-    expect(screen.queryByText(/outdated agent/)).toBeNull();
+    expect(screen.getByText(/Re-pair to reconnect the agent/)).toBeInTheDocument();
   });
 
-  it("shows the same chip and hover as the places that name a host (issue #3573, #3578)", () => {
+  it("shows the same chip and hover as the places that name a host (issue #3573, #3619)", () => {
     // The row and the sidebar read the same chip from one shared function,
     // so they cannot drift apart again.
     stubFetch({});
-    const host = makeHost({
-      id: "h",
-      name: "macbook",
-      baseUrl: "http://192.168.2.92:3000",
-      legacyAgent: false,
-      deprecatedKind: "manual-token",
-    });
+    const host = makeHost({ id: "h", name: "macbook", needsRepair: true });
     useDashboardStore.setState({ hosts: [host] });
     render(<HostsSection />);
     const rowChip = screen.getByText("needs re-pair");
@@ -262,7 +186,7 @@ describe("HostsSection", () => {
     expect(labelChip.getAttribute("title")).toBe(rowChip.getAttribute("title"));
   });
 
-  it("sends a cleared address as null for a host with a machine identity (issue #3091)", async () => {
+  it("edits the name only: the dialog has no address field (issue #3619)", async () => {
     const patches: unknown[] = [];
     vi.stubGlobal(
       "fetch",
@@ -283,7 +207,6 @@ describe("HostsSection", () => {
         makeHost({
           id: "mac",
           name: "macbook",
-          baseUrl: "http://192.168.2.92:3000",
           hasMachineIdentity: true,
           hasLiveMachineIdentity: true,
         }),
@@ -293,9 +216,11 @@ describe("HostsSection", () => {
     render(<HostsSection />);
     await user.click(screen.getByRole("button", { name: "More…" }));
     await user.click(screen.getByText("Edit"));
-    await user.clear(screen.getByLabelText(/^Base URL/));
+    expect(screen.queryByLabelText(/Base URL|Address/)).toBeNull();
+    await user.clear(screen.getByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), "mac-studio");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await vi.waitFor(() => expect(patches).toEqual([{ name: "macbook", baseUrl: null }]));
+    await vi.waitFor(() => expect(patches).toEqual([{ name: "mac-studio" }]));
   });
 
   it("flags a possible duplicate and offers Remove stale host on the older row only (issue #2582)", async () => {
@@ -449,10 +374,10 @@ describe("HostsSection", () => {
 
   it.each([
     { kind: "live identity", host: { hasLiveMachineIdentity: true } },
-    // Issue #3617 — a row that still holds a per-host token offers no Rotate token.
-    { kind: "manual-token", host: { origin: "manual", deprecatedKind: "manual-token" } },
-    { kind: "legacy-agent", host: { origin: "manual", deprecatedKind: "legacy-agent" } },
-    { kind: "manual without token", host: { origin: "manual", deprecatedKind: null } },
+    // Issue #3617 / #3619 — a host that needs re-pair (an old manual-token or
+    // legacy-agent row) keeps Re-pair and offers no Rotate token.
+    { kind: "needs re-pair", host: { origin: "manual", needsRepair: true } },
+    { kind: "manual paired", host: { origin: "manual", needsRepair: false } },
     { kind: "enrolled", host: { origin: "enrolled" } },
   ] as const)("shows the allowed actions for a $kind host", async ({ host }) => {
     const user = userEvent.setup();
@@ -478,17 +403,16 @@ describe("HostsSection", () => {
     expect(menu.queryByText(/rotate token/i)).not.toBeInTheDocument();
   });
 
-  it.each([null, "http://worker.test"])(
-    "shows a revoked identity and recovery actions (address: %s)",
-    async (baseUrl) => {
+  it.each([false, true])(
+    "shows a revoked identity and recovery actions (paired: %s)",
+    async (paired) => {
       const user = userEvent.setup();
       useDashboardStore.setState({
         hosts: [
           makeHost({
             id: "h1",
-            baseUrl,
             health: "pending",
-            paired: true,
+            paired,
             machineIdentityRevoked: true,
             hasMachineIdentity: false,
             hasLiveMachineIdentity: false,
@@ -589,7 +513,6 @@ describe("HostsSection", () => {
         makeHost({
           id: "h-pending",
           name: "new-worker",
-          baseUrl: null,
           health: "online",
           approvalPending: true,
           enrollmentPeer: "10.0.0.55",
@@ -597,7 +520,6 @@ describe("HostsSection", () => {
         makeHost({
           id: "h-reject",
           name: "bad-worker",
-          baseUrl: null,
           approvalPending: true,
           enrollmentPeer: "10.0.0.99",
         }),
@@ -644,7 +566,6 @@ describe("HostsSection", () => {
           makeHost({
             id: "h-pending",
             name: "new-worker",
-            baseUrl: null,
             health: "online",
             approvalPending: true,
             enrollmentPeer: "10.0.0.55",
@@ -652,7 +573,6 @@ describe("HostsSection", () => {
           makeHost({
             id: "h-reject",
             name: "bad-worker",
-            baseUrl: null,
             health: "online",
             approvalPending: true,
             enrollmentPeer: "10.0.0.99",

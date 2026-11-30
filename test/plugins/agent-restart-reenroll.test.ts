@@ -161,7 +161,7 @@ describe("agent restart and re-enrollment (issue #2452)", () => {
       previous = now;
     }
     expect(enrolledRows()).toHaveLength(before + 1);
-    expect(enrolledRows().find((h) => h.id === paired.hostId)?.baseUrl ?? null).toBeNull();
+    expect(enrolledRows().find((h) => h.id === paired.hostId)).not.toHaveProperty("baseUrl");
   });
 
   it("stays out of the primary's table after an operator revoke, with no fallback credential", async () => {

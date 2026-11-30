@@ -50,7 +50,6 @@ describe("project merge forgets the duplicate's browser files", () => {
     const macId = createPairedHost(app, {
       hostname: "mac",
       name: "mac",
-      baseUrl: "http://mac.test",
     }).hostId;
     const duplicateId = remoteProject(app, macId, "app-mac", "/Users/me/app", NEW).id;
     const dataDir = (app.browser as unknown as { dataDir: string }).dataDir;

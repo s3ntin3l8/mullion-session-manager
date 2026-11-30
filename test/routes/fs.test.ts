@@ -196,10 +196,7 @@ describe("GET /api/fs/dirs", () => {
     }
 
     it("returns the remote host's listing instead of listing the primary", async () => {
-      app.db
-        .insert(hosts)
-        .values({ id: "fs-remote", name: "r", baseUrl: "http://127.0.0.1:1" })
-        .run();
+      app.db.insert(hosts).values({ id: "fs-remote", name: "r" }).run();
       const listDirectories = vi.fn().mockResolvedValue(remoteListing);
       const { res, spy } = await remoteList("fs-remote", { listDirectories });
       expect(res.statusCode).toBe(200);

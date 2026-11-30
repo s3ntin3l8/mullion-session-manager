@@ -29,7 +29,6 @@ describe("session on a host its project has no checkout on", () => {
       .values({
         id: "no-checkout-host",
         name: "nc",
-        baseUrl: "http://127.0.0.1:1",
         machineCredentialEnc: "test-cred",
         approvedAt: new Date(),
       })

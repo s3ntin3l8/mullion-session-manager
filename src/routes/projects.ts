@@ -352,7 +352,7 @@ function unknownHostInCwds(
   map: Record<string, string> | null | undefined,
 ): string | null {
   if (map === null || map === undefined) return null;
-  // A pending host (no address, no channel, no machine identity yet) is not
+  // A host with no machine identity (and so no channel) is not
   // somewhere a session can run, so a cwd keyed to one is as wrong as a typo.
   const known = new Set(
     listHosts(app)
@@ -365,11 +365,11 @@ function unknownHostInCwds(
   return null;
 }
 
-/** The 400 text for a host id `unknownHostInCwds` rejected: pending or unknown. */
+/** The 400 text for a host id `unknownHostInCwds` rejected: no identity, or unknown. */
 function unknownHostMessage(app: FastifyInstance, hostId: string): string {
   const row = getHostRow(app, hostId);
   return row
-    ? `hostCwds names host ${row.name}, which hasn't registered yet`
+    ? `hostCwds names host ${row.name}, which has no machine identity — re-pair it in Settings → Hosts`
     : `hostCwds names an unknown host: ${hostId}`;
 }
 
@@ -733,7 +733,7 @@ export async function projectsRoute(app: FastifyInstance) {
           // not also fail the other) via .catch() instead of a shared one.
           //
           // getRemoteHostClient() itself throws SYNCHRONOUSLY for a missing
-          // host row or a null baseUrl (round 5 review caught this: it had
+          // host row or one it cannot reach (round 5 review caught this: it had
           // been hoisted out here, so that throw rejected this row's whole
           // map callback and 500'd the entire GET /api/projects instead of
           // just this project's own currentBranch/ruleFiles degrading) — so
@@ -1198,7 +1198,9 @@ export async function projectsRoute(app: FastifyInstance) {
           hasMachineIdentity: targetHost.machineCredentialEnc !== null,
         })
       ) {
-        return reply.badRequest(`Host ${targetHost.name} hasn't registered yet`);
+        return reply.badRequest(
+          `Host ${targetHost.name} has no machine identity — re-pair it in Settings → Hosts`,
+        );
       }
       // A remote project's directory lives on the agent's own filesystem,
       // not this process's — validating/creating it here against the
@@ -1945,8 +1947,8 @@ export async function projectsRoute(app: FastifyInstance) {
       // own comment) — pingDevServer needs a real URL, so resolve it the
       // same way preview-upstream.ts's resolveUpstreamBase does for a local
       // target. A full URL is honored as-is, including its own host (this
-      // process trusts itself, same admin-trust level as hosts.ts's own
-      // baseUrl) — only the remote branch above restricts to a bare
+      // process trusts itself, same admin-trust level as the hosts routes)
+      // — only the remote branch above restricts to a bare
       // port/scheme, never a caller-supplied host.
       const localUrl = DEV_SERVER_PORT_ONLY.test(project.devServerUrl)
         ? `http://127.0.0.1:${project.devServerUrl}`

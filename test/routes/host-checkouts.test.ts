@@ -54,7 +54,6 @@ describe("host checkout detection routes", () => {
     macId = createPairedHost(app, {
       hostname: "mac",
       name: "mac",
-      baseUrl: "http://mac.test",
     }).hostId;
     tracker.recordSuccess(macId);
 
@@ -113,7 +112,6 @@ describe("host checkout detection routes", () => {
       const winId = createPairedHost(app, {
         hostname: "win",
         name: "win",
-        baseUrl: "http://win.test",
       }).hostId;
       app.hostHeartbeatTracker!.recordSuccess(winId);
       app.db

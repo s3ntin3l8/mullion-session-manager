@@ -225,10 +225,7 @@ describe("sweepTaskSessions (#2804)", () => {
 
   it("skips a session on an unreachable host instead of marking it killed", async () => {
     const { app, terminate, addSession, addTask, status } = await setup();
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-orphans", name: "remote-orphans", baseUrl: "http://127.0.0.1:1" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-orphans", name: "remote-orphans" }).run();
     const task = addTask();
     const remote = addSession({ taskId: task.id, hostId: "remote-orphans" });
 

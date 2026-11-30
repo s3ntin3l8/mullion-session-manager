@@ -7,6 +7,8 @@ import type { AddressInfo } from "node:net";
 import Fastify, { type FastifyInstance } from "fastify";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
+import { eq } from "drizzle-orm";
+import { hosts } from "../../src/db/schema.js";
 import { getRemoteHostClient } from "../../src/services/remote-host-client.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 import { AGENT_CHANNEL_REQUESTS_OPERATION } from "../../src/shared/agent-channel.js";
@@ -85,7 +87,7 @@ describe("outbound-only host reachability (issue #3616)", () => {
     }
   });
 
-  it("heartbeat marks an addressed host offline without a channel, then online once its channel connects", async () => {
+  it("heartbeat marks a host with a saved contact offline without a channel, then online once its channel connects", async () => {
     let httpRequests = 0;
     const server = http.createServer((_req, res) => {
       httpRequests += 1;
@@ -111,6 +113,9 @@ describe("outbound-only host reachability (issue #3616)", () => {
         token: "unused-token",
       });
       const hostId = created.json().id;
+      // Issue #3619 — no address to dial: a host with an identity and a saved
+      // contact is what the sweep keeps current before its channel connects.
+      app.db.update(hosts).set({ lastSeenAt: new Date() }).where(eq(hosts.id, hostId)).run();
 
       await app.ready();
 

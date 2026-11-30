@@ -167,7 +167,6 @@ describe("GET /api/simulators and GET /internal/simulators", () => {
     const mac = createPairedHost(app, {
       hostname: "mac-mini",
       name: "mac-mini",
-      baseUrl: "http://mac.test",
     }).hostId;
     devices.kinds.mockResolvedValue({ deviceKinds: ["physical"], platforms: ["android", "ios"] });
     const expected = [
@@ -194,7 +193,6 @@ describe("GET /api/simulators and GET /internal/simulators", () => {
     const linux = createPairedHost(app, {
       hostname: "linux-box",
       name: "linux-box",
-      baseUrl: "http://linux.test",
     }).hostId;
     devices.kinds.mockResolvedValue({ deviceKinds: ["emulator"], platforms: ["android"] });
 
@@ -213,7 +211,6 @@ describe("GET /api/simulators and GET /internal/simulators", () => {
     const mac = createPairedHost(app, {
       hostname: "mac-mini",
       name: "mac-mini",
-      baseUrl: "http://mac.test",
     }).hostId;
     devices.kinds.mockRejectedValue(new HostUnreachableError(mac, new Error("ECONNREFUSED")));
 
@@ -231,7 +228,6 @@ describe("GET /api/simulators and GET /internal/simulators", () => {
     const mac = createPairedHost(app, {
       hostname: "mac-mini",
       name: "mac-mini",
-      baseUrl: "http://mac.test",
     }).hostId;
     devices.kinds.mockResolvedValue({ deviceKinds: [], platforms: ["ios"] });
     devices.simulators.mockRejectedValueOnce(

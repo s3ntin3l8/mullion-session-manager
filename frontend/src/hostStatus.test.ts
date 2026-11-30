@@ -1,13 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { CHANNEL_SATURATED_REASON } from "../../src/shared/constants.js";
 import {
-  deprecatedKindLabel,
-  deprecatedKindTitle,
   deriveHostStatus,
-  legacyAgentFix,
-  legacyAgentLabels,
-  legacyAgentTitle,
-  legacyChip,
+  hostOptionLabel,
+  NEEDS_REPAIR_TITLE,
+  NEEDS_REPAIR_WORD,
+  repairChip,
   type PingState,
 } from "./hostStatus.js";
 import { makeHost } from "./test/fixtures.js";
@@ -167,22 +165,15 @@ describe("deriveHostStatus (issue #246)", () => {
     });
   });
 
-  // Issue #2969 — an unreachable host with a legacy agent is the one case the
-  // primary can name the cause of.
-  it("explains an unreachable legacy agent on hover, and leaves other unreachable hosts untitled", () => {
-    const legacy = deriveHostStatus(
-      makeHost({
-        health: "offline",
-        legacyAgent: true,
-        baseUrl: "http://192.168.2.92:3000",
-        mullionVersion: "0.3.50",
-      }),
-      { status: "unknown", lastCheckedAtSnapshot: null },
-    );
-    expect(legacy.label).toBe("unreachable");
-    expect(legacy.title).toMatch(/v0\.3\.50/);
-    expect(legacy.title).toMatch(/192\.168\.2\.92:3000/);
-    expect(legacy.title).toMatch(/Upgrade the agent/);
+  // Issue #2969 / #3619 — an unreachable host with no machine identity is the
+  // one case the primary can name the cause of.
+  it("explains an unreachable host that needs re-pair on hover, and leaves other unreachable hosts untitled", () => {
+    const repair = deriveHostStatus(makeHost({ health: "offline", needsRepair: true }), {
+      status: "unknown",
+      lastCheckedAtSnapshot: null,
+    });
+    expect(repair.label).toBe("unreachable");
+    expect(repair.title).toBe(`Unreachable. ${NEEDS_REPAIR_TITLE}`);
 
     const plain = deriveHostStatus(makeHost({ health: "offline" }), {
       status: "unknown",
@@ -190,131 +181,38 @@ describe("deriveHostStatus (issue #246)", () => {
     });
     expect(plain.title).toBeUndefined();
   });
-
-  it("tells a current-version legacy agent to register, not to upgrade", () => {
-    const status = deriveHostStatus(
-      makeHost({ health: "offline", legacyAgent: true, mullionVersion: "0.3.62" }),
-      { status: "unknown", lastCheckedAtSnapshot: null },
-    );
-    expect(status.title).toMatch(/MULLION_PRIMARY_URL/);
-    expect(status.title).not.toMatch(/Upgrade the agent/);
-    for (const v of ["0.3.59", "0.4.0", "1.0.0"]) {
-      expect(legacyAgentTitle(makeHost({ legacyAgent: true, mullionVersion: v }))).toMatch(
-        /MULLION_PRIMARY_URL/,
-      );
-    }
-    for (const v of ["0.3.58", "0.2.99", null]) {
-      expect(legacyAgentTitle(makeHost({ legacyAgent: true, mullionVersion: v }))).toMatch(
-        /Upgrade the agent/,
-      );
-    }
-  });
-
-  it("treats a pre-release of the channel floor as older, and a pre-release above it as current", () => {
-    for (const v of ["0.3.59-rc.1", "0.3.59.dev", "0.3.58", "garbage", ""]) {
-      expect(legacyAgentFix(makeHost({ mullionVersion: v }))).toBe("upgrade");
-    }
-    for (const v of ["0.3.59", "0.3.60-rc.1", "0.4.0"]) {
-      expect(legacyAgentFix(makeHost({ mullionVersion: v }))).toBe("register");
-    }
-  });
-
-  it("words the visible label from the same decision as the hover", () => {
-    const old = makeHost({ legacyAgent: true, mullionVersion: "0.3.50" });
-    const current = makeHost({ legacyAgent: true, mullionVersion: "0.3.62" });
-    expect(legacyAgentLabels(old)).toEqual({
-      short: "outdated agent",
-      long: "Outdated agent — upgrade",
-    });
-    expect(legacyAgentLabels(current).long).toBe("Not registered — set primary URL");
-    expect(legacyAgentTitle(old)).toMatch(/Upgrade the agent/);
-    expect(legacyAgentTitle(current)).toMatch(/MULLION_PRIMARY_URL/);
-  });
 });
 
-// Issue #3578 (follows #3476) — the "needs re-pair" chip for a host that is
-// still on a removed-soon legacy path.
-describe("the needs re-pair chip (issue #3578)", () => {
-  it("shows needs re-pair for both legacy-agent and manual-token hosts", () => {
-    const old = makeHost({
-      legacyAgent: true,
-      deprecatedKind: "legacy-agent",
-      mullionVersion: "0.3.50",
-    });
-    expect(deprecatedKindLabel(old)).toBe("needs re-pair");
-    const current = makeHost({
-      legacyAgent: true,
-      deprecatedKind: "legacy-agent",
-      mullionVersion: "0.3.62",
-    });
-    expect(deprecatedKindLabel(current)).toBe("needs re-pair");
-    expect(deprecatedKindLabel(makeHost({ deprecatedKind: "legacy-agent" }))).toBe("needs re-pair");
-    expect(deprecatedKindLabel(makeHost({ deprecatedKind: "manual-token" }))).toBe("needs re-pair");
-    expect(
-      deprecatedKindLabel(
-        makeHost({ deprecatedKind: "manual-token", legacyAgent: true, mullionVersion: "0.3.50" }),
-      ),
-    ).toBe("needs re-pair");
-  });
-
-  it("has no chip for a host that is not deprecated", () => {
-    expect(deprecatedKindLabel(makeHost())).toBeNull();
-    expect(deprecatedKindLabel(makeHost({ deprecatedKind: null }))).toBeNull();
-    expect(deprecatedKindTitle(makeHost())).toBeNull();
-    expect(deprecatedKindTitle(makeHost({ deprecatedKind: null }))).toBeNull();
-  });
-
-  it("states support ends in the release after this one and names Re-pair", () => {
-    const legacy = deprecatedKindTitle(makeHost({ deprecatedKind: "legacy-agent" }));
-    expect(legacy).toMatch(/release after this one/);
-    expect(legacy).toMatch(/Re-pair/);
-    expect(legacy).toMatch(/MULLION_PRIMARY_URL/);
-
-    const manual = deprecatedKindTitle(makeHost({ deprecatedKind: "manual-token" }));
-    expect(manual).toMatch(/release after this one/);
-    expect(manual).toMatch(/Re-pair/);
-    expect(manual).toMatch(/MULLION_AGENT_TOKEN/);
-  });
-});
-
-// Issue #3573 / #3578 — ONE chip for every surface that shows it: the places
+// Issue #3578 / #3619 — ONE chip for every surface that shows it: the places
 // that name a host and the Settings → Hosts row.
-describe("the shared legacy chip (issue #3573, #3578)", () => {
-  it("shows needs re-pair and the hover for a legacy-agent host", () => {
-    const host = makeHost({
-      legacyAgent: true,
-      deprecatedKind: "legacy-agent",
-      mullionVersion: "0.3.50",
-    });
-    const chip = legacyChip(host);
+describe("the needs re-pair chip (issue #3619)", () => {
+  it("shows needs re-pair, and says what is wrong and how to fix it on hover", () => {
+    const chip = repairChip(makeHost({ needsRepair: true }));
+    expect(chip?.text).toBe(NEEDS_REPAIR_WORD);
     expect(chip?.text).toBe("needs re-pair");
-    expect(chip?.title).toMatch(/release after this one/);
-    expect(chip?.title).toMatch(/Re-pair/);
+    expect(chip?.title).toMatch(/no machine identity/);
+    expect(chip?.title).toMatch(/Re-pair in the host row menu/);
+    // The removed paths are no longer mentioned.
+    expect(chip?.title).not.toMatch(/MULLION_AGENT_TOKEN|MULLION_PRIMARY_URL|release after/);
   });
 
-  it("shows needs re-pair and the hover for a manual-token host", () => {
-    const chip = legacyChip(makeHost({ deprecatedKind: "manual-token" }));
-    expect(chip?.text).toBe("needs re-pair");
-    expect(chip?.title).toMatch(/release after this one/);
-    expect(chip?.title).toMatch(/Re-pair/);
-    expect(chip?.title).toMatch(/MULLION_AGENT_TOKEN/);
+  it("has no chip for a paired host, a revoked host, or an older primary's response", () => {
+    expect(repairChip(makeHost())).toBeNull();
+    expect(repairChip(makeHost({ needsRepair: false, hasLiveMachineIdentity: true }))).toBeNull();
+    expect(repairChip(makeHost({ needsRepair: false, machineIdentityRevoked: true }))).toBeNull();
   });
+});
 
-  it("keeps the longer wording for a host with no deprecation kind, and the primary's version in its hover", () => {
-    // Issue #3573 — this fixture is a shape the API cannot return: the server
-    // gives EVERY legacy agent a deprecatedKind, so a real host reads the
-    // qualified chip on every surface. The longer wording is kept for the
-    // shape a caller can still build (see LegacyChipOptions.long).
-    const host = makeHost({ legacyAgent: true, mullionVersion: "0.3.50" });
-    expect(legacyChip(host)?.text).toBe("outdated agent");
-    expect(legacyChip(host, { long: true })?.text).toBe("Outdated agent — upgrade");
-    expect(legacyChip(host, { primaryVersion: "0.3.62" })?.title).toMatch(
-      /this server runs v0\.3\.62/,
+// Issue #3619 — the project modal's host picker labels a host by its identity
+// and channel state, not by an address.
+describe("hostOptionLabel (issue #3619)", () => {
+  it("names a host that needs re-pair, one not connected yet, and an online one", () => {
+    expect(hostOptionLabel(makeHost({ name: "old", needsRepair: true }))).toBe(
+      "old (needs re-pair)",
     );
-  });
-
-  it("has no chip for a host on the current path", () => {
-    expect(legacyChip(makeHost())).toBeNull();
-    expect(legacyChip(makeHost({ hasLiveMachineIdentity: true }))).toBeNull();
+    expect(hostOptionLabel(makeHost({ name: "new", health: "pending" }))).toBe(
+      "new (not connected yet)",
+    );
+    expect(hostOptionLabel(makeHost({ name: "box", health: "online" }))).toBe("box");
   });
 });

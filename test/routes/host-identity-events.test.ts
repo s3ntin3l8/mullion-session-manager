@@ -45,7 +45,8 @@ describe("host identity events (issue #3435)", () => {
       baseUrl: "http://10.2.0.1:4000",
     });
     expect(created.statusCode).toBe(201);
-    const { id: hostId, token: perHostToken } = created.json() as { id: string; token: string };
+    const { id: hostId } = created.json() as { id: string };
+    const perHostToken = "legacy-per-host-token";
 
     const claim = await app.inject({
       method: "POST",

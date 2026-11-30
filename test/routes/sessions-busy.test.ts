@@ -8,10 +8,7 @@ describe("sessions route on a busy host", () => {
   it("GET /api/sessions reports suspended with busy detail for sessions on a busy host", async () => {
     const app = await buildApp();
     try {
-      app.db
-        .insert(hosts)
-        .values({ id: "busy-sessions-host", name: "busy", baseUrl: "http://127.0.0.1:1" })
-        .run();
+      app.db.insert(hosts).values({ id: "busy-sessions-host", name: "busy" }).run();
       const projectId = app.db
         .insert(projects)
         .values({ name: "p-sessions-busy", cwd: os.tmpdir(), hostId: "busy-sessions-host" })
@@ -51,10 +48,7 @@ describe("sessions route on a busy host", () => {
   it("POST /api/sessions/:id/promote 503s retryable when createWorktree fails because host is busy", async () => {
     const app = await buildApp();
     try {
-      app.db
-        .insert(hosts)
-        .values({ id: "busy-promote-host", name: "busy-promote", baseUrl: "http://127.0.0.1:1" })
-        .run();
+      app.db.insert(hosts).values({ id: "busy-promote-host", name: "busy-promote" }).run();
       const projectId = app.db
         .insert(projects)
         .values({ name: "p-promote-busy", cwd: os.tmpdir(), hostId: "busy-promote-host" })

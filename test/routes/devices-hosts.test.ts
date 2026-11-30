@@ -89,7 +89,6 @@ describe("GET /api/devices/hosts", () => {
       id: createPairedHost(app, {
         hostname: "Mac mini",
         name: "Mac mini",
-        baseUrl: "http://agent:1",
       }).hostId,
     };
     kindsByHost.set(host.id, async () => ({
@@ -112,7 +111,6 @@ describe("GET /api/devices/hosts", () => {
       id: createPairedHost(app, {
         hostname: "Headless agent",
         name: "Headless agent",
-        baseUrl: "http://agent:1",
       }).hostId,
     };
     kindsByHost.set(host.id, async () => ({ deviceKinds: [], platforms: [] }));
@@ -129,8 +127,7 @@ describe("GET /api/devices/hosts", () => {
   it("passes a remote Mac's reason for offering no iOS through (#3510)", async () => {
     const app = await build();
     const host = {
-      id: createPairedHost(app, { hostname: "Macbook", name: "Macbook", baseUrl: "http://agent:1" })
-        .hostId,
+      id: createPairedHost(app, { hostname: "Macbook", name: "Macbook" }).hostId,
     };
     kindsByHost.set(host.id, async () => ({
       deviceKinds: [],
@@ -151,8 +148,7 @@ describe("GET /api/devices/hosts", () => {
   it("sends no reason for an older agent that reports none, nor for a Linux primary", async () => {
     const app = await build();
     const host = {
-      id: createPairedHost(app, { hostname: "Old Mac", name: "Old Mac", baseUrl: "http://agent:1" })
-        .hostId,
+      id: createPairedHost(app, { hostname: "Old Mac", name: "Old Mac" }).hostId,
     };
     kindsByHost.set(host.id, async () => ({ deviceKinds: ["physical"], platforms: ["android"] }));
     const body: DeviceHostEntry[] = (await get(app)).json();
@@ -163,7 +159,7 @@ describe("GET /api/devices/hosts", () => {
   it("marks an agent that predates the route (404) unsupported", async () => {
     const app = await build();
     const host = {
-      id: createPairedHost(app, { hostname: "Old", name: "Old", baseUrl: "http://agent:1" }).hostId,
+      id: createPairedHost(app, { hostname: "Old", name: "Old" }).hostId,
     };
     kindsByHost.set(host.id, async () => null);
     const body: DeviceHostEntry[] = (await get(app)).json();
@@ -178,11 +174,10 @@ describe("GET /api/devices/hosts", () => {
   it("marks a down agent unreachable and still answers 200", async () => {
     const app = await build();
     const down = {
-      id: createPairedHost(app, { hostname: "Down", name: "Down", baseUrl: "http://agent:1" })
-        .hostId,
+      id: createPairedHost(app, { hostname: "Down", name: "Down" }).hostId,
     };
     const up = {
-      id: createPairedHost(app, { hostname: "Up", name: "Up", baseUrl: "http://agent:2" }).hostId,
+      id: createPairedHost(app, { hostname: "Up", name: "Up" }).hostId,
     };
     kindsByHost.set(down.id, async () => {
       throw new HostRequestError("down", 503, "");
@@ -198,8 +193,7 @@ describe("GET /api/devices/hosts", () => {
   it("gives up on a hung agent after 5 s", async () => {
     const app = await build();
     const host = {
-      id: createPairedHost(app, { hostname: "Slow", name: "Slow", baseUrl: "http://agent:1" })
-        .hostId,
+      id: createPairedHost(app, { hostname: "Slow", name: "Slow" }).hostId,
     };
     kindsByHost.set(host.id, () => new Promise(() => {}));
     vi.useFakeTimers();
@@ -213,8 +207,7 @@ describe("GET /api/devices/hosts", () => {
   it("serves a second call within 10 s from the cache, then asks again", async () => {
     const app = await build();
     const host = {
-      id: createPairedHost(app, { hostname: "Agent", name: "Agent", baseUrl: "http://agent:1" })
-        .hostId,
+      id: createPairedHost(app, { hostname: "Agent", name: "Agent" }).hostId,
     };
     kindsByHost.set(host.id, async () => ({ deviceKinds: ["emulator"], platforms: ["android"] }));
     vi.useFakeTimers();

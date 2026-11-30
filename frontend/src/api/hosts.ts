@@ -40,8 +40,6 @@ export const hostsApi = {
     id: string,
     patch: Partial<{
       name: string;
-      // Issue #3091 — `null` clears the address (a host with a machine identity only).
-      baseUrl: string | null;
       drained: boolean;
       role: HostEditableRole;
     }>,

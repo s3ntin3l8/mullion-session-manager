@@ -78,8 +78,6 @@ describe("machine identity (issue #2568)", () => {
       .values({
         id,
         name: opts.name,
-        baseUrl: opts.baseUrl ?? null,
-        authTokenEnc: app.encryption.encryptString(opts.token),
         origin: "manual",
         approvedAt: new Date(),
       })
@@ -239,7 +237,7 @@ describe("machine identity (issue #2568)", () => {
       expect(res.statusCode).toBe(200);
       const body = res.json();
       const row = getHostRow(app, body.host_id)!;
-      expect(row.baseUrl).toBeNull();
+      expect(row).not.toHaveProperty("baseUrl");
       expect(row.origin).toBe("enrolled");
       expect(listHosts(app).find((h) => h.id === body.host_id)?.hasMachineIdentity).toBe(true);
       // Reached over its channel, so a client exists; an inbound-only call is
@@ -257,7 +255,7 @@ describe("machine identity (issue #2568)", () => {
       expect(a.host_id).not.toBe(b.host_id);
     });
 
-    it("keeps identity on a rerun: renewal without a URL reuses the row and clears a stale URL", async () => {
+    it("keeps identity on a rerun: renewal without a URL reuses the row", async () => {
       const first = (await enroll({ baseUrl: "http://10.1.0.90:4000" })).json();
       const res = await registerNoUrl({
         hostId: first.host_id,
@@ -265,7 +263,6 @@ describe("machine identity (issue #2568)", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().host_id).toBe(first.host_id);
-      expect(getHostRow(app, first.host_id)!.baseUrl).toBeNull();
     });
 
     // Issue #3617 — a bootstrap token is refused with the pairing message
@@ -274,21 +271,6 @@ describe("machine identity (issue #2568)", () => {
       const res = await registerNoUrl({ token: "fleet-secret" });
       expect(res.statusCode).toBe(401);
       expect(res.json().message).toMatch(/pair this host/);
-    });
-
-    it("lets a manual host with an identity keep its admin-set URL when the agent advertises none", async () => {
-      // A legacy manual row that holds a machine identity (the removed
-      // per-host token claim, #3617, used to issue one).
-      const paired = (await enroll({ baseUrl: "http://10.1.0.99:4000" })).json();
-      const { eq } = await import("drizzle-orm");
-      app.db.update(hosts).set({ origin: "manual" }).where(eq(hosts.id, paired.host_id)).run();
-      // A url-less renewal leaves it (manual rows are the admin's).
-      const res = await registerNoUrl({
-        hostId: paired.host_id,
-        machineCredential: paired.machine_credential,
-      });
-      expect(res.statusCode).toBe(200);
-      expect(getHostRow(app, paired.host_id)!.baseUrl).toBe("http://10.1.0.99:4000");
     });
   });
 });

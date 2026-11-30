@@ -39,6 +39,7 @@ import {
 import { BrowseButton, FolderPicker } from "./FolderPicker.js";
 import { Modal } from "./ui/Modal.js";
 import { COARSE_POINTER_QUERY } from "./lib/layoutTier.js";
+import { hostOptionLabel } from "./hostStatus.js";
 
 // Empty string represents "unset" (fall through to the next precedence
 // tier) in the Dropdown below, which is string-only — converted to/from
@@ -1092,10 +1093,7 @@ export function CreateProjectModal({
                 { value: LOCAL_HOST_ID, label: "This machine" },
                 ...remoteHosts.map((h) => ({
                   value: h.id,
-                  label:
-                    h.baseUrl === null && h.health !== "online"
-                      ? `${h.name} (not connected yet)`
-                      : h.name,
+                  label: hostOptionLabel(h),
                 })),
               ]}
             />

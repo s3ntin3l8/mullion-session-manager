@@ -517,7 +517,7 @@ describe("projects route", () => {
       },
     });
     expect(rejected.statusCode).toBe(400);
-    expect(rejected.json().message).toMatch(/hasn't registered yet/i);
+    expect(rejected.json().message).toMatch(/has no machine identity — re-pair it/i);
     await app.close();
     fs.rmSync(cwd, { recursive: true, force: true });
   });
@@ -3080,10 +3080,7 @@ describe("projects route", () => {
       });
       // A project on a registered-but-dead remote host: its repo can't be resolved.
       const { hosts, projects: projectsTable } = await import("../../src/db/schema.js");
-      app.db
-        .insert(hosts)
-        .values({ id: "ghost-host", name: "ghost", baseUrl: "http://127.0.0.1:1" })
-        .run();
+      app.db.insert(hosts).values({ id: "ghost-host", name: "ghost" }).run();
       app.db
         .insert(projectsTable)
         .values({ name: "ghost", cwd: "/nonexistent/ghost", hostId: "ghost-host" })

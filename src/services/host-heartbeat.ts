@@ -234,7 +234,7 @@ export class HostHeartbeatTracker {
     }
   }
 
-  /** Drops one host's tracked entry — call when its baseUrl/token changes
+  /** Drops one host's tracked entry — call when its credential changes
    * (PATCH /api/hosts/:id) so a stale "online"/"offline" verdict from the
    * *old* URL doesn't linger for up to HOST_HEARTBEAT_INTERVAL_SECONDS.
    * Same self-invalidation reasoning as remote-host-client.ts's
@@ -456,19 +456,15 @@ async function sweep(
   capacityTracker.pruneMissing(hostIds);
   app.hostAgentTracker?.pruneMissing(hostIds);
 
-  // A host row with baseUrl === null is an enrollment-created row (#245)
-  // still awaiting its first registration call — pinging it would just
-  // render every pending row "offline" every cycle instead of "pending".
-  //
-  // Issue #2572 — an outbound-only agent has no baseUrl at all and is probed
-  // over its channel: swept while that channel is up, and for as long as it has
-  // a verdict to keep current (so a dropped channel reads offline, not stale).
+  // Issue #2572 / #3619 — a host is reached only over its outbound channel,
+  // so it is swept while that channel is up, and for as long as it has a
+  // verdict to keep current (so a dropped channel reads offline, not stale).
   // A persisted contact keeps those probes running after a primary restart,
   // when the in-memory verdict has been lost. Before its first connection a
-  // newly paired host (no saved contact) still stays "pending".
+  // newly paired host (no saved contact) stays "pending", and so does a row
+  // with no machine identity (it needs re-pairing and can never connect).
   const remoteHosts = allHosts.filter(
     (h) =>
-      h.baseUrl !== null ||
       app.agentChannels?.has(h.id) === true ||
       (h.hasMachineIdentity &&
         (h.lastSeenAt !== null || tracker.getHealth(h.id).status !== "pending")),

@@ -31,8 +31,6 @@ function seedManualHost(
     .values({
       id,
       name: opts.name,
-      baseUrl: opts.baseUrl ?? null,
-      authTokenEnc: app.encryption.encryptString(opts.token),
       origin: "manual",
       approvedAt: new Date(),
     })
@@ -108,7 +106,6 @@ describe("removed legacy host entry points (issue #3535)", () => {
     try {
       const hostId = seedManualHost(app, {
         name: "pre-existing",
-        baseUrl: UNREACHABLE,
         token: "per-host-token-existing",
       });
       const before = getHostRow(app, hostId);
@@ -124,7 +121,7 @@ describe("removed legacy host entry points (issue #3535)", () => {
       const listed = (await app.inject({ method: "GET", url: "/api/hosts" }))
         .json()
         .find((h: { id: string }) => h.id === hostId);
-      expect(listed.deprecatedKind).toBe("manual-token");
+      expect(listed.needsRepair).toBe(true);
     } finally {
       await app.close();
     }

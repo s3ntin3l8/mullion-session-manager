@@ -17,12 +17,12 @@ import { HOST_PAIRING_RETRY_WINDOW_MS } from "./host-pairing-policy.js";
 // backend importer of this module keeps working unchanged. Runtime VALUE,
 // not type-only, so this is a plain import.
 import { LOCAL_HOST_ID, type HostIdentityEventKind, type HostRole } from "../shared/constants.js";
-import type { DeprecatedHostKind, HostRecentIdentityReplacement } from "../shared/types.js";
+import type { HostRecentIdentityReplacement } from "../shared/types.js";
 export type { HostRecentIdentityReplacement } from "../shared/types.js";
 
 export { LOCAL_HOST_ID };
 
-// Never includes the encrypted token — see listHosts/toSummary below. `id`
+// Never includes a credential — see listHosts/toSummary below. `id`
 // is the stable identifier every project.hostId and session-backend lookup
 // keys off; `local` is seeded by the migration and is the only host id
 // that resolves to the in-process PtyManager (session-backend.ts) rather
@@ -30,7 +30,6 @@ export { LOCAL_HOST_ID };
 export interface HostSummary {
   id: string;
   name: string;
-  baseUrl: string | null;
   isLocal: boolean;
   createdAt: Date;
   lastSeenAt: Date | null;
@@ -64,14 +63,6 @@ export interface HostSummary {
   // connects out and the host's address may be cleared.
   hasLiveMachineIdentity: boolean;
   machineIdentityRevoked: boolean;
-  // Issue #2969 — an agent the primary has to dial at its stored baseUrl: it
-  // has an address but no machine identity (a release before the outbound
-  // channel, or a manually added host that never registered one). Off the
-  // primary's network that address is unreachable, and nothing says why — so
-  // the UI says it. Derived, never stored: it clears the moment the agent
-  // registers with an identity. A revoked identity is a deliberate operator
-  // act, not a stale agent, so it is excluded.
-  legacyAgent: boolean;
   // Issue #2449 — created by redeeming a one-time pairing code (vs headless
   // enrollment or a manual add). Set by listHosts; pairing success is separate
   // from transport reachability, which the heartbeat reports.
@@ -81,35 +72,20 @@ export interface HostSummary {
   // connected. Distinct from a healthy outbound-only host (which connects a
   // channel). Set by listHosts.
   unclaimed: boolean;
-  // Issue #3476 — which legacy path this host is still on, or null when it is
-  // on the current one. Derived on read from the row (no column, nothing is
-  // stored): "legacy-agent" is an agent without a machine identity that the
-  // primary has to dial at its stored address, "manual-token" is a row written
-  // before #3617 that still carries a static per-host token (auth_token_enc,
-  // the old static agent token) and no machine identity — historical: nothing
-  // authenticates with that token any more. Nothing is refused on this flag
-  // itself — the legacy entry points (POST /api/hosts and fleet-secret
-  // enrollment) were removed in issue #3535 and the per-host token claim in
-  // #3617; the flag feeds the "needs re-pair" chip and the boot warning
-  // (warnDeprecatedHostsAtBoot) that lists deprecated hosts by kind.
-  deprecatedKind: DeprecatedHostKind | null;
+  // Issue #3619 — a remote host with no machine credential at all: an old
+  // manual-token or legacy-agent row written before pairing was the only way
+  // in. It cannot connect until it is re-paired. Derived on read (see
+  // needsRepair below), so it clears the moment the host is re-paired. A
+  // REVOKED identity is not this: it keeps its own "revoked" display.
+  needsRepair: boolean;
   // Issue #3441 — when this host was approved for execution (null = awaiting
   // approval; `local` is always approved by construction).
   approvedAt: Date | null;
   approvalPending: boolean;
-  // baseUrl is null for "local", for an outbound-only paired host ("enrolled",
-  // created by createPairedHost), and for a legacy "manual" row that never
-  // learned an address. host-heartbeat.ts skips a null baseUrl.
 }
 
 export interface UpdateHostInput {
   name?: string;
-  /**
-   * Issue #3091 — a string replaces the address; `null` clears it (an
-   * outbound-only host needs none); omit to leave it alone. The route refuses
-   * the clear for a host that has no machine identity.
-   */
-  baseUrl?: string | null;
   /**
    * Issue #1725 / roadmap 8.11 — park this host (it takes no new work) or
    * un-park it. It is a flag, not an action: nothing is terminated, and the
@@ -143,8 +119,7 @@ type HostRow = typeof hosts.$inferSelect;
  * Issue #3091 — whether a host holds a machine identity that is still usable:
  * a credential is present, was not revoked, and has not expired (an identity
  * with no recorded expiry counts as expired, as renewal treats it). One rule
- * for renewal, the grace-slot check and the "may its address be cleared"
- * guard, so they cannot drift apart.
+ * for renewal and the grace-slot check, so they cannot drift apart.
  */
 export function hasLiveMachineIdentity(
   row: Pick<
@@ -161,33 +136,24 @@ export function hasLiveMachineIdentity(
 }
 
 /**
- * Issue #3476 — which legacy path a host row is on, or null.
+ * Issue #3619 — whether a host row needs re-pairing: a remote host with no
+ * machine credential at all. Such a row was written before pairing was the
+ * only way in (an old manual-token or legacy-agent host); nothing it holds
+ * can authenticate, so it cannot connect until it is re-paired.
  *
- * Derived on read, never stored: a host does not become "current" by being
- * flagged, it becomes current by HOLDING a machine identity — so the flag
- * disappears on its own the moment the agent is re-paired.
- *
- * The kinds overlap (a manual-token host is dialled by address too, so it is
- * also a "legacy agent" in the HostSummary.legacyAgent sense), and the kind
- * names the CREDENTIAL path, because that is what the operator has to
- * change:
- *
- * - a row that carries a static per-host token of its own is a
- *   "manual-token" host — its agent authenticated with the old static token,
- *   a credential that never expires and cannot be renewed;
- * - a row with NO token of its own and no machine identity is a
- *   "legacy-agent" host — the primary has to dial it at the address it
- *   stored, which is only reachable from the primary's network.
- *
- * A machine identity (even a revoked or expired one) is the current path:
- * re-arming it is an operator action (Re-pair), not a legacy credential.
+ * Derived on read, never stored, so it clears the moment the host is
+ * re-paired. A REVOKED identity (revokeMachineIdentity nulls the credential
+ * but stamps machineCredentialRevokedAt) is a deliberate operator act with its
+ * own "revoked" display, not this flag.
  */
-function deprecatedKindOf(row: HostRow): DeprecatedHostKind | null {
-  if (row.id === LOCAL_HOST_ID) return null;
-  if (row.machineCredentialEnc !== null) return null;
-  if (row.authTokenEnc !== null && row.authTokenEnc !== "") return "manual-token";
-  if (row.baseUrl !== null && row.machineCredentialRevokedAt === null) return "legacy-agent";
-  return null;
+export function needsRepair(
+  row: Pick<HostRow, "id" | "machineCredentialEnc" | "machineCredentialRevokedAt">,
+): boolean {
+  return (
+    row.id !== LOCAL_HOST_ID &&
+    row.machineCredentialEnc === null &&
+    row.machineCredentialRevokedAt === null
+  );
 }
 
 export function isHostApproved(row: Pick<HostRow, "id" | "approvedAt">): boolean {
@@ -220,7 +186,6 @@ function toSummary(row: HostRow): HostSummary {
   return {
     id: row.id,
     name: row.name,
-    baseUrl: row.baseUrl,
     isLocal: row.id === LOCAL_HOST_ID,
     createdAt: row.createdAt,
     lastSeenAt: row.lastSeenAt,
@@ -231,14 +196,9 @@ function toSummary(row: HostRow): HostSummary {
     hasMachineIdentity: row.machineCredentialEnc !== null,
     hasLiveMachineIdentity: hasLiveMachineIdentity(row),
     machineIdentityRevoked: row.machineCredentialRevokedAt !== null,
-    legacyAgent:
-      row.id !== LOCAL_HOST_ID &&
-      row.baseUrl !== null &&
-      row.machineCredentialEnc === null &&
-      row.machineCredentialRevokedAt === null,
     paired: false,
     unclaimed: false,
-    deprecatedKind: deprecatedKindOf(row),
+    needsRepair: needsRepair(row),
     approvedAt: row.approvedAt,
     approvalPending: !isHostApproved(row),
   };
@@ -316,9 +276,14 @@ export function activeSessionHostIds(app: FastifyInstance): Set<string> {
  * identity (its state file did not survive a restart) and so re-enrolled as a
  * new host. Computed on read, no column; never merges or deletes anything.
  *
- * Returns newer-host-id -> ids of OLDER enrolled rows that share its advertised
- * baseUrl or (legacy identity-less rows only) self-reported hostname, are offline, and have no active session.
- * Two live agents behind one URL are never flagged: neither is offline.
+ * Returns newer-host-id -> ids of OLDER enrolled rows without a machine
+ * identity that share its self-reported hostname, are offline, and have no
+ * active session. Since #3619 a row stores no address, so the hostname is the
+ * only thing left to match on — and a hostname is not an identity: a row that
+ * carries an identity (#2568) belongs to the agent that holds it, and two such
+ * agents on one hostname (cloned images, a shared default) must never be
+ * offered for cleanup because of the name alone. Only an identity-less row
+ * (nothing else can tell it from its successor) may be matched on it.
  * `healthOf` is the heartbeat verdict, so this module stays free of the tracker.
  */
 export function findPossibleDuplicates(
@@ -343,20 +308,9 @@ export function findPossibleDuplicates(
         (old) =>
           old.id !== newer.id &&
           old.createdAt.getTime() < newer.createdAt.getTime() &&
-          ((newer.baseUrl !== null && old.baseUrl === newer.baseUrl) ||
-            // A hostname is not an identity. Only a legacy row (no machine
-            // identity, so nothing else can tell it from its successor) and a
-            // pair of addressed rows may be matched on it: a row that carries
-            // an identity (#2568) belongs to the agent that holds it, and two
-            // such agents on one hostname (cloned images, a shared default)
-            // must never be offered for cleanup because of the name alone,
-            // addressed or not. An outbound-only agent (no baseUrl, #2636) that
-            // lost its state therefore leaves its old row for the operator.
-            (hostname !== null &&
-              old.machineCredentialEnc === null &&
-              old.baseUrl !== null &&
-              newer.baseUrl !== null &&
-              reportedHostname(old) === hostname)),
+          hostname !== null &&
+          old.machineCredentialEnc === null &&
+          reportedHostname(old) === hostname,
       )
       .map((old) => old.id);
     if (olderIds.length > 0) result.set(newer.id, olderIds);
@@ -365,7 +319,7 @@ export function findPossibleDuplicates(
 }
 
 /** Internal use only (session-backend.ts, remote-host-client.ts) — includes
- * the encrypted token. Never send this row shape back over the API. */
+ * the encrypted credentials. Never send this row shape back over the API. */
 export function getHostRow(app: FastifyInstance, id: string): HostRow | undefined {
   const [row] = app.db.select().from(hosts).where(eq(hosts.id, id)).all();
   return row;
@@ -380,7 +334,6 @@ export function updateHost(
     .update(hosts)
     .set({
       ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
       // Issue #1725 — parking a host changes nothing but the flag: no
       // session is killed, no worktree removed, no agent contacted.
       ...(input.drained !== undefined ? { drained: input.drained } : {}),
@@ -468,15 +421,11 @@ const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface HostRegistration {
   hostId: string;
-  // `sessionId` is today's actual inbound credential (the `Authorization:
-  // Bearer` value internal.ts's onRequest hook checks). `sessionSecret` is
-  // NOT currently validated anywhere — it's provisioned now, encrypted at
-  // rest like sessionId, so 7.5 (HMAC-signed requests, #249) can use it as
-  // signing key material without another migration. It is not a second
-  // authentication factor today; don't rely on it as one until 7.5 wires
-  // verification in.
+  // Issue #3618/#3619 — authenticates nothing inbound: its expiry paces the
+  // agent's renewal and its id authenticates the agent's deregister call. The
+  // session secret that used to come with it (signing material for inbound
+  // requests) is gone, together with its column.
   sessionId: string;
-  sessionSecret: string;
   expiresAt: Date;
   // Issue #2568 — the machine credential, present only on the responses that
   // hand one out: a first registration by an agent that asked for one, and
@@ -486,11 +435,6 @@ export interface HostRegistration {
 }
 
 export interface RegisterAgentInput {
-  // Issue #2572 — absent for an outbound-capable agent that advertises no
-  // address (it dials the primary and is reached over that channel). Only a
-  // registration that gets a machine identity may omit it: the legacy path has
-  // nothing else to match or reach the agent by.
-  baseUrl?: string;
   hostname: string;
   name?: string;
   capabilities?: unknown;
@@ -515,44 +459,34 @@ const MACHINE_CREDENTIAL_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 // ~12 h, so a lost response is retried well inside it.
 const MACHINE_CREDENTIAL_GRACE_MS = SESSION_TTL_MS;
 
-// Both halves of a session credential are generated with real entropy and
-// stored encrypted — see schema.ts's own
-// comment on why sessionIdEnc in particular can't be a plain
-// crypto.randomUUID() the way host row ids are. Overwrites any prior
-// session unconditionally: registration and renewal are the same
-// operation here, just reached via different auth paths (see
-// routes/enrollment.ts).
-//
-// Issue #3618: no agent reads `sessionSecret` any more (the inbound signature
-// it keyed is gone), so it is dead credential material on the wire. It is
-// removed together with the session columns in #3619.
+// The session id is generated with real entropy and stored encrypted, like
+// every credential on the row. Overwrites any prior session unconditionally:
+// registration and renewal are the same operation here, just reached via
+// different auth paths (see routes/enrollment.ts).
 function issueSession(app: FastifyInstance, hostId: string): HostRegistration {
   const sessionId = crypto.randomBytes(32).toString("hex");
-  const sessionSecret = crypto.randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
   app.db
     .update(hosts)
     .set({
       sessionIdEnc: app.encryption.encryptString(sessionId),
-      sessionSecretEnc: app.encryption.encryptString(sessionSecret),
       sessionExpiresAt: expiresAt,
     })
     .where(eq(hosts.id, hostId))
     .run();
-  return { hostId, sessionId, sessionSecret, expiresAt };
+  return { hostId, sessionId, expiresAt };
 }
 
 /**
  * Issue #2449 — creates the host row for a redeemed pairing code, with its
  * session and machine credential. Always a machine identity (a paired agent
- * persists one by definition) and never baseUrl-deduped. `baseUrl` is optional:
- * an outbound-only Helper has no URL to advertise, so the row simply stays
- * "pending" for the heartbeat until the outbound channel lands. The caller
- * wraps this in the transaction that consumes the code.
+ * persists one by definition). The row stays "pending" for the heartbeat until
+ * the outbound channel lands. The caller wraps this in the transaction that
+ * consumes the code.
  */
 export function createPairedHost(
   app: FastifyInstance,
-  input: Omit<RegisterAgentInput, "baseUrl" | "wantsMachineCredential"> & { baseUrl?: string },
+  input: Omit<RegisterAgentInput, "wantsMachineCredential">,
   peer: string | null = null,
   opts?: { approved?: boolean },
 ): HostRegistration {
@@ -562,7 +496,6 @@ export function createPairedHost(
     .values({
       id,
       name: input.name?.trim() || input.hostname,
-      baseUrl: input.baseUrl ?? null,
       origin: "enrolled",
       agentMetadata: JSON.stringify({
         hostname: input.hostname,
@@ -586,7 +519,7 @@ export function createPairedHost(
 export function rePairHost(
   app: FastifyInstance,
   hostId: string,
-  input: Omit<RegisterAgentInput, "baseUrl" | "wantsMachineCredential"> & { baseUrl?: string },
+  input: Omit<RegisterAgentInput, "wantsMachineCredential">,
   peer: string | null = null,
 ): HostRegistration | null {
   const row = getHostRow(app, hostId);
@@ -595,11 +528,6 @@ export function rePairHost(
   app.db
     .update(hosts)
     .set({
-      ...(input.baseUrl !== undefined
-        ? { baseUrl: input.baseUrl }
-        : row.origin === "enrolled"
-          ? { baseUrl: null }
-          : {}),
       agentMetadata: JSON.stringify({
         hostname: input.hostname,
         capabilities: input.capabilities ?? null,
@@ -704,9 +632,9 @@ function safeMatch(app: FastifyInstance, presented: string, enc: string | null):
 }
 
 /**
- * Issue #2568 — re-registration with a stored identity. Matched by host id
- * (never baseUrl); on success issues a fresh session and rotates the
- * credential, returning the new one.
+ * Issue #2568 — re-registration with a stored identity. Matched by host id;
+ * on success issues a fresh session and rotates the credential, returning the
+ * new one.
  *
  * Presenting the CURRENT credential rotates it: the old one becomes the
  * previous credential, accepted for a grace period. Presenting the PREVIOUS
@@ -719,7 +647,7 @@ export function renewMachineCredential(
   app: FastifyInstance,
   hostId: string,
   presented: string,
-  input: Pick<RegisterAgentInput, "baseUrl" | "hostname" | "name" | "platform" | "capabilities">,
+  input: Pick<RegisterAgentInput, "hostname" | "name" | "platform" | "capabilities">,
 ): HostRegistration | null {
   const row = getHostRow(app, hostId);
   if (!row || row.id === LOCAL_HOST_ID || !hasLiveMachineIdentity(row)) return null;
@@ -734,15 +662,6 @@ export function renewMachineCredential(
   if (!isCurrent && !isPrev) return null;
 
   const selfReport = {
-    // The identity is the host id, so the advertised URL follows the agent
-    // (it may have moved); this is what replaces the baseUrl dedupe. An agent
-    // that now advertises none (#2572) clears an enrolled row's stale URL; an
-    // admin-set URL on a manual row is the admin's, so it is left alone.
-    ...(input.baseUrl !== undefined
-      ? { baseUrl: input.baseUrl }
-      : row.origin === "enrolled"
-        ? { baseUrl: null }
-        : {}),
     agentMetadata: JSON.stringify({
       hostname: input.hostname,
       capabilities: input.capabilities ?? null,
@@ -834,7 +753,6 @@ export function revokeMachineIdentity(
         machineCredentialExpiresAt: null,
         machineCredentialRevokedAt: now,
         sessionIdEnc: null,
-        sessionSecretEnc: null,
         sessionExpiresAt: null,
       })
       .where(and(eq(hosts.id, hostId), ne(hosts.id, LOCAL_HOST_ID)))
@@ -1173,7 +1091,7 @@ export function verifyHostSession(
 export function clearHostSession(app: FastifyInstance, hostId: string): void {
   app.db
     .update(hosts)
-    .set({ sessionIdEnc: null, sessionSecretEnc: null, sessionExpiresAt: null })
+    .set({ sessionIdEnc: null, sessionExpiresAt: null })
     .where(eq(hosts.id, hostId))
     .run();
 }

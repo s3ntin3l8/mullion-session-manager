@@ -78,8 +78,7 @@ describe("DeviceHost", () => {
 
   type App = Awaited<ReturnType<typeof buildTestAppOnPlatform>>;
   // `devices.host_id` is a foreign key, so a remote device needs a real host row.
-  const host = (app: App, name: string) =>
-    createPairedHost(app, { hostname: name, name, baseUrl: `http://${name}.test` }).hostId;
+  const host = (app: App, name: string) => createPairedHost(app, { hostname: name, name }).hostId;
   const emulator = (app: App, hostId: string) =>
     insertDevice(app, {
       kind: "emulator",

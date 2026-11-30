@@ -70,7 +70,6 @@ describe("device-store", () => {
     const mac2 = createPairedHost(app, {
       hostname: "mac-2",
       name: "mac-2",
-      baseUrl: "http://mac2.test",
     }).hostId;
     const row = insertDevice(app, ios());
     expect(findActiveIosOwner(app, udid)).toEqual({ id: row.id });

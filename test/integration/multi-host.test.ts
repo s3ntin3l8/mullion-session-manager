@@ -1003,16 +1003,16 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
         // well under the 30s per-test timeout above.
         await waitUntil(async () => {
           const res = await primary.app.inject({ method: "GET", url: "/api/hosts" });
-          const hosts = res.json() as Array<{ id: string; baseUrl: string | null }>;
+          const hosts = res.json() as Array<{ id: string; name: string }>;
           const match = Array.isArray(hosts)
-            ? hosts.find((h) => h.id !== "local" && h.baseUrl === `http://127.0.0.1:${agentPort}`)
+            ? hosts.find((h) => h.id !== "local" && h.name === "self-reg-1")
             : undefined;
           return match !== undefined && primary.app.agentChannels.has(match.id);
         }, 10_000);
 
         const hostsRes = await primary.app.inject({ method: "GET", url: "/api/hosts" });
-        const enrolled = (hostsRes.json() as Array<{ id: string; baseUrl: string | null }>).find(
-          (h) => h.id !== "local" && h.baseUrl === `http://127.0.0.1:${agentPort}`,
+        const enrolled = (hostsRes.json() as Array<{ id: string; name: string }>).find(
+          (h) => h.id !== "local" && h.name === "self-reg-1",
         )!;
         const discoverRes = await primary.app.inject({
           method: "GET",
@@ -1158,10 +1158,8 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
     );
     try {
       await waitUntil(() => agent.app.agentSession !== undefined);
-      const hostsRes = await primary.app.inject({ method: "GET", url: "/api/hosts" });
-      const hostId = (hostsRes.json() as Array<{ id: string; baseUrl: string | null }>).find(
-        (h) => h.baseUrl === `http://127.0.0.1:${agentPort}`,
-      )!.id;
+      // Pairing labels repeat across this file; the agent knows its own id.
+      const hostId = agent.app.agentSession!.hostId;
       // agentSession is set when registration returns, but the primary
       // reaches the agent only over its outbound channel, which connects a
       // moment later — under CI load the session create below raced it and

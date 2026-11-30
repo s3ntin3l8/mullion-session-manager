@@ -14,7 +14,6 @@ import {
 } from "../services/automation-tokens.js";
 import { isAuthEnabled, isRequestAuthenticated } from "../services/auth.js";
 import { isIpAllowed } from "../services/cidr.js";
-import { hostUrlPolicy, isAllowedHttpUrl } from "../services/url-guard.js";
 import { requestScheme } from "../services/request-scheme.js";
 import { getRawRemoteAddress } from "../services/raw-remote-address.js";
 import { createFailureRateLimiter } from "../services/failure-rate-limiter.js";
@@ -60,7 +59,6 @@ interface RedeemBody {
   requestId: string;
   hostname: string;
   name?: string;
-  baseUrl?: string;
   platform?: string;
   capabilities?: unknown;
 }
@@ -88,8 +86,9 @@ const redeemSchema = {
       requestId: { type: "string", minLength: 8, maxLength: 128 },
       hostname: { type: "string", minLength: 1, maxLength: 255 },
       name: { type: "string", maxLength: 120 },
-      // Optional: an outbound-only Helper has no URL to advertise.
-      baseUrl: { type: "string", minLength: 1, maxLength: 2048 },
+      // Issue #3619 — still declared so an agent that sends an address keeps
+      // pairing; the value is ignored (a host stores no address).
+      baseUrl: { type: "string" },
       platform: { type: "string", maxLength: 64 },
       capabilities: {
         type: "array",
@@ -104,7 +103,6 @@ function respond(result: HostRegistration) {
   return {
     host_id: result.hostId,
     session_id: result.sessionId,
-    session_secret: result.sessionSecret,
     expires_at: result.expiresAt.toISOString(),
     machine_credential: result.machineCredential,
   };
@@ -250,15 +248,9 @@ export async function hostPairingRoute(app: FastifyInstance) {
       },
     },
     async (request, reply) => {
-      const { code, requestId, hostname, name, baseUrl, platform, capabilities } = request.body;
+      const { code, requestId, hostname, name, platform, capabilities } = request.body;
       // A malformed code can never match; reject before touching the table.
       if (!PAIRING_CODE_PATTERN.test(code)) return reply.unauthorized("invalid pairing code");
-      if (
-        baseUrl &&
-        !isAllowedHttpUrl(baseUrl, hostUrlPolicy(app.config.MULLION_ALLOW_TAILNET_HOSTS))
-      ) {
-        return reply.badRequest("baseUrl must be a valid http(s) URL");
-      }
       const result = redeemHostPairingCode(
         app,
         code,
@@ -266,7 +258,6 @@ export async function hostPairingRoute(app: FastifyInstance) {
           requestId,
           hostname,
           name,
-          baseUrl,
           platform,
           capabilities,
         },

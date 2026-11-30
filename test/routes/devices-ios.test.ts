@@ -361,8 +361,7 @@ describe("iOS Simulator devices (#1943)", () => {
 
   describe("on an agent host", () => {
     const placeOnAgent = (app: App) =>
-      createPairedHost(app, { hostname: "mac-mini", name: "mac-mini", baseUrl: "http://mac.test" })
-        .hostId;
+      createPairedHost(app, { hostname: "mac-mini", name: "mac-mini" }).hostId;
 
     it("creates a device on an agent that reports ios, sending the platform and udid", async () => {
       const app = await buildTestAppOnPlatform("darwin");

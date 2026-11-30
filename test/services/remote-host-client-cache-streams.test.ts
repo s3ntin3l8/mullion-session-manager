@@ -44,9 +44,7 @@ async function setup(opts: { baseUrl: string | null; channel: "up" | "down" | "n
     .values({
       id: HOST,
       name: HOST,
-      baseUrl: opts.baseUrl,
       machineCredentialEnc: app.encryption.encryptString("machine-credential"),
-      authTokenEnc: opts.baseUrl ? app.encryption.encryptString("t".repeat(64)) : null,
       approvedAt: new Date(),
     })
     .run();

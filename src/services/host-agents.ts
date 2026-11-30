@@ -148,7 +148,7 @@ export class HostAgentTracker {
     if (entry) this.entries.set(hostId, { ...entry, protocolStale: true, checkedAt: 0 });
   }
 
-  /** Call when the host's baseUrl/token changes: the list described another agent. */
+  /** Call when the host's credential changes: the list described another agent. */
   invalidateHost(hostId: string): void {
     this.epochs.set(hostId, this.epoch(hostId) + 1);
     this.entries.delete(hostId);

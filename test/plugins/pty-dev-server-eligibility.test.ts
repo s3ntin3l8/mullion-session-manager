@@ -80,10 +80,7 @@ describe("findEligibleDevServerSessions — the session's own host decides eligi
   });
 
   it("does NOT offer a session PLACED on a remote host (issue #1722)", () => {
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const projectId = seedProject("local");
     const sessionId = seedSession(projectId, "remote-b");
     expect(findEligibleDevServerSessions(app).has(String(sessionId))).toBe(false);
@@ -110,10 +107,7 @@ describe("findEligibleDevServerSessions — the session's own host decides eligi
   });
 
   it("does NOT offer a dock session placed on a remote host", () => {
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const projectId = seedProject("local");
     const sessionId = seedSession(projectId, "remote-b", "dock");
     expect(findEligibleDevServerSessions(app).has(String(sessionId))).toBe(false);

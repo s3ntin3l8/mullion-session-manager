@@ -204,7 +204,6 @@ describe("iOS simulator catalog and create routes", () => {
     const mac = createPairedHost(app, {
       hostname: "mac-mini",
       name: "mac-mini",
-      baseUrl: "http://mac.test",
     }).hostId;
     devices.kinds.mockResolvedValue({ deviceKinds: [], platforms: ["ios"] });
     const catalog = { deviceTypes: [{ id: IPHONE, name: "iPhone 16" }], runtimes: [] };
@@ -235,7 +234,6 @@ describe("iOS simulator catalog and create routes", () => {
     const mac = createPairedHost(app, {
       hostname: "mac-mini",
       name: "mac-mini",
-      baseUrl: "http://mac.test",
     }).hostId;
     devices.kinds.mockResolvedValue({ deviceKinds: [], platforms: ["ios"] });
     devices.simulatorCatalog.mockResolvedValueOnce(null);

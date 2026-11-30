@@ -6,7 +6,7 @@ import { hasRemoteHosts } from "../../lib/hostBadge.js";
 import type { Host, HostUpdateStatus } from "../../api/index.js";
 import { CreateHostModal } from "../../CreateHostModal.js";
 import { HostConfigModal } from "../../HostConfigModal.js";
-import { deriveHostStatus, legacyChip, type PingState } from "../../hostStatus.js";
+import { deriveHostStatus, repairChip, type PingState } from "../../hostStatus.js";
 import { formatCapacityAge, formatHostCapacityNow } from "../../hostCapacity.js";
 import { formatRelativeUntil } from "../../relativeTime.js";
 import { HOST_UPDATE_POLL_MS, useHostUpdateStatusPoll } from "../useHostUpdateStatusPoll.js";
@@ -178,13 +178,6 @@ function formatIdentityReplacementAge(iso: string, nowMs: number): string {
   return `${Math.round(hours / 24)}d ago`;
 }
 
-// Issue #3091 — a host that connects out needs no stored address, so it may be
-// cleared; one without a live machine identity (none, revoked or expired) is
-// reached only by it. The server enforces the same rule.
-function canClearAddress(host: Host): boolean {
-  return host.hasLiveMachineIdentity === true;
-}
-
 export function HostsSection() {
   const {
     hosts,
@@ -229,8 +222,6 @@ export function HostsSection() {
   const [removingStale, setRemovingStale] = useState(false);
   const [remainingStale, setRemainingStale] = useState<Host[]>([]);
   const hostNameById = new Map(hosts.map((h) => [h.id, h.name]));
-  // The primary's own version, reported on its "local" row (Issue #2969).
-  const primaryVersion = hosts.find((h) => h.id === LOCAL_HOST_ID)?.mullionVersion ?? null;
   const [pairing, setPairing] = useState<{ host?: Host } | null>(null);
   const [editing, setEditing] = useState<Host | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
@@ -604,15 +595,9 @@ export function HostsSection() {
           .map((host) => {
             const click = pingStatus[host.id] ?? { status: "unknown", lastCheckedAtSnapshot: null };
             const display = deriveHostStatus(host, click);
-            // Issue #3573 — the row's chip comes from the same shared function
-            // as the places that name a host, so it shows the deprecation
-            // qualifier too (and a manual-token host that is no legacy agent
-            // gets a chip here at all). `long` asks for the row's own longer
-            // wording, which only a host with NO deprecation kind can reach —
-            // the API flags every legacy agent with a kind — so a real host
-            // reads the qualified chip here too. The primary's version goes
-            // into the hover, which only Settings can know.
-            const chip = legacyChip(host, { primaryVersion, long: true });
+            // Issue #3573 / #3619 — the row's chip comes from the same shared
+            // function as the places that name a host, so they cannot differ.
+            const chip = repairChip(host);
             return (
               <ListRow
                 key={host.id}
@@ -636,16 +621,15 @@ export function HostsSection() {
                         {" · "}
                       </>
                     )}
-                    {host.baseUrl ??
-                      (host.machineIdentityRevoked === true
-                        ? "Re-pair to reconnect the agent"
+                    {host.machineIdentityRevoked === true
+                      ? "Re-pair to reconnect the agent"
+                      : host.needsRepair === true
+                        ? "no machine identity"
                         : host.health === "online"
                           ? "connected over the outbound channel"
                           : host.paired
                             ? "paired — waiting for the agent to connect"
-                            : host.hasMachineIdentity
-                              ? "outbound only — waiting for the agent to connect"
-                              : "waiting for the agent to register")}
+                            : "waiting for the agent to connect"}
                     {chip && (
                       <>
                         {" · "}
@@ -1056,20 +1040,8 @@ export function HostsSection() {
         {editing && (
           <CreateHostModal
             initialName={editing.name}
-            initialBaseUrl={editing.baseUrl ?? ""}
-            canClearBaseUrl={canClearAddress(editing)}
             onClose={() => setEditing(null)}
-            onSave={(name, baseUrl) =>
-              updateHost(editing.id, {
-                name,
-                // An emptied address on a host with an identity is a clear (#3091).
-                ...(baseUrl
-                  ? { baseUrl }
-                  : editing.baseUrl && canClearAddress(editing)
-                    ? { baseUrl: null }
-                    : {}),
-              })
-            }
+            onSave={(name) => updateHost(editing.id, { name })}
           />
         )}
       </Presence>

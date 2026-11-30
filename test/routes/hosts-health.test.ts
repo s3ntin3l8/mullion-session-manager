@@ -2,10 +2,8 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
-import { hosts } from "../../src/db/schema.js";
 import { DEGRADED_AFTER_BUSY } from "../../src/services/host-heartbeat.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
@@ -33,20 +31,6 @@ describe("hosts route: ping and health (issue #2702)", () => {
     });
     return created.json().id as string;
   }
-
-  it("reports offline, not 500, for a host whose stored URL the policy now refuses", async () => {
-    const app = await buildApp();
-    const id = await addHost(app, "box-6");
-    // baseUrl is re-read on every call, so a row edited after registration
-    // (or one the policy has since tightened against) reaches the probe.
-    app.db.update(hosts).set({ baseUrl: "http://169.254.169.254" }).where(eq(hosts.id, id)).run();
-
-    const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/ping` });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ online: false });
-
-    await app.close();
-  });
 
   it("lists the reason a saturated host is degraded", async () => {
     const app = await buildApp();

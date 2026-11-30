@@ -55,10 +55,7 @@ describe("filterHostOwnership", () => {
   });
 
   function seedHost(id: string): void {
-    app.db
-      .insert(hosts)
-      .values({ id, name: id, baseUrl: `http://${id}.example` })
-      .run();
+    app.db.insert(hosts).values({ id, name: id }).run();
   }
 
   function seedProject(hostId: string): number {

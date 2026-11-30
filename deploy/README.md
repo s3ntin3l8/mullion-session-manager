@@ -1402,68 +1402,17 @@ every start. Cleanup: use _Remove stale host_ on the offline rows (nothing is
 merged or removed automatically). See
 [`docs/multi-host.md`](../docs/multi-host.md#machine-identity-and-machine-credentials).
 
-## Deprecated host kinds
+## Upgrading: hosts that need re-pair
 
-The legacy entry points for adding a host — adding a host by token (`POST /api/hosts` and the _Advanced: host the primary dials directly_ UI) and fleet-secret enrollment (`MULLION_ENROLLMENT_SECRET`, `MULLION_ENROLLMENT_ALLOWED_CIDRS`, `MULLION_ENROLLMENT_AUTO_APPROVE_CIDRS`), along with the `MULLION_ALLOW_LEGACY_HOSTS` flag — are **gone** (issue #3535, following #3476/#3477 and decision [#3320](https://github.com/s3ntin3l8/mullion-session-manager/issues/3320)).
-
-Use the **Add host** pairing flow (Settings → Hosts → **Add host** → _Generate pairing code_) for interactive setups, or **automation tokens** (Settings → Hosts → _Automation tokens_) for scripted/automated deploys.
-
-| Legacy kind                                               | Status / What it is                                                                                                                                    | Replace it with                                                                                                                                                                     |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **legacy agent**                                          | an agent without a machine identity, so the primary has to dial it at the address it stored (`hosts.base_url`) — unreachable off the primary's network | **Upgrade the agent to v0.3.59 or later** and set `MULLION_PRIMARY_URL`, so it registers with a machine identity — or replace the host with one paired from a one-time pairing code |
-| **manual-token host** (static agent token)                | **entry point removed** (`POST /api/hosts` is 404); existing rows whose agent still authenticates with a static per-host token keep working            | **Replace the static token with a one-time pairing code**: mint a code and redeem it on the agent, so it holds a machine identity (a host-bound code keeps the same host row)       |
-| **fleet-secret enrollment** (`MULLION_ENROLLMENT_SECRET`) | **removed** (`POST /api/internal/register` answers 401 and creates no host row)                                                                        | **Automation tokens** (Settings → Hosts → _Automation tokens_) or the **Add host** pairing flow, which mint one-off pairing codes                                                   |
-
-**How to move a host that is already on the list.** The row menu's _Re-pair_
-entry is available for these hosts in Settings → Hosts:
-
-- **legacy agent** — use **Re-pair** in the host row menu (Settings → Hosts) to
-  pair a replacement/current agent, or upgrade/install a current agent
-  (v0.3.59 or later) and set `MULLION_PRIMARY_URL` in its `.env` so it
-  registers with a machine identity and the qualifier clears by itself. To
-  replace the host with a new row instead, mint an unbound one-time pairing
-  code (Settings → Hosts → _Add host_ → _Generate pairing code_) and redeem it
-  on the agent (`install.sh` with `MULLION_AGENT_PAIRING_CODE_STDIN=1`); the old
-  row goes with _Delete host_.
-- **manual-token host** — use **Re-pair** in the host row menu (Settings →
-  Hosts) — which mints a **host-bound** one-time pairing code — or call
-  `POST /api/host-pairings` with `{"hostId": "<id>"}`, and redeem it on the
-  agent (with `MULLION_PRIMARY_URL` set in the agent's `.env`, because the
-  redeem dials out to the primary), or install a current agent with that pairing
-  code. The same row then holds a machine identity and the static token is no
-  longer used; drop the old static agent-token line from the agent's `.env`. An unbound
-  code (the _Generate pairing code_ button) creates a _new_ host row instead —
-  remove the old one with _Delete host_.
-
-The row menu's delete entry reads _Delete host_, or _Remove stale host_ once
-that row is stale (offline for `hosts.staleAfterDays`) or flagged a duplicate —
-both entries delete the row.
-
-The host's status chip — the one beside a host name in a session row or a pane
-tab, and the one on the Settings → Hosts row — reads `"needs re-pair"` for the
-first two kinds. At startup, the primary logs one warning per process listing
-any hosts on a deprecated connection path (and still logs a warning if
-`MULLION_ENROLLMENT_SECRET` is set in `.env` or the environment).
-
-**What keeps working in this release.** Every existing host row with a machine
-identity keeps working: its renewals and its outbound channel. What is already
-gone is creating new hosts via `POST /api/hosts` (404) or
-`MULLION_ENROLLMENT_SECRET` (401), a pre-provisioned host claiming its own row
-with its per-host token (refused with `401`, issue #3617), and rotating that
-token (the _Rotate token_ endpoint now answers `404`). Mint a
-one-time pairing code instead (_Add host_ → **Generate pairing code**, or an
-automation token) and redeem it on the agent.
-
-**What stops working in the next release.** The release after this one removes:
-
-- **Inbound dialling** by the primary of a stored `baseUrl`
-- **The static agent-token gate**
-
-**Who is affected:** any host row with a non-null `deprecatedKind`
-(`legacy-agent` or `manual-token`, shown as `"needs re-pair"` in the UI and
-logged once at primary startup). Hosts that already hold a machine identity are
-unaffected. Re-pair (or install a current agent) before upgrading to the next
-release so those hosts do not stop working.
+A host joins the fleet one way: pairing gives it a machine identity, and the
+agent uses it to open its outbound channel to the primary. The primary stores
+no address and no static token for a host (issue #3619). Upgrading keeps every
+host row; a row with no machine identity (an old manual-token or legacy-agent
+row) cannot connect and shows **needs re-pair** in Settings → Hosts, and the
+primary logs once at startup how many such hosts there are. Use **Re-pair** in
+the host row menu and redeem the host-bound code on the agent (`install.sh`
+with `MULLION_AGENT_PAIRING_CODE_STDIN=1`). See
+[`docs/multi-host.md`](../docs/multi-host.md#upgrading-hosts-that-need-re-pair).
 
 ## What still needs a real, live check
 

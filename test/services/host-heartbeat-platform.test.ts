@@ -78,7 +78,10 @@ describe("heartbeat sweep fills a host's platform from its capacity report", () 
   }
 
   function addHost(name: string): string {
-    return createPairedHost(app, { hostname: name, name, baseUrl: `http://${name}.test` }).hostId;
+    const { hostId } = createPairedHost(app, { hostname: name, name });
+    // Issue #3619 — a host with a saved contact is swept (no address to dial).
+    app.db.update(hosts).set({ lastSeenAt: new Date() }).where(eq(hosts.id, hostId)).run();
+    return hostId;
   }
 
   it("sets win32 on a NULL row, shows it in GET /api/hosts, and makes drive paths resolve", async () => {

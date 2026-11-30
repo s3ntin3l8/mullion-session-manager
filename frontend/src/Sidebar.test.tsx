@@ -735,7 +735,6 @@ describe("Sidebar virtualization (U3, above VIRTUALIZE_SESSION_THRESHOLD)", () =
       makeHost({
         id: "remote-1",
         name: "build-box",
-        baseUrl: null,
         isLocal: false,
         health: "online",
       }),
@@ -1453,7 +1452,6 @@ describe("DiscoverProjects — the disclosure header (issue #1893)", () => {
       makeHost({
         id: "remote-1",
         name: "build-box",
-        baseUrl: null,
         isLocal: false,
         health: "online",
       }),

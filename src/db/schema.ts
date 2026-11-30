@@ -39,29 +39,23 @@ export const users = sqliteTable("users", {
 // #26. `id` is a stable slug ("local" is seeded by the migration and is the
 // only host a `local`-role backend serves in-process; every other row is a
 // remote agent reached over HTTP/WS via src/services/remote-host-client.ts).
-// `baseUrl`/`authTokenEnc` are null for "local". The token is encrypted at
-// rest via EncryptionService (same as `users.notes`) when DB_ENCRYPTION_KEY
-// is set — see src/services/host-registry.ts.
 //
-// Issue #245 / roadmap 7.1 — the session_* columns are this row's *live*
-// rotating credential from agent-initiated registration, existing
-// alongside (not replacing) the manual authTokenEnc above; every row all
-// existing manually-registered hosts stay on the manual path entirely, with
-// these five columns permanently null. All nullable so existing rows are
-// untouched by the migration. sessionIdEnc is the value the primary checks
-// against an inbound `Authorization: Bearer` for a *registered* session —
-// treat it as a secret, not an identifier: until #249 (7.5, HMAC signing)
-// lands, it alone is a registered agent's entire inbound credential, doing
-// the same job authTokenEnc (the static agent token) did for a manual host
-// today, so it's generated and stored with the same rigor (32 random
-// bytes, encrypted at rest) rather than a plain crypto.randomUUID().
+// Issue #3619 — a host is reached only over its outbound channel and
+// authenticated only by its machine identity (machine_credential_* below), so
+// the row no longer stores an address (base_url) or a static per-host token
+// (auth_token_enc); both columns were dropped without deleting any row. A row
+// with no machine identity (an old manual-token or legacy-agent row) stays and
+// is reported as `needsRepair` (host-registry.ts).
+//
+// Issue #245 / roadmap 7.1 — sessionIdEnc/sessionExpiresAt are the short-lived
+// registration session an agent is issued with every registration. Since
+// #3618 they authenticate nothing inbound: the expiry paces the agent's
+// renewal and the id authenticates its best-effort deregister call. The id is
+// still 32 random bytes encrypted at rest, like every credential here.
 export const hosts = sqliteTable("hosts", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  baseUrl: text("base_url"),
-  authTokenEnc: text("auth_token_enc"),
   sessionIdEnc: text("session_id_enc"),
-  sessionSecretEnc: text("session_secret_enc"),
   sessionExpiresAt: integer("session_expires_at", { mode: "timestamp" }),
   // Historical successful contact; live health remains in the heartbeat tracker.
   lastSeenAt: integer("last_seen_at", { mode: "timestamp" }),
@@ -98,8 +92,7 @@ export const hosts = sqliteTable("hosts", {
   // Issue #2568 / epic #2230 — the MACHINE CREDENTIAL: a long-lived,
   // renewable secret bound to this row's id, kept apart from the 24 h
   // registration session above. The agent persists {hostId, credential}
-  // and re-registers with them instead of the bootstrap token, so identity
-  // is matched by host id, never by baseUrl. Mirrors bridges' session shape
+  // and re-registers with them, so identity is matched by host id. Mirrors bridges' session shape
   // (bridge-registry.ts): encrypted at rest, a previous credential kept for a
   // grace period so a lost renewal response cannot lock the agent out, and a
   // sliding expiry.
@@ -232,7 +225,7 @@ export const hostIdentityEvents = sqliteTable(
 // uses for agent enrollment):
 //   1. Pairing (bootstrap): `pairingSecretEnc`/`pairingExpiresAt`, issued
 //      once from Settings, single-use, short TTL. Encrypted at rest the
-//      same way `hosts.authTokenEnc` is (see EncryptionService) — not
+//      same way `hosts.machineCredentialEnc` is (see EncryptionService) — not
 //      hashed, since the redeem path needs the plaintext back to compare
 //      via timingSafeTokenMatch against every candidate row, in a
 //      constant-time-across-all-candidates shape (finding AS13).
@@ -1065,7 +1058,7 @@ export const pendingBrowserCloses = sqliteTable(
 // pooled Playwright browser (BrowserManager, #179) on launch so it starts
 // already-authenticated. `cookiesEnc` holds app.encryption.encryptJson(...)
 // of a Playwright-shaped cookie array (see src/services/browser-cookie-
-// import.ts) — same encrypted-at-rest convention as hosts.authTokenEnc
+// import.ts) — same encrypted-at-rest convention as hosts.machineCredentialEnc
 // (src/services/host-registry.ts). One row per (projectId, label) — "label"
 // is the operator-chosen name ("work" vs "personal") the roadmap's
 // "support multiple profiles" asks for; re-importing the same label
@@ -1994,7 +1987,7 @@ export const settings = sqliteTable("settings", {
 // no PAT/OAuth token, login, scopes, or webhook config of its own; see
 // `GITHUB_REVIEWER_PROVIDER`, src/services/github-integration.ts.
 // `authTokenEnc` is encrypted at rest via EncryptionService (same convention
-// as `hosts.authTokenEnc`/`users.notes`) when DB_ENCRYPTION_KEY is set — see
+// as `hosts.machineCredentialEnc`/`users.notes`) when DB_ENCRYPTION_KEY is set — see
 // src/services/github-integration.ts. `login`/`scopes` are cached from the
 // token-validation response purely for display (Settings -> Integrations);
 // never treat them as authoritative for authorization decisions.

@@ -62,13 +62,13 @@ no token of any kind:
 ```bash
 MULLION_ROLE=agent
 MULLION_PRIMARY_URL=https://primary.example.com
-MULLION_AGENT_ADVERTISE_URL=http://192.168.1.20:4000   # optional; leave unset for an outbound-only agent (below)
-MULLION_AGENT_NAME=home-server                          # optional; defaults to the hostname
+MULLION_AGENT_NAME=home-server   # optional; defaults to the hostname
 ```
 
 An agent needs **no advertised URL and no inbound port**: it dials the primary
 (see [Outbound-only agents](#outbound-only-agents-no-advertised-url-or-inbound-port)).
-Set `MULLION_AGENT_ADVERTISE_URL` only for a primary that must dial this agent.
+The primary never dials an agent, so `MULLION_AGENT_ADVERTISE_URL` changes
+nothing it does (an agent still reports it at registration, and it is ignored).
 
 > **Use `https://` for `MULLION_PRIMARY_URL` outside a trusted network.** The
 > outbound agent channel (`/ws/agent-channel`) sends the machine credential in
@@ -82,9 +82,9 @@ On boot the agent presents `{hostId, machineCredential}` from
 short-lived session (`session_id`, 24 h TTL, expiry enforced on renewal too —
 not just advisory). Since issue #3618 the session authenticates nothing
 inbound: it paces the agent's renewals (which rotate the machine credential)
-and authenticates its best-effort deregistration on shutdown. The primary
-still sends a `session_secret` with it for agents one release behind; the
-agent ignores it.
+and authenticates its best-effort deregistration on shutdown. (The
+`session_secret` that used to come with it is gone, with its column, since
+issue #3619.)
 The agent renews its session at ~50% of its TTL. If a renewal fails
 transiently (a 5xx, a network blip) it re-runs the full registration call with
 retry/backoff, so a briefly-down primary never blocks the agent's own boot; a
@@ -112,12 +112,11 @@ returned **exactly once** in `machine_credential`.
   atomically (temp file + rename), and never logged or passed as a process
   argument.
 - **Re-registration by identity.** On every boot the agent presents
-  `{hostId, machineCredential}` and the primary matches the host by id, never
-  by `baseUrl`. Repeated registration
-  therefore keeps one row, and two agents that advertise the same URL get
-  distinct identities (each enrollment by a credential-aware agent creates
-  its own row). The advertised URL, hostname and platform follow the agent
-  if it moves.
+  `{hostId, machineCredential}` and the primary matches the host by id.
+  Repeated registration therefore keeps one row, and each pairing creates its
+  own row. The hostname and platform follow the agent if it moves. The primary
+  stores no address for a host (issue #3619); a `baseUrl` an agent still sends
+  is accepted and ignored.
 - **Renewal and the grace credential.** The agent renews at ~50% of the
   session TTL, and each identity-authenticated renewal **rotates** the
   credential. The previous credential stays valid for 24 h after it was
@@ -175,26 +174,19 @@ returned **exactly once** in `machine_credential`.
   logs once at info level when it registers without a stored identity ("no
   stored identity found at the state path"); seeing that on every restart
   means the state path is not persistent.
-  The primary never merges these rows by URL or hostname (that is the
-  hijack risk the identity removed). Instead `GET /api/hosts` marks the newer
-  row with `possibleDuplicateOf`: older enrolled rows with the same advertised
-  `baseUrl`, or (only for a legacy row with no machine identity, when both rows
-  advertise a URL) the same self-reported hostname, that are offline and have no
-  active session. A row that carries a machine identity is never offered on
-  hostname alone, addressed or not, so two agents that share a hostname are not
-  flagged; and an outbound-only agent that lost its state (a new identity, no
-  address) leaves its old row unmatched by duplicate detection. It can still be
-  offered for cleanup after a long absence, as described below. The one
-  exception to "an identity-bearing row is never matched" is the advertised
-  `baseUrl`: two rows that both carry a machine identity and advertise the same
-  URL **are** flagged (once the older is offline with no active session), because
-  that is exactly what an agent that lost `agent-identity.json` and re-enrolled at
-  the same address leaves behind. A URL is an address the operator controls, a
-  hostname is not. Settings → Hosts shows "Possible duplicate of <name>" on the newer
-  row and offers _Remove stale host_ on the stale ones, which is the normal
-  delete (with its confirmation, and its refusal while projects still
-  reference the host). Two live agents sharing a URL are not flagged. Nothing
-  is deleted automatically.
+  The primary never merges these rows by hostname (that is the hijack risk
+  the identity removed). Instead `GET /api/hosts` marks the newer row with
+  `possibleDuplicateOf`: older enrolled rows **without** a machine identity
+  (rows that need re-pair) that share its self-reported hostname, are offline
+  and have no active session. A row that carries a machine identity is never
+  offered on hostname alone, so two agents that share a hostname are not
+  flagged, and an agent that lost its state (a new identity) leaves its old
+  row unmatched by duplicate detection. It can still be offered for cleanup
+  after a long absence, as described below. Settings → Hosts shows "Possible
+  duplicate of <name>" on the newer row and offers _Remove stale host_ on the
+  stale ones, which is the normal delete (with its confirmation, and its
+  refusal while projects still reference the host). Nothing is deleted
+  automatically.
 - **Hosts offline for a long time.** Settings → Hosts also shows a "Not seen for
   N days" badge when a remote host is offline, has no active session, and its
   persisted last successful contact is older than `hosts.staleAfterDays` (30
@@ -208,28 +200,19 @@ returned **exactly once** in `machine_credential`.
   using the normal delete flow. A host that owns projects still shows the
   existing confirmation to delete the host and its projects. Nothing is deleted,
   parked or hidden automatically; the local host is never offered for removal.
-- **Legacy agents.** An agent without the state file (an older release, or
-  one that predates this feature) cannot register: a registration presenting
-  a token is refused with `401` and the pairing message. Pair it from Settings
-  → Hosts (_Add host_, or _Re-pair_ to keep its row).
+- **Agents without an identity.** An agent without the state file cannot
+  register: a registration presenting a token is refused with `401` and the
+  pairing message. Pair it from Settings → Hosts (_Add host_, or _Re-pair_ to
+  keep its row).
 - **Known limit.** A _first_ enrollment whose response is lost leaves an
   unused extra row, because the agent has no identity yet to dedupe on; delete
   it from the Hosts list.
 
-Advertised URLs must be unique per _legacy_ agent (one without a machine
-identity; an identity-bearing agent is matched by host id and may share or omit
-its URL), the same requirement manual
-registration already has implicitly. `MULLION_AGENT_ADVERTISE_URL`'s
-`http://<hostname>:<PORT>` fallback only produces a unique URL if hostnames
-are actually unique across your fleet (true for most cloud/container
-provisioning, not guaranteed for a hand-cloned VM image) — two agents
-sharing a baseUrl will repeatedly "steal" the same host row from each other
-on their independent renewal cycles. Set `MULLION_AGENT_ADVERTISE_URL`
-explicitly if you can't guarantee that.
-
 A host's per-host token can no longer be set or rotated (issue #3617):
 `PATCH /api/hosts/:id` answers `400` to a `token` field, and the response to a
-suspected leak is **Revoke identity** followed by **Re-pair**.
+suspected leak is **Revoke identity** followed by **Re-pair**. A host stores no
+address either (issue #3619): a stale `baseUrl` field is ignored, and a body
+that carries nothing else is answered `400`.
 
 #### Identity events
 
@@ -300,10 +283,10 @@ Pairing activity shows whether the agent has redeemed the code and connected:
   Hosts UI shows "Paired, never connected" with the usual _Revoke identity_
   and _Delete host_ actions. A healthy outbound-only host is not flagged: its
   channel connects.
-- **connected** — paired _and_ the primary's heartbeat reaches it. While the
-  outbound-channel rollout is incomplete a paired host that advertises no URL
-  stays `paired`, not `connected`; pairing success is deliberately separate
-  from transport reachability.
+- **connected** — paired _and_ its outbound channel is up, so the primary's
+  heartbeat reaches it. Until the channel connects a paired host stays
+  `paired`, not `connected`; pairing success is deliberately separate from
+  transport reachability.
 - **revoked** — the host's machine identity was revoked by an operator. The
   agent can no longer connect; **Re-pair** restores it. Cancelled codes also
   have a revoked state, but are hidden from Pairing activity.
@@ -328,13 +311,15 @@ characters:
   "requestId": "<Helper-generated, persisted before the first call>",
   "hostname": "mac-mini",
   "name": "optional display name",
-  "baseUrl": "optional http(s) URL — omit if the Helper has none to advertise",
   "platform": "darwin",
   "capabilities": ["xcode"]
 }
 ```
 
-`200` returns `host_id`, `session_id`, `session_secret`, `expires_at` and
+A `baseUrl` an older Helper still sends is accepted and ignored: a host
+stores no address (issue #3619).
+
+`200` returns `host_id`, `session_id`, `expires_at` and
 `machine_credential`, exactly as `/api/internal/register` does; the Helper
 persists `{host_id, machine_credential}` and from then on registers with
 those (`machineCredential` + `hostId`), never the code. Every failure —
@@ -361,9 +346,8 @@ token to rotate (issue #3617).
 
 | Host kind                                     | Credential actions                         |
 | --------------------------------------------- | ------------------------------------------ |
-| Host with a live machine identity             | Re-pair · Revoke identity                  |
-| Manual host with a token and no live identity | Re-pair · Revoke identity                  |
-| Enrolled host without a per-host token        | Re-pair · Revoke identity                  |
+| Host with a machine identity                  | Re-pair · Revoke identity                  |
+| Host that needs re-pair (no machine identity) | Re-pair · Revoke identity                  |
 | Host with a revoked identity                  | Re-pair · Delete host (no Revoke identity) |
 
 Choose **Re-pair**, then confirm by selecting **Generate pairing code**. The
@@ -449,71 +433,29 @@ For automated fleets (replacing the removed fleet-wide `MULLION_ENROLLMENT_SECRE
 - **Lifecycle & narrowing:** tokens default to 90 days (max 365), can be revoked (`DELETE /api/automation-tokens/:id`), optionally restrict caller source IP via `allowedCidrs` (evaluated against the raw TCP peer `request.raw.socket.remoteAddress`, never `X-Forwarded-For`), can set `requireApproval`, and are rate-limited per token ID. Each mint updates `lastUsedAt` and records a `code_minted` row in `host_identity_events` with the token label and peer address (never the secret).
 - **Controller reachability:** the automation controller (e.g. an Ansible `delegate_to: localhost` task) must reach the primary directly (for example over a private/VPN address) or through the dedicated agent hostname if `/api/host-pairings` is routed there — **never** through a browser-SSO gateway (`forwardAuth`), which would intercept `POST /api/host-pairings` with a login redirect. See [`deploy/README.md`](../deploy/README.md) for the full Ansible task example.
 
-## Deprecated host kinds
+## Upgrading: hosts that need re-pair
 
-The legacy entry points for adding a host — adding a host by token (`POST /api/hosts` and the _Advanced: host the primary dials directly_ UI) and fleet-secret enrollment (`MULLION_ENROLLMENT_SECRET`, `MULLION_ENROLLMENT_ALLOWED_CIDRS`, `MULLION_ENROLLMENT_AUTO_APPROVE_CIDRS`), along with the `MULLION_ALLOW_LEGACY_HOSTS` flag — are **gone** (issue #3535, following #3476/#3477 and decision [#3320](https://github.com/s3ntin3l8/mullion-session-manager/issues/3320)).
+There is one way a host joins the fleet: **pairing** (a one-time code from
+_Add host_, _Re-pair_ or an automation token) gives it a **machine identity**,
+and the agent uses that identity to open its **outbound channel** to the
+primary, which is how the primary reaches it. The primary stores no address
+and no static token for a host (issue #3619, decision
+[#3579](https://github.com/s3ntin3l8/mullion-session-manager/issues/3579));
+adding a host by token, fleet-secret enrollment (`MULLION_ENROLLMENT_SECRET`)
+and inbound dialling are gone (issues #3535, #3616, #3617, #3618).
 
-Use the **Add host** pairing flow (Settings → Hosts → **Add host** → _Generate pairing code_) for interactive setups, or **automation tokens** (Settings → Hosts → _Automation tokens_) for scripted/automated deploys.
-
-| Legacy kind                                               | Status / What it is                                                                                                                                                  | Replace it with                                                                                                                                                                     |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **legacy agent**                                          | an agent without a machine identity, so the primary has to dial it at the address it stored (`hosts.base_url`) — unreachable off the primary's network               | **Upgrade the agent to v0.3.59 or later** and set `MULLION_PRIMARY_URL`, so it registers with a machine identity — or replace the host with one paired from a one-time pairing code |
-| **manual-token host** (static agent token)                | **entry point removed** (`POST /api/hosts` is 404); an agent with only a static per-host token cannot register (`401`); existing rows stay listed as `needs re-pair` | **Replace the static token with a one-time pairing code**: mint a code and redeem it on the agent, so it holds a machine identity (a host-bound code keeps the same host row)       |
-| **fleet-secret enrollment** (`MULLION_ENROLLMENT_SECRET`) | **removed** (`POST /api/internal/register` answers 401 and creates no host row)                                                                                      | **Automation tokens** (see "Automation tokens" above) or the **Add host** pairing flow, which mint one-off pairing codes                                                            |
-
-**How to move a host that is already on the list.** The row menu's _Re-pair_
-entry is available for these hosts in Settings → Hosts:
-
-- **legacy agent** — use **Re-pair** in the host row menu (Settings → Hosts) to
-  pair a replacement/current agent, or upgrade/install a current agent
-  (v0.3.59 or later) and set `MULLION_PRIMARY_URL` in its `.env` so it
-  registers with a machine identity and the qualifier clears by itself (see "An
-  agent that works at home and goes dark away from it" below). To replace the
-  host with a new row instead, mint an unbound one-time pairing code
-  (Settings → Hosts → **Add host** → _Generate pairing code_) and redeem it on
-  the agent; the old row goes with _Delete host_.
-- **manual-token host** — use **Re-pair** in the host row menu (Settings →
-  Hosts) — which mints a **host-bound** one-time pairing code — or call
-  `POST /api/host-pairings` with `{"hostId": "<id>"}`, and redeem it on the
-  agent (`install.sh` with `MULLION_AGENT_PAIRING_CODE_STDIN=1`, and
-  `MULLION_PRIMARY_URL` set in the agent's `.env`, because the redeem dials out
-  to the primary), or install a current agent with that pairing code. The same
-  row then holds a machine identity and the static token is no longer used;
-  drop the old static agent-token line from the agent's `.env`. An unbound code (the
-  _Generate pairing code_ button) creates a _new_ host row instead — remove
-  the old one with _Delete host_.
-
-The row menu's delete entry reads _Delete host_, or _Remove stale host_ once
-that row is stale (offline for `hosts.staleAfterDays`) or flagged a duplicate —
-both entries delete the row.
-
-`GET /api/hosts` carries the signal as `deprecatedKind` (`"legacy-agent"`,
-`"manual-token"`, or `null` for a host that is on the current path). The host's
-status chip — the one beside a host name in a session row or a pane tab, and the
-one on the Settings → Hosts row — reads `"needs re-pair"` for the first two
-kinds. At startup, the primary logs one warning per process listing any hosts
-with a non-null `deprecatedKind` (and still logs a warning if
-`MULLION_ENROLLMENT_SECRET` is set in `.env` or the environment).
-
-**What keeps working in this release.** Every existing host row with a machine
-identity keeps working: its renewals and its outbound channel. What is already
-gone is creating new hosts via `POST /api/hosts` (404) or
-`MULLION_ENROLLMENT_SECRET` (401), a pre-provisioned host claiming its own row
-with its per-host token (refused with `401`, issue #3617), and rotating that
-token (the _Rotate token_ endpoint now answers `404`). Mint a
-one-time pairing code instead (_Add host_ → **Generate pairing code**, or an
-automation token) and redeem it on the agent.
-
-**What stops working in the next release.** The release after this one removes:
-
-- **Inbound dialling** by the primary of a stored `baseUrl`
-- **The static agent-token gate**
-
-**Who is affected:** any host row with a non-null `deprecatedKind`
-(`legacy-agent` or `manual-token`, shown as `"needs re-pair"` in the UI and
-logged once at primary startup). Hosts that already hold a machine identity are
-unaffected. Re-pair (or install a current agent) before upgrading to the next
-release so those hosts do not stop working.
+Upgrading keeps every existing host row. A row with no machine identity (one
+added by hand with a static token, or one an old agent enrolled before
+identities existed) stays listed, but it cannot connect: `GET /api/hosts`
+reports it as `needsRepair: true`, its status chip (on the Settings → Hosts
+row, and beside the host's name in a session row or a pane tab) reads
+**needs re-pair**, and the primary logs once at startup how many such hosts
+there are. Use **Re-pair** in the host row menu (Settings → Hosts), redeem the
+host-bound code on the agent (`install.sh` with
+`MULLION_AGENT_PAIRING_CODE_STDIN=1`), and the same row gets a machine identity
+and the chip clears by itself. A host whose identity was **revoked** is not
+reported as `needsRepair`; it shows "Identity revoked" and is brought back the
+same way.
 
 ## Automatic placement
 
@@ -1157,53 +1099,16 @@ observe.
 
 ## What this does and doesn't protect against
 
-Registering a host (`POST`/`PATCH /api/hosts`) is an admin-only, authenticated
-config action — the same trust level as editing `PROJECTS_ROOTS` — not user
-input crossing a privilege boundary. The base URL is checked against obvious
-credential-leak targets (link-local addresses, cloud instance metadata
-endpoints like `169.254.169.254`, RFC 6598 shared-NAT space unless opted in below, and their
-IPv6/IPv4-mapped equivalents) both when it is registered **and** every time a
-connection to it is opened.
-
-The connection-time half matters because the two checks answer different
-questions. Registration validates a _string_; by the time a request is sent,
-what matters is the _address_ it resolves to, and those can differ — a
-hostname that resolves somewhere harmless when you register it can be rebound
-afterwards. So every outbound call to an agent (HTTP and WebSocket alike)
-resolves the name, validates every address the resolver returned, and pins
-the connection to a validated one. Because the socket connects to exactly the
-address that was checked, there is no window in between for the name to move.
-
-What this deliberately does **not** block: a host on `10.x`, `192.168.x`, or
-loopback. Those are the normal deployment shape for a private fleet, so the
-policy for agent connections permits them — pinning here only ever refuses
-link-local, cloud-metadata, and shared-NAT addresses (shared-NAT only while
-`MULLION_ALLOW_TAILNET_HOSTS` is off). That narrow set is the
-one that matters, because every request carries this host's bearer token and
-request signature: a base URL pointed at a metadata endpoint would hand those
-credentials straight to it. Beyond that, treat host registration as
-trusted-admin-only (it already effectively is) rather than exposing it to
-anyone you wouldn't also hand a bearer token with shell access.
-
-### Hosts reachable only over a tailnet (`MULLION_ALLOW_TAILNET_HOSTS`)
-
-Tailscale assigns its IPv4 addresses from `100.64.0.0/10`, the RFC 6598
-shared-NAT range, so by default a host stored as `http://100.x.y.z:PORT` (or a
-MagicDNS name that resolves there) is refused. Set
-`MULLION_ALLOW_TAILNET_HOSTS=true` on the primary to allow that one range. It
-applies everywhere the guard runs: host create/update, self-registration,
-pairing, and connect time on the resolved address. It is **off by default**,
-because shared-NAT ranges on some clouds can reach internal services; only turn
-it on if your agents really sit on a tailnet. Tailscale's IPv6 range
-(`fd7a:115c:a1e0::/48`) is already treated as private and needs no setting.
-Link-local and cloud metadata (`169.254.0.0/16`, plus Alibaba Cloud's
-`100.100.100.200`, which sits inside the tailnet range) stay blocked either way.
-Agents that open the outbound channel don't need this; the in-app browser
-WebSocket and legacy agents still dial the stored address.
-
-When the guard does fire it is logged as a distinct reason rather than a
-generic connection failure — a host that goes unreachable because it was
-_blocked_ says so, instead of looking like a host that is merely down.
+Managing hosts (`PATCH`/`DELETE /api/hosts/:id`, minting pairing codes) is an
+admin-only, authenticated config action — the same trust level as editing
+`PROJECTS_ROOTS` — not user input crossing a privilege boundary. The primary
+never dials an agent: it stores no address for one (issue #3619), and reaches
+it only over the outbound channel the agent opens with its machine
+credential. So there is no stored host URL that could be pointed at a
+credential-leak target (link-local, cloud instance metadata) and nothing to
+validate on register or pair; a `baseUrl` an older agent still sends is
+ignored. Treat pairing codes and automation tokens as trusted-admin-only
+secrets, because redeeming one is what lets a machine into the fleet.
 
 ## Failure behavior
 
@@ -1441,9 +1346,7 @@ does not report simulator support — update its agent."`. For `platform: "ios"`
   (`bufferedAmount`), the proxy drops delta data frames, waits for a keyframe,
   and sends `{"type":"requestKeyframe"}` upstream (retrying on a stall timer).
   The socket rides the host's outbound agent channel as the `device` stream
-  (#3273) when the host negotiated `channel-streams`, and the agent's
-  advertised address otherwise; before #3273 a host reachable only over the
-  channel could not serve it at all.
+  (#3273); it is the only path, since the primary never dials an agent.
 - **No relay step hangs silently (#3526).** Each step is bounded and ends in an
   `{"type":"error","message":…}` to the panel and a warning in the primary's
   log naming `hostId` and `deviceId`: the get-or-create (10 s), the upstream's
@@ -1902,13 +1805,13 @@ not ask the agent every request. The cache never answers a miss: a cwd the
 cached list does not mention is re-checked against the agent before it is
 refused, so a worktree created seconds ago is still accepted. The listing is
 dropped when Mullion itself changes a worktree on that host, and when the
-host's address or credentials change (a listing fetched under the old ones may
-come from a different agent). Failures are not cached.
+host's credentials change (a listing fetched under the old ones may come from
+a different agent). Failures are not cached.
 
 Errors map to HTTP as `invalid_context` (including an agent 4xx about the
 session's directory, e.g. outside its `PROJECTS_ROOTS`) → 400,
-`host_unavailable` (host not registered, no address, unreachable, rejecting our
-agent token with 401/403, or the directory can't be verified) → 503,
+`host_unavailable` (host unknown or without a machine identity, unreachable,
+rejecting the request with 401/403, or the directory can't be verified) → 503,
 `unsupported` (agent too old to list worktrees, a 404) → 501. The per-session git
 status targets read the recorded cwd as is (`trustSessionCwd`) because they
 validate it themselves; the host is still the session's own.
@@ -2267,17 +2170,18 @@ sweeps, then marks the host degraded with the reason "channel saturated"
 (`healthReason`), so hung transfers cannot hold a dead host looking alive.
 A bound host whose channel is down is skipped by the event, relay and ssh-agent
 fan-outs (debug log, no warning), and they reconnect immediately when the
-channel comes up, for hosts with an address as well as outbound-only ones.
+channel comes up.
 
 **Transfer ceiling (#2674).** Over the channel a file upload or download, and a
-preview response, is capped at **64 MiB** (the inbound path allows up to
-`FILE_TRANSFER_MAX_BYTES`). This is a decision, not a gap to be closed later:
+preview response, is capped at **64 MiB** (a local transfer is bounded by
+`FILE_TRANSFER_MAX_BYTES` alone). This is a decision, not a gap to be closed later:
 the agent replays each operation through its own Fastify instance, and raising
 the ceiling would mean a bespoke streaming path for every transfer route. A
 transfer over the cap is refused **413** by `RemoteHostClient` with a message
 naming the limit (a declared `Content-Length` before any byte is sent, otherwise
 as soon as the running count passes it); it is never reported as an unreachable
-host. A host that must move larger files needs an advertised URL (inbound).
+host. There is no inbound path to fall back to: the primary stores no address
+(issue #3619).
 
 **Edge cases of the ceiling (#2690).**
 
@@ -2323,24 +2227,22 @@ the primary and then operates with **no `MULLION_AGENT_ADVERTISE_URL`, no
 `HOST`/`PORT` setting and no inbound firewall rule or port-forward**. Identity
 is the host id and machine credential (#2568), never the address.
 
-What the agent advertises at registration:
+What the agent still sends as `baseUrl` at registration (the primary has
+ignored it since issue #3619: a host row stores no address):
 
-| Agent configuration                                          | `baseUrl` sent                                                |
-| ------------------------------------------------------------ | ------------------------------------------------------------- |
-| `MULLION_AGENT_ADVERTISE_URL` set                            | that value (unchanged)                                        |
-| unset, `HOST` listens on a routable address (`0.0.0.0`, LAN) | `http://<hostname>:<PORT>`, the old guess (unchanged)         |
-| unset, `HOST` is loopback (the default)                      | none: the host row has no URL and is reached over its channel |
+| Agent configuration                                          | `baseUrl` sent                                        |
+| ------------------------------------------------------------ | ----------------------------------------------------- |
+| `MULLION_AGENT_ADVERTISE_URL` set                            | that value (unchanged)                                |
+| unset, `HOST` listens on a routable address (`0.0.0.0`, LAN) | `http://<hostname>:<PORT>`, the old guess (unchanged) |
+| unset, `HOST` is loopback (the default)                      | none                                                  |
 
-A primary older than this change requires a URL (it answers 400 without one);
-the agent then retries once with the old `http://<hostname>:<PORT>` guess, so a
-new agent still registers against it and is reached inbound, as before. A
-renewal that sends no URL clears an enrolled row's stale one; a manually-added
-host keeps the URL its admin set.
+A primary older than #2572 requires a URL (it answers 400 without one); the
+agent then retries once with the old `http://<hostname>:<PORT>` guess, so a new
+agent still registers against it.
 
 The Hosts list and `GET /api/hosts` show such a host as `online` once its
 channel is up (the heartbeat probes it over the channel), `pending` before the
-first connection and `offline` after the channel drops; `baseUrl` is `null`.
-Inbound hosts are shown as before. The installer
+first connection and `offline` after the channel drops. The installer
 (`deploy/install.sh --role agent`) writes neither a URL nor `HOST`/`PORT` unless
 you pass `MULLION_AGENT_ADVERTISE_URL` / `MULLION_AGENT_HOST` /
 `MULLION_AGENT_PORT`, which are still accepted exactly as before; a rerun never
@@ -2368,82 +2270,22 @@ outbound-only host gets them over its channel. Each fan-out reconnects when a
 host's channel comes up (or is replaced), and a host without a channel is
 skipped without error. Project creation, per-host project paths and the project
 modal accept an outbound-only host as soon as it has a machine identity, even
-between channel connections. The duplicate-row flag never matches two rows by
-hostname unless both have a `baseUrl`, so two outbound agents with the same
-hostname keep separate rows.
-
-### An agent that works at home and goes dark away from it
-
-**Symptom.** A laptop agent is online on the primary's network and shows
-`unreachable` the moment it leaves it, even though it can still reach the
-primary (for instance over Tailscale). The primary logs a run of
-`connect EHOSTUNREACH <the agent's LAN address>` from the heartbeat, the control
-relay and the git fetcher, and the agent's own `register` calls keep arriving.
-
-**Cause.** The agent has no machine identity (a release before v0.3.59, or a
-manually added host that never registered one), so it never opens the outbound
-channel. The primary has to dial the agent's stored `baseUrl`, which is an
-address only the home network can route.
-
-**How to see it.** Wherever the app names a host — the Settings → Hosts row,
-the sidebar project header, pane tabs and session rows — it shows the SAME chip:
-`needs re-pair` for both legacy kinds (`legacy-agent` and `manual-token`; see
-"Deprecated host kinds"). The chip text is the shared label; the hover carries
-the detail — whether the agent predates v0.3.59, reports v0.3.59 or later without
-registering a machine identity (`MULLION_PRIMARY_URL` missing or wrong), or
-authenticated with the removed static agent token — along with what to do
-(**Re-pair** in Settings → Hosts for a host-bound pairing code, or the Fix steps
-below). Every surface has a hover with the agent's reported version, while only
-the Settings hover also gives the primary's version. The
-`GET /api/hosts` field is `legacyAgent`: true for a non-local host that has a
-`baseUrl`, no machine identity and no revoked identity; `deprecatedKind` says
-which legacy path a host is on (`"legacy-agent"`, `"manual-token"`, or `null`).
-An older row that a newer registration replaced is not flagged (it shows as a
-possible duplicate instead).
-
-**Fix.** Upgrade the agent to v0.3.59 or later and restart it. It then
-registers with a machine identity and dials out to `MULLION_PRIMARY_URL`; the
-flag clears on its own. If the agent already reports v0.3.59 or later and is
-flagged anyway, it has never registered (no `MULLION_PRIMARY_URL`, or its state
-file was lost): an agent without a machine identity cannot register, so restarting
-it does not help — pair it from Settings → Hosts (_Re-pair_ keeps its row, _Add
-host_ makes a new one) — the hover text says which case applies. Remove `MULLION_AGENT_ADVERTISE_URL` and leave `HOST`
-on loopback if you want it outbound-only. The primary's `MULLION_PRIMARY_URL`
-must be reachable from wherever the agent roams.
-
-### Clearing a host's address
-
-An agent with a machine identity connects out, so the primary needs no address
-for it; the primary never dials `baseUrl`.
-
-Edit the host (Settings → Hosts → ⋯ → Edit) and empty **Base URL** to clear it,
-or `PATCH /api/hosts/:id` with `{ "baseUrl": null }`. The row then reads "outbound
-only — waiting for the agent to connect" until the channel reports online (the
-clear drops the old health verdict), and "connected over the outbound channel"
-after that. An empty string is still rejected, and the clear is refused (400) for
-a host without a live machine identity (none, revoked, expired, or with no recorded expiry): without one
-the address is the only way anything reaches it.
-
-Clearing only sticks while the agent stops advertising an address. A registration
-or renewal that carries one overwrites the stored value, so also unset
-`MULLION_AGENT_ADVERTISE_URL` in the agent's `.env` and bind `HOST` to loopback.
-A renewal that advertises none leaves a `manual` row's address as the operator set
-it (including none) and clears an `enrolled` row's.
+between channel connections. The duplicate-row flag never matches two rows that
+both hold a machine identity by hostname, so two agents with the same hostname
+keep separate rows.
 
 ### Mixed fleets: which transport a host uses
 
 | Agent                                                                                    | Transport for request/response calls and streams                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Predates the channel or `channel-requests` (older build, manual/static-token deployment) | Inbound, to the advertised URL, as before.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Predates the channel or `channel-requests` (older build, manual/static-token deployment) | None: the primary stores no address and never dials one (#3616, #3619). Such a host shows `needs re-pair`; upgrade and re-pair it.                                                                                                                                                                                                                                                                                                                                                             |
 | Negotiated `channel-requests`, channel up                                                | The outbound channel. The advertised URL is not dialed for these calls.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Negotiated `channel-requests`, channel down                                              | Fails as unreachable (the host reads as down). It does **not** fall back to the advertised URL: a mutation whose result is unknown must not be repeated on another transport. The channel redials with 1-60 s backoff. A bound host whose channel is disconnected is shown in the Hosts UI and API as `"bound to the outbound channel, not connected"` with an explicit Unbind action (`POST /api/hosts/:id/unbind`). Automatic periodic recheck on identity revocation also unbinds the host. |
 
 Streams are chosen the same way by their own negotiated operation,
 `channel-streams`: an agent that advertises it carries terminal attach, events,
-the control relay and ssh-agent forwarding over the channel; one that only
-negotiated `channel-requests` keeps dialing the advertised URL for those four. Once a host
-has negotiated `channel-streams`, a stream whose channel is down fails as
-unreachable and is **never** opened on the advertised URL.
+the control relay and ssh-agent forwarding over the channel. A stream whose
+channel is down fails as unreachable; there is no address to open it on.
 
 What rides the channel for a host bound to it (#2620):
 
@@ -2453,14 +2295,13 @@ What rides the channel for a host bound to it (#2620):
 | HTTP preview forward (`previews.http`, `previews.configuredHttp`) | `channel-requests`. The browser's headers are replayed to the dev server; its `authorization`, signature and every `x-mullion-*` header are dropped on both ends.   |
 | Preview WebSockets (`previews.ws`, `previews.configuredWs`)       | `channel-streams`, as the `preview` and `configured-preview` stream kinds.                                                                                          |
 | Health ping                                                       | The channel's state plus one small round trip (`GET /internal/protocol`) over it; `/health` is not probed. A bound host whose channel is down reads as unreachable. |
-| Browser WebSocket                                                 | Still the advertised URL (a follow-up).                                                                                                                             |
+| Browser WebSocket                                                 | `channel-streams`.                                                                                                                                                  |
 
 A bound host whose channel is down fails each of these as unreachable; none is
-ever dialed on the advertised URL. A host that never negotiated the channel
-keeps the inbound path unchanged. The tunnel buffers a transfer on the agent up
+ever dialed on an address. The tunnel buffers a transfer on the agent up
 to the channel's own limits (64 MiB for an upload, download or preview body;
 `FILE_TRANSFER_MAX_BYTES` still applies below that), so a file above 64 MiB is
-refused (`413`) over the channel and needs the inbound URL. A preview response
+refused (`413`). A preview response
 is held whole on the agent before it is sent, so a long-lived streaming
 response (server-sent events) does not stream over the channel; HMR uses the
 WebSocket, which does. The wire change is additive under the existing
@@ -2557,11 +2398,10 @@ usual re-attach scrollback replay / events replay snapshot resynchronizes it.
   idempotent request, or a 5xx HTTP response. The transport does not retry; callers
   that poll (probes, reconcilers) try again on their next tick.
 
-**Troubleshooting.** A host with no URL that never leaves `pending`: its channel
+**Troubleshooting.** A host that never leaves `pending`: its channel
 has not connected; check the agent's log for `[agent-channel]` lines and that
 `MULLION_PRIMARY_URL` is reachable from the agent (outbound `https`/`wss` is
-the only network requirement). An operation failing with "no advertised
-address" is a stream that has not migrated yet (above). Host shows offline but
+the only network requirement). Host shows offline but
 the agent runs: check `channel.ready`
 on `GET /api/hosts` and the agent's `agentChannelStatus` (`rejected` = identity
 or protocol refused, `superseded` = another daemon shares the credential,
