@@ -682,9 +682,9 @@ describe("DEFAULT_SETTINGS.sessions.autoOpenChildPanels", () => {
 describe("DEFAULT_SETTINGS.sessions.confirmDestructiveMcpTools", () => {
   it("defaults to true, including for a stored row without the key", () => {
     expect(DEFAULT_SETTINGS.sessions.confirmDestructiveMcpTools).toBe(true);
-    expect(mergeSettings({ sessions: { namePattern: "x" } }).sessions.confirmDestructiveMcpTools).toBe(
-      true,
-    );
+    expect(
+      mergeSettings({ sessions: { namePattern: "x" } }).sessions.confirmDestructiveMcpTools,
+    ).toBe(true);
   });
 
   it("can be turned off, and ignores a type-mismatched value", () => {
