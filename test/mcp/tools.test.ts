@@ -1382,6 +1382,14 @@ describe("host-aware waits (Claude Code backgrounds long tool calls)", () => {
       );
     });
 
+    it("stays under the client's per-call cap, which its description says it may", async () => {
+      vi.stubEnv("MCP_TOOL_TIMEOUT", "120000");
+      const waitForReview = vi.fn().mockResolvedValue({ state: "pending" });
+      await tool("wait_for_review").handler({}, { waitForReview }, { host: "claude-code" });
+      expect(waitForReview).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 115_000 }));
+      expect(toolDescription(tool("wait_for_review"), "claude-code")).toContain("MCP_TOOL_TIMEOUT");
+    });
+
     it("rejects an empty run_id locally", async () => {
       const waitForReview = vi.fn();
       await expect(

@@ -273,6 +273,33 @@ describe("review marker sweep", () => {
       release();
     });
 
+    it("keeps a waited run when the run index evicts its oldest entries", async () => {
+      const release = registerReviewWaiter("run_1");
+      let n = 1;
+      fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+        url === `${API}/v1/runs`
+          ? Promise.resolve(
+              new Response(JSON.stringify({ run_id: `run_x${++n}`, status: "queued" }), {
+                status: 202,
+              }),
+            )
+          : url.includes("/check-runs")
+            ? Promise.resolve(new Response(JSON.stringify({ check_runs: [] })))
+            : url === PROMPT_URL
+              ? Promise.resolve(new Response("PROMPT"))
+              : url === `${API}/health`
+                ? Promise.resolve(new Response("ok"))
+                : Promise.reject(new Error(`unexpected fetch ${url} ${init?.method ?? ""}`)),
+      );
+      for (let pr = 100; pr < 301; pr += 1) {
+        await requestHermesReview(app, { ...PR, prNumber: pr });
+      }
+      expect(getReviewRunById("run_1")).not.toBeNull();
+      // The oldest unwaited run went instead.
+      expect(getReviewRunById("run_x2")).toBeNull();
+      release();
+    });
+
     it("logs and retries a waited run whose status cannot be read", async () => {
       const record = getReviewRunById("run_1")!;
       record.markerCheckRunId = undefined;

@@ -41,7 +41,7 @@ import {
   CONTROL_SOCKET_VIA_TOKEN,
 } from "../services/internal-request.js";
 import {
-  MAX_WAITS_PER_CONNECTION,
+  MAX_REVIEW_WAITS_PER_CONNECTION,
   bad,
   buildAuthHeaders,
   injectAndShape,
@@ -202,8 +202,8 @@ export const reviewWaitOps: Record<string, OpSpec> = {
         reply(bad(400, timeout.error));
         return;
       }
-      if ((conn.activeWaits ?? 0) >= MAX_WAITS_PER_CONNECTION) {
-        reply(bad(429, "too many pending waits on this connection"));
+      if ((conn.activeReviewWaits ?? 0) >= MAX_REVIEW_WAITS_PER_CONNECTION) {
+        reply(bad(429, "too many pending review waits on this connection"));
         return;
       }
       // The slot and the close listener are taken BEFORE the first await: ops
@@ -212,7 +212,7 @@ export const reviewWaitOps: Record<string, OpSpec> = {
       // close during the status read would never reach a listener added after.
       const controller = new AbortController();
       const offClose = conn.onClose(() => controller.abort());
-      conn.activeWaits = (conn.activeWaits ?? 0) + 1;
+      conn.activeReviewWaits = (conn.activeReviewWaits ?? 0) + 1;
       try {
         const resolved = await resolveWaitTarget(ctx, pin.id);
         // The peer hung up while the target was resolved: nobody to wait for.
@@ -253,7 +253,7 @@ export const reviewWaitOps: Record<string, OpSpec> = {
             : bad(500, message),
         );
       } finally {
-        conn.activeWaits -= 1;
+        conn.activeReviewWaits = (conn.activeReviewWaits ?? 1) - 1;
         offClose();
       }
     },

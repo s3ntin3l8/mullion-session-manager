@@ -18,6 +18,11 @@ export const MAX_OPEN_CHANNELS = 16;
  * safely means deriving the status in-process (as buildLiveInfo does) rather
  * than re-entering GET /api/sessions/:id on every tick. */
 export const MAX_WAITS_PER_CONNECTION = 4;
+/** Max simultaneously pending reviews.wait ops on one connection — a budget
+ * of its own, so a review wait (which can hold its slot for an hour) never
+ * spends the session waits' MAX_WAITS_PER_CONNECTION. Its ticks are in-memory
+ * reads, so it is cheap; the cap only bounds a runaway caller. */
+export const MAX_REVIEW_WAITS_PER_CONNECTION = 4;
 
 export type Scope = "full" | "session";
 
@@ -46,8 +51,11 @@ export interface ConnectionState {
    * follow-up ops don't need to re-check ownership, only that an entry
    * exists for this id. */
   openChannels: Map<number, SocketChannel>;
-  /** Pending sessions.wait ops (see MAX_WAITS_PER_CONNECTION). */
+  /** Pending session/dock waits (sessions.wait, the output waits, a
+   * prompt's wait; see MAX_WAITS_PER_CONNECTION). */
   activeWaits: number;
+  /** Pending reviews.wait ops (see MAX_REVIEW_WAITS_PER_CONNECTION). */
+  activeReviewWaits?: number;
 }
 
 export interface ReplyPayload {

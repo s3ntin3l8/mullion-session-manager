@@ -1384,7 +1384,12 @@ export function sessionOpenDecisions(
         settled.ci = true;
       }
       if (e.kind === "pr_conflicts" || e.kind === "pr_merged") settled.conflicts = true;
-      if (e.kind === "pr_review_submitted" || e.kind === "pr_merged") settled.review = true;
+      // Only a decisive verdict settles an older review row: a COMMENTED review
+      // (the relay can land one) makes no row of its own (bellClass drops it),
+      // so it must not silently close a CHANGES_REQUESTED still to be handled.
+      if ((e.kind === "pr_review_submitted" && cls === "verdict") || e.kind === "pr_merged") {
+        settled.review = true;
+      }
       prSettled.set(pr, settled);
     }
   }

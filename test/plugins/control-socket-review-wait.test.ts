@@ -11,7 +11,10 @@ import {
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
+  makeConnectionState,
 } from "../helpers/control-socket.js";
+import { MAX_WAITS_PER_CONNECTION } from "../../src/plugins/control-socket-core.js";
+import { reviewWaitOps } from "../../src/plugins/control-socket-review-wait.js";
 import { reviewWaiterCount, type ReviewRunRecord } from "../../src/services/hermes-review.js";
 import type { GitHubPRsStatus, RelayReviewState } from "../../src/shared/types.js";
 
@@ -390,5 +393,25 @@ describe("reviews.wait", () => {
     await waitUntil(() => statusUrls.length === 1);
     await new Promise((r) => setImmediate(r));
     expect(reviewWaiterCount("run_1")).toBe(0);
+  });
+  it("has its own wait budget: a connection's full session-wait cap does not refuse it", async () => {
+    await setup();
+    const { sessionId } = await createRealSession(app!, ptyMock);
+    const { conn } = makeConnectionState("session", String(sessionId));
+    conn.activeWaits = MAX_WAITS_PER_CONNECTION;
+    statusReply = { statusCode: 404, body: { message: "No open PR" } };
+    const replies: unknown[] = [];
+    await reviewWaitOps["reviews.wait"].handler({
+      app: app!,
+      conn,
+      id: 1,
+      body: { runId: "nope" },
+      reply: (r) => void replies.push(r),
+    });
+    expect(replies).toEqual([
+      { ok: true, status: 200, result: { state: "not_found", runId: "nope" } },
+    ]);
+    expect(conn.activeWaits).toBe(MAX_WAITS_PER_CONNECTION);
+    expect(conn.activeReviewWaits).toBe(0);
   });
 });

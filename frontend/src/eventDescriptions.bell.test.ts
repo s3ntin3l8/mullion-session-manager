@@ -245,6 +245,18 @@ describe("sessionOpenDecisions", () => {
     expect(seqs(idle, events, true)).toEqual([]);
   });
 
+  it("keeps a changes-requested row open across a later COMMENTED review", () => {
+    const events = [
+      ev(1, "pr_review_submitted", { number: 7, decision: "CHANGES_REQUESTED" }),
+      ev(2, "pr_review_submitted", { number: 7, decision: "COMMENTED" }),
+    ];
+    expect(seqs(idle, events)).toEqual([1]);
+    // A later decisive verdict does settle it.
+    expect(
+      seqs(idle, [...events, ev(3, "pr_review_submitted", { number: 7, decision: "APPROVED" })]),
+    ).toEqual([3]);
+  });
+
   it("returns nothing for a muted session, and skips a dismissed event", () => {
     const s = { ...idle, permissionState: "pending" as const };
     const e = ev(1, "permission_request");

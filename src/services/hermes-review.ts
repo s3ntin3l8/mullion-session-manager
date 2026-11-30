@@ -584,7 +584,17 @@ function trackRun(incoming: ReviewRunRecord): void {
     record.runId,
   );
   while (runsById.size > MAX_TRACKED_RUNS) {
-    const oldest = runsById.keys().next().value as string;
+    // The oldest run nobody waits on: a run a `reviews.wait` holds stays, so a
+    // wait never reads its own run as evicted (not_found). Waits are capped
+    // per connection, so the index can only overshoot by what is waited on.
+    let oldest: string | undefined;
+    for (const id of runsById.keys()) {
+      if (!waitedRuns.has(id)) {
+        oldest = id;
+        break;
+      }
+    }
+    if (oldest === undefined) break;
     const gone = runsById.get(oldest);
     runsById.delete(oldest);
     if (gone) {
