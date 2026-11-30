@@ -539,6 +539,11 @@ export interface BrowserActionHookMessage {
   contents?: boolean;
   max_bytes?: number;
   clear?: boolean;
+  /** `download`: copy the returned entries into the session's saved-downloads
+   * dir (src/services/browser-file-transfer.ts). */
+  save?: boolean;
+  /** `upload`: file paths on this host, checked by validateUploadFiles. */
+  files?: string[];
 }
 
 /** A session asking its own host's Mullion for its GitHub token (git
@@ -1115,6 +1120,7 @@ export const KNOWN_BROWSER_ACTIONS = new Set([
   "eval",
   "screenshot",
   "download",
+  "upload",
 ]);
 
 function validateBrowserAction(payload: Record<string, unknown>): ParseHookMessageResult {

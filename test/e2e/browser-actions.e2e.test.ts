@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -247,6 +247,44 @@ describe("browser automation — all 20 actions against a real page (issue #407)
     // Clear it so it doesn't leak into any later test in this file that also
     // calls the `download` action with no target download of its own.
     await action({ action: "download", clear: true });
+  });
+
+  describe("upload — real file input and real file chooser", () => {
+    let dir: string;
+    beforeAll(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "browser-e2e-upload-"));
+      fs.writeFileSync(path.join(dir, "a.txt"), "hello");
+      // This suite's session is a bare DB row; the engine resolves a file
+      // action's directories from the live session, so give it one here.
+      vi.spyOn(app.pty, "get").mockReturnValue({ cwd: dir } as never);
+    });
+    afterAll(() => {
+      vi.restoreAllMocks();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("sets a real <input type=file>'s files", async () => {
+      const result = await action({
+        action: "upload",
+        selector: "#file-input",
+        files: [path.join(dir, "a.txt")],
+      });
+      expect(result.uploaded).toEqual([fs.realpathSync(path.join(dir, "a.txt"))]);
+      const got = await action({
+        action: "eval",
+        script: "document.getElementById('file-result').textContent",
+      });
+      expect(got.result).toBe("a.txt:5");
+    });
+
+    it("answers the real file chooser a button opens", async () => {
+      await action({ action: "upload", selector: "#picker-btn", files: [path.join(dir, "a.txt")] });
+      const got = await action({
+        action: "eval",
+        script: "document.getElementById('picker-result').textContent",
+      });
+      expect(got.result).toBe("a.txt");
+    });
   });
 
   it("find locates a real element by text and tags it with a resolvable ref", async () => {

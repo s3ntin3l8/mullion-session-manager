@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   sessionTmpDirPath,
+  sessionFallbackTmpPath,
   cleanupSessionFiles,
   sweepOrphanedSessionTmpDirs,
   type SweepLogger,
@@ -19,6 +20,25 @@ describe("session-files-cleanup", () => {
 
   afterEach(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("cleanupSessionFiles removes the browser file-transfer fallback dirs, per instance", async () => {
+    // Asserted on the calls, not by creating the dirs: they live at fixed
+    // names in the shared system temp dir, which a test must not write to.
+    const rm = vi.spyOn(fsPromises, "rm").mockResolvedValue(undefined);
+    try {
+      await cleanupSessionFiles(tmpDir, "77");
+      const removed = rm.mock.calls.map(([p]) => String(p));
+      expect(removed).toContain(sessionFallbackTmpPath(tmpDir, "77", "downloads"));
+      expect(removed).toContain(sessionFallbackTmpPath(tmpDir, "77", "uploads"));
+    } finally {
+      rm.mockRestore();
+    }
+    // Namespaced per instance (sessions dir): another instance's same id differs.
+    expect(sessionFallbackTmpPath("/a/sessions", "1", "downloads")).not.toBe(
+      sessionFallbackTmpPath("/b/sessions", "1", "downloads"),
+    );
+    expect(path.dirname(sessionFallbackTmpPath("/a/sessions", "1", "uploads"))).toBe(os.tmpdir());
   });
 
   it("sessionTmpDirPath constructs the correct path", () => {

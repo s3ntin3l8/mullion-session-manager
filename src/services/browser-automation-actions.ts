@@ -33,6 +33,13 @@ import type { Frame, Page } from "playwright";
 import fs from "node:fs";
 import { isSafeNavigationUrl } from "./url-guard.js";
 import type { BrowserTarget, DownloadEntry } from "./browser-manager.js";
+import { clampDownloadTimeoutMs } from "../cli/browser-protocol.mjs";
+import {
+  resolveSessionFileScope,
+  saveDownloadCopy,
+  stageUploadFiles,
+  validateUploadFiles,
+} from "./browser-file-transfer.js";
 
 const REF_ATTRIBUTE = "data-mullion-ref";
 
@@ -210,6 +217,10 @@ export type AgentAction =
   | ({ action: "hover" } & RefOrSelector)
   | ({ action: "scroll"; value?: "top" | "bottom"; x?: number; y?: number } & RefOrSelector)
   | ({ action: "get" } & RefOrSelector)
+  // Sets the files of an `<input type=file>` (or of the file chooser a
+  // clicked element opens). `files` are paths on the browser's host, checked
+  // by browser-file-transfer.ts's validateUploadFiles; never bytes.
+  | ({ action: "upload"; files: string[] } & RefOrSelector)
   | { action: "console" }
   | { action: "errors" }
   // Issue #381 (3.10) — see executeBrowserAction's "download" case for full
@@ -232,6 +243,11 @@ export type AgentAction =
       /** When true, remove the entries returned in this response from the
        * in-memory downloads buffer afterward. */
       clear?: boolean;
+      /** When true, copy each returned entry into the session's saved-
+       * downloads dir (browser-file-transfer.ts) and return it as
+       * `savedPath`: the per-target buffer evicts after 50 entries and is
+       * deleted with the target, the saved copy is not. */
+      save?: boolean;
     };
 
 // Issue #382 — page-or-manager-level actions that don't make sense scoped to
@@ -255,9 +271,9 @@ const FRAME_DISALLOWED_ACTIONS = new Set<AgentAction["action"]>([
 // Issue #381 (3.10) — the `download` action's own tunables. Not enforced via
 // the ajv schema's `maximum` (that would REJECT an over-limit value with a
 // 400); the spec calls for CLAMPING instead, so an agent-supplied value
-// above either cap is silently brought down to it rather than erroring.
-const DOWNLOAD_DEFAULT_TIMEOUT_MS = 30_000;
-const DOWNLOAD_MAX_TIMEOUT_MS = 120_000;
+// above either cap is silently brought down to it rather than erroring. The
+// timeout bounds live in cli/browser-protocol.mjs, which the MCP client sizes
+// its own reply timeout from.
 // The control socket (src/plugins/control-socket.ts's MAX_LINE_BYTES) caps
 // an NDJSON line at 2 MiB, and base64 inflates raw bytes by ~4/3 — so 1 MiB
 // raw becomes ~1.37 MiB of base64, safely under that 2 MiB cap even with
@@ -278,10 +294,9 @@ const DOWNLOAD_POLL_INTERVAL_MS = 50;
 // timeout_ms of 999999999 doesn't hang the request" would otherwise have to
 // either actually wait out the clamped 120s or reach for fake timers around
 // a whole app.inject() call.
-export function clampDownloadTimeoutMs(value: number | undefined): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return DOWNLOAD_DEFAULT_TIMEOUT_MS;
-  return Math.max(0, Math.min(value, DOWNLOAD_MAX_TIMEOUT_MS));
-}
+// The timeout clamp is the shared one, so the MCP client's reply timeout and
+// the server's wait cannot disagree.
+export { clampDownloadTimeoutMs };
 
 export function clampDownloadMaxBytes(value: number | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
@@ -372,11 +387,27 @@ export interface FindElementsBody {
   frame?: string;
 }
 
+/** How long `upload` waits for the file chooser a clicked element opens. */
+const FILE_CHOOSER_TIMEOUT_MS = 15_000;
+
+// Runs in the page (a real function reference, not a string: see #407 above).
+function isFileInput(
+  el: any, // eslint-disable-line @typescript-eslint/no-explicit-any -- no "dom" lib
+): boolean {
+  return el.tagName === "INPUT" && String(el.type).toLowerCase() === "file";
+}
+
+/** `sessionId` is the session whose browser this is: `upload` and `download`
+ * with `save` need it to find the session's own directories on this host. */
 export async function executeBrowserAction(
   app: FastifyInstance,
   page: Page,
   body: AgentAction,
   target: BrowserTarget,
+  sessionId?: number | string,
+  /** False on the agent route, whose target comes from the primary's query
+   * string: its checkout is then not an upload root (session cwd still is). */
+  checkoutRootTrusted = true,
 ): Promise<Record<string, unknown>> {
   // Issue #382 (3.11) — extracted once, ahead of the switch, so every guard
   // below (and the trailing response fold) sees the same value regardless
@@ -562,6 +593,31 @@ export async function executeBrowserAction(
       }
       break;
     }
+    case "upload": {
+      const locator = resolveLocator(root, body);
+      if (!locator) throw new Error("upload requires a selector or ref");
+      const scope = resolveSessionFileScope(app, sessionId, target, checkoutRootTrusted);
+      const files = await validateUploadFiles(
+        body.files,
+        scope,
+        app.pty.get(scope.sessionId)?.cwd ?? target.checkoutRoot,
+      );
+      // The browser gets verified copies, never the agent-named paths.
+      const staged = await stageUploadFiles(files, scope);
+      if ((await locator.evaluate(isFileInput)) === true) {
+        await locator.setInputFiles(staged);
+      } else {
+        // A button/label that opens a picker: the chooser event fires on the
+        // top-level page even when the element is inside a frame.
+        const [chooser] = await Promise.all([
+          page.waitForEvent("filechooser", { timeout: FILE_CHOOSER_TIMEOUT_MS }),
+          locator.click(),
+        ]);
+        await chooser.setFiles(staged);
+      }
+      result = { uploaded: files };
+      break;
+    }
     case "console": {
       const managed = await app.browser.getOrLaunch(target);
       result = { logs: managed.consoleLogs };
@@ -582,6 +638,10 @@ export async function executeBrowserAction(
       // itself waits on `page.waitForEvent("download")`, which would miss a
       // download that already started/finished before this call.
       const managed = await app.browser.getOrLaunch(target);
+      // Refuse a save that cannot work BEFORE waiting out the timeout.
+      const saveScope = body.save
+        ? resolveSessionFileScope(app, sessionId, target, checkoutRootTrusted)
+        : null;
       const timeoutMs = clampDownloadTimeoutMs(body.timeout_ms);
       const maxBytes = clampDownloadMaxBytes(body.max_bytes);
       const wantContents = body.contents === true;
@@ -599,6 +659,20 @@ export async function executeBrowserAction(
       // however many entries happen to exist at that later moment.
       const toReturn = [...managed.downloads].reverse();
       const entries = await buildDownloadResponseEntries(toReturn, wantContents, maxBytes);
+      if (saveScope) {
+        for (let i = 0; i < toReturn.length; i++) {
+          // One entry's failure (its buffered file evicted meanwhile, say)
+          // is reported on that entry, not as a failed download call.
+          try {
+            Object.assign(
+              entries[i],
+              await saveDownloadCopy(toReturn[i], saveScope.downloadsDir, saveScope),
+            );
+          } catch (err) {
+            entries[i].saveError = (err as Error).message;
+          }
+        }
+      }
 
       if (body.clear) {
         // Remove exactly the entries we're returning, by object identity
@@ -615,7 +689,9 @@ export async function executeBrowserAction(
         }
       }
 
-      result = { downloads: entries };
+      result = saveScope
+        ? { downloads: entries, savedHost: target.hostId }
+        : { downloads: entries };
       break;
     }
   }

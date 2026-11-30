@@ -105,7 +105,24 @@ export function registerBrowserRoutes(app: FastifyInstance, rateLimit: { config:
       }
 
       try {
-        return await executeBrowserAction(app, page, request.body, target);
+        // The target is the primary's word (query string). Its checkout is an
+        // upload root only when it is the one this agent itself stored for
+        // the session; otherwise uploads are limited to the session's own
+        // cwd and temp dir.
+        const known = sessionBrowserTarget(String(sessionId), app.config.SESSIONS_DIR);
+        const checkoutRootTrusted =
+          known !== undefined &&
+          known !== null &&
+          known.projectId === target.projectId &&
+          known.checkoutRoot === target.checkoutRoot;
+        return await executeBrowserAction(
+          app,
+          page,
+          request.body,
+          target,
+          sessionId,
+          checkoutRootTrusted,
+        );
       } catch (err) {
         return reply.badRequest((err as Error).message);
       }

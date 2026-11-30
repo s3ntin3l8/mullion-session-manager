@@ -63,6 +63,15 @@ const FIXTURE_HTML = `<!doctype html>
        not just a same-page script. -->
   <a id="download-link" href="/download">Download CSV</a>
 
+  <!-- The upload action: a visible file input, and a styled picker whose
+       real input is hidden behind a button (the file-chooser path). Each
+       writes the chosen file names into its result span. -->
+  <input id="file-input" type="file" multiple onchange="document.getElementById('file-result').textContent = Array.from(this.files).map((f) => f.name + ':' + f.size).join(',')" />
+  <span id="file-result"></span>
+  <input id="hidden-file-input" type="file" style="display:none" onchange="document.getElementById('picker-result').textContent = Array.from(this.files).map((f) => f.name).join(',')" />
+  <button id="picker-btn" onclick="document.getElementById('hidden-file-input').click()">Choose file</button>
+  <span id="picker-result"></span>
+
   <div style="height: 3000px;">tall spacer so scroll-to-bottom is observable</div>
   <div id="bottom-marker">bottom</div>
 

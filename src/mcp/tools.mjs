@@ -16,8 +16,8 @@ import { createDockTools } from "./dock-tools.mjs";
 import { getDockConfig, setDockConfig } from "./dock-config-tools.mjs";
 import { getSetupRecipe, setSetupRecipe } from "./setup-recipe-tools.mjs";
 import { listTasks, getTask, retryTask, startTask, closeTask, archiveTask } from "./task-tools.mjs";
-import { browserToolResult } from "./browser-screenshot.mjs";
 import { useDevice } from "./device-use.mjs";
+import { useBrowser, browserAction } from "./browser-tools.mjs";
 import { SELF_REPORT_STATES, WAIT_MAX_TIMEOUT_MS, statusTruncationNote } from "../cli/client.mjs";
 import {
   REVIEW_FORCE_NOTE,
@@ -98,114 +98,6 @@ export const SERVER_INSTRUCTIONS =
 export function serverInstructions(env = process.env) {
   return env.MULLION_BROWSER_ENABLED === "1" ? SERVER_INSTRUCTIONS : undefined;
 }
-
-const BROWSER_ROUTING_NOTE =
-  "Drives this session's Mullion browser pane (launched on demand; the human can open it in the dashboard) — the default browser for the project's own app: localhost, dev servers, previews, UI checks. ";
-
-const useBrowser = {
-  name: "use_browser",
-  description:
-    BROWSER_ROUTING_NOTE +
-    "Execute a browser automation action (navigate, click, fill, type, press, select, check, uncheck, hover, scroll, wait, dialog, get, screenshot, snapshot, console, errors, find, download). " +
-    "Pass `frame` (a CSS selector for an iframe host element) to scope click/fill/select/check/uncheck/hover/get/wait/scroll/snapshot/find/eval (and press/type when also targeting a ref/selector) to that iframe's own document instead of the top-level page; not supported on navigate/screenshot/dialog/console/errors/download, or on nested iframes.",
-  inputSchema: {
-    type: "object",
-    required: ["action"],
-    properties: {
-      action: {
-        type: "string",
-        enum: [
-          "navigate",
-          "snapshot",
-          "click",
-          "fill",
-          "eval",
-          "screenshot",
-          "press",
-          "type",
-          "select",
-          "check",
-          "uncheck",
-          "wait",
-          "dialog",
-          "hover",
-          "scroll",
-          "get",
-          "console",
-          "errors",
-          "find",
-          "download",
-        ],
-        description: "The browser action to execute.",
-      },
-      url: { type: "string", description: "URL to navigate to (http/https only)." },
-      wait_until: {
-        type: "string",
-        enum: ["load", "domcontentloaded", "networkidle", "commit"],
-        description: "Wait condition for navigate.",
-      },
-      selector: { type: "string", description: "Playwright-style selector to target an element." },
-      ref: {
-        type: "string",
-        description: "Short-lived data-mullion-ref attribute value to target an element.",
-      },
-      value: { type: "string", description: "Value to fill, type, press, or select option." },
-      script: { type: "string", description: "JS script to evaluate in-page (eval action)." },
-      x: { type: "number", description: "X coordinate (for scroll)." },
-      y: { type: "number", description: "Y coordinate (for scroll)." },
-      text: { type: "string", description: "Optional text/prompt value (for dialog action)." },
-      by: {
-        type: "string",
-        enum: ["text", "role", "label", "placeholder", "testid"],
-        description: "Locator strategy for find.",
-      },
-      name: {
-        type: "string",
-        description: "Optional accessible name filter for find role strategy.",
-      },
-      limit: {
-        type: "integer",
-        minimum: 1,
-        maximum: 50,
-        description: "Maximum matching elements to return for find.",
-      },
-      frame: {
-        type: "string",
-        description:
-          "CSS selector for an iframe host element — scopes this action to that iframe's own document (not supported on navigate/screenshot/dialog/console/errors/download; nested iframes are not supported).",
-      },
-      timeout_ms: {
-        type: "number",
-        description:
-          "download action only: how long to wait for a download to arrive, if none has already. Default 30000, clamped to a max of 120000.",
-      },
-      contents: {
-        type: "boolean",
-        description:
-          "download action only: include the file's contents as base64 in the response (subject to max_bytes). Default false.",
-      },
-      max_bytes: {
-        type: "number",
-        description:
-          "download action only: max file size (bytes) to include as `contents`. Default AND hard cap 1048576 (1 MiB) — larger values are clamped down to it, never allowed to exceed it.",
-      },
-      clear: {
-        type: "boolean",
-        description:
-          "download action only: remove the entries returned in this response from the server's buffered downloads list afterward.",
-      },
-    },
-  },
-  async handler(args, client) {
-    return browserToolResult(args, await client.browserAction(args));
-  },
-};
-
-const browserAction = {
-  ...useBrowser,
-  name: "browser_action",
-  description: `Alias of use_browser. ${useBrowser.description}`,
-};
 
 // #134 part 2 — session/project/preview/dock management, over the control
 // socket (MullionClient.controlRequest, client.mjs) rather than the hook

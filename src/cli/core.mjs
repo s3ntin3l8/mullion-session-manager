@@ -11,7 +11,13 @@ import { createDockCommands } from "./dock-commands.mjs";
 import { createDevicePairCommands } from "./device-pair-commands.mjs";
 import { createTaskCommands } from "./task-commands.mjs";
 import fs from "node:fs";
-import { buildBrowserCommands } from "./browser-commands.mjs";
+import path from "node:path";
+import {
+  REF_INVALIDATION_NOTE,
+  buildBrowserCommands,
+  formatBrowserResult,
+  formatRefTable,
+} from "./browser-commands.mjs";
 import { execFileSync } from "node:child_process";
 import {
   MullionSocketError,
@@ -282,6 +288,12 @@ export const BROWSER_ACTIONS = {
   // executeBrowserAction returns page.content() (the whole page's HTML)
   // instead of erroring.
   get: { target: OPTIONAL_TARGET, frameAllowed: true },
+  // Paths are resolved here, against the CLI's own cwd (see browser-commands.mjs).
+  upload: {
+    positional: [{ name: "files", required: true, variadic: true }],
+    target: REQUIRED_TARGET,
+    frameAllowed: true,
+  },
   // minLength: 1 mirrors agentActionSchema's own `script`/(find's `value`)
   // constraint (browser-automation.ts) — reject the empty string here
   // rather than round-tripping a 400.
@@ -306,7 +318,13 @@ export const BROWSER_ACTIONS = {
   // base64 `contents` to disk, reusing the exact same write path as
   // screenshot's own --out handling below — see the browserCommands loop.
   download: {
-    flags: { out: "string", timeout: "number", contents: "boolean", "max-bytes": "number" },
+    flags: {
+      out: "string",
+      timeout: "number",
+      contents: "boolean",
+      "max-bytes": "number",
+      save: "boolean",
+    },
     target: NO_TARGET,
   },
 };
@@ -407,6 +425,7 @@ export function parseBrowserArgs(action, args) {
   }
 
   const body = { action };
+  let impliedSave = false;
   if (flags.ref !== undefined) body.ref = flags.ref;
   if (flags.selector !== undefined) body.selector = flags.selector;
   if (flags.frame !== undefined) body.frame = flags.frame;
@@ -444,7 +463,13 @@ export function parseBrowserArgs(action, args) {
     case "eval":
       body.script = values.script;
       break;
+    case "upload":
+      body.files = values.files.map((f) => path.resolve(f));
+      break;
     case "download":
+      // --out copies the saved file when it is on this machine (browser-commands.mjs).
+      if (flags.save !== undefined || flags.out !== undefined) body.save = flags.save ?? true;
+      if (flags.save === undefined && flags.out !== undefined) impliedSave = true;
       if (flags.timeout !== undefined) body.timeout_ms = flags.timeout;
       if (flags.contents !== undefined) {
         body.contents = flags.contents;
@@ -462,67 +487,8 @@ export function parseBrowserArgs(action, args) {
   }
   const cliFlags = {};
   if (flags.out !== undefined) cliFlags.out = flags.out;
+  if (impliedSave) cliFlags.impliedSave = true;
   return { body, cliFlags };
-}
-
-// ---------------------------------------------------------------------------
-// Output formatting
-// ---------------------------------------------------------------------------
-
-export function formatRefTable(elements) {
-  if (!elements || elements.length === 0) return "(no elements)";
-  const columns = ["ref", "role", "name"];
-  const rows = elements.map((e) => columns.map((c) => String(e[c] ?? "")));
-  const widths = columns.map((c, i) => Math.max(c.length, ...rows.map((r) => r[i].length)));
-  const line = (cells) => cells.map((c, i) => c.padEnd(widths[i])).join("  ");
-  return [line(columns), ...rows.map(line)].join("\n");
-}
-
-/** Refs are invalidated by the next navigation or snapshot/find call
- * (browser-automation.ts) — every non-JSON render of a ref table exists so
- * an agent can copy one straight into its next command; state this loudly
- * here since it's the single most likely footgun (plan doc). */
-export const REF_INVALIDATION_NOTE =
-  "(refs are invalidated by the next navigate/snapshot/find call)";
-
-export function formatBrowserResult(action, result) {
-  if (action === "find") {
-    return `${result.matchCount} match(es)\n\n${formatRefTable(result.elements)}\n\n${REF_INVALIDATION_NOTE}`;
-  }
-  if (action === "console") {
-    const logs = result.logs ?? [];
-    if (logs.length === 0) return "(no console output)";
-    return logs.map((l) => `[${l.type}] ${l.text}`).join("\n");
-  }
-  if (action === "errors") {
-    const errors = result.errors ?? [];
-    if (errors.length === 0) return "(no errors)";
-    return errors.map((e) => e.stack ?? e.message).join("\n---\n");
-  }
-  if (action === "eval") {
-    return typeof result.result === "string" ? result.result : JSON.stringify(result.result);
-  }
-  if (action === "get") {
-    return JSON.stringify(
-      { text: result.text, value: result.value, checked: result.checked },
-      null,
-      2,
-    );
-  }
-  if (action === "download") {
-    const downloads = result.downloads ?? [];
-    if (downloads.length === 0) return "(no downloads)";
-    return downloads
-      .map(
-        (d) =>
-          `${d.filename}  ${d.size}b  ${d.path}` +
-          (d.truncated ? "  (truncated — exceeds --max-bytes)" : ""),
-      )
-      .join("\n");
-  }
-  const tree = result.snapshot?.tree ?? "";
-  const table = formatRefTable(result.snapshot?.elements ?? []);
-  return `${tree}\n\n${table}\n\n${REF_INVALIDATION_NOTE}`;
 }
 
 /** Enriches the server's flat "not permitted for this connection's scope"
@@ -1155,6 +1121,8 @@ const sessionCommands = {
     return { streamed: true };
   },
 };
+
+export { REF_INVALIDATION_NOTE, formatBrowserResult, formatRefTable };
 
 const browserCommands = buildBrowserCommands({
   BROWSER_ACTIONS,
@@ -1961,7 +1929,7 @@ Commands:
                                Codex) it keeps no history, so use "session transcript <id>"
                                to read what the agent did or said
   browser navigate|click|fill|type|press|select|check|uncheck|hover|
-          scroll|wait|dialog|get|eval|snapshot|screenshot|find|console|errors|
+          scroll|wait|dialog|get|upload|eval|snapshot|screenshot|find|console|errors|
           download|unbind
   project list|actions|targets|dock|tooling
   project setup [<projectId>] [--set <cmd> [--run] | --clear]   the setup recipe new worktrees

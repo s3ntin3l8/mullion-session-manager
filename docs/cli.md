@@ -60,7 +60,7 @@ itself.
 ```
 mullion session list|get|children|wait|prompt|create|spawn-child|kill|rename|logs|transcript|exec
 mullion browser navigate|click|fill|type|press|select|check|uncheck|hover|
-                scroll|wait|dialog|get|eval|snapshot|screenshot|find|console|errors|
+                scroll|wait|dialog|get|upload|eval|snapshot|screenshot|find|console|errors|
                 download|unbind
 mullion project list|actions|targets|dock|tooling|setup
 mullion review [--pr <n>] [--repo <owner/name>] [--branch <b>] [--force]
@@ -121,7 +121,7 @@ mutually exclusive.
 **`--frame <selector>`** (issue #382) scopes a subcommand to an iframe's own
 document — `<selector>` targets the iframe's **host element** (e.g.
 `--frame "#payment-iframe"`), not anything inside it. Allowed on `click`,
-`fill`, `select`, `check`, `uncheck`, `hover`, `get`, `wait`, `scroll`,
+`fill`, `select`, `check`, `uncheck`, `hover`, `get`, `upload`, `wait`, `scroll`,
 `snapshot`, `find`, and `eval`; allowed on `press`/`type` only alongside
 `--ref`/`--selector` (their no-target form falls back to a global keyboard
 action, which has no per-frame meaning). Rejected client-side (fails fast,
@@ -139,7 +139,7 @@ session's current host and checkout. Run it when a browser command is refused
 with a "binding unavailable" reason (its worktree was deleted or its host
 removed); the error text says so.
 
-All 20 actions (19 `AgentAction` variants plus `find`) are exercised against
+The 20 actions that predate `upload` (19 `AgentAction` variants plus `find`) are exercised against
 a real Playwright page, not just ajv-validated, in
 [`test/e2e/browser-actions.e2e.test.ts`](../test/e2e/browser-actions.e2e.test.ts)
 (`make test-e2e`, opt-in — see [`test/e2e/README.md`](../test/e2e/README.md)).
@@ -154,6 +154,7 @@ a real Playwright page, not just ajv-validated, in
 | `select <value...>`              | required | yes                                             | one value → bare string; 2+ → array (multi-`<select>`)                                |
 | `check` / `uncheck` / `hover`    | required | yes                                             | —                                                                                     |
 | `get`                            | optional | yes                                             | with no target, returns the whole page's HTML (`page.content()`)                      |
+| `upload <file...>`               | required | yes                                             | 1-10 files, each a regular file up to 100 MiB inside the session's own directories    |
 | `wait [<value>]`                 | optional | yes (ignored for a numeric timeout — see below) | `<value>` is a selector-string-or-numeric-timeout; needs at least one of value/target |
 | `dialog [accept\|dismiss]`       | none     | no                                              | `[--text <prompt-value>]` — omitting the value clears any pending dialog handling     |
 | `scroll [top\|bottom]`           | optional | yes                                             | `[--x <n>] [--y <n>]`                                                                 |
@@ -161,7 +162,7 @@ a real Playwright page, not just ajv-validated, in
 | `screenshot`                     | none     | no                                              | `[--out <path>]` (default: stdout)                                                    |
 | `console` / `errors`             | none     | no                                              | —                                                                                     |
 | `find <value>`                   | none     | yes                                             | `--by text\|role\|label\|placeholder\|testid [--name <n>] [--limit <1-50>]`           |
-| `download`                       | none     | no                                              | `[--timeout <ms>] [--contents] [--max-bytes <n>] [--out <path>]` (issue #381)         |
+| `download`                       | none     | no                                              | `[--timeout <ms>] [--contents] [--max-bytes <n>] [--save] [--out <path>]` (#381)      |
 
 `download` is the only subcommand with a `--timeout`/`timeout_ms` flag —
 every other action's server-side schema has no such field. `--timeout`
@@ -169,8 +170,23 @@ every other action's server-side schema has no such field. `--timeout`
 download to arrive if none is already buffered; `--contents` includes the
 file as base64 (implied by `--out`); `--max-bytes` caps how large a file
 `--contents` will include (default and hard cap 1 MiB — see
-`docs/browser-automation.md`'s `download` section for why); `--out <path>`
-writes the decoded file to disk, the same way `screenshot`'s `--out` does.
+`docs/browser-automation.md`'s `download` section for why); `--save` copies
+each returned file into the session's temp dir (`$TMPDIR/mullion-downloads/`)
+and reports it as `savedPath`; `--out <path>` implies `--save` and copies the
+saved file to `<path>` when that file is on this machine (any size; checked
+by its sha256, so a different file at the same path on another machine is
+never copied), falling back to writing the decoded `contents` (the 1 MiB cap
+applies) otherwise.
+
+`upload <file...>` puts files into the file input at `--ref`/`--selector`, or
+into the file picker that element opens when clicked (a button or label). The
+paths are resolved against your current directory and must lie inside the
+session's own directories: its worktree (the browser's checkout), its working
+directory, or its temp dir (`$TMPDIR`, including saved downloads). Anything
+else — `~/.ssh`, another project — is refused, symlinks included: copy the
+file into your worktree or `$TMPDIR` first. A file input is often hidden
+behind a styled button, and hidden elements get no ref: target it with
+`--selector 'input[type=file]'`, or the visible button that opens the picker.
 
 `wait`'s numeric-timeout branch (`page.waitForTimeout`) always runs against
 the top-level page regardless of `--frame` — a frame has no independently
@@ -180,10 +196,12 @@ meaningful timer. Only `wait`'s selector/locator branches are frame-scoped.
 `eval`/`screenshot`/`download` renders the response's aria snapshot tree plus a
 `ref  role  name` table so a ref is copy-pasteable straight into your next
 command. `find` renders its own match table; `download` renders a
-filename/size/path line per buffered download. `--json` prints the raw
+filename/size/path line per buffered download (the saved path with `--save`);
+`upload` prints the uploaded paths above the snapshot. `--json` prints the raw
 response for any action. `screenshot` writes the decoded PNG to `--out
 <path>` (stdout by default); `download --out <path>` writes the first
-(newest) download's decoded `contents` the same way (implicitly requesting
+(newest) download to `<path>`: a copy of its saved file, or its decoded
+`contents` when the saved file is not on this machine (implicitly requesting
 `--contents` if not given explicitly).
 
 **Refs are invalidated by the next `navigate`/`snapshot`/`find` call** — take

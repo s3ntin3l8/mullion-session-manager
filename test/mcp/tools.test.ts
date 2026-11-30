@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import path from "node:path";
 import {
   LONG_WAIT_DEFAULT_SECONDS,
   SERVER_INSTRUCTIONS,
@@ -21,6 +22,7 @@ import {
  */
 type JsonSchemaProperty = {
   type?: string;
+  items?: unknown;
   enum?: unknown[];
   description?: string;
 };
@@ -187,6 +189,52 @@ describe("use_browser and browser_action handlers (Feature 3.7)", () => {
     for (const field of ["timeout_ms", "contents", "max_bytes", "clear"]) {
       expect(useBrowserTool.inputSchema.properties).toHaveProperty(field);
     }
+  });
+
+  it("declares 'upload' with `files`, and `save` for download", () => {
+    expect(useBrowserTool.inputSchema.properties.action.enum).toContain("upload");
+    expect(useBrowserTool.inputSchema.properties.files.type).toBe("array");
+    expect(useBrowserTool.inputSchema.properties.save.type).toBe("boolean");
+  });
+
+  it("download saves by default; an explicit save: false is kept", async () => {
+    const browserAction = vi.fn().mockResolvedValue({ ok: true, downloads: [] });
+    await useBrowserTool.handler({ action: "download" }, { browserAction });
+    expect(browserAction).toHaveBeenLastCalledWith({ action: "download", save: true });
+    await useBrowserTool.handler({ action: "download", save: false }, { browserAction });
+    expect(browserAction).toHaveBeenLastCalledWith({ action: "download", save: false });
+    await useBrowserTool.handler({ action: "snapshot" }, { browserAction });
+    expect(browserAction).toHaveBeenLastCalledWith({ action: "snapshot" });
+  });
+
+  it("a refused default save falls back to a plain download and says why", async () => {
+    const browserAction = vi
+      .fn()
+      .mockResolvedValueOnce({ error: "not running on this host" })
+      .mockResolvedValueOnce({ ok: true, downloads: [] });
+    const out = await useBrowserTool.handler({ action: "download" }, { browserAction });
+    expect(browserAction).toHaveBeenLastCalledWith({ action: "download", save: false });
+    expect(JSON.parse(out)).toMatchObject({ ok: true, saveSkipped: "not running on this host" });
+    // An explicit save: true is not second-guessed.
+    browserAction.mockResolvedValueOnce({ error: "refused" });
+    expect(
+      JSON.parse(
+        await useBrowserTool.handler({ action: "download", save: true }, { browserAction }),
+      ),
+    ).toEqual({ error: "refused" });
+  });
+
+  it("upload resolves relative file paths against the tool's own cwd", async () => {
+    const browserAction = vi.fn().mockResolvedValue({ ok: true });
+    await useBrowserTool.handler(
+      { action: "upload", selector: "#f", files: ["a.png", "/abs/b.png"] },
+      { browserAction },
+    );
+    expect(browserAction).toHaveBeenCalledWith({
+      action: "upload",
+      selector: "#f",
+      files: [path.resolve("a.png"), "/abs/b.png"],
+    });
   });
 
   it("SERVER_INSTRUCTIONS routes project browser work to use_browser and stays short", () => {

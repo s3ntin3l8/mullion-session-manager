@@ -5,6 +5,10 @@ import { getRemoteHostClient } from "../services/remote-host-client.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import type { BrowserTarget } from "../services/browser-manager.js";
 import { resolveSessionBrowserTarget } from "../services/browser-target.js";
+import { requireOperation } from "../services/host-agents.js";
+import { resolveSessionHostId } from "../services/session-host.js";
+import { staleBindingMessage } from "../services/browser-file-transfer.js";
+import { BROWSER_FILES_OPERATION } from "../shared/agent-protocol.js";
 import {
   beginBrowserAttach,
   recordBindingOrRelease,
@@ -79,6 +83,7 @@ export const agentActionSchema = {
           "hover",
           "scroll",
           "get",
+          "upload",
           "console",
           "errors",
           "download",
@@ -123,9 +128,20 @@ export const agentActionSchema = {
       contents: { type: "boolean" },
       max_bytes: { type: "number" },
       clear: { type: "boolean" },
+      save: { type: "boolean" },
+      // `upload`'s file paths on the browser's host. The count/size/root
+      // checks are in browser-file-transfer.ts, not here: the hook-socket
+      // path runs the engine without this schema.
+      files: { type: "array", items: { type: "string", minLength: 1 } },
     },
   },
 };
+
+/** Whether an action moves files between the session's host and its
+ * browser (an `upload`, or a `download` that saves a copy). */
+export function movesBrowserFiles(body: { action: string; save?: boolean }): boolean {
+  return body.action === "upload" || (body.action === "download" && body.save === true);
+}
 
 export const findElementsSchema = {
   body: {
@@ -232,6 +248,29 @@ export async function browserAutomationRoute(app: FastifyInstance): Promise<void
       if (!resolved.ok) return refuse(reply, resolved);
       const { target, page } = resolved;
 
+      if (movesBrowserFiles(request.body)) {
+        // Files are paths on the session's host; a browser bound elsewhere
+        // (a stale binding) cannot reach them.
+        const row = getSessionRow(app, sessionId);
+        if (row && resolveSessionHostId(app, row) !== target.hostId) {
+          return refuse(reply, {
+            ok: false,
+            status: 400,
+            code: "binding_unavailable",
+            message: staleBindingMessage(sessionId),
+          });
+        }
+        // An older agent rejects `upload` and silently strips `save`.
+        const gate = requireOperation(app, target.hostId, BROWSER_FILES_OPERATION);
+        if (!gate.ok) {
+          return refuse(reply, {
+            ok: false,
+            status: gate.code === "unreachable" ? 503 : 501,
+            message: gate.message,
+          });
+        }
+      }
+
       if (!page) {
         try {
           return await callRemote(sessionId, target, () =>
@@ -247,7 +286,7 @@ export async function browserAutomationRoute(app: FastifyInstance): Promise<void
       }
 
       try {
-        return await executeBrowserAction(app, page, request.body, target);
+        return await executeBrowserAction(app, page, request.body, target, sessionId);
       } catch (err) {
         app.log.warn(
           { err, sessionId, action: request.body.action },
