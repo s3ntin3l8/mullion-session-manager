@@ -29,18 +29,28 @@ export function buildBrowserCommands(deps) {
     browserCommands[action] = async (client, args, opts, io) => {
       const { body, cliFlags } = parseBrowserArgs(action, args);
       const op = body.by !== undefined ? "browser.find" : "browser.action";
-      const requestBody = withSessionId(body, opts);
-      const result =
+      const send = (reqBody) =>
         opts.session !== undefined
-          ? await client.request(op, requestBody)
-          : await requestOwnSessionFallback(
+          ? client.request(op, reqBody)
+          : requestOwnSessionFallback(
               client,
               op,
-              requestBody,
+              reqBody,
               io,
               "'sessionId' is required",
-              (ownId) => ({ ...requestBody, sessionId: ownId }),
+              (ownId) => ({ ...reqBody, sessionId: ownId }),
             );
+      const requestBody = withSessionId(body, opts);
+      let result;
+      try {
+        result = await send(requestBody);
+      } catch (err) {
+        // `--out` asks for a save only to copy the file locally; when the
+        // save is refused (an older agent, a stale binding, an exited
+        // session), the base64 `contents` path it used before still works.
+        if (!cliFlags.impliedSave || !(err?.status >= 400)) throw err;
+        result = await send({ ...requestBody, save: false });
+      }
       // `json: result` carries the raw response through even on this branch —
       // not just `{screenshot}` — so a future field the server adds to the
       // screenshot response isn't silently dropped from `--json` output.

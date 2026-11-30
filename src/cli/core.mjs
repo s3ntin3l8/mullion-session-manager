@@ -425,6 +425,7 @@ export function parseBrowserArgs(action, args) {
   }
 
   const body = { action };
+  let impliedSave = false;
   if (flags.ref !== undefined) body.ref = flags.ref;
   if (flags.selector !== undefined) body.selector = flags.selector;
   if (flags.frame !== undefined) body.frame = flags.frame;
@@ -468,6 +469,7 @@ export function parseBrowserArgs(action, args) {
     case "download":
       // --out copies the saved file when it is on this machine (browser-commands.mjs).
       if (flags.save !== undefined || flags.out !== undefined) body.save = flags.save ?? true;
+      if (flags.save === undefined && flags.out !== undefined) impliedSave = true;
       if (flags.timeout !== undefined) body.timeout_ms = flags.timeout;
       if (flags.contents !== undefined) {
         body.contents = flags.contents;
@@ -485,6 +487,7 @@ export function parseBrowserArgs(action, args) {
   }
   const cliFlags = {};
   if (flags.out !== undefined) cliFlags.out = flags.out;
+  if (impliedSave) cliFlags.impliedSave = true;
   return { body, cliFlags };
 }
 

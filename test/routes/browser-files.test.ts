@@ -346,11 +346,41 @@ describe("browser file transfer: upload and download save", () => {
     await app.close();
   });
 
+  it("a symlink planted at the saved-downloads dir is neither an upload root nor a save target", async () => {
+    const app = await newApp();
+    const { outside, sessionId, page } = await setup(app);
+    const tmpDir = path.join(app.config.SESSIONS_DIR, `${sessionId}.tmp`);
+    fs.mkdirSync(tmpDir, { recursive: true });
+    fs.symlinkSync(outside, path.join(tmpDir, "mullion-downloads"));
+    fs.writeFileSync(path.join(outside, "secret"), "s");
+
+    const up = await act(app, sessionId, {
+      action: "upload",
+      selector: "#f",
+      files: [path.join(tmpDir, "mullion-downloads", "secret")],
+    });
+    expect(up.statusCode).toBe(400);
+    expect(up.json().message).toMatch(/outside this session's directories/);
+
+    page.emit("download", new FakeDownload("r.csv", "x"));
+    await vi.waitFor(async () => {
+      const r = await act(app, sessionId, { action: "download", timeout_ms: 0 });
+      expect(r.json().downloads).toHaveLength(1);
+    });
+    const res = await act(app, sessionId, { action: "download", save: true, timeout_ms: 0 });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().downloads[0].savedPath).toBeUndefined();
+    expect(res.json().downloads[0].saveError).toMatch(/not a directory this user owns/);
+    expect(fs.readdirSync(outside)).toEqual(["secret"]);
+  });
+
   it("the engine refuses file actions with no live session on this host", async () => {
     const app = await newApp();
     const target = { projectId: 1, hostId: "local", checkoutRoot: base, legacy: false };
     expect(() => resolveSessionFileScope(app, undefined, target)).toThrow(BrowserFileError);
-    expect(() => resolveSessionFileScope(app, 987654, target)).toThrow(/mullion browser unbind/);
+    expect(() => resolveSessionFileScope(app, 987654, target)).toThrow(
+      /not running on this host.*mullion browser unbind/,
+    );
     await app.close();
   });
 
@@ -374,6 +404,11 @@ describe("browser file transfer: upload and download save", () => {
     const saved = await saveDownloadCopy(entry, dir);
     expect(path.basename(saved)).toBe("x-1.txt");
     expect(fs.readFileSync(path.join(dir, "x.txt"), "utf8")).toBe("existing");
+    // Another session's dir gets its own copy of the same buffered entry.
+    const otherDir = path.join(base, `saves-other-${sessionId}`);
+    fs.mkdirSync(otherDir);
+    expect(path.dirname(await saveDownloadCopy(entry, otherDir))).toBe(otherDir);
+    expect(await saveDownloadCopy(entry, dir)).toBe(saved);
     // A name that sanitises to "." still gets a real file name.
     const dot = await saveDownloadCopy({ ...entry, filename: "." }, dir);
     expect(path.basename(dot)).toBe("download");

@@ -38,15 +38,56 @@ export interface SessionFileScope {
 /** Thrown for a refused upload/save; the message is meant for the agent. */
 export class BrowserFileError extends Error {}
 
-/** The refusal when the browser does not run where the session does: its
- * files are not on this host, so neither uploading nor saving can work. */
-export function staleBindingMessage(sessionId: string | number): string {
+function unbindHint(sessionId: string | number): string {
   return (
-    `This session's browser does not run on the session's own host, so files cannot move between them. ` +
     `Unbind this session's browser to re-bind it to its current host and checkout: run \`mullion browser unbind\`, ` +
     `use "Re-bind" in the browser pane, or DELETE /api/sessions/${sessionId}/browser. ` +
     `(A download without save — save: false — still works.)`
   );
+}
+
+/** The refusal when the browser does not run where the session does: its
+ * files are not on this host, so neither uploading nor saving can work. */
+export function staleBindingMessage(sessionId: string | number): string {
+  return `This session's browser does not run on the session's own host, so files cannot move between them. ${unbindHint(sessionId)}`;
+}
+
+/** The refusal when the session is not live on this host at all. */
+function noLiveSessionMessage(sessionId: string): string {
+  return (
+    `Session ${sessionId} is not running on this host (it has exited, or its browser is bound to another host), ` +
+    `so its files cannot be reached. If it is still running: ${unbindHint(sessionId)}`
+  );
+}
+
+/** A directory this process may treat as the session's own: a real
+ * directory (not a symlink to one, which could point anywhere) owned by this
+ * user. Anything else at the path is not used as an upload root or a place
+ * to save into. */
+function isOwnRealDir(p: string): boolean {
+  try {
+    const st = fs.lstatSync(p);
+    const uid = process.getuid?.();
+    return st.isDirectory() && !st.isSymbolicLink() && (uid === undefined || st.uid === uid);
+  } catch {
+    return false;
+  }
+}
+
+/** Creates (0700) or reuses the saved-downloads dir, refusing one that is not
+ * this user's own real directory. Its parent must already exist when it is
+ * the session's temp dir; the os.tmpdir() fallback's parent always does. */
+async function ensureOwnDir(dir: string): Promise<void> {
+  try {
+    await fs.promises.mkdir(dir, { mode: 0o700 });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+  }
+  if (!isOwnRealDir(dir)) {
+    throw new BrowserFileError(
+      `refusing to save into ${dir}: it is not a directory this user owns (a symlink, or another user's)`,
+    );
+  }
 }
 
 function realpathOrNull(p: string): string | null {
@@ -70,17 +111,19 @@ export function resolveSessionFileScope(
 ): SessionFileScope {
   const id = sessionId === undefined ? undefined : String(sessionId);
   const session = id === undefined ? undefined : app.pty.get(id);
-  if (id === undefined || !session) {
-    throw new BrowserFileError(staleBindingMessage(id ?? "<id>"));
-  }
+  if (id === undefined) throw new BrowserFileError(staleBindingMessage("<id>"));
+  if (!session) throw new BrowserFileError(noLiveSessionMessage(id));
   const tmpDir = sessionTmpDirPath(app.config.SESSIONS_DIR, id);
-  const hasTmp = realpathOrNull(tmpDir) !== null;
+  const hasTmp = isOwnRealDir(tmpDir);
   // A session that predates its own temp dir (or failed to create one) still
-  // gets a per-session place to save into.
+  // gets a per-session place to save into. Only the fallback is its own root:
+  // the regular one is already under the temp dir, and either is a root only
+  // while it is this user's real directory (a symlink there could name `/`).
   const downloadsDir = hasTmp
     ? path.join(tmpDir, SAVED_DOWNLOADS_DIRNAME)
     : path.join(os.tmpdir(), `mullion-downloads-${id}`);
-  const roots = [target.checkoutRoot, session.cwd, hasTmp ? tmpDir : null, downloadsDir]
+  const fallbackRoot = !hasTmp && isOwnRealDir(downloadsDir) ? downloadsDir : null;
+  const roots = [target.checkoutRoot, session.cwd, hasTmp ? tmpDir : null, fallbackRoot]
     .filter((r): r is string => typeof r === "string" && r.length > 0)
     .map(realpathOrNull)
     .filter((r): r is string => r !== null);
@@ -140,9 +183,11 @@ export async function validateUploadFiles(
   return resolved;
 }
 
-// Where an entry was already saved, so asking for the same download twice
-// (without `clear`) returns the same copy instead of piling up `-1`, `-2`.
-const savedCopies = new WeakMap<DownloadEntry, string>();
+// Where an entry was already saved, per destination dir, so asking for the
+// same download twice (without `clear`) returns the same copy instead of
+// piling up `-1`, `-2`. Per dir because the buffer belongs to the browser
+// target, which several sessions (each with its own dir) can share.
+const savedCopies = new WeakMap<DownloadEntry, Map<string, string>>();
 
 /**
  * Copies a download into the session's saved-downloads dir under its
@@ -154,9 +199,11 @@ export async function saveDownloadCopy(
   entry: DownloadEntry,
   downloadsDir: string,
 ): Promise<string> {
-  const previous = savedCopies.get(entry);
+  const copies = savedCopies.get(entry) ?? new Map<string, string>();
+  savedCopies.set(entry, copies);
+  const previous = copies.get(downloadsDir);
   if (previous && fs.existsSync(previous)) return previous;
-  await fs.promises.mkdir(downloadsDir, { recursive: true, mode: 0o700 });
+  await ensureOwnDir(downloadsDir);
   const sanitized = sanitizeDownloadFilename(entry.filename);
   const name = sanitized === "." ? "download" : sanitized;
   const ext = path.extname(name);
@@ -165,7 +212,7 @@ export async function saveDownloadCopy(
     const dest = path.join(downloadsDir, n === 0 ? name : `${stem}-${n}${ext}`);
     try {
       await fs.promises.copyFile(entry.path, dest, fs.constants.COPYFILE_EXCL);
-      savedCopies.set(entry, dest);
+      copies.set(downloadsDir, dest);
       return dest;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST" || n >= 9999) throw err;

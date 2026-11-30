@@ -653,7 +653,13 @@ export async function executeBrowserAction(
       const entries = await buildDownloadResponseEntries(toReturn, wantContents, maxBytes);
       if (saveScope) {
         for (let i = 0; i < toReturn.length; i++) {
-          entries[i].savedPath = await saveDownloadCopy(toReturn[i], saveScope.downloadsDir);
+          // One entry's failure (its buffered file evicted meanwhile, say)
+          // is reported on that entry, not as a failed download call.
+          try {
+            entries[i].savedPath = await saveDownloadCopy(toReturn[i], saveScope.downloadsDir);
+          } catch (err) {
+            entries[i].saveError = (err as Error).message;
+          }
         }
       }
 

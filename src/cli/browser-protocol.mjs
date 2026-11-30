@@ -20,6 +20,8 @@ export const UPLOAD_MAX_FILE_BYTES = 100 * 1024 * 1024;
  * top of an action's own server-side wait (the trailing snapshot, the save). */
 export const BROWSER_ACTION_BASE_TIMEOUT_MS = 30_000;
 const BROWSER_ACTION_MARGIN_MS = 10_000;
+/** `upload` may wait for a file chooser and then read up to 10 large files. */
+export const UPLOAD_ACTION_TIMEOUT_MS = 60_000;
 
 /** Clamps a `download` `timeout_ms`: default when absent, never above the cap. */
 export function clampDownloadTimeoutMs(value) {
@@ -36,6 +38,7 @@ export function clampDownloadTimeoutMs(value) {
  */
 export function browserActionTimeoutMs(payload) {
   let serverWait = 0;
+  if (payload?.action === "upload") return UPLOAD_ACTION_TIMEOUT_MS;
   if (payload?.action === "download") {
     serverWait = clampDownloadTimeoutMs(payload.timeout_ms);
   } else if (payload?.action === "wait" && payload.value !== undefined) {

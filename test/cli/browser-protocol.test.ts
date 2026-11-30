@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   BROWSER_ACTION_BASE_TIMEOUT_MS,
   DOWNLOAD_MAX_TIMEOUT_MS,
+  UPLOAD_ACTION_TIMEOUT_MS,
   browserActionTimeoutMs,
   clampDownloadTimeoutMs,
 } from "../../src/cli/browser-protocol.mjs";
@@ -28,6 +29,10 @@ describe("browserActionTimeoutMs", () => {
     expect(browserActionTimeoutMs({ action: "download", timeout_ms: 1_000 })).toBe(
       BROWSER_ACTION_BASE_TIMEOUT_MS,
     );
+  });
+
+  it("gives upload room for the file chooser and large files", () => {
+    expect(browserActionTimeoutMs({ action: "upload" })).toBe(UPLOAD_ACTION_TIMEOUT_MS);
   });
 
   it("outlasts a numeric wait, bounded by the same cap", () => {

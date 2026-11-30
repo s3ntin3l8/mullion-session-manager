@@ -207,6 +207,23 @@ describe("use_browser and browser_action handlers (Feature 3.7)", () => {
     expect(browserAction).toHaveBeenLastCalledWith({ action: "snapshot" });
   });
 
+  it("a refused default save falls back to a plain download and says why", async () => {
+    const browserAction = vi
+      .fn()
+      .mockResolvedValueOnce({ error: "not running on this host" })
+      .mockResolvedValueOnce({ ok: true, downloads: [] });
+    const out = await useBrowserTool.handler({ action: "download" }, { browserAction });
+    expect(browserAction).toHaveBeenLastCalledWith({ action: "download", save: false });
+    expect(JSON.parse(out)).toMatchObject({ ok: true, saveSkipped: "not running on this host" });
+    // An explicit save: true is not second-guessed.
+    browserAction.mockResolvedValueOnce({ error: "refused" });
+    expect(
+      JSON.parse(
+        await useBrowserTool.handler({ action: "download", save: true }, { browserAction }),
+      ),
+    ).toEqual({ error: "refused" });
+  });
+
   it("upload resolves relative file paths against the tool's own cwd", async () => {
     const browserAction = vi.fn().mockResolvedValue({ ok: true });
     await useBrowserTool.handler(

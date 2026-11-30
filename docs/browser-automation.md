@@ -158,8 +158,12 @@ file, once the cap is exceeded).
   return it as `savedPath`, plus `savedHost` (the host the copy is on). The
   copy outlives the 50-entry buffer and the target's own downloads dir (which
   is deleted when the target closes); it goes when the session does. The
-  server picks the destination — a caller cannot name one. Asking for the
-  same buffered download again returns the same copy.
+  server picks the destination — a caller cannot name one, and a directory
+  there that is a symlink or another user's is refused. Asking for the same
+  buffered download again returns the same copy. An entry that cannot be
+  saved carries `saveError` instead of `savedPath`. The MCP tools retry a
+  refused default save as a plain download (adding `saveSkipped`), and so
+  does the CLI's `--out`; an explicit `save: true` / `--save` is not retried.
 
 Response: `{ "downloads": [ { "filename", "path", "url", "size",
 "timestamp", "contents"?, "truncated"?, "savedPath"? } ], "savedHost"? }`, newest first. `contents` is

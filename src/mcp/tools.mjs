@@ -222,7 +222,16 @@ const useBrowser = {
         files: args.files.map((f) => (typeof f === "string" ? path.resolve(f) : f)),
       };
     }
-    return browserToolResult(args, await client.browserAction(payload));
+    let result = await client.browserAction(payload);
+    // `save` defaulted on here, so a download that worked without it must not
+    // start failing because of it (an exited session, a stale binding): retry
+    // plain and say why nothing was saved.
+    if (payload !== args && args.action === "download" && result?.error) {
+      const saveError = result.error;
+      result = await client.browserAction({ ...args, save: false });
+      if (result && !result.error) result = { ...result, saveSkipped: saveError };
+    }
+    return browserToolResult(args, result);
   },
 };
 

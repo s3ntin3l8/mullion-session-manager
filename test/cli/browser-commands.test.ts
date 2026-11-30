@@ -128,6 +128,39 @@ describe("mullion browser upload / download --save (browser file transfer)", () 
     expect(fs.readFileSync(out, "utf8")).toBe("b64 bytes");
   });
 
+  it("download --out retries without save when the save is refused", async () => {
+    const out = path.join(tmp(), "out.csv");
+    const contents = Buffer.from("plain").toString("base64");
+    const client = fakeClient(null);
+    client.request = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("needs browser-files"), { status: 501 }))
+      .mockResolvedValueOnce({ downloads: [{ filename: "r.csv", contents }] });
+    const code = await runCommand(["browser", "download", "--out", out, "--session", "3"], {
+      client,
+      io: fakeIo(),
+    } as never);
+    expect(code).toBe(0);
+    expect(client.request).toHaveBeenLastCalledWith("browser.action", {
+      action: "download",
+      save: false,
+      contents: true,
+      sessionId: "3",
+    });
+    expect(fs.readFileSync(out, "utf8")).toBe("plain");
+  });
+
+  it("an explicit --save is not retried without it", async () => {
+    const client = fakeClient(null);
+    client.request = vi.fn().mockRejectedValue(Object.assign(new Error("no"), { status: 400 }));
+    const code = await runCommand(["browser", "download", "--save", "--session", "3"], {
+      client,
+      io: fakeIo(),
+    } as never);
+    expect(code).not.toBe(0);
+    expect(client.request).toHaveBeenCalledTimes(1);
+  });
+
   it("formats the saved path for download and the uploaded paths for upload", () => {
     expect(
       formatBrowserResult("download", {

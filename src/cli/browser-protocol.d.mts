@@ -7,6 +7,7 @@ export const DOWNLOAD_MAX_TIMEOUT_MS: number;
 export const UPLOAD_MAX_FILES: number;
 export const UPLOAD_MAX_FILE_BYTES: number;
 export const BROWSER_ACTION_BASE_TIMEOUT_MS: number;
+export const UPLOAD_ACTION_TIMEOUT_MS: number;
 export function clampDownloadTimeoutMs(value: number | undefined): number;
 export function browserActionTimeoutMs(payload: {
   action?: string;

@@ -456,14 +456,14 @@ describe("parseBrowserArgs", () => {
     it("--out with no explicit --contents implicitly requests contents: true", () => {
       expect(parseBrowserArgs("download", ["--out", "/tmp/f.csv"])).toEqual({
         body: { action: "download", save: true, contents: true },
-        cliFlags: { out: "/tmp/f.csv" },
+        cliFlags: { out: "/tmp/f.csv", impliedSave: true },
       });
     });
 
     it("--out with an explicit --contents=false is respected, not overridden", () => {
       expect(parseBrowserArgs("download", ["--out", "/tmp/f.csv", "--contents=false"])).toEqual({
         body: { action: "download", save: true, contents: false },
-        cliFlags: { out: "/tmp/f.csv" },
+        cliFlags: { out: "/tmp/f.csv", impliedSave: true },
       });
     });
 
