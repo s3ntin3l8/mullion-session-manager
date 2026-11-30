@@ -674,6 +674,14 @@ if [ -f "$MULLION_HOME/.env" ]; then
     # re-running the installer with them is not a silent no-op.
     if [ -n "${MULLION_AGENT_HOST:-}" ]; then set_env_value HOST "$MULLION_AGENT_HOST"; echo "==> set HOST in $MULLION_HOME/.env"; fi
     if [ -n "${MULLION_AGENT_PORT:-}" ]; then set_env_value PORT "$MULLION_AGENT_PORT"; echo "==> set PORT in $MULLION_HOME/.env"; fi
+    # Issue #3618 — a legacy agent whose .env holds only the removed static
+    # token no longer boots (src/app.ts needs a paired identity). A rerun is
+    # the documented upgrade path, so say so here instead of restarting a unit
+    # that silently crash-loops.
+    if ! is_blank "$(env_value MULLION_AGENT_TOKEN)" &&
+      ! identity_file_is_usable "$(pair_identity_file "$PAIR_SESSIONS_DIR")"; then
+      echo "WARNING: this agent has no machine identity — its .env still holds MULLION_AGENT_TOKEN, which is no longer read (issue #3618). It will fail to boot (src/app.ts's fail-closed check) and crash-loop under systemd until it is paired. Pass a pairing code (MULLION_AGENT_PAIRING_CODE_STDIN=1) when running this script." >&2
+    fi
   fi
   # Hermes review, PR #529: content untouched, but permissions still
   # tightened — a legacy .env written at the ambient umask (644), or one

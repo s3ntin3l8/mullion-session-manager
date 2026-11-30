@@ -461,7 +461,7 @@ describe("projects route", () => {
           payload: { worktreePath },
         });
         expect(res.statusCode).toBe(503);
-        expect(res.json().message).toContain("agent token");
+        expect(res.json().message).toContain("re-pair it");
         expect(fs.existsSync(worktreePath)).toBe(true);
       } finally {
         spy.mockRestore();

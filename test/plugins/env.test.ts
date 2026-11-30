@@ -362,7 +362,6 @@ describe("env plugin", () => {
     });
   });
 
-  // Issue #1719 (roadmap 8.5) — the agent's credential re-read.
   describe("MULLION_KEEP_AWAKE", () => {
     afterEach(() => {
       delete process.env.MULLION_KEEP_AWAKE;

@@ -363,7 +363,7 @@ describe("agent-rules routes", () => {
       // must not leak through verbatim — only this route's own friendly
       // 503 wording.
       expect(res.json().message).not.toMatch(/invalid or missing/);
-      expect(res.json().message).toBe("Host rejected the request — check its agent token");
+      expect(res.json().message).toBe("Host rejected the request — re-pair it in Settings → Hosts");
 
       await primary.close();
       await agentApp.close();

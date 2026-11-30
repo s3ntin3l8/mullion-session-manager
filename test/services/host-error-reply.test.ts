@@ -23,7 +23,7 @@ describe("forwardHostRequestError", () => {
     const err = new HostRequestError("host-1", 401, JSON.stringify({ message: "unauthorized" }));
     forwardHostRequestError(reply, err);
     expect(serviceUnavailable).toHaveBeenCalledWith(
-      "Host rejected the request — check its agent token",
+      "Host rejected the request — re-pair it in Settings → Hosts",
     );
     expect(code).not.toHaveBeenCalled();
   });
@@ -33,7 +33,7 @@ describe("forwardHostRequestError", () => {
     const err = new HostRequestError("host-1", 403, "forbidden");
     forwardHostRequestError(reply, err);
     expect(serviceUnavailable).toHaveBeenCalledWith(
-      "Host rejected the request — check its agent token",
+      "Host rejected the request — re-pair it in Settings → Hosts",
     );
   });
 

@@ -522,6 +522,10 @@ const MACHINE_CREDENTIAL_GRACE_MS = SESSION_TTL_MS;
 // session unconditionally: registration and renewal are the same
 // operation here, just reached via different auth paths (see
 // routes/enrollment.ts).
+//
+// Issue #3618: no agent reads `sessionSecret` any more (the inbound signature
+// it keyed is gone), so it is dead credential material on the wire. It is
+// removed together with the session columns in #3619.
 function issueSession(app: FastifyInstance, hostId: string): HostRegistration {
   const sessionId = crypto.randomBytes(32).toString("hex");
   const sessionSecret = crypto.randomBytes(32).toString("hex");

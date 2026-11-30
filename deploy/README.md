@@ -1155,8 +1155,8 @@ step by pre-creating it):
 | `MULLION_AGENT_PORT`               | optional                          | the port the agent listens on — written to `.env`'s `PORT`. Unset keeps the server default (3000)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `MULLION_AGENT_NAME`               | optional                          | human label in the primary's Hosts list; defaults to hostname                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
-`src/app.ts` refuses to boot an agent with neither a manual token, nor
-`MULLION_PRIMARY_URL` with a paired `$SESSIONS_DIR/agent-identity.json` — an
+`src/app.ts` refuses to boot an agent without `MULLION_PRIMARY_URL` and a
+paired `$SESSIONS_DIR/agent-identity.json` — an
 incomplete `.env` fails loudly on first start, not silently. If you template
 `.env` yourself instead of letting `install.sh` generate it, also set
 `SESSIONS_DIR` to an absolute path outside `current` (e.g.

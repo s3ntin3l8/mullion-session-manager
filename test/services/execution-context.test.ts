@@ -213,7 +213,7 @@ describe("resolveExecutionContext", () => {
     const sessionId = addSession(projectId, "/srv/repo-wt", null);
     expect(await resolveExecutionContext(app, { projectId, sessionId })).toMatchObject({
       ok: false,
-      error: { code: "host_unavailable", message: expect.stringContaining("agent token") },
+      error: { code: "host_unavailable", message: expect.stringContaining("re-pair it") },
     });
   });
 

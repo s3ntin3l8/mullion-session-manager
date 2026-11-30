@@ -320,6 +320,26 @@ describeOnLinux("deploy/install.sh reruns keep the enrolled identity (issue #245
     },
   );
 
+  it("warns on a rerun when an existing .env holds only the removed static token", async () => {
+    const home = freshHome();
+    const original =
+      [
+        "MULLION_ROLE=agent",
+        `MULLION_HOME=${home}`,
+        `SESSIONS_DIR=${path.join(home, "data", "sessions")}`,
+        "MULLION_AGENT_TOKEN=fixture-legacy-tok", // pragma: allowlist secret
+      ].join("\n") + "\n";
+    fs.writeFileSync(path.join(home, ".env"), original, { mode: 0o600 });
+
+    const result = await run(home);
+
+    expect(result.stdout).toMatch(/already exists, keeping its existing settings/);
+    expect(result.stderr).toMatch(
+      /WARNING: this agent has no machine identity — its \.env still holds MULLION_AGENT_TOKEN/,
+    );
+    expect(envFile(home)).toBe(original);
+  });
+
   it("does not inject a manual token into a .env whose primary URL has a loadable identity", async () => {
     const home = freshHome();
     fs.mkdirSync(path.dirname(identityFile(home)), { recursive: true });

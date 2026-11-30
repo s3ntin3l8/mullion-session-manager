@@ -221,7 +221,7 @@ export async function internalRoutes(app: FastifyInstance) {
   // traffic for whatever local unix-socket connections this agent's own
   // ssh-agent.sock (plugins/ssh-agent.ts, PR5a's materializeSshAgentSocket)
   // accepts. Registered inside internalRoutes() like every other
-  // /internal/ws/* route specifically to inherit its bearer+signing
+  // /internal/ws/* route specifically to inherit its channel-token
   // onRequest gate (see this function's own top-of-file comment) — a
   // route registered outside that scope would be unauthenticated.
   //
@@ -246,7 +246,7 @@ export async function internalRoutes(app: FastifyInstance) {
   // primary dials THIS route (an agent never dials out) and the mux it
   // carries is what relay.sock (plugins/control-relay.ts) opens a channel on
   // for each session connection. Inside internalRoutes() for the same reason
-  // as /internal/ws/ssh-agent above: it inherits the bearer + signing gate.
+  // as /internal/ws/ssh-agent above: it inherits the channel-token gate.
   // Even parity here, odd on the primary's dial (control-relay-fanout.ts).
   app.get(
     "/internal/ws/control-relay",
@@ -332,7 +332,7 @@ export async function internalRoutes(app: FastifyInstance) {
   // `app`, specifically so it can install a raw-passthrough content-type
   // parser without disturbing how any *other* /internal/* route (JSON
   // bodies, or the image/* parser above) parses its own body — a Fastify
-  // child inherits its parent's hooks/decorators (including the bearer-
+  // child inherits its parent's hooks/decorators (including the channel-
   // token onRequest check registered at the top of this function) but its
   // own addContentTypeParser calls stay scoped to itself. Removing every
   // inherited parser first, then adding a single "*" one, matters: adding
@@ -366,12 +366,11 @@ export async function internalRoutes(app: FastifyInstance) {
         // A dev server bound to ::1 alone (Vite on macOS) refuses 127.0.0.1.
         const upstreamUrl = withLoopbackHost(loopbackUrl, await pickLoopbackHost(port));
 
-        // Strips the caller's own "authorization" header — the bearer token
-        // this same request just authenticated with — before it reaches
+        // Strips the caller's own "authorization" header before it reaches
         // arbitrary project dev-server code (see buildUpstreamRequestHeaders'
-        // own comment on why this exclusion exists).
-        // Over the outbound channel the replay also carries this agent's own
-        // process-local token; it must not reach a dev server either.
+        // own comment on why this exclusion exists), and the channel
+        // replay's process-local token this request authenticated with — it
+        // must not reach a dev server either.
         const headers = buildUpstreamRequestHeaders(request, upstreamUrl.host, [
           "authorization",
           AGENT_CHANNEL_AUTH_HEADER,

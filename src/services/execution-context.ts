@@ -189,7 +189,7 @@ export async function resolveExecutionContext(
   } catch (err) {
     // The agent answered and said no: a config problem, not a connectivity one,
     // so never "unreachable" (see host-error-reply.ts). 404 = too old; 401/403 =
-    // credentials (check the agent token); other 4xx (e.g. a cwd outside its
+    // credentials (re-pair the host); other 4xx (e.g. a cwd outside its
     // PROJECTS_ROOTS) are about this session's directory.
     if (err instanceof HostRequestError) {
       if (err.statusCode === 404) {
@@ -198,7 +198,7 @@ export async function resolveExecutionContext(
       if (err.statusCode === 401 || err.statusCode === 403) {
         return fail(
           "host_unavailable",
-          `Host ${hostId} rejected the request — check its agent token`,
+          `Host ${hostId} rejected the request — re-pair it in Settings → Hosts`,
         );
       }
       return fail(

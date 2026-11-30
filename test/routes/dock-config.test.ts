@@ -491,7 +491,7 @@ describe("dock-config routes", () => {
         payload: { controls: [{ id: "x", title: "X", command: "echo x" }] },
       });
       expect(res.statusCode).toBe(503);
-      expect(res.json().message).toBe("Host rejected the request — check its agent token");
+      expect(res.json().message).toBe("Host rejected the request — re-pair it in Settings → Hosts");
 
       await primary.close();
       await agentApp.close();

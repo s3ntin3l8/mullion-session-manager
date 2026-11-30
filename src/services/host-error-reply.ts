@@ -54,7 +54,7 @@ export function forwardHostRequestError(reply: FastifyReply, err: HostRequestErr
   // first place that does, precisely because the OTHER 4xx classes here
   // genuinely are request-specific and worth showing as-is).
   if (err.statusCode === 401 || err.statusCode === 403) {
-    return reply.serviceUnavailable("Host rejected the request — check its agent token");
+    return reply.serviceUnavailable("Host rejected the request — re-pair it in Settings → Hosts");
   }
   return reply.code(err.statusCode).send({ message: hostRequestReason(err) });
 }
