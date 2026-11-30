@@ -24,6 +24,8 @@ const LEGAL: [TaskStatus, TaskStatus][] = [
   ["reviewing", "done"],
   ["reviewing", "in_progress"],
   ["reviewing", "failed"],
+  // A non-required check that first went red after approve (task-post-approve-ci-fix.ts).
+  ["done", "reviewing"],
   ["failed", "backlog"],
   ["failed", "ready"],
   ["failed", "claimed"],
@@ -47,9 +49,9 @@ describe("task-state canTransition", () => {
     }
   });
 
-  it("done is terminal — no transitions out", () => {
+  it("done only goes back to reviewing — never to work, the queue, or failed", () => {
     for (const to of TASK_STATUSES) {
-      expect(canTransition("done", to)).toBe(false);
+      expect(canTransition("done", to)).toBe(to === "reviewing");
     }
   });
 

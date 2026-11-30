@@ -1602,6 +1602,14 @@ export const tasks = sqliteTable(
     // Durable, so the "at least 20 minutes apart" spacing survives a restart
     // instead of being spent again the moment Mullion comes back up.
     coverageReuploadAt: integer("coverage_reupload_at", { mode: "timestamp" }),
+    // A red NON-required check that first ran after approve (a check that skips
+    // draft PRs runs for the first time on the un-draft at approve): the head a
+    // fix worker was spawned for on the `done` task, and how many were spawned
+    // over the task's life (task-post-approve-ci-fix.ts). One per head, capped
+    // per task, so a check no change fixes ends at the "Held" + "Merge anyway"
+    // path instead of looping.
+    postApproveCiFixHeadSha: text("post_approve_ci_fix_head_sha"),
+    postApproveCiFixAttempts: integer("post_approve_ci_fix_attempts").notNull().default(0),
     // A `claimed` row that is a queued RETRY: when a slot frees, the dispatch
     // sweep resumes the preserved branch instead of cutting a fresh worktree.
     resumeQueued: integer("resume_queued", { mode: "boolean" }).notNull().default(false),

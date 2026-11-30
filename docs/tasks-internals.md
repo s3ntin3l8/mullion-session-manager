@@ -2213,6 +2213,30 @@ the task's branch to fix the conflict instead of just backing off:
   task, on its retry backoff) and the auto-approve tick (a `reviewing` task, when
   the PR reads mergeable) both run it before main can re-conflict the PR.
 
+**A red non-required check that first ran after approve.** A task's PR stays
+draft until approve, so a check that skips draft PRs (a visual or screenshot
+check) runs for the first time on the un-draft, after the task is `done`, and
+no worker has seen it. When the `unstable` arm finds red checks, it first calls
+`reopenForPostApproveRedCheck` (`task-post-approve-ci-fix.ts`). On an
+auto-approve project it recreates the worktree (approve removed it) and moves
+the task `done -> reviewing` (`via: "post-approve-ci"`, the one edge out of
+`done`). That move clears `completedAt` and `mergeRequestedAt`. From there the
+ordinary red-CI return (`attemptReturnRedCiToWorker`) owns it, exactly as for a
+check that ran before approve: one worker round with the approval carried
+(`approvalCarriedAt`; the worker can ask for a re-review), the rerun arm for a
+flake, and the park for a check no change can fix. Auto-approve then approves
+the fixed head, which re-arms the merge. The reopen is skipped, and the hold
+recorded as before, in each of these cases:
+
+- the head was already reopened (`postApproveCiFixHeadSha`);
+- the task has spent `MAX_POST_APPROVE_CI_FIXES` (2) reopens
+  (`postApproveCiFixAttempts`);
+- a human chose "Merge anyway" on this head (`mergeOverrideHeadSha`);
+- the worker already had a CI round for this head while reviewing
+  (`ciReturnHeadSha`), so a human approved past that park;
+- an auto-rebase attempt is live;
+- the worktree cannot be recreated.
+
 **Why `unstable` doesn't merge.** `unstable` means a _non-required_ check is
 failing or still running — and this repo deliberately does not require
 `test-e2e` or `codecov/patch` (see [`ci-cd.md`](ci-cd.md)). Merging on
