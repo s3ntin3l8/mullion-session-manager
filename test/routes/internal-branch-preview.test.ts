@@ -6,11 +6,12 @@ import net from "node:net";
 import { execFileSync } from "node:child_process";
 import { gitEnv } from "../../src/services/git-env.js";
 import { dockPreviewWorktreePath } from "../../src/services/git-worktree.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
+import { agentAuth } from "../helpers/agent-identity.js";
 
 // Issue #3428 — the agent side of a remote project's branch preview, through
 // the real handlers over a real temp repo: /internal/git-ensure-branch,
 // /internal/worktree-clear-stale and /internal/preview-port.
-const TOKEN = "test-agent-token-branch-preview";
 const { buildApp } = await import("../../src/app.js");
 
 const git = (cwd: string, ...args: string[]) =>
@@ -30,12 +31,11 @@ describe("agent routes for a remote branch preview (#3428)", () => {
   let cwd: string;
   let origin: string;
   let app: Awaited<ReturnType<typeof buildApp>>;
-  const auth = { authorization: `Bearer ${TOKEN}` };
 
   beforeAll(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "internal-branch-preview-"));
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = TOKEN;
+    seedAgentIdentity();
     process.env.PROJECTS_ROOTS = root;
     origin = path.join(root, "origin.git");
     cwd = path.join(root, "repo");
@@ -55,12 +55,12 @@ describe("agent routes for a remote branch preview (#3428)", () => {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true });
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
     delete process.env.PROJECTS_ROOTS;
   });
 
   const post = (url: string, payload: unknown) =>
-    app.inject({ method: "POST", url, headers: auth, payload: payload as object });
+    app.inject({ method: "POST", url, headers: agentAuth(app), payload: payload as object });
 
   describe("POST /internal/git-ensure-branch", () => {
     it("keeps a local branch, fetches one only origin has, and says no to the rest", async () => {

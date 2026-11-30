@@ -3,11 +3,11 @@ import fs from "node:fs";
 import { buildApp } from "../../src/app.js";
 import { rememberSessionBrowserTarget } from "../../src/services/session-browser-targets.js";
 import { identityStatePath } from "../../src/services/agent-identity.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
+import { agentAuth } from "../helpers/agent-identity.js";
 
 // Issue #2448 — the agent-side browser routes take the target from the query
 // (the primary names it) and refuse a caller that omits it.
-const TOKEN = "internal-browser-test-token";
-const headers = { authorization: `Bearer ${TOKEN}` };
 const query = "projectId=1&hostId=local&checkoutRoot=%2Fwork%2Fp&legacy=1";
 
 describe("agent browser routes (/internal/.../browser)", () => {
@@ -15,14 +15,14 @@ describe("agent browser routes (/internal/.../browser)", () => {
 
   beforeAll(async () => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = TOKEN;
+    seedAgentIdentity();
     process.env.BROWSER_ENABLED = "true";
     app = await buildApp();
   });
   afterAll(async () => {
     await app.close();
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
     delete process.env.BROWSER_ENABLED;
   });
   afterEach(() => vi.restoreAllMocks());
@@ -43,13 +43,17 @@ describe("agent browser routes (/internal/.../browser)", () => {
       const res = await app.inject({
         method: "POST",
         url,
-        headers,
+        headers: agentAuth(app),
         payload: { action: "get", by: "text", value: "x" },
       });
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/update the primary/);
     }
-    const close = await app.inject({ method: "POST", url: "/internal/browser/close", headers });
+    const close = await app.inject({
+      method: "POST",
+      url: "/internal/browser/close",
+      headers: agentAuth(app),
+    });
     expect(close.statusCode).toBe(400);
   });
 
@@ -64,14 +68,14 @@ describe("agent browser routes (/internal/.../browser)", () => {
       const wrong = await app.inject({
         method: "POST",
         url: `/internal/sessions/7/browser?${query.replace("hostId=local", "hostId=someone-else")}`,
-        headers,
+        headers: agentAuth(app),
         payload: { action: "get" },
       });
       expect(wrong.statusCode).toBe(400);
       const close = await app.inject({
         method: "POST",
         url: `/internal/browser/close?${query.replace("hostId=local", "hostId=someone-else")}`,
-        headers,
+        headers: agentAuth(app),
       });
       expect(close.statusCode).toBe(400);
       expect(launch).not.toHaveBeenCalled();
@@ -84,7 +88,7 @@ describe("agent browser routes (/internal/.../browser)", () => {
       const own = await app.inject({
         method: "POST",
         url: `/internal/sessions/7/browser?${query.replace("hostId=local", "hostId=agent-own")}`,
-        headers,
+        headers: agentAuth(app),
         payload: { action: "get" },
       });
       expect(own.statusCode).toBe(200);
@@ -103,7 +107,7 @@ describe("agent browser routes (/internal/.../browser)", () => {
     const res = await app.inject({
       method: "POST",
       url: `/internal/sessions/7/browser?${query}`,
-      headers,
+      headers: agentAuth(app),
       payload: { action: "get" },
     });
     expect(res.statusCode).toBe(200);
@@ -121,7 +125,7 @@ describe("agent browser routes (/internal/.../browser)", () => {
     const bad = await app.inject({
       method: "POST",
       url: `/internal/sessions/7/browser?${query}`,
-      headers,
+      headers: agentAuth(app),
       payload: { action: "get" },
     });
     expect(bad.statusCode).toBe(502);
@@ -132,7 +136,7 @@ describe("agent browser routes (/internal/.../browser)", () => {
     const failed = await app.inject({
       method: "POST",
       url: `/internal/sessions/7/browser?${query}`,
-      headers,
+      headers: agentAuth(app),
       payload: { action: "get" },
     });
     expect(failed.statusCode).toBe(400);
@@ -146,7 +150,7 @@ describe("agent browser routes (/internal/.../browser)", () => {
     const ok = await app.inject({
       method: "POST",
       url: `/internal/sessions/7/browser/find?${query}`,
-      headers,
+      headers: agentAuth(app),
       payload: { by: "text", value: "x" },
     });
     expect(ok.statusCode).toBe(200);
@@ -156,7 +160,7 @@ describe("agent browser routes (/internal/.../browser)", () => {
     const launchFail = await app.inject({
       method: "POST",
       url: `/internal/sessions/7/browser/find?${query}`,
-      headers,
+      headers: agentAuth(app),
       payload: { by: "text", value: "x" },
     });
     expect(launchFail.statusCode).toBe(502);
@@ -167,7 +171,7 @@ describe("agent browser routes (/internal/.../browser)", () => {
     const findFail = await app.inject({
       method: "POST",
       url: `/internal/sessions/7/browser/find?${query}`,
-      headers,
+      headers: agentAuth(app),
       payload: { by: "text", value: "x" },
     });
     expect(findFail.statusCode).toBe(400);
@@ -195,7 +199,7 @@ describe("agent browser routes (/internal/.../browser)", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions/live",
-      headers,
+      headers: agentAuth(app),
       // An older primary's per-project hint is accepted but no longer used.
       payload: {
         ids: ["601", "602", "603"],
@@ -215,7 +219,7 @@ describe("agent browser routes (/internal/.../browser)", () => {
     const res = await app.inject({
       method: "POST",
       url: `/internal/browser/close?${query}`,
-      headers,
+      headers: agentAuth(app),
     });
     expect(res.json()).toEqual({ ok: true });
     expect(close).toHaveBeenCalledWith({
@@ -232,14 +236,22 @@ describe("agent browser routes (/internal/.../browser)", () => {
     const res = await app.inject({
       method: "POST",
       url: `/internal/browser/forget?${query.replace("legacy=1", "legacy=0")}`,
-      headers,
+      headers: agentAuth(app),
     });
     expect(res.json()).toEqual({ ok: true });
     expect(forget).toHaveBeenCalledWith(1, "local", "/work/p");
-    await app.inject({ method: "POST", url: `/internal/browser/forget?${query}`, headers });
+    await app.inject({
+      method: "POST",
+      url: `/internal/browser/forget?${query}`,
+      headers: agentAuth(app),
+    });
     expect(forget).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
-    const none = await app.inject({ method: "POST", url: "/internal/browser/forget", headers });
+    const none = await app.inject({
+      method: "POST",
+      url: "/internal/browser/forget",
+      headers: agentAuth(app),
+    });
     expect(none.statusCode).toBe(400);
   });
 });

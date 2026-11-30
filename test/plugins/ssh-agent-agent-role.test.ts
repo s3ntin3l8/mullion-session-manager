@@ -4,6 +4,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { buildTestApp } from "../helpers/app.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 
 // The agent-role half of the ssh-agent bridge (src/plugins/ssh-agent.ts): each
 // accepted SSH connection opens a channel on the primary-facing mux, and that
@@ -15,7 +16,7 @@ let prevSshAuthSock: string | undefined;
 beforeEach(() => {
   projectsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ssh-agent-agent-role-"));
   process.env.MULLION_ROLE = "agent";
-  process.env.MULLION_AGENT_TOKEN = "test-agent-token";
+  seedAgentIdentity();
   process.env.PROJECTS_ROOTS = projectsRoot;
   prevSshAuthSock = process.env.MULLION_SSH_AUTH_SOCK;
   delete process.env.MULLION_SSH_AUTH_SOCK;
@@ -23,7 +24,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.MULLION_ROLE;
-  delete process.env.MULLION_AGENT_TOKEN;
+  clearAgentIdentity();
   delete process.env.PROJECTS_ROOTS;
   if (prevSshAuthSock === undefined) delete process.env.MULLION_SSH_AUTH_SOCK;
   else process.env.MULLION_SSH_AUTH_SOCK = prevSshAuthSock;

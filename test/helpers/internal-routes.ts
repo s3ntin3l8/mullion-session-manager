@@ -6,8 +6,30 @@ import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import type { WebSocket as NodeWebSocket } from "ws";
 import type * as ScaffoldGenerateModule from "../../src/services/scaffold-generate.js";
+import { UNREACHABLE_PRIMARY_URL, agentAuth, writeTestAgentIdentity } from "./agent-identity.js";
 
-export const INTERNAL_TEST_TOKEN = "test-agent-token";
+export { agentAuth };
+
+/**
+ * Issue #3618 — an agent boots only with a stored machine identity and a
+ * primary URL. Seeds both for the current test file's SESSIONS_DIR (set per
+ * file by test/setup.ts). Undo with `clearAgentIdentity()`.
+ */
+export function seedAgentIdentity(hostId?: string): void {
+  const sessionsDir = process.env.SESSIONS_DIR;
+  if (!sessionsDir) throw new Error("seedAgentIdentity needs SESSIONS_DIR (test/setup.ts sets it)");
+  writeTestAgentIdentity(sessionsDir, hostId);
+  process.env.MULLION_PRIMARY_URL = UNREACHABLE_PRIMARY_URL;
+}
+
+/** Undoes `seedAgentIdentity()`. */
+export function clearAgentIdentity(): void {
+  const sessionsDir = process.env.SESSIONS_DIR;
+  if (sessionsDir) {
+    fs.rmSync(path.join(path.resolve(sessionsDir), "agent-identity.json"), { force: true });
+  }
+  delete process.env.MULLION_PRIMARY_URL;
+}
 
 // Real PNG signature bytes — /internal/uploads checks the body's actual
 // magic bytes against the declared mime (issue #68 hardening), not just the
@@ -255,10 +277,11 @@ export interface InternalAgentEnv {
 
 /**
  * Manage the temp `projectsRoot` (with a seeded `git-repo`) and agent-role
- * environment variables (`MULLION_ROLE`, `MULLION_AGENT_TOKEN`,
- * `PROJECTS_ROOTS`, and saved/cleared `MULLION_SSH_AUTH_SOCK` / `SSH_AUTH_SOCK`).
+ * environment (`MULLION_ROLE`, a stored machine identity via
+ * `seedAgentIdentity()`, `PROJECTS_ROOTS`, and saved/cleared
+ * `MULLION_SSH_AUTH_SOCK` / `SSH_AUTH_SOCK`).
  */
-export function createInternalAgentEnv(token = INTERNAL_TEST_TOKEN): InternalAgentEnv {
+export function createInternalAgentEnv(): InternalAgentEnv {
   let projectsRoot = "";
   let prevSshAuthSock: string | undefined;
   let prevAmbientSshAuthSock: string | undefined;
@@ -275,7 +298,7 @@ export function createInternalAgentEnv(token = INTERNAL_TEST_TOKEN): InternalAge
         '[remote "origin"]\n\turl = git@github.com:s3ntin3l8/mullion-session-manager.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
       );
       process.env.MULLION_ROLE = "agent";
-      process.env.MULLION_AGENT_TOKEN = token;
+      seedAgentIdentity();
       process.env.PROJECTS_ROOTS = projectsRoot;
       prevSshAuthSock = process.env.MULLION_SSH_AUTH_SOCK;
       delete process.env.MULLION_SSH_AUTH_SOCK;
@@ -285,7 +308,7 @@ export function createInternalAgentEnv(token = INTERNAL_TEST_TOKEN): InternalAge
     teardown() {
       fs.rmSync(projectsRoot, { recursive: true, force: true });
       delete process.env.MULLION_ROLE;
-      delete process.env.MULLION_AGENT_TOKEN;
+      clearAgentIdentity();
       delete process.env.PROJECTS_ROOTS;
       if (prevSshAuthSock === undefined) delete process.env.MULLION_SSH_AUTH_SOCK;
       else process.env.MULLION_SSH_AUTH_SOCK = prevSshAuthSock;

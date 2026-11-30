@@ -6,6 +6,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import type { FastifyInstance } from "fastify";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 
 // Issue #3166 — an agent host re-registers the hook tokens of the sessions
 // that survived its restart, so their agents can complete a hook handshake
@@ -276,14 +277,14 @@ describe("agent-role hook-token adoption (issue #3166)", () => {
   beforeEach(async () => {
     await setupFixture();
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "test-agent-token";
     process.env.SESSIONS_DIR = sessionsDir;
+    seedAgentIdentity();
     process.env.PROJECTS_ROOTS = projectsRoot;
   });
 
   afterEach(async () => {
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
     delete process.env.SESSIONS_DIR;
     delete process.env.PROJECTS_ROOTS;
     childState.scopeListing = "";

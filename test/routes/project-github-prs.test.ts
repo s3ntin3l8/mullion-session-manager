@@ -8,6 +8,7 @@
 // poller's warm cache, with an optional ?branch= filter.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
 // Must come before any import below that could itself trigger loading
 // "node-pty" — see mock-pty.ts's header comment for the empirically
 // confirmed hoisting/ordering failure mode.
@@ -388,9 +389,8 @@ describe("projects route", () => {
       const prevEnv: Record<string, string | undefined> = {};
       const agentEnv = {
         MULLION_ROLE: "agent",
-        MULLION_AGENT_TOKEN: AGENT_TOKEN,
         PROJECTS_ROOTS: os.tmpdir(),
-        SESSIONS_DIR: uniqueSessionsDir("projects"),
+        ...pairedAgentEnv(uniqueSessionsDir("projects")),
       };
       for (const key of Object.keys(agentEnv)) {
         prevEnv[key] = process.env[key];

@@ -26,6 +26,7 @@ import { MuxBusyError } from "../../src/services/ssh-agent-mux.js";
 import { bindChannelHost, unbindChannelHost } from "../../src/services/agent-channel-tunnel.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
 
 const tmpDb = path.join(os.tmpdir(), `project-files-test-${process.pid}.db`);
 process.env.DATABASE_URL = `file:${tmpDb}`;
@@ -761,13 +762,12 @@ describe("project-files routes", () => {
   });
 
   describe("remote host", () => {
-    async function startAgent(token: string) {
+    async function startAgent() {
       const prevEnv: Record<string, string | undefined> = {};
       const agentEnv = {
         MULLION_ROLE: "agent",
-        MULLION_AGENT_TOKEN: token,
         PROJECTS_ROOTS: os.tmpdir(),
-        SESSIONS_DIR: uniqueSessionsDir("project-files"),
+        ...pairedAgentEnv(uniqueSessionsDir("project-files")),
       };
       for (const key of Object.keys(agentEnv)) {
         prevEnv[key] = process.env[key];
@@ -813,7 +813,7 @@ describe("project-files routes", () => {
     }
 
     it("501s the external-file route for a remote host", async () => {
-      const { agentApp } = await startAgent("pf-token-ext");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-ext", projectCwd);
       const res = await primary.inject({
         method: "GET",
@@ -825,7 +825,7 @@ describe("project-files routes", () => {
     });
 
     it("answers a saturated outbound channel 503 with Retry-After, not 500 (#2674, #2690)", async () => {
-      const { agentApp } = await startAgent("pf-token-busy");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-busy", projectCwd);
       const [project] = primary.db.select().from(projects).where(eq(projects.id, projectId)).all();
       const hostId = project!.hostId!;
@@ -858,7 +858,7 @@ describe("project-files routes", () => {
     });
 
     it("cuts a chunked upload to a remote host off at the limit, naming it (#2690)", async () => {
-      const { agentApp } = await startAgent("pf-token-chunked");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-chunked", projectCwd);
       const config = primary.config as { FILE_TRANSFER_MAX_BYTES: number };
       const max = config.FILE_TRANSFER_MAX_BYTES;
@@ -926,7 +926,7 @@ describe("project-files routes", () => {
 
     it("round-trips list/read/write and forwards coded errors", async () => {
       fs.writeFileSync(path.join(projectCwd, ".env"), "R=1\n");
-      const { agentApp } = await startAgent("pf-token");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token", projectCwd);
 
       const list = await primary.inject({ method: "GET", url: `/api/projects/${projectId}/files` });
@@ -971,7 +971,7 @@ describe("project-files routes", () => {
       const sub = path.join(projectCwd, "packages", "app");
       fs.mkdirSync(sub, { recursive: true });
       fs.writeFileSync(path.join(sub, ".env"), "REMOTE_SUB=1\n");
-      const { agentApp } = await startAgent("pf-token-sid");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-sid", projectCwd);
       const sessionId = primary.db
         .insert(sessions)
@@ -1006,7 +1006,7 @@ describe("project-files routes", () => {
       const localDir = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-project-files-local-"));
       fs.writeFileSync(path.join(localDir, ".env"), "FROM=local\n");
       fs.writeFileSync(path.join(projectCwd, ".env"), "FROM=agent\n");
-      const { agentApp } = await startAgent("pf-token-auto");
+      const { agentApp } = await startAgent();
       const primary = await buildApp();
       const host = await seedHostResponse(primary, {
         name: "pf-auto",
@@ -1051,7 +1051,7 @@ describe("project-files routes", () => {
     it("serves a remote sibling worktree the agent lists, and 503s when the host can't answer", async () => {
       const sibling = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-project-files-wt-"));
       fs.writeFileSync(path.join(sibling, ".env"), "WT=1\n");
-      const { agentApp } = await startAgent("pf-token-wt");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-wt", projectCwd);
       const sessionId = primary.db
         .insert(sessions)
@@ -1076,7 +1076,7 @@ describe("project-files routes", () => {
     });
 
     it("round-trips mkdir/rename/delete through the agent", async () => {
-      const { agentApp } = await startAgent("pf-token-ops");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-ops", projectCwd);
       const base = `/api/projects/${projectId}`;
       expect(
@@ -1108,7 +1108,7 @@ describe("project-files routes", () => {
 
     it("searches through the agent", async () => {
       fs.writeFileSync(path.join(projectCwd, ".env.local"), "");
-      const { agentApp } = await startAgent("pf-token-search");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-search", projectCwd);
       const res = await primary.inject({
         method: "GET",
@@ -1121,7 +1121,7 @@ describe("project-files routes", () => {
     });
 
     it("400s when the project cwd is outside the agent's PROJECTS_ROOTS", async () => {
-      const { agentApp } = await startAgent("pf-token-2");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-2", "/");
       const res = await primary.inject({ method: "GET", url: `/api/projects/${projectId}/files` });
       expect(res.statusCode).toBe(400);
@@ -1130,7 +1130,7 @@ describe("project-files routes", () => {
     });
 
     it("folds a wrong agent token into 503", async () => {
-      const { agentApp } = await startAgent("the-real-token");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "wrong-token", projectCwd, {
         tokenOverride: "wrong-token",
       });
@@ -1153,7 +1153,7 @@ describe("project-files routes", () => {
     });
 
     it("streams an upload and a download through the agent", async () => {
-      const { agentApp } = await startAgent("pf-token-xfer");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-xfer", projectCwd);
       const bytes = Buffer.alloc(3 * 1024 * 1024);
       for (let i = 0; i < bytes.length; i += 4096) bytes[i] = i % 251;
@@ -1219,7 +1219,7 @@ describe("project-files routes", () => {
 
     it("answers a remote name clash while the client is still sending", async () => {
       fs.writeFileSync(path.join(projectCwd, "taken.bin"), "keep");
-      const { agentApp } = await startAgent("pf-token-early");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-early", projectCwd);
       const out = await postMidUpload(
         primary,
@@ -1233,7 +1233,7 @@ describe("project-files routes", () => {
 
     it("stats through the agent, forwards its coded errors, and 501s an agent without the route", async () => {
       fs.writeFileSync(path.join(projectCwd, "r.txt"), "remote");
-      const { agentApp } = await startAgent("pf-token-stat");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-stat", projectCwd);
       const ok = await primary.inject({
         method: "GET",
@@ -1285,7 +1285,7 @@ describe("project-files routes", () => {
     });
 
     it("503s when the host is unreachable", async () => {
-      const { agentApp } = await startAgent("pf-token-3");
+      const { agentApp } = await startAgent();
       const { primary, projectId } = await remoteProject(agentApp, "pf-token-3", projectCwd);
       await agentApp.close();
       const res = await primary.inject({ method: "GET", url: `/api/projects/${projectId}/files` });

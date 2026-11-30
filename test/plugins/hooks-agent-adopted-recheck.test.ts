@@ -13,6 +13,7 @@ import {
   recheckAdoptedHookTokensForApp,
 } from "../../src/plugins/pty.js";
 import { adoptedHookTokenIds } from "../../src/services/hook-token-adopt.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 
 // Issue #3206 — an ADOPTED hook token must stop resolving once its scope
 // dies.
@@ -333,14 +334,14 @@ describe("an adopted hook token stops resolving once its scope dies (issue #3206
     childState.spawns = [];
     await setupFixture();
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "test-agent-token";
     process.env.SESSIONS_DIR = sessionsDir;
+    seedAgentIdentity();
     process.env.PROJECTS_ROOTS = projectsRoot;
   });
 
   afterEach(async () => {
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
     delete process.env.SESSIONS_DIR;
     delete process.env.PROJECTS_ROOTS;
     childState.scopeListing = "";

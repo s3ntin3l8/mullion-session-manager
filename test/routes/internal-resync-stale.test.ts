@@ -4,10 +4,11 @@ import path from "node:path";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { gitEnv } from "../../src/services/git-env.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
+import { agentAuth } from "../helpers/agent-identity.js";
 
 // The agent-side /internal/git-resync-stale: the remote-host counterpart of
 // resyncStaleWorktree, over a real temp repo.
-const TOKEN = "test-agent-token-resync-stale";
 const { buildApp } = await import("../../src/app.js");
 
 const git = (cwd: string, args: string[]) =>
@@ -18,16 +19,15 @@ describe("POST /internal/git-resync-stale (agent role)", () => {
   beforeAll(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "internal-resync-stale-"));
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = TOKEN;
+    seedAgentIdentity();
     process.env.PROJECTS_ROOTS = root;
   });
   afterAll(() => {
     fs.rmSync(root, { recursive: true, force: true });
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
     delete process.env.PROJECTS_ROOTS;
   });
-  const auth = { authorization: `Bearer ${TOKEN}` };
 
   it("resyncs a worktree left stale by an outside branch move, and reports not-stale after", async () => {
     const cwd = path.join(root, "repo");
@@ -51,7 +51,7 @@ describe("POST /internal/git-resync-stale (agent role)", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/git-resync-stale",
-      headers: auth,
+      headers: agentAuth(app),
       payload: { cwd: wt, branch: "task" },
     });
     expect(res.statusCode).toBe(200);
@@ -61,7 +61,7 @@ describe("POST /internal/git-resync-stale (agent role)", () => {
     const again = await app.inject({
       method: "POST",
       url: "/internal/git-resync-stale",
-      headers: auth,
+      headers: agentAuth(app),
       payload: { cwd: wt, branch: "task" },
     });
     expect(again.json()).toEqual({ outcome: "not-stale" });
@@ -69,7 +69,7 @@ describe("POST /internal/git-resync-stale (agent role)", () => {
     const missing = await app.inject({
       method: "POST",
       url: "/internal/git-resync-stale",
-      headers: auth,
+      headers: agentAuth(app),
       payload: { cwd: wt },
     });
     expect(missing.statusCode).toBe(400);
@@ -77,7 +77,7 @@ describe("POST /internal/git-resync-stale (agent role)", () => {
     const rejected = await app.inject({
       method: "POST",
       url: "/internal/git-resync-stale",
-      headers: auth,
+      headers: agentAuth(app),
       payload: { cwd: outside, branch: "task" },
     });
     expect(rejected.statusCode).toBe(400);

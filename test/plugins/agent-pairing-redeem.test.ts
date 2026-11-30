@@ -29,7 +29,6 @@ async function waitUntil(check: () => boolean, timeoutMs = 5000): Promise<void> 
 const AGENT_ENV = [
   "MULLION_ROLE",
   "MULLION_PRIMARY_URL",
-  "MULLION_AGENT_TOKEN",
   "MULLION_AGENT_ADVERTISE_URL",
   "PROJECTS_ROOTS",
   "SESSIONS_DIR",
@@ -109,7 +108,6 @@ describe("headless agent pairing-code redeem (issue #3437)", () => {
   async function bootAgentWithoutBootstrapToken() {
     process.env.MULLION_ROLE = "agent";
     process.env.MULLION_PRIMARY_URL = "http://primary.invalid";
-    delete process.env.MULLION_AGENT_TOKEN;
     process.env.PROJECTS_ROOTS = os.tmpdir();
     process.env.SESSIONS_DIR = sessionsDir;
     const agent = await buildApp();
@@ -476,7 +474,6 @@ describe("headless agent pairing-code redeem (issue #3437)", () => {
     newSessionsDir();
     process.env.MULLION_ROLE = "agent";
     process.env.MULLION_PRIMARY_URL = "http://primary.invalid";
-    delete process.env.MULLION_AGENT_TOKEN;
     process.env.PROJECTS_ROOTS = os.tmpdir();
     process.env.SESSIONS_DIR = sessionsDir;
 

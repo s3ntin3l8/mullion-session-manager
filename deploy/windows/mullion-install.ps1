@@ -30,14 +30,9 @@
 #     MULLION_AGENT_ENROLLMENT_TOKEN, MULLION_AGENT_ENROLLMENT_TOKEN_STDIN and
 #     -TokenFromStdin are accepted only so an old caller does not break, print
 #     one notice, and are otherwise ignored;
-#   - a FRESH install given no token at all (no MULLION_AGENT_TOKEN, no
-#     pairing code, no -PrimaryUrl) generates a per-agent token for manual
-#     registration (Settings -> Hosts -> Add host on the primary), keeps it in
-#     the .env and reports it ONCE: as "agentToken" on the final -Json line, or
-#     as one line of text. A re-run reports none, unless the existing .env has
-#     no complete credential (no MULLION_AGENT_TOKEN, and no MULLION_PRIMARY_URL
-#     with a loadable agent-identity.json), in which case the new token is
-#     filled into it;
+#   - no static agent token is generated or written (issue #3618): the primary
+#     reaches an agent only over its outbound channel, so an agent that is not
+#     paired has no credential and does not boot until it is;
 #   - with -Json, stdout is one JSON object per line, nothing else:
 #       {"step":"<name>","status":"start|ok|skip|log|fail","detail":"...", ...}
 #     steps, in order: platform, git-bash, node, rcedit, fetch, install, done (an
@@ -594,107 +589,6 @@ if ($TokenFromStdin -or $env:MULLION_AGENT_ENROLLMENT_TOKEN -or $env:MULLION_AGE
   Remove-Item Env:MULLION_AGENT_ENROLLMENT_TOKEN_STDIN -ErrorAction SilentlyContinue
 }
 
-# No credential at all: generate the per-agent token for manual registration.
-# An existing .env is left as it is by the installer except that a caller's
-# token is filled in when the file has no credential, so a token is generated
-# only when there is no .env, or the one there has no credential (a first run
-# that failed halfway, say). One that has a credential is never touched.
-
-# identity_file_is_usable FILE -- what src/services/agent-identity.ts's
-# loadAgentIdentity accepts: parseable JSON with non-empty string hostId and
-# machineCredential. A truncated, hand-mangled or otherwise malformed file
-# counts as NO identity, exactly as it does for the agent. Run through the same
-# Node and the same check as install.sh's identity_file_is_usable, so the two
-# installers can never disagree about whether a file is "loadable".
-function Test-IdentityUsable([string]$File) {
-  if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return $false }
-  # Single quotes only: Windows PowerShell drops embedded double quotes from an
-  # argument it hands a native command, which would corrupt the script.
-  $check = @'
-const fs = require('fs');
-let parsed;
-try {
-  parsed = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
-} catch {
-  process.exit(1);
-}
-if (!parsed || typeof parsed !== 'object') process.exit(1);
-if (typeof parsed.hostId !== 'string' || !parsed.hostId) process.exit(1);
-if (typeof parsed.machineCredential !== 'string' || !parsed.machineCredential) process.exit(1);
-'@
-  & $node -e $check $File 2>$null | Out-Null
-  return ($LASTEXITCODE -eq 0)
-}
-
-# Git Bash's POSIX -> Windows translation. install.sh runs under Git Bash, so a
-# hand-written .env may hold SESSIONS_DIR=/c/Users/... and install.sh reads it
-# fine; Windows' own path rules would call that rooted and look under C:\c\...,
-# conclude there is no identity and report a token install.sh never wrote.
-function ConvertFrom-GitBashPath([string]$Path) {
-  # Git Bash ships cygpath in <git>\usr\bin, next to (or one level above) the
-  # bash.exe this script already found. No shell involved: it would need a
-  # quoted "$1" on its command line, and Windows PowerShell drops embedded
-  # double quotes from an argument it hands a native process.
-  $dir = Split-Path -Parent $bash
-  for ($i = 0; $i -lt 3 -and $dir; $i++) {
-    $cygpath = Join-Path $dir 'usr\bin\cygpath.exe'
-    if (Test-Path -LiteralPath $cygpath) {
-      $windows = & $cygpath -w $Path 2>$null
-      if ($LASTEXITCODE -eq 0 -and $windows) { return ([string]@($windows)[0]).Trim() }
-      return $Path
-    }
-    $dir = Split-Path -Parent $dir
-  }
-  return $Path
-}
-
-function Test-EnvCredential([string]$EnvFile) {
-  # What src/app.ts needs: a non-blank MULLION_AGENT_TOKEN, or a primary URL
-  # AND a loadable agent-identity.json under SESSIONS_DIR. The URL alone is
-  # not a credential -- issue #3577 removed the enrollment-token bootstrap it
-  # used to pair with, so treating it as one would suppress the generated
-  # token for an agent that then crash-loops on the fail-closed check.
-  #
-  # Read the way install.sh's env_value reads it -- a KEY at the start of its
-  # line, the last one winning, a quote pair or a trailing " # comment"
-  # stripped -- so this decision matches install.sh's own repair.
-  $vals = @{}
-  foreach ($line in @(Get-Content -LiteralPath $EnvFile -ErrorAction SilentlyContinue)) {
-    if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
-      $key = $Matches[1]
-      $v = $Matches[2].Trim()
-      if ($v -match '^"([^"]*)"') { $v = $Matches[1] }
-      elseif ($v -match "^'([^']*)'") { $v = $Matches[1] }
-      else { $v = ($v -replace '\s+#.*$', '').Trim() }
-      $vals[$key] = $v.Trim()
-    }
-  }
-  if ($vals['MULLION_AGENT_TOKEN']) { return $true }
-  if (-not $vals['MULLION_PRIMARY_URL']) { return $false }
-  $sessionsDir = $vals['SESSIONS_DIR']
-  if (-not $sessionsDir) { $sessionsDir = './data/sessions' }
-  # install.sh's pair_identity_file: a POSIX or drive path is absolute,
-  # everything else resolves against $MULLION_HOME/current (the release
-  # directory the agent runs from), never the caller's cwd.
-  if ($sessionsDir -match '^/') {
-    $sessionsDir = ConvertFrom-GitBashPath $sessionsDir
-  } elseif ($sessionsDir -notmatch '^[A-Za-z]:[\\/]') {
-    $sessionsDir = Join-Path (Join-Path $InstallRoot 'current') $sessionsDir
-  }
-  return Test-IdentityUsable (Join-Path $sessionsDir 'agent-identity.json')
-}
-$envFile = Join-Path $InstallRoot '.env'
-$hasCredential = (Test-Path -LiteralPath $envFile) -and (Test-EnvCredential $envFile)
-$agentToken = $env:MULLION_AGENT_TOKEN
-$generatedToken = $null
-if (-not $agentToken -and -not $PrimaryUrl -and -not $hasCredential) {
-  $bytes = New-Object byte[] 32
-  $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-  $rng.GetBytes($bytes)
-  $rng.Dispose()
-  $generatedToken = ([BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
-  $agentToken = $generatedToken
-}
 if ($AdvertiseUrl -and -not $BindHost) {
   Emit 'install' 'log' ('warning: -AdvertiseUrl is set but -BindHost is not; the agent will listen on 127.0.0.1 only, ' +
     'so the primary cannot reach it at ' + $AdvertiseUrl)
@@ -737,7 +631,6 @@ if ($PrimaryUrl) { Set-ChildEnv 'MULLION_AGENT_PRIMARY_URL' $PrimaryUrl }
 if ($ProjectsRoots) { Set-ChildEnv 'MULLION_AGENT_PROJECTS_ROOTS' $ProjectsRoots }
 if ($AgentName) { Set-ChildEnv 'MULLION_AGENT_NAME' $AgentName }
 if ($AdvertiseUrl) { Set-ChildEnv 'MULLION_AGENT_ADVERTISE_URL' $AdvertiseUrl }
-if ($agentToken) { Set-ChildEnv 'MULLION_AGENT_TOKEN' $agentToken }
 if ($BindHost) { Set-ChildEnv 'MULLION_AGENT_HOST' $BindHost }
 if ($Port -gt 0) { Set-ChildEnv 'MULLION_AGENT_PORT' ([string]$Port) }
 
@@ -772,10 +665,5 @@ try {
   # The install itself worked; only Settings -> Apps lacks the entry.
   Emit 'install' 'log' "warning: could not add the Settings -> Apps entry: $($_.Exception.Message)"
 }
-if ($generatedToken) { $extra['agentToken'] = $generatedToken }
 Emit 'done' 'ok' "Mullion is installed in $InstallRoot" $extra
-if ($generatedToken -and -not $Json) {
-  [Console]::Out.WriteLine("    Agent token (shown once; it is also in $InstallRoot\.env):")
-  [Console]::Out.WriteLine("    $generatedToken")
-}
 exit 0

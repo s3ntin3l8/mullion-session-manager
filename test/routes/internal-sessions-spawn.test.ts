@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
   waitUntil,
   waitForOpenOrClose,
   waitForNodeWsOutcome,
@@ -32,7 +32,6 @@ const { sessionWorkflowConventionsPath } =
   await import("../../src/services/workflow-conventions.js");
 const { spawn: childProcessSpawn } = await import("node:child_process");
 
-const TOKEN = INTERNAL_TEST_TOKEN;
 const { fakePtyChildren } = ptyHarness;
 const { activeScopeUnits } = childProcessHarness;
 const listenApp = () => buildAndListen(buildApp);
@@ -58,14 +57,14 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const terminateRes = await app.inject({
       method: "POST",
       url: `/internal/sessions/${encodeURIComponent("weird;id")}/terminate`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(terminateRes.statusCode).toBe(400);
 
     const spawnRes = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: { id: "weird id", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
     });
     expect(spawnRes.statusCode).toBe(400);
@@ -82,7 +81,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const spawnRes = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "505",
         cwd: "/tmp",
@@ -103,7 +102,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const spawnRes = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "503",
         cwd: "/tmp",
@@ -125,7 +124,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const spawnRes = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "504",
         cwd: "/tmp",
@@ -152,7 +151,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "GET",
       url: "/internal/agents",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     expect(Array.isArray(res.json())).toBe(true);
@@ -168,7 +167,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "GET",
       url: "/internal/capabilities",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ capabilities: [] });
@@ -182,7 +181,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const spawnRes = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: { id: "501", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
     });
     expect(spawnRes.statusCode).toBe(201);
@@ -191,7 +190,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const liveRes = await app.inject({
       method: "POST",
       url: "/internal/sessions/live",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: { ids: ["501", "never-spawned"], idleThresholdMs: 30_000 },
     });
     expect(liveRes.statusCode).toBe(200);
@@ -207,7 +206,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const livenessRes = await app.inject({
       method: "POST",
       url: "/internal/sessions/liveness",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: { ids: ["501"] },
     });
     expect(livenessRes.statusCode).toBe(200);
@@ -219,7 +218,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const terminateRes = await app.inject({
       method: "POST",
       url: "/internal/sessions/501/terminate",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(terminateRes.statusCode).toBe(204);
 
@@ -248,7 +247,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       const spawnRes = await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id: "3557", cwd: missing, command: "make dev", cols: 80, rows: 24 },
       });
       expect(spawnRes.statusCode).toBe(422);
@@ -283,7 +282,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const livenessRes = await app.inject({
       method: "POST",
       url: "/internal/sessions/liveness",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: { ids: ["999"] },
     });
     expect(livenessRes.statusCode).toBe(200);
@@ -305,7 +304,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const spawnRes = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "502",
         cwd: "/tmp",
@@ -336,7 +335,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "504",
         cwd: "/tmp",
@@ -371,7 +370,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "505",
         cwd: "/tmp",
@@ -401,7 +400,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: { id: "506", cwd: "/tmp", command: "claude", cols: 80, rows: 24 },
     });
     expect(res.statusCode).toBe(201);
@@ -430,7 +429,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         // Numeric id (the agent-side /internal/sessions route's
         // schema accepts alphanumeric, but PtyManager's constructor
@@ -475,7 +474,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "506507",
         cwd: "/tmp",
@@ -514,7 +513,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "509",
         cwd: "/tmp",
@@ -536,7 +535,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: { id: "510", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
     });
     expect(res.statusCode).toBe(201);
@@ -567,7 +566,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "507",
         cwd: "/tmp",
@@ -592,7 +591,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "508",
         cwd: "/tmp",
@@ -626,7 +625,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "509",
         cwd: "/tmp",
@@ -653,7 +652,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "510",
         cwd: "/tmp",
@@ -681,7 +680,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "511",
         cwd: "/tmp",
@@ -707,7 +706,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         id: "512",
         cwd: "/tmp",
@@ -734,7 +733,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const spawnRes = await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: { id: "503", cwd: "/tmp", command: "claude", cols: 80, rows: 24 },
     });
     expect(spawnRes.statusCode).toBe(201);
@@ -756,7 +755,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     await app.inject({
       method: "POST",
       url: "/internal/sessions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: { id: "502", cwd: "~", command: "bash", cols: 80, rows: 24 },
     });
     await waitUntil(() => fakePtyChildren.length > before);
@@ -764,7 +763,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const liveRes = await app.inject({
       method: "POST",
       url: "/internal/sessions/live",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: { ids: ["502"], idleThresholdMs: 30_000 },
     });
     expect(liveRes.json()["502"]).toMatchObject({ cwd: os.homedir() });
@@ -788,7 +787,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const { app, port } = await listenApp();
 
     const ws = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/attach?id=x`, {
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     const outcome = await waitForNodeWsOutcome(ws);
     expect(outcome).toBe("close");
@@ -801,7 +800,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
 
     const ws = new NodeWebSocket(
       `ws://127.0.0.1:${port}/internal/ws/attach?id=${encodeURIComponent("weird;id")}&cwd=%2Ftmp&command=bash&cols=80&rows=24`,
-      { headers: { authorization: `Bearer ${TOKEN}` } },
+      { headers: agentAuth(app) },
     );
     const outcome = await waitForNodeWsOutcome(ws);
     expect(outcome).toBe("close");
@@ -815,7 +814,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
 
     const ws = new NodeWebSocket(
       `ws://127.0.0.1:${port}/internal/ws/attach?id=503&cwd=%2Ftmp&command=bash&cols=80&rows=24`,
-      { headers: { authorization: `Bearer ${TOKEN}` } },
+      { headers: agentAuth(app) },
     );
     await new Promise<void>((resolve, reject) => {
       ws.once("open", () => resolve());

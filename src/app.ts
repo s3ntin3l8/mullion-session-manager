@@ -26,7 +26,6 @@ import { sessionGithubRefresherPlugin } from "./plugins/session-github-refresher
 import { sessionWorktreeSweepPlugin } from "./plugins/session-worktree-sweep.js";
 import { hostHeartbeatPlugin } from "./plugins/host-heartbeat.js";
 import { agentEnrollmentPlugin } from "./plugins/agent-enrollment.js";
-import { requestNoncePlugin } from "./plugins/request-nonce.js";
 import { bridgeCleanupPlugin } from "./plugins/bridge-cleanup.js";
 import { reviewMarkerSweepPlugin } from "./plugins/review-marker-sweep.js";
 import { eventStorePlugin } from "./plugins/event-store.js";
@@ -104,6 +103,7 @@ import { closePinnedConnectors } from "./services/pinned-connect.js";
 import { registerDispatchCleanup } from "./services/task-dispatch.js";
 import {
   warnDeprecatedHostsAtBoot,
+  warnLegacyAgentTokenAtBoot,
   warnLegacyEnrollmentSecretAtBoot,
 } from "./services/legacy-host-deprecation.js";
 import { identityStatePath, loadAgentIdentity } from "./services/agent-identity.js";
@@ -124,37 +124,30 @@ export async function buildApp() {
   // removed; warn once at startup if MULLION_ENROLLMENT_SECRET is still set in
   // the environment so the operator knows why it is ignored and what replaces
   // it.
-  warnLegacyEnrollmentSecretAtBoot(app, loadDotenvOverrides());
+  const dotenvOverrides = loadDotenvOverrides();
+  warnLegacyEnrollmentSecretAtBoot(app, dotenvOverrides);
+  // Issue #3618 — the static agent token is gone; a leftover line is ignored.
+  warnLegacyAgentTokenAtBoot(app, dotenvOverrides);
 
   // Multi-host support (issue #26). "primary" (default) is today's full
   // single-process app, unchanged below. "agent" is a lightweight, DB-less
-  // process that runs PtyManager on a remote host and exposes only a
-  // token-gated internal API (routes/internal.ts) to a primary — see
-  // .claude/plans for the design. This hard invariant matters regardless of
-  // which auth mode below: an agent must never boot with no path to a
-  // shared secret at all, since that would mean serving an unauthenticated
-  // internal API the moment anything reaches it.
+  // process that runs PtyManager on a remote host and exposes only an
+  // internal API (routes/internal.ts) to a primary. An agent must never boot
+  // with no credential at all.
   //
-  // Issue #245 / roadmap 7.1 (and #3437 for pairing-code identities) relaxes
-  // this to an *either/or*: the original manual MULLION_AGENT_TOKEN (today's
-  // Settings → Add host flow, checked as an inbound bearer token by
-  // internal.ts), or MULLION_PRIMARY_URL with a stored agent-identity.json
-  // redeemed once from a one-time pairing code (agent-enrollment.ts's onReady
-  // hook uses it to self-register with the primary and obtain a rotating
-  // session credential). Issue #3577 removed the legacy
-  // MULLION_ENROLLMENT_TOKEN bootstrap: an agent with no stored identity now
-  // has no way to register itself, so it must be paired. A paired agent
-  // legitimately boots with MULLION_AGENT_TOKEN empty; what's never
-  // legitimate is no credential path configured at all.
-  const hasManualToken = app.config.MULLION_AGENT_TOKEN.trim() !== "";
+  // Issue #3618: the agent's only credential is its machine identity — an
+  // agent-identity.json redeemed once from a one-time pairing code (#3437),
+  // used with MULLION_PRIMARY_URL to open the outbound channel the primary
+  // reaches it over. The static agent-token path is gone (a leftover
+  // line is ignored, see warnLegacyAgentTokenAtBoot above), as is the
+  // MULLION_ENROLLMENT_TOKEN bootstrap (#3577).
   const hasPrimaryUrl = app.config.MULLION_PRIMARY_URL.trim() !== "";
   const hasStoredIdentity =
     hasPrimaryUrl && loadAgentIdentity(identityStatePath(app.config.SESSIONS_DIR)) !== null;
-  if (app.config.MULLION_ROLE === "agent" && !hasManualToken && !hasStoredIdentity) {
+  if (app.config.MULLION_ROLE === "agent" && !hasStoredIdentity) {
     throw new Error(
-      "MULLION_ROLE=agent requires either MULLION_AGENT_TOKEN, or MULLION_PRIMARY_URL " +
-        "with a stored agent-identity.json, to be set — refusing to boot an agent with no " +
-        "path to a shared secret at all (see issues #26 and #245). To pair this agent, run " +
+      "MULLION_ROLE=agent requires MULLION_PRIMARY_URL with a stored agent-identity.json — " +
+        "refusing to boot an agent with no credential at all. To pair this agent, run " +
         "install.sh with a one-time pairing code (MULLION_AGENT_PAIRING_CODE_STDIN=1; add " +
         "MULLION_AGENT_PAIRING_FORCE=1 on an existing install) — see deploy/README.md, " +
         '"Automating agent deploys".',
@@ -167,7 +160,7 @@ export async function buildApp() {
   // MULLION_SESSION_SECRET, login would have nothing to sign a session
   // cookie with, so it would either crash on first login or (worse, if
   // implemented carelessly) issue an unsigned/forgeable one — silently
-  // defeating the entire gate it's meant to add. Mirrors the agent-token
+  // defeating the entire gate it's meant to add. Mirrors the agent-identity
   // check just above; unlike the credentials themselves (which are
   // legitimately optional — both empty means "auth off"), this combination
   // is never intentional.
@@ -454,20 +447,13 @@ export async function buildApp() {
     // /internal/ws/control-relay route reads/writes (#1656).
     await app.register(controlRelayPlugin);
     await app.register(healthRoute);
-    // Before internalRoutes: decorates app.agentSession, which
-    // internalRoutes' own onRequest gate additively checks alongside the
-    // static MULLION_AGENT_TOKEN (issue #245 / roadmap 7.1). Inert
-    // (registers no onReady/timer at all) unless MULLION_PRIMARY_URL is set
-    // with a stored agent-identity.json — a manual-token-only agent is
-    // completely unaffected.
+    // Registers with the primary and keeps the machine credential renewed
+    // (issue #245 / #2568). Inert without MULLION_PRIMARY_URL and a stored
+    // agent-identity.json — which src/app.ts's boot check above requires.
     await app.register(agentEnrollmentPlugin);
+    // Before internalRoutes: decorates app.agentChannelRequestToken, the only
+    // credential internalRoutes' onRequest gate accepts (issue #3618).
     await app.register(agentChannelClientPlugin);
-    // Before internalRoutes: decorates app.requestNonceStore, which
-    // internalRoutes' own onRequest/preValidation hooks use to reject a
-    // replayed signed request (issue #249 / roadmap 7.5). Inert (no store,
-    // no timer) on the primary role — it only ever signs outbound requests,
-    // never verifies an inbound one.
-    await app.register(requestNoncePlugin);
     await app.register(internalRoutes);
     await assertNoRateLimitMaxCollision();
     return app;
@@ -580,10 +566,9 @@ export async function buildApp() {
   //
   // globalDecompression is explicitly off: this plugin's default also
   // installs a REQUEST-decompression preParsing hook app-wide, which sits
-  // in front of two raw-body signature paths — webhooks.ts's GitHub HMAC
-  // verification and routes/internal.ts's hashBody/buildCanonicalString
-  // request-signature check (issue #249) — both of which need the exact
-  // bytes the client sent, not a transparently-decompressed body. Nothing
+  // in front of a raw-body signature path — webhooks.ts's GitHub HMAC
+  // verification — which needs the exact bytes the client sent, not a
+  // transparently-decompressed body. Nothing
   // sends a compressed request today (no caller sets Content-Encoding), so
   // this is currently a no-op either way, but response compression is all
   // A4/A6 asked for — leaving request decompression on would be an

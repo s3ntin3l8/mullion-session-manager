@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
 } from "../helpers/internal-routes.js";
 import os from "node:os";
 import path from "node:path";
@@ -22,8 +22,6 @@ vi.mock("../../src/services/bundle-sync.js", () => bundleSyncHarness.mockModule(
 const { buildApp } = await import("../../src/app.js");
 const { clearAgentsCacheForTests } = await import("../../src/services/agent-detect.js");
 const { gitEnv } = await import("../../src/services/git-env.js");
-
-const TOKEN = INTERNAL_TEST_TOKEN;
 
 describe("internal routes: git worktree and branch operations", () => {
   const env = createInternalAgentEnv();
@@ -73,7 +71,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const dirtyRes = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { worktreePath, parentCwd: cwd },
       });
       expect(dirtyRes.statusCode).toBe(200);
@@ -84,7 +82,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const cleanRes = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { worktreePath, parentCwd: cwd },
       });
       expect(cleanRes.statusCode).toBe(200);
@@ -105,7 +103,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outsidePath = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { worktreePath: "/etc/not-a-project" },
       });
       expect(outsidePath.statusCode).toBe(400);
@@ -113,7 +111,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outsideParent = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { worktreePath, parentCwd: "/etc" },
       });
       expect(outsideParent.statusCode).toBe(400);
@@ -134,7 +132,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const pruneRes = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/prune",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, orphanPaths: [worktreePath] },
       });
       expect(pruneRes.statusCode).toBe(200);
@@ -144,7 +142,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outsideRes = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/prune",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, orphanPaths: ["/etc/not-a-project"] },
       });
       expect(outsideRes.statusCode).toBe(400);
@@ -163,7 +161,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/clear-orphan",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, worktreePath, branchName: branch },
       });
       expect(res.statusCode).toBe(200);
@@ -190,7 +188,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const dirtyRes = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/clear-orphan",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, worktreePath, branchName: branch },
       });
       expect(dirtyRes.statusCode).toBe(200);
@@ -200,7 +198,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outsideRes = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/clear-orphan",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, worktreePath: "/etc/not-a-project", branchName: branch },
       });
       expect(outsideRes.statusCode).toBe(400);
@@ -235,7 +233,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/checkout",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, branch: "main" },
       });
       expect(res.statusCode).toBe(200);
@@ -269,7 +267,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const badBranch = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/checkout",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, branch: "no-such-branch" },
       });
       expect(badBranch.statusCode).toBe(200);
@@ -280,7 +278,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const withReason = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/checkout",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, branch: "no-such-branch", reportFailure: true },
       });
       expect(withReason.statusCode).toBe(200);
@@ -293,7 +291,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outsideCwd = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/checkout",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd: "/etc", branch: "main" },
       });
       expect(outsideCwd.statusCode).toBe(400);
@@ -312,7 +310,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const checkoutRes = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/checkout",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, branch: "main" },
       });
       const { path: worktreePath } = checkoutRes.json();
@@ -323,7 +321,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outsidePath = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/force-remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { worktreePath: "/etc/not-a-project" },
       });
       expect(outsidePath.statusCode).toBe(400);
@@ -331,7 +329,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outsideParent = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/force-remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { worktreePath, parentCwd: "/etc" },
       });
       expect(outsideParent.statusCode).toBe(400);
@@ -340,7 +338,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const removeRes = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/force-remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { worktreePath, parentCwd: cwd },
       });
       expect(removeRes.statusCode).toBe(200);
@@ -361,7 +359,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const checkoutRes = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/checkout",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, branch: "main" },
       });
       const { path: worktreePath } = checkoutRes.json();
@@ -376,7 +374,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outsidePath = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/sync",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { worktreePath: "/etc/not-a-project", branch: "main" },
       });
       expect(outsidePath.statusCode).toBe(400);
@@ -384,7 +382,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const syncRes = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/sync",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { worktreePath, branch: "main" },
       });
       expect(syncRes.statusCode).toBe(200);
@@ -422,7 +420,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-branch-delete",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, name: "feature-x" },
       });
       expect(res.statusCode).toBe(200);
@@ -442,7 +440,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const missing = await app.inject({
         method: "POST",
         url: "/internal/git-branch-delete",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(missing.statusCode).toBe(400);
@@ -450,7 +448,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outside = await app.inject({
         method: "POST",
         url: "/internal/git-branch-delete",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd: "/etc/not-a-project", name: "main" },
       });
       expect(outside.statusCode).toBe(400);
@@ -471,7 +469,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/remove-listed",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, worktreePath },
       });
       expect(res.statusCode).toBe(200);
@@ -492,7 +490,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const missing = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/remove-listed",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(missing.statusCode).toBe(400);
@@ -500,7 +498,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outside = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/remove-listed",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd, worktreePath: "/etc/not-a-project" },
       });
       expect(outside.statusCode).toBe(400);
@@ -522,7 +520,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/prune-metadata",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd },
       });
       expect(res.statusCode).toBe(200);
@@ -542,7 +540,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const missing = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/prune-metadata",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(missing.statusCode).toBe(400);
@@ -550,7 +548,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outside = await app.inject({
         method: "POST",
         url: "/internal/git-worktree/prune-metadata",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd: "/etc" },
       });
       expect(outside.statusCode).toBe(400);
@@ -585,7 +583,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/git-pull",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd },
       });
       expect(res.statusCode).toBe(200);
@@ -607,7 +605,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const missing = await app.inject({
         method: "POST",
         url: "/internal/git-pull",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(missing.statusCode).toBe(400);
@@ -615,7 +613,7 @@ describe("internal routes: git worktree and branch operations", () => {
       const outside = await app.inject({
         method: "POST",
         url: "/internal/git-pull",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { cwd: "/etc" },
       });
       expect(outside.statusCode).toBe(400);
@@ -653,7 +651,7 @@ describe("internal routes: git worktree and branch operations", () => {
       app.inject({
         method: "POST",
         url,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload,
       });
 

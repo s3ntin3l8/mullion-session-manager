@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { closeDb } from "../../src/db/client.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
 
 const tmpDb = path.join(os.tmpdir(), `skills-test-${process.pid}.db`);
 process.env.DATABASE_URL = `file:${tmpDb}`;
@@ -432,9 +433,8 @@ describe("skills routes", () => {
       const prevEnv: Record<string, string | undefined> = {};
       const agentEnv = {
         MULLION_ROLE: "agent",
-        MULLION_AGENT_TOKEN: "skills-remote-token",
         PROJECTS_ROOTS: projectsRoots,
-        SESSIONS_DIR: uniqueSessionsDir("skills"),
+        ...pairedAgentEnv(uniqueSessionsDir("skills")),
       };
       for (const key of Object.keys(agentEnv)) {
         prevEnv[key] = process.env[key];
@@ -584,7 +584,7 @@ describe("skills routes", () => {
         url: `/api/projects/${project.json().id}/skills`,
       });
       expect(res.statusCode).toBe(503);
-      expect(res.json().message).toBe("Host rejected the request — check its agent token");
+      expect(res.json().message).toBe("Host rejected the request — re-pair it in Settings → Hosts");
 
       await primary.close();
       await agentApp.close();

@@ -1,5 +1,6 @@
 import type * as HostCapabilities from "../../src/services/host-capabilities.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { seedAgentIdentity } from "../helpers/internal-routes.js";
 // Must come before any import below that could itself trigger loading
 // "node-pty"/"node:child_process" — see mock-pty.ts's header comment.
 import { createNodePtyMock } from "../helpers/mock-pty.js";
@@ -15,6 +16,7 @@ import { HostUnreachableError } from "../../src/services/remote-host-errors.js";
 import { insertDevice, listDeviceRows } from "../../src/services/device-store.js";
 import type { IosEngine, IosEngineSpec } from "../../src/services/ios-device.js";
 import type { DeviceVideoPacket } from "../../src/services/device-drivers/types.js";
+import { agentAuth } from "../helpers/agent-identity.js";
 
 // Creating, placing, running and tearing down an iOS Simulator device through
 // the real entry points (#1943). The engine is a fake driver behind
@@ -161,7 +163,7 @@ describe("iOS Simulator devices (#1943)", () => {
       "DEVICE_IOS_ENABLED",
       "DEVICE_IDB_COMPANION_PATH",
       "MULLION_ROLE",
-      "MULLION_AGENT_TOKEN",
+      "MULLION_PRIMARY_URL",
     ]) {
       delete process.env[key];
     }
@@ -466,7 +468,6 @@ describe("iOS Simulator devices (#1943)", () => {
   });
 
   describe("the agent's own routes", () => {
-    const auth = { authorization: "Bearer secret-agent-token" };
     const spec = {
       id: "5",
       kind: "emulator",
@@ -481,7 +482,7 @@ describe("iOS Simulator devices (#1943)", () => {
 
     beforeEach(() => {
       process.env.MULLION_ROLE = "agent";
-      process.env.MULLION_AGENT_TOKEN = "secret-agent-token";
+      seedAgentIdentity();
     });
 
     it("reports ios, spawns the simulator and tears it down through the engine", async () => {
@@ -489,14 +490,14 @@ describe("iOS Simulator devices (#1943)", () => {
       const kinds = await app.inject({
         method: "GET",
         url: "/internal/devices/kinds",
-        headers: auth,
+        headers: agentAuth(app),
       });
       expect(kinds.json().platforms).toContain("ios");
 
       const spawned = await app.inject({
         method: "POST",
         url: "/internal/devices",
-        headers: auth,
+        headers: agentAuth(app),
         payload: spec,
       });
       expect(spawned.statusCode).toBe(200);
@@ -506,14 +507,14 @@ describe("iOS Simulator devices (#1943)", () => {
       const live = await app.inject({
         method: "GET",
         url: "/internal/devices/live",
-        headers: auth,
+        headers: agentAuth(app),
       });
       expect(live.json().devices).toHaveLength(1);
 
       const stop = await app.inject({
         method: "POST",
         url: "/internal/devices/5/terminate",
-        headers: auth,
+        headers: agentAuth(app),
         payload: { kind: "emulator", platform: "ios" },
       });
       expect(stop.statusCode).toBe(204);
@@ -527,7 +528,7 @@ describe("iOS Simulator devices (#1943)", () => {
       const noUdid = await app.inject({
         method: "POST",
         url: "/internal/devices",
-        headers: auth,
+        headers: agentAuth(app),
         payload: { ...spec, udid: null },
       });
       expect(noUdid.statusCode).toBe(400);
@@ -537,7 +538,7 @@ describe("iOS Simulator devices (#1943)", () => {
       const off = await app.inject({
         method: "POST",
         url: "/internal/devices",
-        headers: auth,
+        headers: agentAuth(app),
         payload: spec,
       });
       expect(off.statusCode).toBe(400);
@@ -551,20 +552,20 @@ describe("iOS Simulator devices (#1943)", () => {
       const ok = await app.inject({
         method: "GET",
         url: `/internal/ws/device/5?kind=emulator&platform=ios&udid=${UDID}`,
-        headers: auth,
+        headers: agentAuth(app),
       });
       expect(ok.statusCode).not.toBe(400); // upgrade required
 
       const noUdid = await app.inject({
         method: "GET",
         url: "/internal/ws/device/5?kind=emulator&platform=ios",
-        headers: auth,
+        headers: agentAuth(app),
       });
       expect(noUdid.statusCode).toBe(400);
       const badPlatform = await app.inject({
         method: "GET",
         url: "/internal/ws/device/5?kind=emulator&platform=windows",
-        headers: auth,
+        headers: agentAuth(app),
       });
       expect(badPlatform.statusCode).toBe(400);
 
@@ -572,7 +573,7 @@ describe("iOS Simulator devices (#1943)", () => {
       const off = await app.inject({
         method: "GET",
         url: `/internal/ws/device/5?kind=emulator&platform=ios&udid=${UDID}`,
-        headers: auth,
+        headers: agentAuth(app),
       });
       expect(off.statusCode).toBe(400);
       expect(off.json().message).toMatch(/iOS Simulator is not available/);

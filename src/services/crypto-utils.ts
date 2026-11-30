@@ -4,9 +4,9 @@ import crypto from "node:crypto";
  * Constant-time token compare — crypto.timingSafeEqual throws on unequal
  * lengths, so the length check that guards it is an unavoidable, accepted
  * side channel (the token's length, not its content) for a long random
- * shared secret. Shared by every in-process bearer-token gate: the
- * agent-role internal API (src/routes/internal.ts) and the primary's own
- * optional auth gate (src/plugins/auth.ts) — see MULLION_AGENT_TOKEN and
+ * shared secret. Shared by every in-process token gate: the agent-role
+ * internal API's channel replay token (src/services/internal-agent-auth.ts)
+ * and the primary's own optional auth gate (src/plugins/auth.ts) — see
  * MULLION_AUTH_TOKEN in src/plugins/env.ts.
  *
  * **Fixed-length tokens only (issue #1059).** Every caller MUST present a

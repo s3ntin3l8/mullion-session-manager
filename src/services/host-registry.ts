@@ -86,7 +86,7 @@ export interface HostSummary {
   // stored): "legacy-agent" is an agent without a machine identity that the
   // primary has to dial at its stored address, "manual-token" is a row written
   // before #3617 that still carries a static per-host token (auth_token_enc,
-  // MULLION_AGENT_TOKEN) and no machine identity — historical: nothing
+  // the old static agent token) and no machine identity — historical: nothing
   // authenticates with that token any more. Nothing is refused on this flag
   // itself — the legacy entry points (POST /api/hosts and fleet-secret
   // enrollment) were removed in issue #3535 and the per-host token claim in
@@ -173,7 +173,7 @@ export function hasLiveMachineIdentity(
  * change:
  *
  * - a row that carries a static per-host token of its own is a
- *   "manual-token" host — its agent authenticates with MULLION_AGENT_TOKEN,
+ *   "manual-token" host — its agent authenticated with the old static token,
  *   a credential that never expires and cannot be renewed;
  * - a row with NO token of its own and no machine identity is a
  *   "legacy-agent" host — the primary has to dial it at the address it
@@ -522,6 +522,10 @@ const MACHINE_CREDENTIAL_GRACE_MS = SESSION_TTL_MS;
 // session unconditionally: registration and renewal are the same
 // operation here, just reached via different auth paths (see
 // routes/enrollment.ts).
+//
+// Issue #3618: no agent reads `sessionSecret` any more (the inbound signature
+// it keyed is gone), so it is dead credential material on the wire. It is
+// removed together with the session columns in #3619.
 function issueSession(app: FastifyInstance, hostId: string): HostRegistration {
   const sessionId = crypto.randomBytes(32).toString("hex");
   const sessionSecret = crypto.randomBytes(32).toString("hex");

@@ -5,18 +5,18 @@ import fs from "node:fs";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { RemoteHostClient } from "../../src/services/remote-host-client.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
+import { agentAuth } from "../helpers/agent-identity.js";
 
 // The agent's GET /internal/fs/dirs (the proxy target of the primary's
 // GET /api/fs/dirs?hostId=…) and the RemoteHostClient method that calls it.
-const TOKEN = "fs-dirs-agent-token";
-const headers = { authorization: `Bearer ${TOKEN}` };
 
 describe("GET /internal/fs/dirs (agent role)", () => {
   let dir: string;
 
   beforeAll(() => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = TOKEN;
+    seedAgentIdentity();
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "internal-fs-dirs-")));
     fs.mkdirSync(path.join(dir, "child"));
     fs.writeFileSync(path.join(dir, "file.txt"), "x");
@@ -24,7 +24,7 @@ describe("GET /internal/fs/dirs (agent role)", () => {
 
   afterAll(() => {
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
     fs.rmSync(dir, { recursive: true, force: true });
     closeDb();
   });
@@ -34,7 +34,7 @@ describe("GET /internal/fs/dirs (agent role)", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/fs/dirs?path=${encodeURIComponent(dir)}`,
-      headers,
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().directories).toEqual([{ name: "child", path: path.join(dir, "child") }]);
@@ -46,13 +46,13 @@ describe("GET /internal/fs/dirs (agent role)", () => {
     const missing = await app.inject({
       method: "GET",
       url: `/internal/fs/dirs?path=${encodeURIComponent("/definitely/not/here")}`,
-      headers,
+      headers: agentAuth(app),
     });
     expect(missing.statusCode).toBe(404);
     const relative = await app.inject({
       method: "GET",
       url: "/internal/fs/dirs?path=relative",
-      headers,
+      headers: agentAuth(app),
     });
     expect(relative.statusCode).toBe(400);
     await app.close();

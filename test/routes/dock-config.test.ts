@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { closeDb } from "../../src/db/client.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
 
 const tmpDb = path.join(os.tmpdir(), `dock-config-test-${process.pid}.db`);
 process.env.DATABASE_URL = `file:${tmpDb}`;
@@ -337,13 +338,12 @@ describe("dock-config routes", () => {
   // one thing that's non-negotiable here is that a remote-hosted project's
   // write must land on THAT host's filesystem, never the primary's.
   describe("remote host", () => {
-    async function startAgent(token: string) {
+    async function startAgent() {
       const prevEnv: Record<string, string | undefined> = {};
       const agentEnv = {
         MULLION_ROLE: "agent",
-        MULLION_AGENT_TOKEN: token,
         PROJECTS_ROOTS: os.tmpdir(),
-        SESSIONS_DIR: uniqueSessionsDir("dock-config"),
+        ...pairedAgentEnv(uniqueSessionsDir("dock-config")),
       };
       for (const key of Object.keys(agentEnv)) {
         prevEnv[key] = process.env[key];
@@ -378,7 +378,7 @@ describe("dock-config routes", () => {
     // not just echoed.
     it("a remote-hosted project's write round-trips through its own host, not a local no-op", async () => {
       const token = "dock-config-remote-token";
-      const { agentApp, port } = await startAgent(token);
+      const { agentApp, port } = await startAgent();
 
       const primary = await buildApp();
       const host = await seedHostResponse(primary, {
@@ -425,7 +425,7 @@ describe("dock-config routes", () => {
 
     it("forwards the agent's real 400 (duplicate ids) instead of a generic 503", async () => {
       const token = "dock-config-remote-token-2";
-      const { agentApp, port } = await startAgent(token);
+      const { agentApp, port } = await startAgent();
 
       const primary = await buildApp();
       const host = await seedHostResponse(primary, {
@@ -463,7 +463,7 @@ describe("dock-config routes", () => {
     });
 
     it("folds the agent's real 401 (wrong token) into 503, not a raw 401", async () => {
-      const { agentApp, port } = await startAgent("the-real-agent-token");
+      const { agentApp, port } = await startAgent();
 
       const primary = await buildApp();
       const host = await seedHostResponse(primary, {
@@ -491,7 +491,7 @@ describe("dock-config routes", () => {
         payload: { controls: [{ id: "x", title: "X", command: "echo x" }] },
       });
       expect(res.statusCode).toBe(503);
-      expect(res.json().message).toBe("Host rejected the request — check its agent token");
+      expect(res.json().message).toBe("Host rejected the request — re-pair it in Settings → Hosts");
 
       await primary.close();
       await agentApp.close();

@@ -89,7 +89,6 @@ describe("agentEnrollmentPlugin", () => {
     delete process.env.PROJECTS_ROOTS;
     delete process.env.SESSIONS_DIR;
     delete process.env.MULLION_HOME;
-    delete process.env.MULLION_AGENT_TOKEN;
   });
 
   it("registers on boot via the real onReady hook and sets app.agentSession", async () => {
@@ -323,22 +322,6 @@ describe("agentEnrollmentPlugin", () => {
     }
   });
 
-  it("is a no-op for an agent with only a static MULLION_AGENT_TOKEN configured (today's flow, unchanged)", async () => {
-    delete process.env.MULLION_PRIMARY_URL;
-    process.env.MULLION_AGENT_TOKEN = "static-token";
-
-    const app = await buildApp();
-    try {
-      await app.ready();
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(app.agentSession).toBeUndefined();
-    } finally {
-      delete process.env.MULLION_AGENT_TOKEN;
-      await app.close();
-    }
-  });
-
   // Independent review, PR #528: a registration call in flight when
   // app.close() runs must not resurrect app.agentSession (or arm a new
   // renewal timer) once it eventually resolves — onClose already declared
@@ -451,37 +434,6 @@ describe("agentEnrollmentPlugin", () => {
           machineCredential: "a1".repeat(32),
         });
         expect(body.token).toBeUndefined();
-      } finally {
-        await app.close();
-      }
-    });
-
-    it("refreshes a ROTATED static MULLION_AGENT_TOKEN on resume, so the inbound gate accepts the primary again", async () => {
-      // A manual-token-only agent: it never calls out to the primary, so it
-      // has no session to renew — but the primary presents ITS token to this
-      // agent, and the inbound gate (routes/internal.ts) compares it against
-      // app.config. A rotated token would leave the agent unable to serve
-      // the primary until it restarted.
-      delete process.env.MULLION_PRIMARY_URL;
-      process.env.MULLION_AGENT_TOKEN = "static-token-1";
-      fs.writeFileSync(
-        path.join(mullionHome, ".env"),
-        "MULLION_AGENT_TOKEN=static-token-2\n", // pragma: allowlist secret
-        "utf8",
-      );
-
-      const app = await buildApp();
-      try {
-        await app.ready();
-        expect(app.config.MULLION_AGENT_TOKEN).toBe("static-token-1");
-
-        fireResume();
-
-        await waitUntil(() => app.config.MULLION_AGENT_TOKEN === "static-token-2", 5000);
-        expect(app.config.MULLION_AGENT_TOKEN).toBe("static-token-2");
-        // A static-token agent never calls out — the refresh is entirely
-        // local.
-        expect(fetchMock).not.toHaveBeenCalled();
       } finally {
         await app.close();
       }

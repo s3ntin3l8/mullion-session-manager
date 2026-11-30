@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildApp } from "../../src/app.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 
 describe("GET /health", () => {
   it("returns healthy status", async () => {
@@ -29,7 +30,7 @@ describe("GET /ready", () => {
   // (see health.ts's `if (app.db)` guard).
   it("returns ready on the agent role, which has no app.db", async () => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "health-test-agent-token";
+    seedAgentIdentity();
     process.env.PROJECTS_ROOTS = "/tmp";
     try {
       const app = await buildApp();
@@ -42,7 +43,7 @@ describe("GET /ready", () => {
       await app.close();
     } finally {
       delete process.env.MULLION_ROLE;
-      delete process.env.MULLION_AGENT_TOKEN;
+      clearAgentIdentity();
       delete process.env.PROJECTS_ROOTS;
     }
   });

@@ -61,8 +61,8 @@ Environment=MULLION_SERVICE_UNIT=%n
 # release dir (e.g. /home/alice/opt/mullion/.env), since `current` is
 # re-pointed wholesale on every update. Real secrets/config belong in a real
 # .env file, not committed — see docs/multi-host.md for what this file
-# needs (MULLION_ROLE=agent plus either the self-registration variables or
-# a manually pre-provisioned MULLION_AGENT_TOKEN).
+# needs (MULLION_ROLE=agent plus MULLION_PRIMARY_URL, with the host paired
+# so agent-identity.json exists under SESSIONS_DIR).
 EnvironmentFile=/home/CHANGEME/opt/mullion/.env
 
 Restart=on-failure

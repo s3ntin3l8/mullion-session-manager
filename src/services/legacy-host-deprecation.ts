@@ -61,6 +61,28 @@ export function warnLegacyEnrollmentSecretAtBoot(
   emitOnce(app, LEGACY_ENROLLMENT_SECRET_WARNING);
 }
 
+/** What an agent logs at startup when the removed static agent token is still set. */
+export const LEGACY_AGENT_TOKEN_NOTICE =
+  "MULLION_AGENT_TOKEN is set, but the static agent token has been removed and is ignored — " +
+  "the primary reaches this agent only over its outbound channel. Remove the line from .env; " +
+  "pair the host (MULLION_AGENT_PAIRING_CODE_STDIN=1) if it has no machine identity.";
+
+/**
+ * Issue #3618 — boot-time notice when the removed static agent token is
+ * still present in an agent's `.env` file or process environment. The key is
+ * no longer in `src/plugins/env.ts`, so a leftover line is simply ignored;
+ * this only tells the operator why. Never logs the value.
+ */
+export function warnLegacyAgentTokenAtBoot(
+  app: FastifyInstance,
+  dotenvOverrides: NodeJS.Dict<string>,
+): void {
+  if (app.config.MULLION_ROLE !== "agent") return;
+  const token = dotenvOverrides.MULLION_AGENT_TOKEN ?? process.env.MULLION_AGENT_TOKEN ?? "";
+  if (token.trim() === "") return;
+  emitOnce(app, LEGACY_AGENT_TOKEN_NOTICE);
+}
+
 /**
  * Issue #3578 — boot-time notice when any host row is still on a deprecated
  * connection path (`legacy-agent` or `manual-token`).

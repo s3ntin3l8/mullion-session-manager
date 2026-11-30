@@ -14,6 +14,8 @@ import {
   IOS_DISABLED_REASON,
   IOS_XCODE_REASON,
 } from "../../src/services/device-kinds.js";
+import { seedAgentIdentity } from "../helpers/internal-routes.js";
+import { agentAuth } from "../helpers/agent-identity.js";
 
 // GET /internal/devices/kinds (#3510): a macOS agent that cannot run the iOS
 // Simulator says why, one reason per setting to change. No real systemd-run,
@@ -40,7 +42,6 @@ vi.mock("../../src/services/host-capabilities.js", async (importOriginal) => {
 });
 
 const tmpDb = path.join(os.tmpdir(), `internal-devices-kinds-test-${process.pid}.db`);
-const auth = { authorization: "Bearer secret-agent-token" };
 
 describe("GET /internal/devices/kinds — why iOS is unavailable", () => {
   let originalPlatform: NodeJS.Platform;
@@ -55,7 +56,7 @@ describe("GET /internal/devices/kinds — why iOS is unavailable", () => {
     fs.writeFileSync(companion, "#!/bin/sh\n", { mode: 0o755 });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "secret-agent-token";
+    seedAgentIdentity();
     process.env.DEVICE_ENABLED = "true";
     process.env.DEVICE_IOS_ENABLED = "true";
     process.env.DEVICE_IDB_COMPANION_PATH = companion;
@@ -70,7 +71,7 @@ describe("GET /internal/devices/kinds — why iOS is unavailable", () => {
     for (const key of [
       "DATABASE_URL",
       "MULLION_ROLE",
-      "MULLION_AGENT_TOKEN",
+      "MULLION_PRIMARY_URL",
       "DEVICE_ENABLED",
       "DEVICE_IOS_ENABLED",
       "DEVICE_IDB_COMPANION_PATH",
@@ -87,7 +88,7 @@ describe("GET /internal/devices/kinds — why iOS is unavailable", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/devices/kinds",
-        headers: auth,
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       return res.json();

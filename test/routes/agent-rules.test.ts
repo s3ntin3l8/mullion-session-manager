@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { closeDb } from "../../src/db/client.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
 
 const tmpDb = path.join(os.tmpdir(), `agent-rules-test-${process.pid}.db`);
 process.env.DATABASE_URL = `file:${tmpDb}`;
@@ -254,9 +255,8 @@ describe("agent-rules routes", () => {
       const prevEnv: Record<string, string | undefined> = {};
       const agentEnv = {
         MULLION_ROLE: "agent",
-        MULLION_AGENT_TOKEN: "agent-rules-remote-token",
         PROJECTS_ROOTS: os.tmpdir(),
-        SESSIONS_DIR: uniqueSessionsDir("agent-rules"),
+        ...pairedAgentEnv(uniqueSessionsDir("agent-rules")),
       };
       for (const key of Object.keys(agentEnv)) {
         prevEnv[key] = process.env[key];
@@ -305,7 +305,7 @@ describe("agent-rules routes", () => {
 
     // Independent review, PR #458 — forwardHostRequestError used to forward
     // ANY 4xx verbatim, including a 401 from the agent's own bearer-token
-    // check (e.g. a rotated MULLION_AGENT_TOKEN). That reads to a browser
+    // check (e.g. a mismatched channel token). That reads to a browser
     // like "you need to log in," which it isn't — it's a host misconfigured
     // problem, folded into 503 instead. The genuinely request-specific 400
     // case above is still forwarded as-is.
@@ -313,9 +313,8 @@ describe("agent-rules routes", () => {
       const prevEnv: Record<string, string | undefined> = {};
       const agentEnv = {
         MULLION_ROLE: "agent",
-        MULLION_AGENT_TOKEN: "the-real-agent-token",
         PROJECTS_ROOTS: os.tmpdir(),
-        SESSIONS_DIR: uniqueSessionsDir("agent-rules"),
+        ...pairedAgentEnv(uniqueSessionsDir("agent-rules")),
       };
       for (const key of Object.keys(agentEnv)) {
         prevEnv[key] = process.env[key];
@@ -364,7 +363,7 @@ describe("agent-rules routes", () => {
       // must not leak through verbatim — only this route's own friendly
       // 503 wording.
       expect(res.json().message).not.toMatch(/invalid or missing/);
-      expect(res.json().message).toBe("Host rejected the request — check its agent token");
+      expect(res.json().message).toBe("Host rejected the request — re-pair it in Settings → Hosts");
 
       await primary.close();
       await agentApp.close();

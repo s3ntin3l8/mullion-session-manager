@@ -97,8 +97,7 @@ async function createProjectPreview(
   return res.json().slug as string;
 }
 
-// Finding AS10 — direct unit test of the tracker class, same reasoning
-// nonce-store.test.ts applies to NonceStore's own MAX_NONCES tests: driving
+// Finding AS10 — direct unit test of the tracker class: driving
 // PREVIEW_TRACKER_MAX_ENTRIES + 1 real HTTP requests through app.inject()
 // just to exercise the cap would make this impractically slow. No app/DB
 // setup needed at all — FixedWindowCounter has no Fastify dependency.
@@ -152,8 +151,7 @@ describe("FixedWindowCounter (finding AS10)", () => {
   });
 
   it("sweep drops entries whose window has fully expired", () => {
-    // windowMs is bound once, per-instance (unlike NonceStore's per-call
-    // TTL) — so "expired" vs "still-live" here is a difference in *when*
+    // windowMs is bound once, per-instance — so "expired" vs "still-live" here is a difference in *when*
     // each key was first hit, not a different TTL per key.
     const counter = new FixedWindowCounter(1_000);
     const t0 = 1_000_000;

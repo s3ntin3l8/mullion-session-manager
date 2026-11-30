@@ -11,6 +11,8 @@ import type * as ChildProcess from "node:child_process";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 import { PREVIEW_COOKIE_NAME } from "../../src/services/preview-auth.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { agentAuth, pairedAgentEnv } from "../helpers/agent-identity.js";
+import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 
 // Two real buildApp() instances in one process — a primary (issue #28's own
 // preview proxy) and an agent (issue #26) — proving the whole two-hop
@@ -182,7 +184,7 @@ describe("multi-host preview proxy (issue #28 phase 6)", () => {
 
     agent = await buildAndListen({
       MULLION_ROLE: "agent",
-      MULLION_AGENT_TOKEN: AGENT_TOKEN,
+      ...pairedAgentEnv(uniqueSessionsDir("multi-host-preview-agent")),
       PROJECTS_ROOTS: os.tmpdir(),
     });
     primary = await buildAndListen({
@@ -512,7 +514,7 @@ describe("multi-host preview proxy (issue #28 phase 6)", () => {
     for (const url of ["javascript:bad", "http://169.254.169.254/"]) {
       const result = await agent.app.inject({
         url: `/internal/configured-preview?${new URLSearchParams({ url })}`,
-        headers: { authorization: `Bearer ${AGENT_TOKEN}` },
+        headers: agentAuth(agent.app),
       });
       expect(result.statusCode).toBe(400);
     }

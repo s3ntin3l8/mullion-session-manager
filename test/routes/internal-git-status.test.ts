@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
 } from "../helpers/internal-routes.js";
 import os from "node:os";
 import path from "node:path";
@@ -22,8 +22,6 @@ vi.mock("../../src/services/bundle-sync.js", () => bundleSyncHarness.mockModule(
 const { buildApp } = await import("../../src/app.js");
 const { clearAgentsCacheForTests } = await import("../../src/services/agent-detect.js");
 const { gitEnv } = await import("../../src/services/git-env.js");
-
-const TOKEN = INTERNAL_TEST_TOKEN;
 
 describe("internal routes: git status, diff, branch, and repo", () => {
   const env = createInternalAgentEnv();
@@ -48,7 +46,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/github-repo?cwd=${encodeURIComponent(cwd)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ owner: "s3ntin3l8", repo: "mullion-session-manager" });
@@ -68,7 +66,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/github-repo?cwd=${encodeURIComponent(path.join(bareRoot, "bare-repo"))}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toBeNull();
@@ -83,7 +81,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const missing = await app.inject({
       method: "GET",
       url: "/internal/github-repo",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(missing.statusCode).toBe(400);
 
@@ -91,7 +89,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const outside = await app.inject({
       method: "GET",
       url: `/internal/github-repo?cwd=${encodeURIComponent(outsideRoots)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(outside.statusCode).toBe(400);
 
@@ -107,7 +105,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/git-branch?cwd=${encodeURIComponent(cwd)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toBe("main");
@@ -119,7 +117,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const missing = await app.inject({
       method: "GET",
       url: "/internal/git-branch",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(missing.statusCode).toBe(400);
 
@@ -127,7 +125,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const outside = await app.inject({
       method: "GET",
       url: `/internal/git-branch?cwd=${encodeURIComponent(outsideRoots)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(outside.statusCode).toBe(400);
 
@@ -156,7 +154,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/git-status?cwd=${encodeURIComponent(cwd)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     // { isRepo, status } — not a bare GitStatus — so the primary can tell
@@ -188,7 +186,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
       app.inject({
         method: "GET",
         url: `/internal/git-status?cwd=${encodeURIComponent(cwd)}&fresh=1`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
 
     const broken = (await get()).json();
@@ -213,7 +211,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/git-status?cwd=${encodeURIComponent(notARepo)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ isRepo: false, status: null });
@@ -228,7 +226,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const missing = await app.inject({
       method: "GET",
       url: "/internal/git-status",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(missing.statusCode).toBe(400);
 
@@ -236,7 +234,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const outside = await app.inject({
       method: "GET",
       url: `/internal/git-status?cwd=${encodeURIComponent(outsideRoots)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(outside.statusCode).toBe(400);
 
@@ -266,7 +264,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/git-diff?cwd=${encodeURIComponent(cwd)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     // { isRepo, stats } — same shape as /internal/git-status's own
@@ -300,7 +298,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
       app.inject({
         method: "GET",
         url: `/internal/git-diff?cwd=${encodeURIComponent(cwd)}${qs}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
 
     expect((await get()).json().stats.workflowFiles).toEqual([]);
@@ -337,7 +335,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
       app.inject({
         method: "GET",
         url: `/internal/git-diff?cwd=${encodeURIComponent(cwd)}${qs}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
 
     // No origin/* ref yet: AUTO resolves to nothing.
@@ -361,7 +359,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/git-diff?cwd=${encodeURIComponent(notARepo)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ isRepo: false, stats: null });
@@ -376,7 +374,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const missing = await app.inject({
       method: "GET",
       url: "/internal/git-diff",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(missing.statusCode).toBe(400);
 
@@ -384,7 +382,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const outside = await app.inject({
       method: "GET",
       url: `/internal/git-diff?cwd=${encodeURIComponent(outsideRoots)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(outside.statusCode).toBe(400);
 
@@ -414,7 +412,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/git-branches?cwd=${encodeURIComponent(cwd)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     const body = res.json();
@@ -451,8 +449,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const previousRoots = process.env.PROJECTS_ROOTS;
     process.env.PROJECTS_ROOTS = repoRoot;
     const app = await buildApp();
-    const get = (url: string) =>
-      app.inject({ method: "GET", url, headers: { authorization: `Bearer ${TOKEN}` } });
+    const get = (url: string) => app.inject({ method: "GET", url, headers: agentAuth(app) });
     const q = encodeURIComponent(cwd);
 
     const log = await get(`/internal/git-log?cwd=${q}&limit=5&scope=head`);
@@ -539,7 +536,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/git-branches?cwd=${encodeURIComponent(cwd)}&detail=1`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     const body = res.json();
@@ -558,7 +555,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const missing = await app.inject({
       method: "GET",
       url: "/internal/git-branches",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(missing.statusCode).toBe(400);
 
@@ -566,7 +563,7 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     const outside = await app.inject({
       method: "GET",
       url: `/internal/git-branches?cwd=${encodeURIComponent(outsideRoots)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(outside.statusCode).toBe(400);
 

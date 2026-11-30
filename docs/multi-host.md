@@ -18,13 +18,15 @@ binary to install. The role flag changes what the process does at startup
 - **`agent`** — a stripped-down, DB-less process. No `dbPlugin`, no
   `staticPlugin` (there's no frontend to serve), none of the DB-backed
   routes. It registers only `PtyManager` (so it can spawn/attach terminal
-  sessions on that host) and a token/session-gated internal API
-  (`src/routes/internal.ts`) that the primary calls to control it. An agent
-  refuses to boot at all unless it has a path to a shared credential —
-  either `MULLION_AGENT_TOKEN` (manual), or `MULLION_PRIMARY_URL` with a
+  sessions on that host) and an internal API (`src/routes/internal.ts`) that
+  the primary calls to control it — only over the outbound channel the agent
+  opens, whose replayed requests carry a process-local token (issue #3618).
+  An agent refuses to boot at all unless it has `MULLION_PRIMARY_URL` with a
   paired `agent-identity.json` (redeemed once from a one-time pairing code,
-  see below) — see `src/app.ts`'s fail-closed check. There is no bootstrap
-  token in the environment any more (issue #3577).
+  see below) — see `src/app.ts`'s fail-closed check. There is no static agent
+  token (issue #3618) and no bootstrap token (issue #3577); a leftover
+  `MULLION_AGENT_TOKEN=` line in an agent's `.env` is ignored, with one
+  startup notice.
 
 The primary never parses or trusts anything about a remote host beyond that
 internal API; from the primary's point of view, a session either runs on its
@@ -55,7 +57,7 @@ the agent-side `MULLION_ENROLLMENT_TOKEN` bootstrap in issue #3577.)
 A pairing code is the only way an agent obtains an identity. `install.sh`
 redeems it once into `$SESSIONS_DIR/agent-identity.json`; the agent's `.env`
 then needs only the primary's address (and the usual role settings), with
-**no `MULLION_AGENT_TOKEN` at all**:
+no token of any kind:
 
 ```bash
 MULLION_ROLE=agent
@@ -78,11 +80,11 @@ Set `MULLION_AGENT_ADVERTISE_URL` only for a primary that must dial this agent.
 On boot the agent presents `{hostId, machineCredential}` from
 `agent-identity.json` to the primary's register endpoint. The primary issues a
 short-lived session (`session_id`, 24 h TTL, expiry enforced on renewal too —
-not just advisory) that becomes the agent's _inbound_ credential from then
-on. A `session_secret` is issued and stored alongside it — the HMAC signing
-key that every request covered by "Request signing" below is signed with;
-unlike `session_id`, it's never re-sent after issuance or presented as a
-request credential itself.
+not just advisory). Since issue #3618 the session authenticates nothing
+inbound: it paces the agent's renewals (which rotate the machine credential)
+and authenticates its best-effort deregistration on shutdown. The primary
+still sends a `session_secret` with it for agents one release behind; the
+agent ignores it.
 The agent renews its session at ~50% of its TTL. If a renewal fails
 transiently (a 5xx, a network blip) it re-runs the full registration call with
 retry/backoff, so a briefly-down primary never blocks the agent's own boot; a
@@ -101,7 +103,7 @@ shipped yet; the data is there for a follow-up to render it.
 An agent that has registered once keeps a **persistent machine identity**
 that does not depend on its URL. Redeeming a pairing code issues a **machine
 credential** bound to the host's id: a long-lived, renewable secret, stored
-encrypted and kept apart from the 24 h request-signing session. It is
+encrypted and kept apart from the 24 h registration session. It is
 returned **exactly once** in `machine_credential`.
 
 - **State file.** The agent writes `{hostId, machineCredential}` to
@@ -456,7 +458,7 @@ Use the **Add host** pairing flow (Settings → Hosts → **Add host** → _Gene
 | Legacy kind                                               | Status / What it is                                                                                                                                                  | Replace it with                                                                                                                                                                     |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **legacy agent**                                          | an agent without a machine identity, so the primary has to dial it at the address it stored (`hosts.base_url`) — unreachable off the primary's network               | **Upgrade the agent to v0.3.59 or later** and set `MULLION_PRIMARY_URL`, so it registers with a machine identity — or replace the host with one paired from a one-time pairing code |
-| **manual-token host** (`MULLION_AGENT_TOKEN`)             | **entry point removed** (`POST /api/hosts` is 404); an agent with only a static per-host token cannot register (`401`); existing rows stay listed as `needs re-pair` | **Replace the static token with a one-time pairing code**: mint a code and redeem it on the agent, so it holds a machine identity (a host-bound code keeps the same host row)       |
+| **manual-token host** (static agent token)                | **entry point removed** (`POST /api/hosts` is 404); an agent with only a static per-host token cannot register (`401`); existing rows stay listed as `needs re-pair` | **Replace the static token with a one-time pairing code**: mint a code and redeem it on the agent, so it holds a machine identity (a host-bound code keeps the same host row)       |
 | **fleet-secret enrollment** (`MULLION_ENROLLMENT_SECRET`) | **removed** (`POST /api/internal/register` answers 401 and creates no host row)                                                                                      | **Automation tokens** (see "Automation tokens" above) or the **Add host** pairing flow, which mint one-off pairing codes                                                            |
 
 **How to move a host that is already on the list.** The row menu's _Re-pair_
@@ -477,7 +479,7 @@ entry is available for these hosts in Settings → Hosts:
   `MULLION_PRIMARY_URL` set in the agent's `.env`, because the redeem dials out
   to the primary), or install a current agent with that pairing code. The same
   row then holds a machine identity and the static token is no longer used;
-  drop `MULLION_AGENT_TOKEN` from the agent's `.env`. An unbound code (the
+  drop the old static agent-token line from the agent's `.env`. An unbound code (the
   _Generate pairing code_ button) creates a _new_ host row instead — remove
   the old one with _Delete host_.
 
@@ -505,7 +507,7 @@ automation token) and redeem it on the agent.
 **What stops working in the next release.** The release after this one removes:
 
 - **Inbound dialling** by the primary of a stored `baseUrl`
-- **The static `MULLION_AGENT_TOKEN` gate**
+- **The static agent-token gate**
 
 **Who is affected:** any host row with a non-null `deprecatedKind`
 (`legacy-agent` or `manual-token`, shown as `"needs re-pair"` in the UI and
@@ -1131,13 +1133,12 @@ operator knows _"mac-mini"_, not _"3f2a9c1e-…"_.
 
 ## Treat agent credentials like credentials
 
-Whichever path an agent uses, its inbound credential — `MULLION_AGENT_TOKEN`
-for a manually-registered host, or the primary-issued session for a
-self-registered one — gates `/internal/ws/attach`, which runs
-`${SHELL} -lc "<command>"` for any request bearing a valid one: a leaked
-credential is arbitrary command execution on that host. For manual tokens,
-generate them with real entropy (`openssl rand -hex 32`) and use a different
-one per agent. A pairing code is one-time and is never an inbound bearer
+An agent accepts `/internal/*` requests — including `/internal/ws/attach`,
+which runs `${SHELL} -lc "<command>"` — only from its own outbound channel
+(issue #3618): the channel is authenticated by the agent's machine credential,
+and its replayed requests carry a token that never leaves the agent process.
+A leaked machine credential still lets someone impersonate the agent to the
+primary, so guard it. A pairing code is one-time and is never an inbound bearer
 credential; the `agent-identity.json` it is redeemed into is long-lived and
 renews itself, so treat it as the durable secret it is — real entropy, an
 owner-only file, and re-pair rather than copy it to another host.
@@ -1525,40 +1526,16 @@ What is specific to them:
   administrator); without it, applying a setup that writes a symlink fails
   with an error saying so.
 
-## Request signing
+## Inbound requests to an agent
 
-Every request the primary sends to a **self-registered** host also carries
-an HMAC-SHA256 signature, keyed on the `session_secret` issued at
-registration alongside `session_id` (see "Self-registration" above) —
-`X-Request-Signature`, `X-Request-Timestamp`, and `X-Request-Nonce`
-headers, covering the method, the exact request path and query string, the
-timestamp, the nonce, and (for most requests) a hash of the body. The agent
-recomputes the same signature on receipt and rejects the request if it
-doesn't match, if the timestamp is more than 30 seconds old or in the
-future (clock drift between hosts, or a stale/replayed request), or if the
-nonce has already been used (a replayed request).
-
-This is **additive**, the same dual-mode-auth invariant every self-
-registration feature in this doc follows: a manually-registered,
-static-token host never signs anything and is completely unaffected —
-signing only ever applies once a session credential (`session_id`) is the
-credential actually presented. A request bearing a session id with no
-signature at all, or a wrong one, is rejected outright; there's no
-"downgrade" path back to unsigned for a session-authenticated request.
-
-A handful of large/streaming request bodies (a remote-hosted preview
-request/response, a file upload) aren't hashed — hashing would mean
-buffering the whole body before auth is decided — but the request's method,
-path, and query string are still covered. The agent independently decides
-which routes fall into this category from the request path alone; nothing
-about that decision is transmitted by the caller, so there's nothing for a
-forged request to tamper with to get a body exempted that shouldn't be.
-
-An agent restart clears its replay-protection state (nonces are in-memory
-only), which re-opens the ±30s window a restart-adjacent request could in
-principle be replayed within — bounded by the same drift check either way,
-and no worse than the fact that a freshly-booted process has no memory of
-anything that happened before it.
+An agent accepts `/internal/*` requests — HTTP routes and WebSocket upgrades
+alike — only from its own outbound channel (issue #3618). The channel is
+authenticated by the agent's machine credential; each request the primary
+sends over it is replayed inside the agent process with a random token that
+process minted at boot and never sends anywhere. The internal API's gate
+accepts that token and nothing else: a static agent token, the registered
+session id, or an HMAC-signed request (the request signing of issue #249) are
+all rejected.
 
 ## Health monitoring
 
@@ -1813,8 +1790,8 @@ Issue [#1721](https://github.com/s3ntin3l8/mullion-session-manager/issues/1721)
 reports its capacity, and the primary keeps it next to the health signal.
 
 **The route.** `GET /internal/capacity` on the agent, behind the same gate as
-every other `/internal/*` route (bearer token plus HMAC signature, or the
-static-Bearer path for a manually-registered host):
+every other `/internal/*` route (reached only over the agent's outbound
+channel):
 
 ```json
 {
@@ -2180,10 +2157,10 @@ build with no matching tag, or a release whose `build-tarball` CI job hasn't
 finished), the Update button is disabled with that reason shown instead of
 attempting an update to nothing.
 
-The request path is the same authenticated, signed internal channel every
-other primary→agent call in this doc already uses:
+The request path is the same authenticated outbound channel every other
+primary→agent call in this doc already uses:
 `POST /internal/updates/apply` and `GET /internal/updates/status` sit behind
-this file's own bearer + (for a registered session) HMAC-signature gate —
+the agent's channel-only internal API gate —
 **not** the primary's unauthenticated-by-default `/api/updates/*` path,
 which relies entirely on `MULLION_AUTH_TOKEN`/OIDC or a reverse-proxy
 gateway being configured. Mounting the literal `/api/updates/*` routes on an
@@ -2414,7 +2391,7 @@ the sidebar project header, pane tabs and session rows — it shows the SAME chi
 "Deprecated host kinds"). The chip text is the shared label; the hover carries
 the detail — whether the agent predates v0.3.59, reports v0.3.59 or later without
 registering a machine identity (`MULLION_PRIMARY_URL` missing or wrong), or
-authenticates with a static `MULLION_AGENT_TOKEN` — along with what to do
+authenticated with the removed static agent token — along with what to do
 (**Re-pair** in Settings → Hosts for a host-bound pairing code, or the Fix steps
 below). Every surface has a hover with the agent's reported version, while only
 the Settings hover also gives the primary's version. The
@@ -2632,9 +2609,9 @@ and what is not yet supported remotely:
   `MULLION_ENROLLMENT_ALLOWED_CIDRS`). This is deliberate (see the design
   notes in `.claude/plans/`), not an oversight — it's what makes zero-touch
   deploys possible; treat the enrollment secret as fleet-wide-admin-grade.
-- No in-app auth on the agent's internal API beyond the bearer token/session
-  credential (plus, for a session credential, the signature described above
-  in "Request signing"); put it behind the same network/VPN boundary you'd
+- The agent's internal API is reachable only over its outbound channel
+  ("Inbound requests to an agent" above); its machine credential is still the
+  durable secret, so keep the host behind the same network/VPN boundary you'd
   use for anything else with shell access.
 - Task Master now works end-to-end against a remote-hosted project (`#484`)
   — issue ingest, claim, work, review with a real diff-stat, promotion to a

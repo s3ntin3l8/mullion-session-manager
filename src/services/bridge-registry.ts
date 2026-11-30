@@ -340,7 +340,7 @@ function findLiveSession(
  * rotateSession's own null case (401), so the helper's retry logic can
  * fall back to prompting for a fresh pairing code — there's no bootstrap
  * credential left to silently fall back to once a session is lost, unlike
- * an agent host's MULLION_AGENT_TOKEN.
+ * an agent host's machine identity.
  *
  * Presenting the current id rotates it and keeps the superseded id valid
  * (as `prevSessionIdEnc`) until the new one is first used. Presenting the

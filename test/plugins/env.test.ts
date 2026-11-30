@@ -3,11 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildApp } from "../../src/app.js";
-import {
-  loadDotenvOverrides,
-  reloadDotenvOverrides,
-  setDotenvPathForTests,
-} from "../../src/plugins/env.js";
+import { loadDotenvOverrides, setDotenvPathForTests } from "../../src/plugins/env.js";
 
 describe("env plugin", () => {
   // Load-bearing: PORT/LOG_LEVEL are set by "respects environment variable
@@ -56,7 +52,6 @@ describe("env plugin", () => {
     );
     expect(app.config.CRS_CONFIG_DIR).toBe("~/.config/crs");
     expect(app.config.MULLION_ROLE).toBe("primary");
-    expect(app.config.MULLION_AGENT_TOKEN).toBe("");
     expect(app.config.MULLION_AUTH_TOKEN).toBe("");
     expect(app.config.MULLION_SESSION_SECRET).toBe("");
     expect(app.config.PREVIEW_BASE_HOST).toBe("");
@@ -367,64 +362,6 @@ describe("env plugin", () => {
     });
   });
 
-  // Issue #1719 (roadmap 8.5) — the agent's credential re-read.
-  describe("reloadDotenvOverrides", () => {
-    let tmpDir: string | undefined;
-    const originalNodeEnv = process.env.NODE_ENV;
-
-    afterEach(() => {
-      if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-      tmpDir = undefined;
-      if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
-      else process.env.NODE_ENV = originalNodeEnv;
-    });
-
-    it("reads $MULLION_HOME/.env — the file the launchd launcher sources", () => {
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "env-plugin-test-"));
-      fs.writeFileSync(path.join(tmpDir, ".env"), "MULLION_AGENT_TOKEN=rotated\n");
-
-      expect(reloadDotenvOverrides(tmpDir)).toEqual({
-        MULLION_AGENT_TOKEN: "rotated",
-      });
-    });
-
-    it("never reads the DEFAULT .env under test — a developer's real secrets must not leak into a test run", () => {
-      // The default path is the .env at cwd. A developer checkout has one,
-      // full of real credentials; a test run must never read it (and so
-      // never overwrite app.config's credentials with them).
-      process.env.NODE_ENV = "test";
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "env-plugin-test-"));
-      fs.writeFileSync(path.join(tmpDir, ".env"), "MULLION_AGENT_TOKEN=developer\n");
-      const originalCwd = process.cwd();
-      process.chdir(tmpDir);
-      try {
-        expect(reloadDotenvOverrides()).toEqual({});
-      } finally {
-        process.chdir(originalCwd);
-      }
-    });
-
-    it("reads the default .env outside test mode", () => {
-      process.env.NODE_ENV = "development";
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "env-plugin-test-"));
-      fs.writeFileSync(path.join(tmpDir, ".env"), "MULLION_AGENT_TOKEN=developer\n");
-      const originalCwd = process.cwd();
-      process.chdir(tmpDir);
-      try {
-        expect(reloadDotenvOverrides()).toEqual({
-          MULLION_AGENT_TOKEN: "developer",
-        });
-      } finally {
-        process.chdir(originalCwd);
-      }
-    });
-
-    it("returns {} when the file doesn't exist", () => {
-      expect(reloadDotenvOverrides("/nonexistent/path")).toEqual({});
-    });
-  });
-
-  // Issue #1719 (roadmap 8.5) — MULLION_KEEP_AWAKE's value contract.
   describe("MULLION_KEEP_AWAKE", () => {
     afterEach(() => {
       delete process.env.MULLION_KEEP_AWAKE;

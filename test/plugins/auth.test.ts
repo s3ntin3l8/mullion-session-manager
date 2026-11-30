@@ -7,6 +7,7 @@ import {
   SESSION_COOKIE_NAME,
 } from "../../src/services/auth.js";
 import type * as OidcService from "../../src/services/oidc.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 
 // buildOidcAuthorizationUrl/completeOidcLogin talk to a real OIDC provider
 // over the network (via services/oidc.ts's openid-client wiring, itself
@@ -980,7 +981,7 @@ describe("auth plugin + routes (issues #19, #30)", () => {
     afterEach(() => {
       delete process.env.MULLION_TRUST_GATEWAY;
       delete process.env.MULLION_ROLE;
-      delete process.env.MULLION_AGENT_TOKEN;
+      clearAgentIdentity();
       // Explicit, not just relied-on-from-earlier-describes cleanup: mirrors
       // the exact condition the invariant itself checks (isAuthEnabled),
       // rather than trusting the OIDC/token describes above this one to have
@@ -1030,10 +1031,10 @@ describe("auth plugin + routes (issues #19, #30)", () => {
       await app.close();
     });
 
-    it("does not apply to the agent role — an agent's trust boundary is MULLION_AGENT_TOKEN, not this flag", async () => {
+    it("does not apply to the agent role — an agent's trust boundary is its outbound channel, not this flag", async () => {
       delete process.env.MULLION_TRUST_GATEWAY;
       process.env.MULLION_ROLE = "agent";
-      process.env.MULLION_AGENT_TOKEN = "test-agent-token";
+      seedAgentIdentity();
       const app = await buildApp();
       await app.close();
     });
@@ -1043,7 +1044,7 @@ describe("auth plugin + routes (issues #19, #30)", () => {
     afterEach(() => {
       delete process.env.PREVIEW_AUTH_REQUIRED;
       delete process.env.MULLION_ROLE;
-      delete process.env.MULLION_AGENT_TOKEN;
+      clearAgentIdentity();
     });
 
     it("refuses to boot with PREVIEW_AUTH_REQUIRED set but no in-process auth configured at all — the bootstrap-token mint route would otherwise be reachable with no credential", async () => {
@@ -1088,7 +1089,7 @@ describe("auth plugin + routes (issues #19, #30)", () => {
     it("does not refuse to boot as an agent even with PREVIEW_AUTH_REQUIRED set and nothing else configured — the flag only applies to the primary role", async () => {
       process.env.PREVIEW_AUTH_REQUIRED = "true";
       process.env.MULLION_ROLE = "agent";
-      process.env.MULLION_AGENT_TOKEN = "test-agent-token";
+      seedAgentIdentity();
       const app = await buildApp();
       await app.close();
     });
@@ -1109,7 +1110,7 @@ describe("auth plugin + routes (issues #19, #30)", () => {
       delete process.env.PREVIEW_AUTH_DASHBOARD_URL;
       delete process.env.MULLION_TRUST_GATEWAY;
       delete process.env.MULLION_ROLE;
-      delete process.env.MULLION_AGENT_TOKEN;
+      clearAgentIdentity();
     });
 
     it("boots fine with PREVIEW_AUTH_DASHBOARD_URL unset — this flag has never been required", async () => {
@@ -1141,7 +1142,7 @@ describe("auth plugin + routes (issues #19, #30)", () => {
     it("does not refuse to boot as an agent even with a bad PREVIEW_AUTH_DASHBOARD_URL — the check only applies to the primary role", async () => {
       process.env.PREVIEW_AUTH_DASHBOARD_URL = "not a url";
       process.env.MULLION_ROLE = "agent";
-      process.env.MULLION_AGENT_TOKEN = "test-agent-token";
+      seedAgentIdentity();
       const app = await buildApp();
       await app.close();
     });

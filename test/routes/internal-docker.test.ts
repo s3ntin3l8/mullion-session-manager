@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
 } from "../helpers/internal-routes.js";
 import path from "node:path";
 
@@ -38,8 +38,6 @@ vi.mock("../../src/services/docker-service-detect.js", () => ({
 }));
 
 const { buildApp } = await import("../../src/app.js");
-
-const headers = { authorization: `Bearer ${INTERNAL_TEST_TOKEN}` };
 
 function service(workingDir: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -87,7 +85,12 @@ describe("agent docker routes (#3427)", () => {
   ) {
     const app = await buildApp();
     setup?.(app);
-    const res = await app.inject({ method, url, headers, ...(payload ? { payload } : {}) });
+    const res = await app.inject({
+      method,
+      url,
+      headers: agentAuth(app),
+      ...(payload ? { payload } : {}),
+    });
     await app.close();
     return res;
   }

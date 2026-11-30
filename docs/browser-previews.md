@@ -632,7 +632,7 @@ a two-hop proxy: the primary forwards the request to that agent's internal
 API, and the **agent** then connects to its own `127.0.0.1:<port>` — never
 to an arbitrary host or port. The remote host portion of the project's
 `devServerUrl` is intentionally discarded for this hop, so even a leaked
-`MULLION_AGENT_TOKEN` or a compromised primary can only reach ports on that
+agent credential or a compromised primary can only reach ports on that
 agent's own loopback, never pivot into its LAN.
 
 ### Which host a preview targets

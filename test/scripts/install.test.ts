@@ -507,36 +507,19 @@ describeOnLinux("deploy/install.sh", () => {
       expect(env).toMatch(/^CUSTOM_KEY=keep-me$/m);
     });
 
-    it("fills in the agent token only when the file has no credential", async () => {
-      const filled = await run("MULLION_ROLE=agent\nMULLION_AGENT_TOKEN=\n", {
+    // Issue #3618 — the static agent token is gone: a caller's value is never
+    // written into an existing .env, and a leftover line is left for the
+    // agent's own startup notice.
+    it("never writes a static agent token into an existing .env", async () => {
+      const original = "MULLION_ROLE=agent\nOTHER=keep\n";
+      const env = await run(original, {
         MULLION_AGENT_TOKEN: "fixture-new-tok", // pragma: allowlist secret
       });
-      expect(filled).toMatch(/^MULLION_AGENT_TOKEN=fixture-new-tok$/m);
-      expect(filled.match(/^MULLION_AGENT_TOKEN=/gm)).toHaveLength(1);
-
-      const withOldToken = "MULLION_ROLE=agent\nMULLION_AGENT_TOKEN=fixture-old-tok\n"; // pragma: allowlist secret
-      const kept = await run(withOldToken, {
-        MULLION_AGENT_TOKEN: "fixture-new-tok", // pragma: allowlist secret
-      });
-      expect(kept).toMatch(/^MULLION_AGENT_TOKEN=fixture-old-tok$/m);
-      expect(kept).not.toContain("fixture-new-tok");
-      // A primary URL with a loadable identity is a credential too, and the
-      // manual token must not be injected over it — covered, alongside the
-      // URL-without-identity repair, in install-identity.test.ts.
-    });
-
-    it("treats a quoted-empty or comment-only token as no credential, and keeps the rest of the file", async () => {
-      for (const blank of ['""', "''", "  # todo"]) {
-        const filled = await run(`MULLION_ROLE=agent\nOTHER=keep\nMULLION_AGENT_TOKEN=${blank}\n`, {
-          MULLION_AGENT_TOKEN: "fixture-new-tok", // pragma: allowlist secret
-        });
-        expect(filled).toMatch(/^MULLION_AGENT_TOKEN=fixture-new-tok$/m);
-        expect(filled).toMatch(/^OTHER=keep$/m);
-      }
+      expect(env).toBe(original);
     });
 
     it("leaves it byte-for-byte alone when this run passes nothing for it", async () => {
-      const original = "MULLION_ROLE=agent\nHOST=127.0.0.1\nMULLION_AGENT_TOKEN=\n";
+      const original = "MULLION_ROLE=agent\nHOST=127.0.0.1\n";
       expect(await run(original, {})).toBe(original);
     });
   });
@@ -659,17 +642,19 @@ describeOnLinux("deploy/install.sh", () => {
   });
 
   describe("agent .env generation", () => {
-    it("warns about an empty PROJECTS_ROOTS and no complete credential path", async () => {
+    it("warns about an empty PROJECTS_ROOTS and no machine identity", async () => {
       const mullionHome = freshMullionHome();
       skipDownload(mullionHome);
       const { stderr } = await runScript(["--role", "agent", mullionHome]);
       const env = readEnvFile(mullionHome);
       expect(env).toMatch(/^PROJECTS_ROOTS=$/m);
       expect(stderr).toMatch(/WARNING: PROJECTS_ROOTS is empty/);
-      expect(stderr).toMatch(/WARNING: this agent has no complete credential path/);
+      expect(stderr).toMatch(/WARNING: this agent has no machine identity/);
     });
 
-    it("writes PROJECTS_ROOTS and the manual token path with no warnings", async () => {
+    // Issue #3618 — a fresh agent .env has no MULLION_AGENT_TOKEN line, even
+    // when the caller still passes one.
+    it("writes PROJECTS_ROOTS and no static agent token line", async () => {
       const mullionHome = freshMullionHome();
       skipDownload(mullionHome);
       const { stderr } = await runScript(["--role", "agent", mullionHome], {
@@ -680,10 +665,11 @@ describeOnLinux("deploy/install.sh", () => {
       });
       const env = readEnvFile(mullionHome);
       expect(env).toMatch(/^PROJECTS_ROOTS=\/home\/dev\/projects$/m);
-      expect(env).toMatch(/^MULLION_AGENT_TOKEN=fixture-agent-tok$/m);
+      expect(env).not.toMatch(/MULLION_AGENT_TOKEN/);
+      expect(env).not.toContain("fixture-agent-tok");
       expect(env).toMatch(/^MULLION_PRIMARY_URL=$/m);
       expect(env).not.toMatch(/^MULLION_ENROLLMENT_TOKEN=/m);
-      expect(stderr).not.toMatch(/WARNING/);
+      expect(stderr).toMatch(/WARNING: this agent has no machine identity/);
     });
 
     it("writes HOST and PORT only when the caller picked them", async () => {
@@ -692,7 +678,6 @@ describeOnLinux("deploy/install.sh", () => {
       await runScript(["--role", "agent", picked], {
         env: {
           MULLION_AGENT_PROJECTS_ROOTS: "/srv/projects",
-          MULLION_AGENT_TOKEN: "fixture-agent-tok", // pragma: allowlist secret
           MULLION_AGENT_HOST: "192.168.2.174",
           MULLION_AGENT_PORT: "4000",
         },
@@ -704,10 +689,7 @@ describeOnLinux("deploy/install.sh", () => {
       const defaults = freshMullionHome();
       skipDownload(defaults);
       await runScript(["--role", "agent", defaults], {
-        env: {
-          MULLION_AGENT_PROJECTS_ROOTS: "/srv/projects",
-          MULLION_AGENT_TOKEN: "fixture-agent-tok", // pragma: allowlist secret
-        },
+        env: { MULLION_AGENT_PROJECTS_ROOTS: "/srv/projects" },
       });
       expect(readEnvFile(defaults)).not.toMatch(/^(HOST|PORT|MULLION_AGENT_ADVERTISE_URL)=/m); // #2572
     });
@@ -739,8 +721,8 @@ describeOnLinux("deploy/install.sh", () => {
       expect(stderr).not.toMatch(/WARNING/);
     });
 
-    // Mirrors src/app.ts's actual boot condition (hasManualToken || (hasPrimaryUrl
-    // && a stored agent-identity.json)) rather than "is anything set at all" —
+    // Mirrors src/app.ts's actual boot condition (hasPrimaryUrl && a stored
+    // agent-identity.json) rather than "is anything set at all" —
     // a primary URL with no paired identity is still a fail-closed boot, so the
     // warning must fire.
     it("still warns when only a primary URL is set (no paired identity)", async () => {
@@ -752,22 +734,22 @@ describeOnLinux("deploy/install.sh", () => {
           MULLION_AGENT_PRIMARY_URL: "https://primary.example.com",
         },
       });
-      expect(stderr).toMatch(/WARNING: this agent has no complete credential path/);
+      expect(stderr).toMatch(/WARNING: this agent has no machine identity/);
     });
 
     it("writes a value containing shell metacharacters literally, without executing it", async () => {
       const mullionHome = freshMullionHome();
       skipDownload(mullionHome);
       const marker = path.join(mullionHome, "pwned");
-      const evilToken = `$(touch ${marker})`;
+      const evilName = `$(touch ${marker})`;
       await runScript(["--role", "agent", mullionHome], {
         env: {
           MULLION_AGENT_PROJECTS_ROOTS: "/srv/projects",
-          MULLION_AGENT_TOKEN: evilToken,
+          MULLION_AGENT_NAME: evilName,
         },
       });
       expect(fs.existsSync(marker)).toBe(false);
-      expect(readEnvFile(mullionHome)).toContain(`MULLION_AGENT_TOKEN=${evilToken}`);
+      expect(readEnvFile(mullionHome)).toContain(`MULLION_AGENT_NAME=${evilName}`);
     });
   });
 
@@ -850,7 +832,6 @@ env > "$OUT"
       await runScript(["--role", "agent", mullionHome], {
         env: {
           MULLION_AGENT_PROJECTS_ROOTS: "/srv/projects",
-          MULLION_AGENT_TOKEN: "fixture-agent-tok", // pragma: allowlist secret
         },
       });
 
@@ -1344,7 +1325,6 @@ sed -n "/<key>$LEAF<\\/key>/{n;s/.*<string>\\(.*\\)<\\/string>.*/\\1/p;}" "$FILE
       await runScript(["--role", "agent", mullionHome], {
         env: {
           MULLION_AGENT_PROJECTS_ROOTS: "/srv/projects",
-          MULLION_AGENT_TOKEN: "fixture-agent-tok", // pragma: allowlist secret
         },
       });
       const plistPath = path.join(fakeHome, "Library", "LaunchAgents", "com.mullion.agent.plist");

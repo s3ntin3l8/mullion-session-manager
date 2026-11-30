@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
   PNG_BYTES,
 } from "../helpers/internal-routes.js";
 import os from "node:os";
@@ -23,7 +23,6 @@ vi.mock("../../src/services/bundle-sync.js", () => bundleSyncHarness.mockModule(
 const { buildApp } = await import("../../src/app.js");
 const { clearAgentsCacheForTests } = await import("../../src/services/agent-detect.js");
 
-const TOKEN = INTERNAL_TEST_TOKEN;
 const { uninstallBundleContentMock, runBundleSyncExclusiveMock } = bundleSyncHarness;
 
 describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and uploads", () => {
@@ -49,14 +48,14 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const get = await app.inject({
         method: "GET",
         url: "/internal/dock-config",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(get.statusCode).toBe(400);
 
       const put = await app.inject({
         method: "PUT",
         url: "/internal/dock-config",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { controls: [] },
       });
       expect(put.statusCode).toBe(400);
@@ -70,7 +69,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const get = await app.inject({
         method: "GET",
         url: `/internal/dock-config?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(get.statusCode).toBe(200);
       expect(get.json()).toEqual({
@@ -83,7 +82,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const put = await app.inject({
         method: "PUT",
         url: `/internal/dock-config?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { controls: [{ id: "x", title: "X", command: "echo x" }] },
       });
       expect(put.statusCode).toBe(200);
@@ -105,14 +104,14 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const get = await app.inject({
         method: "GET",
         url: `/internal/dock-config?cwd=${encodeURIComponent(outsideRoots)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(get.statusCode).toBe(400);
 
       const put = await app.inject({
         method: "PUT",
         url: `/internal/dock-config?cwd=${encodeURIComponent(outsideRoots)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { controls: [{ id: "x", title: "X", command: "echo x" }] },
       });
       expect(put.statusCode).toBe(400);
@@ -126,7 +125,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const traversalGet = await app.inject({
         method: "GET",
         url: `/internal/dock-config?cwd=${encodeURIComponent(traversal)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(traversalGet.statusCode).toBe(400);
 
@@ -161,7 +160,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "GET",
         url: "/internal/agent-rules",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(400);
       await app.close();
@@ -174,14 +173,14 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const list = await app.inject({
         method: "GET",
         url: `/internal/agent-rules?cwd=${encodeURIComponent(outsideRoots)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(list.statusCode).toBe(400);
 
       const write = await app.inject({
         method: "PUT",
         url: `/internal/agent-rules/claude-code:project?cwd=${encodeURIComponent(outsideRoots)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { content: "malicious" },
       });
       expect(write.statusCode).toBe(400);
@@ -198,7 +197,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const list = await app.inject({
         method: "GET",
         url: `/internal/agent-rules?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(list.statusCode).toBe(200);
       expect(Array.isArray(list.json())).toBe(true);
@@ -206,7 +205,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const write = await app.inject({
         method: "PUT",
         url: `/internal/agent-rules/claude-code:project?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { content: "written via internal route" },
       });
       expect(write.statusCode).toBe(200);
@@ -218,7 +217,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const del = await app.inject({
         method: "DELETE",
         url: `/internal/agent-rules/claude-code:project?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(del.statusCode).toBe(204);
       expect(fs.existsSync(path.join(cwd, "CLAUDE.md"))).toBe(false);
@@ -240,7 +239,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const write = await app.inject({
         method: "PUT",
         url: `/internal/agent-rules/claude-code:global?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { content: "global content via internal route" },
       });
       expect(write.statusCode).toBe(200);
@@ -252,7 +251,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const del = await app.inject({
         method: "DELETE",
         url: `/internal/agent-rules/claude-code:global?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(del.statusCode).toBe(204);
       expect(fs.existsSync(path.join(fakeHome, ".claude", "CLAUDE.md"))).toBe(false);
@@ -266,7 +265,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "PUT",
         url: `/internal/agent-rules/claude-code:project?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(res.statusCode).toBe(400);
@@ -281,7 +280,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
         const res = await app.inject({
           method: "GET",
           url: "/internal/agent-rules/exists",
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
         });
         expect(res.statusCode).toBe(400);
         await app.close();
@@ -295,7 +294,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
         const res = await app.inject({
           method: "GET",
           url: `/internal/agent-rules/exists?cwd=${encodeURIComponent(outsideRoots)}`,
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
         });
         expect(res.statusCode).toBe(400);
         fs.rmSync(outsideRoots, { recursive: true, force: true });
@@ -310,7 +309,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
         const res = await app.inject({
           method: "GET",
           url: `/internal/agent-rules/exists?cwd=${encodeURIComponent(cwd)}`,
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
         });
         expect(res.statusCode).toBe(200);
         expect(res.json()).toEqual(["AGENTS.md"]);
@@ -354,7 +353,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "GET",
         url: "/internal/skills",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(400);
       await app.close();
@@ -367,7 +366,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "GET",
         url: `/internal/skills?cwd=${encodeURIComponent(outsideRoots)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(400);
 
@@ -388,7 +387,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "GET",
         url: `/internal/skills?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       const byName = Object.fromEntries(
@@ -426,7 +425,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "GET",
         url: "/internal/bundle-sync/status",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ disabled: false });
@@ -438,7 +437,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: "/internal/bundle-sync/remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { disabled: true },
       });
       expect(res.statusCode).toBe(200);
@@ -448,7 +447,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const statusRes = await app.inject({
         method: "GET",
         url: "/internal/bundle-sync/status",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(statusRes.json()).toEqual({ disabled: true });
 
@@ -460,7 +459,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       await app.inject({
         method: "POST",
         url: "/internal/bundle-sync/remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { disabled: true },
       });
       uninstallBundleContentMock.mockClear();
@@ -469,7 +468,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: "/internal/bundle-sync/remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { disabled: false },
       });
       expect(res.statusCode).toBe(200);
@@ -485,7 +484,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: "/internal/bundle-sync/remove",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {},
       });
       expect(res.statusCode).toBe(400);
@@ -505,7 +504,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(cwd)}&name=new.txt`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/octet-stream" },
+        headers: { ...agentAuth(app), "content-type": "application/octet-stream" },
         payload: Buffer.from("x"),
       });
 
@@ -527,7 +526,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(cwd)}&mime=image%2Fpng`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "image/png" },
+        headers: { ...agentAuth(app), "content-type": "image/png" },
         payload: buffer,
       });
 
@@ -547,7 +546,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(outsideRoots)}&mime=image%2Fpng`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "image/png" },
+        headers: { ...agentAuth(app), "content-type": "image/png" },
         payload: PNG_BYTES,
       });
       expect(res.statusCode).toBe(400);
@@ -562,7 +561,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(cwd)}&mime=image%2Fsvg%2Bxml`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "image/svg+xml" },
+        headers: { ...agentAuth(app), "content-type": "image/svg+xml" },
         payload: Buffer.from("<svg/>"),
       });
       expect(res.statusCode).toBe(400);
@@ -577,7 +576,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(cwd)}&mime=image%2Fpng`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "image/png" },
+        headers: { ...agentAuth(app), "content-type": "image/png" },
         payload: Buffer.from("<html><script>alert(1)</script></html>"),
       });
       expect(res.statusCode).toBe(400);
@@ -594,7 +593,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(cwd)}&name=${encodeURIComponent("../server log.txt")}`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/octet-stream" },
+        headers: { ...agentAuth(app), "content-type": "application/octet-stream" },
         payload: body,
       });
 
@@ -615,7 +614,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(outsideRoots)}&name=a.txt`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/octet-stream" },
+        headers: { ...agentAuth(app), "content-type": "application/octet-stream" },
         payload: Buffer.from("x"),
       });
       expect(res.statusCode).toBe(400);
@@ -631,7 +630,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(cwd)}&name=a.png`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "image/png" },
+        headers: { ...agentAuth(app), "content-type": "image/png" },
         payload: Buffer.from("<html>not a png</html>"),
       });
       expect(res.statusCode).toBe(400);
@@ -647,7 +646,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/octet-stream" },
+        headers: { ...agentAuth(app), "content-type": "application/octet-stream" },
         payload: Buffer.from("x"),
       });
       expect(res.statusCode).toBe(400);
@@ -662,7 +661,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(cwd)}`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "image/png" },
+        headers: { ...agentAuth(app), "content-type": "image/png" },
         payload: PNG_BYTES,
       });
       expect(res.statusCode).toBe(400);
@@ -677,7 +676,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: `/internal/uploads?cwd=${encodeURIComponent(cwd)}&mime=image%2Fpng&name=a.png`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "image/png" },
+        headers: { ...agentAuth(app), "content-type": "image/png" },
         payload: PNG_BYTES,
       });
       expect(res.statusCode).toBe(400);
@@ -691,7 +690,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
       const res = await app.inject({
         method: "POST",
         url: "/internal/uploads",
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        headers: { ...agentAuth(app), "content-type": "application/json" },
       });
       expect(res.statusCode).toBe(400);
       await app.close();

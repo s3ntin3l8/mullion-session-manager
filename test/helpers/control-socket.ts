@@ -234,6 +234,7 @@ export function cleanupControlSocketEnv(): void {
   delete process.env.MULLION_AUTH_TOKEN;
   delete process.env.MULLION_SESSION_SECRET;
   delete process.env.MULLION_ROLE;
+  delete process.env.MULLION_PRIMARY_URL; // set by seedAgentIdentity() (issue #3618)
   delete process.env.MULLION_OIDC_ISSUER;
   delete process.env.MULLION_OIDC_CLIENT_ID;
   delete process.env.MULLION_OIDC_CLIENT_SECRET;

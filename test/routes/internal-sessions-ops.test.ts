@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
   waitUntil,
   buildAndListen,
 } from "../helpers/internal-routes.js";
@@ -25,7 +25,6 @@ vi.mock("../../src/services/bundle-sync.js", () => bundleSyncHarness.mockModule(
 const { buildApp } = await import("../../src/app.js");
 const { clearAgentsCacheForTests } = await import("../../src/services/agent-detect.js");
 
-const TOKEN = INTERNAL_TEST_TOKEN;
 const { fakePtyChildren } = ptyHarness;
 const listenApp = () => buildAndListen(buildApp);
 
@@ -45,15 +44,13 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
   });
 
   describe("GET /internal/sessions/:id/transcript (issue #2268)", () => {
-    const auth = { authorization: `Bearer ${TOKEN}` };
-
     it("answers a refusal as a value for an untracked session and for a shell", async () => {
       const app = await buildApp();
       const before = fakePtyChildren.length;
       const missing = await app.inject({
         method: "GET",
         url: "/internal/sessions/never-spawned/transcript",
-        headers: auth,
+        headers: agentAuth(app),
       });
       expect(missing.statusCode).toBe(200);
       expect(missing.json()).toMatchObject({ ok: false, status: 404 });
@@ -61,14 +58,14 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: auth,
+        headers: agentAuth(app),
         payload: { id: "611", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       await waitUntil(() => fakePtyChildren.length > before);
       const shell = await app.inject({
         method: "GET",
         url: "/internal/sessions/611/transcript",
-        headers: auth,
+        headers: agentAuth(app),
       });
       expect(shell.json()).toMatchObject({ ok: false, status: 501 });
       await app.close();
@@ -91,7 +88,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
         await app.inject({
           method: "POST",
           url: "/internal/sessions",
-          headers: auth,
+          headers: agentAuth(app),
           payload: { id: "612", cwd: "/tmp", command: "claude", cols: 80, rows: 24 },
         });
         await waitUntil(() => fakePtyChildren.length > before);
@@ -99,7 +96,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
         const notYet = await app.inject({
           method: "GET",
           url: "/internal/sessions/612/transcript",
-          headers: auth,
+          headers: agentAuth(app),
         });
         expect(notYet.json()).toMatchObject({ ok: false, status: 409 });
 
@@ -107,7 +104,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
         const res = await app.inject({
           method: "GET",
           url: "/internal/sessions/612/transcript?limit=5&tools=0",
-          headers: auth,
+          headers: agentAuth(app),
         });
         expect(res.json()).toMatchObject({
           ok: true,
@@ -132,7 +129,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
         const crossProject = await app.inject({
           method: "GET",
           url: "/internal/sessions/612/transcript",
-          headers: auth,
+          headers: agentAuth(app),
         });
         expect(crossProject.json()).toMatchObject({ ok: false, status: 404 });
 
@@ -143,7 +140,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
         const forged = await app.inject({
           method: "GET",
           url: "/internal/sessions/612/transcript",
-          headers: auth,
+          headers: agentAuth(app),
         });
         expect(forged.json()).toMatchObject({ ok: false, status: 404 });
         await app.close();
@@ -159,7 +156,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "GET",
         url: "/internal/sessions/611/transcript?limit=501",
-        headers: auth,
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(400);
       await app.close();
@@ -174,7 +171,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id: "601", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       await waitUntil(() => fakePtyChildren.length > before);
@@ -182,7 +179,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "GET",
         url: "/internal/sessions/601/scrollback",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       const { b64 } = res.json();
@@ -201,7 +198,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id: "602", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       await waitUntil(() => fakePtyChildren.length > before);
@@ -209,7 +206,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const tracked = await app.inject({
         method: "GET",
         url: "/internal/sessions/602/scrollback?mode=rendered",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(tracked.statusCode).toBe(200);
       expect(typeof tracked.json().text).toBe("string");
@@ -218,7 +215,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const untracked = await app.inject({
         method: "GET",
         url: "/internal/sessions/never-spawned/scrollback?mode=rendered",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(untracked.json()).toEqual({ text: "" });
       await app.close();
@@ -229,7 +226,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "GET",
         url: "/internal/sessions/never-spawned/scrollback",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ b64: "" });
@@ -251,7 +248,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id: "9001", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       await waitUntil(() => fakePtyChildren.length > before);
@@ -276,7 +273,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "POST",
         url: "/internal/sessions/9001/review-gate",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { decision: "approved" },
       });
       expect(res.statusCode).toBe(200);
@@ -294,7 +291,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id: "9002", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       await waitUntil(() => fakePtyChildren.length > before);
@@ -302,7 +299,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "POST",
         url: "/internal/sessions/9002/review-gate",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { decision: "denied", reason: "nothing pending" },
       });
       expect(res.statusCode).toBe(200);
@@ -328,7 +325,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "POST",
         url: "/internal/sessions/9004/review-gate",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { decision: "maybe" },
       });
       expect(res.statusCode).toBe(400);
@@ -343,7 +340,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id: "9101", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       await waitUntil(() => fakePtyChildren.length > before);
@@ -351,7 +348,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "POST",
         url: "/internal/sessions/9101/attention/ack",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ ok: true });
@@ -373,7 +370,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id: "9102", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       await waitUntil(() => fakePtyChildren.length > before);
@@ -394,7 +391,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "POST",
         url: "/internal/sessions/9102/attention/ack",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ ok: false });
@@ -426,7 +423,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id, cwd: "/tmp", command, cols: 80, rows: 24 },
       });
       await waitUntil(() => fakePtyChildren.length > before);
@@ -439,7 +436,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "POST",
         url: "/internal/sessions/9201/prompt",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { text: "run the build", submit: true },
       });
       expect(res.statusCode).toBe(200);
@@ -461,7 +458,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "POST",
         url: "/internal/sessions/9202/prompt",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { text: "draft only", submit: false },
       });
       expect(res.statusCode).toBe(200);
@@ -475,7 +472,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "POST",
         url: "/internal/sessions/9203/prompt",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { text: "hi", submit: true },
       });
       expect(res.statusCode).toBe(422);
@@ -488,7 +485,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const res = await app.inject({
         method: "POST",
         url: "/internal/sessions/9204/prompt",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { text: "hi", submit: true },
       });
       expect(res.statusCode).toBe(422);
@@ -515,7 +512,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id, cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       await waitUntil(() => fakePtyChildren.length > before);
@@ -525,7 +522,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       app.inject({
         method: "POST",
         url: `/internal/sessions/${id}/wait-output`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload,
       });
 
@@ -595,7 +592,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       const pty = await spawn(app, "9219");
       const pending = fetch(`http://127.0.0.1:${port}/internal/sessions/9219/wait-output`, {
         method: "POST",
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        headers: { ...agentAuth(app), "content-type": "application/json" },
         body: JSON.stringify({ match: "READY", regex: false, timeoutMs: 5000 }),
       });
       await new Promise((r) => setTimeout(r, 150));
@@ -619,7 +616,7 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
         const controller = new AbortController();
         const pending = fetch(`http://127.0.0.1:${port}/internal/sessions/9220/wait-output`, {
           method: "POST",
-          headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+          headers: { ...agentAuth(app), "content-type": "application/json" },
           body: JSON.stringify({ match: "NEVER", regex: false, timeoutMs: 5000 }),
           signal: controller.signal,
         }).catch(() => null);

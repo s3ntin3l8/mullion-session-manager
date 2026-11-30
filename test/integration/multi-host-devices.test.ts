@@ -21,6 +21,8 @@ import {
 import { DeviceActionError } from "../../src/services/device-drivers/types.js";
 import type { DeviceInfo, DeviceVideoPacket } from "../../src/services/device-drivers/types.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { agentAuth, pairedAgentEnv } from "../helpers/agent-identity.js";
+import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 
 // Issue #3200 end to end: a real agent app and a real primary in one process,
 // the primary's /api/devices* and /ws/device/:id driving devices that live on
@@ -162,7 +164,7 @@ describe("devices on an agent host (issue #3200)", () => {
     agent = await buildAndListen(
       {
         MULLION_ROLE: "agent",
-        MULLION_AGENT_TOKEN: AGENT_TOKEN,
+        ...pairedAgentEnv(uniqueSessionsDir("multi-host-devices-agent")),
         DEVICE_ENABLED: "true",
         DEVICE_AVDMANAGER_PATH: "/usr/bin/avdmanager",
         DEVICE_ANDROID_SDK_ROOT: "/opt/android-sdk",
@@ -279,7 +281,7 @@ describe("devices on an agent host (issue #3200)", () => {
       const ok = await agent.app.inject({
         method: "GET",
         url: "/internal/devices/kinds",
-        headers: { authorization: `Bearer ${AGENT_TOKEN}` },
+        headers: agentAuth(agent.app),
       });
       expect(ok.statusCode).toBe(200);
       expect(ok.json().deviceKinds).toEqual(expect.arrayContaining(["emulator", "physical"]));
@@ -293,7 +295,7 @@ describe("devices on an agent host (issue #3200)", () => {
       const res = await agent.app.inject({
         method: "POST",
         url: "/internal/devices",
-        headers: { authorization: `Bearer ${AGENT_TOKEN}` },
+        headers: agentAuth(agent.app),
         payload: {
           id: "9",
           kind: "emulator",
@@ -311,7 +313,7 @@ describe("devices on an agent host (issue #3200)", () => {
     });
 
     it("refuses a device socket whose port is outside 1-65535 or whose kind is unknown", async () => {
-      const headers = { authorization: `Bearer ${AGENT_TOKEN}` };
+      const headers = agentAuth(agent.app);
       for (const query of ["kind=emulator&port=0", "kind=emulator&port=65536", "kind=tablet"]) {
         const res = await agent.app.inject({
           method: "GET",
@@ -335,7 +337,7 @@ describe("devices on an agent host (issue #3200)", () => {
           error: null,
         },
       });
-      const headers = { authorization: `Bearer ${AGENT_TOKEN}` };
+      const headers = agentAuth(agent.app);
 
       driver.tap.mockRejectedValueOnce(new DeviceActionError(502, "adb server unreachable"));
       const r502 = await agent.app.inject({
@@ -373,7 +375,7 @@ describe("devices on an agent host (issue #3200)", () => {
     });
 
     it("answers 424 with deviceStatus 500 when terminate throws, and 204 on success", async () => {
-      const headers = { authorization: `Bearer ${AGENT_TOKEN}` };
+      const headers = agentAuth(agent.app);
       spies.terminate.mockRejectedValueOnce(new Error("scope stuck"));
       const fail = await agent.app.inject({
         method: "POST",
@@ -851,7 +853,7 @@ describe("devices on an agent host (issue #3200)", () => {
       const badAddr = await agent.app.inject({
         method: "POST",
         url: "/internal/devices/pair",
-        headers: { authorization: `Bearer ${AGENT_TOKEN}` },
+        headers: agentAuth(agent.app),
         payload: { pairingAddress: "192.168.1.23:99999", pairingCode: "123456" },
       });
       expect(badAddr.statusCode).toBe(400);
@@ -859,7 +861,7 @@ describe("devices on an agent host (issue #3200)", () => {
       const badCode = await agent.app.inject({
         method: "POST",
         url: "/internal/devices/pair",
-        headers: { authorization: `Bearer ${AGENT_TOKEN}` },
+        headers: agentAuth(agent.app),
         payload: { pairingAddress: "192.168.1.23:41234", pairingCode: "abcdef" },
       });
       expect(badCode.statusCode).toBe(400);
@@ -867,7 +869,7 @@ describe("devices on an agent host (issue #3200)", () => {
       const badPhysicalSpawn = await agent.app.inject({
         method: "POST",
         url: "/internal/devices",
-        headers: { authorization: `Bearer ${AGENT_TOKEN}` },
+        headers: agentAuth(agent.app),
         payload: {
           id: "9",
           kind: "physical",

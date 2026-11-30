@@ -6,6 +6,7 @@ import type * as ChildProcess from "node:child_process";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 
 // The apply endpoint launches scripts/self-update.sh via a detached
 // `systemd-run --user --scope` child (mirroring pty-manager.ts's
@@ -463,12 +464,12 @@ describe("updates route", () => {
   describe("agent role (issue #647 — /api/updates/* must not exist)", () => {
     afterEach(() => {
       delete process.env.MULLION_ROLE;
-      delete process.env.MULLION_AGENT_TOKEN;
+      clearAgentIdentity();
     });
 
     it("404s /api/updates/check, /api/updates/status, and /api/updates/apply", async () => {
       process.env.MULLION_ROLE = "agent";
-      process.env.MULLION_AGENT_TOKEN = "test-agent-token";
+      seedAgentIdentity();
       const app = await buildApp();
 
       const check = await app.inject({ method: "GET", url: "/api/updates/check" });

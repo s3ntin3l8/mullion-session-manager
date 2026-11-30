@@ -1,5 +1,8 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+import { writeTestAgentIdentity } from "./agent-identity.js";
 import type { FastifyInstance } from "fastify";
 import { hosts } from "../../src/db/schema.js";
 import {
@@ -148,8 +151,13 @@ export function connectTestChannel(
     maxChannels: AGENT_CHANNEL_MAX_CHANNELS,
   });
 
-  const token =
-    opts.token ?? agent.agentChannelRequestToken ?? agent.config?.MULLION_AGENT_TOKEN ?? "";
+  const token = opts.token ?? agent.agentChannelRequestToken ?? "";
+  // Issue #3618 — a test agent boots on a seeded identity; once it is wired
+  // up as `hostId`, it is that host, as a paired agent's identity says.
+  const sessionsDir = agent.config?.SESSIONS_DIR;
+  if (sessionsDir && fs.existsSync(path.join(path.resolve(sessionsDir), "agent-identity.json"))) {
+    writeTestAgentIdentity(sessionsDir, hostId);
+  }
   agentMux.onChannel((ch) => {
     if (opts.streamHandlers) {
       serveChannel(agent, ch, token, opts.streamHandlers, hostId);

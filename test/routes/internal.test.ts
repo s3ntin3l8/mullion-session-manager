@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
 } from "../helpers/internal-routes.js";
 import os from "node:os";
 import path from "node:path";
@@ -26,7 +26,6 @@ const { dropSessionGithubAuth, getSessionGithubAuth } =
 const { getTerminalPalette, resetTerminalPalette } =
   await import("../../src/services/terminal-query-reply.js");
 
-const TOKEN = INTERNAL_TEST_TOKEN;
 const { activeScopeUnits } = childProcessHarness;
 
 describe("internal routes (agent role, issue #26)", () => {
@@ -48,7 +47,7 @@ describe("internal routes (agent role, issue #26)", () => {
 
   it("PUT /internal/sessions/:id/github-auth stores a refreshed token for the session (#2246)", async () => {
     const app = await buildApp();
-    const headers = { authorization: `Bearer ${TOKEN}` };
+    const headers = agentAuth(app);
     const ok = await app.inject({
       method: "PUT",
       url: "/internal/sessions/2246/github-auth",
@@ -99,7 +98,7 @@ describe("internal routes (agent role, issue #26)", () => {
     const res = await app.inject({
       method: "POST",
       url: "/internal/worktrees/compare-paths",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
       payload: {
         target: worktree,
         candidates: [
@@ -131,7 +130,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/worktrees/compare-paths",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {
           target: worktree,
           candidates: [
@@ -145,7 +144,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const unknown = await app.inject({
         method: "POST",
         url: "/internal/worktrees/compare-paths",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { target: worktree, candidates: [{ id: "1", cwd: null }] },
       });
       expect(unknown.json()).toMatchObject({ relations: ["unknown"] });
@@ -183,7 +182,7 @@ describe("internal routes (agent role, issue #26)", () => {
     const res = await app.inject({
       method: "GET",
       url: "/internal/capacity",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     const body = res.json() as {
@@ -210,7 +209,7 @@ describe("internal routes (agent role, issue #26)", () => {
     const res = await app.inject({
       method: "GET",
       url: "/internal/discover",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     // Issue #2090 — each candidate also carries its raw origin and whether it
@@ -240,7 +239,7 @@ describe("internal routes (agent role, issue #26)", () => {
     const res = await app.inject({
       method: "GET",
       url: "/internal/config",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     const body = res.json();
@@ -277,7 +276,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const presentRes = await presentApp.inject({
         method: "GET",
         url: "/internal/config",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(presentApp),
       });
       expect(presentRes.json().sshAuthSock).toEqual({
         path: presentSockPath,
@@ -291,7 +290,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const absentRes = await absentApp.inject({
         method: "GET",
         url: "/internal/config",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(absentApp),
       });
       expect(absentRes.json().sshAuthSock).toEqual({
         path: absentSockPath,
@@ -322,7 +321,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/config",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.json().sshAuthSock).toEqual({
         path: ambientSockPath,
@@ -357,7 +356,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/config",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.json().sshAuthSock).toEqual({
         path: sockPath,
@@ -397,7 +396,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const res = await app.inject({
         method: "PUT",
         url: "/internal/terminal/palette",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: palette,
       });
       expect(res.statusCode).toBe(204);
@@ -411,7 +410,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const res = await app.inject({
         method: "PUT",
         url: "/internal/terminal/palette",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { ...palette, background: "red" },
       });
       expect(res.statusCode).toBe(400);
@@ -458,7 +457,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/updates/status",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ phase: "unavailable" });
@@ -475,7 +474,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const res = await app.inject({
         method: "GET",
         url: "/internal/updates/status",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.json()).toMatchObject({ phase: "restarting", version: "0.1.5" });
       await app.close();
@@ -487,7 +486,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/updates/apply",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {
           version: "not-a-version",
           assetUrl: VALID_ASSET_URL,
@@ -503,7 +502,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/updates/apply",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { version: "0.1.5", assetUrl: VALID_ASSET_URL, checksumUrl: VALID_CHECKSUM_URL },
       });
       expect(res.statusCode).toBe(400);
@@ -520,7 +519,7 @@ describe("internal routes (agent role, issue #26)", () => {
       const res = await app.inject({
         method: "POST",
         url: "/internal/updates/apply",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { version: "0.1.5", assetUrl: VALID_ASSET_URL, checksumUrl: VALID_CHECKSUM_URL },
       });
 
@@ -539,15 +538,16 @@ describe("internal routes (agent role, issue #26)", () => {
     const originalHome = process.env.HOME;
     let sandbox: string;
     let newRoot: string;
-    const put = (app: Awaited<ReturnType<typeof buildApp>>, roots: unknown, token = TOKEN) =>
+    type App = Awaited<ReturnType<typeof buildApp>>;
+    const put = (app: App, roots: unknown, headers = agentAuth(app)) =>
       app.inject({
         method: "PUT",
         url: "/internal/projects-roots",
-        headers: { authorization: `Bearer ${token}` },
+        headers,
         payload: { roots },
       });
     const get = (app: Awaited<ReturnType<typeof buildApp>>, url: string) =>
-      app.inject({ method: "GET", url, headers: { authorization: `Bearer ${TOKEN}` } });
+      app.inject({ method: "GET", url, headers: agentAuth(app) });
 
     beforeEach(() => {
       sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "internal-roots-"));
@@ -708,7 +708,7 @@ describe("internal routes (agent role, issue #26)", () => {
 
     it("rejects a request with the wrong token", async () => {
       const app = await buildApp();
-      expect((await put(app, [newRoot], "wrong")).statusCode).toBe(401);
+      expect((await put(app, [newRoot], { authorization: "Bearer wrong" })).statusCode).toBe(401);
       await app.close();
     });
 

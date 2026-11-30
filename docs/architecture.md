@@ -276,10 +276,10 @@ PR).
   the primary's dial-in; on the primary it serves that same socket for the
   primary's own local sessions directly. `ssh-agent-fanout` (primary-only)
   reconciles which bridge serves which enrolled host whenever a bridge
-  connects/disconnects or a host is enrolled/removed. `agent-enrollment` and
-  `request-nonce` are the mirror image of the primary-side pollers above:
-  registered only on an `agent`-role host, not the primary, for enrolling
-  with and verifying signed requests from its primary. `bundle-sync` is the
+  connects/disconnects or a host is enrolled/removed. `agent-enrollment` is
+  the mirror image of the primary-side pollers above: registered only on an
+  `agent`-role host, not the primary, for registering with its primary and
+  keeping its machine credential renewed. `bundle-sync` is the
   one plugin that runs on both roles (issue #941 — a boot-time `onReady`
   hook, registered on both the primary and an `agent`-role host, that syncs
   the shipped `src/bundle/skills/` bundle into **all five CLIs'** (Claude

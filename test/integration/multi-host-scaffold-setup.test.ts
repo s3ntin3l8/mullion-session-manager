@@ -9,6 +9,8 @@ import { CODEX_REVIEWER_DELEGATION_CLAUSE } from "../../src/services/mullion-sca
 import { CANARY_FILE } from "../../src/services/scaffold-canary.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 import type { SessionsClient } from "../../src/services/remote-host-sessions.js";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
+import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 
 // Issue #895 — end-to-end proof that `/setup/preview` and `/setup/apply`
 // actually work for a remote-hosted project, against two real buildApp()
@@ -157,7 +159,7 @@ describe("multi-host scaffold setup (issue #895)", () => {
 
     agent = await buildAndListen({
       MULLION_ROLE: "agent",
-      MULLION_AGENT_TOKEN: AGENT_TOKEN,
+      ...pairedAgentEnv(uniqueSessionsDir("multi-host-scaffold-setup-agent")),
       PROJECTS_ROOTS: repoRoot,
     });
     primary = await buildAndListen({

@@ -4,6 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { closeDb } from "../../src/db/client.js";
 import { buildTestApp } from "../helpers/app.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 
 // Issue #213 (roadmap 4.7) — plugin-level wiring: the role gate (agent gets
 // no decorator/hooks at all) and a primary-role smoke test that the
@@ -28,12 +29,12 @@ describe("eventStorePlugin", () => {
 
   afterEach(() => {
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
   });
 
   it("does not decorate reconfigureEventRetention for MULLION_ROLE=agent (no app.db to use)", async () => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "agent-token-0123456789";
+    seedAgentIdentity();
     const app = await buildTestApp();
     await app.ready();
     expect(app.hasDecorator("reconfigureEventRetention")).toBe(false);
@@ -47,7 +48,7 @@ describe("eventStorePlugin", () => {
 
   it("does not decorate reconfigureRemoteEventSubscriptions for MULLION_ROLE=agent (no app.db to use)", async () => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "agent-token-0123456789";
+    seedAgentIdentity();
     const app = await buildTestApp();
     await app.ready();
     expect(app.hasDecorator("reconfigureRemoteEventSubscriptions")).toBe(false);

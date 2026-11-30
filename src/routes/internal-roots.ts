@@ -83,9 +83,8 @@ export function resolveWithinRoots(app: FastifyInstance, cwd: string): string | 
  * reply.badRequest(...);` block this file used to repeat at every one of
  * its ~37 call sites. The idiom at each call site becomes:
  * `const resolvedX = requireWithinRoots(app, reply, x, "x"); if (resolvedX
- * === null) return;` — the same early-return-after-sending-a-reply shape
- * already used elsewhere in this file (e.g. the mullionSignatureSecret
- * check above). `field` is required, not defaulted — every one of this
+ * === null) return;` — Fastify's usual early-return-after-sending-a-reply
+ * shape. `field` is required, not defaulted — every one of this
  * file's ~37 call sites passes it explicitly (Hermes review, PR #626), so a
  * default would only ever mask a call site that forgot to name its own
  * field, not save anyone real typing.

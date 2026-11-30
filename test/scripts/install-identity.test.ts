@@ -284,19 +284,18 @@ describeOnLinux("deploy/install.sh reruns keep the enrolled identity (issue #245
       MULLION_AGENT_TOKEN: "fixture-restart-tok", // pragma: allowlist secret
     });
     expect(restarts()).toBe(1);
-    expect(envFile(home)).toMatch(/^MULLION_AGENT_TOKEN=fixture-restart-tok$/m);
+    // Issue #3618 — a fresh agent .env never carries a static agent token.
+    expect(envFile(home)).not.toMatch(/MULLION_AGENT_TOKEN/);
   });
 
-  // Issue #3577 review — a pre-removal .env kept MULLION_PRIMARY_URL beside the
-  // now-ignored MULLION_ENROLLMENT_TOKEN and has no agent-identity.json, so it
-  // cannot boot. The documented manual-token fallback must actually be written
-  // for it; a bare URL is not a credential any more. A hand-mangled identity
-  // counts as absent too (loadAgentIdentity's own shape check).
+  // Issue #3618 — the static agent token is no longer a credential, so a
+  // URL-only .env with no usable identity is never "repaired" with one: the
+  // host has to be paired.
   it.each([
     { label: "no identity", identity: null },
     { label: "an unusable identity", identity: "{}" },
   ])(
-    "fills a supplied MULLION_AGENT_TOKEN into a URL-only .env with $label",
+    "never writes a supplied MULLION_AGENT_TOKEN into a URL-only .env with $label",
     async ({ identity }) => {
       const home = freshHome();
       const sessionsDir = path.join(home, "data", "sessions");
@@ -317,12 +316,29 @@ describeOnLinux("deploy/install.sh reruns keep the enrolled identity (issue #245
 
       await run(home, { ...ansibleEnv, MULLION_AGENT_TOKEN: "fixture-repair-tok" }); // pragma: allowlist secret
 
-      // Only the missing token line is added; the inert legacy one stays.
-      expect(envFile(home)).toBe(
-        original + "MULLION_AGENT_TOKEN=fixture-repair-tok\n", // pragma: allowlist secret
-      );
+      expect(envFile(home)).toBe(original);
     },
   );
+
+  it("warns on a rerun when an existing .env holds only the removed static token", async () => {
+    const home = freshHome();
+    const original =
+      [
+        "MULLION_ROLE=agent",
+        `MULLION_HOME=${home}`,
+        `SESSIONS_DIR=${path.join(home, "data", "sessions")}`,
+        "MULLION_AGENT_TOKEN=fixture-legacy-tok", // pragma: allowlist secret
+      ].join("\n") + "\n";
+    fs.writeFileSync(path.join(home, ".env"), original, { mode: 0o600 });
+
+    const result = await run(home);
+
+    expect(result.stdout).toMatch(/already exists, keeping its existing settings/);
+    expect(result.stderr).toMatch(
+      /WARNING: this agent has no machine identity — its \.env still holds MULLION_AGENT_TOKEN/,
+    );
+    expect(envFile(home)).toBe(original);
+  });
 
   it("does not inject a manual token into a .env whose primary URL has a loadable identity", async () => {
     const home = freshHome();
@@ -351,7 +367,7 @@ describeOnLinux("deploy/install.sh reruns keep the enrolled identity (issue #245
     fs.mkdirSync(path.dirname(identityFile(home)), { recursive: true });
     fs.writeFileSync(identityFile(home), "{}");
     const result = await run(home);
-    expect(result.stderr).toMatch(/WARNING: this agent has no complete credential path/);
+    expect(result.stderr).toMatch(/WARNING: this agent has no machine identity/);
   });
 
   it("redeems MULLION_AGENT_PAIRING_CODE_STDIN=1 into agent-identity.json with no code or enrollment token in .env or argv", async () => {
@@ -392,7 +408,7 @@ fs.writeFileSync(
     expect(env).toMatch(/^MULLION_PRIMARY_URL=https:\/\/primary\.example\.com$/m);
     expect(env).not.toMatch(/^MULLION_ENROLLMENT_TOKEN=/m);
     expect(env).not.toContain(pairingCode);
-    expect(result.stderr).not.toMatch(/WARNING: this agent has no complete credential path/);
+    expect(result.stderr).not.toMatch(/WARNING: this agent has no machine identity/);
     expect(result.stdout + result.stderr).not.toContain(pairingCode);
     const commands = fs.readFileSync(path.join(binDir, "commands.log"), "utf8");
     expect(commands).not.toContain(pairingCode);
@@ -847,7 +863,7 @@ const arg = (name) => {
   // flag: an exact `= "1"` comparison meant a role that templated a YAML
   // boolean (`mullion_pairing_code_stdin: true`, which reaches the shell as
   // "True") read NOTHING from stdin — the piped code was never redeemed, so
-  // the install fell through to the "no complete credential path" warning
+  // the install fell through to the "no machine identity" warning
   // and left an agent that crash-loops.
   it.each(["1", "true", "True", "yes", "on"])(
     "redeems the piped code when MULLION_AGENT_PAIRING_CODE_STDIN=%s",

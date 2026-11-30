@@ -10,6 +10,8 @@ import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { createPairedHost } from "../../src/services/host-registry.js";
 import { HostUnreachableError } from "../../src/services/remote-host-errors.js";
+import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
+import { agentAuth } from "../helpers/agent-identity.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -105,7 +107,7 @@ describe("iOS simulator catalog and create routes", () => {
     delete process.env.DEVICE_IOS_ENABLED;
     delete process.env.DEVICE_IDB_COMPANION_PATH;
     delete process.env.MULLION_ROLE;
-    delete process.env.MULLION_AGENT_TOKEN;
+    clearAgentIdentity();
   });
 
   it("serves the catalog and creates a simulator on the local host", async () => {
@@ -279,10 +281,9 @@ describe("iOS simulator catalog and create routes", () => {
 
   it("serves the agent routes behind internal auth", async () => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "secret-agent-token";
+    seedAgentIdentity();
     healthySimctl();
     const app = await buildTestAppOnPlatform("darwin");
-    const auth = { authorization: "Bearer secret-agent-token" };
 
     const unauth = await app.inject({ method: "GET", url: "/internal/simulators/catalog" });
     expect([401, 403]).toContain(unauth.statusCode);
@@ -290,7 +291,7 @@ describe("iOS simulator catalog and create routes", () => {
     const cat = await app.inject({
       method: "GET",
       url: "/internal/simulators/catalog",
-      headers: auth,
+      headers: agentAuth(app),
     });
     expect(cat.statusCode).toBe(200);
     expect(cat.json().deviceTypes).toHaveLength(1);
@@ -298,7 +299,7 @@ describe("iOS simulator catalog and create routes", () => {
     const created = await app.inject({
       method: "POST",
       url: "/internal/simulators",
-      headers: auth,
+      headers: agentAuth(app),
       payload: BODY,
     });
     expect(created.statusCode).toBe(200);
@@ -307,7 +308,7 @@ describe("iOS simulator catalog and create routes", () => {
     const bad = await app.inject({
       method: "POST",
       url: "/internal/simulators",
-      headers: auth,
+      headers: agentAuth(app),
       payload: { ...BODY, runtimeId: "nope" },
     });
     expect(bad.statusCode).toBe(400);
@@ -316,15 +317,14 @@ describe("iOS simulator catalog and create routes", () => {
 
   it("agent routes refuse a host without iOS and surface a simctl failure as 502", async () => {
     process.env.MULLION_ROLE = "agent";
-    process.env.MULLION_AGENT_TOKEN = "secret-agent-token";
-    const auth = { authorization: "Bearer secret-agent-token" };
+    seedAgentIdentity();
     process.env.DEVICE_IOS_ENABLED = "false";
     let app = await buildTestAppOnPlatform("darwin");
     for (const req of [
       { method: "GET" as const, url: "/internal/simulators/catalog" },
       { method: "POST" as const, url: "/internal/simulators", payload: BODY },
     ]) {
-      const res = await app.inject({ ...req, headers: auth });
+      const res = await app.inject({ ...req, headers: agentAuth(app) });
       expect(res.statusCode).toBe(400);
     }
     await app.close();
@@ -338,13 +338,13 @@ describe("iOS simulator catalog and create routes", () => {
     const cat = await app.inject({
       method: "GET",
       url: "/internal/simulators/catalog",
-      headers: auth,
+      headers: agentAuth(app),
     });
     expect(cat.statusCode).toBe(502);
     const post = await app.inject({
       method: "POST",
       url: "/internal/simulators",
-      headers: auth,
+      headers: agentAuth(app),
       payload: BODY,
     });
     expect(post.statusCode).toBe(502);

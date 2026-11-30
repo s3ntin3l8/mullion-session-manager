@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
   waitUntil,
   waitForOpenOrClose,
   waitForNodeWsOutcome,
@@ -30,8 +30,6 @@ const { buildApp } = await import("../../src/app.js");
 const { clearAgentsCacheForTests } = await import("../../src/services/agent-detect.js");
 const { clearLoopbackHostCache, pickLoopbackHost, withLoopbackHost } =
   await import("../../src/services/internal-streams.js");
-const { SIGNATURE_HEADER, TIMESTAMP_HEADER, NONCE_HEADER, buildCanonicalString, hashBody, sign } =
-  await import("../../src/services/request-signature.js");
 
 // A sandbox without an IPv6 loopback cannot host the ::1-only cases below.
 const ipv6Loopback = await new Promise<boolean>((resolve) => {
@@ -40,7 +38,6 @@ const ipv6Loopback = await new Promise<boolean>((resolve) => {
   probe.listen(0, "::1", () => probe.close(() => resolve(true)));
 });
 
-const TOKEN = INTERNAL_TEST_TOKEN;
 const { fakePtyChildren } = ptyHarness;
 const listenApp = () => buildAndListen(buildApp);
 
@@ -85,7 +82,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const spawn = await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id: "77", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       expect(spawn.statusCode).toBe(201);
@@ -103,7 +100,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       await new Promise((resolve) => setTimeout(resolve, 3_200));
 
       const ws = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/events`, {
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       const messages: Array<{ sessionId: number; kind: string; payload: Record<string, unknown> }> =
         [];
@@ -149,7 +146,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const spawn = await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id: "91", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       expect(spawn.statusCode).toBe(201);
@@ -160,7 +157,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       await new Promise((resolve) => setTimeout(resolve, 3_200));
 
       const ws = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/events`, {
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       const messages: Array<Record<string, unknown>> = [];
       ws.on("message", (data) => {
@@ -186,7 +183,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const { app, port } = await listenApp();
 
       const ws = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/events?cursors=1`, {
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       const messages: Array<Record<string, unknown>> = [];
       ws.on("message", (data) => {
@@ -217,7 +214,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const spawn = await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: { id: "92", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
       });
       expect(spawn.statusCode).toBe(201);
@@ -235,7 +232,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
           messages: Array<Record<string, unknown>>;
         }>((resolve, reject) => {
           const ws = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/events?cursors=1`, {
-            headers: { authorization: `Bearer ${TOKEN}` },
+            headers: agentAuth(app),
           });
           const messages: Array<Record<string, unknown>> = [];
           ws.on("message", (data) => messages.push(JSON.parse(data.toString("utf8"))));
@@ -264,42 +261,16 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       await app.close();
     }, 10_000);
 
-    it("accepts ?cursors=1 on a session-signed request — the signature covers the query string", async () => {
+    it("accepts ?cursors=1 with the channel replay token", async () => {
       const { app, port } = await listenApp();
-      const sessionSecret = "cursors-flag-session-secret"; // pragma: allowlist secret
-      app.agentSession = {
-        hostId: "host-x",
-        sessionId: "cursors-flag-session-id",
-        sessionSecret,
-        expiresAt: new Date(Date.now() + 60_000),
-      };
-      const requestTarget = "/internal/ws/events?cursors=1";
-      const timestamp = String(Date.now());
-      const nonce = "nonce-cursors-flag";
-      const canonicalString = buildCanonicalString({
-        method: "GET",
-        requestTarget,
-        timestamp,
-        nonce,
-        bodyHashed: true,
-        bodyHash: hashBody(""),
-      });
-
-      const ws = new NodeWebSocket(`ws://127.0.0.1:${port}${requestTarget}`, {
-        headers: {
-          authorization: "Bearer cursors-flag-session-id",
-          [SIGNATURE_HEADER]: sign(sessionSecret, canonicalString),
-          [TIMESTAMP_HEADER]: timestamp,
-          [NONCE_HEADER]: nonce,
-        },
+      const ws = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/events?cursors=1`, {
+        headers: agentAuth(app),
       });
       const messages: Array<Record<string, unknown>> = [];
       ws.on("message", (data) => messages.push(JSON.parse(data.toString("utf8"))));
       await new Promise<void>((resolve, reject) => {
         ws.once("open", () => resolve());
-        ws.once("close", () =>
-          reject(new Error("WS closed instead of opening — signature rejected")),
-        );
+        ws.once("close", () => reject(new Error("WS closed instead of opening")));
         ws.once("error", reject);
       });
 
@@ -327,7 +298,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       expect(app.sshAgentBridgeConnection.current).toBeNull();
 
       const ws = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/ssh-agent`, {
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       await new Promise<void>((resolve, reject) => {
         ws.once("open", () => resolve());
@@ -345,7 +316,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const { app, port } = await listenApp();
 
       const ws = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/ssh-agent`, {
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       await new Promise<void>((resolve, reject) => {
         ws.once("open", () => resolve());
@@ -364,7 +335,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const { app, port } = await listenApp();
 
       const firstWs = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/ssh-agent`, {
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       const firstClosePromise = new Promise<void>((resolve) => firstWs.once("close", resolve));
       await new Promise<void>((resolve, reject) => {
@@ -375,7 +346,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const firstMux = app.sshAgentBridgeConnection.current;
 
       const secondWs = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/ssh-agent`, {
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       await new Promise<void>((resolve, reject) => {
         secondWs.once("open", () => resolve());
@@ -414,7 +385,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       // Now a primary dials in — the exact same handshake the earlier
       // tests in this block exercise.
       const bridgeWs = new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/ssh-agent`, {
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       await new Promise<void>((resolve, reject) => {
         bridgeWs.once("open", () => resolve());
@@ -480,7 +451,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const res = await app.inject({
         method: "GET",
         url: `/internal/preview/${stubPort}/some/asset.js?v=1`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       const body = res.json();
@@ -503,7 +474,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const res = await app.inject({
         method: "POST",
         url: `/internal/preview/${stubPort}/api/echo`,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        headers: { ...agentAuth(app), "content-type": "application/json" },
         payload: JSON.stringify({ hello: "world" }),
       });
       expect(res.statusCode).toBe(200);
@@ -529,7 +500,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const res = await app.inject({
         method: "POST",
         url: `/internal/preview/${stubPort}/api/echo`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: "raw-bytes-no-content-type",
       });
       expect(res.statusCode).toBe(200);
@@ -548,7 +519,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const res = await app.inject({
         method: "POST",
         url: "/internal/sessions",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
         payload: {
           id: "not-numeric-port-related",
           cwd: "/tmp",
@@ -571,14 +542,14 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const notNumeric = await app.inject({
         method: "GET",
         url: "/internal/preview/not-a-port/x",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(notNumeric.statusCode).toBe(400);
 
       const outOfRange = await app.inject({
         method: "GET",
         url: "/internal/preview/70000/x",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(outOfRange.statusCode).toBe(400);
       await app.close();
@@ -591,7 +562,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const res = await app.inject({
         method: "GET",
         url: "/internal/preview/1/",
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(502);
       await app.close();
@@ -612,7 +583,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
         const res = await app.inject({
           method: "GET",
           url: `/internal/preview/${stubPort}/${maliciousRest}`,
-          headers: { authorization: `Bearer ${TOKEN}` },
+          headers: agentAuth(app),
         });
         // Either rejected outright (400, the expected outcome) or, in the
         // worst case a future change weakens the parse, proxied — but
@@ -636,7 +607,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const res = await app.inject({
         method: "GET",
         url: `/internal/preview/${stubPort}///[::a.b.c.d]/x`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(400);
       await app.close();
@@ -647,13 +618,13 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
 
       const badPort = new NodeWebSocket(
         `ws://127.0.0.1:${port}/internal/ws/preview?port=not-a-port&path=%2F`,
-        { headers: { authorization: `Bearer ${TOKEN}` } },
+        { headers: agentAuth(app) },
       );
       expect(await waitForNodeWsOutcome(badPort)).toBe("close");
 
       const missingPath = new NodeWebSocket(
         `ws://127.0.0.1:${port}/internal/ws/preview?port=${stubPort}`,
-        { headers: { authorization: `Bearer ${TOKEN}` } },
+        { headers: agentAuth(app) },
       );
       expect(await waitForNodeWsOutcome(missingPath)).toBe("close");
 
@@ -672,7 +643,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
 
       const ws = new NodeWebSocket(
         `ws://127.0.0.1:${port}/internal/ws/preview?port=${stubPort}&path=${encodeURIComponent("//evil.example.com/x")}`,
-        { headers: { authorization: `Bearer ${TOKEN}` } },
+        { headers: agentAuth(app) },
       );
       expect(await waitForNodeWsOutcome(ws)).toBe("open");
       expect(await sendUntilEcho(ws, "ping")).toBe("echo:ping");
@@ -686,7 +657,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
 
       const ws = new NodeWebSocket(
         `ws://127.0.0.1:${port}/internal/ws/preview?port=${stubPort}&path=%2Fhmr`,
-        { headers: { authorization: `Bearer ${TOKEN}` } },
+        { headers: agentAuth(app) },
       );
       expect(await waitForNodeWsOutcome(ws)).toBe("open");
       expect(await sendUntilEcho(ws, "ping")).toBe("echo:ping");
@@ -745,7 +716,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const res = await app.inject({
         method: "GET",
         url: `/internal/preview/${v6Port}/asset.js?v=2`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ host: `[::1]:${v6Port}`, path: "/asset.js?v=2" });
@@ -756,7 +727,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const { app, port } = await listenApp();
       const ws = new NodeWebSocket(
         `ws://127.0.0.1:${port}/internal/ws/preview?port=${v6Port}&path=%2Fhmr`,
-        { headers: { authorization: `Bearer ${TOKEN}` } },
+        { headers: agentAuth(app) },
       );
       expect(await waitForNodeWsOutcome(ws)).toBe("open");
       expect(await sendUntilEcho(ws, "ping")).toBe("echo:ping");
@@ -769,7 +740,7 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       const res = await app.inject({
         method: "GET",
         url: `/internal/dev-server-status?port=${v6Port}&scheme=http`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ online: true });

@@ -52,20 +52,22 @@ works for local sessions only.
 **Check.** `git grep -n <newField> -- src/routes/internal-schemas.ts
 src/routes/internal.ts`; a miss in either is the bug.
 
-## 4. HMAC body hashing assumes `JSON.stringify` on both ends; the unsigned list is an allowlist
+## 4. An agent's `/internal/*` gate accepts only the channel replay token
 
-**Invariant.** The agent re-derives the body hash from the parsed body, so every
-`RemoteHostClient` call sends `JSON.stringify(plainObject)` with a JSON content
-type. Streaming or raw bodies must be listed in `UNSIGNED_BODY_PATH_PREFIXES`
-(`src/services/request-signature.ts`), matched on a path boundary and derived from
-the path on both ends. Adding a prefix widens the security surface.
+**Invariant.** `src/routes/internal.ts`'s plugin-scoped `onRequest` hook runs
+before every `/internal/*` route, WebSocket upgrades included, and accepts only
+the outbound channel's process-local token (`matchesChannelReplayToken`,
+`src/services/internal-agent-auth.ts`): length-checked, compared in constant
+time, never sent off the agent (issue #3618). No static token, session bearer
+or request signature is a credential.
 
-**Breaks.** A raw string, non-JSON content type or integer past 2^53 re-serialises
-differently and every call 401s with no visible cause; too broad a prefix passes a
-tampered body.
+**Breaks.** A route registered outside that plugin context, or a second
+credential path added to the hook, makes the agent reachable without the
+channel, and `/internal/ws/attach` runs a shell for anyone who gets through.
 
-**Check.** New `request()` sites send stringified JSON. A new prefix needs a test
-and a stated reason.
+**Check.** New `/internal/*` routes register inside `internalRoutes`;
+`test/routes/internal-auth.test.ts` walks every listed route and expects 401
+without the token.
 
 ## 5. Git over a remote host dispatches by `hostId`, maps two error classes, contains paths
 

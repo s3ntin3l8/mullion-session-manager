@@ -278,9 +278,8 @@ export function registerProjectFilesRoutes(app: FastifyInstance): void {
   // Streamed counterparts of the editor's read/write (the file browser's
   // upload/download). The body of an upload is the raw file under its own
   // content type — /internal/uploads below already owns application/octet-
-  // stream in this plugin context, and buffers it. The path is exempt from
-  // body hashing (request-signature.ts), so the byte count is enforced while
-  // writing, not trusted from a header.
+  // stream in this plugin context, and buffers it. The byte count is
+  // enforced while writing, not trusted from a header.
   app.addContentTypeParser(FILE_STREAM_CONTENT_TYPE, (_req, payload, done) => {
     done(null, payload);
   });

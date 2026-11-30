@@ -4,7 +4,7 @@ import {
   createInternalChildProcessHarness,
   createBundleSyncHarness,
   createInternalAgentEnv,
-  INTERNAL_TEST_TOKEN,
+  agentAuth,
 } from "../helpers/internal-routes.js";
 import os from "node:os";
 import path from "node:path";
@@ -25,8 +25,6 @@ const { clearAgentsCacheForTests } = await import("../../src/services/agent-dete
 const { execFileSync } = await import("node:child_process");
 const { gitEnv } = await import("../../src/services/git-env.js");
 const { cloneWithRemote } = await import("../helpers/git-clone.js");
-
-const TOKEN = INTERNAL_TEST_TOKEN;
 
 describe("internal routes: git health, repair, and actions", () => {
   const env = createInternalAgentEnv();
@@ -50,14 +48,14 @@ describe("internal routes: git health, repair, and actions", () => {
     const actions = await app.inject({
       method: "GET",
       url: "/internal/actions",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(actions.statusCode).toBe(400);
 
     const dock = await app.inject({
       method: "GET",
       url: "/internal/dock",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(dock.statusCode).toBe(400);
     await app.close();
@@ -70,7 +68,7 @@ describe("internal routes: git health, repair, and actions", () => {
     const actions = await app.inject({
       method: "GET",
       url: `/internal/actions?cwd=${encodeURIComponent(cwd)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(actions.statusCode).toBe(200);
     expect(Array.isArray(actions.json())).toBe(true);
@@ -78,7 +76,7 @@ describe("internal routes: git health, repair, and actions", () => {
     const dock = await app.inject({
       method: "GET",
       url: `/internal/dock?cwd=${encodeURIComponent(cwd)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(dock.statusCode).toBe(200);
     expect(dock.json()).toEqual([]);
@@ -92,14 +90,14 @@ describe("internal routes: git health, repair, and actions", () => {
     const actions = await app.inject({
       method: "GET",
       url: `/internal/actions?cwd=${encodeURIComponent(outsideRoots)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(actions.statusCode).toBe(400);
 
     const dock = await app.inject({
       method: "GET",
       url: `/internal/dock?cwd=${encodeURIComponent(outsideRoots)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(dock.statusCode).toBe(400);
 
@@ -122,7 +120,7 @@ describe("internal routes: git health, repair, and actions", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/git-health?cwd=${encodeURIComponent(repo)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     const body = res.json() as CloneHealth;
@@ -154,7 +152,7 @@ describe("internal routes: git health, repair, and actions", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/git-health?cwd=${encodeURIComponent(repo)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     const body = res.json() as CloneHealth;
@@ -170,7 +168,7 @@ describe("internal routes: git health, repair, and actions", () => {
     const res = await app.inject({
       method: "GET",
       url: "/internal/git-health",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(400);
     await app.close();
@@ -183,7 +181,7 @@ describe("internal routes: git health, repair, and actions", () => {
     const res = await app.inject({
       method: "GET",
       url: `/internal/git-health?cwd=${encodeURIComponent(outsideRoots)}`,
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(400);
 
@@ -213,7 +211,7 @@ describe("internal routes: git health, repair, and actions", () => {
       method: "POST",
       url: "/internal/git-repair",
       payload: { cwd: repo },
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     const body = res.json();
@@ -246,7 +244,7 @@ describe("internal routes: git health, repair, and actions", () => {
       method: "POST",
       url: "/internal/git-repair",
       payload: { cwd: repo, confirm: true },
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(200);
     const body = res.json();
@@ -272,7 +270,7 @@ describe("internal routes: git health, repair, and actions", () => {
         method: "POST",
         url: "/internal/git-repair",
         payload: { cwd: repo, confirm: true },
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(409);
     } finally {
@@ -294,7 +292,7 @@ describe("internal routes: git health, repair, and actions", () => {
       const res = await app.inject({
         method: "GET",
         url: `/internal/git-fetch?cwd=${encodeURIComponent(repo)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual(expect.objectContaining({ success: true }));
@@ -323,7 +321,7 @@ describe("internal routes: git health, repair, and actions", () => {
         method: "POST",
         url: "/internal/git-pull",
         payload: { cwd: repo },
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual(expect.objectContaining({ pulled: false, reason: "busy" }));
@@ -345,7 +343,7 @@ describe("internal routes: git health, repair, and actions", () => {
       const res = await app.inject({
         method: "GET",
         url: `/internal/git-fetch?cwd=${encodeURIComponent(repo)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(res.statusCode).toBe(200);
       // A busy clone is SKIPPED, not failed: the primary must not log this
@@ -363,7 +361,7 @@ describe("internal routes: git health, repair, and actions", () => {
       method: "POST",
       url: "/internal/git-repair",
       payload: {},
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(400);
     await app.close();
@@ -377,7 +375,7 @@ describe("internal routes: git health, repair, and actions", () => {
       method: "POST",
       url: "/internal/git-repair",
       payload: { cwd: outsideRoots },
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: agentAuth(app),
     });
     expect(res.statusCode).toBe(400);
 
@@ -403,14 +401,14 @@ describe("internal routes: git health, repair, and actions", () => {
       const actions = await app.inject({
         method: "GET",
         url: `/internal/actions?cwd=${encodeURIComponent(escapeLink)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(actions.statusCode).toBe(400);
 
       const dock = await app.inject({
         method: "GET",
         url: `/internal/dock?cwd=${encodeURIComponent(escapeLink)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(dock.statusCode).toBe(400);
     } finally {
@@ -435,7 +433,7 @@ describe("internal routes: git health, repair, and actions", () => {
       const actions = await app.inject({
         method: "GET",
         url: `/internal/actions?cwd=${encodeURIComponent(innerLink)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(actions.statusCode).toBe(200);
     } finally {
@@ -464,14 +462,14 @@ describe("internal routes: git health, repair, and actions", () => {
       const actions = await app.inject({
         method: "GET",
         url: `/internal/actions?cwd=${encodeURIComponent(danglingLink)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(actions.statusCode).not.toBe(500);
 
       const dock = await app.inject({
         method: "GET",
         url: `/internal/dock?cwd=${encodeURIComponent(danglingLink)}`,
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: agentAuth(app),
       });
       expect(dock.statusCode).not.toBe(500);
     } finally {

@@ -8,6 +8,7 @@ import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { startFixturePageServer, type FixturePageServer } from "./support/fixture-page-server.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { pairedAgentEnv } from "../helpers/agent-identity.js";
 
 // Issue #407's checklist item "Multi-host: ... confirm ... browser navigate
 // ... work[s] through RemoteHostClient proxying. The plan calls this 'the
@@ -104,9 +105,9 @@ const primarySessionsDir = path.join(
   os.tmpdir(),
   `multi-host-e2e-primary-sessions-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
 );
-const agentSessionsDir = path.join(
-  os.tmpdir(),
-  `multi-host-e2e-agent-sessions-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
+// mkdtempSync (owner-only) — the agent's seeded machine identity lives here.
+const agentSessionsDir = fs.mkdtempSync(
+  path.join(os.tmpdir(), `multi-host-e2e-agent-sessions-${process.pid}-`),
 );
 
 async function buildAndListen(env: Record<string, string>) {
@@ -143,11 +144,10 @@ describe("multi-host proxy — browser automation (issue #407)", () => {
 
     agent = await buildAndListen({
       MULLION_ROLE: "agent",
-      MULLION_AGENT_TOKEN: AGENT_TOKEN,
+      ...pairedAgentEnv(agentSessionsDir),
       PROJECTS_ROOTS: os.tmpdir(),
       BROWSER_ENABLED: "true",
       BROWSER_DATA_DIR: agentBrowserDataDir,
-      SESSIONS_DIR: agentSessionsDir,
     });
     primary = await buildAndListen({
       DATABASE_URL: `file:${primaryDb}`,

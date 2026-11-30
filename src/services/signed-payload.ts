@@ -23,10 +23,9 @@ import fastifyCookie from "@fastify/cookie";
 // clock jump forward (NTP correction, VM pause/resume, manual misconfig)
 // mints payloads whose `issuedAt` looks "future" relative to a reader on an
 // unaffected clock, and such a payload would then never expire under the
-// staleness check alone. request-signature.ts's isTimestampFresh closes the
-// equivalent gap with a symmetric `Math.abs(now - ts) <= DRIFT_WINDOW_MS` —
-// but that check's window (30s) is the whole tolerance for a request meant
-// to be used within seconds. The payloads here range from a 60s bootstrap
+// staleness check alone. A symmetric `Math.abs(now - ts) <= window` check
+// would close the gap, but its window is the whole tolerance — right for a
+// request meant to be used within seconds. The payloads here range from a 60s bootstrap
 // token up to a 30-day session cookie, so a single symmetric window is
 // wrong: `Math.abs(age) > maxAgeMs` would let a 30-day cookie be minted with
 // `issuedAt` up to 29 days in the future and still pass. Instead, the two
