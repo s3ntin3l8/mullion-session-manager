@@ -1,8 +1,14 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  LONG_WAIT_DEFAULT_SECONDS,
   SERVER_INSTRUCTIONS,
   TOOLS as INFERRED_TOOLS,
+  WAIT_DEFAULT_SECONDS,
+  backgroundsLongCalls,
+  normalizeWaitArgs,
   serverInstructions,
+  waitDefaultNote,
+  toolDescription,
 } from "../../src/mcp/tools.mjs";
 
 /**
@@ -33,6 +39,16 @@ type Tool = {
 };
 
 const TOOLS = INFERRED_TOOLS as Tool[];
+
+// The wait tools cap a timeout below the client's MCP_TOOL_TIMEOUT when this
+// process's env carries one; this suite may itself run under a CLI that sets
+// it, so blank it and let the tests that care pass their own env.
+beforeEach(() => {
+  vi.stubEnv("MCP_TOOL_TIMEOUT", "");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 // Issue #271 — unit tests for the `mullion mcp` tool registry against a
 // fake MullionClient (real transport is covered by client.test.ts) — the
@@ -1149,5 +1165,133 @@ describe("wait_for_output", () => {
       tool.handler({ sessionId: "1", match: "x", afterSeq: 1.5 }, client),
     ).rejects.toThrow(/afterSeq/);
     expect(client.waitForOutput).not.toHaveBeenCalled();
+  });
+});
+
+describe("host-aware waits (Claude Code backgrounds long tool calls)", () => {
+  const HOST_TOOLS = ["wait_for_session", "wait_for_output", "wait_for_dock_output"];
+  type HostTool = Tool & {
+    descriptionFor?: (host: string | undefined) => string;
+    handler(args: unknown, client: unknown, ctx?: unknown): Promise<string>;
+  };
+  const tool = (name: string) => TOOLS.find((t) => t.name === name) as HostTool;
+
+  it("normalizeWaitArgs defaults to one long wait on claude-code and 50s elsewhere", () => {
+    expect(normalizeWaitArgs({}, { host: "claude-code" }, {})).toEqual({
+      until: undefined,
+      timeoutMs: LONG_WAIT_DEFAULT_SECONDS * 1000,
+    });
+    for (const host of ["codex", "opencode", "agy", undefined]) {
+      expect(normalizeWaitArgs({}, { host }, {}).timeoutMs).toBe(WAIT_DEFAULT_SECONDS * 1000);
+    }
+    expect(normalizeWaitArgs({}, undefined, {}).timeoutMs).toBe(50_000);
+    // An explicit timeout wins on every host.
+    expect(normalizeWaitArgs({ timeoutSeconds: 5 }, { host: "claude-code" }, {}).timeoutMs).toBe(
+      5_000,
+    );
+  });
+
+  it("stays under the client's own per-call cap (MCP_TOOL_TIMEOUT) when one is set", () => {
+    const env = { MCP_TOOL_TIMEOUT: "120000" };
+    expect(normalizeWaitArgs({}, { host: "claude-code" }, env).timeoutMs).toBe(115_000);
+    expect(normalizeWaitArgs({ timeoutSeconds: 3600 }, undefined, env).timeoutMs).toBe(115_000);
+    expect(normalizeWaitArgs({ timeoutSeconds: 10 }, undefined, env).timeoutMs).toBe(10_000);
+    expect(normalizeWaitArgs({}, undefined, { MCP_TOOL_TIMEOUT: "2000" }).timeoutMs).toBe(1_000);
+    for (const MCP_TOOL_TIMEOUT of ["", "0", "-5", "soon"]) {
+      expect(normalizeWaitArgs({}, undefined, { MCP_TOOL_TIMEOUT }).timeoutMs).toBe(50_000);
+    }
+  });
+
+  it("only claude-code is treated as backgrounding long calls", () => {
+    expect(backgroundsLongCalls("claude-code")).toBe(true);
+    for (const host of ["codex", "opencode", "agy", "mcode", undefined]) {
+      expect(backgroundsLongCalls(host)).toBe(false);
+    }
+  });
+
+  it("each wait tool tells claude-code to prefer one long call, and everyone else to re-call", () => {
+    for (const name of HOST_TOOLS) {
+      const t = tool(name);
+      expect(t.descriptionFor, name).toBeTypeOf("function");
+      const long = toolDescription(t, "claude-code");
+      expect(long, name).toContain(`${LONG_WAIT_DEFAULT_SECONDS}s`);
+      expect(long, name).toContain("moves to the background");
+      for (const host of ["codex", undefined]) {
+        const short = toolDescription(t, host);
+        expect(short, name).toContain(`${WAIT_DEFAULT_SECONDS}s`);
+        expect(short, name).not.toContain("background");
+      }
+      // The host-less description is the conservative one.
+      expect(t.description).toBe(toolDescription(t, undefined));
+    }
+    // A tool without descriptionFor keeps its plain description.
+    const plain = tool("list_sessions");
+    expect(toolDescription(plain, "claude-code")).toBe(plain.description);
+  });
+
+  it("states the capped default and max when the client limits a tool call", () => {
+    const env = { MCP_TOOL_TIMEOUT: "120000" };
+    const long = waitDefaultNote("claude-code", { env });
+    expect(long).toContain("default timeout is 115s (max 115)");
+    expect(long).toContain("no wait here runs past 115s");
+    const short = waitDefaultNote("codex", { env });
+    expect(short).toContain("default timeout is 50s");
+    expect(short).toContain("no wait here runs past 115s");
+    // A cap above the server's own max changes nothing.
+    expect(waitDefaultNote("claude-code", { env: { MCP_TOOL_TIMEOUT: "99999999" } })).not.toContain(
+      "limits a single tool call",
+    );
+    expect(waitDefaultNote("claude-code", { env: {} })).toContain("(max 3600)");
+  });
+
+  it("prompt_session's wait wording follows the host and points at wait_for_session", () => {
+    const t = tool("prompt_session");
+    const long = toolDescription(t, "claude-code");
+    expect(long).toContain(`${LONG_WAIT_DEFAULT_SECONDS}s`);
+    expect(long).toContain("On timedOut:true call wait_for_session to keep waiting");
+    const short = toolDescription(t, "codex");
+    expect(short).toContain(`${WAIT_DEFAULT_SECONDS}s`);
+    expect(short).toContain("on timedOut:true call wait_for_session to keep waiting");
+    expect(t.description).toBe(toolDescription(t, undefined));
+  });
+
+  it("wait handlers use the host's default and pass the call's abort signal through", async () => {
+    const signal = new AbortController().signal;
+    const ctx = { host: "claude-code", signal };
+
+    const waitForSession = vi.fn().mockResolvedValue({ timedOut: true });
+    await tool("wait_for_session").handler({ sessionId: "7" }, { waitForSession }, ctx);
+    expect(waitForSession).toHaveBeenCalledWith(
+      expect.objectContaining({ timeoutMs: LONG_WAIT_DEFAULT_SECONDS * 1000, signal }),
+    );
+
+    const waitForOutput = vi.fn().mockResolvedValue({ matched: false });
+    await tool("wait_for_output").handler({ sessionId: "7", match: "x" }, { waitForOutput }, ctx);
+    expect(waitForOutput).toHaveBeenCalledWith(
+      expect.objectContaining({ timeoutMs: LONG_WAIT_DEFAULT_SECONDS * 1000, signal }),
+    );
+
+    const waitForDockOutput = vi.fn().mockResolvedValue({ matched: false });
+    await tool("wait_for_dock_output").handler(
+      { dockControlId: "d", match: "x" },
+      { waitForDockOutput },
+      ctx,
+    );
+    expect(waitForDockOutput).toHaveBeenCalledWith(
+      expect.objectContaining({ timeoutMs: LONG_WAIT_DEFAULT_SECONDS * 1000, signal }),
+    );
+
+    const promptSession = vi.fn().mockResolvedValue({ delivered: true });
+    await tool("prompt_session").handler(
+      { sessionId: "7", text: "go", wait: true },
+      { promptSession },
+      ctx,
+    );
+    expect(promptSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        wait: { until: undefined, timeoutMs: LONG_WAIT_DEFAULT_SECONDS * 1000 },
+        signal,
+      }),
+    );
   });
 });

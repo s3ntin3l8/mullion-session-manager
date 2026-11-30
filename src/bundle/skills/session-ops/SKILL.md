@@ -81,7 +81,11 @@ To block until a child needs you — instead of polling — use
 child finishes its turn, asks for permission/a plan decision/an answer, errors,
 or exits (or on timeout, `timedOut: true` — just call it again). Pass the
 previous result's `eventSeq` as `--after-seq`/`afterSeq` to ignore a status
-you've already seen.
+you've already seen. In Claude Code, prefer one long wait (the MCP tool's
+default there is 15 minutes): a tool call still running after two minutes
+moves to the background and you are told when it settles, so you can keep
+working meanwhile. The other CLIs block on the call, so their default stays
+short (50 s) and you call again on a timeout.
 
 To block until a child _prints_ something (a test summary, a marker you asked
 it to emit) use `mullion session wait-output <childId> "<text>"` /

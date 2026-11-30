@@ -1,7 +1,15 @@
 // MCP tools for an agent session's own project's dock controls (#2494, #3049).
 // A factory so it can borrow tools.mjs's wait-argument normaliser without a
 // circular import.
-export function createDockTools({ normalizeWaitArgs }) {
+export function createDockTools({ normalizeWaitArgs, waitDefaultNote, waitTimeoutProp }) {
+  function waitForDockOutputDescription(host) {
+    return (
+      "Block (server-side) until a running dock control prints `match` (literal, or regex:true), " +
+      `or the timeout. ${waitDefaultNote(host)} Same result shape and matching rules as ` +
+      "wait_for_output, but for your own project's dock control instead of a child session."
+    );
+  }
+
   const startDockSession = {
     name: "start_dock_session",
     description:
@@ -82,10 +90,8 @@ export function createDockTools({ normalizeWaitArgs }) {
 
   const waitForDockOutput = {
     name: "wait_for_dock_output",
-    description:
-      "Block (server-side) until a running dock control prints `match` (literal, or regex:true), " +
-      "or the timeout (default 50s; on timedOut:true call it again). Same result shape and matching " +
-      "rules as wait_for_output, but for your own project's dock control instead of a child session.",
+    description: waitForDockOutputDescription(undefined),
+    descriptionFor: waitForDockOutputDescription,
     inputSchema: {
       type: "object",
       required: ["dockControlId", "match"],
@@ -95,17 +101,17 @@ export function createDockTools({ normalizeWaitArgs }) {
         match: { type: "string", description: "Text to wait for (max 256 chars)." },
         regex: { type: "boolean" },
         afterOffset: { type: "number", description: "An earlier outputOffset to start from." },
-        timeoutSeconds: { type: "number", description: "Max seconds to wait (default 50)." },
+        timeoutSeconds: waitTimeoutProp,
       },
     },
-    async handler(args, client) {
+    async handler(args, client, ctx) {
       if (typeof args?.dockControlId !== "string" || args.dockControlId.length === 0) {
         throw new Error("dockControlId is required");
       }
       if (typeof args.match !== "string" || args.match.length === 0) {
         throw new Error("match is required");
       }
-      const { timeoutMs } = normalizeWaitArgs(args);
+      const { timeoutMs } = normalizeWaitArgs(args, ctx);
       const result = await client.waitForDockOutput({
         projectId: args.projectId,
         dockControlId: args.dockControlId,
@@ -113,6 +119,7 @@ export function createDockTools({ normalizeWaitArgs }) {
         regex: args.regex,
         timeoutMs,
         afterOffset: args.afterOffset,
+        signal: ctx?.signal,
       });
       return JSON.stringify(result);
     },

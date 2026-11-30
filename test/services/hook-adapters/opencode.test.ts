@@ -107,6 +107,7 @@ describe("buildOpenCodeMcpConfig (issue #881)", () => {
           MULLION_HOOK_SOCKET: "/h.sock",
           MULLION_HOOK_TOKEN: "tok",
           MULLION_SOCKET_PATH: "/c.sock",
+          MULLION_MCP_HOST: "opencode",
         },
         enabled: true,
       },

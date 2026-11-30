@@ -48,6 +48,16 @@ terminal) — the same env-leak protection `session-env.ts`'s
 `SERVER_ENV_KEYS` already applies to every other Mullion-owned config value
 (issue #70).
 
+Separately from the session env above, the MCP server's own config carries a constant `MULLION_MCP_HOST`
+(`claude-code`, `codex`, `opencode`, `agy`; unset for mcode) naming the CLI
+that launched it. `src/mcp/request-context.mjs` hands it to every tool call:
+Claude Code moves a main-conversation MCP call that is still running after two
+minutes to a background task and tells the agent when it settles, so there the
+wait tools default to one long wait (15 minutes) instead of a 50-second poll
+loop, and their descriptions say so. The server also honours
+`notifications/cancelled`: a cancelled wait closes its control-socket
+connection, which ends the server-side wait.
+
 ### How a hook command finds the forwarder
 
 `forwarder.mjs` is the actual per-agent JSON shim that speaks this socket's

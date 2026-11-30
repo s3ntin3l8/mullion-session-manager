@@ -362,6 +362,10 @@ function mergeAgyMcpConfig(
           // Gates the MCP server's `instructions` — see
           // HookAdapterContext.browserEnabled.
           ...(ctx.browserEnabled ? { MULLION_BROWSER_ENABLED: "1" } : {}),
+          // Names the launching CLI for the MCP server's per-call context —
+          // see buildClaudeMcpConfig's identical field. A constant, so the
+          // host-wide config file this lands in stays right for every session.
+          MULLION_MCP_HOST: "agy",
         },
       },
     },

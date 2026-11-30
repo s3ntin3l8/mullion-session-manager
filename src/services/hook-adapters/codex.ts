@@ -496,6 +496,9 @@ export function buildCodexMcpFlags(
     ...(browserEnabled
       ? [`mcp_servers.mullion.env.MULLION_BROWSER_ENABLED=${tomlString("1")}`]
       : []),
+    // Names the launching CLI for the MCP server's per-call context — see
+    // buildClaudeMcpConfig's identical field. Same `env.<VAR>` table as above.
+    `mcp_servers.mullion.env.MULLION_MCP_HOST=${tomlString("codex")}`,
   ];
   return overrides.map((override) => `-c ${shellQuote(override)}`).join(" ");
 }

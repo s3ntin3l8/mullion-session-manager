@@ -53,6 +53,11 @@ class ResponseReader {
     });
   }
 
+  /** Whether a response for `id` has arrived and not been taken yet. */
+  has(id: number): boolean {
+    return this.byId.has(id);
+  }
+
   waitForId(id: number): Promise<{
     jsonrpc: string;
     id: number;
@@ -393,6 +398,90 @@ describe("mcp/server.mjs (issue #271)", () => {
 
     const response = await reader.waitForId(1);
     expect(response.error).toMatchObject({ code: -32601 });
+  });
+
+  it("does not answer a client's response to a server request as an unknown method", async () => {
+    child = spawnServer();
+    const reader = new ResponseReader(child);
+    const stdout: string[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk.toString("utf8")));
+    // A response (id, no method) to a request this server never sent.
+    send(child, { jsonrpc: "2.0", id: 41, result: { action: "accept" } });
+    send(child, { jsonrpc: "2.0", id: 42, error: { code: -1, message: "x" } });
+    // An id with neither a method nor a result/error is not a response: it
+    // still gets an error reply.
+    send(child, { jsonrpc: "2.0", id: 43 });
+    expect((await reader.waitForId(43)).error).toBeDefined();
+    send(child, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    await reader.waitForId(1);
+    const ids = stdout
+      .join("")
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line).id);
+    expect(ids).toEqual([43, 1]);
+  });
+
+  it("describes the wait tools for the launching CLI (MULLION_MCP_HOST)", async () => {
+    child = spawnServer({ MULLION_MCP_HOST: "claude-code" });
+    const reader = new ResponseReader(child);
+    send(child, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const tools = (
+      (await reader.waitForId(1)).result as { tools: Array<{ name: string; description: string }> }
+    ).tools;
+    const wait = tools.find((t) => t.name === "wait_for_session")!;
+    expect(wait.description).toContain("moves to the background");
+    // Every listed description is a plain string.
+    for (const t of tools) expect(typeof t.description).toBe("string");
+  });
+
+  it("notifications/cancelled aborts an in-flight wait: its socket closes and no reply is sent", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-cancel-"));
+    const sock = path.join(dir, "c.sock");
+    let waitSeen!: () => void;
+    const seen = new Promise<void>((r) => (waitSeen = r));
+    let waitClosed!: () => void;
+    const closed = new Promise<void>((r) => (waitClosed = r));
+    const srv = net.createServer((c) => {
+      let buf = "";
+      c.on("data", (d) => {
+        buf += d.toString();
+        let nl;
+        while ((nl = buf.indexOf("\n")) !== -1) {
+          const msg = JSON.parse(buf.slice(0, nl));
+          buf = buf.slice(nl + 1);
+          if (msg.op !== "sessions.wait") continue;
+          // Never answered: only the cancel can end this wait.
+          c.on("close", () => waitClosed());
+          waitSeen();
+        }
+      });
+    });
+    await new Promise<void>((r) => srv.listen(sock, r));
+    try {
+      child = spawnServer({ MULLION_SOCKET_PATH: sock, MULLION_HOOK_TOKEN: "t" });
+      const reader = new ResponseReader(child);
+      send(child, {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "wait_for_session", arguments: { sessionId: "3", timeoutSeconds: 600 } },
+      });
+      await seen;
+      send(child, {
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId: 7, reason: "user stopped it" },
+      });
+      await closed;
+      // The server is still serving, and never answered the cancelled call.
+      send(child, { jsonrpc: "2.0", id: 8, method: "tools/list" });
+      await reader.waitForId(8);
+      expect(reader.has(7)).toBe(false);
+    } finally {
+      srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("ignores a malformed (non-JSON) line without crashing, and keeps responding to later requests", async () => {
