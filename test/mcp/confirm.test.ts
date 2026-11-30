@@ -94,6 +94,17 @@ describe("confirmWithHuman (legacy elicitation/create)", () => {
     await expect(confirmWithHuman(ctx2, { message: "m", action: "x" })).rejects.toThrow("(boom)");
   });
 
+  it("strips control characters from the question and the confirm label", async () => {
+    const ctx = ctxWith(async () => ({ action: "accept", content: { confirm: true } }));
+    await confirmWithHuman(ctx, { message: 'Kill \u001b[2J"x"\n?', action: "a\u009bb" });
+    const params = (ctx.request.mock.calls[0] as unknown[])[1] as {
+      message: string;
+      requestedSchema: { properties: { confirm: { title: string } } };
+    };
+    expect(params.message).toBe('Kill  [2J"x" ?');
+    expect(params.requestedSchema.properties.confirm.title).toBe("Yes, a b");
+  });
+
   it("declinedError carries an optional reason", () => {
     expect(declinedError("a").message).not.toContain("(");
     expect(declinedError("a", "why").message).toContain("(why)");
@@ -113,19 +124,24 @@ describe("isFullScopeConnection", () => {
     expect(session.connectionInfo).toHaveBeenCalledTimes(1);
   });
 
-  it("skips the question on a server refusal (4xx), asks on a transport error, caches neither", async () => {
-    const refused = Object.assign(new Error("unknown op: connection.info"), { status: 404 });
+  it("skips the question only on the socket's own unknown-op 404; any other failure asks; caches neither", async () => {
+    const unknownOp = Object.assign(new Error("unknown op: connection.info"), { status: 404 });
+    const forbidden = Object.assign(new Error("forbidden"), { status: 403 });
     const client = {
       connectionInfo: vi
         .fn()
-        .mockRejectedValueOnce(refused)
+        .mockRejectedValueOnce(unknownOp)
+        .mockRejectedValueOnce(forbidden)
         .mockRejectedValueOnce(new Error("ECONNRESET"))
+        .mockRejectedValueOnce(undefined)
         .mockResolvedValueOnce({ scope: "session" }),
     };
     expect(await isFullScopeConnection(client)).toBe(false);
     expect(await isFullScopeConnection(client)).toBe(true);
+    expect(await isFullScopeConnection(client)).toBe(true);
+    expect(await isFullScopeConnection(client)).toBe(true);
     expect(await isFullScopeConnection(client)).toBe(false);
-    expect(client.connectionInfo).toHaveBeenCalledTimes(3);
+    expect(client.connectionInfo).toHaveBeenCalledTimes(5);
   });
 });
 
@@ -157,6 +173,12 @@ describe("confirmDestructive", () => {
       fullScopeOnly: true,
     });
     expect(describe).not.toHaveBeenCalled();
+    expect(ctx.request).not.toHaveBeenCalled();
+  });
+
+  it("does not ask when the read proves the op will refuse (describe resolves null)", async () => {
+    const ctx = ctxWith(accept);
+    await confirmDestructive(ctx, {}, { action: "a", describe: async () => null, fallback: "f" });
     expect(ctx.request).not.toHaveBeenCalled();
   });
 

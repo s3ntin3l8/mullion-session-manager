@@ -1,7 +1,8 @@
 // Asking the human before an irreversible tool call: MCP elicitation, which
 // the client shows as a dialog (Claude Code draws it in the terminal), and
-// which Mullion's dashboard already flags as a session blocked on a human
-// (the Elicitation hook, attention-detect.ts).
+// which, in Claude Code, Mullion's dashboard already flags as a session
+// blocked on a human (its Elicitation hook, attention-detect.ts; no other
+// adapter registers one).
 //
 // Which tools ask, and when, is decided in the tool handlers (tools.mjs,
 // dock-config-tools.mjs, task-tools.mjs) through `confirmDestructive` below:
@@ -71,11 +72,11 @@ export async function confirmWithHuman(ctx, { message, action }) {
   try {
     result = await ctx.request("elicitation/create", {
       mode: "form",
-      message,
+      message: stripControlChars(message),
       requestedSchema: {
         type: "object",
         properties: {
-          confirm: { type: "boolean", title: `Yes, ${action}` },
+          confirm: { type: "boolean", title: stripControlChars(`Yes, ${action}`) },
         },
         required: ["confirm"],
       },
@@ -93,6 +94,15 @@ export async function confirmWithHuman(ctx, { message, action }) {
   throw declinedError(action, how);
 }
 
+/** The question carries agent- and user-authored text (a session name, a
+ * task title, a dock control's command), and the CLI draws it in a terminal:
+ * an escape sequence in that text could redraw the dialog. Every C0/C1
+ * control character (newline included) becomes a space. */
+export function stripControlChars(text) {
+  // eslint-disable-next-line no-control-regex -- matching control characters is the point
+  return String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+}
+
 // connection.info's answer, per client, for this process's lifetime: a
 // connection's scope is fixed by its token, which never changes for a
 // running MCP server. Only a successful answer is kept.
@@ -100,10 +110,10 @@ const scopeCache = new WeakMap();
 
 /** Whether a full-scope-only tool should ask on `client`'s connection. Only
  * a definite answer skips the question: `session` scope (the op will 403),
- * or a refusal from the server itself (a 4xx, e.g. an older primary's
- * "unknown op" through a relay, whose connections are session scope anyway).
- * A transport error is no answer at all, so it asks — failing closed, the
- * same way a failed cheap read still asks. Neither failure is cached. */
+ * or the control socket's own "unknown op" 404 (an older primary behind a
+ * relay, whose connections are session scope anyway). Any other failure —
+ * a transport error, some other refusal — asks: failing closed, the same way
+ * a failed cheap read still asks. Neither failure is cached. */
 export async function isFullScopeConnection(client) {
   if (scopeCache.has(client)) return scopeCache.get(client) === "full";
   try {
@@ -112,8 +122,10 @@ export async function isFullScopeConnection(client) {
     if (scope === "full" || scope === "session") scopeCache.set(client, scope);
     return scope === "full";
   } catch (err) {
-    const status = /** @type {{ status?: unknown }} */ (err)?.status;
-    return !(typeof status === "number" && status >= 400 && status < 500);
+    const { status, message } = /** @type {{ status?: unknown, message?: unknown }} */ (err ?? {});
+    const unknownOp =
+      status === 404 && typeof message === "string" && message.startsWith("unknown op");
+    return !unknownOp;
   }
 }
 
@@ -121,11 +133,12 @@ export async function isFullScopeConnection(client) {
  * The gate every destructive tool calls before its op. Does nothing unless
  * the call should ask (see the header); otherwise builds the message with one
  * cheap read (`describe`, falling back to `fallback` when that read fails —
- * a failed read never skips the question) and asks.
+ * a failed read never skips the question) and asks. `describe` resolves
+ * `null` only when its read proved the op will refuse (nothing to confirm).
  *
  * @param {object | undefined} ctx a missing ctx never asks
  * @param {object} client
- * @param {{ action: string, describe: () => Promise<string>, fallback: string,
+ * @param {{ action: string, describe: () => Promise<string | null>, fallback: string,
  *   fullScopeOnly?: boolean }} options
  */
 export async function confirmDestructive(
@@ -141,6 +154,7 @@ export async function confirmDestructive(
   } catch {
     message = fallback;
   }
+  if (message === null) return;
   await confirmWithHuman(ctx, { message, action });
 }
 
@@ -160,4 +174,28 @@ export function describeTarget(kind, id, row) {
       : "";
   const status = typeof row?.status === "string" ? ` (${row.status})` : "";
   return `${kind} ${id}${name}${status}`;
+}
+
+/** kill_child_session's confirm: names the child from one sessions.get. */
+export function confirmKillChild(ctx, client, id) {
+  return confirmDestructive(ctx, client, {
+    action: `killing session ${id}`,
+    describe: async () =>
+      `Kill ${describeTarget("child session", id, await client.getSession(id))}? ` +
+      "Its agent stops and its terminal closes.",
+    fallback: `Kill child session ${id}? Its agent stops and its terminal closes.`,
+  });
+}
+
+/** delete_device's confirm. Full scope only: at session scope the op 403s,
+ * so there is nothing to ask. */
+export function confirmDeleteDevice(ctx, client, deviceId) {
+  return confirmDestructive(ctx, client, {
+    action: `deleting device ${deviceId}`,
+    fullScopeOnly: true,
+    describe: async () =>
+      `Permanently delete ${describeTarget("device", deviceId, await client.getDevice(deviceId))}? ` +
+      "Its row is removed from every list (stop_device would keep it).",
+    fallback: `Permanently delete device ${deviceId}? Its row is removed from every list.`,
+  });
 }

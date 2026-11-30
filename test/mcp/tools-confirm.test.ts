@@ -71,10 +71,16 @@ describe("destructive tools confirm with the human", () => {
       expect(client.setDockConfig).toHaveBeenCalled();
     });
 
-    it("a call the op will reject (more than one of upsert/remove/controls) never asks", async () => {
+    it.each([
+      ["more than one of upsert/remove/controls", { remove: "web", upsert: { id: "x" } }],
+      ["a non-array controls", { controls: null }],
+      ["a non-string remove", { remove: 123 }],
+      ["an empty remove", { remove: "" }],
+      ["a remove id not in the config", { remove: "nope" }],
+    ])("a call the op will reject (%s) never asks", async (_label, args) => {
       const client = clientFor();
       const ctx = ctxFor(decline);
-      await tool("set_dock_config").handler({ remove: "web", upsert: { id: "x" } }, client, ctx);
+      await tool("set_dock_config").handler(args, client, ctx);
       expect(ctx.request).not.toHaveBeenCalled();
       expect(client.setDockConfig).toHaveBeenCalled();
     });

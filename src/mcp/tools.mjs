@@ -16,7 +16,7 @@ import { createDockTools } from "./dock-tools.mjs";
 import { getDockConfig, setDockConfig } from "./dock-config-tools.mjs";
 import { getSetupRecipe, setSetupRecipe } from "./setup-recipe-tools.mjs";
 import { listTasks, getTask, retryTask, startTask, closeTask, archiveTask } from "./task-tools.mjs";
-import { CONFIRM_NOTE, confirmDestructive, describeTarget } from "./confirm.mjs";
+import { CONFIRM_NOTE, confirmDeleteDevice, confirmKillChild } from "./confirm.mjs";
 import { useDevice } from "./device-use.mjs";
 import { useBrowser, browserAction } from "./browser-tools.mjs";
 import { SELF_REPORT_STATES, WAIT_MAX_TIMEOUT_MS, statusTruncationNote } from "../cli/client.mjs";
@@ -731,14 +731,7 @@ const killChildSession = {
     if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
       throw new Error("sessionId is required");
     }
-    const id = args.sessionId;
-    await confirmDestructive(ctx, client, {
-      action: `killing session ${id}`,
-      describe: async () =>
-        `Kill ${describeTarget("child session", id, await client.getSession(id))}? ` +
-        "Its agent stops and its terminal closes.",
-      fallback: `Kill child session ${id}? Its agent stops and its terminal closes.`,
-    });
+    await confirmKillChild(ctx, client, args.sessionId);
     await client.killChildSession(args.sessionId);
     return JSON.stringify({ killed: args.sessionId });
   },
@@ -1277,15 +1270,7 @@ const deleteDevice = {
   async handler(args, client, ctx) {
     const { deviceId } = args ?? {};
     if (!deviceId) throw new Error("deviceId is required");
-    // Full scope only: at session scope the op 403s, so there is nothing to ask.
-    await confirmDestructive(ctx, client, {
-      action: `deleting device ${deviceId}`,
-      fullScopeOnly: true,
-      describe: async () =>
-        `Permanently delete ${describeTarget("device", deviceId, await client.getDevice(deviceId))}? ` +
-        "Its row is removed from every list (stop_device would keep it).",
-      fallback: `Permanently delete device ${deviceId}? Its row is removed from every list.`,
-    });
+    await confirmDeleteDevice(ctx, client, deviceId);
     return JSON.stringify(await client.deleteDevice(deviceId));
   },
 };

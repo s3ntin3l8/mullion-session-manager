@@ -9,7 +9,8 @@ function controlIds(config) {
 }
 
 /** The confirm question for a `remove` or whole-list `controls` edit (an
- * `upsert` keeps the user's other controls and never asks). */
+ * `upsert` keeps the user's other controls and never asks), or null when the
+ * config shows the `remove` id is not there. */
 async function describeDockEdit(client, args) {
   const current = await client.getDockConfig(args?.projectId);
   if (args?.controls !== undefined) {
@@ -22,6 +23,8 @@ async function describeDockEdit(client, args) {
     );
   }
   const control = current?.controls?.find?.((c) => c?.id === args.remove);
+  // The read proves the id is not there: the op 404s, nothing to confirm.
+  if (Array.isArray(current?.controls) && control === undefined) return null;
   const detail = control?.title ?? control?.command;
   return (
     `Remove dock control "${args.remove}"${typeof detail === "string" ? ` (${detail})` : ""} ` +
@@ -66,9 +69,13 @@ export const setDockConfig = {
   },
   async handler(args, client, ctx) {
     // Only a well-formed `remove` or `controls` edit asks; a call the op will
-    // reject anyway ("exactly one of") must not bother the human first.
+    // reject anyway ("exactly one of", a non-array list, a non-string or empty
+    // id, an id not in the config) must not bother the human first.
     const given = ["controls", "upsert", "remove"].filter((k) => args?.[k] !== undefined);
-    if (given.length === 1 && given[0] !== "upsert") {
+    const wellFormed =
+      given.length === 1 &&
+      (Array.isArray(args.controls) || (typeof args.remove === "string" && args.remove.length > 0));
+    if (wellFormed) {
       const replacing = args?.controls !== undefined;
       await confirmDestructive(ctx, client, {
         action: replacing ? "replacing the dock config" : `removing dock control ${args.remove}`,

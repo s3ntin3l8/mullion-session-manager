@@ -78,8 +78,10 @@ gets the same rule conservatively. Claude Code keeps it under
 `--dangerously-skip-permissions`: its dialog is independent of tool
 permissions. agy is left out (its MCP config is one host-wide file, so the last session
 to launch would decide for every other) and so is mcode (no per-session MCP
-env). The dashboard already shows a session waiting on the dialog as blocked
-on a human, through the `Elicitation` hook. It is a guardrail, not a security
+env). In Claude Code the dashboard already shows a session waiting on the
+dialog as blocked on a human, through the `Elicitation` hook; no other adapter
+registers an elicitation hook, so a Codex or opencode session waiting on it
+still reads as running. It is a guardrail, not a security
 boundary: the `mullion` CLI reaches the same ops without asking. The
 2026-07-28 protocol forbids server-to-client requests; the dual-era work
 (#3640) adds the `inputRequests` path inside `confirmWithHuman`.
