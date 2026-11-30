@@ -299,7 +299,7 @@ function findIgnoredPaths(cwd: string, entries: ScaffoldEntry[]): IgnoredPath[] 
 /**
  * `relPaths`' current content, read from `cwd` on whichever host owns it —
  * `readFilesLocally` directly for `LOCAL_HOST_ID`, `/internal/read-files`
- * (via `RemoteHostClient.readFiles`) otherwise. See `viaRemote` (host-
+ * (via `RemoteHostClient.files.readFiles`) otherwise. See `viaRemote` (host-
  * git.ts) for the shared HostGitResult error-mapping this dispatch reuses.
  */
 export async function readHostFiles(
@@ -329,7 +329,7 @@ export async function readHostFiles(
  * Writes `entries` into `cwd` on whichever host owns it, optionally staging
  * every change afterward (`opts.stage`, `git add -A`) — `writeEntriesLocally`
  * directly for `LOCAL_HOST_ID`, `/internal/write-files` (via
- * `RemoteHostClient.writeFiles`) otherwise. `stage` is a named, explicit
+ * `RemoteHostClient.files.writeFiles`) otherwise. `stage` is a named, explicit
  * opt-in rather than baked unconditionally into every write (independent
  * review before this shipped): a primitive called "write files" that also
  * silently mutated the git index with no signal at the call site would be

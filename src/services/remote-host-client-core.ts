@@ -41,7 +41,6 @@ import { createStreamsClient, type StreamsClient } from "./remote-host-streams.j
 import { createPreviewsClient, type PreviewsClient } from "./remote-host-previews.js";
 import { createFilesClient, type FilesClient } from "./remote-host-files.js";
 
-export { overrideTransferIdleTimeoutForTests } from "./remote-host-files.js";
 export {
   HostOutcomeUnknownError,
   HostRequestError,
