@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { hosts } from "../../src/db/schema.js";
+import { PER_HOST_TOKEN_REFUSED } from "../../src/routes/enrollment.js";
 import { getHostRow } from "../../src/services/host-registry.js";
 import {
   LEGACY_ENROLLMENT_SECRET_WARNING,
@@ -90,7 +91,7 @@ describe("removed legacy host entry points (issue #3535)", () => {
       const unknown = await register("no-such-token");
       expect(refused.statusCode).toBe(401);
       expect(refused.json()).toEqual(unknown.json());
-      expect(refused.json().message).toBe("invalid registration credential");
+      expect(refused.json().message).toBe(PER_HOST_TOKEN_REFUSED);
 
       const list = await app.inject({ method: "GET", url: "/api/hosts" });
       expect(list.json().some((h: { name: string }) => h.name === "box-1")).toBe(false);
@@ -99,7 +100,10 @@ describe("removed legacy host entry points (issue #3535)", () => {
     }
   });
 
-  it("keeps an existing pre-provisioned host working: it claims with its per-host token and renews", async () => {
+  // Issue #3617 — the per-host token claim is gone too. An existing row that
+  // still holds a token is kept (its "needs re-pair" chip says so), but its
+  // token no longer registers anything.
+  it("refuses an existing pre-provisioned host's per-host token and keeps the row", async () => {
     const app = await buildApp();
     try {
       const hostId = seedManualHost(app, {
@@ -107,35 +111,26 @@ describe("removed legacy host entry points (issue #3535)", () => {
         baseUrl: UNREACHABLE,
         token: "per-host-token-existing",
       });
+      const before = getHostRow(app, hostId);
 
       const first = await app.inject({
         method: "POST",
         url: "/api/internal/register",
         payload: { token: "per-host-token-existing", baseUrl: UNREACHABLE, hostname: "box-a" },
       });
-      expect(first.statusCode).toBe(200);
-      expect(first.json().host_id).toBe(hostId);
-      expect(first.json().machine_credential).toBeUndefined();
-
-      const renewed = await app.inject({
-        method: "POST",
-        url: "/api/internal/register",
-        payload: {
-          token: first.json().session_id,
-          hostId,
-          baseUrl: UNREACHABLE,
-          hostname: "box-a",
-        },
-      });
-      expect(renewed.statusCode).toBe(200);
-      expect(renewed.json().host_id).toBe(hostId);
-      expect(getHostRow(app, hostId)).toBeDefined();
+      expect(first.statusCode).toBe(401);
+      expect(first.json().message).toBe(PER_HOST_TOKEN_REFUSED);
+      expect(getHostRow(app, hostId)).toEqual(before);
+      const listed = (await app.inject({ method: "GET", url: "/api/hosts" }))
+        .json()
+        .find((h: { id: string }) => h.id === hostId);
+      expect(listed.deprecatedKind).toBe("manual-token");
     } finally {
       await app.close();
     }
   });
 
-  it("paired host via POST /api/internal/pair still lists with origin 'enrolled' and rotate-token returns 400", async () => {
+  it("paired host via POST /api/internal/pair still lists with origin 'enrolled' and rotate-token is gone (404)", async () => {
     const app = await buildApp();
     try {
       const pairingRes = await app.inject({
@@ -169,7 +164,7 @@ describe("removed legacy host entry points (issue #3535)", () => {
         method: "POST",
         url: `/api/hosts/${hostId}/rotate-token`,
       });
-      expect(rotateRes.statusCode).toBe(400);
+      expect(rotateRes.statusCode).toBe(404);
     } finally {
       await app.close();
     }

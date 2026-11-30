@@ -21,8 +21,6 @@ import {
   listRecentIdentityReplacements,
   findPossibleDuplicates,
   activeSessionHostIds,
-  mintHostToken,
-  recordHostIdentityEvent,
   revokeMachineIdentity,
   updateHost,
   listHostProjects,
@@ -56,13 +54,21 @@ interface UpdateHostBody {
   name?: string;
   // `null` clears the address (issue #3091).
   baseUrl?: string | null;
-  token?: string;
+  // Issue #3617 — declared only so it is refused (400) rather than silently
+  // stripped by Fastify's removeAdditional: a host's credential comes from
+  // pairing, never from an edit.
+  token?: unknown;
   // Issue #1725 / roadmap 8.11 — park this host: it takes no new work.
   // A flag, not an action — nothing is terminated.
   drained?: boolean;
   // Issue #2239 — worker | burst. "main" is the primary's, fixed.
   role?: HostEditableRole;
 }
+
+// Issue #3617 — the answer to a PATCH that still sends a per-host token.
+export const PER_HOST_TOKEN_REMOVED =
+  "per-host tokens were removed: give the host a credential by pairing it " +
+  "(Add host, or Re-pair for an existing host)";
 
 const updateHostSchema = {
   body: {
@@ -74,7 +80,8 @@ const updateHostSchema = {
       // Issue #3091 — `null` clears the address of a host that has a machine
       // identity; an empty string is still invalid.
       baseUrl: { type: ["string", "null"], minLength: 1 },
-      token: { type: "string", minLength: 1 },
+      // Issue #3617 — accepted by the schema only so the handler can refuse it.
+      token: {},
       // Issue #1725 — the drain flag (park the host / un-park it). A new
       // host is never parked: parking is a decision about a host that is
       // already in the fleet.
@@ -107,9 +114,6 @@ function isValidHttpUrl(value: string, allowSharedNat: boolean): boolean {
   return isAllowedHttpUrl(value, hostUrlPolicy(allowSharedNat));
 }
 
-// A changed baseUrl/token means the old health verdict no longer means
-// anything (it was measured against a different URL/agent). Shared by PATCH
-// and rotate-token so the two cannot drift.
 function channelStatus(app: FastifyInstance, hostId: string): HostChannelStatus {
   const channel = app.agentChannels?.get(hostId);
   const bound = isChannelHostBound(app, hostId);
@@ -297,15 +301,17 @@ export async function hostsRoute(app: FastifyInstance) {
     { schema: updateHostSchema },
     async (request, reply) => {
       const { id } = request.params;
+      if (request.body.token !== undefined) {
+        return reply.badRequest(PER_HOST_TOKEN_REMOVED);
+      }
       // Issue #1725 — the DRAIN flag is a placement decision, not an edit of
       // the local host's identity, and it is the one thing about the primary
       // an operator needs to be able to change: parking the primary is how
       // you drain it. Everything else about it stays uneditable.
       //
       // "Only the drain flag" means ONLY the drain flag: a body that also
-      // carries a name or a token would otherwise apply those to the
-      // primary as well — renaming the primary and re-pointing its token
-      // are exactly the edits this host refuses.
+      // carries a name would otherwise apply it to the primary as well —
+      // renaming the primary is exactly the edit this host refuses.
       if (id === LOCAL_HOST_ID) {
         const keys = Object.keys(request.body);
         if (keys.length !== 1 || keys[0] !== "drained") {
@@ -335,38 +341,17 @@ export async function hostsRoute(app: FastifyInstance) {
       }
       const updated = updateHost(app, id, request.body);
       if (!updated) return reply.notFound();
-      // A changed baseUrl/token means the old health verdict no longer
+      // A changed baseUrl means the old health verdict no longer
       // means anything (it was measured against a different URL/agent) —
       // drop it so the row shows "pending" until the next real sweep,
       // instead of a stale status lingering for up to
       // HOST_HEARTBEAT_INTERVAL_SECONDS.
-      if (request.body.baseUrl !== undefined || request.body.token !== undefined) {
+      if (request.body.baseUrl !== undefined) {
         onHostCredentialsChanged(app, id);
       }
       return updated;
     },
   );
-
-  // Mints a fresh token for a remote host and returns it once. updateHost
-  // clears any session the host had established, so the running agent loses
-  // access until its .env carries the new token (see updateHost's comment).
-  app.post<{ Params: { id: string } }>("/api/hosts/:id/rotate-token", async (request, reply) => {
-    const { id } = request.params;
-    if (id === LOCAL_HOST_ID) return reply.badRequest("the local host has no token to rotate");
-    const row = getHostRow(app, id);
-    if (!row) return reply.notFound();
-    // An enrolled host authenticates with the fleet-wide enrollment secret
-    // every time it re-registers; a per-host token would change nothing.
-    if (row.origin === "enrolled") {
-      return reply.badRequest("an enrolled host has no per-host token; rotate the fleet secret");
-    }
-    const token = mintHostToken();
-    const updated = updateHost(app, id, { token });
-    if (!updated) return reply.notFound();
-    recordHostIdentityEvent(app, id, "token_rotated", getRawRemoteAddress(request) || null);
-    onHostCredentialsChanged(app, id);
-    return { token };
-  });
 
   // Issue #3441 — approve a host awaiting approval so it becomes eligible for
   // placement, spawn targets and direct operations.

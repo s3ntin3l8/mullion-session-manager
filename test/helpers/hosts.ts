@@ -67,7 +67,6 @@ export async function seedHost(app: FastifyInstance, input: SeedHostInput) {
     origin: row.origin as "manual",
     role: row.role,
     drained: row.drained,
-    hasToken: true,
     ...(minted !== undefined ? { token: minted } : {}),
   };
 }

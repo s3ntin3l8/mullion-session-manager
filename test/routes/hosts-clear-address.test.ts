@@ -8,7 +8,6 @@ import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { hosts } from "../../src/db/schema.js";
 import {
-  claimHost,
   createPairedHost,
   getHostRow,
   renewMachineCredential,
@@ -141,23 +140,14 @@ describe("hosts route: clearing a host's address (issue #3091)", () => {
   it("keeps a manual row's cleared address cleared when the agent renews without advertising one", async () => {
     const app = await buildApp();
     try {
-      const createdId = crypto.randomUUID();
-      app.db
-        .insert(hosts)
-        .values({
-          id: createdId,
-          name: "mac",
-          baseUrl: "http://127.0.0.1:4705",
-          authTokenEnc: app.encryption.encryptString("boot"),
-          origin: "manual",
-          approvedAt: new Date(),
-        })
-        .run();
-      const claimed = claimHost(app, "boot", {
+      // A legacy manual row that got a machine identity (the removed per-host
+      // token claim, #3617, used to issue one): paired, then marked manual.
+      const claimed = createPairedHost(app, {
         baseUrl: "http://127.0.0.1:4705",
         hostname: "mac",
-        wantsMachineCredential: true,
-      })!;
+      });
+      const createdId = claimed.hostId;
+      app.db.update(hosts).set({ origin: "manual" }).where(eq(hosts.id, createdId)).run();
       expect((await clear(app, createdId)).statusCode).toBe(200);
       renewMachineCredential(app, createdId, claimed.machineCredential!, { hostname: "mac" });
       expect(getHostRow(app, createdId)?.baseUrl).toBeNull();

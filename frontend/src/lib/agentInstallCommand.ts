@@ -1,7 +1,5 @@
-// Copy-paste snippets for bringing an agent up against this primary:
-// the pairing-code install command (Settings -> Hosts -> Add host / Re-pair)
-// and the .env change after Rotate token on a host added with "Use my own
-// token".
+// The copy-paste command for bringing an agent up against this primary with a
+// pairing code (Settings -> Hosts -> Add host / Re-pair).
 
 const RELEASE_BASE =
   "https://github.com/s3ntin3l8/mullion-session-manager/releases/latest/download";
@@ -27,15 +25,4 @@ export function pairingInstallCommand(primaryUrl: string, code: string, rePair: 
     code,
     "MULLION_PAIRING_CODE",
   ].join("\n");
-}
-
-/**
- * What a manual-token host (a row created before #3535) changes after a
- * rotate: that agent never registers, the primary sends the row's token as a static
- * bearer, and the agent checks it against MULLION_AGENT_TOKEN. install.sh
- * never rewrites an existing .env, so re-running the installer would not
- * apply the new token.
- */
-export function staticEnvUpdateSnippet(token: string): string {
-  return `MULLION_AGENT_TOKEN=${token}`;
 }

@@ -32,7 +32,6 @@ export interface HostSummary {
   name: string;
   baseUrl: string | null;
   isLocal: boolean;
-  hasToken: boolean;
   createdAt: Date;
   lastSeenAt: Date | null;
   // Issue #245 / roadmap 7.1 — "manual" (legacy hand-added rows, including
@@ -96,9 +95,8 @@ export interface HostSummary {
   approvedAt: Date | null;
   approvalPending: boolean;
   // baseUrl is null for "local", for an outbound-only paired host ("enrolled",
-  // created by createPairedHost), and for a "manual" host waiting for its
-  // agent to claim it via claimHost. host-heartbeat.ts skips a null baseUrl,
-  // so an unclaimed manual host reads "pending" until the agent claims it.
+  // created by createPairedHost), and for a legacy "manual" row that never
+  // learned an address. host-heartbeat.ts skips a null baseUrl.
 }
 
 export interface UpdateHostInput {
@@ -109,8 +107,6 @@ export interface UpdateHostInput {
    * the clear for a host that has no machine identity.
    */
   baseUrl?: string | null;
-  /** Omit to leave the stored token untouched; pass a new value to rotate it. */
-  token?: string;
   /**
    * Issue #1725 / roadmap 8.11 — park this host (it takes no new work) or
    * un-park it. It is a flag, not an action: nothing is terminated, and the
@@ -223,7 +219,6 @@ function toSummary(row: HostRow): HostSummary {
     name: row.name,
     baseUrl: row.baseUrl,
     isLocal: row.id === LOCAL_HOST_ID,
-    hasToken: row.authTokenEnc !== null && row.authTokenEnc !== "",
     createdAt: row.createdAt,
     lastSeenAt: row.lastSeenAt,
     origin: row.origin === "enrolled" ? "enrolled" : "manual",
@@ -373,20 +368,6 @@ export function getHostRow(app: FastifyInstance, id: string): HostRow | undefine
   return row;
 }
 
-export function decryptToken(app: FastifyInstance, row: HostRow): string {
-  if (!row.authTokenEnc) return "";
-  return app.encryption.decryptString(row.authTokenEnc);
-}
-
-/**
- * A fresh per-host credential: the same 32-random-bytes-as-hex shape as the
- * session secrets below, so timingSafeTokenMatch's fixed-length assumption
- * (crypto-utils.ts) holds for tokens the primary mints itself.
- */
-export function mintHostToken(): string {
-  return crypto.randomBytes(32).toString("hex");
-}
-
 export function updateHost(
   app: FastifyInstance,
   id: string,
@@ -401,32 +382,6 @@ export function updateHost(
       // session is killed, no worktree removed, no agent contacted.
       ...(input.drained !== undefined ? { drained: input.drained } : {}),
       ...(input.role !== undefined ? { role: input.role } : {}),
-      ...(input.token !== undefined
-        ? {
-            authTokenEnc: app.encryption.encryptString(input.token),
-            // Issue #245 / roadmap 7.1 (independent review, PR #528) —
-            // rotating a host's manual token is how an admin responds to a
-            // suspected credential leak, and resolveCurrentCredentials() always
-            // prefers a live, unexpired session over authTokenEnc. Without
-            // this, rotating the token here would silently do nothing for
-            // a claimed host: the primary would keep presenting the
-            // now-orphaned old session indefinitely (it renews itself
-            // forever), giving the admin false confidence the leak was
-            // closed. Clearing the session forces resolveCurrentCredentials()
-            // to fall back to the freshly-rotated token immediately. The
-            // agent's own next renewal is authenticated with its stored
-            // machine identity, not the session; if that identity is gone or
-            // rejected the agent stops and asks to be re-paired
-            // (agent-enrollment.ts).
-            sessionIdEnc: null,
-            sessionSecretEnc: null,
-            sessionExpiresAt: null,
-            // Issue #2568 — minting a new bootstrap token is how an operator
-            // re-arms a host whose machine identity was revoked, so the
-            // revoked marker (which blocks claiming the row) is lifted.
-            machineCredentialRevokedAt: null,
-          }
-        : {}),
     })
     .where(eq(hosts.id, id))
     .returning()
@@ -501,8 +456,6 @@ export function deleteHost(app: FastifyInstance, id: string, opts: { cascade?: b
   // The unreachable-host log throttle keys by host id; a removed host never
   // recovers, so nothing else would ever clear its entries.
   forgetHostWarnings(id);
-  // Same for the once-per-process claim refusal notice: the id is gone.
-  liveIdentityClaimRefused.delete(id);
 }
 
 // Issue #245 / roadmap 7.1 — agent-initiated registration & rotation.
@@ -559,54 +512,8 @@ const MACHINE_CREDENTIAL_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 // ~12 h, so a lost response is retried well inside it.
 const MACHINE_CREDENTIAL_GRACE_MS = SESSION_TTL_MS;
 
-const LEGACY_AGENT_NOTICE =
-  "[host-registry] a legacy agent registered without a machine identity " +
-  "(no state file / old release); it keeps working, but upgrade the agent to get a " +
-  "persistent identity and renewable credential";
-
-// Issue #2969 — a legacy agent re-registers every renewal, so the notice used
-// to repeat for the life of the process. The host row itself now carries the
-// state (HostSummary.legacyAgent), so the log only needs to say it once per
-// host per process. Cleared when the host gets an identity, so a later
-// downgrade is reported again.
-const legacyAgentNoticed = new Set<string>();
-
-function noteLegacyAgent(app: FastifyInstance, hostId: string): void {
-  if (legacyAgentNoticed.has(hostId)) return;
-  legacyAgentNoticed.add(hostId);
-  app.log.warn({ hostId }, LEGACY_AGENT_NOTICE);
-}
-
-// Issue #3439 — a per-host token presented for a row that already holds a
-// live machine identity is refused (see claimHost). The refusal is reported
-// once per host per process, the same shape as the legacy-agent notice
-// above: a leaked token that keeps being presented must not fill the log,
-// and the host id is all an operator needs — the token itself is never
-// logged.
-const liveIdentityClaimRefused = new Set<string>();
-
-function noteLiveIdentityClaimRefused(app: FastifyInstance, hostId: string): void {
-  if (liveIdentityClaimRefused.has(hostId)) return;
-  liveIdentityClaimRefused.add(hostId);
-  app.log.warn(
-    { hostId },
-    "a registration was refused: the host has a live machine identity; re-pair it from Settings → Hosts",
-  );
-}
-
-/**
- * Test-only reset: both notice sets are module-scope state, so a test that
- * asserts on a warning must not depend on what an earlier test in the same
- * file already logged (the same reason test/setup.ts resets the unreachable
- * host throttle before every test).
- */
-export function resetHostRegistryNotices(): void {
-  legacyAgentNoticed.clear();
-  liveIdentityClaimRefused.clear();
-}
-
 // Both halves of a session credential are generated with real entropy and
-// stored encrypted, same rigor as authTokenEnc — see schema.ts's own
+// stored encrypted — see schema.ts's own
 // comment on why sessionIdEnc in particular can't be a plain
 // crypto.randomUUID() the way host row ids are. Overwrites any prior
 // session unconditionally: registration and renewal are the same
@@ -626,138 +533,6 @@ function issueSession(app: FastifyInstance, hostId: string): HostRegistration {
     .where(eq(hosts.id, hostId))
     .run();
   return { hostId, sessionId, sessionSecret, expiresAt };
-}
-
-/**
- * D1 path 1 ("claim") — the presented bootstrap token matches an existing
- * host row's own authTokenEnc (the pre-provisioned case: an admin already
- * created this row via Settings -> Add host, and the agent is now
- * presenting that same token to self-register instead of the primary never
- * learning the agent's URL any other way). Fills baseUrl/metadata from the
- * agent's self-report and issues a fresh session. Returns null if no row
- * matches — every candidate row is checked via timingSafeTokenMatch (not a
- * naive ===) so a per-byte oracle can't be built against any single row.
- *
- * Issue #3439 — a row that already holds a LIVE machine identity is not
- * claimable. A per-host token never expires and is never cleared, so before
- * this rule a leaked one handed any peer that reached the register route the
- * host's session and a fresh machine credential, and displaced the real
- * agent into the 24 h grace slot. Now such a row is skipped: the claim
- * falls through to the route's other branches and answers the same 401 as an
- * unknown token, so nothing about the host is disclosed and no state changes.
- * Replacing a live identity is an operator action (Re-pair, issue #3438).
- * A row WITHOUT a live identity stays claimable — it never registered, it
- * is a legacy agent that claims on every boot, or its identity expired.
- * A skipped row is reported once per host per process — and only when the
- * claim as a whole was refused, so a token that another row still matches is
- * not logged as a refusal.
- */
-// Finding AS13: this used to `continue` past the rest of the loop body the
-// moment a row matched — early-exiting the loop itself (via `return` inside
-// the loop) once a match was found. The per-row compare
-// (timingSafeTokenMatch) is constant-time, but the *loop* wasn't: which
-// iteration returns leaks a row's position in `candidates`, and — more
-// concretely — a call against a token near the front of the table does
-// fewer AES-GCM decrypts than one near the back or one that matches
-// nothing. Now every candidate is unconditionally decrypted and compared,
-// so total work is the same (len(candidates) decrypts + compares) no matter
-// which row matches or whether any do; only the first match (by iteration
-// order) is kept, same as before.
-//
-// Hermes review, PR #579: decryptString throws DecryptionError on a
-// malformed row (bad GCM auth tag, wrong shape) — the pre-AS13 code only
-// ever reached a corrupt row if it was scanned *before* any match, so a
-// corrupt row *after* the match was simply never decrypted (the early
-// return skipped it). Now every row is decrypted unconditionally, so
-// without a try/catch here a single corrupt row anywhere in the table would
-// throw and break claimHost for every caller, including one presenting the
-// correct token for a perfectly healthy row. A failed decrypt is treated as
-// a non-match (logged, not swallowed silently) rather than re-thrown —
-// keeps the "decrypt every candidate" property this fix exists for while
-// not letting one bad row deny every legitimate claim.
-export function claimHost(
-  app: FastifyInstance,
-  presentedToken: string,
-  input: RegisterAgentInput,
-  peer: string | null = null,
-): HostRegistration | null {
-  const candidates = app.db
-    .select()
-    .from(hosts)
-    .where(
-      and(
-        ne(hosts.id, LOCAL_HOST_ID),
-        isNotNull(hosts.authTokenEnc),
-        // Issue #2568 — revocation is final: a revoked identity cannot be
-        // won back with the bootstrap token. Rotating the token re-arms it.
-        isNull(hosts.machineCredentialRevokedAt),
-      ),
-    )
-    .all();
-  let matchedRow: HostRow | undefined;
-  // Issue #3439 — the rows this claim skipped because they hold a live
-  // machine identity. The refusal notice is emitted after the loop and only
-  // when no row could be claimed at all: a token that two rows share (one
-  // live, one not) is refused for the live row and accepted for the other,
-  // and that registration was not refused — it must not be logged as one.
-  const skippedLiveHostIds: string[] = [];
-  for (const row of candidates) {
-    let isMatch = false;
-    try {
-      const decrypted = app.encryption.decryptString(row.authTokenEnc!);
-      // Issue #1059 — both sides are server-minted fixed-length secrets
-      // (see host-registry.ts's authToken issuer), so
-      // timingSafeTokenMatch's length-side-channel is bounded — see
-      // crypto-utils.ts for the full constraint.
-      isMatch = timingSafeTokenMatch(presentedToken, decrypted);
-    } catch (err) {
-      app.log.warn(
-        { err, hostId: row.id },
-        "claimHost: failed to decrypt a candidate host's token; treating it as a non-match",
-      );
-    }
-    if (!isMatch || matchedRow !== undefined) continue;
-    // Issue #3439 — the row matched but holds a live machine identity, so it
-    // is not claimable. Skip it and keep looking: another row may still
-    // legitimately match, and a refused claim must be indistinguishable from
-    // an unknown token (the same work, the same 401, no state touched).
-    if (hasLiveMachineIdentity(row)) {
-      skippedLiveHostIds.push(row.id);
-      continue;
-    }
-    matchedRow = row;
-  }
-  if (matchedRow === undefined) {
-    // The claim was refused: report it once per host, naming the host id
-    // only — never the token.
-    for (const hostId of skippedLiveHostIds) noteLiveIdentityClaimRefused(app, hostId);
-    return null;
-  }
-  app.db
-    .update(hosts)
-    .set({
-      // An agent that advertises no address leaves the admin's (or no) URL alone.
-      ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
-      origin: "manual",
-      agentMetadata: JSON.stringify({
-        hostname: input.hostname,
-        capabilities: input.capabilities ?? null,
-      }),
-      // Issue #1721 — the agent's own self-report. A claim (a
-      // manually-provisioned row an agent presents its token for) is still
-      // an agent self-report, so its platform is recorded here too.
-      //
-      // An ABSENT platform is not a reset: an agent build that predates
-      // the field does not send one, and that must not erase what a
-      // newer build recorded earlier (the same rule
-      // recordHostSelfReport() applies on the renewal path).
-      ...(input.platform ? { platform: input.platform } : {}),
-      approvedAt: matchedRow.approvedAt ?? new Date(),
-    })
-    .where(eq(hosts.id, matchedRow.id))
-    .run();
-  recordHostIdentityEvent(app, matchedRow.id, "claimed", peer);
-  return withMachineCredential(app, issueSession(app, matchedRow.id), input, peer);
 }
 
 /**
@@ -781,7 +556,6 @@ export function createPairedHost(
       id,
       name: input.name?.trim() || input.hostname,
       baseUrl: input.baseUrl ?? null,
-      authTokenEnc: null,
       origin: "enrolled",
       agentMetadata: JSON.stringify({
         hostname: input.hostname,
@@ -867,9 +641,8 @@ export function reissuePairedIdentity(
 }
 
 /**
- * Issue #2568 — a fresh machine credential for a host: the first one (claim /
- * enroll by an agent that asked for it) or a replacement after the operator
- * cleared the agent's state file. Returned in plaintext exactly once; stored
+ * Issue #2568 — a fresh machine credential for a host: the first one (a
+ * pairing) or a replacement on re-pair. Returned in plaintext exactly once; stored
  * encrypted. A live previous credential moves to the grace slot (see below).
  */
 function issueMachineCredential(
@@ -883,10 +656,9 @@ function issueMachineCredential(
   // instead of being 401-ed permanently. Re-pairing (noGrace) is an explicit
   // operator action that must disconnect the old agent immediately.
   //
-  // Issue #3439: since a claim refuses a row that holds a live identity, no
-  // path reaches here with a live credential any more — a claim matches only
-  // a row without a live identity, an enrollment creates a fresh row and a
-  // re-pair passes noGrace. So the grace copy and the rotation stamp below
+  // No path reaches here with a live credential any more: the per-host token
+  // claim is gone (#3617), a pairing creates a fresh row and a re-pair passes
+  // noGrace. So the grace copy and the rotation stamp below
   // are always written empty from here; #3507 moved the `replaced` event to
   // `rePairHost`, where a live identity is replaced in place. The grace slot
   // itself is untouched by this — a renewal rotates the credential and keeps
@@ -911,23 +683,6 @@ function issueMachineCredential(
     .where(eq(hosts.id, hostId))
     .run();
   return credential;
-}
-
-function withMachineCredential(
-  app: FastifyInstance,
-  registration: HostRegistration,
-  input: RegisterAgentInput,
-  _peer: string | null = null,
-): HostRegistration {
-  if (!input.wantsMachineCredential) {
-    noteLegacyAgent(app, registration.hostId);
-    return registration;
-  }
-  legacyAgentNoticed.delete(registration.hostId);
-  return {
-    ...registration,
-    machineCredential: issueMachineCredential(app, registration.hostId),
-  };
 }
 
 function safeMatch(app: FastifyInstance, presented: string, enc: string | null): boolean {
@@ -1052,9 +807,8 @@ export function checkMachineCredential(
 
 /**
  * Issue #2568 — final revocation of a host's machine identity. Drops the
- * credential, its grace copy and the live session, and marks the row so the
- * bootstrap token cannot claim it back. The agent gets 401 on its next
- * renewal and, by design, does not fall back to the bootstrap token.
+ * credential, its grace copy and the live session, and marks the row revoked.
+ * The agent gets 401 on its next renewal; re-pairing is the way back.
  * Returns false for an unknown host.
  */
 export function revokeMachineIdentity(
@@ -1295,8 +1049,7 @@ function findLiveSession(
   if (!row || !row.sessionIdEnc) return null;
   const decrypted = app.encryption.decryptString(row.sessionIdEnc);
   // Issue #1059 — both sides are fixed-length (server-issued sessionId vs
-  // inbound bearer); same assumption as the authToken check in claimHost
-  // above — see crypto-utils.ts for the full constraint.
+  // inbound bearer) — see crypto-utils.ts for the full constraint.
   if (!timingSafeTokenMatch(presentedSessionId, decrypted)) return null;
   if (!row.sessionExpiresAt || row.sessionExpiresAt.getTime() <= Date.now()) return null;
   return row;
@@ -1401,8 +1154,6 @@ export function verifyHostSession(
  * staying valid. Without this, a session that just told the primary "I'm going
  * away" would otherwise remain a valid inbound Bearer credential for up to its
  * full 24h TTL.
- * Same fields updateHost() clears when an admin rotates a claimed host's
- * token, for the same reason.
  *
  * Note this makes POST /api/internal/deregister non-idempotent: a second
  * call with the same (now-cleared) sessionId 401s via verifyHostSession

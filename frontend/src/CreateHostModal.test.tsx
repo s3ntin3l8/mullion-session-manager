@@ -25,38 +25,28 @@ describe("CreateHostModal (edit mode)", () => {
 
     await user.type(screen.getByLabelText("Name"), "  home-server  ");
     await user.type(screen.getByLabelText(/^Base URL/), "  http://192.168.1.20:4000  ");
-    await user.type(screen.getByLabelText(/^Token/), "  secret  ");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith("home-server", "http://192.168.1.20:4000", "secret");
+      expect(onSave).toHaveBeenCalledWith("home-server", "http://192.168.1.20:4000");
     });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
-  it("edit mode with an existing token doesn't require re-entering one, and hints that blank keeps it", async () => {
-    const user = userEvent.setup();
-    const onSave = vi.fn().mockResolvedValue(undefined);
+  // Issue #3617 — a host's credential comes from pairing, so the edit dialog
+  // has no token field any more.
+  it("edit mode offers no token field", () => {
     render(
       <CreateHostModal
         onClose={vi.fn()}
-        onSave={onSave}
+        onSave={vi.fn()}
         initialName="home-server"
         initialBaseUrl="http://192.168.1.20:4000"
-        hasToken
       />,
     );
 
-    expect(screen.getByLabelText(/^Token/)).toHaveAttribute(
-      "placeholder",
-      "Leave blank to keep the current token",
-    );
-
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-
-    await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith("home-server", "http://192.168.1.20:4000", "");
-    });
+    expect(screen.queryByLabelText(/^Token/)).toBeNull();
+    expect(screen.getByText("Update this host's name or address.")).toBeInTheDocument();
   });
 
   it("edit mode refuses to clear an existing Base URL instead of silently keeping it", async () => {
@@ -99,7 +89,7 @@ describe("CreateHostModal (edit mode)", () => {
     await user.clear(screen.getByLabelText(/^Base URL/));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith("macbook", "", ""));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith("macbook", ""));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -156,8 +146,8 @@ describe("re-entry guard (audit finding 18)", () => {
       />,
     );
 
-    await user.type(screen.getByLabelText(/^Token/), "secret{Enter}");
-    await user.type(screen.getByLabelText(/^Token/), "{Enter}");
+    await user.type(screen.getByLabelText("Name"), "{Enter}");
+    await user.type(screen.getByLabelText("Name"), "{Enter}");
 
     expect(onSave).toHaveBeenCalledTimes(1);
   });

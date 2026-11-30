@@ -2,18 +2,12 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import crypto from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
-import {
-  claimHost,
-  getHostRow,
-  isHostIdApproved,
-  listHosts,
-} from "../../src/services/host-registry.js";
+import { getHostRow, isHostIdApproved, listHosts } from "../../src/services/host-registry.js";
 import {
   resolveExecutionContext,
   executionContextErrorStatus,
@@ -53,22 +47,7 @@ describe("host approval gate (issue #3441)", () => {
     delete process.env.DATABASE_URL;
   });
 
-  it("approves claimHost, operator pairing, and non-requireApproval token pairing immediately", async () => {
-    const toClaimId = crypto.randomUUID();
-    app.db
-      .insert(hosts)
-      .values({
-        id: toClaimId,
-        name: "claim-1",
-        authTokenEnc: app.encryption.encryptString("tok-claim-1"),
-        origin: "manual",
-        approvedAt: null,
-      })
-      .run();
-    const claimed = claimHost(app, "tok-claim-1", { hostname: "claimed-box" }, "10.0.0.2");
-    expect(claimed).not.toBeNull();
-    expect(getHostRow(app, toClaimId)!.approvedAt).not.toBeNull();
-
+  it("approves operator pairing and non-requireApproval token pairing immediately", async () => {
     // Operator-minted pairing code
     const opMint = await app.inject({
       method: "POST",

@@ -1339,9 +1339,8 @@ To change something on purpose, from Ansible:
 | Bring a revoked agent back                           | Settings → Hosts → row menu → _Re-pair_ (or `POST /api/host-pairings` with `{"hostId": "<id>"}`), then run the agent-side redeem with the code (e.g. `install.sh` with `MULLION_AGENT_PAIRING_CODE_STDIN=1` **and `MULLION_AGENT_PAIRING_FORCE=1`** — the force flag is required, because a host that still holds an identity ignores the supplied code (issue #3498)). The redeem overwrites `$SESSIONS_DIR/agent-identity.json` and restarts an active unit, so no manual restart is needed. Redeeming a host-bound code keeps the same host row and disconnects any displaced agent immediately (no grace period). The legacy per-host-token enrollment path is gone (issue #3577), so there is no token to rotate into the `.env`. |
 | Re-register an agent that lost `agent-identity.json` | Pair the host again with a one-time pairing code (Settings → Hosts → **Add host** → _Generate pairing code_, or mint one from an automation token; use a host-bound code via _Re-pair_ / `{"hostId": "<id>"}` to keep the existing row, or an unbound code and remove the old offline row with _Delete host_). Fleet-secret enrollment (`MULLION_ENROLLMENT_SECRET`) and `MULLION_ALLOW_LEGACY_HOSTS` have been removed (issue #3535).                                                                                                                                                                                                                                                                                                 |
 
-A per-host token claim only works while the row holds **no** live identity (a
-revoked or expired one). Since issue #3439 a row with a live identity refuses a
-claim, so replacing _that_ agent needs the re-pair above.
+A per-host token claims no row (issue #3617): replacing an agent always needs
+the re-pair above.
 
 There is deliberately no operator "rotate machine credential" endpoint:
 renewal rotates it already (the previous credential stays valid for 24 h so a
@@ -1453,17 +1452,17 @@ first two kinds. At startup, the primary logs one warning per process listing
 any hosts on a deprecated connection path (and still logs a warning if
 `MULLION_ENROLLMENT_SECRET` is set in `.env` or the environment).
 
-**What keeps working in this release.** Every existing host row keeps working:
-its renewals, its outbound channel, and a pre-provisioned host claiming its own
-row with its per-host token (`claimHost`). What is already gone is creating new
-hosts via `POST /api/hosts` (404) or `MULLION_ENROLLMENT_SECRET` (401). Mint a
+**What keeps working in this release.** Every existing host row with a machine
+identity keeps working: its renewals and its outbound channel. What is already
+gone is creating new hosts via `POST /api/hosts` (404) or
+`MULLION_ENROLLMENT_SECRET` (401), a pre-provisioned host claiming its own row
+with its per-host token (refused with `401`, issue #3617), and rotating that
+token (the _Rotate token_ endpoint now answers `404`). Mint a
 one-time pairing code instead (_Add host_ → **Generate pairing code**, or an
 automation token) and redeem it on the agent.
 
 **What stops working in the next release.** The release after this one removes:
 
-- **Per-host-token claims** (`claimHost`)
-- **`POST /api/hosts/:id/rotate-token`**
 - **Inbound dialling** by the primary of a stored `baseUrl`
 - **The static `MULLION_AGENT_TOKEN` gate**
 

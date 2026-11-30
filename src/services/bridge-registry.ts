@@ -241,11 +241,11 @@ export interface RedeemPairingInput {
  * needs a fresh pairing code, not a retry.
  *
  * Every unexpired candidate row is decrypted and compared unconditionally
- * (never short-circuited on the first match), mirroring claimHost's own
- * AS13 fix (host-registry.ts) — total work is the same regardless of which
+ * (never short-circuited on the first match), the AS13 fix the removed
+ * per-host token claim also carried — total work is the same regardless of which
  * row matches or whether any do, so timing can't leak a row's position. A
  * row that fails to decrypt is logged and treated as a non-match, not
- * re-thrown, for the identical reason claimHost does: a single corrupt row
+ * re-thrown, for the same reason: a single corrupt row
  * must never deny every legitimate pairing attempt.
  *
  * The pairing-clear and the session-issue below run inside ONE transaction

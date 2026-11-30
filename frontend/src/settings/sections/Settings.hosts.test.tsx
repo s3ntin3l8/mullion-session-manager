@@ -44,7 +44,6 @@ describe("Settings -> Hosts", () => {
         name: "home-server",
         baseUrl: "http://192.168.1.20:4000",
         isLocal: false,
-        hasToken: true,
         createdAt: "2026-01-01T00:00:00.000Z",
         health: "pending",
         stale: false,

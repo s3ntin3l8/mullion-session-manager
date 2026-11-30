@@ -36,7 +36,6 @@ export interface Host {
   name: string;
   baseUrl: string | null;
   isLocal: boolean;
-  hasToken: boolean;
   createdAt: string;
   // "enrolled" = created by an agent registering with the fleet secret;
   // "manual" = added in Settings (including every pre-#245 row).
