@@ -453,11 +453,11 @@ The legacy entry points for adding a host — adding a host by token (`POST /api
 
 Use the **Add host** pairing flow (Settings → Hosts → **Add host** → _Generate pairing code_) for interactive setups, or **automation tokens** (Settings → Hosts → _Automation tokens_) for scripted/automated deploys.
 
-| Legacy kind                                               | Status / What it is                                                                                                                                    | Replace it with                                                                                                                                                                     |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **legacy agent**                                          | an agent without a machine identity, so the primary has to dial it at the address it stored (`hosts.base_url`) — unreachable off the primary's network | **Upgrade the agent to v0.3.59 or later** and set `MULLION_PRIMARY_URL`, so it registers with a machine identity — or replace the host with one paired from a one-time pairing code |
-| **manual-token host** (`MULLION_AGENT_TOKEN`)             | **entry point removed** (`POST /api/hosts` is 404); existing rows whose agent still authenticates with a static per-host token keep working            | **Replace the static token with a one-time pairing code**: mint a code and redeem it on the agent, so it holds a machine identity (a host-bound code keeps the same host row)       |
-| **fleet-secret enrollment** (`MULLION_ENROLLMENT_SECRET`) | **removed** (`POST /api/internal/register` answers 401 and creates no host row)                                                                        | **Automation tokens** (see "Automation tokens" above) or the **Add host** pairing flow, which mint one-off pairing codes                                                            |
+| Legacy kind                                               | Status / What it is                                                                                                                                                  | Replace it with                                                                                                                                                                     |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **legacy agent**                                          | an agent without a machine identity, so the primary has to dial it at the address it stored (`hosts.base_url`) — unreachable off the primary's network               | **Upgrade the agent to v0.3.59 or later** and set `MULLION_PRIMARY_URL`, so it registers with a machine identity — or replace the host with one paired from a one-time pairing code |
+| **manual-token host** (`MULLION_AGENT_TOKEN`)             | **entry point removed** (`POST /api/hosts` is 404); an agent with only a static per-host token cannot register (`401`); existing rows stay listed as `needs re-pair` | **Replace the static token with a one-time pairing code**: mint a code and redeem it on the agent, so it holds a machine identity (a host-bound code keeps the same host row)       |
+| **fleet-secret enrollment** (`MULLION_ENROLLMENT_SECRET`) | **removed** (`POST /api/internal/register` answers 401 and creates no host row)                                                                                      | **Automation tokens** (see "Automation tokens" above) or the **Add host** pairing flow, which mint one-off pairing codes                                                            |
 
 **How to move a host that is already on the list.** The row menu's _Re-pair_
 entry is available for these hosts in Settings → Hosts:
@@ -2422,15 +2422,15 @@ the Settings hover also gives the primary's version. The
 `baseUrl`, no machine identity and no revoked identity; `deprecatedKind` says
 which legacy path a host is on (`"legacy-agent"`, `"manual-token"`, or `null`).
 An older row that a newer registration replaced is not flagged (it shows as a
-possible duplicate instead). The server logs the "legacy agent registered"
-notice once per host per process, not on every renewal.
+possible duplicate instead).
 
 **Fix.** Upgrade the agent to v0.3.59 or later and restart it. It then
 registers with a machine identity and dials out to `MULLION_PRIMARY_URL`; the
 flag clears on its own. If the agent already reports v0.3.59 or later and is
 flagged anyway, it has never registered (no `MULLION_PRIMARY_URL`, or its state
-file was lost): set `MULLION_PRIMARY_URL` in its `.env` and restart it — the
-hover text says which case applies. Remove `MULLION_AGENT_ADVERTISE_URL` and leave `HOST`
+file was lost): an agent without a machine identity cannot register, so restarting
+it does not help — pair it from Settings → Hosts (_Re-pair_ keeps its row, _Add
+host_ makes a new one) — the hover text says which case applies. Remove `MULLION_AGENT_ADVERTISE_URL` and leave `HOST`
 on loopback if you want it outbound-only. The primary's `MULLION_PRIMARY_URL`
 must be reachable from wherever the agent roams.
 

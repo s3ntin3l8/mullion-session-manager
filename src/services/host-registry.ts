@@ -84,12 +84,14 @@ export interface HostSummary {
   // Issue #3476 — which legacy path this host is still on, or null when it is
   // on the current one. Derived on read from the row (no column, nothing is
   // stored): "legacy-agent" is an agent without a machine identity that the
-  // primary has to dial at its stored address, "manual-token" is a host whose
-  // agent still authenticates with the row's own static per-host token
-  // (MULLION_AGENT_TOKEN). Nothing is refused on this flag itself — the legacy
-  // entry points (POST /api/hosts and fleet-secret enrollment) were removed in
-  // issue #3535 and the per-host token claim in #3617; the flag only drives
-  // the "needs re-pair" chip.
+  // primary has to dial at its stored address, "manual-token" is a row written
+  // before #3617 that still carries a static per-host token (auth_token_enc,
+  // MULLION_AGENT_TOKEN) and no machine identity — historical: nothing
+  // authenticates with that token any more. Nothing is refused on this flag
+  // itself — the legacy entry points (POST /api/hosts and fleet-secret
+  // enrollment) were removed in issue #3535 and the per-host token claim in
+  // #3617; the flag feeds the "needs re-pair" chip and the boot warning
+  // (warnDeprecatedHostsAtBoot) that lists deprecated hosts by kind.
   deprecatedKind: DeprecatedHostKind | null;
   // Issue #3441 — when this host was approved for execution (null = awaiting
   // approval; `local` is always approved by construction).
