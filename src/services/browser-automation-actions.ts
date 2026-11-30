@@ -664,7 +664,10 @@ export async function executeBrowserAction(
           // One entry's failure (its buffered file evicted meanwhile, say)
           // is reported on that entry, not as a failed download call.
           try {
-            Object.assign(entries[i], await saveDownloadCopy(toReturn[i], saveScope.downloadsDir));
+            Object.assign(
+              entries[i],
+              await saveDownloadCopy(toReturn[i], saveScope.downloadsDir, saveScope),
+            );
           } catch (err) {
             entries[i].saveError = (err as Error).message;
           }

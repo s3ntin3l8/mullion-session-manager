@@ -23,24 +23,22 @@ describe("session-files-cleanup", () => {
   });
 
   it("cleanupSessionFiles removes the browser file-transfer fallback dirs, per instance", async () => {
-    const id = `fb-${process.pid}`;
-    const dirs = [
-      sessionFallbackTmpPath(tmpDir, id, "downloads"),
-      sessionFallbackTmpPath(tmpDir, id, "uploads"),
-    ];
-    for (const d of dirs) {
-      fs.mkdirSync(d, { recursive: true });
-      fs.writeFileSync(path.join(d, "f"), "x");
+    // Asserted on the calls, not by creating the dirs: they live at fixed
+    // names in the shared system temp dir, which a test must not write to.
+    const rm = vi.spyOn(fsPromises, "rm").mockResolvedValue(undefined);
+    try {
+      await cleanupSessionFiles(tmpDir, "77");
+      const removed = rm.mock.calls.map(([p]) => String(p));
+      expect(removed).toContain(sessionFallbackTmpPath(tmpDir, "77", "downloads"));
+      expect(removed).toContain(sessionFallbackTmpPath(tmpDir, "77", "uploads"));
+    } finally {
+      rm.mockRestore();
     }
-    // Another instance (another sessions dir) with the same session id is untouched.
-    const other = sessionFallbackTmpPath(path.join(tmpDir, "other"), id, "downloads");
-    expect(dirs).not.toContain(other);
-    fs.mkdirSync(other, { recursive: true });
-
-    await cleanupSessionFiles(tmpDir, id);
-    for (const d of dirs) expect(fs.existsSync(d)).toBe(false);
-    expect(fs.existsSync(other)).toBe(true);
-    fs.rmSync(other, { recursive: true, force: true });
+    // Namespaced per instance (sessions dir): another instance's same id differs.
+    expect(sessionFallbackTmpPath("/a/sessions", "1", "downloads")).not.toBe(
+      sessionFallbackTmpPath("/b/sessions", "1", "downloads"),
+    );
+    expect(path.dirname(sessionFallbackTmpPath("/a/sessions", "1", "uploads"))).toBe(os.tmpdir());
   });
 
   it("sessionTmpDirPath constructs the correct path", () => {

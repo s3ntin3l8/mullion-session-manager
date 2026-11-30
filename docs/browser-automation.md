@@ -161,8 +161,10 @@ file, once the cap is exceeded).
   is deleted when the target closes); it goes when the session does. The
   server picks the destination — a caller cannot name one, and a directory
   there that is a symlink or another user's is refused. Asking for the same
-  buffered download again returns the same copy. An entry that cannot be
-  saved carries `saveError` instead of `savedPath`. The MCP tools retry a
+  buffered download again returns the same copy. A session's saved downloads
+  and staged uploads together may hold at most 2 GiB; past that a save is
+  refused. An entry that cannot be saved carries `saveError` instead of
+  `savedPath`. The MCP tools retry a
   refused default save as a plain download (adding `saveSkipped`), and so
   does the CLI's `--out`; an explicit `save: true` / `--save` is not retried.
 
@@ -204,7 +206,10 @@ and the whole call is refused when one fails:
   session's directories: the browser target's checkout, the session's launch
   cwd, its temp dir, or its saved-downloads dir. Anything else is refused
   with "copy it into your worktree or $TMPDIR first", so a page cannot talk
-  the agent into uploading `~/.ssh`. The shell's live cwd is not a root (it
+  the agent into uploading `~/.ssh`. The named path must already lie under a
+  root as written, before symlinks are resolved, so a path outside every root
+  is refused without touching the filesystem, even when it is a symlink that
+  leads inside. The shell's live cwd is not a root (it
   comes from terminal output). A relative path resolves against the session's
   launch cwd (the CLI and the MCP tool resolve against their own cwd first).
 
@@ -213,7 +218,7 @@ following a final symlink, must still be the same file (device and inode)
 that its current real path names inside a root, and is copied from that open
 file into a private per-call dir under the session's temp dir
 (`mullion-uploads/`, kept for the session's lifetime because a page may read
-the file only at form submit). A file swapped for a symlink, or moved by
+the file only at form submit; they count toward the same 2 GiB). A file swapped for a symlink, or moved by
 swapping a parent directory, between the check and the upload is refused.
 On a remote host the target's checkout comes from the primary, so the agent
 uses it as a root only when it matches the target the agent itself stored

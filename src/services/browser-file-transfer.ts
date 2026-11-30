@@ -35,6 +35,9 @@ export interface SessionFileScope {
   hostId: string;
   /** Real paths of the allowed upload roots (missing ones dropped). */
   roots: string[];
+  /** The same roots as given, before symlinks are resolved: a path the agent
+   * names must lie under one of these before it is resolved at all. */
+  lexicalRoots: string[];
   downloadsDir: string;
   /** Where `upload` stages its verified copies (never itself a root). */
   uploadsDir: string;
@@ -119,7 +122,8 @@ export function resolveSessionFileScope(
 ): SessionFileScope {
   const id = sessionId === undefined ? undefined : String(sessionId);
   const session = id === undefined ? undefined : app.pty.get(id);
-  if (id === undefined) throw new BrowserFileError(staleBindingMessage("<id>"));
+  // An internal caller bug, not something the agent can act on.
+  if (id === undefined) throw new BrowserFileError("browser file action without a session id");
   if (!session) throw new BrowserFileError(noLiveSessionMessage(id));
   const tmpDir = sessionTmpDirPath(app.config.SESSIONS_DIR, id);
   const hasTmp = isOwnRealDir(tmpDir);
@@ -136,14 +140,16 @@ export function resolveSessionFileScope(
     : sessionFallbackTmpPath(sessionsDir, id, "uploads");
   const fallbackRoot = !hasTmp && isOwnRealDir(downloadsDir) ? downloadsDir : null;
   const checkoutRoot = checkoutRootTrusted ? target.checkoutRoot : null;
-  const roots = [checkoutRoot, session.cwd, hasTmp ? tmpDir : null, fallbackRoot]
-    .filter((r): r is string => typeof r === "string" && r.length > 0)
-    .map(realpathOrNull)
-    .filter((r): r is string => r !== null);
+  const given = [checkoutRoot, session.cwd, hasTmp ? tmpDir : null, fallbackRoot].filter(
+    (r): r is string => typeof r === "string" && r.length > 0,
+  );
+  const roots = given.map(realpathOrNull).filter((r): r is string => r !== null);
+  const lexicalRoots = [...given.map((r) => path.resolve(r)), ...roots];
   return {
     sessionId: id,
     hostId: target.hostId,
     roots: [...new Set(roots)],
+    lexicalRoots: [...new Set(lexicalRoots)],
     downloadsDir,
     uploadsDir,
   };
@@ -152,6 +158,56 @@ export function resolveSessionFileScope(
 function isUnder(root: string, file: string): boolean {
   const rel = path.relative(root, file);
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/** `root` with exactly one trailing separator, for a `startsWith` check. */
+function withSep(root: string): string {
+  return root.endsWith(path.sep) ? root : root + path.sep;
+}
+
+// Every path an agent names goes through two checks before the filesystem
+// sees it: `isUnder` picks the root, then the caller repeats the containment
+// INLINE, as `abs.startsWith(root + sep)` on the very normalised absolute
+// value the next fs call uses. The second is redundant for the logic, but it
+// is the guard CodeQL's js/path-injection query recognises as a sanitizer
+// (it does not see through `isUnder` or `Array.some`); same reasoning as
+// project-files.ts's resolveInProject.
+function containingRoot(roots: string[], abs: string): string {
+  return roots.find((root) => isUnder(root, abs)) ?? "";
+}
+
+/** Total bytes of regular files under `dir` (symlinks are not followed). */
+async function dirBytes(dir: string): Promise<number> {
+  let total = 0;
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const e of entries) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) total += await dirBytes(p);
+    else if (e.isFile()) total += (await fs.promises.lstat(p).catch(() => null))?.size ?? 0;
+  }
+  return total;
+}
+
+/** How many bytes of saved downloads and staged uploads one session may hold
+ * (both live in its temp dir, on the volume that also holds the database). */
+export const SESSION_BROWSER_FILES_BUDGET_BYTES = 2 * 1024 * 1024 * 1024;
+
+/** Bytes the session's saved downloads and staged uploads already hold. */
+async function budgetUsed(scope: Pick<SessionFileScope, "downloadsDir" | "uploadsDir">) {
+  return (await dirBytes(scope.downloadsDir)) + (await dirBytes(scope.uploadsDir));
+}
+
+function overBudget(scope: Pick<SessionFileScope, "downloadsDir" | "uploadsDir">, used: number) {
+  return new BrowserFileError(
+    `this session's saved downloads and staged uploads would exceed ` +
+      `${SESSION_BROWSER_FILES_BUDGET_BYTES} bytes (${used} already used); ` +
+      `delete files from ${scope.downloadsDir} or ${scope.uploadsDir} first`,
+  );
 }
 
 /**
@@ -178,18 +234,24 @@ export async function validateUploadFiles(
     if (typeof file !== "string" || file.length === 0) {
       throw new BrowserFileError("upload 'files' entries must be non-empty strings");
     }
-    let real: string;
+    const outside = new BrowserFileError(
+      `upload: ${file} is outside this session's directories — copy it into your worktree or $TMPDIR first. ` +
+        `Allowed: ${scope.roots.join(", ")}`,
+    );
+    // Lexically first: a path outside every root never reaches the filesystem.
+    const candidate = path.resolve(baseDir, file);
+    const lexicalRoot = containingRoot(scope.lexicalRoots, candidate);
+    if (!lexicalRoot || !candidate.startsWith(withSep(lexicalRoot))) throw outside;
+    let resolvedPath: string;
     try {
-      real = await fs.promises.realpath(path.resolve(baseDir, file));
+      resolvedPath = await fs.promises.realpath(candidate);
     } catch {
       throw new BrowserFileError(`upload: no such file: ${file}`);
     }
-    if (!scope.roots.some((root) => isUnder(root, real))) {
-      throw new BrowserFileError(
-        `upload: ${file} is outside this session's directories — copy it into your worktree or $TMPDIR first. ` +
-          `Allowed: ${scope.roots.join(", ")}`,
-      );
-    }
+    // Then on the real path: a symlink or `..` inside a root that leads out.
+    const real = path.resolve(resolvedPath);
+    const realRoot = containingRoot(scope.roots, real);
+    if (!realRoot || !real.startsWith(withSep(realRoot))) throw outside;
     const stat = await fs.promises.stat(real);
     if (!stat.isFile()) throw new BrowserFileError(`upload: not a regular file: ${file}`);
     if (stat.size > UPLOAD_MAX_FILE_BYTES) {
@@ -218,12 +280,17 @@ export async function stageUploadFiles(
   scope: SessionFileScope,
 ): Promise<string[]> {
   await ensureOwnDir(scope.uploadsDir);
+  const used = await budgetUsed(scope);
+  let adding = 0;
   const callDir = await fs.promises.mkdtemp(path.join(scope.uploadsDir, "u-"));
   const staged: string[] = [];
-  for (const [i, real] of reals.entries()) {
+  for (const [i, given] of reals.entries()) {
     const changed = new BrowserFileError(
-      `upload: ${real} changed while it was being checked; not uploaded`,
+      `upload: ${given} changed while it was being checked; not uploaded`,
     );
+    const real = path.resolve(given);
+    const root = containingRoot(scope.roots, real);
+    if (!root || !real.startsWith(withSep(root))) throw changed;
     let handle: fs.promises.FileHandle;
     try {
       handle = await fs.promises.open(real, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
@@ -232,19 +299,22 @@ export async function stageUploadFiles(
     }
     try {
       const opened = await handle.stat();
-      const now = await fs.promises.realpath(real).catch(() => null);
-      const nowStat = now ? await fs.promises.stat(now).catch(() => null) : null;
+      const nowReal = await fs.promises.realpath(real).catch(() => null);
+      const now = nowReal === null ? "" : path.resolve(nowReal);
+      const nowRoot = containingRoot(scope.roots, now);
+      if (!now || !nowRoot || !now.startsWith(withSep(nowRoot))) throw changed;
+      const nowStat = await fs.promises.stat(now).catch(() => null);
       if (
-        !now ||
         !nowStat ||
         nowStat.dev !== opened.dev ||
         nowStat.ino !== opened.ino ||
-        !scope.roots.some((root) => isUnder(root, now)) ||
         !opened.isFile() ||
         opened.size > UPLOAD_MAX_FILE_BYTES
       ) {
         throw changed;
       }
+      adding += opened.size;
+      if (used + adding > SESSION_BROWSER_FILES_BUDGET_BYTES) throw overBudget(scope, used);
       const dir = path.join(callDir, String(i));
       await fs.promises.mkdir(dir, { mode: 0o700 });
       const dest = path.join(dir, path.basename(real));
@@ -292,11 +362,18 @@ const savedCopies = new WeakMap<DownloadEntry, Map<string, SavedCopy>>();
 export async function saveDownloadCopy(
   entry: DownloadEntry,
   downloadsDir: string,
+  /** When given, the copy is refused if it would take the session past its
+   * browser-files budget (SESSION_BROWSER_FILES_BUDGET_BYTES). */
+  budgetScope?: Pick<SessionFileScope, "downloadsDir" | "uploadsDir">,
 ): Promise<SavedCopy> {
   const copies = savedCopies.get(entry) ?? new Map<string, SavedCopy>();
   savedCopies.set(entry, copies);
   const previous = copies.get(downloadsDir);
   if (previous && fs.existsSync(previous.savedPath)) return previous;
+  if (budgetScope) {
+    const used = await budgetUsed(budgetScope);
+    if (used + entry.size > SESSION_BROWSER_FILES_BUDGET_BYTES) throw overBudget(budgetScope, used);
+  }
   await ensureOwnDir(downloadsDir);
   const sanitized = sanitizeDownloadFilename(entry.filename);
   const name = sanitized === "." ? "download" : sanitized;

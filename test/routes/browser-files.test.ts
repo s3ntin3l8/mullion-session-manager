@@ -120,6 +120,7 @@ const {
   stageUploadFiles,
   validateUploadFiles,
   BrowserFileError,
+  SESSION_BROWSER_FILES_BUDGET_BYTES,
 } = await import("../../src/services/browser-file-transfer.js");
 const { sessionFallbackTmpPath } = await import("../../src/services/session-files-cleanup.js");
 
@@ -424,6 +425,48 @@ describe("browser file transfer: upload and download save", () => {
     const ok = await validateUploadFiles([path.join(proj, "empty.txt")], scope, proj);
     const [copy] = await stageUploadFiles(ok, scope);
     expect(fs.readFileSync(copy, "utf8")).toBe("");
+  });
+
+  it("a path outside every root is refused before it is resolved, even if it leads inside", async () => {
+    const app = await newApp();
+    const { proj, outside, sessionId } = await setup(app);
+    fs.writeFileSync(path.join(proj, "in.txt"), "in");
+    fs.symlinkSync(path.join(proj, "in.txt"), path.join(outside, "link-in.txt"));
+    const res = await act(app, sessionId, {
+      action: "upload",
+      selector: "#f",
+      files: [path.join(outside, "link-in.txt")],
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toMatch(/outside this session's directories/);
+  });
+
+  it("refuses a save or an upload that would take the session past its browser-files budget", async () => {
+    const app = await newApp();
+    const { proj, sessionId, page } = await setup(app);
+    const target = { projectId: 1, hostId: "local", checkoutRoot: proj, legacy: false };
+    const scope = resolveSessionFileScope(app, sessionId, target);
+    // A sparse file standing for a full budget: no real bytes are written.
+    fs.mkdirSync(scope.downloadsDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(scope.downloadsDir, "full.bin"), "");
+    fs.truncateSync(path.join(scope.downloadsDir, "full.bin"), SESSION_BROWSER_FILES_BUDGET_BYTES);
+
+    page.emit("download", new FakeDownload("r.csv", "x"));
+    await vi.waitFor(async () => {
+      const r = await act(app, sessionId, { action: "download", timeout_ms: 0 });
+      expect(r.json().downloads).toHaveLength(1);
+    });
+    const save = await act(app, sessionId, { action: "download", save: true, timeout_ms: 0 });
+    expect(save.json().downloads[0].saveError).toMatch(/would exceed/);
+
+    fs.writeFileSync(path.join(proj, "u.txt"), "u");
+    const up = await act(app, sessionId, {
+      action: "upload",
+      selector: "#f",
+      files: [path.join(proj, "u.txt")],
+    });
+    expect(up.statusCode).toBe(400);
+    expect(up.json().message).toMatch(/would exceed/);
   });
 
   it("an unvouched checkout root is not an upload root; the session cwd still is", async () => {
