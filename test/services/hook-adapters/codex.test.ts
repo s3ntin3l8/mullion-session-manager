@@ -41,13 +41,14 @@ import {
 // this test asserts no secret VALUE ever appears in the flags string, not
 // just that the three names do).
 describe("buildCodexMcpFlags (issue #880)", () => {
-  it("builds two shell-quoted -c overrides using env_vars name-forwarding, not an inline env table", () => {
+  it("builds shell-quoted -c overrides using env_vars name-forwarding plus the constant host marker", () => {
     const flags = buildCodexMcpFlags("/srv.mjs", "/usr/bin/node");
     expect(flags).toBe(
       [
         `-c 'mcp_servers.mullion.command="/usr/bin/node"'`,
         `-c 'mcp_servers.mullion.args=["/srv.mjs"]'`,
         `-c 'mcp_servers.mullion.env_vars=["MULLION_HOOK_SOCKET", "MULLION_HOOK_TOKEN", "MULLION_SOCKET_PATH"]'`,
+        `-c 'mcp_servers.mullion.env.MULLION_MCP_HOST="codex"'`,
       ].join(" "),
     );
   });

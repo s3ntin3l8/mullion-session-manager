@@ -392,6 +392,7 @@ describe("mergeAgyMcpConfig (issue #253, issue #271)", () => {
         MULLION_HOOK_SOCKET: "/tmp/mullion-sessions/hooks.sock",
         MULLION_HOOK_TOKEN: "tok",
         MULLION_SOCKET_PATH: "/tmp/mullion-sessions/mullion.sock",
+        MULLION_MCP_HOST: "agy",
       },
     });
   });

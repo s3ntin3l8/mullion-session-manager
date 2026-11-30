@@ -432,6 +432,10 @@ export function buildClaudeMcpConfig(
           // Gates the MCP server's `instructions` (src/mcp/tools.mjs) — see
           // HookAdapterContext.browserEnabled.
           ...(browserEnabled ? { MULLION_BROWSER_ENABLED: "1" } : {}),
+          // Names the launching CLI for the MCP server's per-call context
+          // (src/mcp/request-context.mjs): Claude Code backgrounds a long
+          // tool call, so the wait tools default to one long wait here.
+          MULLION_MCP_HOST: "claude-code",
         },
       },
     },

@@ -88,6 +88,7 @@ describe("applyHookAdapters (issue #174)", () => {
       MULLION_HOOK_SOCKET: c.hookSocketPath,
       MULLION_HOOK_TOKEN: c.hookToken,
       MULLION_SOCKET_PATH: c.controlSocketPath,
+      MULLION_MCP_HOST: "claude-code",
     });
   });
 

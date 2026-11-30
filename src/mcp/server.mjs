@@ -30,10 +30,18 @@
 //   text}], isError?}` out — a thrown handler error becomes `isError: true`
 //   with the error message as the text content, never a JSON-RPC-level
 //   error (that's reserved for protocol-level problems: unknown method,
-//   malformed request).
+//   malformed request). Each call's handler gets a per-call context
+//   (request-context.mjs) as its third argument.
+// - `notifications/cancelled` `{requestId}` aborts that tool call, and the
+//   call then gets no response (the spec's receiver behaviour).
+// - A message with an `id` and no `method` is the client's response to a
+//   request this server sent; it settles that request and is never answered.
+// - `notifications/progress` is only sent against a `_meta.progressToken`
+//   the client put on the call.
 
 import { MullionClient } from "./client.mjs";
-import { TOOLS, serverInstructions } from "./tools.mjs";
+import { TOOLS, serverInstructions, toolDescription } from "./tools.mjs";
+import { createRequestContext } from "./request-context.mjs";
 
 const PROTOCOL_VERSION = "2025-11-25";
 const SERVER_INFO = { name: "mullion", version: "0.1.0" };
@@ -52,6 +60,22 @@ function respondError(id, code, message) {
   send({ jsonrpc: "2.0", id, error: { code, message } });
 }
 
+// What the client told us in `initialize` (its name/version, and which
+// client-side features — e.g. elicitation — it supports). Kept for the
+// handler context below; this server still serves a client that skipped
+// `initialize` (every field is then undefined).
+const session = {
+  clientInfo: undefined,
+  clientCapabilities: undefined,
+  protocolVersion: undefined,
+};
+
+// Every tool call in flight, by its JSON-RPC id, so `notifications/cancelled`
+// can abort it (the request-context module owns the server->client side:
+// progress notifications and server-initiated requests such as elicitation).
+const inflight = new Map();
+const context = createRequestContext({ send, env: process.env });
+
 async function handleToolsCall(id, params) {
   const tool = TOOLS.find((t) => t.name === params?.name);
   if (!tool) {
@@ -61,8 +85,19 @@ async function handleToolsCall(id, params) {
     });
     return;
   }
+  const controller = new AbortController();
+  inflight.set(id, controller);
+  const ctx = context.forCall({
+    session,
+    signal: controller.signal,
+    progressToken: params?._meta?.progressToken,
+  });
   try {
-    const result = await tool.handler(params?.arguments ?? {}, client);
+    const result = await tool.handler(params?.arguments ?? {}, client, ctx);
+    // A cancelled request gets no response at all (MCP cancellation: the
+    // receiver SHOULD NOT reply), whether the handler noticed the abort or
+    // finished anyway.
+    if (controller.signal.aborted) return;
     if (result && typeof result === "object" && Array.isArray(result.content)) {
       respond(id, { content: result.content, isError: false });
     } else if (typeof result === "string") {
@@ -71,15 +106,27 @@ async function handleToolsCall(id, params) {
       throw new Error(`tool ${tool.name} returned neither a string nor { content: [...] }`);
     }
   } catch (err) {
+    if (controller.signal.aborted) return;
     respond(id, {
       content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
       isError: true,
     });
+  } finally {
+    ctx.dispose();
+    inflight.delete(id);
   }
 }
 
 async function handleMessage(message) {
   const { id, method, params } = message;
+  // A message with an `id` and no `method` is the client's RESPONSE to a
+  // request this server sent (e.g. elicitation/create) — route it to the
+  // waiting caller rather than answering it as an unknown method, which
+  // would put an error reply to a reply on the wire.
+  if (method === undefined && id !== undefined) {
+    context.handleResponse(message);
+    return;
+  }
   // A message with no `id` is a notification — no response is ever sent,
   // regardless of method (per the JSON-RPC 2.0 spec this transport follows).
   const isNotification = id === undefined;
@@ -87,6 +134,9 @@ async function handleMessage(message) {
   switch (method) {
     case "initialize":
       if (!isNotification) {
+        session.clientInfo = params?.clientInfo;
+        session.clientCapabilities = params?.capabilities;
+        session.protocolVersion = params?.protocolVersion;
         const instructions = serverInstructions();
         respond(id, {
           protocolVersion: PROTOCOL_VERSION,
@@ -97,14 +147,22 @@ async function handleMessage(message) {
       }
       return;
     case "notifications/initialized":
-      // Nothing to do — this server has no per-client state to set up.
+      // Nothing to do — the client's details were kept at `initialize`.
+      return;
+    case "notifications/cancelled":
+      // The client gave up on a request (Claude Code: the user stopped a
+      // backgrounded call, or a tool timeout fired). Aborting closes the
+      // tool's one-shot control-socket connection, which ends a server-side
+      // wait instead of leaving it running to its own timeout.
+      inflight.get(params?.requestId)?.abort();
       return;
     case "tools/list":
       if (!isNotification) {
+        const host = context.host;
         respond(id, {
           tools: TOOLS.map((t) => ({
             name: t.name,
-            description: t.description,
+            description: toolDescription(t, host),
             inputSchema: t.inputSchema,
           })),
         });

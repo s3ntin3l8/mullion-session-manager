@@ -42,6 +42,16 @@ doc is about:
 this session's id — are injected the same way but belong to the `mullion`
 CLI/MCP surface, not this hook channel; see `docs/agent-guide.md`.)
 
+The MCP server's own config also carries a constant `MULLION_MCP_HOST`
+(`claude-code`, `codex`, `opencode`, `agy`; unset for mcode) naming the CLI
+that launched it. `src/mcp/request-context.mjs` hands it to every tool call:
+Claude Code moves a main-conversation MCP call that is still running after two
+minutes to a background task and tells the agent when it settles, so there the
+wait tools default to one long wait (15 minutes) instead of a 50-second poll
+loop, and their descriptions say so. The server also honours
+`notifications/cancelled`: a cancelled wait closes its control-socket
+connection, which ends the server-side wait.
+
 All are stripped from a session's env if that session itself starts a
 nested Mullion (e.g. running `make dev` from inside a Mullion-managed
 terminal) — the same env-leak protection `session-env.ts`'s

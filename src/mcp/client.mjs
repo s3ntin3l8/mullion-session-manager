@@ -79,6 +79,12 @@ function relayTarget({ prNumber, repo, branch, force }) {
   return out;
 }
 
+function abortError(op) {
+  const err = new Error(`'${op}' was cancelled`);
+  err.name = "AbortError";
+  return err;
+}
+
 export class MullionClient {
   constructor(env = process.env) {
     this.hookSocketPath = env.MULLION_HOOK_SOCKET;
@@ -116,15 +122,36 @@ export class MullionClient {
    * it into a tool-level `isError:true` with the error's own message, the
    * same posture as this class's other methods never throwing something
    * unhelpful. */
-  async controlRequest(op, body, requestTimeoutMs) {
+  async controlRequest(op, body, requestTimeoutMs, { signal } = {}) {
+    if (signal?.aborted) throw abortError(op);
     const client = new MullionSocketClient({
       env: this._env,
       ...(requestTimeoutMs !== undefined ? { requestTimeoutMs } : {}),
     });
+    const request = client.request(op, body);
+    // However this call ends, the one-shot connection is closed once the
+    // request settles — including after an abort, if the connection was
+    // still being made when the abort came.
+    request.then(
+      () => client.close(),
+      () => client.close(),
+    );
+    if (!signal) return request;
+    // Aborting (the MCP client cancelled the tool call) closes the
+    // connection, which the control socket treats as the caller going away:
+    // a server-side wait (runWait) stops instead of running to its timeout.
+    let onAbort;
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => {
+        client.close();
+        reject(abortError(op));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
     try {
-      return await client.request(op, body);
+      return await Promise.race([request, aborted]);
     } finally {
-      client.close();
+      signal.removeEventListener("abort", onAbort);
     }
   }
 
@@ -452,8 +479,11 @@ export class MullionClient {
     });
   }
 
-  /** Server-side wait for a running dock control to print `match` (#3049). */
-  waitForDockOutput({ projectId, dockControlId, match, regex, timeoutMs, afterOffset }) {
+  /** Server-side wait for a running dock control to print `match` (#3049).
+   * @param {{ projectId?: string, dockControlId: string, match: string,
+   *   regex?: boolean, timeoutMs?: number, afterOffset?: number,
+   *   signal?: AbortSignal }} args */
+  waitForDockOutput({ projectId, dockControlId, match, regex, timeoutMs, afterOffset, signal }) {
     const body = { dockControlId, match };
     if (projectId !== undefined) body.projectId = projectId;
     if (regex !== undefined) body.regex = regex;
@@ -463,6 +493,7 @@ export class MullionClient {
       "docks.wait_for_output",
       body,
       (timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS) + WAIT_SOCKET_SLACK_MS,
+      { signal },
     );
   }
 
@@ -642,7 +673,7 @@ export class MullionClient {
 
   /** Server-side wait on a child's derived status (sessions.wait). The
    * socket request timeout is stretched to outlast the wait itself. */
-  async waitForSession({ sessionId, until, timeoutMs, afterSeq }) {
+  async waitForSession({ sessionId, until, timeoutMs, afterSeq, signal }) {
     const body = { sessionId };
     if (until !== undefined) body.until = until;
     if (timeoutMs !== undefined) body.timeoutMs = timeoutMs;
@@ -651,12 +682,13 @@ export class MullionClient {
       "sessions.wait",
       body,
       (timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS) + WAIT_SOCKET_SLACK_MS,
+      { signal },
     );
   }
 
   /** Server-side wait for a child to print `match` (sessions.wait_for_output).
    * The socket timeout outlasts the wait, as in waitForSession. */
-  async waitForOutput({ sessionId, match, regex, timeoutMs, afterOffset, afterSeq }) {
+  async waitForOutput({ sessionId, match, regex, timeoutMs, afterOffset, afterSeq, signal }) {
     const body = { sessionId, match };
     if (regex !== undefined) body.regex = regex;
     if (timeoutMs !== undefined) body.timeoutMs = timeoutMs;
@@ -666,13 +698,14 @@ export class MullionClient {
       "sessions.wait_for_output",
       body,
       (timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS) + WAIT_SOCKET_SLACK_MS,
+      { signal },
     );
   }
 
   /** Types a prompt into a child agent (sessions.prompt), optionally waiting
    * for its turn to end. The socket timeout outlasts the wait, as in
    * waitForSession. */
-  async promptSession({ sessionId, text, submit, wait }) {
+  async promptSession({ sessionId, text, submit, wait, signal }) {
     const body = { sessionId, text };
     if (submit !== undefined) body.submit = submit;
     if (wait !== undefined) body.wait = wait;
@@ -680,7 +713,7 @@ export class MullionClient {
       wait !== undefined
         ? (wait.timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS) + WAIT_SOCKET_SLACK_MS
         : undefined;
-    return this.controlRequest("sessions.prompt", body, socketTimeoutMs);
+    return this.controlRequest("sessions.prompt", body, socketTimeoutMs, { signal });
   }
 
   /** Issue #2270 — queues a message for a running top-level session in another project

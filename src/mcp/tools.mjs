@@ -1,7 +1,12 @@
 // Issue #271 — the `mullion mcp` tool registry (the extension point issue
 // #134 builds on: adding a tool later is appending an entry here, never
 // touching server.mjs's dispatch loop). Each entry is
-// `{ name, description, inputSchema, handler(args, client) }` — `handler`
+// `{ name, description, inputSchema, handler(args, client, ctx) }`, plus an
+// optional `descriptionFor(host)` when the wording depends on the launching
+// CLI (toolDescription; the wait tools). `ctx` is request-context.mjs's
+// per-call context: the host, the client's initialize details, the call's
+// abort signal (notifications/cancelled), progress and server->client
+// requests; a handler that doesn't need it ignores it. `handler`
 // returns a plain string (wrapped into MCP's `content: [{type:"text",...}]`
 // shape by server.mjs), `{ content: [...] }` of ready-made MCP blocks (e.g. an
 // image, issue #2884), or throws, which server.mjs turns into a tool-level
@@ -461,35 +466,91 @@ const listChildSessions = {
   },
 };
 
+/** The wait default for a CLI that blocks on a tool call: short enough to
+ * fit an MCP tool-call budget, so the agent calls again on timedOut. */
+export const WAIT_DEFAULT_SECONDS = 50;
+/** The wait default where the client backgrounds a long call (Claude Code:
+ * a main-conversation call still running after two minutes becomes a
+ * background task and the agent is told when it settles), so one long wait
+ * replaces a poll loop. */
+export const LONG_WAIT_DEFAULT_SECONDS = 900;
+
+/** Whether `host` (request-context.mjs's resolveHost) moves a long-running
+ * tool call to the background instead of blocking the agent on it. */
+export function backgroundsLongCalls(host) {
+  return host === "claude-code";
+}
+
+/** The wait-default sentence a wait tool's description carries for `host`. */
+export function waitDefaultNote(host) {
+  return backgroundsLongCalls(host)
+    ? `The default timeout is ${LONG_WAIT_DEFAULT_SECONDS}s (max 3600): prefer one long call to ` +
+        "repeated short ones — in the main conversation a call still running after two minutes " +
+        "moves to the background and you are told when it settles, so keep working meanwhile. On " +
+        "timedOut:true call it again."
+    : `The default timeout is ${WAIT_DEFAULT_SECONDS}s so it fits an MCP tool-call budget: on ` +
+        "timedOut:true just call it again.";
+}
+
+/** A tool's description as `tools/list` shows it to `host`: a tool whose
+ * wording depends on the client defines `descriptionFor(host)`; `description`
+ * stays the host-less form. */
+export function toolDescription(tool, host) {
+  return typeof tool.descriptionFor === "function" ? tool.descriptionFor(host) : tool.description;
+}
+
+/** A client-side cap on any single tool call (Claude Code's MCP_TOOL_TIMEOUT,
+ * in ms), when the environment carries one: a wait longer than it would be
+ * killed by the client instead of returning timedOut. */
+function toolTimeoutCapMs(env) {
+  const raw = Number(env?.MCP_TOOL_TIMEOUT);
+  if (!Number.isFinite(raw) || raw <= 0) return undefined;
+  return Math.max(1000, raw - 5000);
+}
+
 /**
- * Shared by wait_for_session and prompt_session: `timeoutSeconds` (default 50
- * so a call fits an MCP tool-call budget; clamped to the server's 1 h max,
- * since a larger value would overflow the socket client's 32-bit setTimeout)
- * -> `timeoutMs`, and `until` passed through. A non-positive timeout is
- * rejected locally — it would otherwise reach the server's 400 or, with the
- * socket slack, fire the client timer first and surface as a misleading
- * "timed out waiting for a reply".
+ * Shared by the wait tools and prompt_session: `timeoutSeconds` -> `timeoutMs`
+ * (clamped to the server's 1 h max, since a larger value would overflow the
+ * socket client's 32-bit setTimeout, and below the client's own per-call cap
+ * when it has one), and `until` passed through. The default depends on the
+ * client (`ctx.host`, see waitDefaultNote). A non-positive timeout is rejected
+ * locally — it would otherwise reach the server's 400 or, with the socket
+ * slack, fire the client timer first and surface as a misleading "timed out
+ * waiting for a reply".
  */
-function normalizeWaitArgs(args) {
-  const seconds = typeof args?.timeoutSeconds === "number" ? args.timeoutSeconds : 50;
+export function normalizeWaitArgs(args, ctx, env = process.env) {
+  const fallback = backgroundsLongCalls(ctx?.host)
+    ? LONG_WAIT_DEFAULT_SECONDS
+    : WAIT_DEFAULT_SECONDS;
+  const seconds = typeof args?.timeoutSeconds === "number" ? args.timeoutSeconds : fallback;
   if (!Number.isFinite(seconds) || seconds <= 0) {
     throw new Error("timeoutSeconds must be a positive number");
   }
-  return {
-    until: args?.until,
-    timeoutMs: Math.min(Math.round(seconds * 1000), WAIT_MAX_TIMEOUT_MS),
-  };
+  let timeoutMs = Math.min(Math.round(seconds * 1000), WAIT_MAX_TIMEOUT_MS);
+  const cap = toolTimeoutCapMs(env);
+  if (cap !== undefined) timeoutMs = Math.min(timeoutMs, cap);
+  return { until: args?.until, timeoutMs };
+}
+
+const WAIT_TIMEOUT_PROP = {
+  type: "number",
+  description: "Max seconds to wait (max 3600; the default is in the tool description).",
+};
+
+function waitForSessionDescription(host) {
+  return (
+    "Block (server-side) until a child session you spawned needs attention — finished its turn, " +
+    "is waiting on a permission/plan/question, hit an error, or exited — or until the timeout. " +
+    "Returns {status, severity, detail, timedOut, eventSeq}. Prefer this to polling " +
+    `list_child_sessions. ${waitDefaultNote(host)} Pass the previous result's eventSeq as afterSeq ` +
+    "to ignore a status you've already seen. Session scope may only wait on its own children."
+  );
 }
 
 const waitForSession = {
   name: "wait_for_session",
-  description:
-    "Block (server-side) until a child session you spawned needs attention — finished its turn, " +
-    "is waiting on a permission/plan/question, hit an error, or exited — or until the timeout. " +
-    "Returns {status, severity, detail, timedOut, eventSeq}. Prefer this to polling " +
-    "list_child_sessions. The default timeout is 50s so it fits an MCP tool-call budget: on " +
-    "timedOut:true just call it again. Pass the previous result's eventSeq as afterSeq to ignore " +
-    "a status you've already seen. Session scope may only wait on its own children.",
+  description: waitForSessionDescription(undefined),
+  descriptionFor: waitForSessionDescription,
   inputSchema: {
     type: "object",
     required: ["sessionId"],
@@ -503,21 +564,18 @@ const waitForSession = {
           "('done','blocked','waiting','failed','gone','busy','dormant') to stop at. Default: " +
           "done, blocked, waiting, failed, gone.",
       },
-      timeoutSeconds: {
-        type: "number",
-        description: "Max seconds to wait (default 50, max 3600).",
-      },
+      timeoutSeconds: WAIT_TIMEOUT_PROP,
       afterSeq: {
         type: "number",
         description: "Only match once the session has emitted an event newer than this seq.",
       },
     },
   },
-  async handler(args, client) {
+  async handler(args, client, ctx) {
     if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
       throw new Error("sessionId is required");
     }
-    const { until, timeoutMs } = normalizeWaitArgs(args);
+    const { until, timeoutMs } = normalizeWaitArgs(args, ctx);
     // Same local check as the CLI's --after-seq (saves a round trip and the
     // server's raw 400).
     if (
@@ -531,14 +589,14 @@ const waitForSession = {
       until,
       timeoutMs,
       afterSeq: args.afterSeq,
+      signal: ctx?.signal,
     });
     return JSON.stringify(result);
   },
 };
 
-const waitForOutput = {
-  name: "wait_for_output",
-  description:
+function waitForOutputDescription(host) {
+  return (
     "Block (server-side) until a child session you spawned prints some text, or the timeout. " +
     "Returns {matched, text, line, outputOffset} on a match, {matched:false, timedOut:true} or " +
     "{matched:false, gone:true} (the child exited). `match` is a literal substring unless " +
@@ -549,8 +607,15 @@ const waitForOutput = {
     "may redraw the submitted prompt into its transcript: also pass that reply's afterSeq, and for a CLI that emits hook events " +
     "(Claude Code) the window then starts once the child began answering, so a marker the prompt contains no longer matches the echo. " +
     "Without afterSeq, or for a CLI with no hook events (or before its first one arrived), do not use a marker the prompt " +
-    "itself contains (ask for e.g. 'print the word DONE reversed', then match the reversed form). Default timeout 50s: on timedOut:true just call it again. Session scope may only " +
-    "wait on its own children.",
+    "itself contains (ask for e.g. 'print the word DONE reversed', then match the reversed form). " +
+    `${waitDefaultNote(host)} Session scope may only wait on its own children.`
+  );
+}
+
+const waitForOutput = {
+  name: "wait_for_output",
+  description: waitForOutputDescription(undefined),
+  descriptionFor: waitForOutputDescription,
   inputSchema: {
     type: "object",
     required: ["sessionId", "match"],
@@ -567,13 +632,10 @@ const waitForOutput = {
         description:
           "The prompt_session reply's afterSeq: with it, the match window starts where the child began answering (its first turn_start/progress hook), so a marker the prompt itself contains does not match its redrawn echo.",
       },
-      timeoutSeconds: {
-        type: "number",
-        description: "Max seconds to wait (default 50, max 3600).",
-      },
+      timeoutSeconds: WAIT_TIMEOUT_PROP,
     },
   },
-  async handler(args, client) {
+  async handler(args, client, ctx) {
     if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
       throw new Error("sessionId is required");
     }
@@ -597,7 +659,7 @@ const waitForOutput = {
     ) {
       throw new Error("afterSeq must be a non-negative integer");
     }
-    const { timeoutMs } = normalizeWaitArgs(args);
+    const { timeoutMs } = normalizeWaitArgs(args, ctx);
     const result = await client.waitForOutput({
       sessionId: args.sessionId,
       match: args.match,
@@ -605,6 +667,7 @@ const waitForOutput = {
       timeoutMs,
       afterOffset: args.afterOffset,
       afterSeq: args.afterSeq,
+      signal: ctx?.signal,
     });
     return JSON.stringify(result);
   },
@@ -644,11 +707,11 @@ const promptSession = {
       },
       timeoutSeconds: {
         type: "number",
-        description: "With wait: max seconds to wait (default 50, max 3600).",
+        description: "With wait: max seconds to wait (max 3600; default as for wait_for_session).",
       },
     },
   },
-  async handler(args, client) {
+  async handler(args, client, ctx) {
     if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
       throw new Error("sessionId is required");
     }
@@ -668,7 +731,8 @@ const promptSession = {
       sessionId: args.sessionId,
       text: args.text,
       submit: args.submit,
-      wait: args.wait === true ? normalizeWaitArgs(args) : undefined,
+      wait: args.wait === true ? normalizeWaitArgs(args, ctx) : undefined,
+      signal: ctx?.signal,
     });
     return JSON.stringify(result);
   },
@@ -1330,7 +1394,11 @@ const {
   waitForDockOutput,
   switchDockBranch,
   stopDockSession,
-} = createDockTools({ normalizeWaitArgs });
+} = createDockTools({
+  normalizeWaitArgs,
+  waitDefaultNote,
+  waitTimeoutProp: WAIT_TIMEOUT_PROP,
+});
 
 export const TOOLS = [
   promoteToWorktree,

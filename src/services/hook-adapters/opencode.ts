@@ -234,6 +234,9 @@ export function buildOpenCodeMcpConfig(
         // Gates the MCP server's `instructions` — see
         // HookAdapterContext.browserEnabled.
         ...(browserEnabled ? { MULLION_BROWSER_ENABLED: "1" } : {}),
+        // Names the launching CLI for the MCP server's per-call context —
+        // see buildClaudeMcpConfig's identical field.
+        MULLION_MCP_HOST: "opencode",
       },
       enabled: true,
     },
