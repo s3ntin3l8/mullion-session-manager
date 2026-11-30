@@ -18,6 +18,10 @@ export function writeTestAgentIdentity(sessionsDir: string, hostId = "test-agent
   fs.writeFileSync(
     path.join(path.resolve(sessionsDir), "agent-identity.json"),
     JSON.stringify({ hostId, machineCredential: "a1".repeat(32) }),
+    // Owner-only, like the real identity file (src/services/agent-identity.ts):
+    // callers pass a dir under os.tmpdir(), and CodeQL flags a world-readable
+    // credential file created there (js/insecure-temporary-file).
+    { mode: 0o600 },
   );
 }
 

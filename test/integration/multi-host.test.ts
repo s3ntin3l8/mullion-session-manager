@@ -181,6 +181,8 @@ async function buildAndListen(env: Record<string, string>, port = 0) {
     fs.writeFileSync(
       identityStatePath(withSessionsDir.SESSIONS_DIR),
       JSON.stringify({ hostId: "seeded-agent-host", machineCredential: "a1".repeat(32) }),
+      // Owner-only, like the real identity file (js/insecure-temporary-file).
+      { mode: 0o600 },
     );
     withSessionsDir.MULLION_PRIMARY_URL = "http://127.0.0.1:1";
   }
