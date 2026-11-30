@@ -58,7 +58,8 @@ export function declinedError(action, reason) {
  * (protocol 2025-11-25 and earlier, what this server speaks today). The
  * 2026-07-28 revision forbids server->client requests; there a tool returns
  * an `InputRequiredResult` with `inputRequests` and the client retries the
- * call with `inputResponses` (docs/mcp-protocol.md, Q3). Issue #3640
+ * call with `inputResponses` (the protocol spike's docs/mcp-protocol.md, PR
+ * #3642, Q3). Issue #3640
  * (dual-era) adds that path here, so every tool that asks keeps calling
  * this one function.
  *
@@ -97,9 +98,12 @@ export async function confirmWithHuman(ctx, { message, action }) {
 // running MCP server. Only a successful answer is kept.
 const scopeCache = new WeakMap();
 
-/** Whether `client`'s connection is full scope. A failure (an older primary
- * without the op, a socket error) reads as "not known to be full": the
- * caller then does not ask, and the op itself answers as it always did. */
+/** Whether a full-scope-only tool should ask on `client`'s connection. Only
+ * a definite answer skips the question: `session` scope (the op will 403),
+ * or a refusal from the server itself (a 4xx, e.g. an older primary's
+ * "unknown op" through a relay, whose connections are session scope anyway).
+ * A transport error is no answer at all, so it asks — failing closed, the
+ * same way a failed cheap read still asks. Neither failure is cached. */
 export async function isFullScopeConnection(client) {
   if (scopeCache.has(client)) return scopeCache.get(client) === "full";
   try {
@@ -107,8 +111,9 @@ export async function isFullScopeConnection(client) {
     const scope = info?.scope;
     if (scope === "full" || scope === "session") scopeCache.set(client, scope);
     return scope === "full";
-  } catch {
-    return false;
+  } catch (err) {
+    const status = /** @type {{ status?: unknown }} */ (err)?.status;
+    return !(typeof status === "number" && status >= 400 && status < 500);
   }
 }
 

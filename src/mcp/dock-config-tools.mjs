@@ -65,7 +65,10 @@ export const setDockConfig = {
     },
   },
   async handler(args, client, ctx) {
-    if (args?.controls !== undefined || args?.remove !== undefined) {
+    // Only a well-formed `remove` or `controls` edit asks; a call the op will
+    // reject anyway ("exactly one of") must not bother the human first.
+    const given = ["controls", "upsert", "remove"].filter((k) => args?.[k] !== undefined);
+    if (given.length === 1 && given[0] !== "upsert") {
       const replacing = args?.controls !== undefined;
       await confirmDestructive(ctx, client, {
         action: replacing ? "replacing the dock config" : `removing dock control ${args.remove}`,

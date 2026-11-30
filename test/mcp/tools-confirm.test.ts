@@ -71,6 +71,14 @@ describe("destructive tools confirm with the human", () => {
       expect(client.setDockConfig).toHaveBeenCalled();
     });
 
+    it("a call the op will reject (more than one of upsert/remove/controls) never asks", async () => {
+      const client = clientFor();
+      const ctx = ctxFor(decline);
+      await tool("set_dock_config").handler({ remove: "web", upsert: { id: "x" } }, client, ctx);
+      expect(ctx.request).not.toHaveBeenCalled();
+      expect(client.setDockConfig).toHaveBeenCalled();
+    });
+
     it("a remove names the control, and a decline leaves the file alone", async () => {
       const client = clientFor();
       const ctx = ctxFor(decline);

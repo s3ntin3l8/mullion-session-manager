@@ -113,16 +113,19 @@ describe("isFullScopeConnection", () => {
     expect(session.connectionInfo).toHaveBeenCalledTimes(1);
   });
 
-  it("reads a failure as not full, and does not cache it", async () => {
+  it("skips the question on a server refusal (4xx), asks on a transport error, caches neither", async () => {
+    const refused = Object.assign(new Error("unknown op: connection.info"), { status: 404 });
     const client = {
       connectionInfo: vi
         .fn()
-        .mockRejectedValueOnce(new Error("unknown op"))
-        .mockResolvedValueOnce({ scope: "full" }),
+        .mockRejectedValueOnce(refused)
+        .mockRejectedValueOnce(new Error("ECONNRESET"))
+        .mockResolvedValueOnce({ scope: "session" }),
     };
     expect(await isFullScopeConnection(client)).toBe(false);
     expect(await isFullScopeConnection(client)).toBe(true);
-    expect(client.connectionInfo).toHaveBeenCalledTimes(2);
+    expect(await isFullScopeConnection(client)).toBe(false);
+    expect(client.connectionInfo).toHaveBeenCalledTimes(3);
   });
 });
 
