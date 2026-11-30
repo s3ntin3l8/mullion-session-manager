@@ -1253,6 +1253,18 @@ describe("agent-initiated registration (issue #245 / roadmap 7.1)", () => {
       const hostId = (hostsRes.json() as Array<{ id: string; baseUrl: string | null }>).find(
         (h) => h.baseUrl === `http://127.0.0.1:${agentPort}`,
       )!.id;
+      // agentSession is set when registration returns, but the primary
+      // reaches the agent only over its outbound channel, which connects a
+      // moment later — under CI load the session create below raced it and
+      // got a 502. Wait for the host to answer a ping first, the same
+      // readiness probe the "end-to-end" suite's beforeAll uses.
+      await waitUntil(async () => {
+        const res = await primary.app.inject({
+          method: "POST",
+          url: `/api/hosts/${hostId}/ping`,
+        });
+        return res.statusCode === 200 && res.json().online === true;
+      }, 5_000);
 
       const projectRes = await primary.app.inject({
         method: "POST",

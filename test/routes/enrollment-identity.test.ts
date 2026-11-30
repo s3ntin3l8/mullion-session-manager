@@ -166,19 +166,14 @@ describe("machine identity (issue #2568)", () => {
   });
 
   it("treats revocation as final", async () => {
-    const created = seedManual({
+    // A legacy row's per-host token, presented after the revoke below.
+    seedManual({
       name: "claimable",
       baseUrl: "http://placeholder:0",
       token: "claim-token", // pragma: allowlist secret
     });
-    const first = (
-      await register({
-        token: "claim-token",
-        wantsMachineCredential: true,
-        baseUrl: "http://10.1.0.40:4000",
-      })
-    ).json();
-    expect(first.host_id).toBe(created.id);
+    const first = (await enroll({ baseUrl: "http://10.1.0.40:4000" })).json();
+    const created = { id: first.host_id as string };
 
     const revoke = await app.inject({ method: "POST", url: `/api/hosts/${created.id}/revoke` });
     expect(revoke.statusCode).toBe(204);
@@ -188,7 +183,7 @@ describe("machine identity (issue #2568)", () => {
       machineCredential: first.machine_credential,
     });
     expect(renew.statusCode).toBe(401);
-    // The bootstrap token does not win the identity back.
+    // No per-host token wins the identity back (#3617: none claims anything).
     const reclaim = await register({
       token: "claim-token",
       wantsMachineCredential: true,
@@ -273,28 +268,27 @@ describe("machine identity (issue #2568)", () => {
       expect(getHostRow(app, first.host_id)!.baseUrl).toBeNull();
     });
 
+    // Issue #3617 — a bootstrap token is refused with the pairing message
+    // before the address is even looked at.
     it("refuses a legacy registration (no machine identity) without a URL", async () => {
       const res = await registerNoUrl({ token: "fleet-secret" });
-      expect(res.statusCode).toBe(400);
+      expect(res.statusCode).toBe(401);
+      expect(res.json().message).toMatch(/pair this host/);
     });
 
-    it("lets a claimed manual host keep its admin-set URL when the agent advertises none", async () => {
-      const manual = seedManual({
-        name: "manual",
-        baseUrl: "http://10.1.0.99:4000",
-        token: "manual-token", // pragma: allowlist secret
+    it("lets a manual host with an identity keep its admin-set URL when the agent advertises none", async () => {
+      // A legacy manual row that holds a machine identity (the removed
+      // per-host token claim, #3617, used to issue one).
+      const paired = (await enroll({ baseUrl: "http://10.1.0.99:4000" })).json();
+      const { eq } = await import("drizzle-orm");
+      app.db.update(hosts).set({ origin: "manual" }).where(eq(hosts.id, paired.host_id)).run();
+      // A url-less renewal leaves it (manual rows are the admin's).
+      const res = await registerNoUrl({
+        hostId: paired.host_id,
+        machineCredential: paired.machine_credential,
       });
-      const res = await registerNoUrl({ token: "manual-token", wantsMachineCredential: true });
       expect(res.statusCode).toBe(200);
-      expect(res.json().host_id).toBe(manual.id);
-      const row = getHostRow(app, manual.id)!;
-      expect(row.baseUrl).toBe("http://10.1.0.99:4000");
-      // And a later url-less renewal leaves it too (manual rows are the admin's).
-      await registerNoUrl({
-        hostId: manual.id,
-        machineCredential: res.json().machine_credential,
-      });
-      expect(getHostRow(app, manual.id)!.baseUrl).toBe("http://10.1.0.99:4000");
+      expect(getHostRow(app, paired.host_id)!.baseUrl).toBe("http://10.1.0.99:4000");
     });
   });
 });

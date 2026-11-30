@@ -652,8 +652,6 @@ export interface HostsSlice {
   // not just Settings -> Hosts.
   hosts: Host[];
   refreshHosts: () => Promise<void>;
-  /** Mints a new token for a remote host and returns it (shown once). */
-  rotateHostToken: (id: string) => Promise<string>;
   /** Issue #2568 — revokes the host's machine identity for good. */
   revokeHost: (id: string) => Promise<void>;
   /** Issue #2622 — unbinds the host from the outbound channel. */
@@ -668,7 +666,6 @@ export interface HostsSlice {
     patch: Partial<{
       name: string;
       baseUrl: string | null;
-      token: string;
       drained: boolean;
       role: HostEditableRole;
     }>,

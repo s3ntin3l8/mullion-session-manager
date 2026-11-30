@@ -74,10 +74,9 @@ describe("bridge-registry", () => {
     await app.close();
   });
 
-  // Mirrors host-registry.test.ts's own "a corrupt candidate row's decrypt
-  // failure doesn't break a match on a different row" — redeemPairingCode
-  // decrypts every unexpired candidate unconditionally (the same AS13-style
-  // fix claimHost uses), so a single corrupt row anywhere must not deny a
+  // redeemPairingCode decrypts every unexpired candidate unconditionally
+  // (the AS13-style fix the removed per-host token claim also carried), so a
+  // single corrupt row anywhere must not deny a
   // legitimate redeem of a different, healthy row.
   it("a corrupt candidate row's decrypt failure doesn't break a redeem on a different row", async () => {
     const app = await buildApp();

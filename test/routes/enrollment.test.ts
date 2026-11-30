@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { hosts } from "../../src/db/schema.js";
+import { PER_HOST_TOKEN_REFUSED } from "../../src/routes/enrollment.js";
 import { createPairedHost, getHostRow } from "../../src/services/host-registry.js";
 
 const tmpDb = path.join(os.tmpdir(), `enrollment-test-${process.pid}.db`);
@@ -46,13 +47,17 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
     delete process.env.DATABASE_URL;
   });
 
-  it("claims an existing host row when the token matches its own authTokenEnc", async () => {
+  // Issue #3617 — the per-host token claim is gone: a fresh registration
+  // that presents a row's own token is refused with the pairing message and
+  // changes nothing.
+  it("refuses a fresh registration with a host row's per-host token", async () => {
     const app = await buildApp();
     const created = seedManualHost(app, {
       name: "pre-provisioned",
       baseUrl: "http://placeholder:0",
       token: "claim-me",
     });
+    const before = getHostRow(app, created.id);
 
     const res = await app.inject({
       method: "POST",
@@ -60,20 +65,13 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
       payload: { token: "claim-me", baseUrl: "http://10.0.0.5:4000", hostname: "box-5" },
     });
 
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body.host_id).toBe(created.id);
-    expect(typeof body.session_id).toBe("string");
-    expect(typeof body.session_secret).toBe("string");
-    expect(typeof body.expires_at).toBe("string");
-
-    const row = getHostRow(app, created.id)!;
-    expect(row.baseUrl).toBe("http://10.0.0.5:4000");
-
+    expect(res.statusCode).toBe(401);
+    expect(res.json().message).toBe(PER_HOST_TOKEN_REFUSED);
+    expect(getHostRow(app, created.id)).toEqual(before);
     await app.close();
   });
 
-  it("401s a claim attempt when the token matches no host row", async () => {
+  it("refuses a token that matches no host row with the same message", async () => {
     const app = await buildApp();
     const res = await app.inject({
       method: "POST",
@@ -81,6 +79,7 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
       payload: { token: "no-such-token", baseUrl: "http://10.0.0.6:4000", hostname: "box-6" },
     });
     expect(res.statusCode).toBe(401);
+    expect(res.json().message).toBe(PER_HOST_TOKEN_REFUSED);
     await app.close();
   });
 
@@ -89,54 +88,46 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
     const res = await app.inject({
       method: "POST",
       url: "/api/internal/register",
-      payload: { token: "any-token", baseUrl: "http://169.254.169.254", hostname: "x" },
+      payload: {
+        token: "any-token",
+        hostId: "any-host",
+        baseUrl: "http://169.254.169.254",
+        hostname: "x",
+      },
     });
     expect(res.statusCode).toBe(400);
     await app.close();
   });
 
   it("accepts Tailscale CGNAT baseUrls only when MULLION_ALLOW_TAILNET_HOSTS=true", async () => {
-    const register = (app: Awaited<ReturnType<typeof buildApp>>, baseUrl: string) =>
+    const register = (
+      app: Awaited<ReturnType<typeof buildApp>>,
+      reg: { hostId: string; sessionId: string },
+      baseUrl: string,
+    ) =>
       app.inject({
         method: "POST",
         url: "/api/internal/register",
-        payload: { token: "tailnet-claim", baseUrl, hostname: "tailnet-box" },
+        payload: { token: reg.sessionId, hostId: reg.hostId, baseUrl, hostname: "tailnet-box" },
       });
 
     let app = await buildApp();
-    expect((await register(app, "http://100.64.0.10:4000")).statusCode).toBe(400);
+    await app.ready();
+    let reg = createPairedHost(app, { hostname: "tailnet-box" });
+    expect((await register(app, reg, "http://100.64.0.10:4000")).statusCode).toBe(400);
     await app.close();
 
     process.env.MULLION_ALLOW_TAILNET_HOSTS = "true";
     try {
       app = await buildApp();
-      seedManualHost(app, { name: "tailnet-box", token: "tailnet-claim" });
-      expect((await register(app, "http://100.64.0.10:4000")).statusCode).toBe(200);
-      expect((await register(app, "http://169.254.169.254")).statusCode).toBe(400);
+      await app.ready();
+      reg = createPairedHost(app, { hostname: "tailnet-box" });
+      expect((await register(app, reg, "http://100.64.0.10:4000")).statusCode).toBe(200);
+      expect((await register(app, reg, "http://169.254.169.254")).statusCode).toBe(400);
       await app.close();
     } finally {
       delete process.env.MULLION_ALLOW_TAILNET_HOSTS;
     }
-  });
-
-  it("force-reconnects the events subscription after claiming a host", async () => {
-    const app = await buildApp();
-    await app.ready();
-    const created = seedManualHost(app, {
-      name: "pre-provisioned-2",
-      baseUrl: "http://placeholder:0",
-      token: "claim-me-2",
-    });
-    const spy = vi.spyOn(app, "reconfigureRemoteEventSubscriptions").mockImplementation(() => {});
-
-    await app.inject({
-      method: "POST",
-      url: "/api/internal/register",
-      payload: { token: "claim-me-2", baseUrl: "http://10.0.0.50:4000", hostname: "box-50" },
-    });
-
-    expect(spy).toHaveBeenCalledWith({ forceReconnect: [created.id] });
-    await app.close();
   });
 
   it("renews a session when hostId + the current session id are presented", async () => {
@@ -267,13 +258,6 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
       baseUrl: "http://10.0.0.10:4000",
       token: "claim-bootstrap-secret",
     });
-    const claimed = await app.inject({
-      method: "POST",
-      url: "/api/internal/register",
-      payload: { token: "claim-bootstrap-secret", baseUrl: "http://10.0.0.10:4000", hostname: "x" },
-    });
-    expect(claimed.statusCode).toBe(200);
-
     const res = await app.inject({
       method: "POST",
       url: "/api/internal/register",

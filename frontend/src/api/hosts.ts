@@ -14,13 +14,6 @@ import type {
 export const hostsApi = {
   listHosts: () => request<Host[]>("/api/hosts"),
 
-  // A fresh token, returned once. The running agent loses access until its
-  // .env carries it (see src/routes/hosts.ts).
-  rotateHostToken: (id: string) =>
-    request<{ token: string }>(`/api/hosts/${encodeURIComponent(id)}/rotate-token`, {
-      method: "POST",
-    }),
-
   // Issue #2568 — final revocation of the host's machine identity.
   revokeHost: (id: string) =>
     request<void>(`/api/hosts/${encodeURIComponent(id)}/revoke`, { method: "POST" }),
@@ -49,7 +42,6 @@ export const hostsApi = {
       name: string;
       // Issue #3091 — `null` clears the address (a host with a machine identity only).
       baseUrl: string | null;
-      token: string;
       drained: boolean;
       role: HostEditableRole;
     }>,

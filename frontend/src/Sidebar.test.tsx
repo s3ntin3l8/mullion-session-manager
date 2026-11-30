@@ -737,7 +737,6 @@ describe("Sidebar virtualization (U3, above VIRTUALIZE_SESSION_THRESHOLD)", () =
         name: "build-box",
         baseUrl: null,
         isLocal: false,
-        hasToken: true,
         health: "online",
       }),
     ];
@@ -1456,7 +1455,6 @@ describe("DiscoverProjects — the disclosure header (issue #1893)", () => {
         name: "build-box",
         baseUrl: null,
         isLocal: false,
-        hasToken: true,
         health: "online",
       }),
     ];

@@ -65,7 +65,6 @@ function fakeHost(id: string) {
     name: id,
     baseUrl: `http://${id}.example`,
     isLocal: false,
-    hasToken: true,
     createdAt: new Date(0),
     origin: "manual" as const,
   };

@@ -350,7 +350,6 @@ describe("attachAggregatedEventsSocket's browser->upstream forwarding (Phase 4 #
         name: "r",
         baseUrl: "http://remote-1",
         isLocal: false,
-        hasToken: true,
         createdAt: new Date(0),
       },
     ]);

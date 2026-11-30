@@ -36,10 +36,10 @@ describe("host identity events (issue #3435)", () => {
     delete process.env.DATABASE_URL;
   });
 
-  // Issue #3439 — a per-host token can no longer claim a host that holds a
-  // live machine identity, so a registration can no longer REPLACE that
-  // identity: the claim is refused and no event is written for it.
-  it("refuses a live-identity claim and writes no event for it", async () => {
+  // Issue #3617 — a per-host token claims nothing any more, so a registration
+  // that presents one is refused and writes no event (#3439 had already
+  // refused it for a row with a live identity).
+  it("refuses a per-host token registration and writes no event for it", async () => {
     const created = await seedHostResponse(app, {
       name: "claimable-box",
       baseUrl: "http://10.2.0.1:4000",
@@ -47,25 +47,7 @@ describe("host identity events (issue #3435)", () => {
     expect(created.statusCode).toBe(201);
     const { id: hostId, token: perHostToken } = created.json() as { id: string; token: string };
 
-    // First claim: establishes the live machine identity (`claimed` event).
-    const firstClaim = await app.inject({
-      method: "POST",
-      url: "/api/internal/register",
-      remoteAddress: "10.2.0.10",
-      payload: {
-        token: perHostToken,
-        hostname: "claimable-box",
-        baseUrl: "http://10.2.0.1:4000",
-        wantsMachineCredential: true,
-      },
-    });
-    expect(firstClaim.statusCode).toBe(200);
-    const firstCred = firstClaim.json().machine_credential as string;
-
-    // Second claim while the first identity is still live: refused, and it
-    // writes nothing — the identity it would have replaced is still the one
-    // in place.
-    const secondClaim = await app.inject({
+    const claim = await app.inject({
       method: "POST",
       url: "/api/internal/register",
       remoteAddress: "10.2.0.99",
@@ -76,37 +58,18 @@ describe("host identity events (issue #3435)", () => {
         wantsMachineCredential: true,
       },
     });
-    expect(secondClaim.statusCode).toBe(401);
+    expect(claim.statusCode).toBe(401);
 
     const eventsRes = await app.inject({
       method: "GET",
       url: `/api/hosts/${hostId}/identity-events`,
     });
     expect(eventsRes.statusCode).toBe(200);
-    const events = eventsRes.json() as Array<{
-      id: number;
-      hostId: string;
-      kind: string;
-      at: string;
-      peer: string | null;
-      acknowledgedAt: string | null;
-    }>;
-    expect(events.map((e) => e.kind)).toEqual(["claimed"]);
-    expect(events.filter((e) => e.kind === "replaced")).toHaveLength(0);
+    expect(eventsRes.json()).toEqual([]);
 
-    // Verify no credential, token, or secret appears anywhere in the serialized event rows.
-    const serialized = JSON.stringify(events);
-    for (const secret of [perHostToken, firstCred]) {
-      expect(serialized).not.toContain(secret);
-    }
-
-    // And nothing is flagged as a replaced identity.
-    const listBefore = await app.inject({ method: "GET", url: "/api/hosts" });
-    expect(listBefore.statusCode).toBe(200);
-    const itemBefore = (listBefore.json() as Array<Record<string, unknown>>).find(
-      (h) => h.id === hostId,
-    );
-    expect(itemBefore?.recentIdentityReplacement).toBeNull();
+    const list = await app.inject({ method: "GET", url: "/api/hosts" });
+    const item = (list.json() as Array<Record<string, unknown>>).find((h) => h.id === hostId);
+    expect(item?.recentIdentityReplacement).toBeNull();
   });
 
   it("surfaces a `replaced` event on /api/hosts until it is acknowledged", async () => {
@@ -201,36 +164,6 @@ describe("host identity events (issue #3435)", () => {
     expect(JSON.stringify(events)).not.toContain(cred);
   });
 
-  it("writes `claimed` on first claim", async () => {
-    const created = await seedHostResponse(app, {
-      name: "manual-box",
-      baseUrl: "http://10.4.0.1:4000",
-    });
-    const { id: hostId, token } = created.json() as { id: string; token: string };
-
-    const claimRes = await app.inject({
-      method: "POST",
-      url: "/api/internal/register",
-      remoteAddress: "10.4.0.1",
-      payload: {
-        token,
-        hostname: "manual-box",
-        baseUrl: "http://10.4.0.1:4000",
-        wantsMachineCredential: true,
-      },
-    });
-    expect(claimRes.statusCode).toBe(200);
-
-    const eventsRes = await app.inject({
-      method: "GET",
-      url: `/api/hosts/${hostId}/identity-events`,
-    });
-    const events = eventsRes.json() as Array<{ kind: string; peer: string | null }>;
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ kind: "claimed", peer: "10.4.0.1" });
-    expect(JSON.stringify(events)).not.toContain(token);
-  });
-
   it("writes `paired` on pairing redeem", async () => {
     const issueRes = await app.inject({
       method: "POST",
@@ -268,7 +201,8 @@ describe("host identity events (issue #3435)", () => {
     expect(JSON.stringify(events)).not.toContain(cred);
   });
 
-  it("writes `revoked` on revoke and `token_rotated` on rotate-token", async () => {
+  // Issue #3617 — rotate-token is gone (404) and writes no `token_rotated`.
+  it("writes `revoked` on revoke, and nothing for the removed rotate-token", async () => {
     const created = await seedHostResponse(app, {
       name: "rotate-revoke-box",
       baseUrl: "http://10.6.0.1:4000",
@@ -280,8 +214,7 @@ describe("host identity events (issue #3435)", () => {
       url: `/api/hosts/${hostId}/rotate-token`,
       remoteAddress: "10.6.0.2",
     });
-    expect(rotateRes.statusCode).toBe(200);
-    const rotatedToken = rotateRes.json().token as string;
+    expect(rotateRes.statusCode).toBe(404);
 
     const revokeRes = await app.inject({
       method: "POST",
@@ -297,9 +230,7 @@ describe("host identity events (issue #3435)", () => {
     const events = eventsRes.json() as Array<{ kind: string; peer: string | null }>;
     expect(events.map((e) => ({ kind: e.kind, peer: e.peer }))).toEqual([
       { kind: "revoked", peer: "10.6.0.3" },
-      { kind: "token_rotated", peer: "10.6.0.2" },
     ]);
-    expect(JSON.stringify(events)).not.toContain(rotatedToken);
   });
 
   it("caps GET /api/hosts/:id/identity-events at 100 newest-first and deletes events when host is deleted", async () => {

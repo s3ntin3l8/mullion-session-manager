@@ -152,7 +152,6 @@ describe("CreateProjectModal — the placement control (issue #1726)", () => {
             name: "mac-mini",
             baseUrl: "http://mac",
             isLocal: false,
-            hasToken: true,
             createdAt: "2026-01-01T00:00:00.000Z",
             health: "online",
             lastSeenAt: null,

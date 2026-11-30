@@ -16,7 +16,6 @@ import type { PlacementCapability } from "../../../../src/shared/constants.js";
 // section is exercised through its own components' tests.
 
 function stubFetch(opts: {
-  rotate?: () => Response;
   acknowledge?: () => Response;
   approve?: () => Response;
   deleteHost?: () => Response;
@@ -50,9 +49,6 @@ function stubFetch(opts: {
         const body = init?.body ? JSON.parse(String(init.body)) : {};
         return Promise.resolve(opts.createPairing(body));
       }
-      if (url.endsWith("/rotate-token") && method === "POST" && opts.rotate) {
-        return Promise.resolve(opts.rotate());
-      }
       if (url.endsWith("/identity-events/acknowledge") && method === "POST" && opts.acknowledge) {
         return Promise.resolve(opts.acknowledge());
       }
@@ -67,12 +63,6 @@ function stubFetch(opts: {
     }),
   );
   return calls;
-}
-
-async function openRotate(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "More…" }));
-  await user.click(screen.getByText("Rotate token"));
-  await user.click(screen.getByText("Click again to rotate"));
 }
 
 describe("HostsSection", () => {
@@ -457,40 +447,14 @@ describe("HostsSection", () => {
     expect(screen.queryByTestId("host-protocol-unk")).not.toBeInTheDocument();
   });
 
-  it("rotates after a second click and shows the new token once", async () => {
-    const user = userEvent.setup();
-    const calls = stubFetch({ rotate: () => jsonResponse(200, { token: "new-token-abc" }) });
-    render(<HostsSection />);
-
-    await openRotate(user);
-
-    expect(await screen.findByText("New token for win-pc")).toBeInTheDocument();
-    expect(screen.getAllByText(/new-token-abc/).length).toBeGreaterThan(0);
-    expect(screen.getByText("MULLION_AGENT_TOKEN=new-token-abc")).toBeInTheDocument();
-    expect(document.body.textContent).not.toContain("MULLION_ENROLLMENT_TOKEN");
-    expect(calls).toContain("POST /api/hosts/h1/rotate-token");
-
-    await user.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.queryByText("New token for win-pc")).not.toBeInTheDocument();
-  });
-
-  it("surfaces a failed rotation instead of showing a token", async () => {
-    const user = userEvent.setup();
-    stubFetch({ rotate: () => jsonResponse(500, { message: "boom" }) });
-    render(<HostsSection />);
-
-    await openRotate(user);
-
-    expect(await screen.findByText(/boom/)).toBeInTheDocument();
-    expect(screen.queryByText(/New token for/)).not.toBeInTheDocument();
-  });
-
   it.each([
-    { kind: "live identity", host: { hasLiveMachineIdentity: true }, rotates: false },
-    { kind: "manual with token", host: { origin: "manual", hasToken: true }, rotates: true },
-    { kind: "manual without token", host: { origin: "manual", hasToken: false }, rotates: false },
-    { kind: "enrolled", host: { origin: "enrolled", hasToken: false }, rotates: false },
-  ] as const)("shows the allowed actions for a $kind host", async ({ host, rotates }) => {
+    { kind: "live identity", host: { hasLiveMachineIdentity: true } },
+    // Issue #3617 — a row that still holds a per-host token offers no Rotate token.
+    { kind: "manual-token", host: { origin: "manual", deprecatedKind: "manual-token" } },
+    { kind: "legacy-agent", host: { origin: "manual", deprecatedKind: "legacy-agent" } },
+    { kind: "manual without token", host: { origin: "manual", deprecatedKind: null } },
+    { kind: "enrolled", host: { origin: "enrolled" } },
+  ] as const)("shows the allowed actions for a $kind host", async ({ host }) => {
     const user = userEvent.setup();
     useDashboardStore.setState({ hosts: [makeHost(host)] });
     stubFetch({});
@@ -511,7 +475,7 @@ describe("HostsSection", () => {
     expect(screen.queryByText("Identity revoked")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Test" })).toBeEnabled();
     expect(menu.queryByText(/rotate token and discard/i)).not.toBeInTheDocument();
-    expect(menu.queryAllByText("Rotate token")).toHaveLength(rotates ? 1 : 0);
+    expect(menu.queryByText(/rotate token/i)).not.toBeInTheDocument();
   });
 
   it.each([null, "http://worker.test"])(
@@ -547,6 +511,7 @@ describe("HostsSection", () => {
         expect(menu.getByText(action, { exact: action !== "Park host" })).toBeInTheDocument();
       }
       expect(menu.queryByText("Revoke identity")).not.toBeInTheDocument();
+      expect(menu.queryByText(/rotate token/i)).not.toBeInTheDocument();
     },
   );
 

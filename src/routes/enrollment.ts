@@ -1,6 +1,5 @@
 import type { FastifyInstance } from "fastify";
 import {
-  claimHost,
   clearHostSession,
   recordHostSelfReport,
   renewMachineCredential,
@@ -11,7 +10,6 @@ import {
 } from "../services/host-registry.js";
 import { refreshHostProtocolSoon } from "../services/host-agents.js";
 import { hostUrlPolicy, isAllowedHttpUrl } from "../services/url-guard.js";
-import { getRawRemoteAddress } from "../services/raw-remote-address.js";
 
 // Issue #245 / roadmap 7.1 — the primary-side half of agent-initiated
 // registration — plus, below, issue #248 / roadmap 7.3's graceful
@@ -20,10 +18,10 @@ import { getRawRemoteAddress } from "../services/raw-remote-address.js";
 //
 // One route, two very different things it can mean, disambiguated by
 // whether `hostId` is present:
-//   - No hostId: a fresh registration. `token` is a per-host bootstrap
-//     credential to claim an existing host row (its own authTokenEnc).
-//     (Fleet-secret enrollment via MULLION_ENROLLMENT_SECRET was removed in
-//     #3535.)
+//   - No hostId: a fresh registration. Neither bootstrap credential is
+//     accepted any more: fleet-secret enrollment (MULLION_ENROLLMENT_SECRET)
+//     was removed in #3535 and the per-host token claim in #3617, so such a
+//     request is refused with a pointer to pairing (POST /api/internal/pair).
 //   - hostId present: a renewal. `token` is the agent's CURRENT session id
 //     (never the bootstrap credential again — see host-registry.ts's own
 //     doc comments on why sessionIdEnc is itself the full inbound
@@ -82,6 +80,12 @@ const registerSchema = {
   },
 };
 
+// Issue #3617 — the answer to a fresh registration that presents a per-host
+// token. Exported so the route's tests assert the exact wording.
+export const PER_HOST_TOKEN_REFUSED =
+  "per-host tokens are no longer accepted: pair this host from Settings → Hosts " +
+  "(Add host, or Re-pair for an existing host)";
+
 // A shared-secret check endpoint — much tighter than internal.ts's
 // INTERNAL_RATE_LIMIT (1000/min), same posture as routes/auth.ts's own
 // LOGIN_RATE_LIMIT for the identical reason (CodeQL's
@@ -138,6 +142,16 @@ export async function enrollmentRoute(app: FastifyInstance) {
         platform,
       } = request.body;
 
+      // Fresh registration with a bootstrap token (no hostId, no machine
+      // credential). The per-host token claim was removed (#3617) after
+      // fleet-secret enrollment (#3535): pairing is the only way a host gets a
+      // credential, so the request is refused before anything else is checked
+      // — every shape of it gets the same pairing message — and nothing about
+      // any host row is read or changed.
+      if (token && !hostId && !machineCredential) {
+        return reply.unauthorized(PER_HOST_TOKEN_REFUSED);
+      }
+
       if (
         baseUrl !== undefined &&
         !isAllowedHttpUrl(baseUrl, hostUrlPolicy(app.config.MULLION_ALLOW_TAILNET_HOSTS))
@@ -169,7 +183,9 @@ export async function enrollmentRoute(app: FastifyInstance) {
         app.reconfigureControlRelayFanout();
         return respond(renewed);
       }
-      if (!token) return reply.badRequest("token or machineCredential is required");
+      // A token reaches here only with a hostId (a fresh registration with one
+      // was refused above), so it is a session renewal.
+      if (!token || !hostId) return reply.badRequest("token or machineCredential is required");
 
       // Issue #213 cross-host capture: every path below issues a fresh
       // session credential (host-registry.ts's issueSession), which
@@ -179,44 +195,26 @@ export async function enrollmentRoute(app: FastifyInstance) {
       // old session's backoff/TTL, means the events subscription starts
       // using the fresh credential immediately instead of leaving a window
       // where it's needlessly still running on the old one.
-      if (hostId) {
-        const renewed = rotateSession(app, hostId, token);
-        if (!renewed) return reply.unauthorized("session renewal rejected");
-        // Issue #1721 — the renewal path re-presents the agent's own
-        // self-report, so the platform is refreshed here too (it used to
-        // ignore the body entirely, so a host could never update it after
-        // its first enrollment). Written separately from the credential
-        // rotation: the self-report is informational state, the session is
-        // the credential, and neither depends on the other.
-        recordHostSelfReport(app, renewed.hostId, { platform });
-        app.reconfigureRemoteEventSubscriptions({ forceReconnect: [renewed.hostId] });
-        refreshHostProtocolSoon(app, renewed.hostId);
-        // Issue #820 — no forceReconnect equivalent yet (see hosts.ts's
-        // PATCH handler for the same documented gap): an already-open
-        // ssh-agent-fanout connection for this host keeps its old
-        // credential until it errors out on its own. Still correct to
-        // call — a no-op unless this host's fan-out connection isn't open
-        // yet, in which case this is what opens it.
-        app.reconfigureSshAgentFanout();
-        app.reconfigureControlRelayFanout();
-        return respond(renewed);
-      }
-
-      const peer = getRawRemoteAddress(request) || null;
-
-      // Fresh registration — try claiming an existing row by its per-host
-      // token. Fleet-secret enrollment was removed (#3535), so any other token
-      // falls through to 401.
-      const claimed = claimHost(app, token, input, peer);
-      if (claimed) {
-        app.reconfigureRemoteEventSubscriptions({ forceReconnect: [claimed.hostId] });
-        refreshHostProtocolSoon(app, claimed.hostId);
-        app.reconfigureSshAgentFanout();
-        app.reconfigureControlRelayFanout();
-        return respond(claimed);
-      }
-
-      return reply.unauthorized("invalid registration credential");
+      const renewed = rotateSession(app, hostId, token);
+      if (!renewed) return reply.unauthorized("session renewal rejected");
+      // Issue #1721 — the renewal path re-presents the agent's own
+      // self-report, so the platform is refreshed here too (it used to
+      // ignore the body entirely, so a host could never update it after
+      // its first enrollment). Written separately from the credential
+      // rotation: the self-report is informational state, the session is
+      // the credential, and neither depends on the other.
+      recordHostSelfReport(app, renewed.hostId, { platform });
+      app.reconfigureRemoteEventSubscriptions({ forceReconnect: [renewed.hostId] });
+      refreshHostProtocolSoon(app, renewed.hostId);
+      // Issue #820 — no forceReconnect equivalent yet (see hosts.ts's
+      // PATCH handler for the same documented gap): an already-open
+      // ssh-agent-fanout connection for this host keeps its old
+      // credential until it errors out on its own. Still correct to
+      // call — a no-op unless this host's fan-out connection isn't open
+      // yet, in which case this is what opens it.
+      app.reconfigureSshAgentFanout();
+      app.reconfigureControlRelayFanout();
+      return respond(renewed);
     },
   );
 

@@ -5,15 +5,9 @@ import { Modal } from "./ui/Modal.js";
 
 interface CreateHostModalProps {
   onClose: () => void;
-  // `token` is "" when editing without rotating it (the field is left blank on
-  // purpose — see `hasToken` below), which the caller must treat as "leave
-  // unchanged."
-  onSave: (name: string, baseUrl: string, token: string) => Promise<unknown>;
+  onSave: (name: string, baseUrl: string) => Promise<unknown>;
   initialName?: string;
   initialBaseUrl?: string;
-  // Whether this host already has a token set — shown as a placeholder hint
-  // since the real token is never sent back from the API (see api/types.ts).
-  hasToken?: boolean;
   // Issue #3091 — the host has a live machine identity, so it connects out and
   // its address may be cleared (an empty Base URL is then sent as a clear).
   // Without one the address is how the host is reached.
@@ -27,12 +21,10 @@ export function CreateHostModal({
   onSave,
   initialName = "",
   initialBaseUrl = "",
-  hasToken = false,
   canClearBaseUrl = false,
 }: CreateHostModalProps) {
   const [name, setName] = useState(initialName);
   const [baseUrl, setBaseUrl] = useState(initialBaseUrl);
-  const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -62,7 +54,7 @@ export function CreateHostModal({
     }
     setSaving(true);
     setError(null);
-    void onSave(trimmedName, trimmedBaseUrl, token.trim())
+    void onSave(trimmedName, trimmedBaseUrl)
       .then(() => {
         onClose();
       })
@@ -77,12 +69,12 @@ export function CreateHostModal({
       onClose={onClose}
       icon={<HostsIcon size={16} />}
       title="Edit host"
-      subtitle="Update this host's name, address, or token."
+      subtitle="Update this host's name or address."
       initialFocusRef={nameInputRef}
       footer={
         <>
           <span className="create-modal-footer-hint">
-            Existing sessions on this host keep working; a rotated token applies immediately.
+            Existing sessions on this host keep working.
           </span>
           <button className="create-modal-cancel" onClick={onClose}>
             Cancel
@@ -128,25 +120,6 @@ export function CreateHostModal({
               "loopback), or its next registration puts it back."
             : "Where the primary reaches this agent (MULLION_ROLE=agent). Leave empty to let the agent " +
               "report it when it registers."}
-        </span>
-      </label>
-
-      <label className="create-modal-field">
-        <span className="create-modal-field-label">Token</span>
-        <span className="create-modal-input-row">
-          <input
-            className="mono"
-            type="password"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder={hasToken ? "Leave blank to keep the current token" : ""}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") confirm();
-            }}
-          />
-        </span>
-        <span className="create-modal-field-hint">
-          Must match the agent's MULLION_AGENT_TOKEN exactly.
         </span>
       </label>
 

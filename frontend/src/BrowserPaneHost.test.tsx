@@ -283,7 +283,10 @@ describe("BrowserPaneHost (#3371)", () => {
         "Browser · Agent's browser: agent 5",
       );
       expect(await screen.findByTestId("preview")).toBeInTheDocument();
-      expect(panel.params.mode).toBe("preview");
+      // The pane renders Preview before the effect writes mode back (and the
+      // write's re-render lands on a microtask), so wait for the write itself
+      // rather than racing it — under CI load the bare read saw "agent".
+      await waitFor(() => expect(panel.params.mode).toBe("preview"));
       expect(probes).toEqual([]);
     });
 

@@ -6,7 +6,8 @@ import Fastify from "fastify";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { appVersion } from "../../src/routes/server-info.js";
-import { createPairedHost } from "../../src/services/host-registry.js";
+import { PER_HOST_TOKEN_REMOVED } from "../../src/routes/hosts.js";
+import { createPairedHost, getHostRow } from "../../src/services/host-registry.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
 import { connectTestChannel, seedHost, seedHostResponse } from "../helpers/hosts.js";
 
@@ -29,7 +30,7 @@ describe("hosts route (issue #26)", () => {
     const res = await app.inject({ method: "GET", url: "/api/hosts" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual([
-      expect.objectContaining({ id: "local", isLocal: true, baseUrl: null, hasToken: false }),
+      expect.objectContaining({ id: "local", isLocal: true, baseUrl: null }),
     ]);
     // The raw response body must never contain a token field at all.
     expect(res.body).not.toMatch(/authToken/i);
@@ -160,7 +161,6 @@ describe("hosts route (issue #26)", () => {
     const after = await app.inject({ method: "GET", url: "/api/hosts" });
     const local = after.json().find((h: { id: string }) => h.id === "local");
     expect(local.name).toBe("Local");
-    expect(local.hasToken).toBe(false);
     // Still parked from the legitimate call above — the smuggled body
     // changed nothing.
     expect(local.drained).toBe(true);
@@ -186,13 +186,11 @@ describe("hosts route (issue #26)", () => {
     });
     expect(parked.statusCode).toBe(200);
 
-    // The row is otherwise untouched: same baseUrl, same token presence,
-    // same origin. Parking is not a teardown and not a rename.
+    // The row is otherwise untouched: same baseUrl, same origin. Parking is not a teardown and not a rename.
     const listed = await app.inject({ method: "GET", url: "/api/hosts" });
     const host = listed.json().find((h: { id: string }) => h.id === hostId);
     expect(host.drained).toBe(true);
     expect(host.baseUrl).toBe("http://127.0.0.1:1");
-    expect(host.hasToken).toBe(true);
     expect(host.origin).toBe("manual");
     await app.close();
   });
@@ -500,7 +498,9 @@ describe("hosts route (issue #26)", () => {
     await app.close();
   });
 
-  it("rotates a host's name/baseUrl/token via PATCH", async () => {
+  // Issue #3617 — a host's credential comes from pairing, so PATCH refuses a
+  // token instead of silently dropping it, and applies nothing else either.
+  it("refuses a token on PATCH and changes nothing", async () => {
     const app = await buildApp();
     const created = await seedHostResponse(app, {
       name: "box-2",
@@ -508,14 +508,27 @@ describe("hosts route (issue #26)", () => {
       token: "old-token",
     });
     const { id } = created.json();
+    const before = getHostRow(app, id);
 
-    const patched = await app.inject({
+    for (const payload of [
+      { name: "box-2-renamed", token: "new-token" },
+      { token: "new-token" },
+      { token: null },
+    ]) {
+      const patched = await app.inject({ method: "PATCH", url: `/api/hosts/${id}`, payload });
+      expect(patched.statusCode).toBe(400);
+      expect(patched.json().message).toBe(PER_HOST_TOKEN_REMOVED);
+    }
+    expect(getHostRow(app, id)).toEqual(before);
+
+    const renamed = await app.inject({
       method: "PATCH",
       url: `/api/hosts/${id}`,
-      payload: { name: "box-2-renamed", token: "new-token" },
+      payload: { name: "box-2-renamed" },
     });
-    expect(patched.statusCode).toBe(200);
-    expect(patched.json()).toMatchObject({ name: "box-2-renamed", hasToken: true });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json()).toMatchObject({ name: "box-2-renamed" });
+    expect(renamed.json()).not.toHaveProperty("hasToken");
     await app.close();
   });
 
@@ -1479,52 +1492,7 @@ describe("hosts route (issue #26)", () => {
     await app.close();
   });
 
-  describe("claim and token rotation", () => {
-    it("lets a pre-provisioned token claim the host, which fills in the baseUrl", async () => {
-      const app = await buildApp();
-      const created = await seedHost(app, { name: "claimable" });
-      const reg = await app.inject({
-        method: "POST",
-        url: "/api/internal/register",
-        payload: { token: created.token, baseUrl: "http://10.0.0.9:4000", hostname: "box-9" },
-      });
-      expect(reg.statusCode).toBe(200);
-      expect(reg.json().host_id).toBe(created.id);
-      const listed = (await app.inject({ method: "GET", url: "/api/hosts" })).json() as Array<{
-        id: string;
-        baseUrl: string | null;
-      }>;
-      expect(listed.find((h) => h.id === created.id)?.baseUrl).toBe("http://10.0.0.9:4000");
-      await app.close();
-    });
-
-    it("rotates a token: the old one stops claiming, the new one claims", async () => {
-      const app = await buildApp();
-      const created = (await seedHostResponse(app, { name: "rotating" })).json();
-      const rotated = await app.inject({
-        method: "POST",
-        url: `/api/hosts/${created.id}/rotate-token`,
-      });
-      expect(rotated.statusCode).toBe(200);
-      const { token } = rotated.json();
-      expect(token).toMatch(/^[0-9a-f]{64}$/);
-      expect(token).not.toBe(created.token);
-
-      const oldClaim = await app.inject({
-        method: "POST",
-        url: "/api/internal/register",
-        payload: { token: created.token, baseUrl: "http://10.0.0.9:4000", hostname: "box-9" },
-      });
-      expect(oldClaim.statusCode).toBe(401);
-      const newClaim = await app.inject({
-        method: "POST",
-        url: "/api/internal/register",
-        payload: { token, baseUrl: "http://10.0.0.9:4000", hostname: "box-9" },
-      });
-      expect(newClaim.statusCode).toBe(200);
-      await app.close();
-    });
-
+  describe("hosts still waiting for their agent, and the removed token routes", () => {
     it("answers 409, not 500, for agent-bound routes on a host still waiting for its agent", async () => {
       const app = await buildApp();
       const created = (await seedHostResponse(app, { name: "waiting" })).json();
@@ -1554,26 +1522,20 @@ describe("hosts route (issue #26)", () => {
       await app.close();
     });
 
-    it("refuses to rotate an enrolled host", async () => {
+    // Issue #3617 — rotate-token is gone for every kind of host.
+    it("answers 404 for rotate-token on every host", async () => {
       const app = await buildApp();
+      const manual = await seedHost(app, { name: "manual-token-host" });
       const enrolled = createPairedHost(app, {
         baseUrl: "http://10.0.0.7:4000",
         hostname: "box-7",
       });
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/hosts/${enrolled.hostId}/rotate-token`,
-      });
-      expect(res.statusCode).toBe(400);
-      await app.close();
-    });
-
-    it("refuses to rotate the local host and 404s an unknown one", async () => {
-      const app = await buildApp();
-      const local = await app.inject({ method: "POST", url: "/api/hosts/local/rotate-token" });
-      expect(local.statusCode).toBe(400);
-      const unknown = await app.inject({ method: "POST", url: "/api/hosts/nope/rotate-token" });
-      expect(unknown.statusCode).toBe(404);
+      const before = getHostRow(app, manual.id);
+      for (const id of [manual.id, enrolled.hostId, "local", "nope"]) {
+        const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/rotate-token` });
+        expect(res.statusCode, id).toBe(404);
+      }
+      expect(getHostRow(app, manual.id)).toEqual(before);
       await app.close();
     });
   });

@@ -3,16 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { and, eq, isNotNull, ne } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
 import {
   LOCAL_HOST_ID,
-  claimHost,
   clearHostSession,
   createPairedHost,
-  decryptToken,
   deleteHost,
   findPossibleDuplicates,
   getHostRow,
@@ -62,70 +60,19 @@ describe("host-registry", () => {
 
   it("seeds exactly the local host on a fresh DB", async () => {
     const app = await buildApp();
-    expect(listHosts(app)).toEqual([
-      expect.objectContaining({ id: LOCAL_HOST_ID, isLocal: true, hasToken: false }),
-    ]);
+    expect(listHosts(app)).toEqual([expect.objectContaining({ id: LOCAL_HOST_ID, isLocal: true })]);
     await app.close();
   });
 
-  it("round-trips a token through createHost/decryptToken", async () => {
+  it("updateHost leaves an existing session untouched", async () => {
     const app = await buildApp();
-    const summary = createHost(app, { name: "a", baseUrl: "http://a:1", token: "s3cr3t" });
-    const row = getHostRow(app, summary.id);
-    expect(row).toBeDefined();
-    expect(decryptToken(app, row!)).toBe("s3cr3t");
-    await app.close();
-  });
+    const { hostId } = createPairedHost(app, { baseUrl: "http://i:1", hostname: "i" });
+    const before = getHostRow(app, hostId)!.sessionIdEnc;
+    expect(before).not.toBeNull();
 
-  it("stores the token opaque to EncryptionService (encrypted when DB_ENCRYPTION_KEY is set)", async () => {
-    process.env.DB_ENCRYPTION_KEY = crypto.randomBytes(32).toString("base64url");
-    const app = await buildApp();
-    const summary = createHost(app, { name: "enc", baseUrl: "http://enc:1", token: "s3cr3t" });
-    const row = getHostRow(app, summary.id)!;
-    expect(row.authTokenEnc).not.toBe("s3cr3t");
-    expect(decryptToken(app, row)).toBe("s3cr3t");
-    await app.close();
-    delete process.env.DB_ENCRYPTION_KEY;
-  });
+    updateHost(app, hostId, { name: "renamed" });
 
-  it("updateHost rotates the token and re-encrypts it", async () => {
-    const app = await buildApp();
-    const summary = createHost(app, { name: "b", baseUrl: "http://b:1", token: "first" });
-    updateHost(app, summary.id, { token: "second" });
-    const row = getHostRow(app, summary.id)!;
-    expect(decryptToken(app, row)).toBe("second");
-    await app.close();
-  });
-
-  // Independent review, PR #528: rotating a manual token must also revoke
-  // any session established via self-registration, or the primary would
-  // silently keep using the old (now-orphaned) session indefinitely — the
-  // whole point of rotating in response to a suspected leak.
-  it("updateHost clears a claimed host's session when its token is rotated", async () => {
-    const app = await buildApp();
-    const summary = createHost(app, { name: "h", baseUrl: "http://h:1", token: "leaked-token" });
-    claimHost(app, "leaked-token", { baseUrl: "http://h:1", hostname: "h" });
-    expect(getHostRow(app, summary.id)!.sessionIdEnc).not.toBeNull();
-
-    updateHost(app, summary.id, { token: "fresh-token" });
-
-    const row = getHostRow(app, summary.id)!;
-    expect(row.sessionIdEnc).toBeNull();
-    expect(row.sessionSecretEnc).toBeNull();
-    expect(row.sessionExpiresAt).toBeNull();
-    expect(decryptToken(app, row)).toBe("fresh-token");
-    await app.close();
-  });
-
-  it("updateHost without a token leaves an existing session untouched", async () => {
-    const app = await buildApp();
-    const summary = createHost(app, { name: "i", baseUrl: "http://i:1", token: "t" });
-    claimHost(app, "t", { baseUrl: "http://i:1", hostname: "i" });
-    const before = getHostRow(app, summary.id)!.sessionIdEnc;
-
-    updateHost(app, summary.id, { name: "renamed" });
-
-    expect(getHostRow(app, summary.id)!.sessionIdEnc).toBe(before);
+    expect(getHostRow(app, hostId)!.sessionIdEnc).toBe(before);
     await app.close();
   });
 
@@ -209,27 +156,6 @@ describe("host-registry", () => {
       }
     });
 
-    it("clears once the agent claims its row with a machine identity", async () => {
-      const app = await buildApp();
-      try {
-        const created = createHost(app, {
-          name: "upgrading",
-          baseUrl: "http://upgrading:3000",
-          token: "bootstrap",
-        });
-        expect(flagOf(app, created.id)).toBe(true);
-        const claimed = claimHost(app, "bootstrap", {
-          baseUrl: "http://upgrading:3000",
-          hostname: "upgrading",
-          wantsMachineCredential: true,
-        });
-        expect(claimed?.hostId).toBe(created.id);
-        expect(flagOf(app, created.id)).toBe(false);
-      } finally {
-        await app.close();
-      }
-    });
-
     it("does not flag a host with no address yet, or one whose identity an operator revoked", async () => {
       const app = await buildApp();
       try {
@@ -248,63 +174,16 @@ describe("host-registry", () => {
   });
 
   // Issue #245 / roadmap 7.1 — agent-initiated registration & rotation.
-  describe("claimHost / createPairedHost / rotateSession", () => {
-    // Issue #3439 — a per-host token cannot claim a host that already holds
-    // a live machine identity. The second agent is refused, the incumbent's
-    // credential is untouched, and the incumbent keeps renewing (a renewal
-    // rotates the credential into the grace slot, exactly as before).
-    it("refuses a second claim with the same per-host token while the identity is live", async () => {
-      const app = await buildApp();
-      const created = createHost(app, {
-        name: "shared-token",
-        baseUrl: "http://placeholder:0",
-        token: "shared-per-host",
-      });
-      const input = {
-        baseUrl: "http://a:4000",
-        hostname: "a",
-        wantsMachineCredential: true,
-      };
-      const a = claimHost(app, "shared-per-host", input)!;
-      expect(a.machineCredential).toBeTruthy();
-      const credentialEnc = getHostRow(app, created.id)!.machineCredentialEnc;
-
-      const b = claimHost(app, "shared-per-host", { ...input, baseUrl: "http://b:4000" });
-      expect(b).toBeNull();
-      // Nothing of the incumbent's moved: no new credential, no grace copy,
-      // no rotation stamp.
-      const row = getHostRow(app, created.id)!;
-      expect(row.machineCredentialEnc).toBe(credentialEnc);
-      expect(row.machineCredentialPrevEnc).toBeNull();
-      expect(row.machineCredentialRotatedAt).toBeNull();
-
-      // The incumbent still renews, and its renewal rotates the credential
-      // into the grace slot: a renewal whose response was lost converges
-      // onto the already-issued current one instead of being locked out.
-      const renewed = renewMachineCredential(app, created.id, a.machineCredential!, input);
-      expect(renewed).not.toBeNull();
-      expect(renewed!.machineCredential).not.toBe(a.machineCredential);
-      const retry = renewMachineCredential(app, created.id, a.machineCredential!, input);
-      expect(retry!.machineCredential).toBe(renewed!.machineCredential);
-
-      await app.close();
-    });
-
-    // Issue #3439 — the claim takeover closed, so the grace slot is written
-    // by a renewal only (a claim refuses a row that holds a live identity).
-    // The window slides on use: the holder of the displaced credential stays
+  describe("createPairedHost / rotateSession", () => {
+    // The grace slot is written by a renewal only (the per-host token claim
+    // is gone, #3617). The window slides on use: the holder of the displaced credential stays
     // valid as long as it keeps presenting it, and it lapses 24 h after its
     // last presentation.
     it("slides the grace window on use and lapses it 24 h after the last presentation", async () => {
       const app = await buildApp();
-      const token = `grace-slide-${crypto.randomUUID()}`;
-      const created = createHost(app, {
-        name: "grace-slide",
-        baseUrl: "http://placeholder:0",
-        token,
-      });
       const input = { baseUrl: "http://a:4000", hostname: "a", wantsMachineCredential: true };
-      const claimed = claimHost(app, token, input)!;
+      const claimed = createPairedHost(app, input);
+      const created = { id: claimed.hostId };
       // A renewal with the current credential rotates it: the credential the
       // agent holds becomes the grace copy.
       const rotated = renewMachineCredential(app, created.id, claimed.machineCredential!, input)!;
@@ -339,86 +218,6 @@ describe("host-registry", () => {
       }
     });
 
-    it("claimHost does not revive an expired credential into the grace slot", async () => {
-      const app = await buildApp();
-      const created = createHost(app, {
-        name: "expired-incumbent",
-        baseUrl: "http://placeholder:0",
-        token: "shared-expired",
-      });
-      const input = { baseUrl: "http://a:4000", hostname: "a", wantsMachineCredential: true };
-      const a = claimHost(app, "shared-expired", input)!;
-      app.db
-        .update(hosts)
-        .set({ machineCredentialExpiresAt: new Date(Date.now() - 1000) })
-        .where(eq(hosts.id, created.id))
-        .run();
-      claimHost(app, "shared-expired", input);
-      expect(renewMachineCredential(app, created.id, a.machineCredential!, input)).toBeNull();
-      await app.close();
-    });
-
-    it("claimHost matches an existing host's own token, fills baseUrl/metadata, and issues a session", async () => {
-      const app = await buildApp();
-      const created = createHost(app, {
-        name: "pre-provisioned",
-        baseUrl: "http://placeholder:0",
-        token: "shared-secret",
-      });
-
-      const result = claimHost(app, "shared-secret", {
-        baseUrl: "http://192.168.1.50:4000",
-        hostname: "box-50",
-        capabilities: { foo: true },
-      });
-
-      expect(result).not.toBeNull();
-      expect(result!.hostId).toBe(created.id);
-      expect(result!.sessionId).toHaveLength(64); // 32 bytes hex
-      expect(result!.sessionSecret).toHaveLength(64);
-      expect(result!.sessionId).not.toBe(result!.sessionSecret);
-
-      const row = getHostRow(app, created.id)!;
-      expect(row.baseUrl).toBe("http://192.168.1.50:4000");
-      expect(row.origin).toBe("manual");
-      expect(JSON.parse(row.agentMetadata!)).toEqual({
-        hostname: "box-50",
-        capabilities: { foo: true },
-      });
-      expect(row.sessionIdEnc).not.toBeNull();
-      expect(decryptToken(app, row)).toBe("shared-secret"); // manual token untouched
-
-      await app.close();
-    });
-
-    // Issue #1721 / roadmap 8.7 — the agent's own reported platform, on
-    // both self-report paths (a claim of a pre-provisioned row and a fresh
-    // enrollment), and carried through to the summary the API returns.
-    it("claimHost records the agent's reported platform", async () => {
-      const app = await buildApp();
-      // A UNIQUE token: this describe block shares one on-disk DB across the
-      // whole file, and an earlier test already claims a host with the
-      // literal "shared-secret" — a reused literal would match THAT row
-      // instead of this test's own (the same collision the AS13 block below
-      // calls out).
-      const token = `platform-claim-${crypto.randomUUID()}`;
-      const created = createHost(app, {
-        name: "pre-provisioned",
-        baseUrl: "http://placeholder:0",
-        token,
-      });
-
-      claimHost(app, token, {
-        baseUrl: "http://192.168.1.50:4000",
-        hostname: "box-50",
-        platform: "darwin",
-      });
-
-      expect(getHostRow(app, created.id)!.platform).toBe("darwin");
-      expect(listHosts(app).find((h) => h.id === created.id)?.platform).toBe("darwin");
-      await app.close();
-    });
-
     it("createPairedHost records the agent's reported platform", async () => {
       const app = await buildApp();
       const result = createPairedHost(app, {
@@ -441,138 +240,6 @@ describe("host-registry", () => {
       await app.close();
     });
 
-    it("claimHost returns null when no row's token matches", async () => {
-      const app = await buildApp();
-      createHost(app, { name: "f", baseUrl: "http://f:1", token: "real-token" });
-      const result = claimHost(app, "wrong-token", { baseUrl: "http://x:1", hostname: "x" });
-      expect(result).toBeNull();
-      await app.close();
-    });
-
-    it("claimHost never matches the local host (no authTokenEnc to compare against)", async () => {
-      const app = await buildApp();
-      const result = claimHost(app, "", { baseUrl: "http://x:1", hostname: "x" });
-      expect(result).toBeNull();
-      await app.close();
-    });
-
-    // Finding AS13: claimHost used to `continue`/return as soon as a
-    // candidate row's token matched, so a match near the front of the table
-    // did fewer AES-GCM decrypts (and returned faster) than one near the
-    // back or a call that matched nothing at all — leaking timing
-    // information about a row's position. It must now decrypt+compare every
-    // candidate unconditionally, so the number of decrypt calls is always
-    // exactly `candidates.length`, regardless of where (or whether) a match
-    // lands.
-    // This whole describe block shares one on-disk DB across every `it` in
-    // the file (see the top-of-file beforeAll/afterAll) — host rows created
-    // by earlier tests persist, so the total candidate count claimHost's own
-    // query sees is never just "however many this test created." Mirrors
-    // claimHost's own candidate query exactly, so each test below asserts
-    // decryptString was called exactly once per row that query would return
-    // — not a number this test would have to keep in sync by hand with every
-    // other test in the file that happens to call createHost.
-    function countClaimCandidates(app: Awaited<ReturnType<typeof buildApp>>): number {
-      return app.db
-        .select()
-        .from(hosts)
-        .where(and(ne(hosts.id, LOCAL_HOST_ID), isNotNull(hosts.authTokenEnc)))
-        .all().length;
-    }
-
-    describe("claimHost iterates every candidate unconditionally (finding AS13)", () => {
-      // Unique per test (not a literal like "match-me") — this describe
-      // block shares one on-disk DB across the whole file (see
-      // countClaimCandidates' own comment), so a literal token reused across
-      // tests would collide with an identically-tokened host row a *previous*
-      // test in this file already created, breaking "the match is the last
-      // row" (an earlier test's row would match first) without any bug in
-      // the code under test.
-      function uniqueToken(): string {
-        return `as13-${crypto.randomUUID()}`;
-      }
-
-      it("decrypts every candidate even when the match is the first row", async () => {
-        const app = await buildApp();
-        const matchToken = uniqueToken();
-        createHost(app, { name: "a", baseUrl: "http://a:1", token: matchToken });
-        createHost(app, { name: "b", baseUrl: "http://b:1", token: uniqueToken() });
-        createHost(app, { name: "c", baseUrl: "http://c:1", token: uniqueToken() });
-        const expectedCandidates = countClaimCandidates(app);
-
-        const decryptSpy = vi.spyOn(app.encryption, "decryptString");
-        const result = claimHost(app, matchToken, { baseUrl: "http://x:1", hostname: "x" });
-
-        expect(result).not.toBeNull();
-        expect(decryptSpy).toHaveBeenCalledTimes(expectedCandidates);
-        decryptSpy.mockRestore();
-        await app.close();
-      });
-
-      it("decrypts every candidate even when the match is the last row", async () => {
-        const app = await buildApp();
-        const matchToken = uniqueToken();
-        createHost(app, { name: "a", baseUrl: "http://a:1", token: uniqueToken() });
-        createHost(app, { name: "b", baseUrl: "http://b:1", token: uniqueToken() });
-        const target = createHost(app, { name: "c", baseUrl: "http://c:1", token: matchToken });
-        const expectedCandidates = countClaimCandidates(app);
-
-        const decryptSpy = vi.spyOn(app.encryption, "decryptString");
-        const result = claimHost(app, matchToken, { baseUrl: "http://x:1", hostname: "x" });
-
-        expect(result).not.toBeNull();
-        expect(result!.hostId).toBe(target.id);
-        expect(decryptSpy).toHaveBeenCalledTimes(expectedCandidates);
-        decryptSpy.mockRestore();
-        await app.close();
-      });
-
-      it("decrypts every candidate when nothing matches", async () => {
-        const app = await buildApp();
-        createHost(app, { name: "a", baseUrl: "http://a:1", token: uniqueToken() });
-        createHost(app, { name: "b", baseUrl: "http://b:1", token: uniqueToken() });
-        const expectedCandidates = countClaimCandidates(app);
-
-        const decryptSpy = vi.spyOn(app.encryption, "decryptString");
-        const result = claimHost(app, uniqueToken(), { baseUrl: "http://x:1", hostname: "x" });
-
-        expect(result).toBeNull();
-        expect(decryptSpy).toHaveBeenCalledTimes(expectedCandidates);
-        decryptSpy.mockRestore();
-        await app.close();
-      });
-
-      // Hermes review, PR #579: decryptString throws DecryptionError on a
-      // malformed row. Before AS13's unconditional-decrypt fix, a corrupt
-      // row positioned *after* the matching row was never reached (the old
-      // code returned as soon as it found a match) — that safety net is
-      // gone now that every row is decrypted regardless of position, so a
-      // single corrupt row anywhere must not break a legitimate claim for
-      // a different, healthy row.
-      it("a corrupt candidate row's decrypt failure doesn't break a match on a different row", async () => {
-        const app = await buildApp();
-        const matchToken = uniqueToken();
-        const healthy = createHost(app, { name: "a", baseUrl: "http://a:1", token: matchToken });
-        const corrupt = createHost(app, { name: "b", baseUrl: "http://b:1", token: uniqueToken() });
-        const corruptCiphertext = getHostRow(app, corrupt.id)!.authTokenEnc!;
-
-        const original = app.encryption.decryptString.bind(app.encryption);
-        vi.spyOn(app.encryption, "decryptString").mockImplementation((ciphertext: string) => {
-          if (ciphertext === corruptCiphertext) {
-            throw new Error("simulated corrupt row (bad GCM auth tag)");
-          }
-          return original(ciphertext);
-        });
-
-        const result = claimHost(app, matchToken, { baseUrl: "http://x:1", hostname: "x" });
-
-        expect(result).not.toBeNull();
-        expect(result!.hostId).toBe(healthy.id);
-        vi.restoreAllMocks();
-        await app.close();
-      });
-    });
-
     it("createPairedHost creates a brand-new host row with origin: enrolled and no manual token", async () => {
       const app = await buildApp();
       const result = createPairedHost(app, {
@@ -587,7 +254,6 @@ describe("host-registry", () => {
       expect(row.baseUrl).toBe("http://192.168.1.99:4000");
       expect(row.origin).toBe("enrolled");
       expect(row.authTokenEnc).toBeNull();
-      expect(decryptToken(app, row)).toBe("");
       expect(row.sessionIdEnc).not.toBeNull();
       expect(JSON.parse(row.agentMetadata!)).toEqual({
         hostname: "fresh-box",
@@ -595,7 +261,8 @@ describe("host-registry", () => {
       });
 
       const summary = listHosts(app).find((h) => h.id === result.hostId);
-      expect(summary).toMatchObject({ origin: "enrolled", hasToken: false });
+      expect(summary).toMatchObject({ origin: "enrolled" });
+      expect(summary).not.toHaveProperty("hasToken");
 
       await app.close();
     });

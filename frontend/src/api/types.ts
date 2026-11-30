@@ -388,8 +388,7 @@ export interface SetGitHubAppResult {
 
 // Mirrors src/services/github-integration.ts's GitHubIntegrationSummary 1:1
 // (plus the separately-fetched `githubApp` status GET /api/integrations/github
-// merges in) — never carries the token itself, same "hasToken-only" rule as
-// Host above (there `hasToken`, here `connected`).
+// merges in) — never carries the token itself (`connected` only).
 /** Never carries the key — see src/services/hermes-integration.ts. */
 export interface HermesIntegration {
   hasKey: boolean;

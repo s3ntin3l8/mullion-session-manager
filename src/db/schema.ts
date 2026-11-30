@@ -234,8 +234,8 @@ export const hostIdentityEvents = sqliteTable(
 //      once from Settings, single-use, short TTL. Encrypted at rest the
 //      same way `hosts.authTokenEnc` is (see EncryptionService) — not
 //      hashed, since the redeem path needs the plaintext back to compare
-//      via timingSafeTokenMatch against every candidate row, the same
-//      constant-time-across-all-candidates shape claimHost() uses.
+//      via timingSafeTokenMatch against every candidate row, in a
+//      constant-time-across-all-candidates shape (finding AS13).
 //   2. Session (live): `sessionIdEnc`/`sessionSecretEnc`/
 //      `sessionExpiresAt` — the bridge's actual inbound credential once
 //      paired, renewed well before expiry the same way an enrolled host's

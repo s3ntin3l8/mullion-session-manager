@@ -5,7 +5,6 @@ import { api, ApiError, LOCAL_HOST_ID } from "../../api/index.js";
 import { hasRemoteHosts } from "../../lib/hostBadge.js";
 import type { Host, HostUpdateStatus } from "../../api/index.js";
 import { CreateHostModal } from "../../CreateHostModal.js";
-import { AgentInstallInstructions } from "../../AgentInstallInstructions.js";
 import { HostConfigModal } from "../../HostConfigModal.js";
 import { deriveHostStatus, legacyChip, type PingState } from "../../hostStatus.js";
 import { formatCapacityAge, formatHostCapacityNow } from "../../hostCapacity.js";
@@ -193,7 +192,6 @@ export function HostsSection() {
     updateHost,
     deleteHost,
     pingHost,
-    rotateHostToken,
     revokeHost,
     unbindHost,
     acknowledgeHostIdentityReplacement,
@@ -235,12 +233,7 @@ export function HostsSection() {
   const primaryVersion = hosts.find((h) => h.id === LOCAL_HOST_ID)?.mullionVersion ?? null;
   const [pairing, setPairing] = useState<{ host?: Host } | null>(null);
   const [editing, setEditing] = useState<Host | null>(null);
-  // A freshly rotated token, shown once (the DB only keeps it encrypted).
-  const [rotated, setRotated] = useState<{
-    name: string;
-    token: string;
-  } | null>(null);
-  const [rotateError, setRotateError] = useState<string | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   const [viewingConfig, setViewingConfig] = useState<{ id: string; name: string } | null>(null);
   const [pingStatus, setPingStatus] = useState<Record<string, PingState>>({});
   // A host that 409s on delete (still owns projects) — offers a cascade
@@ -480,9 +473,9 @@ export function HostsSection() {
   };
 
   const handleRevoke = (host: Host) => {
-    setRotateError(null);
+    setRevokeError(null);
     revokeHost(host.id).catch((err: unknown) =>
-      setRotateError(err instanceof Error ? err.message : "Could not revoke the identity."),
+      setRevokeError(err instanceof Error ? err.message : "Could not revoke the identity."),
     );
   };
 
@@ -491,15 +484,6 @@ export function HostsSection() {
     unbindHost(host.id).catch((err: unknown) =>
       setDeleteError(err instanceof Error ? err.message : "Could not unbind the channel."),
     );
-  };
-
-  const handleRotate = (host: Host) => {
-    setRotateError(null);
-    rotateHostToken(host.id)
-      .then((token) => setRotated({ name: host.name, token }))
-      .catch((err: unknown) =>
-        setRotateError(err instanceof Error ? err.message : "Could not rotate the token."),
-      );
   };
 
   const handleAcknowledgeReplacement = (host: Host) => {
@@ -920,20 +904,6 @@ export function HostsSection() {
                               },
                             ]
                           : []),
-                        ...(host.hasToken &&
-                        !host.hasLiveMachineIdentity &&
-                        host.origin !== "enrolled"
-                          ? [
-                              {
-                                key: "rotate",
-                                label: "Rotate token",
-                                armLabel: "Click again to rotate",
-                                icon: <GearIcon size={14} style={{ color: "var(--muted)" }} />,
-                                confirm: true,
-                                onClick: () => handleRotate(host),
-                              },
-                            ]
-                          : []),
                         {
                           key: "re-pair",
                           label: "Re-pair",
@@ -1053,7 +1023,7 @@ export function HostsSection() {
         </div>
       )}
       {drainError && <ErrorText style={{ marginTop: 8 }}>{drainError}</ErrorText>}
-      {rotateError && <ErrorText style={{ marginTop: 8 }}>{rotateError}</ErrorText>}
+      {revokeError && <ErrorText style={{ marginTop: 8 }}>{revokeError}</ErrorText>}
       {deleteError && !cascadePrompt && (
         <ErrorText style={{ marginTop: 8 }}>{deleteError}</ErrorText>
       )}
@@ -1087,10 +1057,9 @@ export function HostsSection() {
           <CreateHostModal
             initialName={editing.name}
             initialBaseUrl={editing.baseUrl ?? ""}
-            hasToken={editing.hasToken}
             canClearBaseUrl={canClearAddress(editing)}
             onClose={() => setEditing(null)}
-            onSave={(name, baseUrl, token) =>
+            onSave={(name, baseUrl) =>
               updateHost(editing.id, {
                 name,
                 // An emptied address on a host with an identity is a clear (#3091).
@@ -1099,18 +1068,8 @@ export function HostsSection() {
                   : editing.baseUrl && canClearAddress(editing)
                     ? { baseUrl: null }
                     : {}),
-                ...(token ? { token } : {}),
               })
             }
-          />
-        )}
-      </Presence>
-      <Presence when={Boolean(rotated)}>
-        {rotated && (
-          <AgentInstallInstructions
-            token={rotated.token}
-            hostName={rotated.name}
-            onClose={() => setRotated(null)}
           />
         )}
       </Presence>

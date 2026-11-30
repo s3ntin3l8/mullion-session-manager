@@ -123,26 +123,12 @@ returned **exactly once** in `machine_credential`.
   transit does not lock the agent out: it retries with the credential
   it still holds and is handed the already-issued current one. A credential also expires after 90 days
   without use (the expiry slides on every use).
-- **A per-host token cannot take over a live identity** (issue #3439). A
-  pre-provisioned host row's own bootstrap token is what its agent presents to
-  claim the row. That token never expires and is never cleared after the first
-  registration, so a leaked one used to be enough to take the host over: the
-  claimant received the host's session and a fresh machine credential, and the
-  real agent was displaced into the 24 h grace slot. A row that holds a
-  **live** machine identity (a credential that is present, not revoked and not
-  expired) now refuses such a claim. The registration is answered with the
-  same `401 invalid registration credential` as an unknown token — nothing
-  about the host is disclosed, and no state changes (the credential, the grace
-  copy, the session, the address and the agent self-report are all left
-  exactly as they were). The server logs one warning per host: "a
-  registration was refused: the host has a live machine identity; re-pair it
-  from Settings → Hosts". Replacing a live identity is an operator action:
-  _Re-pair_ the host (below). A row **without** a live identity stays
-  claimable — a host that never registered, a legacy agent that claims on
-  every boot, and a row whose identity expired.
-  **The expired identity is the one remaining takeover window**: a credential
-  unused for 90 days expires, and the row's token can claim the row again
-  then. Revoke or re-pair such a row instead of leaving it idle.
+- **A per-host token claims nothing** (issues #3439, #3617). A registration
+  that presents a host row's static per-host token is refused with `401` and a
+  message to pair the host (_Add host_, or _Re-pair_ for an existing host);
+  nothing about any host row is read or changed. Pairing is the only way a host
+  gets a credential. An identity that expires (90 days unused) does not reopen
+  the row to its token either; the recovery is _Re-pair_.
 - **Revocation is final.** `POST /api/hosts/:id/revoke` (Settings → Hosts & SSH bridges →
   the row's menu → _Revoke identity_) drops the credential, its grace copy
   and the live session. The agent's next registration gets `401`, and it
@@ -220,18 +206,10 @@ returned **exactly once** in `machine_credential`.
   using the normal delete flow. A host that owns projects still shows the
   existing confirmation to delete the host and its projects. Nothing is deleted,
   parked or hidden automatically; the local host is never offered for removal.
-- **Shared per-host token.** Give each agent its own host. If two rows carry the
-  same per-host token, a claim lands on the first row that has **no** live
-  identity and is refused for the one that has: since issue #3439 a token never
-  displaces a live identity, so the incumbent's credential does not move to the
-  grace slot and no agent is displaced. The primary logs one warning per host
-  when a claim is refused this way. The grace slot itself is still used by a
-  **renewal**: every renewal rotates the credential and keeps the previous one
-  valid for 24 h, sliding on use.
 - **Legacy agents.** An agent without the state file (an older release, or
-  one that predates this feature) registers exactly as before — claim or
-  enroll with the bootstrap token, with the `baseUrl` dedupe — and is issued
-  no credential. The primary logs a line recommending the upgrade.
+  one that predates this feature) cannot register: a registration presenting
+  a token is refused with `401` and the pairing message. Pair it from Settings
+  → Hosts (_Add host_, or _Re-pair_ to keep its row).
 - **Known limit.** A _first_ enrollment whose response is lost leaves an
   unused extra row, because the agent has no identity yet to dedupe on; delete
   it from the Hosts list.
@@ -247,12 +225,9 @@ sharing a baseUrl will repeatedly "steal" the same host row from each other
 on their independent renewal cycles. Set `MULLION_AGENT_ADVERTISE_URL`
 explicitly if you can't guarantee that.
 
-Rotating a manually-registered host's token (Settings → Hosts & SSH
-bridges → Edit, or
-`PATCH /api/hosts/:id`) also revokes any session that host had established
-via self-registration, immediately — this is what makes token rotation a
-real response to a suspected leak rather than a no-op once a host has
-switched to session-based auth.
+A host's per-host token can no longer be set or rotated (issue #3617):
+`PATCH /api/hosts/:id` answers `400` to a `token` field, and the response to a
+suspected leak is **Revoke identity** followed by **Re-pair**.
 
 #### Identity events
 
@@ -261,11 +236,11 @@ Every host identity lifecycle transition records an entry in `host_identity_even
 credential, token, or code):
 
 - `enrolled` — historical only: a host enrolled via the removed `MULLION_ENROLLMENT_SECRET`; no code path writes this kind any more (pairing records `paired`).
-- `claimed` — an existing manual host row was claimed with its per-host token.
+- `claimed` — historical only: an existing manual host row was claimed with its per-host token; the claim was removed in issue #3617.
 - `paired` — a host was paired (or had its pairing response reissued on retry) via a one-time pairing code.
 - `replaced` — a re-pair replaced an already-live machine identity in place (no grace period, recorded alongside `paired`). Since issue #3439, claims on a row with a live identity are refused, so re-pairing via a host-bound pairing code is the only path that produces a `replaced` event (any rows written before #3439 came from a token claim).
 - `revoked` — an operator revoked the host's machine identity (`POST /api/hosts/:id/revoke`).
-- `token_rotated` — an operator rotated the host's per-host token (`POST /api/hosts/:id/rotate-token`).
+- `token_rotated` — historical only: an operator rotated the host's per-host token; the endpoint was removed in issue #3617, so no code path writes this kind any more.
 - `code_minted` — an automation token minted a one-off pairing code on `POST /api/host-pairings` (`hostId` is `null` for `enroll` mints and set for `repair` mints; records the token label and raw TCP peer, never the token or code).
 
 Normal machine-credential renewals write no event. `host_identity_events` retains at
@@ -378,37 +353,21 @@ or a later retry needs a new code. Revoking a host
 
 Every remote host has **View config**, **Edit**, **Park host** (or **Unpark host**),
 **Re-pair** and **Delete host**. **Revoke identity** is available unless the
-identity is already revoked. **Rotate token** is available only when the host
-has a per-host token and no live machine identity. **Test** is disabled while
-the identity is revoked.
+identity is already revoked. **Test** is disabled while the identity is
+revoked. A host's credential comes from pairing only: there is no per-host
+token to rotate (issue #3617).
 
 | Host kind                                     | Credential actions                         |
 | --------------------------------------------- | ------------------------------------------ |
 | Host with a live machine identity             | Re-pair · Revoke identity                  |
-| Manual host with a token and no live identity | Rotate token · Re-pair · Revoke identity   |
+| Manual host with a token and no live identity | Re-pair · Revoke identity                  |
 | Enrolled host without a per-host token        | Re-pair · Revoke identity                  |
 | Host with a revoked identity                  | Re-pair · Delete host (no Revoke identity) |
-
-A revoked manual host with a per-host token also keeps **Rotate token**;
-rotating the token re-arms the row.
 
 Choose **Re-pair**, then confirm by selecting **Generate pairing code**. The
 panel shows the link, server address, code and install command. Redeeming this
 host-bound code disconnects the running agent immediately and connects the
 replacement to the same host row.
-
-**Rotate token** (click twice to confirm) mints a new token, shows it once and
-clears the host's session. The dialog shows the token and the one `.env` line
-that applies it, `MULLION_AGENT_TOKEN=<token>`, for a manual-token host (a row
-created before #3535): set it in the agent's `.env` and restart the agent. The installer
-preserves an existing `.env`, so edit it directly. A new token does not fix an
-agent that was installed with a generated token or paired: it registered with
-a machine identity and has no token in its `.env` to rotate, so replace its
-identity with **Re-pair** and a fresh one-time pairing code instead.
-
-### Generated token (deprecated)
-
-> **Note (removed in issue #3535):** The _Advanced: host the primary dials directly (deprecated)_ UI, `POST /api/hosts`, and `MULLION_ALLOW_LEGACY_HOSTS` have been removed (`POST /api/hosts` answers `404`). Use **Add host → Generate pairing code** (or automation tokens) for new hosts. Existing manual-token hosts created before removal continue to work; see [Deprecated host kinds](#deprecated-host-kinds) below for how to migrate them.
 
 ### Dedicated agent hostname behind Traefik
 
@@ -464,8 +423,7 @@ proxy's raw TCP peer address rather than the connecting agent's.
 ### Host approval (hosts nobody explicitly created)
 
 Hosts paired from an operator-minted code, paired from an automation token
-without `requireApproval`, or claimed with an existing per-host token are
-approved at creation (`hosts.approved_at`). Hosts created from an
+without `requireApproval` are approved at creation (`hosts.approved_at`). Hosts created from an
 automation-token pairing code with `requireApproval` set start with
 `approved_at` unset (`approvalPending: true`). While awaiting approval, the host
 may still register, renew its credential, and keep its outbound channel
@@ -495,11 +453,11 @@ The legacy entry points for adding a host — adding a host by token (`POST /api
 
 Use the **Add host** pairing flow (Settings → Hosts → **Add host** → _Generate pairing code_) for interactive setups, or **automation tokens** (Settings → Hosts → _Automation tokens_) for scripted/automated deploys.
 
-| Legacy kind                                               | Status / What it is                                                                                                                                    | Replace it with                                                                                                                                                                     |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **legacy agent**                                          | an agent without a machine identity, so the primary has to dial it at the address it stored (`hosts.base_url`) — unreachable off the primary's network | **Upgrade the agent to v0.3.59 or later** and set `MULLION_PRIMARY_URL`, so it registers with a machine identity — or replace the host with one paired from a one-time pairing code |
-| **manual-token host** (`MULLION_AGENT_TOKEN`)             | **entry point removed** (`POST /api/hosts` is 404); existing rows whose agent still authenticates with a static per-host token keep working            | **Replace the static token with a one-time pairing code**: mint a code and redeem it on the agent, so it holds a machine identity (a host-bound code keeps the same host row)       |
-| **fleet-secret enrollment** (`MULLION_ENROLLMENT_SECRET`) | **removed** (`POST /api/internal/register` answers 401 and creates no host row)                                                                        | **Automation tokens** (see "Automation tokens" above) or the **Add host** pairing flow, which mint one-off pairing codes                                                            |
+| Legacy kind                                               | Status / What it is                                                                                                                                                  | Replace it with                                                                                                                                                                     |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **legacy agent**                                          | an agent without a machine identity, so the primary has to dial it at the address it stored (`hosts.base_url`) — unreachable off the primary's network               | **Upgrade the agent to v0.3.59 or later** and set `MULLION_PRIMARY_URL`, so it registers with a machine identity — or replace the host with one paired from a one-time pairing code |
+| **manual-token host** (`MULLION_AGENT_TOKEN`)             | **entry point removed** (`POST /api/hosts` is 404); an agent with only a static per-host token cannot register (`401`); existing rows stay listed as `needs re-pair` | **Replace the static token with a one-time pairing code**: mint a code and redeem it on the agent, so it holds a machine identity (a host-bound code keeps the same host row)       |
+| **fleet-secret enrollment** (`MULLION_ENROLLMENT_SECRET`) | **removed** (`POST /api/internal/register` answers 401 and creates no host row)                                                                                      | **Automation tokens** (see "Automation tokens" above) or the **Add host** pairing flow, which mint one-off pairing codes                                                            |
 
 **How to move a host that is already on the list.** The row menu's _Re-pair_
 entry is available for these hosts in Settings → Hosts:
@@ -535,17 +493,17 @@ kinds. At startup, the primary logs one warning per process listing any hosts
 with a non-null `deprecatedKind` (and still logs a warning if
 `MULLION_ENROLLMENT_SECRET` is set in `.env` or the environment).
 
-**What keeps working in this release.** Every existing host row keeps working:
-its renewals, its outbound channel, and a pre-provisioned host claiming its own
-row with its per-host token (`claimHost`). What is already gone is creating new
-hosts via `POST /api/hosts` (404) or `MULLION_ENROLLMENT_SECRET` (401). Mint a
+**What keeps working in this release.** Every existing host row with a machine
+identity keeps working: its renewals and its outbound channel. What is already
+gone is creating new hosts via `POST /api/hosts` (404) or
+`MULLION_ENROLLMENT_SECRET` (401), a pre-provisioned host claiming its own row
+with its per-host token (refused with `401`, issue #3617), and rotating that
+token (the _Rotate token_ endpoint now answers `404`). Mint a
 one-time pairing code instead (_Add host_ → **Generate pairing code**, or an
 automation token) and redeem it on the agent.
 
 **What stops working in the next release.** The release after this one removes:
 
-- **Per-host-token claims** (`claimHost`)
-- **`POST /api/hosts/:id/rotate-token`**
 - **Inbound dialling** by the primary of a stored `baseUrl`
 - **The static `MULLION_AGENT_TOKEN` gate**
 
@@ -2464,15 +2422,15 @@ the Settings hover also gives the primary's version. The
 `baseUrl`, no machine identity and no revoked identity; `deprecatedKind` says
 which legacy path a host is on (`"legacy-agent"`, `"manual-token"`, or `null`).
 An older row that a newer registration replaced is not flagged (it shows as a
-possible duplicate instead). The server logs the "legacy agent registered"
-notice once per host per process, not on every renewal.
+possible duplicate instead).
 
 **Fix.** Upgrade the agent to v0.3.59 or later and restart it. It then
 registers with a machine identity and dials out to `MULLION_PRIMARY_URL`; the
 flag clears on its own. If the agent already reports v0.3.59 or later and is
 flagged anyway, it has never registered (no `MULLION_PRIMARY_URL`, or its state
-file was lost): set `MULLION_PRIMARY_URL` in its `.env` and restart it — the
-hover text says which case applies. Remove `MULLION_AGENT_ADVERTISE_URL` and leave `HOST`
+file was lost): an agent without a machine identity cannot register, so restarting
+it does not help — pair it from Settings → Hosts (_Re-pair_ keeps its row, _Add
+host_ makes a new one) — the hover text says which case applies. Remove `MULLION_AGENT_ADVERTISE_URL` and leave `HOST`
 on loopback if you want it outbound-only. The primary's `MULLION_PRIMARY_URL`
 must be reachable from wherever the agent roams.
 

@@ -9,12 +9,6 @@ export const createHostsSlice: StateCreator<DashboardState, [], [], HostsSlice> 
     set({ hosts: await api.listHosts() });
   },
 
-  rotateHostToken: async (id) => {
-    const { token } = await api.rotateHostToken(id);
-    await get().refreshHosts();
-    return token;
-  },
-
   revokeHost: async (id) => {
     await api.revokeHost(id);
     await get().refreshHosts();
