@@ -741,7 +741,7 @@ export async function projectsRoute(app: FastifyInstance) {
           try {
             const client = getRemoteHostClient(app, row.hostId);
             [currentBranch, ruleFiles] = await Promise.all([
-              client.resolveGitBranch(row.cwd).catch((err: unknown) => {
+              client.git.branch(row.cwd).catch((err: unknown) => {
                 app.log.warn(
                   { hostId: row.hostId, projectId: row.id, err },
                   "host unreachable, currentBranch unavailable",

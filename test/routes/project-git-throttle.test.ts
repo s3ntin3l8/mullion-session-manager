@@ -18,7 +18,8 @@ import { resetHostWarnThrottle, warnHostThrottled } from "../../src/services/hos
 const MSG_DIFF_STATS = "batch git-diff-stats: remote host unavailable, omitting";
 const MSG_REFS = "batch git-refs: remote host unavailable for branches, omitting";
 
-type Client = Record<string, ReturnType<typeof vi.fn>>;
+// The git calls live on the client's `git` facet.
+type Client = { git: Record<string, ReturnType<typeof vi.fn>> };
 
 function stubClient(client: Client) {
   return vi
@@ -66,9 +67,11 @@ describe("unreachable-host throttle wiring", () => {
       try {
         const { sessionId } = await seedRemote(app, "ds-host");
         const client: Client = {
-          resolveGitDiffStats: vi
-            .fn()
-            .mockRejectedValue(new HostUnreachableError("ds-host", new Error("down"))),
+          git: {
+            diffStats: vi
+              .fn()
+              .mockRejectedValue(new HostUnreachableError("ds-host", new Error("down"))),
+          },
         };
         stubClient(client);
         const warn = vi.spyOn(app.log, "warn");
@@ -80,12 +83,12 @@ describe("unreachable-host throttle wiring", () => {
         }
         expect(count(warn, MSG_DIFF_STATS)).toBe(1);
 
-        client.resolveGitDiffStats.mockResolvedValue({ isRepo: false });
+        client.git.diffStats.mockResolvedValue({ isRepo: false });
         await app.inject({ method: "GET", url });
         expect(info.mock.calls.filter(([, m]) => m === "host reachable again")).toHaveLength(1);
 
         // Cleared: the next outage warns immediately.
-        client.resolveGitDiffStats.mockRejectedValue(
+        client.git.diffStats.mockRejectedValue(
           new HostUnreachableError("ds-host", new Error("down")),
         );
         await app.inject({ method: "GET", url });
@@ -135,9 +138,11 @@ describe("unreachable-host throttle wiring", () => {
       try {
         const { projectId } = await seedRemote(app, "refs-host");
         const client: Client = {
-          resolveGitBranches: vi
-            .fn()
-            .mockRejectedValue(new HostUnreachableError("refs-host", new Error("down"))),
+          git: {
+            branches: vi
+              .fn()
+              .mockRejectedValue(new HostUnreachableError("refs-host", new Error("down"))),
+          },
         };
         stubClient(client);
         const warn = vi.spyOn(app.log, "warn");
@@ -147,11 +152,11 @@ describe("unreachable-host throttle wiring", () => {
         for (let i = 0; i < 3; i++) await app.inject({ method: "GET", url });
         expect(count(warn, MSG_REFS)).toBe(1);
 
-        client.resolveGitBranches.mockResolvedValue(null);
+        client.git.branches.mockResolvedValue(null);
         await app.inject({ method: "GET", url });
         expect(info.mock.calls.filter(([, m]) => m === "host reachable again")).toHaveLength(1);
 
-        client.resolveGitBranches.mockRejectedValue(
+        client.git.branches.mockRejectedValue(
           new HostUnreachableError("refs-host", new Error("down")),
         );
         await app.inject({ method: "GET", url });

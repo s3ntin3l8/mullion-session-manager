@@ -209,7 +209,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       }
 
       try {
-        return await getRemoteHostClient(app, project.hostId).resolveGitHealth(project.cwd);
+        return await getRemoteHostClient(app, project.hostId).git.health(project.cwd);
       } catch (err) {
         return reply.serviceUnavailable(hostFailMsg(app, project.hostId, err, "the health check"));
       }
@@ -263,7 +263,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
           return await planRepair(project.cwd);
         }
         try {
-          return await getRemoteHostClient(app, project.hostId).resolveGitRepair(project.cwd, {
+          return await getRemoteHostClient(app, project.hostId).git.repair(project.cwd, {
             confirm: false,
           });
         } catch (err) {
@@ -289,7 +289,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
           return outcome;
         }
         try {
-          return await getRemoteHostClient(app, project.hostId).resolveGitRepair(project.cwd, {
+          return await getRemoteHostClient(app, project.hostId).git.repair(project.cwd, {
             confirm: true,
           });
         } catch (err) {
@@ -326,7 +326,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
         }
 
         try {
-          return await getRemoteHostClient(app, project.hostId).resolveGitFetch(project.cwd);
+          return await getRemoteHostClient(app, project.hostId).git.fetch(project.cwd);
         } catch (err) {
           if (replyUnsupportedOnAgent(err, request.query.sessionId, project.hostId, reply))
             return reply;
@@ -388,7 +388,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
         }
 
         try {
-          return await getRemoteHostClient(app, targetHostId).resolveGitPull(targetCwd);
+          return await getRemoteHostClient(app, targetHostId).git.pull(targetCwd);
         } catch (err) {
           if (replyUnsupportedOnAgent(err, sessionId ?? hostId, targetHostId, reply)) return reply;
           return reply.serviceUnavailable(hostFailMsg(app, targetHostId, err, "git pull"));
@@ -511,12 +511,8 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
         const worktrees =
           project.hostId === LOCAL_HOST_ID
             ? await listWorktrees(project.cwd)
-            : ((
-                await getRemoteHostClient(app, project.hostId).resolveGitBranches(
-                  project.cwd,
-                  false,
-                )
-              )?.worktrees ?? null);
+            : ((await getRemoteHostClient(app, project.hostId).git.branches(project.cwd, false))
+                ?.worktrees ?? null);
         // A project may itself be rooted in a linked worktree: that one is
         // the checkout being guarded, not a neighbour to exclude.
         const linked = (worktrees ?? [])
@@ -688,12 +684,8 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
         const worktrees =
           project.hostId === LOCAL_HOST_ID
             ? await listWorktrees(project.cwd)
-            : ((
-                await getRemoteHostClient(app, project.hostId).resolveGitBranches(
-                  project.cwd,
-                  false,
-                )
-              )?.worktrees ?? null);
+            : ((await getRemoteHostClient(app, project.hostId).git.branches(project.cwd, false))
+                ?.worktrees ?? null);
         if (worktrees === null) {
           const unread: GitBranchOpResult = {
             ok: false,

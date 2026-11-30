@@ -198,7 +198,7 @@ describe("request/response over the outbound channel (#2451)", () => {
     [
       "git mutation",
       "/internal/git-commit-wip",
-      (c: RemoteHostClient) => c.resolveCommitWipChanges("/w", "wip"),
+      (c: RemoteHostClient) => c.git.commitWipChanges("/w", "wip"),
     ],
     [
       "upload",

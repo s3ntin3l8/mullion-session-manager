@@ -76,7 +76,7 @@ async function listWorkflowFiles(
     return stats?.workflowFiles ?? "host";
   }
   try {
-    const { stats, baseResolved } = await getRemoteHostClient(app, hostId).resolveGitDiffStats(
+    const { stats, baseResolved } = await getRemoteHostClient(app, hostId).git.diffStats(
       cwd,
       "AUTO",
       { fresh: true },

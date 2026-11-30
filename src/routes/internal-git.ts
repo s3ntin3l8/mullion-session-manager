@@ -87,7 +87,7 @@ export function registerGitRoutes(app: FastifyInstance): void {
   // only auto-JSON-encodes those; a returned string is sent as raw
   // text/plain by default. Explicit content-type + JSON.stringify keeps this
   // a well-formed `RemoteHostClient.request<T>()` response like every other
-  // /internal/* route (see remote-host-client.ts's resolveGitBranch, which
+  // /internal/* route (see remote-host-git.ts's `branch`, which
   // expects to `res.json()` it straight into a `string | null`).
   app.get<{ Querystring: { cwd?: string } }>(
     "/internal/git-branch",

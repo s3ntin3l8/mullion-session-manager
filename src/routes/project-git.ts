@@ -169,7 +169,7 @@ export async function resolveProjectGitBranches(
         ? { branches, worktrees, remoteBranches, defaultBranch }
         : null;
   } else {
-    result = await getRemoteHostClient(app, project.hostId).resolveGitBranches(project.cwd, detail);
+    result = await getRemoteHostClient(app, project.hostId).git.branches(project.cwd, detail);
   }
   if (result && detail) await attachBranchPrState(app, project, result.branches, opts?.freshPrs);
   return result;
@@ -271,7 +271,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
             try {
               const remoteResult = await memoRemote(
                 `status\0${project.hostId}\0${project.cwd}`,
-                () => getRemoteHostClient(app, project.hostId).resolveGitStatus(project.cwd),
+                () => getRemoteHostClient(app, project.hostId).git.status(project.cwd),
               );
               projectOutcome.ok(project.hostId);
               if (!remoteResult.isRepo) {
@@ -322,7 +322,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
             }
             try {
               const remoteResult = await memoRemote(`status\0${target.hostId}\0${target.cwd}`, () =>
-                getRemoteHostClient(app, target.hostId).resolveGitStatus(target.cwd),
+                getRemoteHostClient(app, target.hostId).git.status(target.cwd),
               );
               sessionOutcome.ok(target.hostId);
               if (!remoteResult.isRepo) {
@@ -411,7 +411,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
           try {
             const remoteResult = await memoRemote(
               `diff\0${target.hostId}\0${target.cwd}\0${base ?? ""}`,
-              () => getRemoteHostClient(app, target.hostId).resolveGitDiffStats(target.cwd, base),
+              () => getRemoteHostClient(app, target.hostId).git.diffStats(target.cwd, base),
             );
             outcome.ok(target.hostId);
             if (!remoteResult.isRepo) {
@@ -629,7 +629,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
 
       if (target.hostId !== LOCAL_HOST_ID) {
         try {
-          const remoteResult = await getRemoteHostClient(app, target.hostId).resolveGitFileDiff(
+          const remoteResult = await getRemoteHostClient(app, target.hostId).git.fileDiff(
             target.cwd,
             filePath,
             base,
@@ -709,7 +709,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
 
       let remoteResult: GitStatusResult;
       try {
-        remoteResult = await getRemoteHostClient(app, project.hostId).resolveGitStatus(project.cwd);
+        remoteResult = await getRemoteHostClient(app, project.hostId).git.status(project.cwd);
       } catch (err) {
         app.log.warn({ hostId: project.hostId, err }, "host unreachable, git status unavailable");
         return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);

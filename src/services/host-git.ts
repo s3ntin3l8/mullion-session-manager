@@ -197,7 +197,7 @@ export function resolveHostGitBranch(
   cwd: string,
 ): Promise<HostGitResult<string | null>> {
   return viaGit(app, hostId, async (client) => {
-    const branch = await client.resolveGitBranch(cwd);
+    const branch = await client.git.branch(cwd);
     // The agent's /internal/git-branch allows a detached HEAD, reported as a
     // 7-char SHA; that is not a branch (the local read passes allowDetached:
     // false for the same reason).
@@ -223,7 +223,7 @@ export async function resolveHostGitStatus(
     const status = await getGitStatus(cwd, { forceFresh: true });
     return { ok: true, value: { isRepo: true, status } };
   }
-  return viaGit(app, hostId, (client) => client.resolveGitStatus(cwd, { fresh: true }));
+  return viaGit(app, hostId, (client) => client.git.status(cwd, { fresh: true }));
 }
 
 /**
@@ -243,7 +243,7 @@ export async function resolveHostBranches(
     return { ok: true, value: (await listBranches(cwd, { detail: true })) ?? [] };
   }
   return viaGit(app, hostId, async (client) => {
-    const result = await client.resolveGitBranches(cwd, true);
+    const result = await client.git.branches(cwd, true);
     return result?.branches ?? [];
   });
 }
@@ -265,7 +265,7 @@ export async function resolveHostBaseRef(
     const sha = await resolveCommitSha(cwd, baseRef);
     return { ok: true, value: { baseRef, sha, fetched } };
   }
-  return viaGit(app, hostId, (client) => client.resolveHostBaseRef(cwd));
+  return viaGit(app, hostId, (client) => client.git.baseRef(cwd));
 }
 
 /**
@@ -275,7 +275,7 @@ export async function resolveHostBaseRef(
  * `task.worktreePath`), never the bare project root. The token crosses the
  * wire exactly once for a remote host, over the same signed, IP-pinned
  * channel every other internal proxy call already uses — see
- * RemoteHostClient.resolvePushBranch's own comment on why it's never logged.
+ * RemoteHostClient.git.pushBranch's own comment on why it's never logged.
  */
 export async function pushHostBranch(
   app: FastifyInstance,
@@ -288,7 +288,7 @@ export async function pushHostBranch(
     const value = await pushBranch(cwd, branch, token);
     return { ok: true, value };
   }
-  return viaGit(app, hostId, (client) => client.resolvePushBranch(cwd, branch, token));
+  return viaGit(app, hostId, (client) => client.git.pushBranch(cwd, branch, token));
 }
 
 /**
@@ -316,14 +316,14 @@ export async function cloneHostCheckout(
   if (hostId === LOCAL_HOST_ID) {
     return { ok: true, value: await cloneCheckout(app, { ...opts, token }) };
   }
-  return viaGit(app, hostId, (client) => client.resolveGitClone(opts.url, opts.name, token));
+  return viaGit(app, hostId, (client) => client.git.clone(opts.url, opts.name, token));
 }
 
 /**
  * Best-effort unified diff for a single file against HEAD, on whichever
  * host owns `cwd` — `getFileDiff` locally, the ALREADY-EXISTING
  * `/internal/git-file-diff` route (issue #262, via
- * `client.resolveGitFileDiff`) remotely. Unlike this module's other
+ * `client.git.fileDiff`) remotely. Unlike this module's other
  * dispatchers, the remote route/client pair here predates issue #895 — this
  * just adds the missing `host-git.ts`-shaped wrapper so
  * routes/project-setup.ts's scaffold preview can get a per-file diff
@@ -342,7 +342,7 @@ export async function resolveHostFileDiff(
     return { ok: true, value: await getFileDiff(cwd, filePath) };
   }
   return viaGit(app, hostId, async (client) => {
-    const { patch } = await client.resolveGitFileDiff(cwd, filePath);
+    const { patch } = await client.git.fileDiff(cwd, filePath);
     return patch;
   });
 }
@@ -375,7 +375,7 @@ export async function commitHostWipChanges(
   if (hostId === LOCAL_HOST_ID) {
     return { ok: true, value: await commitWipChanges(cwd, message, identity) };
   }
-  return viaGit(app, hostId, (client) => client.resolveCommitWipChanges(cwd, message, identity));
+  return viaGit(app, hostId, (client) => client.git.commitWipChanges(cwd, message, identity));
 }
 
 /**
@@ -395,7 +395,7 @@ export async function resyncHostStaleWorktree(
   if (hostId === LOCAL_HOST_ID) {
     return { ok: true, value: await resyncStaleWorktree(cwd, branch) };
   }
-  return viaGit(app, hostId, (client) => client.resolveResyncStaleWorktree(cwd, branch));
+  return viaGit(app, hostId, (client) => client.git.resyncStaleWorktree(cwd, branch));
 }
 
 /**
@@ -448,7 +448,7 @@ export async function ensureHostBranch(
   if (hostId === LOCAL_HOST_ID) {
     return { ok: true, value: await ensureLocalBranch(cwd, branch, opts) };
   }
-  return viaGit(app, hostId, (client) => client.ensureGitBranch(cwd, branch, opts));
+  return viaGit(app, hostId, (client) => client.git.ensureBranch(cwd, branch, opts));
 }
 
 /**
@@ -469,7 +469,7 @@ export async function clearHostStalePreviewWorktree(
   return viaRemote(
     app,
     hostId,
-    (client) => client.resolveClearStalePreviewWorktree(cwd, worktreePath),
+    (client) => client.git.clearStalePreviewWorktree(cwd, worktreePath),
     "git-worktrees",
   );
 }
@@ -499,7 +499,7 @@ export async function allocateHostPreviewPort(
  * owns it — `parseGitRemote(cwd)` locally (uncaught: a throwing
  * `parseGitRemote` is a real bug, not a "host unreachable" condition, so it
  * propagates same as every other local branch in this module), the agent's
- * `resolveGitHubRepo(cwd)` remotely via the shared `viaRemote` dispatch.
+ * `git.githubRepo(cwd)` remotely via the shared `viaRemote` dispatch.
  * `value: null` means "no github.com remote configured", not an error —
  * `ok: false` is reserved for "couldn't determine this at all" (host
  * unreachable / doesn't support the route yet).
@@ -518,7 +518,7 @@ export async function resolveRepoRefResult(
   if (project.hostId === LOCAL_HOST_ID) {
     return { ok: true, value: parseGitRemote(project.cwd) };
   }
-  return viaGit(app, project.hostId, (client) => client.resolveGitHubRepo(project.cwd));
+  return viaGit(app, project.hostId, (client) => client.git.githubRepo(project.cwd));
 }
 
 /**
@@ -555,7 +555,7 @@ export function resolveHostGitLog(
   opts: { worktree?: string; skip: number; limit: number; scope: "all" | "head" },
 ): Promise<HostGitResult<HostHistoryValue<CommitLogEntry[] | null>>> {
   return viaGit(app, hostId, async (client) => {
-    const r = await client.resolveGitLog(cwd, opts);
+    const r = await client.git.log(cwd, opts);
     return r.forbidden ? { forbidden: true } : { forbidden: false, value: r.commits };
   });
 }
@@ -568,7 +568,7 @@ export function resolveHostGitCommit(
   worktree?: string,
 ): Promise<HostGitResult<HostHistoryValue<CommitDetail | null>>> {
   return viaGit(app, hostId, async (client) => {
-    const r = await client.resolveGitCommit(cwd, sha, worktree);
+    const r = await client.git.commit(cwd, sha, worktree);
     return r.forbidden ? { forbidden: true } : { forbidden: false, value: r.detail };
   });
 }
@@ -582,7 +582,7 @@ export function resolveHostGitCommitFile(
   worktree?: string,
 ): Promise<HostGitResult<HostHistoryValue<string | null>>> {
   return viaGit(app, hostId, async (client) => {
-    const r = await client.resolveGitCommitFile(cwd, sha, filePath, worktree);
+    const r = await client.git.commitFile(cwd, sha, filePath, worktree);
     return r.forbidden ? { forbidden: true } : { forbidden: false, value: r.patch };
   });
 }

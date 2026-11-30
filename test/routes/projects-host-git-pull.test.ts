@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { spyOnRemoteGit } from "../helpers/remote-git-spy.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { projects } from "../../src/db/schema.js";
-import { HostRequestError, RemoteHostClient } from "../../src/services/remote-host-client.js";
+import { HostRequestError } from "../../src/services/remote-host-client.js";
 import { isCloneBusy, markCloneBusy, releaseClone } from "../../src/services/git-clone-busy.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
@@ -68,14 +69,12 @@ describe("host-targeted project git pull", () => {
 
   it("pulls the extra host's own checkout, claiming only that clone until completion", async () => {
     markCloneBusy(primary, primaryPath);
-    const remote = vi
-      .spyOn(RemoteHostClient.prototype, "resolveGitPull")
-      .mockImplementation(function (this: unknown, cwd: string) {
-        expect((this as { hostId: string }).hostId).toBe(extra);
-        expect(cwd).toBe(extraPath);
-        expect(isCloneBusy(extra, extraPath)).toBe(true);
-        return Promise.resolve({ pulled: true });
-      });
+    const remote = spyOnRemoteGit("pull").mockImplementation(function (this: unknown, cwd: string) {
+      expect((this as { hostId: string }).hostId).toBe(extra);
+      expect(cwd).toBe(extraPath);
+      expect(isCloneBusy(extra, extraPath)).toBe(true);
+      return Promise.resolve({ pulled: true });
+    });
     const res = await pull(`?hostId=${extra}`);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ pulled: true });
@@ -85,12 +84,10 @@ describe("host-targeted project git pull", () => {
   });
 
   it("keeps the primary checkout as the default and when explicitly selected", async () => {
-    const remote = vi
-      .spyOn(RemoteHostClient.prototype, "resolveGitPull")
-      .mockImplementation(function (this: unknown) {
-        expect((this as { hostId: string }).hostId).toBe(primary);
-        return Promise.resolve({ pulled: false, reason: "already-up-to-date" });
-      });
+    const remote = spyOnRemoteGit("pull").mockImplementation(function (this: unknown) {
+      expect((this as { hostId: string }).hostId).toBe(primary);
+      return Promise.resolve({ pulled: false, reason: "already-up-to-date" });
+    });
     for (const query of ["", `?hostId=${primary}`]) {
       expect((await pull(query)).statusCode).toBe(200);
     }
@@ -100,7 +97,7 @@ describe("host-targeted project git pull", () => {
   it.each(["unknown-host", "toString", "__proto__", ""])(
     "rejects an unlisted host %s",
     async (hostId) => {
-      const remote = vi.spyOn(RemoteHostClient.prototype, "resolveGitPull");
+      const remote = spyOnRemoteGit("pull");
       const res = await pull(`?hostId=${hostId}`);
       expect(res.statusCode).toBe(400);
       expect(remote).not.toHaveBeenCalled();
@@ -108,14 +105,14 @@ describe("host-targeted project git pull", () => {
   );
 
   it("rejects ambiguous session and host targeting", async () => {
-    const remote = vi.spyOn(RemoteHostClient.prototype, "resolveGitPull");
+    const remote = spyOnRemoteGit("pull");
     expect((await pull(`?hostId=${extra}&sessionId=1`)).statusCode).toBe(400);
     expect(remote).not.toHaveBeenCalled();
   });
 
   it("refuses a busy target clone even when the primary clone is free", async () => {
     markCloneBusy(extra, extraPath);
-    const remote = vi.spyOn(RemoteHostClient.prototype, "resolveGitPull");
+    const remote = spyOnRemoteGit("pull");
     expect((await pull(`?hostId=${extra}`)).statusCode).toBe(409);
     expect(remote).not.toHaveBeenCalled();
     expect(isCloneBusy(extra, extraPath)).toBe(true);
@@ -130,9 +127,7 @@ describe("host-targeted project git pull", () => {
   });
 
   it("reports an old target agent as unsupported and releases its clone", async () => {
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitPull").mockRejectedValue(
-      new HostRequestError(extra, 404, ""),
-    );
+    spyOnRemoteGit("pull").mockRejectedValue(new HostRequestError(extra, 404, ""));
     const res = await pull(`?hostId=${extra}`);
     expect(res.statusCode).toBe(501);
     expect(res.json()).toMatchObject({

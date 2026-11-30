@@ -576,7 +576,7 @@ describe("previews route (issue #28)", () => {
       vi.spyOn(
         await import("../../src/services/remote-host-client.js"),
         "getRemoteHostClient",
-      ).mockReturnValue({ resolveGitBranch: async () => "abc1234" } as never);
+      ).mockReturnValue({ git: { branch: async () => "abc1234" } } as never);
       const detachedRemote = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
       expect(detachedRemote.json().branch).toBeNull();
       vi.restoreAllMocks();

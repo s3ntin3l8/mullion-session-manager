@@ -120,16 +120,16 @@ describe("review-request: the session's branch is read on the session's host (#3
     });
 
   it("reads a local project's session branch on the remote host, at the mapped path", async () => {
-    const resolveGitStatus = vi.fn(async () => ({
+    const gitStatus = vi.fn(async () => ({
       isRepo: true,
       status: { branch: "feat/placed" },
     }));
-    mocks.getRemoteHostClient.mockReturnValue({ resolveGitStatus });
+    mocks.getRemoteHostClient.mockReturnValue({ git: { status: gitStatus } });
     const id = placed("local", { "mac-agent": "/Users/me/Projects/app" }, "mac-agent");
     const res = await post(id);
     expect(res.statusCode).toBe(404);
     expect(mocks.getRemoteHostClient).toHaveBeenCalledWith(expect.anything(), "mac-agent");
-    expect(resolveGitStatus).toHaveBeenCalledWith("/Users/me/Projects/app");
+    expect(gitStatus).toHaveBeenCalledWith("/Users/me/Projects/app");
     expect(mocks.getGitStatus).not.toHaveBeenCalled();
     expect(mocks.findPullRequestByHead).toHaveBeenCalledWith(
       "ghs_token",
@@ -140,11 +140,11 @@ describe("review-request: the session's branch is read on the session's host (#3
   });
 
   it("prefers the session's own cwd over the project's mapped path on the remote host", async () => {
-    const resolveGitStatus = vi.fn(async () => ({
+    const gitStatus = vi.fn(async () => ({
       isRepo: true,
       status: { branch: "feat/worktree" },
     }));
-    mocks.getRemoteHostClient.mockReturnValue({ resolveGitStatus });
+    mocks.getRemoteHostClient.mockReturnValue({ git: { status: gitStatus } });
     const id = placed(
       "local",
       { "mac-agent": "/Users/me/Projects/app" },
@@ -153,9 +153,7 @@ describe("review-request: the session's branch is read on the session's host (#3
     );
     const res = await post(id);
     expect(res.statusCode).toBe(404);
-    expect(resolveGitStatus).toHaveBeenCalledWith(
-      "/Users/me/Projects/app/.mullion-worktrees/session-7",
-    );
+    expect(gitStatus).toHaveBeenCalledWith("/Users/me/Projects/app/.mullion-worktrees/session-7");
     expect(mocks.findPullRequestByHead).toHaveBeenCalledWith(
       "ghs_token",
       "acme",

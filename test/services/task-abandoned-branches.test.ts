@@ -169,7 +169,7 @@ describe("the remote agent is told which branches are abandoned (#3229)", () => 
     const tunnel = await import("../../src/services/agent-channel-tunnel.js");
     const spy = vi.spyOn(tunnel, "requestViaChannel").mockResolvedValue({ cleared: true });
     try {
-      await client().resolveClearOrphanedTaskWorktree("/w", "/w/a", "mullion/task-1-a", [
+      await client().git.clearOrphanedTaskWorktree("/w", "/w/a", "mullion/task-1-a", [
         "mullion/task-1-a",
       ]);
       const init = spy.mock.calls[0][3] as RequestInit;
@@ -184,7 +184,7 @@ describe("the remote agent is told which branches are abandoned (#3229)", () => 
     const tunnel = await import("../../src/services/agent-channel-tunnel.js");
     const spy = vi.spyOn(tunnel, "requestViaChannel").mockResolvedValue({ cleared: true });
     try {
-      await client().resolveClearOrphanedTaskWorktree("/w", "/w/a", "mullion/task-1-a");
+      await client().git.clearOrphanedTaskWorktree("/w", "/w/a", "mullion/task-1-a");
       const init = spy.mock.calls[0][3] as RequestInit;
       const body = JSON.parse(String(init.body));
       expect(body.abandonedBranchNames).toBeUndefined();
@@ -196,21 +196,20 @@ describe("the remote agent is told which branches are abandoned (#3229)", () => 
 
 describe("the remote backend hands the abandoned names to the agent (#3229)", () => {
   it("passes them on with the branch it is clearing", async () => {
-    const resolveClearOrphanedTaskWorktree = vi.fn().mockResolvedValue({ cleared: true });
+    const clearOrphan = vi.fn().mockResolvedValue({ cleared: true });
     vi.spyOn(remoteHostClientModule, "getRemoteHostClient").mockReturnValue({
-      resolveClearOrphanedTaskWorktree,
+      git: {
+        clearOrphanedTaskWorktree: clearOrphan,
+      },
     } as never);
     try {
       const backend = resolveBackend({} as never, "h1");
       await backend.clearOrphanedTaskWorktree("/w", "/w/a", "mullion/task-1-a", {
         abandonedBranchNames: ["mullion/task-1-a"],
       });
-      expect(resolveClearOrphanedTaskWorktree).toHaveBeenCalledWith(
-        "/w",
-        "/w/a",
+      expect(clearOrphan).toHaveBeenCalledWith("/w", "/w/a", "mullion/task-1-a", [
         "mullion/task-1-a",
-        ["mullion/task-1-a"],
-      );
+      ]);
     } finally {
       vi.restoreAllMocks();
     }

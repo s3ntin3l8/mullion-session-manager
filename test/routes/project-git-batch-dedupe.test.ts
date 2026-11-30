@@ -10,7 +10,8 @@ import { HostUnreachableError } from "../../src/services/remote-host-errors.js";
 import * as remoteHostClient from "../../src/services/remote-host-client.js";
 import { resetHostWarnThrottle } from "../../src/services/host-warn-throttle.js";
 
-type Client = Record<string, ReturnType<typeof vi.fn>>;
+// The git calls live on the client's `git` facet.
+type Client = { git: Record<string, ReturnType<typeof vi.fn>> };
 
 function stubClient(client: Client) {
   return vi
@@ -60,7 +61,7 @@ describe("batch git routes: one remote call per (host, cwd)", () => {
     const app = await buildApp();
     try {
       const ids = await seed(app, ["/remote/a", "/remote/a", "/remote/a", "/remote/b"]);
-      const client: Client = { resolveGitStatus: vi.fn().mockResolvedValue(STATUS) };
+      const client: Client = { git: { status: vi.fn().mockResolvedValue(STATUS) } };
       stubClient(client);
       const res = await app.inject({
         method: "GET",
@@ -68,8 +69,8 @@ describe("batch git routes: one remote call per (host, cwd)", () => {
       });
       const body = res.json() as { sessions: Record<string, unknown> };
       expect(Object.keys(body.sessions)).toHaveLength(4);
-      expect(client.resolveGitStatus).toHaveBeenCalledTimes(2);
-      expect(client.resolveGitStatus.mock.calls.map(([cwd]) => cwd).sort()).toEqual([
+      expect(client.git.status).toHaveBeenCalledTimes(2);
+      expect(client.git.status.mock.calls.map(([cwd]) => cwd).sort()).toEqual([
         "/remote/a",
         "/remote/b",
       ]);
@@ -87,7 +88,7 @@ describe("batch git routes: one remote call per (host, cwd)", () => {
         .from(sessions)
         .where(eq(sessions.id, ids[0]))
         .get()!.projectId;
-      const client: Client = { resolveGitStatus: vi.fn().mockResolvedValue(STATUS) };
+      const client: Client = { git: { status: vi.fn().mockResolvedValue(STATUS) } };
       stubClient(client);
       const res = await app.inject({
         method: "GET",
@@ -96,7 +97,7 @@ describe("batch git routes: one remote call per (host, cwd)", () => {
       const body = res.json() as { projects: Record<string, unknown>; sessions: object };
       expect(Object.keys(body.projects)).toHaveLength(1);
       expect(Object.keys(body.sessions)).toHaveLength(2);
-      expect(client.resolveGitStatus).toHaveBeenCalledTimes(1);
+      expect(client.git.status).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
     }
@@ -106,14 +107,14 @@ describe("batch git routes: one remote call per (host, cwd)", () => {
     const app = await buildApp();
     try {
       const ids = await seed(app, ["/remote/a", "/remote/a", "/remote/a"]);
-      const client: Client = { resolveGitDiffStats: vi.fn().mockResolvedValue(DIFF) };
+      const client: Client = { git: { diffStats: vi.fn().mockResolvedValue(DIFF) } };
       stubClient(client);
       const res = await app.inject({
         method: "GET",
         url: `/api/projects/git-diff-stats?sessionIds=${ids.join(",")}&base=AUTO`,
       });
       expect(Object.keys(res.json() as object)).toHaveLength(3);
-      expect(client.resolveGitDiffStats).toHaveBeenCalledTimes(1);
+      expect(client.git.diffStats).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
     }
@@ -124,12 +125,14 @@ describe("batch git routes: one remote call per (host, cwd)", () => {
     try {
       const ids = await seed(app, ["/remote/a", "/remote/a", "/remote/a"]);
       const client: Client = {
-        resolveGitStatus: vi
-          .fn()
-          .mockRejectedValue(new HostUnreachableError("dd-host-x", new Error("down"))),
-        resolveGitDiffStats: vi
-          .fn()
-          .mockRejectedValue(new HostUnreachableError("dd-host-x", new Error("down"))),
+        git: {
+          status: vi
+            .fn()
+            .mockRejectedValue(new HostUnreachableError("dd-host-x", new Error("down"))),
+          diffStats: vi
+            .fn()
+            .mockRejectedValue(new HostUnreachableError("dd-host-x", new Error("down"))),
+        },
       };
       stubClient(client);
       const statuses = await app.inject({
@@ -142,8 +145,8 @@ describe("batch git routes: one remote call per (host, cwd)", () => {
         url: `/api/projects/git-diff-stats?sessionIds=${ids.join(",")}`,
       });
       expect(diffs.json()).toEqual({});
-      expect(client.resolveGitStatus).toHaveBeenCalledTimes(1);
-      expect(client.resolveGitDiffStats).toHaveBeenCalledTimes(1);
+      expect(client.git.status).toHaveBeenCalledTimes(1);
+      expect(client.git.diffStats).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
     }

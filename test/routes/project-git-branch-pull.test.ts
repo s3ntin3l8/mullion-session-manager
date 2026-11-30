@@ -4,6 +4,7 @@
 // the branch where it was. Real temporary repositories, never this repo.
 
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { spyOnRemoteGit } from "../helpers/remote-git-spy.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,7 +14,7 @@ import { buildApp } from "../../src/app.js";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
 import { gitEnv } from "../../src/services/git-env.js";
 import { isCloneBusy, markCloneBusy, releaseClone } from "../../src/services/git-clone-busy.js";
-import { HostRequestError, RemoteHostClient } from "../../src/services/remote-host-client.js";
+import { HostRequestError } from "../../src/services/remote-host-client.js";
 
 const git = (cwd: string, args: string[]) =>
   execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() }).toString().trim();
@@ -281,14 +282,15 @@ describe("POST /api/projects/:id/git-branch-pull (issue #3068)", () => {
       const app = await buildApp();
       try {
         const id = await remoteProject(app, "pull-agent");
-        vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue({
+        spyOnRemoteGit("branches").mockResolvedValue({
           branches: [],
           worktrees: [{ path: "/x", branch: "main", isMain: true, head: "abc" }],
           remoteBranches: [],
         } as never);
-        const run = vi
-          .spyOn(RemoteHostClient.prototype, "resolveGitBranchPull")
-          .mockResolvedValue({ ok: true, detail: "origin/feature" });
+        const run = spyOnRemoteGit("branchPull").mockResolvedValue({
+          ok: true,
+          detail: "origin/feature",
+        });
         expect((await pull(app, id, "feature")).json()).toEqual({
           ok: true,
           detail: "origin/feature",
@@ -305,8 +307,8 @@ describe("POST /api/projects/:id/git-branch-pull (issue #3068)", () => {
       const app = await buildApp();
       try {
         const id = await remoteProject(app, "pull-agent-nolist");
-        vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue(null);
-        const run = vi.spyOn(RemoteHostClient.prototype, "resolveGitBranchPull");
+        spyOnRemoteGit("branches").mockResolvedValue(null);
+        const run = spyOnRemoteGit("branchPull");
         expect((await pull(app, id, "feature")).json()).toMatchObject({
           ok: false,
           reason: "failed",
@@ -323,12 +325,12 @@ describe("POST /api/projects/:id/git-branch-pull (issue #3068)", () => {
       const app = await buildApp();
       try {
         const id = await remoteProject(app, "pull-agent-old");
-        vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue({
+        spyOnRemoteGit("branches").mockResolvedValue({
           branches: [],
           worktrees: [],
           remoteBranches: [],
         } as never);
-        vi.spyOn(RemoteHostClient.prototype, "resolveGitBranchPull").mockRejectedValue(
+        spyOnRemoteGit("branchPull").mockRejectedValue(
           new HostRequestError("pull-agent-old", 404, ""),
         );
         const res = await pull(app, id, "feature");

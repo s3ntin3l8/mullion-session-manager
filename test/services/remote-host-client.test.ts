@@ -293,7 +293,7 @@ describe("RemoteHostClient", () => {
 
   it("resolves a remote project's github owner/repo via /internal/github-repo (issue #27)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { owner: "o", repo: "r" }));
-    await expect(client().resolveGitHubRepo("/x/y")).resolves.toEqual({ owner: "o", repo: "r" });
+    await expect(client().git.githubRepo("/x/y")).resolves.toEqual({ owner: "o", repo: "r" });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/github-repo?cwd=%2Fx%2Fy",
       expect.objectContaining({}),
@@ -302,12 +302,12 @@ describe("RemoteHostClient", () => {
 
   it("resolves null when the agent finds no github.com remote", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, null));
-    await expect(client().resolveGitHubRepo("/x/y")).resolves.toBeNull();
+    await expect(client().git.githubRepo("/x/y")).resolves.toBeNull();
   });
 
   it("resolves a remote project's current branch via /internal/git-branch (issue #96)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, "main"));
-    await expect(client().resolveGitBranch("/x/y")).resolves.toBe("main");
+    await expect(client().git.branch("/x/y")).resolves.toBe("main");
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-branch?cwd=%2Fx%2Fy",
       expect.objectContaining({}),
@@ -488,18 +488,18 @@ describe("RemoteHostClient", () => {
     // "not a repo" apart from "repo exists but git status failed
     // transiently" for a remote host too.
     fetchMock.mockResolvedValue(jsonResponse(200, { isRepo: true, status }));
-    await expect(client().resolveGitStatus("/x/y")).resolves.toEqual({ isRepo: true, status });
+    await expect(client().git.status("/x/y")).resolves.toEqual({ isRepo: true, status });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-status?cwd=%2Fx%2Fy",
       expect.objectContaining({}),
     );
   });
 
-  describe("resolveGitStatus problem passthrough (issue #1612)", () => {
+  describe("git.status problem passthrough (issue #1612)", () => {
     it("passes a valid problem through", async () => {
       const problem = { reason: "bare-repo", message: "bare" };
       fetchMock.mockResolvedValue(jsonResponse(200, { isRepo: true, status: null, problem }));
-      await expect(client().resolveGitStatus("/x")).resolves.toEqual({
+      await expect(client().git.status("/x")).resolves.toEqual({
         isRepo: true,
         status: null,
         problem,
@@ -514,7 +514,7 @@ describe("RemoteHostClient", () => {
           problem: { reason: "nope", message: "x" },
         }),
       );
-      await expect(client().resolveGitStatus("/x")).resolves.toEqual({
+      await expect(client().git.status("/x")).resolves.toEqual({
         isRepo: true,
         status: null,
       });
@@ -526,7 +526,7 @@ describe("RemoteHostClient", () => {
           problem: { reason: "failed", message: "y".repeat(1000) },
         }),
       );
-      const result = await client().resolveGitStatus("/x");
+      const result = await client().git.status("/x");
       expect(result.problem?.message).toHaveLength(300);
     });
   });
@@ -534,7 +534,7 @@ describe("RemoteHostClient", () => {
   // #484 — opts.fresh appends &fresh=1 and requests the same cache-bypassing
   // read task-promote.ts's dirty-tree gate needs; every other caller omits
   // it and keeps the cached read (unchanged from the test right above).
-  it("resolveGitStatus({fresh:true}) appends &fresh=1", async () => {
+  it("git.status({fresh:true}) appends &fresh=1", async () => {
     const status = {
       branch: "main",
       hash: "abc1234",
@@ -545,7 +545,7 @@ describe("RemoteHostClient", () => {
       hasConflicts: false,
     };
     fetchMock.mockResolvedValue(jsonResponse(200, { isRepo: true, status }));
-    await expect(client().resolveGitStatus("/x/y", { fresh: true })).resolves.toEqual({
+    await expect(client().git.status("/x/y", { fresh: true })).resolves.toEqual({
       isRepo: true,
       status,
     });
@@ -556,9 +556,9 @@ describe("RemoteHostClient", () => {
   });
 
   describe("#484 — task-git proxy methods (host-git.ts's remote branch)", () => {
-    it("resolveHostBaseRef hits /internal/git-base-ref and returns { baseRef, sha } verbatim", async () => {
+    it("git.baseRef hits /internal/git-base-ref and returns { baseRef, sha } verbatim", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { baseRef: "origin/main", sha: "deadbeef" }));
-      await expect(client().resolveHostBaseRef("/x/y")).resolves.toEqual({
+      await expect(client().git.baseRef("/x/y")).resolves.toEqual({
         baseRef: "origin/main",
         sha: "deadbeef",
       });
@@ -568,11 +568,11 @@ describe("RemoteHostClient", () => {
       );
     });
 
-    it("resolvePushBranch POSTs {cwd, branch, token} to /internal/git-push and returns the PushResult", async () => {
+    it("git.pushBranch POSTs {cwd, branch, token} to /internal/git-push and returns the PushResult", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
-      await expect(
-        client().resolvePushBranch("/x/y", "mullion/task-1", "ghp_token"),
-      ).resolves.toEqual({ ok: true });
+      await expect(client().git.pushBranch("/x/y", "mullion/task-1", "ghp_token")).resolves.toEqual(
+        { ok: true },
+      );
       expect(fetchMock).toHaveBeenCalledWith(
         "http://example.invalid:1234/internal/git-push",
         expect.objectContaining({
@@ -582,13 +582,13 @@ describe("RemoteHostClient", () => {
       );
     });
 
-    it("resolveGitClone POSTs {url, name, token} to /internal/git-clone with a request timeout above the agent's clone budget", async () => {
+    it("git.clone POSTs {url, name, token} to /internal/git-clone with a request timeout above the agent's clone budget", async () => {
       const timeout = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockImplementation(async () =>
         jsonResponse(200, { ok: true, cwd: "/r/w", defaultBranch: "main", reused: false }),
       );
       try {
-        await expect(client().resolveGitClone("https://h/o/w.git", "w", "tok")).resolves.toEqual({
+        await expect(client().git.clone("https://h/o/w.git", "w", "tok")).resolves.toEqual({
           ok: true,
           cwd: "/r/w",
           defaultBranch: "main",
@@ -602,7 +602,7 @@ describe("RemoteHostClient", () => {
           }),
         );
         expect(timeout).toHaveBeenCalledWith(GIT_CLONE_TIMEOUT_MS + 60_000);
-        await client().resolveGitClone("https://h/o/w.git", "w");
+        await client().git.clone("https://h/o/w.git", "w");
         expect(fetchMock).toHaveBeenLastCalledWith(
           expect.any(String),
           expect.objectContaining({
@@ -801,11 +801,11 @@ describe("RemoteHostClient", () => {
       const defaultTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       timeoutSpy.mockClear();
-      await client().resolvePushBranch("/x", "mullion/task-1", "tok");
+      await client().git.pushBranch("/x", "mullion/task-1", "tok");
       const pushTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       timeoutSpy.mockClear();
-      await client().resolveHostBaseRef("/x");
+      await client().git.baseRef("/x");
       const baseRefTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       timeoutSpy.mockClear();
@@ -813,7 +813,7 @@ describe("RemoteHostClient", () => {
       const resumeTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       timeoutSpy.mockClear();
-      await client().resolveGitStatus("/x", { fresh: true });
+      await client().git.status("/x", { fresh: true });
       const freshStatusTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       expect(pushTimeout).toBeGreaterThan(defaultTimeout);
@@ -891,17 +891,17 @@ describe("RemoteHostClient", () => {
       timeoutSpy.mockRestore();
     });
 
-    it("a plain (non-fresh) resolveGitStatus call keeps the default timeout, unlike its fresh:true sibling", async () => {
+    it("a plain (non-fresh) git.status call keeps the default timeout, unlike its fresh:true sibling", async () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockImplementation(() =>
         Promise.resolve(jsonResponse(200, { isRepo: false, status: null })),
       );
 
-      await client().resolveGitStatus("/x");
+      await client().git.status("/x");
       const plainTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       timeoutSpy.mockClear();
-      await client().resolveGitStatus("/x", { fresh: true });
+      await client().git.status("/x", { fresh: true });
       const freshTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       expect(freshTimeout).toBeGreaterThan(plainTimeout);
@@ -915,7 +915,7 @@ describe("RemoteHostClient", () => {
       worktrees: [{ path: "/x/y", branch: "main", isMain: true }],
     };
     fetchMock.mockResolvedValue(jsonResponse(200, result));
-    await expect(client().resolveGitBranches("/x/y")).resolves.toEqual(result);
+    await expect(client().git.branches("/x/y")).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-branches?cwd=%2Fx%2Fy",
       expect.objectContaining({}),
@@ -926,14 +926,14 @@ describe("RemoteHostClient", () => {
   it("appends &detail=1 to /internal/git-branches only when detail is truthy", async () => {
     const emptyResult = { branches: [], worktrees: [], remoteBranches: [] };
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, emptyResult)));
-    await client().resolveGitBranches("/x/y", true);
+    await client().git.branches("/x/y", true);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-branches?cwd=%2Fx%2Fy&detail=1",
       expect.anything(),
     );
 
     fetchMock.mockClear();
-    await client().resolveGitBranches("/x/y", false);
+    await client().git.branches("/x/y", false);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-branches?cwd=%2Fx%2Fy",
       expect.anything(),
@@ -943,11 +943,11 @@ describe("RemoteHostClient", () => {
   it("runs the guarded checkout / create / rebase on the agent (issue #1672)", async () => {
     const result = { ok: false, reason: "dirty-tree" };
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, result)));
-    await expect(client().resolveGitCheckout("/x/y", "feature")).resolves.toEqual(result);
-    await expect(
-      client().resolveGitBranchCreate("/x/y", "topic", "origin/main", true),
-    ).resolves.toEqual(result);
-    await expect(client().resolveGitRebase("/x/y", "origin/main")).resolves.toEqual(result);
+    await expect(client().git.checkout("/x/y", "feature")).resolves.toEqual(result);
+    await expect(client().git.branchCreate("/x/y", "topic", "origin/main", true)).resolves.toEqual(
+      result,
+    );
+    await expect(client().git.rebase("/x/y", "origin/main")).resolves.toEqual(result);
     const calls = fetchMock.mock.calls.map(([url, init]) => [url, (init as RequestInit).body]);
     expect(calls).toEqual([
       [
@@ -968,7 +968,7 @@ describe("RemoteHostClient", () => {
   it("deletes a remote branch via /internal/git-branch-delete (issue #442)", async () => {
     const result = { deleted: true };
     fetchMock.mockResolvedValue(jsonResponse(200, result));
-    await expect(client().resolveDeleteBranch("/x/y", "feature", true)).resolves.toEqual(result);
+    await expect(client().git.deleteBranch("/x/y", "feature", true)).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-branch-delete",
       expect.objectContaining({
@@ -982,7 +982,7 @@ describe("RemoteHostClient", () => {
     const result = { removed: true };
     fetchMock.mockResolvedValue(jsonResponse(200, result));
     await expect(
-      client().resolveRemoveListedWorktree("/x/y", "/x/y/.mullion-worktrees/foo", true),
+      client().git.removeListedWorktree("/x/y", "/x/y/.mullion-worktrees/foo", true),
     ).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-worktree/remove-listed",
@@ -1000,7 +1000,7 @@ describe("RemoteHostClient", () => {
   it("prunes remote worktree metadata via /internal/git-worktree/prune-metadata (issue #442)", async () => {
     const result = { pruned: true };
     fetchMock.mockResolvedValue(jsonResponse(200, result));
-    await expect(client().resolvePruneWorktreeMetadata("/x/y")).resolves.toEqual(result);
+    await expect(client().git.pruneWorktreeMetadata("/x/y")).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-worktree/prune-metadata",
       expect.objectContaining({
@@ -1013,7 +1013,7 @@ describe("RemoteHostClient", () => {
   it("checks out a remote dock-preview branch via /internal/git-worktree/checkout (issue #345)", async () => {
     const result = { path: "/x/y/.mullion-worktrees/dock-preview-main-abc123", branch: "main" };
     fetchMock.mockResolvedValue(jsonResponse(200, result));
-    await expect(client().resolveCheckoutBranchWorktree("/x/y", "main")).resolves.toEqual(result);
+    await expect(client().git.checkoutBranchWorktree("/x/y", "main")).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-worktree/checkout",
       expect.objectContaining({
@@ -1026,16 +1026,14 @@ describe("RemoteHostClient", () => {
 
   it("returns null when a remote checkout fails for a git-level reason (issue #345)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, null));
-    await expect(client().resolveCheckoutBranchWorktree("/x/y", "no-such-branch")).resolves.toBe(
-      null,
-    );
+    await expect(client().git.checkoutBranchWorktree("/x/y", "no-such-branch")).resolves.toBe(null);
   });
 
   it("force-removes a remote dock-preview worktree via /internal/git-worktree/force-remove, unwrapping {removed} (issue #345)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { removed: true }));
-    await expect(
-      client().resolveRemoveWorktree("/x/y/.mullion-worktrees/foo", "/x/y"),
-    ).resolves.toBe(true);
+    await expect(client().git.removeWorktree("/x/y/.mullion-worktrees/foo", "/x/y")).resolves.toBe(
+      true,
+    );
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-worktree/force-remove",
       expect.objectContaining({
@@ -1050,7 +1048,7 @@ describe("RemoteHostClient", () => {
 
   it("syncs a remote dock-preview worktree via /internal/git-worktree/sync, unwrapping {synced} (issue #345)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { synced: false }));
-    await expect(client().resolveSyncWorktree("/x/y/.mullion-worktrees/foo", "main")).resolves.toBe(
+    await expect(client().git.syncWorktree("/x/y/.mullion-worktrees/foo", "main")).resolves.toBe(
       false,
     );
     expect(fetchMock).toHaveBeenCalledWith(
@@ -1065,9 +1063,9 @@ describe("RemoteHostClient", () => {
   it("resolves a remote session's diff stats via /internal/git-diff (issue #202)", async () => {
     const stats = { filesChanged: 2, insertions: 5, deletions: 1 };
     // { isRepo, stats } envelope, same "durable vs. transient" reasoning as
-    // resolveGitStatus's own { isRepo, status } above.
+    // git.status's own { isRepo, status } above.
     fetchMock.mockResolvedValue(jsonResponse(200, { isRepo: true, stats }));
-    await expect(client().resolveGitDiffStats("/x/y")).resolves.toEqual({ isRepo: true, stats });
+    await expect(client().git.diffStats("/x/y")).resolves.toEqual({ isRepo: true, stats });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-diff?cwd=%2Fx%2Fy",
       expect.objectContaining({}),
@@ -1081,7 +1079,7 @@ describe("RemoteHostClient", () => {
         stats: { filesChanged: 0, insertions: 0, deletions: 0, workflowFiles: [] },
       }),
     );
-    await client().resolveGitDiffStats("/x/y", "AUTO", { fresh: true });
+    await client().git.diffStats("/x/y", "AUTO", { fresh: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/git-diff?cwd=%2Fx%2Fy&base=AUTO&fresh=1",
       expect.anything(),
@@ -1579,7 +1577,7 @@ describe("RemoteHostClient", () => {
   // GIT_TIMEOUT_MS), so the proxy's default 5s would abandon the request
   // while the agent is still working and report a perfectly healthy host as
   // unreachable. The call carries its own budget for exactly that reason.
-  describe("resolveGitHealth (issue #1851)", () => {
+  describe("git.health (issue #1851)", () => {
     it("asks the agent for the clone's health, with a budget that outlives its fsck", async () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockResolvedValue(
@@ -1593,7 +1591,7 @@ describe("RemoteHostClient", () => {
         }),
       );
       try {
-        const health = await client().resolveGitHealth("/x/y");
+        const health = await client().git.health("/x/y");
         expect(health.healthy).toBe(true);
         expect(health.timedOut).toBe(false);
         expect(fetchMock.mock.calls[0][0]).toBe(
@@ -1609,13 +1607,13 @@ describe("RemoteHostClient", () => {
 
     it("surfaces an agent that REJECTED the request as a HostRequestError, not an unreachable host", async () => {
       fetchMock.mockResolvedValue(jsonResponse(404, "no such route"));
-      await expect(client().resolveGitHealth("/x/y")).rejects.toBeInstanceOf(HostRequestError);
+      await expect(client().git.health("/x/y")).rejects.toBeInstanceOf(HostRequestError);
     });
   });
 
   // Issue #1896 — the clone REPAIR on the agent that hosts the clone, and
   // the read-only plan of what it would do.
-  describe("resolveGitRepair (issue #1896)", () => {
+  describe("git.repair (issue #1896)", () => {
     it("asks the agent for the plan, without confirming anything", async () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockResolvedValue(
@@ -1629,7 +1627,7 @@ describe("RemoteHostClient", () => {
         }),
       );
       try {
-        const plan = await client().resolveGitRepair("/x/y");
+        const plan = await client().git.repair("/x/y");
         expect((plan as { actionable: boolean }).actionable).toBe(true);
         expect(fetchMock.mock.calls[0][0]).toBe("http://example.invalid:1234/internal/git-repair");
         const [, init] = fetchMock.mock.calls[0] as [string, { method: string; body: string }];
@@ -1663,7 +1661,7 @@ describe("RemoteHostClient", () => {
           whole: true,
         }),
       );
-      const outcome = await client().resolveGitRepair("/x/y", { confirm: true });
+      const outcome = await client().git.repair("/x/y", { confirm: true });
       expect((outcome as { whole: boolean }).whole).toBe(true);
       const [, init] = fetchMock.mock.calls[0] as [string, { method: string; body: string }];
       expect(JSON.parse(init.body)).toEqual({ cwd: "/x/y", confirm: true });
@@ -1671,7 +1669,7 @@ describe("RemoteHostClient", () => {
 
     it("surfaces an agent that REJECTED the repair as a HostRequestError", async () => {
       fetchMock.mockResolvedValue(jsonResponse(404, "no such route"));
-      await expect(client().resolveGitRepair("/x/y", { confirm: true })).rejects.toBeInstanceOf(
+      await expect(client().git.repair("/x/y", { confirm: true })).rejects.toBeInstanceOf(
         HostRequestError,
       );
     });

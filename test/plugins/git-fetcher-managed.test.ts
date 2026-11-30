@@ -17,9 +17,11 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   return {
     ...actual,
     getRemoteHostClient: (_app: unknown, hostId: string) => ({
-      resolveGitFetch: async (cwd: string, token?: string) => {
-        fetched.push({ hostId, cwd, token });
-        return { success: true };
+      git: {
+        fetch: async (cwd: string, token?: string) => {
+          fetched.push({ hostId, cwd, token });
+          return { success: true };
+        },
       },
     }),
   };

@@ -62,7 +62,7 @@ describe("remote mutations that lose the connection mid-request", () => {
   }
 
   it("git branch delete says so exactly once, through the backend's typed error", async () => {
-    stubClient("resolveDeleteBranch");
+    stubClient("git.deleteBranch");
     const res = await app.inject({
       method: "POST",
       url: `/api/projects/${projectId}/git-branch-delete`,
@@ -76,7 +76,7 @@ describe("remote mutations that lose the connection mid-request", () => {
   });
 
   it("git pull says so exactly once", async () => {
-    stubClient("resolveGitPull");
+    stubClient("git.pull");
     const res = await app.inject({
       method: "POST",
       url: `/api/projects/${projectId}/git-pull`,
@@ -86,7 +86,7 @@ describe("remote mutations that lose the connection mid-request", () => {
   });
 
   it("git fetch reports an unknown outcome, not 'unreachable'", async () => {
-    stubClient("resolveGitFetch");
+    stubClient("git.fetch");
     const res = await app.inject({
       method: "POST",
       url: `/api/projects/${projectId}/git-fetch`,
@@ -97,7 +97,7 @@ describe("remote mutations that lose the connection mid-request", () => {
   });
 
   it("worktree metadata prune reports an unknown outcome, not 'unreachable'", async () => {
-    stubClient("resolvePruneWorktreeMetadata");
+    stubClient("git.pruneWorktreeMetadata");
     const res = await app.inject({
       method: "POST",
       url: `/api/projects/${projectId}/git-worktree-prune`,

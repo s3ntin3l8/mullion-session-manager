@@ -50,7 +50,7 @@ async function sweep(app: FastifyInstance) {
         }
       } else {
         const client = getRemoteHostClient(app, project.hostId);
-        await client.resolveGitFetch(project.cwd);
+        await client.git.fetch(project.cwd);
       }
     } catch (err) {
       app.log.warn({ err, projectId: project.id, hostId: project.hostId }, "git fetch failed");
@@ -105,7 +105,7 @@ async function fetchManagedCheckouts(
       const result =
         hostId === LOCAL_HOST_ID
           ? await runGitFetch(cwd, t)
-          : await getRemoteHostClient(app, hostId).resolveGitFetch(cwd, t);
+          : await getRemoteHostClient(app, hostId).git.fetch(cwd, t);
       if (!result.success && !("skipped" in result && result.skipped)) {
         app.log.warn(
           { projectId: project.id, hostId, error: result.error },

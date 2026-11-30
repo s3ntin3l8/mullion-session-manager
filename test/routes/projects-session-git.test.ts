@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { spyOnRemoteGit } from "../helpers/remote-git-spy.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { projects, sessions } from "../../src/db/schema.js";
-import { HostRequestError, RemoteHostClient } from "../../src/services/remote-host-client.js";
+import { HostRequestError } from "../../src/services/remote-host-client.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
 // Issue #2570 — the git routes take an optional `?sessionId=` and then act on
@@ -69,10 +70,7 @@ describe("session-scoped git routes", () => {
     const onA = addSession(projectId, "/work/p", a);
     const onB = addSession(projectId, "/work/p", b);
     const calls: { host: string; cwd: string }[] = [];
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitStatus").mockImplementation(function (
-      this: unknown,
-      cwd: string,
-    ) {
+    spyOnRemoteGit("status").mockImplementation(function (this: unknown, cwd: string) {
       calls.push({ host: hostOf(this), cwd });
       return Promise.resolve(status as never);
     });
@@ -94,12 +92,10 @@ describe("session-scoped git routes", () => {
     const b = await addHost();
     const projectId = addProject("/work/p", a, { [b]: "/work/p" });
     addSession(projectId, "/work/p", b);
-    const spy = vi
-      .spyOn(RemoteHostClient.prototype, "resolveGitStatus")
-      .mockImplementation(function (this: unknown) {
-        expect(hostOf(this)).toBe(a);
-        return Promise.resolve(status as never);
-      });
+    const spy = spyOnRemoteGit("status").mockImplementation(function (this: unknown) {
+      expect(hostOf(this)).toBe(a);
+      return Promise.resolve(status as never);
+    });
     const res = await app.inject({ method: "GET", url: `/api/projects/${projectId}/git-status` });
     expect(res.statusCode).toBe(200);
     expect(spy).toHaveBeenCalledWith("/work/p");
@@ -109,14 +105,12 @@ describe("session-scoped git routes", () => {
     const a = await addHost();
     const projectId = addProject("/srv/repo", a);
     const sessionId = addSession(projectId, "/srv/repo-wt", null);
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue({
+    spyOnRemoteGit("branches").mockResolvedValue({
       branches: [],
       worktrees: [{ path: "/srv/repo-wt", branch: "feat", isMain: false }],
       remoteBranches: [],
     } as never);
-    const spy = vi
-      .spyOn(RemoteHostClient.prototype, "resolveGitStatus")
-      .mockResolvedValue(status as never);
+    const spy = spyOnRemoteGit("status").mockResolvedValue(status as never);
     const res = await app.inject({
       method: "GET",
       url: `/api/projects/${projectId}/git-status?sessionId=${sessionId}`,
@@ -129,12 +123,10 @@ describe("session-scoped git routes", () => {
     const a = await addHost();
     const projectId = addProject("/srv/repo", a);
     const sessionId = addSession(projectId, "/srv/repo/pkg", null);
-    const spy = vi
-      .spyOn(RemoteHostClient.prototype, "resolveGitStatus")
-      .mockImplementation(function (this: unknown) {
-        expect(hostOf(this)).toBe(a);
-        return Promise.resolve(status as never);
-      });
+    const spy = spyOnRemoteGit("status").mockImplementation(function (this: unknown) {
+      expect(hostOf(this)).toBe(a);
+      return Promise.resolve(status as never);
+    });
     const res = await app.inject({
       method: "GET",
       url: `/api/projects/${projectId}/git-status?sessionId=${sessionId}`,
@@ -147,7 +139,7 @@ describe("session-scoped git routes", () => {
     const pending = await addHost(null);
     const projectId = addProject(os.tmpdir(), "local", { [pending]: "/x" });
     const sessionId = addSession(projectId, "/x", pending);
-    const remote = vi.spyOn(RemoteHostClient.prototype, "resolveGitStatus");
+    const remote = spyOnRemoteGit("status");
     for (const url of [
       `/api/projects/${projectId}/git-status?sessionId=${sessionId}`,
       `/api/projects/${projectId}/git-log?sessionId=${sessionId}`,
@@ -185,9 +177,7 @@ describe("session-scoped git routes", () => {
     const a = await addHost();
     const projectId = addProject("/srv/repo", a);
     const sessionId = addSession(projectId, "/srv/repo-wt", null);
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockRejectedValue(
-      new HostRequestError(a, 404, ""),
-    );
+    spyOnRemoteGit("branches").mockRejectedValue(new HostRequestError(a, 404, ""));
     const res = await app.inject({
       method: "GET",
       url: `/api/projects/${projectId}/git-status?sessionId=${sessionId}`,
@@ -200,12 +190,10 @@ describe("session-scoped git routes", () => {
     const b = await addHost();
     const projectId = addProject("/work/p", a, { [b]: "/work/p" });
     const onB = addSession(projectId, "/work/p", b);
-    const pull = vi
-      .spyOn(RemoteHostClient.prototype, "resolveGitPull")
-      .mockImplementationOnce(function (this: unknown) {
-        expect(hostOf(this)).toBe(b);
-        return Promise.resolve({ pulled: true } as never);
-      });
+    const pull = spyOnRemoteGit("pull").mockImplementationOnce(function (this: unknown) {
+      expect(hostOf(this)).toBe(b);
+      return Promise.resolve({ pulled: true } as never);
+    });
     const ok = await app.inject({
       method: "POST",
       url: `/api/projects/${projectId}/git-pull?sessionId=${onB}`,
@@ -223,10 +211,10 @@ describe("session-scoped git routes", () => {
     // Only the session's host was ever asked.
     expect(pull).toHaveBeenCalledTimes(2);
 
-    const checkout = vi
-      .spyOn(RemoteHostClient.prototype, "resolveGitCheckout")
-      .mockRejectedValueOnce(new HostRequestError(b, 404, ""));
-    vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue({
+    const checkout = spyOnRemoteGit("checkout").mockRejectedValueOnce(
+      new HostRequestError(b, 404, ""),
+    );
+    spyOnRemoteGit("branches").mockResolvedValue({
       branches: [],
       worktrees: [],
       remoteBranches: [],

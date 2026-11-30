@@ -6,20 +6,41 @@ import type { GitDiffStats } from "./git-diff.js";
 import type { GitBranchInfo, GitWorktreeInfo } from "./git-refs.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import type { GitPullResult } from "./git-pull.js";
+import type { GitIdentity } from "./git-env.js";
+import type { WorktreeIncludeOpts } from "./worktree-include.js";
+import type {
+  CheckoutWorktreeResult,
+  ClearOrphanedTaskWorktreeResult,
+  ClearStalePreviewWorktreeResult,
+  CommitWipChangesResult,
+  ResyncStaleWorktreeResult,
+  CreateWorktreeResult,
+  PruneWorktreesResult,
+  RemoveIfCleanResult,
+  RemoveListedWorktreeResult,
+} from "./git-worktree.js";
+import type { DeleteBranchResult } from "./git-branch-delete.js";
+import type { PushResult } from "./git-push.js";
 import { toGitStatusFailure, type GitStatusResult } from "./git-status.js";
 import { GIT_CLONE_TIMEOUT_MS } from "./git-run.js";
 
-// The `/internal/git-*` request builders of RemoteHostClient (issue #2404).
-// Each takes the client's own `request` (bound), so every call still goes
+// RemoteHostClient git facet (issue #3289 / #3625; convention in
+// remote-host-devices.ts): the `/internal/git-*` and `/internal/git-worktree*`
+// calls — reads (branch, status, branches, diffs, log, commits, health),
+// branch ops (checkout, create, rebase, pull, delete, ensure), worktrees
+// (create, checkout, remove, sync, prune, orphan and stale-preview clearing),
+// task git (base ref, push, WIP commit, stale-worktree resync) and clone.
+// Built from the client's own `request` (bound), so every call still goes
 // through RemoteHostTransport — signing, assertAllowedUrl and
 // redirect:"manual" live there and nowhere in this file. Imports only
 // type/leaf modules, never the remote-host-client façade.
-//
-// The client's own `resolveGit*` methods stay as one-line delegators, so no
-// caller changes; their doc comments describe the contract.
 
 /** The client's `request`, bound. An omitted timeout means the client default. */
 export type GitRequest = <T>(path: string, init?: RequestInit, timeoutMs?: number) => Promise<T>;
+
+export interface GitClientDeps {
+  request: GitRequest;
+}
 
 /** git-clone.ts's GIT_CLONE_TIMEOUT_MS is 10 min (one `git clone`), plus the
  * round-trip and the post-clone branch lookup. */
@@ -37,207 +58,573 @@ const GIT_REPAIR_REQUEST_TIMEOUT_MS = 180_000;
 const GIT_BRANCH_OP_REQUEST_TIMEOUT_MS = 60_000;
 const GIT_REBASE_REQUEST_TIMEOUT_MS = 150_000;
 
-export function resolveGitHubRepo(request: GitRequest, cwd: string): Promise<GitHubRepoRef | null> {
-  return request(`/internal/github-repo?cwd=${encodeURIComponent(cwd)}`);
-}
+// #484 — the four task-git proxy calls each wrap an agent-side git
+// shell-out with its own timeout (git-push.ts/git-refs.ts/git-status.ts/
+// git-worktree.ts), every one of which is already well above the client's
+// 5s default. Without an override here, this client would raise
+// HostUnreachableError while the agent's own git call is still running —
+// e.g. reporting push-failed on a branch that actually landed. Each constant
+// below is the agent-side budget plus headroom, following the same "real,
+// non-error delay this proxy must not preempt" reasoning as the previews
+// facet's PREVIEW_REQUEST_TIMEOUT_MS (remote-host-previews.ts) and the
+// sessions facet's UPLOAD_REQUEST_TIMEOUT_MS (remote-host-sessions.ts).
+/** git-push.ts's GIT_TIMEOUT_MS is 120s (one `git push`, raised from 30s so
+ * `--no-verify` doesn't have to also budget for a target repo's own
+ * pre-push hook — see that file's header comment). Kept in lockstep with
+ * that constant on purpose: falling behind it here is exactly the failure
+ * mode this whole block's own comment warns against — reporting
+ * push-failed/host-unreachable on a remote push that's still legitimately
+ * running. */
+const GIT_PUSH_REQUEST_TIMEOUT_MS = 140_000;
+/** git-refs.ts's GIT_TIMEOUT_MS is 10s, and resolveDefaultBaseRef can run up
+ * to 4 sequential git calls (fetch, symbolic-ref, 2x rev-parse candidates)
+ * before this route's own resolveCommitSha adds a 5th. */
+const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 60_000;
 
-export function resolveGitBranch(request: GitRequest, cwd: string): Promise<string | null> {
-  return request(`/internal/git-branch?cwd=${encodeURIComponent(cwd)}`);
-}
+// Issue #345 — a dock-preview worktree's checkout/force-remove/sync
+// (`git worktree add`/`remove --force`/`reset --hard`) can take longer than
+// the client's 5s default on a large repo — the agent's own runGit already
+// allows 15s (GIT_TIMEOUT_MS, git-worktree.ts) per invocation before it
+// gives up. checkoutBranchWorktree (prune, then add) and removeWorktree
+// (remove, then prune) each run TWO sequential runGit calls agent-side —
+// worst case 2×15s = 30s BEFORE the agent even replies, so this timeout
+// needs real headroom beyond that, not just beyond a single 15s call
+// (Hermes review, this PR — the original 30s left zero headroom and could
+// abort a request the instant before the agent's response arrived,
+// orphaning a real worktree the primary never tracked: an unrecoverable
+// leak, same class as the accepted restart-leak limitation). 45s gives 15s
+// of margin for network RTT on top of the 30s agent-side worst case.
+// Distinct from the previews facet's PREVIEW_REQUEST_TIMEOUT_MS (that one
+// covers the browser dev-server proxy, an unrelated "preview" — dock-preview
+// worktrees are a different feature despite the name collision).
+const GIT_WORKTREE_REQUEST_TIMEOUT_MS = 45_000;
 
-export function resolveGitStatus(
-  request: GitRequest,
-  cwd: string,
-  opts?: { fresh?: boolean },
-): Promise<GitStatusResult> {
-  const url = `/internal/git-status?cwd=${encodeURIComponent(cwd)}${opts?.fresh ? "&fresh=1" : ""}`;
-  return request<Omit<GitStatusResult, "problem"> & { problem?: unknown }>(
-    url,
-    undefined,
-    opts?.fresh ? GIT_STATUS_FRESH_REQUEST_TIMEOUT_MS : undefined,
-  ).then(({ problem, ...rest }) => {
-    // Issue #1612: `problem` is optional (old agents omit it) and validated
-    // here so nothing downstream trusts the agent's raw payload.
-    const validated = toGitStatusFailure(problem);
-    return validated ? { ...rest, problem: validated } : rest;
-  });
-}
+// Issue #3428 — ensure-branch runs check-ref-format, rev-parse and a `git
+// fetch` from origin (git-worktree.ts's runGit allows 15 s each): a slow
+// remote needs more than the default, so the same budget as a branch op.
+const GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS = 60_000;
 
-export function resolveGitBranches(
-  request: GitRequest,
-  cwd: string,
-  detail?: boolean,
-): Promise<{
-  branches: GitBranchInfo[];
-  worktrees: GitWorktreeInfo[];
-  remoteBranches: string[];
-  // Absent on an older agent build; null when the agent found no usable default.
-  defaultBranch?: string | null;
-} | null> {
-  return request(
-    `/internal/git-branches?cwd=${encodeURIComponent(cwd)}${detail ? "&detail=1" : ""}`,
-  );
-}
+// Issue #2991 — the dashboard's git-status / git-diff batches ask the agent for
+// the same (cwd[, base]) once per session and once per open tab. A successful
+// read is shared for this long, and concurrent misses join one request. Kept
+// under the dashboard's 4 s live-refresh tick so a single tab still sees a new
+// read every tick; `fresh` reads (the push / workflow gates) bypass it.
+const GIT_READ_CACHE_TTL_MS = 3_000;
 
-export function resolveGitDiffStats(
-  request: GitRequest,
-  cwd: string,
-  baseRef?: string,
-  opts: { fresh?: boolean } = {},
-): Promise<{ isRepo: boolean; stats: GitDiffStats | null; baseResolved?: boolean }> {
-  let url = `/internal/git-diff?cwd=${encodeURIComponent(cwd)}`;
-  if (baseRef) url += `&base=${encodeURIComponent(baseRef)}`;
-  if (opts.fresh) url += "&fresh=1";
-  return request(url);
-}
-
-export function resolveGitFileDiff(
-  request: GitRequest,
-  cwd: string,
-  filePath: string,
-  baseRef?: string,
-): Promise<{ patch: string | null }> {
-  let url = `/internal/git-file-diff?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(filePath)}`;
-  if (baseRef) url += `&base=${encodeURIComponent(baseRef)}`;
-  return request(url);
-}
-
-export function resolveGitLog(
-  request: GitRequest,
-  cwd: string,
-  opts: { worktree?: string; skip: number; limit: number; scope: "all" | "head" },
-): Promise<{ commits: CommitLogEntry[] | null; forbidden?: boolean }> {
-  let url = `/internal/git-log?cwd=${encodeURIComponent(cwd)}&skip=${opts.skip}&limit=${opts.limit}&scope=${opts.scope}`;
-  if (opts.worktree) url += `&worktree=${encodeURIComponent(opts.worktree)}`;
-  return request(url);
-}
-
-export function resolveGitCommit(
-  request: GitRequest,
-  cwd: string,
-  sha: string,
-  worktree?: string,
-): Promise<{ detail: CommitDetail | null; forbidden?: boolean }> {
-  let url = `/internal/git-commit?cwd=${encodeURIComponent(cwd)}&sha=${encodeURIComponent(sha)}`;
-  if (worktree) url += `&worktree=${encodeURIComponent(worktree)}`;
-  return request(url);
-}
-
-export function resolveGitCommitFile(
-  request: GitRequest,
-  cwd: string,
-  sha: string,
-  filePath: string,
-  worktree?: string,
-): Promise<{ patch: string | null; forbidden?: boolean }> {
-  let url = `/internal/git-commit-file?cwd=${encodeURIComponent(cwd)}&sha=${encodeURIComponent(sha)}&path=${encodeURIComponent(filePath)}`;
-  if (worktree) url += `&worktree=${encodeURIComponent(worktree)}`;
-  return request(url);
-}
-
-export function resolveGitFetch(
-  request: GitRequest,
-  cwd: string,
-  token?: string,
-): Promise<{ success: boolean; error?: string; skipped?: boolean }> {
-  const url = `/internal/git-fetch?cwd=${encodeURIComponent(cwd)}`;
-  // The optional read token rides a header on the signed channel, never the
-  // URL. An agent too old to know it ignores the header and fetches plain.
-  return token ? request(url, { headers: { "x-mullion-git-token": token } }) : request(url);
-}
-
-export function resolveGitHealth(request: GitRequest, cwd: string): Promise<CloneHealth> {
-  return request(
-    `/internal/git-health?cwd=${encodeURIComponent(cwd)}`,
-    undefined,
-    GIT_HEALTH_REQUEST_TIMEOUT_MS,
-  );
-}
-
-export function resolveGitRepair(
-  request: GitRequest,
-  cwd: string,
-  opts: { confirm?: boolean } = {},
-): Promise<RepairPlan | RepairOutcome> {
-  return request(
-    "/internal/git-repair",
-    { method: "POST", body: JSON.stringify({ cwd, confirm: opts.confirm === true }) },
-    GIT_REPAIR_REQUEST_TIMEOUT_MS,
-  );
-}
-
-export function resolveGitPull(request: GitRequest, cwd: string): Promise<GitPullResult> {
-  return request("/internal/git-pull", {
+function jsonPost(body: unknown): RequestInit {
+  return {
     method: "POST",
-    body: JSON.stringify({ cwd }),
-  });
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  };
 }
 
-export function resolveGitCheckout(
-  request: GitRequest,
-  cwd: string,
-  branch: string,
-): Promise<GitBranchOpResult> {
-  return request(
-    "/internal/git-checkout",
-    { method: "POST", body: JSON.stringify({ cwd, branch }) },
-    GIT_BRANCH_OP_REQUEST_TIMEOUT_MS,
-  );
-}
+export function createGitClient({ request }: GitClientDeps) {
+  const q = (cwd: string) => `?cwd=${encodeURIComponent(cwd)}`;
 
-export function resolveGitBranchCreate(
-  request: GitRequest,
-  cwd: string,
-  name: string,
-  startPoint: string,
-  checkout?: boolean,
-): Promise<GitBranchOpResult> {
-  return request(
-    "/internal/git-branch-create",
-    { method: "POST", body: JSON.stringify({ cwd, name, startPoint, checkout }) },
-    GIT_BRANCH_OP_REQUEST_TIMEOUT_MS,
-  );
-}
+  // Issue #2991: shared git-status / git-diff reads, keyed by call + cwd[+ base].
+  // One facet per client, so still one cache per host.
+  const gitReadCache = new Map<string, { ts: number; result: unknown }>();
+  const gitReadInFlight = new Map<string, Promise<unknown>>();
 
-export function resolveGitRebase(
-  request: GitRequest,
-  cwd: string,
-  onto?: string,
-): Promise<GitBranchOpResult> {
-  return request(
-    "/internal/git-rebase",
-    { method: "POST", body: JSON.stringify({ cwd, onto }) },
-    GIT_REBASE_REQUEST_TIMEOUT_MS,
-  );
-}
+  /** Issue #2991: shares one agent round trip between callers asking for the
+   * same read — concurrent misses join the in-flight request, and a success is
+   * reused for GIT_READ_CACHE_TTL_MS. Failures are never cached. A `fresh`
+   * read always goes to the agent and never joins another request or serves
+   * from the cache, so the dirty-tree and workflow gates can never see a
+   * shared or stale result; its success is still written, so it also refreshes
+   * what the next cached caller sees (the local getGitStatus does the same). */
+  function sharedGitRead<T>(key: string, fresh: boolean, fetch: () => Promise<T>): Promise<T> {
+    const remember = (result: T): T => {
+      const ts = Date.now();
+      for (const [k, v] of gitReadCache) {
+        if (ts - v.ts >= GIT_READ_CACHE_TTL_MS) gitReadCache.delete(k);
+      }
+      gitReadCache.set(key, { ts, result });
+      return result;
+    };
+    if (fresh) return fetch().then(remember);
+    const hit = gitReadCache.get(key);
+    if (hit && Date.now() - hit.ts < GIT_READ_CACHE_TTL_MS) {
+      return Promise.resolve(hit.result as T);
+    }
+    const inFlight = gitReadInFlight.get(key);
+    if (inFlight) return inFlight as Promise<T>;
+    const run = fetch()
+      .then(remember)
+      .finally(() => {
+        gitReadInFlight.delete(key);
+      });
+    gitReadInFlight.set(key, run);
+    return run;
+  }
 
-export function resolveGitBranchPull(
-  request: GitRequest,
-  cwd: string,
-  branch: string,
-  expectedWorktree: string | null,
-): Promise<GitBranchOpResult> {
-  return request(
-    "/internal/git-branch-pull",
-    { method: "POST", body: JSON.stringify({ cwd, branch, expectedWorktree }) },
-    // A fetch and a fast-forward merge: the rebase's budget, not a checkout's.
-    GIT_REBASE_REQUEST_TIMEOUT_MS,
-  );
-}
-
-export function resolveGitClone(
-  request: GitRequest,
-  url: string,
-  name: string,
-  token?: string,
-): Promise<CloneResult> {
-  return request(
-    "/internal/git-clone",
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url, name, ...(token ? { token } : {}) }),
+  return {
+    githubRepo(cwd: string): Promise<GitHubRepoRef | null> {
+      return request(`/internal/github-repo${q(cwd)}`);
     },
-    GIT_CLONE_REQUEST_TIMEOUT_MS,
-  );
+
+    branch(cwd: string): Promise<string | null> {
+      return request(`/internal/git-branch${q(cwd)}`);
+    },
+
+    /** Mirrors `/internal/git-status`'s `{ isRepo, status }` shape exactly (see
+     * that route's own comment) — `isRepo: false` is durable "not a repo",
+     * `isRepo: true, status: null` is a transient `git status` failure on the
+     * agent side. Callers must not collapse these back into a single
+     * `GitStatus | null` — that's the exact ambiguity this shape exists to
+     * avoid. `opts.fresh` (#484) requests the same cache-bypassing read
+     * task-promote.ts's local dirty-tree gate already uses — a stale "clean"
+     * result could let a push silently exclude work committed moments ago
+     * (see the route's own comment). Every existing caller (sidebar
+     * polls) omits it and keeps the cached read, at the default timeout. */
+    status(cwd: string, opts?: { fresh?: boolean }): Promise<GitStatusResult> {
+      return sharedGitRead(`status\0${cwd}`, opts?.fresh === true, () =>
+        request<Omit<GitStatusResult, "problem"> & { problem?: unknown }>(
+          `/internal/git-status${q(cwd)}${opts?.fresh ? "&fresh=1" : ""}`,
+          undefined,
+          opts?.fresh ? GIT_STATUS_FRESH_REQUEST_TIMEOUT_MS : undefined,
+        ).then(({ problem, ...rest }) => {
+          // Issue #1612: `problem` is optional (old agents omit it) and validated
+          // here so nothing downstream trusts the agent's raw payload.
+          const validated = toGitStatusFailure(problem);
+          return validated ? { ...rest, problem: validated } : rest;
+        }),
+      );
+    },
+
+    /** Local branches + worktrees (issue #162), plus remote-tracking branches
+     * (issue #271's base-ref picker) for a remote-hosted project's Source
+     * Control — same reasoning as `status` above. `detail` (issue #442)
+     * mirrors the public route's `?detail=1` — omitted (not `&detail=0`) when
+     * falsy, matching every other optional query param in this file. */
+    branches(
+      cwd: string,
+      detail?: boolean,
+    ): Promise<{
+      branches: GitBranchInfo[];
+      worktrees: GitWorktreeInfo[];
+      remoteBranches: string[];
+      // Issue #271 follow-up — absent on an older agent build that predates
+      // this field (same degradation convention as the rest of this file's
+      // optional response fields); `null` when the agent resolved it and
+      // found no usable default. Both cases mean "the caller should fall
+      // back to the current branch."
+      defaultBranch?: string | null;
+    } | null> {
+      return request(`/internal/git-branches${q(cwd)}${detail ? "&detail=1" : ""}`);
+    },
+
+    /** Creates a worktree on this agent's own filesystem (issue #271's
+     * launcher-toggle/promote flows) — mirrors /internal/git-worktree's
+     * `{cwd, baseRef, seed, branchName?}` -> `CreateWorktreeResult` shape
+     * (issue #677: `{created, path?, branch?, reason?, detail?}`, not a bare
+     * `{path, branch} | null`). Unlike the read-only git methods above, a
+     * `created: false` result here isn't folded into an empty/absent value by
+     * the caller — it means creation genuinely failed and the caller
+     * (session-lifecycle.ts) must not proceed to spawn a session against a
+     * worktree that doesn't exist. Passes GIT_WORKTREE_REQUEST_TIMEOUT_MS
+     * explicitly (Hermes-style fix found during #677's research) — a
+     * slow-but-legitimate remote `git worktree add` must not time out at the
+     * client's 5s default well before the git call itself would have, the
+     * same budget as its sibling `checkoutBranchWorktree` below. */
+    createWorktree(
+      cwd: string,
+      baseRef: string,
+      seed: string,
+      branchName?: string,
+      opts?: WorktreeIncludeOpts,
+    ): Promise<CreateWorktreeResult> {
+      return request(
+        "/internal/git-worktree",
+        // An agent that predates copyWorktreeInclude strips it (ajv's
+        // removeAdditional) and cuts the worktree without the copy.
+        jsonPost({ cwd, baseRef, seed, branchName, ...opts }),
+        GIT_WORKTREE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Removes a task worktree on this agent's own filesystem — only when
+     * clean (issue #283). Mirrors /internal/git-worktree/remove's
+     * `{worktreePath, parentCwd?}` -> `RemoveIfCleanResult` shape. */
+    removeWorktreeIfClean(worktreePath: string, parentCwd?: string): Promise<RemoveIfCleanResult> {
+      return request("/internal/git-worktree/remove", jsonPost({ worktreePath, parentCwd }));
+    },
+
+    /** Checks out an EXISTING branch into a fresh detached-HEAD worktree on
+     * this agent's own filesystem — the dock-preview flow (issue #345).
+     * Mirrors /internal/git-worktree/checkout's `{cwd, branch}` ->
+     * `{path, branch} | null` shape. Distinct from `createWorktree` above (a
+     * NEW branch from a baseRef). */
+    checkoutBranchWorktree(
+      cwd: string,
+      branch: string,
+      opts?: WorktreeIncludeOpts,
+    ): Promise<CheckoutWorktreeResult> {
+      return request(
+        "/internal/git-worktree/checkout",
+        // Issue #3620 — `reportFailure` asks for git's stderr instead of a
+        // bare null. An agent that predates it strips the field (ajv's
+        // removeAdditional) and keeps answering null, which callers still
+        // read as a detail-less failure.
+        jsonPost({ cwd, branch, ...opts, reportFailure: true }),
+        GIT_WORKTREE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Force-removes a dock-preview worktree on this agent's own filesystem
+     * (issue #345) — mirrors /internal/git-worktree/force-remove's
+     * `{worktreePath, parentCwd?}` -> `{removed: boolean}` shape. Distinct
+     * from `removeWorktreeIfClean` above (never `--force`). */
+    async removeWorktree(worktreePath: string, parentCwd?: string): Promise<boolean> {
+      const result = await request<{ removed: boolean }>(
+        "/internal/git-worktree/force-remove",
+        jsonPost({ worktreePath, parentCwd }),
+        GIT_WORKTREE_REQUEST_TIMEOUT_MS,
+      );
+      return result.removed;
+    },
+
+    /** Resets a dock-preview worktree on this agent's own filesystem to the
+     * current tip of a LOCAL branch ref (issue #345's worktreeRefresh
+     * live-sync tick) — mirrors /internal/git-worktree/sync's
+     * `{worktreePath, branch}` -> `{synced: boolean}` shape. */
+    async syncWorktree(worktreePath: string, branch: string): Promise<boolean> {
+      const result = await request<{ synced: boolean }>(
+        "/internal/git-worktree/sync",
+        jsonPost({ worktreePath, branch }),
+        GIT_WORKTREE_REQUEST_TIMEOUT_MS,
+      );
+      return result.synced;
+    },
+
+    /** Removes the explicitly-named orphan task worktrees in `orphanPaths` on
+     * this agent's own filesystem (issue #283) — mirrors
+     * /internal/git-worktree/prune's `{cwd, orphanPaths}` ->
+     * `PruneWorktreesResult` shape. See git-worktree.ts's pruneWorktrees doc
+     * comment for why this takes an explicit delete list rather than
+     * figuring out orphans on the agent side. */
+    pruneWorktrees(cwd: string, orphanPaths: string[]): Promise<PruneWorktreesResult> {
+      return request("/internal/git-worktree/prune", jsonPost({ cwd, orphanPaths }));
+    },
+
+    /** task-claim.ts's pre-claim orphan clearing on this agent's own
+     * filesystem (issue #283) — mirrors
+     * /internal/git-worktree/clear-orphan's `{cwd, worktreePath, branchName}`
+     * -> `ClearOrphanedTaskWorktreeResult` shape.
+     *
+     * Issue #3229 — `abandonedBranchNames` names the branches the task row
+     * records as abandoned (a "Start fresh" left them on this host, with the
+     * worker's commits); the agent never deletes one of them. An agent that
+     * predates the field simply ignores it — the primary's own branch-name
+     * derivation is what keeps the two apart in the first place. */
+    clearOrphanedTaskWorktree(
+      cwd: string,
+      worktreePath: string,
+      branchName: string,
+      abandonedBranchNames?: readonly string[],
+    ): Promise<ClearOrphanedTaskWorktreeResult> {
+      return request(
+        "/internal/git-worktree/clear-orphan",
+        jsonPost({
+          cwd,
+          worktreePath,
+          branchName,
+          ...(abandonedBranchNames && abandonedBranchNames.length > 0
+            ? { abandonedBranchNames }
+            : {}),
+        }),
+      );
+    },
+
+    /** Deletes a local branch on this agent's own filesystem (issue #442) —
+     * mirrors /internal/git-branch-delete's `{cwd, name, force?}` ->
+     * `DeleteBranchResult` shape. Always 200 with a reason envelope, never a
+     * 5xx for a git-level refusal (see that route's own comment). */
+    deleteBranch(cwd: string, name: string, force?: boolean): Promise<DeleteBranchResult> {
+      return request("/internal/git-branch-delete", jsonPost({ cwd, name, force }));
+    },
+
+    /** Removes any worktree `git worktree list` itself reports on this
+     * agent's own filesystem (issue #442) — mirrors
+     * /internal/git-worktree/remove-listed's `{cwd, worktreePath, force?}` ->
+     * `RemoveListedWorktreeResult` shape. Unlike `removeWorktreeIfClean`
+     * above, not scoped to task worktrees — see git-worktree.ts's
+     * removeListedWorktree doc comment. */
+    removeListedWorktree(
+      cwd: string,
+      worktreePath: string,
+      force?: boolean,
+    ): Promise<RemoveListedWorktreeResult> {
+      return request(
+        "/internal/git-worktree/remove-listed",
+        jsonPost({ cwd, worktreePath, force }),
+      );
+    },
+
+    /** Clears stale worktree administrative metadata (`git worktree prune`)
+     * on this agent's own filesystem (issue #442) — mirrors
+     * /internal/git-worktree/prune-metadata's `{cwd}` -> `{pruned: boolean}`
+     * shape. Never removes a worktree that still exists on disk. */
+    pruneWorktreeMetadata(cwd: string): Promise<{ pruned: boolean }> {
+      return request("/internal/git-worktree/prune-metadata", jsonPost({ cwd }));
+    },
+
+    /** Diff stats (issue #202) for a session's effective cwd on a remote host
+     * — mirrors `status`'s `{ isRepo, stats }` shape for the same "durable
+     * not-a-repo vs. transient git failure" reason. Passes an optional
+     * `baseRef` (e.g. `origin/main`) so the diff is computed against the
+     * merge-base of that ref instead of just HEAD (issue #262 follow-up). */
+    diffStats(
+      cwd: string,
+      baseRef?: string,
+      opts: { fresh?: boolean } = {},
+    ): Promise<{ isRepo: boolean; stats: GitDiffStats | null; baseResolved?: boolean }> {
+      return sharedGitRead(`diff\0${cwd}\0${baseRef ?? ""}`, opts.fresh === true, () => {
+        let url = `/internal/git-diff${q(cwd)}`;
+        if (baseRef) url += `&base=${encodeURIComponent(baseRef)}`;
+        if (opts.fresh) url += "&fresh=1";
+        return request(url);
+      });
+    },
+
+    /** Per-file unified diff (issue #262) for a remote-hosted session's cwd —
+     * runs `git diff [base]...HEAD -- <path>` on this agent's filesystem.
+     * Returns `{ patch }` where `patch` is the raw unified diff text or null. */
+    fileDiff(cwd: string, filePath: string, baseRef?: string): Promise<{ patch: string | null }> {
+      let url = `/internal/git-file-diff${q(cwd)}&path=${encodeURIComponent(filePath)}`;
+      if (baseRef) url += `&base=${encodeURIComponent(baseRef)}`;
+      return request(url);
+    },
+
+    /** Commit history (issue #1969) for a remote-hosted project's Git view —
+     * mirrors /internal/git-log. `worktree` scopes it to one of the project's
+     * worktrees; the agent answers `forbidden: true` when it isn't one. */
+    log(
+      cwd: string,
+      opts: { worktree?: string; skip: number; limit: number; scope: "all" | "head" },
+    ): Promise<{ commits: CommitLogEntry[] | null; forbidden?: boolean }> {
+      let url = `/internal/git-log${q(cwd)}&skip=${opts.skip}&limit=${opts.limit}&scope=${opts.scope}`;
+      if (opts.worktree) url += `&worktree=${encodeURIComponent(opts.worktree)}`;
+      return request(url);
+    },
+
+    /** One commit's message and changed files — mirrors /internal/git-commit. */
+    commit(
+      cwd: string,
+      sha: string,
+      worktree?: string,
+    ): Promise<{ detail: CommitDetail | null; forbidden?: boolean }> {
+      let url = `/internal/git-commit${q(cwd)}&sha=${encodeURIComponent(sha)}`;
+      if (worktree) url += `&worktree=${encodeURIComponent(worktree)}`;
+      return request(url);
+    },
+
+    /** One file's patch within a commit — mirrors /internal/git-commit-file. */
+    commitFile(
+      cwd: string,
+      sha: string,
+      filePath: string,
+      worktree?: string,
+    ): Promise<{ patch: string | null; forbidden?: boolean }> {
+      let url = `/internal/git-commit-file${q(cwd)}&sha=${encodeURIComponent(sha)}&path=${encodeURIComponent(filePath)}`;
+      if (worktree) url += `&worktree=${encodeURIComponent(worktree)}`;
+      return request(url);
+    },
+
+    /** Runs `git fetch origin` on this agent's filesystem (issue #369 —
+     * background auto-fetch and manual fetch button). Returns
+     * `{ success, error? }` so the caller can distinguish a git-level failure
+     * from a host-reachability 5xx.
+     *
+     * `skipped: true` means the clone was busy — a repair was working on it
+     * (issue #1896) — so the fetch did not run. That is not a failure, and the
+     * caller must not report it as one. */
+    fetch(
+      cwd: string,
+      token?: string,
+    ): Promise<{ success: boolean; error?: string; skipped?: boolean }> {
+      const url = `/internal/git-fetch${q(cwd)}`;
+      // The optional read token rides a header on the signed channel, never the
+      // URL. An agent too old to know it ignores the header and fetches plain.
+      return token ? request(url, { headers: { "x-mullion-git-token": token } }) : request(url);
+    },
+
+    /** Issue #1851 — the READ-ONLY clone health check on this agent's
+     * filesystem. Returns the doctor's CloneHealth shape. Its own timeout:
+     * the agent-side check runs `git fsck`, which has a 30s budget of its
+     * own — see GIT_HEALTH_REQUEST_TIMEOUT_MS above. */
+    health(cwd: string): Promise<CloneHealth> {
+      return request(`/internal/git-health${q(cwd)}`, undefined, GIT_HEALTH_REQUEST_TIMEOUT_MS);
+    },
+
+    /** Issue #1896 — the clone REPAIR on this agent's filesystem, and the
+     * read-only PLAN of what it would do.
+     *
+     * Without `confirm` the agent returns the plan (computed from reads only —
+     * nothing is touched); with `confirm: true` it runs the repair and returns
+     * what it actually did.
+     *
+     * Its own timeout: the repair does more than the check — quarantine, a
+     * `git fetch origin --prune`, the index rebuild and a second `git fsck` —
+     * and the doctor's per-git-call budget is 30s, so the worst case is several
+     * calls' worth. The default 5s would abandon the request and report a
+     * healthy host as unreachable — see GIT_REPAIR_REQUEST_TIMEOUT_MS above. */
+    repair(cwd: string, opts: { confirm?: boolean } = {}): Promise<RepairPlan | RepairOutcome> {
+      return request(
+        "/internal/git-repair",
+        { method: "POST", body: JSON.stringify({ cwd, confirm: opts.confirm === true }) },
+        GIT_REPAIR_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Runs a fast-forward `git pull` on this agent's filesystem (issue #745).
+     * Returns `{ pulled: boolean, reason?, detail? }` matching runGitPull's
+     * GitPullResult shape. */
+    pull(cwd: string): Promise<GitPullResult> {
+      return request("/internal/git-pull", {
+        method: "POST",
+        body: JSON.stringify({ cwd }),
+      });
+    },
+
+    /** The guarded checkout / create / rebase on this agent's filesystem
+     * (issue #1672) — mirror /internal/git-checkout, /internal/git-branch-create
+     * and /internal/git-rebase, each returning git-branch-ops.ts's
+     * GitBranchOpResult. */
+    checkout(cwd: string, branch: string): Promise<GitBranchOpResult> {
+      return request(
+        "/internal/git-checkout",
+        { method: "POST", body: JSON.stringify({ cwd, branch }) },
+        GIT_BRANCH_OP_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    branchCreate(
+      cwd: string,
+      name: string,
+      startPoint: string,
+      checkout?: boolean,
+    ): Promise<GitBranchOpResult> {
+      return request(
+        "/internal/git-branch-create",
+        { method: "POST", body: JSON.stringify({ cwd, name, startPoint, checkout }) },
+        GIT_BRANCH_OP_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    rebase(cwd: string, onto?: string): Promise<GitBranchOpResult> {
+      return request(
+        "/internal/git-rebase",
+        { method: "POST", body: JSON.stringify({ cwd, onto }) },
+        GIT_REBASE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Issue #3068 — mirrors /internal/git-branch-pull (git-branch-ops.ts's
+     * pullBranch). An agent that predates it answers 404. */
+    branchPull(
+      cwd: string,
+      branch: string,
+      expectedWorktree: string | null,
+    ): Promise<GitBranchOpResult> {
+      return request(
+        "/internal/git-branch-pull",
+        { method: "POST", body: JSON.stringify({ cwd, branch, expectedWorktree }) },
+        // A fetch and a fast-forward merge: the rebase's budget, not a checkout's.
+        GIT_REBASE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Resolves this agent's default base ref (and its pinned commit SHA) on
+     * its own filesystem (#484) — mirrors /internal/git-base-ref's
+     * `{ baseRef, sha }` shape. `resolveDefaultBaseRef` runs `git fetch
+     * origin` first, hence the raised timeout — see the constant's own
+     * comment. Never throws for a git-level failure: a non-repo cwd resolves
+     * `{ baseRef: "HEAD", sha: null }`, the same last-resort fallback the
+     * local path produces. */
+    baseRef(cwd: string): Promise<{ baseRef: string; sha: string | null; fetched?: boolean }> {
+      return request(`/internal/git-base-ref${q(cwd)}`, undefined, GIT_BASE_REF_REQUEST_TIMEOUT_MS);
+    },
+
+    /** Pushes a task's branch to `origin` on this agent's own filesystem
+     * (#484) — mirrors /internal/git-push's `PushResult` shape. `cwd` must be
+     * the task's worktree path, not the bare project root — see that route's
+     * own comment. The token crosses once, over this already-signed,
+     * IP-pinned channel; never logged by this method or the route it calls. */
+    pushBranch(cwd: string, branch: string, token: string): Promise<PushResult> {
+      return request(
+        "/internal/git-push",
+        jsonPost({ cwd, branch, token }),
+        GIT_PUSH_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Clones `url` into the first PROJECTS_ROOTS entry of this agent's
+     * filesystem as `<root>/<name>` — mirrors /internal/git-clone's
+     * `CloneResult` shape. The optional read token crosses once, over this
+     * already-signed, IP-pinned channel; never logged by this method or the
+     * route it calls. */
+    clone(url: string, name: string, token?: string): Promise<CloneResult> {
+      return request(
+        "/internal/git-clone",
+        jsonPost({ url, name, ...(token ? { token } : {}) }),
+        GIT_CLONE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Salvages uncommitted work in `cwd` on this agent's own filesystem into
+     * a single commit (#895) — mirrors /internal/git-commit-wip's `{cwd,
+     * message?}` -> `CommitWipChangesResult` shape. See git-worktree.ts's
+     * commitWipChanges doc comment for the staging/no-op/never-throws
+     * contract this preserves over the wire. */
+    commitWipChanges(
+      cwd: string,
+      message?: string,
+      gitIdentity?: GitIdentity,
+    ): Promise<CommitWipChangesResult> {
+      return request("/internal/git-commit-wip", jsonPost({ cwd, message, gitIdentity }));
+    },
+
+    /** Resyncs a stale task worktree on this agent's filesystem — mirrors
+     * /internal/git-resync-stale's `{cwd, branch}` -> `ResyncStaleWorktreeResult`.
+     * See git-worktree.ts's resyncStaleWorktree for the safety condition. */
+    resyncStaleWorktree(cwd: string, branch: string): Promise<ResyncStaleWorktreeResult> {
+      return request("/internal/git-resync-stale", jsonPost({ cwd, branch }));
+    },
+
+    /** Issue #3428 — makes `branch` exist locally in `cwd` on this agent's
+     * checkout, fetching it from origin when needed — mirrors
+     * /internal/git-ensure-branch's `{cwd, branch, fastForward?}` -> `{ok}`.
+     * A fetch: the branch-op timeout, not the 5 s default. */
+    async ensureBranch(
+      cwd: string,
+      branch: string,
+      opts: { fastForward?: boolean } = {},
+    ): Promise<boolean> {
+      const result = await request<{ ok: boolean }>(
+        "/internal/git-ensure-branch",
+        jsonPost({ cwd, branch, fastForward: opts.fastForward === true }),
+        GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS,
+      );
+      return result.ok;
+    },
+
+    /** Issue #3428 — clears a branch preview's leftover dock-preview worktree
+     * on this agent's checkout — mirrors /internal/worktree-clear-stale's
+     * `{cwd, path}` -> ClearStalePreviewWorktreeResult. A force-remove (two
+     * git calls): the dock-preview worktree timeout. */
+    clearStalePreviewWorktree(
+      cwd: string,
+      worktreePath: string,
+    ): Promise<ClearStalePreviewWorktreeResult> {
+      return request(
+        "/internal/worktree-clear-stale",
+        jsonPost({ cwd, path: worktreePath }),
+        GIT_WORKTREE_REQUEST_TIMEOUT_MS,
+      );
+    },
+  };
 }
+
+export type GitClient = ReturnType<typeof createGitClient>;

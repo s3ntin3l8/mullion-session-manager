@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { spyOnRemoteGit } from "../helpers/remote-git-spy.js";
 import { eq } from "drizzle-orm";
 import os from "node:os";
 import path from "node:path";
@@ -7,11 +8,7 @@ import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
 import { resolveExecutionContext } from "../../src/services/execution-context.js";
-import {
-  HostRequestError,
-  RemoteHostClient,
-  getRemoteHostClient,
-} from "../../src/services/remote-host-client.js";
+import { HostRequestError, getRemoteHostClient } from "../../src/services/remote-host-client.js";
 import { resolveBackend } from "../../src/services/session-backend.js";
 import { invalidateRemoteWorktreeCache } from "../../src/services/remote-worktree-cache.js";
 import { seedHostResponse } from "../helpers/hosts.js";
@@ -65,7 +62,7 @@ describe("the remote worktree listing cache", () => {
   }
 
   function listsWorktrees(paths: string[]) {
-    return vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue({
+    return spyOnRemoteGit("branches").mockResolvedValue({
       branches: [],
       worktrees: paths.map((p) => ({ path: p, branch: null, isMain: false })),
       remoteBranches: [],
@@ -109,7 +106,7 @@ describe("the remote worktree listing cache", () => {
 
   it("never lets a miss stay negative: a worktree created seconds ago is accepted", async () => {
     const { projectId, sessionId } = await remoteSession("/srv/repo-wt/feat");
-    const spy = vi.spyOn(RemoteHostClient.prototype, "resolveGitBranches").mockResolvedValue({
+    const spy = spyOnRemoteGit("branches").mockResolvedValue({
       branches: [],
       worktrees: [],
       remoteBranches: [],
@@ -160,7 +157,7 @@ describe("the remote worktree listing cache", () => {
 
     // The removal goes through the same seam every remote worktree change
     // does (SessionBackend's remote side).
-    vi.spyOn(RemoteHostClient.prototype, "resolveRemoveListedWorktree").mockResolvedValue({
+    spyOnRemoteGit("removeListedWorktree").mockResolvedValue({
       removed: true,
     } as never);
     await resolveBackend(app, hostId).removeListedWorktree("/srv/repo", "/srv/repo-wt/feat");
@@ -182,30 +179,24 @@ describe("the remote worktree listing cache", () => {
       change: (hostId: string) => Promise<unknown>;
     }> = [
       {
-        stub: () =>
-          vi.spyOn(RemoteHostClient.prototype, "resolveRemoveWorktree").mockResolvedValue(true),
+        stub: () => spyOnRemoteGit("removeWorktree").mockResolvedValue(true),
         change: (hostId) => resolveBackend(app, hostId).removeWorktree("/srv/repo-wt/feat"),
       },
       {
         stub: () =>
-          vi
-            .spyOn(RemoteHostClient.prototype, "resolveRemoveWorktreeIfClean")
-            .mockResolvedValue({ removed: true } as never),
+          spyOnRemoteGit("removeWorktreeIfClean").mockResolvedValue({ removed: true } as never),
         change: (hostId) =>
           resolveBackend(app, hostId).removeWorktreeIfClean("/srv/repo-wt/feat", "/srv/repo"),
       },
       {
-        stub: () =>
-          vi
-            .spyOn(RemoteHostClient.prototype, "resolvePruneWorktrees")
-            .mockResolvedValue({ removed: [] } as never),
+        stub: () => spyOnRemoteGit("pruneWorktrees").mockResolvedValue({ removed: [] } as never),
         change: (hostId) => resolveBackend(app, hostId).pruneWorktrees("/srv/repo", []),
       },
       {
         stub: () =>
-          vi
-            .spyOn(RemoteHostClient.prototype, "resolveClearOrphanedTaskWorktree")
-            .mockResolvedValue({ cleared: false } as never),
+          spyOnRemoteGit("clearOrphanedTaskWorktree").mockResolvedValue({
+            cleared: false,
+          } as never),
         change: (hostId) =>
           resolveBackend(app, hostId).clearOrphanedTaskWorktree(
             "/srv/repo",
@@ -222,10 +213,7 @@ describe("the remote worktree listing cache", () => {
           resolveBackend(app, hostId).resumeTaskWorktree("/srv/repo", "mullion/task-1"),
       },
       {
-        stub: () =>
-          vi
-            .spyOn(RemoteHostClient.prototype, "resolveCheckoutBranchWorktree")
-            .mockResolvedValue(null),
+        stub: () => spyOnRemoteGit("checkoutBranchWorktree").mockResolvedValue(null),
         change: (hostId) => resolveBackend(app, hostId).checkoutBranchWorktree("/srv/repo", "main"),
       },
     ];
@@ -254,9 +242,7 @@ describe("the remote worktree listing cache", () => {
 
   it("does not cache a failure: the next request asks the agent again", async () => {
     const { projectId, sessionId } = await remoteSession("/srv/repo-wt/feat");
-    const spy = vi
-      .spyOn(RemoteHostClient.prototype, "resolveGitBranches")
-      .mockRejectedValue(new HostRequestError("nf", 404, ""));
+    const spy = spyOnRemoteGit("branches").mockRejectedValue(new HostRequestError("nf", 404, ""));
 
     const first = await resolveExecutionContext(app, { projectId, sessionId });
     expect(first).toMatchObject({ ok: false, error: { code: "unsupported" } });

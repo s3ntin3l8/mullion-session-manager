@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi, type MockInstance } from "vitest";
+import { spyOnRemoteGit, restoreRemoteGitSpies } from "../helpers/remote-git-spy.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -27,7 +28,7 @@ import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 // PROJECTS_ROOTS doesn't by itself prove routes/internal.ts's new
 // /internal/read-files, /internal/write-files, /internal/git-file-diff,
 // /internal/git-commit-wip, and /internal/run-generation-turn actually
-// ran — this suite spies on RemoteHostClient.prototype's corresponding
+// ran — this suite spies on the corresponding RemoteHostClient facet
 // methods alongside the filesystem outcome, mirroring that suite's own
 // established pattern.
 vi.mock("node-pty", () => ({
@@ -196,19 +197,17 @@ describe("multi-host scaffold setup (issue #895)", () => {
     const realGetClient = remoteHostClientModule.getRemoteHostClient;
     const readFilesSpies: MockInstance[] = [];
     const writeFilesSpies: MockInstance[] = [];
+    const fileDiffSpies: MockInstance[] = [];
     const getClientSpy = vi
       .spyOn(remoteHostClientModule, "getRemoteHostClient")
       .mockImplementation((app, id) => {
         const client = realGetClient(app, id);
         readFilesSpies.push(vi.spyOn(client.files, "readFiles"));
         writeFilesSpies.push(vi.spyOn(client.files, "writeFiles"));
+        fileDiffSpies.push(vi.spyOn(client.git, "fileDiff"));
         return client;
       });
     const called = (spies: MockInstance[]) => spies.some((spy) => spy.mock.calls.length > 0);
-    const fileDiffSpy = vi.spyOn(
-      remoteHostClientModule.RemoteHostClient.prototype,
-      "resolveGitFileDiff",
-    );
 
     const res = await primary.app.inject({
       method: "POST",
@@ -233,7 +232,7 @@ describe("multi-host scaffold setup (issue #895)", () => {
 
     expect(called(readFilesSpies)).toBe(true);
     expect(called(writeFilesSpies)).toBe(true);
-    expect(fileDiffSpy).toHaveBeenCalled();
+    expect(called(fileDiffSpies)).toBe(true);
 
     // The scratch worktree lives on the AGENT's own PROJECTS_ROOTS
     // (repoRoot) — since both apps in this test share one process's
@@ -244,16 +243,11 @@ describe("multi-host scaffold setup (issue #895)", () => {
     expect(fs.existsSync(path.join(worktreePath, "AGENTS.md"))).toBe(true);
 
     getClientSpy.mockRestore();
-    for (const spy of [...readFilesSpies, ...writeFilesSpies]) spy.mockRestore();
-    fileDiffSpy.mockRestore();
+    for (const spy of [...readFilesSpies, ...writeFilesSpies, ...fileDiffSpies]) spy.mockRestore();
   });
 
   it("/setup/apply commits the scaffold on the AGENT and falls back to local-branch mode (no GitHub remote)", async () => {
-    const remoteHostClientModule = await import("../../src/services/remote-host-client.js");
-    const commitWipSpy = vi.spyOn(
-      remoteHostClientModule.RemoteHostClient.prototype,
-      "resolveCommitWipChanges",
-    );
+    const commitWipSpy = spyOnRemoteGit("commitWipChanges");
 
     const preview = await primary.app.inject({
       method: "POST",
@@ -297,7 +291,7 @@ describe("multi-host scaffold setup (issue #895)", () => {
     );
     expect(committedSkill).toContain(scaffoldStampLine("demo2"));
 
-    commitWipSpy.mockRestore();
+    restoreRemoteGitSpies();
   });
 
   // Issue #1101 — /setup/generate's own 501 guard is gone; this is the
