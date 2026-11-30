@@ -182,7 +182,7 @@ describe("GET /api/fs/dirs", () => {
 
     async function remoteList(hostId: string, client: unknown) {
       const mod = await import("../../src/services/remote-host-client.js");
-      const spy = vi.spyOn(mod, "getRemoteHostClient").mockReturnValue(client as never);
+      const spy = vi.spyOn(mod, "getRemoteHostClient").mockReturnValue({ files: client } as never);
       try {
         const res = await app.inject({
           method: "GET",

@@ -250,7 +250,7 @@ describe("request/response over the outbound channel (#2451)", () => {
         return {};
       });
     });
-    const err = await r.client.readFiles("/w", ["a.txt"]).catch((e: unknown) => e);
+    const err = await r.client.files.readFiles("/w", ["a.txt"]).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HostUnreachableError);
     expect(err).not.toBeInstanceOf(HostOutcomeUnknownError);
   });

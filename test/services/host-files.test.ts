@@ -250,7 +250,7 @@ describe("host-files.ts", () => {
 
     it("remote: proxies to the remote client's readFiles", async () => {
       const mockReadFiles = vi.fn().mockResolvedValue({ "AGENTS.md": "remote content\n" });
-      mockGetRemoteHostClient.mockReturnValue({ readFiles: mockReadFiles });
+      mockGetRemoteHostClient.mockReturnValue({ files: { readFiles: mockReadFiles } });
 
       const result = await readHostFiles(fakeApp, "remote-host-1", "/remote/cwd", ["AGENTS.md"]);
 
@@ -260,7 +260,7 @@ describe("host-files.ts", () => {
 
     it("remote: passes a caller's own read budget through (#3588)", async () => {
       const mockReadFiles = vi.fn().mockResolvedValue({});
-      mockGetRemoteHostClient.mockReturnValue({ readFiles: mockReadFiles });
+      mockGetRemoteHostClient.mockReturnValue({ files: { readFiles: mockReadFiles } });
 
       await readHostFiles(fakeApp, "remote-host-1", "/remote/cwd", ["uv.lock"], {
         timeoutMs: 30_000,
@@ -271,7 +271,11 @@ describe("host-files.ts", () => {
 
     it("remote: an unreachable host maps to reason 'unreachable'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        readFiles: vi.fn().mockRejectedValue(new HostUnreachableError("h1", new Error("timeout"))),
+        files: {
+          readFiles: vi
+            .fn()
+            .mockRejectedValue(new HostUnreachableError("h1", new Error("timeout"))),
+        },
       });
 
       const result = await readHostFiles(fakeApp, "remote-host-1", "/x", ["AGENTS.md"]);
@@ -294,7 +298,7 @@ describe("host-files.ts", () => {
     it("remote: proxies entries and stage to the remote client's writeFiles", async () => {
       const ignored = [{ path: ".claude/x.md", rule: ".gitignore:1:.claude/" }];
       const mockWriteFiles = vi.fn().mockResolvedValue({ ok: true, ignored });
-      mockGetRemoteHostClient.mockReturnValue({ writeFiles: mockWriteFiles });
+      mockGetRemoteHostClient.mockReturnValue({ files: { writeFiles: mockWriteFiles } });
       const entries = [{ path: "AGENTS.md", kind: "file" as const, contents: "hi\n" }];
 
       const result = await writeHostFiles(fakeApp, "remote-host-1", "/remote/cwd", entries, {
@@ -307,7 +311,9 @@ describe("host-files.ts", () => {
 
     it("remote: an old agent build (404) maps to reason 'unsupported'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        writeFiles: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        files: {
+          writeFiles: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        },
       });
 
       const result = await writeHostFiles(fakeApp, "remote-host-1", "/x", []);

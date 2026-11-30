@@ -215,7 +215,7 @@ describe("file transfers over the outbound channel (#2620)", () => {
   it("round-trips a multi-MB upload without touching the inbound URL", async () => {
     const r = await rig();
     const file = crypto.randomBytes(12 * MIB + 17);
-    const result = await r.client.uploadProjectFile(
+    const result = await r.client.files.upload(
       "/proj",
       "up.bin",
       Readable.from(
@@ -240,7 +240,7 @@ describe("file transfers over the outbound channel (#2620)", () => {
   it("round-trips a multi-MB download as a stream and reports its size", async () => {
     const file = crypto.randomBytes(20 * MIB + 3);
     const r = await rig({ download: file });
-    const dl = await r.client.downloadProjectFile("/proj", "dir/big.bin");
+    const dl = await r.client.files.download("/proj", "dir/big.bin");
     expect(dl.size).toBe(file.length);
     expect(dl.name).toBe("big.bin");
     const got = await drain(dl.stream);
@@ -251,7 +251,7 @@ describe("file transfers over the outbound channel (#2620)", () => {
 
   it("surfaces a refused download as a rejection before any byte is returned", async () => {
     const r = await rig({ download: Buffer.from("x") });
-    await expect(r.client.downloadProjectFile("/proj", "missing")).rejects.toMatchObject({
+    await expect(r.client.files.download("/proj", "missing")).rejects.toMatchObject({
       constructor: HostRequestError,
       statusCode: 404,
     });
@@ -265,7 +265,7 @@ describe("file transfers over the outbound channel (#2620)", () => {
         setImmediate(() => this.destroy(new Error("browser hung up")));
       },
     });
-    const err = await r.client.uploadProjectFile("/proj", "up.bin", body).catch((e) => e);
+    const err = await r.client.files.upload("/proj", "up.bin", body).catch((e) => e);
     expect(err).toBeInstanceOf(HostUnreachableError);
     expect((err as { outcomeUnknown?: boolean }).outcomeUnknown).toBeUndefined();
     await new Promise((res) => setTimeout(res, 50));
@@ -295,8 +295,8 @@ describe("transfers above the channel limit (#2674)", () => {
     const r = await rig();
     const limit = maxRequestBodyBytesForPath("/internal/project-files/upload");
     const body = new Readable({ read() {} });
-    const err = await r.client
-      .uploadProjectFile("/proj", "up.bin", body, { declaredBytes: limit + 1 })
+    const err = await r.client.files
+      .upload("/proj", "up.bin", body, { declaredBytes: limit + 1 })
       .catch((e) => e);
     expect(err).toBeInstanceOf(HostRequestError);
     expect(err.statusCode).toBe(413);
@@ -313,7 +313,7 @@ describe("transfers above the channel limit (#2674)", () => {
         for (let i = 0; i < 66; i++) yield piece;
       })(),
     );
-    const err = await r.client.uploadProjectFile("/proj", "up.bin", body).catch((e) => e);
+    const err = await r.client.files.upload("/proj", "up.bin", body).catch((e) => e);
     expect(err).toBeInstanceOf(HostRequestError);
     expect(err).not.toBeInstanceOf(HostUnreachableError);
     expect(err.statusCode).toBe(413);
@@ -322,7 +322,7 @@ describe("transfers above the channel limit (#2674)", () => {
 
   it("refuses a download above the limit as 413", async () => {
     const r = await rig({ download: Buffer.alloc(65 * MIB) });
-    const err = await r.client.downloadProjectFile("/proj", "huge.bin").catch((e) => e);
+    const err = await r.client.files.download("/proj", "huge.bin").catch((e) => e);
     expect(err).toBeInstanceOf(HostRequestError);
     expect(err.statusCode).toBe(413);
     expect(err.body).toMatch(/64 MiB/);
@@ -476,8 +476,8 @@ describe("a bound host whose channel is down (#2620)", () => {
     r.transport.current = "down";
     const unreachable = (p: Promise<unknown>) =>
       expect(p).rejects.toBeInstanceOf(HostUnreachableError);
-    await unreachable(r.client.uploadProjectFile("/p", "f", Readable.from([Buffer.from("x")])));
-    await unreachable(r.client.downloadProjectFile("/p", "f"));
+    await unreachable(r.client.files.upload("/p", "f", Readable.from([Buffer.from("x")])));
+    await unreachable(r.client.files.download("/p", "f"));
     await unreachable(r.client.previews.http(1, "/", { method: "GET", headers: new Headers() }));
     await unreachable(
       r.client.previews.configuredHttp("http://x/", { method: "GET", headers: new Headers() }),
@@ -495,9 +495,9 @@ describe("a host with no connected channel", () => {
     await expect(
       r.client.previews.http(1, "/", { method: "GET", headers: new Headers() }),
     ).rejects.toThrow(HostUnreachableError);
-    await expect(r.client.downloadProjectFile("/p", "f")).rejects.toThrow(HostUnreachableError);
+    await expect(r.client.files.download("/p", "f")).rejects.toThrow(HostUnreachableError);
     await expect(
-      r.client.uploadProjectFile("/p", "f", Readable.from([Buffer.from("x")])),
+      r.client.files.upload("/p", "f", Readable.from([Buffer.from("x")])),
     ).rejects.toThrow(HostUnreachableError);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -530,7 +530,7 @@ describe("outbound transfer edge cases (#2690)", () => {
 
   it("refuses a bodied response whose head declares more than the limit", async () => {
     const r = await rig({ download: Buffer.alloc(65 * MIB) });
-    const err = await r.client.downloadProjectFile("/proj", "huge.bin").catch((e) => e);
+    const err = await r.client.files.download("/proj", "huge.bin").catch((e) => e);
     expect(err.statusCode).toBe(413);
   }, 60_000);
 

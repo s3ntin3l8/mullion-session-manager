@@ -66,7 +66,7 @@ describe("GET /internal/fs/dirs (agent role)", () => {
   });
 });
 
-describe("RemoteHostClient.listDirectories", () => {
+describe("RemoteHostClient files.listDirectories", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("requests /internal/fs/dirs with the path encoded and the hidden flag", async () => {
@@ -77,7 +77,7 @@ describe("RemoteHostClient.listDirectories", () => {
       hostId: "h1",
       resolveTransport: () => ({ kind: "channel", channel: {} as never }),
     });
-    await expect(client.listDirectories("/srv/a b", true)).resolves.toEqual(listing);
+    await expect(client.files.listDirectories("/srv/a b", true)).resolves.toEqual(listing);
     expect(spy).toHaveBeenCalledWith(
       "h1",
       expect.anything(),

@@ -5,7 +5,7 @@ import path from "node:path";
 
 // Issue #1124 — discoverCommittedScaffoldOnHost's whole job is dispatching
 // (app, hostId, cwd) to either the real local discoverCommittedScaffold scan
-// or RemoteHostClient.scaffoldScan, failing CLOSED (treated as committed,
+// or RemoteHostClient.files.scaffoldScan, failing CLOSED (treated as committed,
 // with a warn log, never silently) on a host that can't answer. Same
 // "mock the one collaborator (remote-host-client.js), test dispatch/mapping
 // only" posture
@@ -82,11 +82,11 @@ describe("discoverCommittedScaffoldOnHost (issue #1124)", () => {
     expect(mockGetRemoteHostClient).not.toHaveBeenCalled();
   });
 
-  it("remote: proxies to RemoteHostClient.scaffoldScan and returns its value verbatim", async () => {
+  it("remote: proxies to RemoteHostClient.files.scaffoldScan and returns its value verbatim", async () => {
     const mockScaffoldScan = vi
       .fn()
       .mockResolvedValue({ skillCommitted: true, reviewerCommitted: false, warnings: [] });
-    mockGetRemoteHostClient.mockReturnValue({ scaffoldScan: mockScaffoldScan });
+    mockGetRemoteHostClient.mockReturnValue({ files: { scaffoldScan: mockScaffoldScan } });
 
     const result = await discoverCommittedScaffoldOnHost(fakeApp(), "remote-host-1", "/remote/cwd");
 
@@ -104,9 +104,11 @@ describe("discoverCommittedScaffoldOnHost (issue #1124)", () => {
   // discoverCommittedScaffoldOnHost's own comment for the full tradeoff.
   it("remote: an unreachable host fails closed (treated as committed) and warns, never silently double-delivers", async () => {
     mockGetRemoteHostClient.mockReturnValue({
-      scaffoldScan: vi
-        .fn()
-        .mockRejectedValue(new HostUnreachableError("remote-host-1", new Error("timeout"))),
+      files: {
+        scaffoldScan: vi
+          .fn()
+          .mockRejectedValue(new HostUnreachableError("remote-host-1", new Error("timeout"))),
+      },
     });
     const app = fakeApp();
 
@@ -131,9 +133,11 @@ describe("discoverCommittedScaffoldOnHost (issue #1124)", () => {
   // can't.
   it("remote: a host that actively rejected the request (not merely unreachable) still logs its own detail", async () => {
     mockGetRemoteHostClient.mockReturnValue({
-      scaffoldScan: vi
-        .fn()
-        .mockRejectedValue(new HostRequestError("remote-host-1", 400, "cwd outside roots")),
+      files: {
+        scaffoldScan: vi
+          .fn()
+          .mockRejectedValue(new HostRequestError("remote-host-1", 400, "cwd outside roots")),
+      },
     });
     const app = fakeApp();
 
@@ -152,7 +156,9 @@ describe("discoverCommittedScaffoldOnHost (issue #1124)", () => {
 
   it("remote: an old agent build (404) fails closed (treated as committed) and warns to update the agent build", async () => {
     mockGetRemoteHostClient.mockReturnValue({
-      scaffoldScan: vi.fn().mockRejectedValue(new HostRequestError("remote-host-1", 404, "")),
+      files: {
+        scaffoldScan: vi.fn().mockRejectedValue(new HostRequestError("remote-host-1", 404, "")),
+      },
     });
     const app = fakeApp();
 

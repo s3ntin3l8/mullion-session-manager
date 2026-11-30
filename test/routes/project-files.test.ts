@@ -1,4 +1,14 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+  vi,
+  type MockInstance,
+} from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -10,6 +20,7 @@ import { closeDb } from "../../src/db/client.js";
 import { projects, sessions } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
 import { gitEnv } from "../../src/services/git-env.js";
+import * as remoteHostClientModule from "../../src/services/remote-host-client.js";
 import { RemoteHostClient } from "../../src/services/remote-host-client.js";
 import { MuxBusyError } from "../../src/services/ssh-agent-mux.js";
 import { bindChannelHost, unbindChannelHost } from "../../src/services/agent-channel-tunnel.js";
@@ -854,18 +865,33 @@ describe("project-files routes", () => {
       config.FILE_TRANSFER_MAX_BYTES = 1024;
       // Counts the bytes the route actually hands to the host client.
       let forwarded = 0;
-      const original = RemoteHostClient.prototype.uploadProjectFile;
-      const uploadSpy = vi
-        .spyOn(RemoteHostClient.prototype, "uploadProjectFile")
-        .mockImplementation(function (this: RemoteHostClient, cwd, file, body, opts) {
-          const counted = new Transform({
-            transform(chunk: Buffer, _enc, cb) {
-              forwarded += chunk.length;
-              cb(null, chunk);
-            },
-          });
-          body.on("error", (err) => counted.destroy(err));
-          return original.call(this, cwd, file, body.pipe(counted), opts);
+      // The files facet is per client instance, and the client cache is keyed
+      // by the (encapsulated) Fastify instance the route runs in — so the
+      // counting wrapper goes on whichever client the route actually gets.
+      const realGetClient = remoteHostClientModule.getRemoteHostClient;
+      const wrapped = new WeakSet<object>();
+      const uploadSpies: MockInstance[] = [];
+      const getClientSpy = vi
+        .spyOn(remoteHostClientModule, "getRemoteHostClient")
+        .mockImplementation((app, id) => {
+          const client = realGetClient(app, id);
+          if (!wrapped.has(client.files)) {
+            wrapped.add(client.files);
+            const original = client.files.upload;
+            uploadSpies.push(
+              vi.spyOn(client.files, "upload").mockImplementation((cwd, file, body, opts) => {
+                const counted = new Transform({
+                  transform(chunk: Buffer, _enc, cb) {
+                    forwarded += chunk.length;
+                    cb(null, chunk);
+                  },
+                });
+                body.on("error", (err) => counted.destroy(err));
+                return original(cwd, file, body.pipe(counted), opts);
+              }),
+            );
+          }
+          return client;
         });
       try {
         const res = await primary.inject({
@@ -885,10 +911,13 @@ describe("project-files routes", () => {
         expect(res.json().code).toBe("too_large");
         expect(res.json().message).toContain("1024 byte transfer limit");
         expect(fs.existsSync(path.join(projectCwd, "chunked.bin"))).toBe(false);
-        // Nothing past the limit was forwarded to the host.
+        // The route's own client carried the upload (the counter saw it)...
+        expect(uploadSpies.some((spy) => spy.mock.calls.length > 0)).toBe(true);
+        // ...and nothing past the limit was forwarded to the host.
         expect(forwarded).toBeLessThanOrEqual(1024);
       } finally {
-        uploadSpy.mockRestore();
+        getClientSpy.mockRestore();
+        for (const spy of uploadSpies) spy.mockRestore();
         config.FILE_TRANSFER_MAX_BYTES = max;
         await primary.close();
         await agentApp.close();

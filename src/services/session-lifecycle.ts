@@ -821,7 +821,7 @@ export function discoverCommittedScaffold(scaffoldCwd: string): {
  *
  * Dispatches to the SAME `discoverCommittedScaffold` either way — directly,
  * in-process, for `LOCAL_HOST_ID`; over `/internal/scaffold-scan` (via
- * `RemoteHostClient.scaffoldScan`) for a remote host, where that route
+ * `RemoteHostClient.files.scaffoldScan`) for a remote host, where that route
  * handler calls this exact function again, now running on the agent's own
  * process against its own filesystem. Sharing the function (not
  * re-implementing an equivalent scan agent-side) is what stops the two
@@ -848,7 +848,7 @@ export async function discoverCommittedScaffoldOnHost(
   const result = await viaRemote(
     app,
     hostId,
-    (client) => client.scaffoldScan(scaffoldCwd),
+    (client) => client.files.scaffoldScan(scaffoldCwd),
     "scaffold",
   );
   if (result.ok) return result.value;

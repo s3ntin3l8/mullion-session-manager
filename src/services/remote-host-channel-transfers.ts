@@ -32,7 +32,7 @@ function channelOf(hostId: string, transport: HostTransport) {
 // advertised URL for a bound host); these carry the exchange.
 
 /**
- * uploadProjectFile over the outbound channel (#2620): the body is sent as it
+ * The files facet's upload() over the outbound channel (#2620): the body is sent as it
  * is produced under the mux's send window, with the same idle (not total)
  * budget. The agent holds the body up to the channel's own limit before it
  * writes the file; a transfer above that is refused 413 (the exchange
@@ -71,7 +71,7 @@ export async function uploadOverChannel(
 }
 
 /**
- * downloadProjectFile over the outbound channel (#2620). Every refusal is
+ * The files facet's download() over the outbound channel (#2620). Every refusal is
  * thrown before a byte is returned; the file then streams under the idle
  * budget, read at the consumer's pace (the mux window only re-opens as it
  * reads) and capped at the channel's own download limit.

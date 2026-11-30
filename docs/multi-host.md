@@ -2512,13 +2512,13 @@ unreachable and is **never** opened on the advertised URL.
 
 What rides the channel for a host bound to it (#2620):
 
-| Operation                                                                   | Over the channel                                                                                                                                                    |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| File-browser upload / download (`uploadProjectFile`, `downloadProjectFile`) | `channel-requests`. Streamed: the body moves under the mux send window and the idle (not total) timeout, and a download is read at the consumer's pace.             |
-| HTTP preview forward (`previews.http`, `previews.configuredHttp`)           | `channel-requests`. The browser's headers are replayed to the dev server; its `authorization`, signature and every `x-mullion-*` header are dropped on both ends.   |
-| Preview WebSockets (`previews.ws`, `previews.configuredWs`)                 | `channel-streams`, as the `preview` and `configured-preview` stream kinds.                                                                                          |
-| Health ping                                                                 | The channel's state plus one small round trip (`GET /internal/protocol`) over it; `/health` is not probed. A bound host whose channel is down reads as unreachable. |
-| Browser WebSocket                                                           | Still the advertised URL (a follow-up).                                                                                                                             |
+| Operation                                                         | Over the channel                                                                                                                                                    |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| File-browser upload / download (`files.upload`, `files.download`) | `channel-requests`. Streamed: the body moves under the mux send window and the idle (not total) timeout, and a download is read at the consumer's pace.             |
+| HTTP preview forward (`previews.http`, `previews.configuredHttp`) | `channel-requests`. The browser's headers are replayed to the dev server; its `authorization`, signature and every `x-mullion-*` header are dropped on both ends.   |
+| Preview WebSockets (`previews.ws`, `previews.configuredWs`)       | `channel-streams`, as the `preview` and `configured-preview` stream kinds.                                                                                          |
+| Health ping                                                       | The channel's state plus one small round trip (`GET /internal/protocol`) over it; `/health` is not probed. A bound host whose channel is down reads as unreachable. |
+| Browser WebSocket                                                 | Still the advertised URL (a follow-up).                                                                                                                             |
 
 A bound host whose channel is down fails each of these as unreachable; none is
 ever dialed on the advertised URL. A host that never negotiated the channel

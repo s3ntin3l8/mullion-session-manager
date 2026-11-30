@@ -6,7 +6,6 @@ import type { GitIdentity } from "./git-env.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import type { SessionGithubAuth } from "./session-github-token.js";
 import type { FastifyInstance } from "fastify";
-import type { Readable } from "node:stream";
 import type { WebSocket as NodeWebSocket } from "ws";
 import type { HostCapacityReport } from "./host-capacity.js";
 import { DEFAULT_GENERATION_TIMEOUT_MS, type GenerationTurnResult } from "./scaffold-turn.js";
@@ -24,7 +23,6 @@ import type { GitDiffStats } from "./git-diff.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
 import type { UpdateStatus, ApplyUpdateBody } from "./update-apply.js";
 import type { HostTransport } from "./agent-channel-tunnel.js";
-import { downloadOverChannel, uploadOverChannel } from "./remote-host-channel-transfers.js";
 import { openStreamOnTransport } from "./agent-channel-streams.js";
 import {
   AGENT_CHANNEL_SLOT_WAIT_GRACE_MS,
@@ -32,7 +30,6 @@ import {
   AGENT_CHANNEL_STREAMS_OPERATION,
   type AgentChannelStreamKind,
 } from "../shared/agent-channel.js";
-import type { DirectoryListing } from "./fs-dirs.js";
 import { HostRequestError, HostUnreachableError, isHostBusyError } from "./remote-host-errors.js";
 import * as git from "./remote-host-git.js";
 import * as dock from "./remote-host-dock.js";
@@ -42,6 +39,7 @@ import { createAvdsClient, type AvdsClient } from "./remote-host-avds.js";
 import { createDevicesClient, type DevicesClient } from "./remote-host-devices.js";
 import { createStreamsClient, type StreamsClient } from "./remote-host-streams.js";
 import { createPreviewsClient, type PreviewsClient } from "./remote-host-previews.js";
+import { createFilesClient, type FilesClient } from "./remote-host-files.js";
 
 export {
   HostOutcomeUnknownError,
@@ -73,15 +71,7 @@ import type { GitPullResult } from "./git-pull.js";
 import type { GitBranchOpResult } from "./git-branch-ops.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "./git-doctor.js";
 import type { PushResult } from "./git-push.js";
-import type { ScaffoldEntry } from "./mullion-scaffold.js";
 import type { SessionEnvInfo } from "./user-shell-env.js";
-import type {
-  ProjectDirListing,
-  ProjectFileContent,
-  ProjectFileWriteResult,
-  ProjectFileStat,
-  ProjectSearchListing,
-} from "./project-files.js";
 import { DEFAULT_SETUP_TIMEOUT_MS, type SetupRunResult } from "./setup-recipe-shared.js";
 import { XCODE_PROBE_WORST_CASE_MS } from "./xcode-probe-budget.js";
 
@@ -232,25 +222,6 @@ const LIVE_STATUS_DOWN_COOLDOWN_MS = 10_000;
 // to a remote agent that REQUEST_TIMEOUT_MS's 5s is nowhere near generous
 // enough for. 25 MiB needs ~3.5 Mbit/s to finish inside this window.
 const UPLOAD_REQUEST_TIMEOUT_MS = 60_000;
-
-// File-browser transfers (uploadProjectFile / downloadProjectFile) can run for
-// minutes, so a TOTAL timeout would kill a healthy large transfer. This is an
-// IDLE timeout instead: it re-arms on every chunk that moves, and only fires
-// when the link has gone quiet for this long.
-const TRANSFER_IDLE_TIMEOUT_MS = 30_000;
-let transferIdleTimeoutMs = TRANSFER_IDLE_TIMEOUT_MS;
-// Test escape hatch (same shape as overrideDefaultRequestTimeoutForTests): a
-// stalled-agent test shouldn't have to wait half a minute of real time.
-export function overrideTransferIdleTimeoutForTests(ms: number): () => void {
-  if (!Number.isFinite(ms) || ms <= 0 || ms > 2 ** 31 - 1) {
-    throw new RangeError(`idle timeout override must be in (0, 2^31-1] ms, got ${ms}`);
-  }
-  const previous = transferIdleTimeoutMs;
-  transferIdleTimeoutMs = ms;
-  return () => {
-    transferIdleTimeoutMs = previous;
-  };
-}
 
 // #484 — the four new task-git proxy calls each wrap an agent-side git
 // shell-out with its own timeout (git-push.ts/git-refs.ts/git-status.ts/
@@ -405,6 +376,11 @@ export class RemoteHostClient {
       transport: this.transport,
       openChannel: (kind, identity, query) => this.channelStream(kind, identity, query),
     });
+    this.files = createFilesClient({
+      request: this.boundRequest,
+      hostId: this.hostId,
+      requestTransport: () => this.requestTransport(),
+    });
   }
 
   /**
@@ -448,6 +424,14 @@ export class RemoteHostClient {
    * built there; a field initializer would run before it exists.
    */
   readonly previews: PreviewsClient;
+
+  /**
+   * The files facet (issue #3289 / #3622): the project file editor, the
+   * streamed upload/download, the scaffold's bulk read/write/scan and the
+   * folder picker's directory listing. Built in the constructor because the
+   * streamed transfers take the host id, which is set there.
+   */
+  readonly files: FilesClient;
 
   discover(): Promise<DiscoveredCandidate[]> {
     return this.request("/internal/discover");
@@ -555,14 +539,6 @@ export class RemoteHostClient {
   // project on every poll — see /internal/agent-rules/exists's own comment.
   resolveExistingRuleFileNames(cwd: string): Promise<string[]> {
     return this.request(`/internal/agent-rules/exists?cwd=${encodeURIComponent(cwd)}`);
-  }
-
-  /** The sub-directories of `path` on THIS host's filesystem — the Add project
-   * folder picker for a remote host (GET /internal/fs/dirs). */
-  listDirectories(path: string, hidden: boolean): Promise<DirectoryListing> {
-    return this.request(
-      `/internal/fs/dirs?path=${encodeURIComponent(path)}${hidden ? "&hidden=1" : ""}`,
-    );
   }
 
   writeAgentRule(cwd: string, target: string, content: string): Promise<AgentRuleTarget> {
@@ -1108,169 +1084,6 @@ export class RemoteHostClient {
    * route it calls. */
   resolveGitClone(url: string, name: string, token?: string): Promise<CloneResult> {
     return git.resolveGitClone(this.boundRequest, url, name, token);
-  }
-
-  /** Reads `paths`' current content directly off this agent's own
-   * filesystem (#895) — mirrors /internal/read-files' `{cwd, paths}` ->
-   * `{files: Record<string, string|undefined>}` shape. A path absent from
-   * the returned record (or mapped to `undefined`) means "doesn't exist on
-   * this host yet" — the same "missing key = absent" convention
-   * computeScaffold's own `existingFiles` parameter already uses locally
-   * (mullion-scaffold.ts). */
-  async readFiles(
-    cwd: string,
-    paths: string[],
-    timeoutMs?: number,
-  ): Promise<Record<string, string | undefined>> {
-    const result = await this.request<{ files: Record<string, string | undefined> }>(
-      "/internal/read-files",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cwd, paths }),
-      },
-      timeoutMs,
-    );
-    return result.files;
-  }
-
-  /** Writes `entries` (files and/or symlinks) onto this agent's own
-   * filesystem, optionally staging every change afterward via `git add -A`
-   * (#895) — mirrors /internal/write-files' `{cwd, entries, stage?}` ->
-   * `{ok: true}` shape. See host-files.ts's writeHostFiles doc comment for
-   * why `stage` is a named, explicit opt-in rather than baked in
-   * unconditionally, and for why BOTH ScaffoldEntry variants (file and
-   * symlink) are supported remotely, not rejected. */
-  async writeFiles(cwd: string, entries: ScaffoldEntry[], stage?: boolean) {
-    return this.request<{ ignored?: unknown }>("/internal/write-files", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, entries, stage }),
-    });
-  }
-
-  /** Project file editor (routes/project-files.ts) — directory listing,
-   * file read and in-place write on this agent's own filesystem. Mirrors
-   * /internal/project-files/{list,read,write}; the agent replies with a
-   * structured `code` on a ProjectFileError, which the primary route reads
-   * off HostRequestError.body. */
-  async listProjectDir(cwd: string, relPath: string): Promise<ProjectDirListing> {
-    return this.request<ProjectDirListing>("/internal/project-files/list", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, path: relPath }),
-    });
-  }
-
-  async readProjectFile(cwd: string, relPath: string): Promise<ProjectFileContent> {
-    return this.request<ProjectFileContent>("/internal/project-files/read", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, path: relPath }),
-    });
-  }
-
-  async statProjectFile(cwd: string, relPath: string): Promise<ProjectFileStat> {
-    return this.request<ProjectFileStat>("/internal/project-files/stat", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, path: relPath }),
-    });
-  }
-
-  async writeProjectFile(
-    cwd: string,
-    relPath: string,
-    content: string,
-    opts: { expectedMtimeMs?: number; create?: boolean } = {},
-  ): Promise<ProjectFileWriteResult> {
-    return this.request<ProjectFileWriteResult>("/internal/project-files/write", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, path: relPath, content, ...opts }),
-    });
-  }
-
-  async makeProjectDir(cwd: string, relPath: string): Promise<{ path: string }> {
-    return this.request<{ path: string }>("/internal/project-files/mkdir", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, path: relPath }),
-    });
-  }
-
-  async deleteProjectPath(cwd: string, relPath: string): Promise<{ path: string }> {
-    return this.request<{ path: string }>("/internal/project-files/delete", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, path: relPath }),
-    });
-  }
-
-  async renameProjectPath(cwd: string, from: string, to: string): Promise<{ path: string }> {
-    return this.request<{ path: string }>("/internal/project-files/rename", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, from, to }),
-    });
-  }
-
-  /**
-   * Streams a file upload to this agent's /internal/project-files/upload.
-   * The body is piped through, never buffered, under an idle (not total)
-   * timeout. No 401 retry: the body stream is single-use, so a stale-credential
-   * failure surfaces to the caller instead of being replayed.
-   */
-  async uploadProjectFile(
-    cwd: string,
-    relPath: string,
-    body: Readable,
-    opts: { mkdirs?: boolean; declaredBytes?: number } = {},
-  ): Promise<{ path: string; size: number }> {
-    const query = new URLSearchParams({ cwd, path: relPath });
-    if (opts.mkdirs) query.set("mkdirs", "1");
-    const requestTarget = `/internal/project-files/upload?${query.toString()}`;
-    const t = this.requestTransport();
-    return uploadOverChannel(this.hostId, t, requestTarget, body, transferIdleTimeoutMs, opts);
-  }
-
-  /**
-   * Opens a streamed download from this agent's /internal/project-files/
-   * download. Resolves once the agent has accepted the request (every refusal
-   * — not found, too large, a directory — is a HostRequestError thrown
-   * BEFORE any byte is returned); the bytes then flow through `stream` under
-   * an idle timeout.
-   */
-  async downloadProjectFile(
-    cwd: string,
-    relPath: string,
-  ): Promise<{ stream: Readable; size: number | null; path: string; name: string }> {
-    const t = this.requestTransport();
-    return downloadOverChannel(this.hostId, t, cwd, relPath, transferIdleTimeoutMs);
-  }
-
-  async searchProjectFiles(cwd: string, query: string): Promise<ProjectSearchListing> {
-    return this.request<ProjectSearchListing>("/internal/project-files/search", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, query }),
-    });
-  }
-
-  /** Reports whether a Mullion scaffold is actually committed under `cwd`
-   * on this agent's own filesystem (#1124) — mirrors
-   * /internal/scaffold-scan's `{cwd}` -> `{skillCommitted, reviewerCommitted, warnings}`
-   * shape. See session-lifecycle.ts's discoverCommittedScaffoldOnHost for
-   * the caller-side dispatch this backs, and discoverCommittedScaffold's own
-   * doc comment for what "committed" means here. */
-  async scaffoldScan(
-    cwd: string,
-  ): Promise<{ skillCommitted: boolean; reviewerCommitted: boolean; warnings: string[] }> {
-    return this.request("/internal/scaffold-scan", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd }),
-    });
   }
 
   /** Reads this agent's own persisted "bundle disabled" flag (#1089) —

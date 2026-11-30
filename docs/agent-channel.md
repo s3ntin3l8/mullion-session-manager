@@ -79,7 +79,7 @@ its authorization are the ones the inbound transport runs. The differences:
   "missed a ping".
 
 Since #2620 the same exchange also carries the file-browser transfers
-(`uploadProjectFile` / `downloadProjectFile`, with a streamed request body and a
+(`files.upload` / `files.download`, with a streamed request body and a
 streamed response body, under an idle timeout) and the HTTP preview forward
 (`/internal/preview/:port/*`, `/internal/configured-preview`). For the preview
 paths the agent replays all of the browser's request headers except `host`,
