@@ -295,7 +295,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
     // originally only reached indirectly
     // (session-lifecycle-scaffold-gate-remote.test.ts mocks
     // remote-host-client.js entirely, so it never runs this handler). These
-    // tests are the actual proof that RemoteHostClient.scaffoldScan's
+    // tests are the actual proof that RemoteHostClient.files.scaffoldScan's
     // hardcoded "/internal/scaffold-scan" path string, its request/response
     // shape, and this route's registration all genuinely agree with each
     // other — a drift on either side would pass every other test in this

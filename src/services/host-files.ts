@@ -319,8 +319,8 @@ export async function readHostFiles(
     hostId,
     (client) =>
       opts.timeoutMs === undefined
-        ? client.readFiles(cwd, relPaths)
-        : client.readFiles(cwd, relPaths, opts.timeoutMs),
+        ? client.files.readFiles(cwd, relPaths)
+        : client.files.readFiles(cwd, relPaths, opts.timeoutMs),
     "project-files",
   );
 }
@@ -350,7 +350,7 @@ export async function writeHostFiles(
     app,
     hostId,
     async (client) => {
-      const res = await client.writeFiles(cwd, entries, opts?.stage);
+      const res = await client.files.writeFiles(cwd, entries, opts?.stage);
       // An older agent build replies `{ok: true}` with no list.
       return { ignored: (res?.ignored as IgnoredPath[] | undefined) ?? [] };
     },

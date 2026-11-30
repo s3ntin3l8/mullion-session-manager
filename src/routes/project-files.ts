@@ -240,7 +240,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
         reply,
         ctx,
         (cwd) => listProjectDir(cwd, relPath),
-        (client, cwd) => client.listProjectDir(cwd, relPath),
+        (client, cwd) => client.files.listDir(cwd, relPath),
       );
     },
   );
@@ -257,7 +257,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
         reply,
         ctx,
         (cwd) => readProjectFile(cwd, relPath),
-        (client, cwd) => client.readProjectFile(cwd, relPath),
+        (client, cwd) => client.files.read(cwd, relPath),
       );
     },
   );
@@ -280,7 +280,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
         reply,
         ctx,
         (cwd) => statProjectFile(cwd, relPath),
-        (client, cwd) => client.statProjectFile(cwd, relPath),
+        (client, cwd) => client.files.stat(cwd, relPath),
       );
     },
   );
@@ -335,8 +335,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
         reply,
         ctx,
         (cwd) => writeProjectFile(cwd, relPath, content, { expectedMtimeMs, create }),
-        (client, cwd) =>
-          client.writeProjectFile(cwd, relPath, content, { expectedMtimeMs, create }),
+        (client, cwd) => client.files.write(cwd, relPath, content, { expectedMtimeMs, create }),
       );
     },
   );
@@ -365,7 +364,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
         reply,
         ctx,
         (cwd) => makeProjectDir(cwd, relPath),
-        (client, cwd) => client.makeProjectDir(cwd, relPath),
+        (client, cwd) => client.files.mkdir(cwd, relPath),
       );
     },
   );
@@ -399,7 +398,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
         reply,
         ctx,
         (cwd) => renameProjectPath(cwd, from, to),
-        (client, cwd) => client.renameProjectPath(cwd, from, to),
+        (client, cwd) => client.files.rename(cwd, from, to),
       );
     },
   );
@@ -418,7 +417,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
         reply,
         ctx,
         (cwd) => deleteProjectPath(cwd, relPath),
-        (client, cwd) => client.deleteProjectPath(cwd, relPath),
+        (client, cwd) => client.files.delete(cwd, relPath),
       );
     },
   );
@@ -506,7 +505,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
         (cwd) => writeProjectFileFromStream(cwd, relPath, body, { maxBytes: max, mkdirs }),
         async (client, cwd) => {
           try {
-            return await client.uploadProjectFile(cwd, relPath, limited(), {
+            return await client.files.upload(cwd, relPath, limited(), {
               mkdirs,
               ...(Number.isFinite(declared) ? { declaredBytes: declared } : {}),
             });
@@ -550,7 +549,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
         reply,
         ctx,
         (cwd) => openProjectFileReadStream(cwd, relPath, max),
-        (client, cwd) => client.downloadProjectFile(cwd, relPath),
+        (client, cwd) => client.files.download(cwd, relPath),
       );
       if (!result.ok) return result.reply;
       const dl = result.value;
@@ -589,7 +588,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
         reply,
         ctx,
         (cwd) => searchProjectFiles(cwd, q),
-        (client, cwd) => client.searchProjectFiles(cwd, q),
+        (client, cwd) => client.files.search(cwd, q),
       );
     },
   );

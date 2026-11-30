@@ -36,7 +36,7 @@ export async function fsRoute(app: FastifyInstance): Promise<void> {
         if (!getHostRow(app, hostId)) return reply.notFound(`Unknown host: ${hostId}`);
         // The listing is the agent host's own: its filesystem, its home dir.
         try {
-          return await getRemoteHostClient(app, hostId).listDirectories(path, showHidden);
+          return await getRemoteHostClient(app, hostId).files.listDirectories(path, showHidden);
         } catch (err) {
           if (err instanceof HostAwaitingApprovalError) return reply.conflict(err.message);
           if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);

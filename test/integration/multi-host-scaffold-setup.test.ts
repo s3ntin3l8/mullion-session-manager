@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi, type MockInstance } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -187,8 +187,21 @@ describe("multi-host scaffold setup (issue #895)", () => {
 
   it("/setup/preview succeeds for a remote-hosted project — reads/writes/diffs on the AGENT, not locally", async () => {
     const remoteHostClientModule = await import("../../src/services/remote-host-client.js");
-    const readFilesSpy = vi.spyOn(remoteHostClientModule.RemoteHostClient.prototype, "readFiles");
-    const writeFilesSpy = vi.spyOn(remoteHostClientModule.RemoteHostClient.prototype, "writeFiles");
+    // The files facet is per client instance, and the client cache is keyed by
+    // the (encapsulated) Fastify instance the route runs in — so the spies go
+    // on whichever client the route actually gets.
+    const realGetClient = remoteHostClientModule.getRemoteHostClient;
+    const readFilesSpies: MockInstance[] = [];
+    const writeFilesSpies: MockInstance[] = [];
+    const getClientSpy = vi
+      .spyOn(remoteHostClientModule, "getRemoteHostClient")
+      .mockImplementation((app, id) => {
+        const client = realGetClient(app, id);
+        readFilesSpies.push(vi.spyOn(client.files, "readFiles"));
+        writeFilesSpies.push(vi.spyOn(client.files, "writeFiles"));
+        return client;
+      });
+    const called = (spies: MockInstance[]) => spies.some((spy) => spy.mock.calls.length > 0);
     const fileDiffSpy = vi.spyOn(
       remoteHostClientModule.RemoteHostClient.prototype,
       "resolveGitFileDiff",
@@ -215,8 +228,8 @@ describe("multi-host scaffold setup (issue #895)", () => {
     const { scaffoldStampLine } = await import("../../src/services/mullion-scaffold.js");
     expect(body.diff).toContain(scaffoldStampLine("demo"));
 
-    expect(readFilesSpy).toHaveBeenCalled();
-    expect(writeFilesSpy).toHaveBeenCalled();
+    expect(called(readFilesSpies)).toBe(true);
+    expect(called(writeFilesSpies)).toBe(true);
     expect(fileDiffSpy).toHaveBeenCalled();
 
     // The scratch worktree lives on the AGENT's own PROJECTS_ROOTS
@@ -227,8 +240,8 @@ describe("multi-host scaffold setup (issue #895)", () => {
     const worktreePath = path.join(cwd, ".mullion-worktrees", "setup-demo");
     expect(fs.existsSync(path.join(worktreePath, "AGENTS.md"))).toBe(true);
 
-    readFilesSpy.mockRestore();
-    writeFilesSpy.mockRestore();
+    getClientSpy.mockRestore();
+    for (const spy of [...readFilesSpies, ...writeFilesSpies]) spy.mockRestore();
     fileDiffSpy.mockRestore();
   });
 
