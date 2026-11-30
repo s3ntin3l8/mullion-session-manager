@@ -63,6 +63,9 @@ when you'd reach for it.
 - [`agent-hooks.md`](agent-hooks.md) — the per-session hook socket that
   lets a running agent talk back to Mullion, and how it's auto-injected
   per agent CLI.
+- [`mcp-protocol.md`](mcp-protocol.md) — which MCP protocol revision
+  Mullion's MCP server speaks, and the decision on 2026-07-28, SDK v2, tasks
+  and skills over MCP.
 - [`agent-guide.md`](agent-guide.md) — the agent-facing guide auto-injected
   into a session at `SessionStart`; read this if you're an agent CLI
   running inside a Mullion-managed session.

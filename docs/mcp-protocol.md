@@ -158,9 +158,10 @@ The spike observed both paths (transcripts A and B). The push-style
 `inputRequired`. So one handler API covers both eras, but only if it is
 written in the MRTR style.
 
-Mullion's tools do not elicit today. The sibling branch
-`feat-mcp-request-context` adds server-to-client requests to the legacy
-path in the hand-rolled server. If Mullion ever elicits, the hand-rolled
+Mullion's tools do not elicit today. Unmerged in-flight work on per-call
+request context adds server-to-client requests to the hand-rolled server.
+On the modern era those are forbidden (a server MUST NOT write requests to
+stdout), so that path has to stay legacy-only. If Mullion ever elicits, the hand-rolled
 equivalent of the shim is: in the legacy era, send `elicitation/create`
 and re-run the handler with the response, and in the modern era, return
 `input_required`. That is small, and only needed once there is a tool that
@@ -202,9 +203,9 @@ and config directory (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, opencode's
 `XDG_*`), a throwaway project directory and `env -i`. The runs used commands
 that need no login (`claude mcp list`, `opencode mcp list`) or ones that
 connect MCP before failing auth (`codex exec`, `agy -p`). No real config or
-session was used. mcode was **not launched**: its data lives beside its
-install and is the CLI the isolation rule was written about. Its row comes
-from its installed bundle. The stub answered `server/discover` in one run
+session was used. mcode was **not launched**, per the AGENTS.md isolation
+rule (mcode is the CLI that rule was written about), so its row is read from
+its installed bundle, not observed. The stub answered `server/discover` in one run
 (`dual`) and `-32601` in another (`legacy`).
 
 | CLI (version)       | Probes `server/discover`?                               | `clientInfo` (name / version)                         | Legacy `initialize` version | Declared capabilities (observed)                                       |
@@ -222,16 +223,16 @@ What this means for Mullion:
   server answers `server/discover`, so shipping dual-era moves **three**
   CLIs onto the new path at once.
 - **Modern clients validate strictly.** opencode 2.4.1 rejected a
-  `tools/list` result that lacked `ttlMs`/`cacheScope`
-  (`Invalid result for tools/list: … cacheScope: expected one of
-"public"|"private"`), and reported the server as failed. SDK v2 fills in
+  `tools/list` result that lacked `ttlMs`/`cacheScope` with
+  `Invalid result for tools/list`, and reported the server as failed. SDK v2 fills in
   `ttlMs: 0, cacheScope: "private"` on its own. A hand-rolled server must
   do the same on every result whose 2026-07-28 type carries them.
 - **agy sends `notifications/roots/list_changed` on a modern connection**,
   although that notification was removed in 2026-07-28. The server must
   silently ignore unknown notifications, which it already does.
 - **Codex asks for `2025-06-18`.** Mullion answers `2025-11-25` anyway, and
-  Codex accepts it. A spec-correct dual-era server should answer with the
+  that works in production today. The spike's stub echoed `2025-06-18`, so
+  it did not observe the mismatch itself. A spec-correct dual-era server should answer with the
   requested version when it supports it.
 - **Claude Code negotiates 2026-07-28 over stdio.** Its docs add that it
   "can skip asking a stdio server for 7 days" unless
@@ -249,6 +250,16 @@ What this means for Mullion:
   `pollIntervalMs` of 10000 is inside Claude Code's documented clamp
   (250 to 30000 ms). Claude Code sends `tasks/cancel` when Claude or the
   person stops a task, but not on exit.
+- **What tasks add over Claude Code's own backgrounding.** Claude Code
+  already moves a main-conversation MCP call that runs past two minutes into
+  a background task, and the in-flight request-context work raises the
+  Claude Code wait default to 900 s to use that. Tasks add three things on
+  top: the wait no longer holds a JSON-RPC call open (and with it the
+  control-socket connection) for up to 15 minutes, there is an explicit
+  cancel that stops only the waiting, and the poll is driven by the server's
+  `pollIntervalMs`. The spike did not establish whether Claude Code's
+  two-minute backgrounding still applies on a 2026-07-28 connection. #3641
+  should check that before building the backend half.
 
 ## Decision: hand-rolled, dual-era, tasks gated per request
 
@@ -275,21 +286,24 @@ than stdio's), or if the modern surface grows past tools and tasks.
 
 The recommendation is confirmed.
 
-- **Mullion's filesystem skills are host-wide, with no per-session switch.**
+- **Mullion's filesystem skills are installed host-wide.**
   `src/services/bundle-sync.ts` syncs the bundle once at boot
   (`syncBundleContent()`, line 459) into each CLI's **global** skills root
   (`SKILL_TARGETS`, line 233: `<claude config dir>/skills`, Codex's agents
   dir, agy's and opencode's global roots, mcode's data dir). Every session
-  on the host sees them. Mullion cannot hide the filesystem copy for the
-  sessions that would get the MCP copy.
+  on the host sees them. Claude Code's per-launch permission deny rules
+  (`Skill(mullion-host)`) might hide the filesystem copy in one session; the
+  spike did not verify whether a deny rule hides a skill or only blocks
+  invoking it. Even if it does, the binding problem is the next point.
 - **MCP skills reach only some Claude Code sessions, and Mullion cannot tell
   which at launch.** Per the Claude Code docs, MCP skills need v2.1.331+, a
   `/login` on Pro/Max/Ultra (off for API keys, Console logins, cloud
   providers, a custom `ANTHROPIC_BASE_URL` or `apiKeyHelper`), a recent
   model, and feature-flag fetching. They are **not** available in
   `claude -p`, the Agent SDK or GitHub Actions. Mullion chooses the launch
-  flags before any of that is known. None of the other four CLIs declared
-  the skills extension in the probes.
+  flags before any of that is known, so it cannot decide at launch which
+  copy to suppress. No probed CLI declared the skills extension, Claude
+  Code's unauthenticated health check included.
 - **Duplicates.** The same skill would appear twice: as `mullion:host`
   (MCP, named `<server>:<skill>`) and as `mullion-host` (filesystem,
   `INSTALLED_SKILL_PREFIX = "mullion-"`). Each would carry a different
@@ -332,7 +346,7 @@ is `blocked_by` the dual-era issue.
    - Legacy `initialize` answers with the requested version when it is one
      of `2025-11-25` or `2025-06-18` (Codex asks for the latter).
    - Modern requests read per-request `clientCapabilities`/`clientInfo`
-     into the per-call request context from `feat-mcp-request-context`.
+     into the per-call request context from the in-flight request-context work (its server-to-client requests stay legacy-only).
    - Unknown or removed notifications (agy's `roots/list_changed`) are
      ignored.
    - Decide whether the Claude Code adapter sets
@@ -344,10 +358,12 @@ is `blocked_by` the dual-era issue.
    - Modern era only, and only when the request declares
      `io.modelcontextprotocol/tasks`. Otherwise the tool keeps today's
      blocking wait.
-   - `taskId` is an opaque, integrity-protected encoding of existing backend
+   - `taskId` is an opaque encoding of existing backend
      ids: `{kind: "session", sessionId, afterSeq, until}` or
      `{kind: "review", runId}`. There is no task table in the stdio
-     process.
+     process. The stdio process has no durable key to sign ids with, so
+     either the backend mints and verifies them, or the backend's existing
+     scope check on the decoded ids is the protection.
    - `tasks/get` is a **short server-side wait** (a few seconds) on the
      backend's local state: the session-status event stream, and the
      review-relay run record. It **never calls Hermes or GitHub**.
