@@ -446,10 +446,17 @@ describe("browser file transfer: upload and download save", () => {
     const { proj, sessionId, page } = await setup(app);
     const target = { projectId: 1, hostId: "local", checkoutRoot: proj, legacy: false };
     const scope = resolveSessionFileScope(app, sessionId, target);
+    // The session's own temp dir (never the system temp fallback here).
+    const downloadsDir = path.join(
+      app.config.SESSIONS_DIR,
+      `${sessionId}.tmp`,
+      "mullion-downloads",
+    );
+    expect(scope.downloadsDir).toBe(downloadsDir);
     // A sparse file standing for a full budget: no real bytes are written.
-    fs.mkdirSync(scope.downloadsDir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(scope.downloadsDir, "full.bin"), "");
-    fs.truncateSync(path.join(scope.downloadsDir, "full.bin"), SESSION_BROWSER_FILES_BUDGET_BYTES);
+    fs.mkdirSync(downloadsDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(downloadsDir, "full.bin"), "");
+    fs.truncateSync(path.join(downloadsDir, "full.bin"), SESSION_BROWSER_FILES_BUDGET_BYTES);
 
     page.emit("download", new FakeDownload("r.csv", "x"));
     await vi.waitFor(async () => {
