@@ -1,3 +1,5 @@
+import fs from "node:fs";
+
 // `mullion browser <action>` subcommands, split out of core.mjs (which has a
 // size ceiling). core.mjs owns the arg parsing and request plumbing and hands
 // them in, so nothing here imports core.mjs back (a cycle would hit the
@@ -52,6 +54,13 @@ export function buildBrowserCommands(deps) {
       if (action === "download" && cliFlags.out !== undefined) {
         const first = result.downloads?.[0];
         if (!first) throw new CliUsageError("no downloads available to write to --out");
+        // The saved copy is on the browser's host, which is usually this one
+        // (the browser runs where the session does): copy the file, any size.
+        // Only a CLI on another machine falls back to the 1 MiB base64.
+        if (typeof first.savedPath === "string" && fs.existsSync(first.savedPath)) {
+          fs.copyFileSync(first.savedPath, cliFlags.out);
+          return { json: result, text: `Saved ${first.filename} to ${cliFlags.out}` };
+        }
         if (first.contents === undefined) {
           throw new CliUsageError(
             "download response has no 'contents' field to write (did the file exceed --max-bytes?)",
@@ -88,4 +97,65 @@ export function buildBrowserCommands(deps) {
   };
 
   return browserCommands;
+}
+
+// ---------------------------------------------------------------------------
+// Output formatting (moved here from core.mjs, which re-exports it)
+// ---------------------------------------------------------------------------
+
+export function formatRefTable(elements) {
+  if (!elements || elements.length === 0) return "(no elements)";
+  const columns = ["ref", "role", "name"];
+  const rows = elements.map((e) => columns.map((c) => String(e[c] ?? "")));
+  const widths = columns.map((c, i) => Math.max(c.length, ...rows.map((r) => r[i].length)));
+  const line = (cells) => cells.map((c, i) => c.padEnd(widths[i])).join("  ");
+  return [line(columns), ...rows.map(line)].join("\n");
+}
+
+/** Refs are invalidated by the next navigation or snapshot/find call
+ * (browser-automation.ts) — every non-JSON render of a ref table exists so
+ * an agent can copy one straight into its next command; state this loudly
+ * here since it's the single most likely footgun (plan doc). */
+export const REF_INVALIDATION_NOTE =
+  "(refs are invalidated by the next navigate/snapshot/find call)";
+
+export function formatBrowserResult(action, result) {
+  if (action === "find") {
+    return `${result.matchCount} match(es)\n\n${formatRefTable(result.elements)}\n\n${REF_INVALIDATION_NOTE}`;
+  }
+  if (action === "console") {
+    const logs = result.logs ?? [];
+    if (logs.length === 0) return "(no console output)";
+    return logs.map((l) => `[${l.type}] ${l.text}`).join("\n");
+  }
+  if (action === "errors") {
+    const errors = result.errors ?? [];
+    if (errors.length === 0) return "(no errors)";
+    return errors.map((e) => e.stack ?? e.message).join("\n---\n");
+  }
+  if (action === "eval") {
+    return typeof result.result === "string" ? result.result : JSON.stringify(result.result);
+  }
+  if (action === "get") {
+    return JSON.stringify(
+      { text: result.text, value: result.value, checked: result.checked },
+      null,
+      2,
+    );
+  }
+  if (action === "download") {
+    const downloads = result.downloads ?? [];
+    if (downloads.length === 0) return "(no downloads)";
+    return downloads
+      .map(
+        (d) =>
+          `${d.filename}  ${d.size}b  ${d.savedPath ?? d.path}` +
+          (d.truncated ? "  (truncated — exceeds --max-bytes)" : ""),
+      )
+      .join("\n");
+  }
+  const uploaded = action === "upload" ? `Uploaded: ${(result.uploaded ?? []).join(", ")}\n\n` : "";
+  const tree = result.snapshot?.tree ?? "";
+  const table = formatRefTable(result.snapshot?.elements ?? []);
+  return `${uploaded}${tree}\n\n${table}\n\n${REF_INVALIDATION_NOTE}`;
 }

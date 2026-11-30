@@ -1,0 +1,174 @@
+// Moving files in and out of a session's browser: the `upload` action's path
+// checks and the `download` action's `save` copy (spec: browser file transfer).
+//
+// Both run on the host that runs the browser, which is the session's own host
+// (the browser target is resolved per session), so they deal in host-local
+// PATHS and never move bytes across a socket: the control socket's NDJSON line
+// cap is 2 MiB, and a 100 MiB upload has no business on it.
+//
+// Upload is the security-relevant half. A page the agent is testing can talk
+// the agent into "uploading" anything, so a file is only accepted when its
+// REAL path (symlinks and `..` resolved) lies under a directory that belongs
+// to the session: the browser target's checkout, the session's launch cwd,
+// the session's temp dir, or the saved-downloads dir below. Never the shell's
+// live cwd (`liveCwd`, which comes from OSC 7 in terminal output and so can be
+// spoofed), and never a path the caller names as a root.
+
+import type { FastifyInstance } from "fastify";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { sessionTmpDirPath } from "./session-files-cleanup.js";
+import { sanitizeDownloadFilename } from "./browser-manager.js";
+import type { BrowserTarget, DownloadEntry } from "./browser-manager.js";
+import { UPLOAD_MAX_FILE_BYTES, UPLOAD_MAX_FILES } from "../cli/browser-protocol.mjs";
+
+/** The directory under the session's temp dir that `save` copies into. */
+export const SAVED_DOWNLOADS_DIRNAME = "mullion-downloads";
+
+/** The directories a session may upload from, and where its saved downloads go. */
+export interface SessionFileScope {
+  sessionId: string;
+  hostId: string;
+  /** Real paths of the allowed upload roots (missing ones dropped). */
+  roots: string[];
+  downloadsDir: string;
+}
+
+/** Thrown for a refused upload/save; the message is meant for the agent. */
+export class BrowserFileError extends Error {}
+
+/** The refusal when the browser does not run where the session does: its
+ * files are not on this host, so neither uploading nor saving can work. */
+export function staleBindingMessage(sessionId: string | number): string {
+  return (
+    `This session's browser does not run on the session's own host, so files cannot move between them. ` +
+    `Unbind this session's browser to re-bind it to its current host and checkout: run \`mullion browser unbind\`, ` +
+    `use "Re-bind" in the browser pane, or DELETE /api/sessions/${sessionId}/browser. ` +
+    `(A download without save — save: false — still works.)`
+  );
+}
+
+function realpathOrNull(p: string): string | null {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The file scope of a session whose browser runs on THIS host. Requires the
+ * session to be live here (its launch cwd and temp dir are this host's): no
+ * live session means the browser target and the session have come apart
+ * (a stale binding), and the files the agent means are somewhere else.
+ */
+export function resolveSessionFileScope(
+  app: FastifyInstance,
+  sessionId: number | string | undefined,
+  target: BrowserTarget,
+): SessionFileScope {
+  const id = sessionId === undefined ? undefined : String(sessionId);
+  const session = id === undefined ? undefined : app.pty.get(id);
+  if (id === undefined || !session) {
+    throw new BrowserFileError(staleBindingMessage(id ?? "<id>"));
+  }
+  const tmpDir = sessionTmpDirPath(app.config.SESSIONS_DIR, id);
+  const hasTmp = realpathOrNull(tmpDir) !== null;
+  // A session that predates its own temp dir (or failed to create one) still
+  // gets a per-session place to save into.
+  const downloadsDir = hasTmp
+    ? path.join(tmpDir, SAVED_DOWNLOADS_DIRNAME)
+    : path.join(os.tmpdir(), `mullion-downloads-${id}`);
+  const roots = [target.checkoutRoot, session.cwd, hasTmp ? tmpDir : null, downloadsDir]
+    .filter((r): r is string => typeof r === "string" && r.length > 0)
+    .map(realpathOrNull)
+    .filter((r): r is string => r !== null);
+  return { sessionId: id, hostId: target.hostId, roots: [...new Set(roots)], downloadsDir };
+}
+
+function isUnder(root: string, file: string): boolean {
+  const rel = path.relative(root, file);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/**
+ * Checks every file an `upload` names and returns their real paths, in order:
+ * at least one and at most UPLOAD_MAX_FILES, each an existing regular file of
+ * at most UPLOAD_MAX_FILE_BYTES whose real path lies under one of the scope's
+ * roots. A relative path is resolved against the session's launch cwd.
+ */
+export async function validateUploadFiles(
+  files: unknown,
+  scope: SessionFileScope,
+  baseDir: string,
+): Promise<string[]> {
+  if (!Array.isArray(files) || files.length === 0) {
+    throw new BrowserFileError("upload requires 'files': a non-empty array of file paths");
+  }
+  if (files.length > UPLOAD_MAX_FILES) {
+    throw new BrowserFileError(
+      `upload takes at most ${UPLOAD_MAX_FILES} files per call (got ${files.length})`,
+    );
+  }
+  const resolved: string[] = [];
+  for (const file of files) {
+    if (typeof file !== "string" || file.length === 0) {
+      throw new BrowserFileError("upload 'files' entries must be non-empty strings");
+    }
+    let real: string;
+    try {
+      real = await fs.promises.realpath(path.resolve(baseDir, file));
+    } catch {
+      throw new BrowserFileError(`upload: no such file: ${file}`);
+    }
+    if (!scope.roots.some((root) => isUnder(root, real))) {
+      throw new BrowserFileError(
+        `upload: ${file} is outside this session's directories — copy it into your worktree or $TMPDIR first. ` +
+          `Allowed: ${scope.roots.join(", ")}`,
+      );
+    }
+    const stat = await fs.promises.stat(real);
+    if (!stat.isFile()) throw new BrowserFileError(`upload: not a regular file: ${file}`);
+    if (stat.size > UPLOAD_MAX_FILE_BYTES) {
+      throw new BrowserFileError(
+        `upload: ${file} is ${stat.size} bytes; the limit is ${UPLOAD_MAX_FILE_BYTES} bytes per file`,
+      );
+    }
+    resolved.push(real);
+  }
+  return resolved;
+}
+
+// Where an entry was already saved, so asking for the same download twice
+// (without `clear`) returns the same copy instead of piling up `-1`, `-2`.
+const savedCopies = new WeakMap<DownloadEntry, string>();
+
+/**
+ * Copies a download into the session's saved-downloads dir under its
+ * sanitised name, suffixing `-1`, `-2`, ... on a clash. The copy is exclusive
+ * (COPYFILE_EXCL), so an existing file or symlink of that name is never
+ * overwritten or followed. Returns the saved path.
+ */
+export async function saveDownloadCopy(
+  entry: DownloadEntry,
+  downloadsDir: string,
+): Promise<string> {
+  const previous = savedCopies.get(entry);
+  if (previous && fs.existsSync(previous)) return previous;
+  await fs.promises.mkdir(downloadsDir, { recursive: true, mode: 0o700 });
+  const sanitized = sanitizeDownloadFilename(entry.filename);
+  const name = sanitized === "." ? "download" : sanitized;
+  const ext = path.extname(name);
+  const stem = ext ? name.slice(0, -ext.length) : name;
+  for (let n = 0; ; n++) {
+    const dest = path.join(downloadsDir, n === 0 ? name : `${stem}-${n}${ext}`);
+    try {
+      await fs.promises.copyFile(entry.path, dest, fs.constants.COPYFILE_EXCL);
+      savedCopies.set(entry, dest);
+      return dest;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST" || n >= 9999) throw err;
+    }
+  }
+}

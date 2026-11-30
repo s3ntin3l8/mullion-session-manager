@@ -224,6 +224,7 @@ describe("parseBrowserArgs", () => {
       "errors",
       "find",
       "download",
+      "upload", // its parse tests are in browser-commands.test.ts (this file is at its size ceiling)
     ]);
     expect(new Set(Object.keys(BROWSER_ACTIONS))).toEqual(covered);
   });
@@ -454,14 +455,14 @@ describe("parseBrowserArgs", () => {
 
     it("--out with no explicit --contents implicitly requests contents: true", () => {
       expect(parseBrowserArgs("download", ["--out", "/tmp/f.csv"])).toEqual({
-        body: { action: "download", contents: true },
+        body: { action: "download", save: true, contents: true },
         cliFlags: { out: "/tmp/f.csv" },
       });
     });
 
     it("--out with an explicit --contents=false is respected, not overridden", () => {
       expect(parseBrowserArgs("download", ["--out", "/tmp/f.csv", "--contents=false"])).toEqual({
-        body: { action: "download", contents: false },
+        body: { action: "download", save: true, contents: false },
         cliFlags: { out: "/tmp/f.csv" },
       });
     });

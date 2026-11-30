@@ -100,6 +100,8 @@ The request must include an `action` property:
 - **`download`** (issue #381): Retrieve a file the previewed app triggers a
   browser download for. See [The `download` action](#the-download-action-issue-381)
   below.
+- **`upload`**: Put files into a file input, or into the file picker an
+  element opens. See [The `upload` action](#the-upload-action) below.
 
 The full action set also includes `press`, `type`, `select`, `check`,
 `uncheck`, `wait`, `dialog`, `hover`, `scroll`, `get`, `console`, and
@@ -148,9 +150,19 @@ file, once the cap is exceeded).
   from the server's buffer afterward (by identity, not a blunt clear — a
   download that completes concurrently between reading and clearing is not
   discarded). This does not delete the file on disk.
+- `save` (default `false` here and in the CLI, `true` from the MCP
+  `use_browser`/`browser_action` tools): copy each returned file into the
+  session's temp dir, `<sessionsDir>/<id>.tmp/mullion-downloads/` (the
+  session's `$TMPDIR`; `os.tmpdir()/mullion-downloads-<id>` when the session
+  has none), under its sanitised name with `-1`, `-2`, ... on a clash, and
+  return it as `savedPath`, plus `savedHost` (the host the copy is on). The
+  copy outlives the 50-entry buffer and the target's own downloads dir (which
+  is deleted when the target closes); it goes when the session does. The
+  server picks the destination — a caller cannot name one. Asking for the
+  same buffered download again returns the same copy.
 
 Response: `{ "downloads": [ { "filename", "path", "url", "size",
-"timestamp", "contents"?, "truncated"? } ] }`, newest first. `contents` is
+"timestamp", "contents"?, "truncated"?, "savedPath"? } ], "savedHost"? }`, newest first. `contents` is
 present only when requested and the file is within `max_bytes`; otherwise,
 if `contents` was requested, `truncated: true` is set instead (the base64
 string itself is never partially truncated, nor is the field silently
@@ -159,11 +171,47 @@ omitted with no explanation).
 **Multi-host caveat:** `path` names a file on whichever host actually ran
 the browser — meaningless to a caller on a different host (see
 `docs/multi-host.md`). `contents` (base64) is the actually-portable field,
-exactly like `screenshot`'s own base64 response.
+exactly like `screenshot`'s own base64 response. The browser runs on the
+session's own host, so for the session's agent `savedPath` is a local path.
+
+#### The `upload` action
+
+```json
+{
+  "action": "upload",
+  "selector": "input[type=file]",
+  "files": ["/path/to/worktree/fixtures/avatar.png"]
+}
+```
+
+Sets the files of the `<input type=file>` at `ref`/`selector` (Playwright's
+`setInputFiles`). When the target is not a file input — a button or label
+that opens a picker — it is clicked and the picker that opens (within 15s) is
+answered with the files. `frame` is allowed. The response adds
+`uploaded`: the real paths that were set.
+
+`files` are paths on the browser's host (the session's own host); no bytes
+cross a socket. Each is checked in `src/services/browser-file-transfer.ts`
+and the whole call is refused when one fails:
+
+- 1 to 10 files, each an existing regular file of at most 100 MiB;
+- its real path (symlinks and `..` resolved) must lie under one of the
+  session's directories: the browser target's checkout, the session's launch
+  cwd, its temp dir, or its saved-downloads dir. Anything else is refused
+  with "copy it into your worktree or $TMPDIR first", so a page cannot talk
+  the agent into uploading `~/.ssh`. The shell's live cwd is not a root (it
+  comes from terminal output). A relative path resolves against the session's
+  launch cwd (the CLI and the MCP tool resolve against their own cwd first).
+
+`upload` and a `download` with `save` need the browser to run where the
+session runs. A stale binding (the session moved hosts since the browser was
+bound) is refused with `code: "binding_unavailable"` and the way out
+(`mullion browser unbind`); a remote host whose agent predates them (no
+`browser-files` operation) is refused with a 501 asking for an update.
 
 #### The `frame` field (issue #382)
 
-Any of `click`, `fill`, `select`, `check`, `uncheck`, `hover`, `get`, `wait`,
+Any of `click`, `fill`, `select`, `check`, `uncheck`, `hover`, `get`, `upload`, `wait`,
 `scroll`, `snapshot`, `find` (its own endpoint, below), and `eval` may also
 include a `frame` field: a CSS selector for an **iframe host element** (not
 the frame's own body). When present, the action resolves and executes

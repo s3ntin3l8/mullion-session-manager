@@ -16,7 +16,9 @@ import { createDockTools } from "./dock-tools.mjs";
 import { getDockConfig, setDockConfig } from "./dock-config-tools.mjs";
 import { getSetupRecipe, setSetupRecipe } from "./setup-recipe-tools.mjs";
 import { listTasks, getTask, retryTask, startTask, closeTask, archiveTask } from "./task-tools.mjs";
+import path from "node:path";
 import { browserToolResult } from "./browser-screenshot.mjs";
+import { UPLOAD_MAX_FILES } from "../cli/browser-protocol.mjs";
 import { useDevice } from "./device-use.mjs";
 import { SELF_REPORT_STATES, WAIT_MAX_TIMEOUT_MS, statusTruncationNote } from "../cli/client.mjs";
 import {
@@ -106,7 +108,8 @@ const useBrowser = {
   name: "use_browser",
   description:
     BROWSER_ROUTING_NOTE +
-    "Execute a browser automation action (navigate, click, fill, type, press, select, check, uncheck, hover, scroll, wait, dialog, get, screenshot, snapshot, console, errors, find, download). " +
+    "Execute a browser automation action (navigate, click, fill, type, press, select, check, uncheck, hover, scroll, wait, dialog, get, upload, screenshot, snapshot, console, errors, find, download). " +
+    "`upload` sets the `files` (paths on this machine, inside your worktree, cwd or $TMPDIR) of the file input at `ref`/`selector`, or of the file picker that element opens. `download` saves each file into the session's temp dir and returns its `savedPath` (pass save: false to skip). " +
     "Pass `frame` (a CSS selector for an iframe host element) to scope click/fill/select/check/uncheck/hover/get/wait/scroll/snapshot/find/eval (and press/type when also targeting a ref/selector) to that iframe's own document instead of the top-level page; not supported on navigate/screenshot/dialog/console/errors/download, or on nested iframes.",
   inputSchema: {
     type: "object",
@@ -131,6 +134,7 @@ const useBrowser = {
           "hover",
           "scroll",
           "get",
+          "upload",
           "console",
           "errors",
           "find",
@@ -194,10 +198,31 @@ const useBrowser = {
         description:
           "download action only: remove the entries returned in this response from the server's buffered downloads list afterward.",
       },
+      save: {
+        type: "boolean",
+        description:
+          "download action only: copy each returned file into this session's temp dir (`$TMPDIR/mullion-downloads/`) and return it as `savedPath`, which survives the browser's own 50-entry download buffer. Default true here.",
+      },
+      files: {
+        type: "array",
+        items: { type: "string" },
+        maxItems: UPLOAD_MAX_FILES,
+        description: `upload action only: paths of the files to put into the file input (at most ${UPLOAD_MAX_FILES}, each a regular file up to 100 MiB). Each must be inside your worktree, the session's working directory or its $TMPDIR — copy a file there first; anything else is refused. Relative paths resolve against your current directory.`,
+      },
     },
   },
   async handler(args, client) {
-    return browserToolResult(args, await client.browserAction(args));
+    let payload = args;
+    if (args?.action === "download" && args.save === undefined) payload = { ...args, save: true };
+    if (args?.action === "upload" && Array.isArray(args.files)) {
+      // This server runs in the agent's own directory; the browser's host
+      // resolves a relative path against the session's launch cwd instead.
+      payload = {
+        ...args,
+        files: args.files.map((f) => (typeof f === "string" ? path.resolve(f) : f)),
+      };
+    }
+    return browserToolResult(args, await client.browserAction(payload));
   },
 };
 

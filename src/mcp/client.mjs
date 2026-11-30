@@ -1,4 +1,5 @@
 import net from "node:net";
+import { browserActionTimeoutMs } from "../cli/browser-protocol.mjs";
 import {
   DOCK_START_TIMEOUT_MS,
   MullionSocketClient,
@@ -56,7 +57,9 @@ import {
 // omit-it-to-target-yourself usage this paragraph describes.
 
 const PROMOTE_TIMEOUT_MS = 295_000;
-const BROWSER_ACTION_TIMEOUT_MS = 30_000;
+// A browser action's reply can take as long as the action's own server-side
+// wait (a `download` up to 120s): browserActionTimeoutMs sizes the timer from
+// the same clamp the server uses, so the client never gives up first.
 // reviews.request does up to four sequential network calls server-side (GitHub
 // PR lookup, prompt fetch, Hermes health, Hermes dispatch ~15s), which can
 // crowd the 30s default and leave the agent seeing an error for a review that
@@ -261,7 +264,7 @@ export class MullionClient {
 
       const timer = setTimeout(() => {
         finish({ error: "timed out waiting for browser action response" });
-      }, BROWSER_ACTION_TIMEOUT_MS);
+      }, browserActionTimeoutMs(actionPayload));
 
       const finish = (result) => {
         if (settled) return;

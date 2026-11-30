@@ -215,6 +215,52 @@ describe("browser endpoints (#2688)", () => {
     expect(sessionBrowserTarget(String(sessionId), agent.config.SESSIONS_DIR)).toEqual(sent);
   });
 
+  it("an agent without browser-files gets a clean 501 for upload and save, not a strip or a 400", async () => {
+    const hostId = await addAgentHost(AGENT_OPERATIONS.filter((op) => op !== "browser-files"));
+    const projectId = addProject("/work/files-old", hostId);
+    const sessionId = addSession(projectId, "/work/files-old", hostId);
+    await spawnRemote(projectId, sessionId, hostId);
+    const launch = vi.spyOn(agent.browser, "getOrLaunch").mockResolvedValue(launched());
+
+    for (const payload of [
+      { action: "upload", selector: "#f", files: ["/work/files-old/a.png"] },
+      { action: "download", save: true },
+    ]) {
+      const res = await primary.inject({
+        method: "POST",
+        url: `/api/sessions/${sessionId}/browser`,
+        payload,
+      });
+      expect(res.statusCode).toBe(501);
+      expect(res.json().message).toMatch(/browser-files/);
+    }
+    expect(launch).not.toHaveBeenCalled();
+    // Everything else still reaches the old agent.
+    const plain = await primary.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/browser`,
+      payload: { action: "get" },
+    });
+    expect(plain.statusCode).toBe(200);
+  });
+
+  it("a current agent runs the file action itself, and refuses it for a session it does not run", async () => {
+    const hostId = await addAgentHost();
+    const projectId = addProject("/work/files-new", hostId);
+    const sessionId = addSession(projectId, "/work/files-new", hostId);
+    await spawnRemote(projectId, sessionId, hostId);
+    vi.spyOn(agent.browser, "getOrLaunch").mockResolvedValue(launched());
+    // The agent has no live pty for this test session: its engine refuses
+    // with the stale-binding way out rather than guessing at directories.
+    const res = await primary.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/browser`,
+      payload: { action: "download", save: true, timeout_ms: 0 },
+    });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().message).toMatch(/mullion browser unbind/);
+  });
+
   it("an older agent (no browser-endpoints) gets the legacy endpoint on every path: one context, one close", async () => {
     const hostId = await addAgentHost(AGENT_OPERATIONS.filter((op) => op !== "browser-endpoints"));
     const projectId = addProject("/work/old", hostId);

@@ -239,7 +239,7 @@ export interface ManagedBrowser {
  * page or a Content-Disposition header fully controls, not something this
  * app generates) before it's joined into a filesystem path. Falls back to a
  * fixed name if sanitizing leaves nothing usable. */
-function sanitizeDownloadFilename(name: string): string {
+export function sanitizeDownloadFilename(name: string): string {
   const stripped = name.replace(/[/\\]/g, "_").replace(/\.\.+/g, "_");
   return stripped.length > 0 ? stripped : "download";
 }

@@ -39,6 +39,11 @@ export const AGENT_OPERATIONS = [
   // (empty) endpoint on every path and the panel and `use_browser` share one
   // context.
   "browser-endpoints",
+  // The session browser's file actions: `upload` and `download` with `save`
+  // (src/services/browser-file-transfer.ts). An agent without it rejects
+  // `upload` as an unknown action and strips `save`, so the primary refuses
+  // both with a 501 instead.
+  "browser-files",
   "uploads",
   "updates",
   "capacity",
@@ -56,6 +61,9 @@ export const AGENT_OPERATIONS = [
   "channel-streams",
 ] as const;
 export type AgentOperation = (typeof AGENT_OPERATIONS)[number];
+
+/** See "browser-files" above. */
+export const BROWSER_FILES_OPERATION: AgentOperation = "browser-files";
 
 /**
  * Optional fields of the agent's spawn body (`POST /internal/sessions`). An old
@@ -113,6 +121,7 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "channel-streams",
   "browser-targets",
   "browser-endpoints",
+  "browser-files",
 ]);
 
 /**

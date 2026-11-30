@@ -105,7 +105,7 @@ export function registerBrowserRoutes(app: FastifyInstance, rateLimit: { config:
       }
 
       try {
-        return await executeBrowserAction(app, page, request.body, target);
+        return await executeBrowserAction(app, page, request.body, target, sessionId);
       } catch (err) {
         return reply.badRequest((err as Error).message);
       }

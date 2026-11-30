@@ -821,7 +821,7 @@ function handleConnection(
               actionResult = await executeBrowserFind(app, root, findBody);
             } else {
               const actionBody: AgentAction = msg as unknown as AgentAction;
-              actionResult = await executeBrowserAction(app, page, actionBody, target);
+              actionResult = await executeBrowserAction(app, page, actionBody, target, sessionId);
             }
 
             if (socket.writable) {
