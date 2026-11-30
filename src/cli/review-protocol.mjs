@@ -155,8 +155,9 @@ export const REVIEW_WAIT_NOTE =
   "Blocks (server-side) until the requested review lands on the pull request and returns " +
   "its verdict, author, text and link (state: landed). It also ends when the run failed " +
   "(failed, with Hermes' runStatus), when a newer review run replaced it (superseded), when " +
-  "this Mullion does not know the run (not_found, e.g. after a restart), or when the review " +
-  "was started outside this Mullion (untracked, with its current state). On timedOut:true " +
+  "no run is known (not_found). A review the repository's own workflow started (the run id a " +
+  "refused request_review names, or the PR's latest review) is waited on the same way. On " +
+  "timedOut:true " +
   "with landedSignal ok, call it again; with landedSignal unconfirmed or unavailable, or " +
   "runStatus completed and nothing landed, Mullion cannot see the review land — call " +
   "review_status once instead. It never requests a review, so waiting is always safe.";

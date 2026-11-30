@@ -10,7 +10,7 @@ describe("MullionClient.waitForReview", () => {
     await client.waitForReview({ runId: "run_1", prNumber: 3, timeoutMs: 1_000, signal });
     expect(spy).toHaveBeenLastCalledWith(
       "reviews.wait",
-      { runId: "run_1", timeoutMs: 1_000 },
+      { runId: "run_1", prNumber: 3, timeoutMs: 1_000 },
       16_000,
       { signal },
     );

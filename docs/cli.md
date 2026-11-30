@@ -617,10 +617,13 @@ review`; **empty = the ledger is off**, like `hermes-review-ledger: off`), and
   blocks (server-side, the `reviews.wait` op; MCP `wait_for_review`) until the
   requested review lands on the pull request, then prints its verdict, author,
   text and link. Without a run id it waits on the latest review of the PR
-  `review status` would pick. It also ends when the run failed (`failed`, with
-  Hermes' status), when a newer run replaced it (`superseded`), when this
-  Mullion does not know the run (`not_found`, e.g. after a restart), or when the
-  review was started outside this Mullion (`untracked`). `--timeout` is in
+  `review status` would pick. A review the repository's own workflow started —
+  the run id a refused `review` names, or a PR the workflow reviewed when it
+  opened — is waited on too: the wait adopts it from the head's ledger marker
+  (the PR flags say where to find it, else the session's PR). It also ends when
+  the run failed (`failed`, with Hermes' status), when a newer run replaced it
+  (`superseded`), or when no run is known (`not_found`); `untracked` (with the
+  review's current state) is left only for a marker that carries no start time. `--timeout` is in
   seconds (default 600, max 3600); on a timeout it says whether to wait again or
   — when Mullion cannot see the review land (no GitHub token, no PR poller entry,
   or a run Hermes finished that posted nothing) — to run `review status` once. It

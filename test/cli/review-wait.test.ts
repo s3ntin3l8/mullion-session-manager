@@ -36,7 +36,7 @@ describe("mullion review wait", () => {
   };
   const text = (io: ReturnType<typeof fakeIo>) => io.written.join("");
 
-  it("waits on a named run with no git inference, stretching the socket timeout", async () => {
+  it("waits on a named run, with the checkout's PR target, stretching the socket timeout", async () => {
     const client = fakeClient({
       request: vi.fn(async () => ({
         state: "landed",
@@ -54,9 +54,13 @@ describe("mullion review wait", () => {
       io,
     });
     expect(code).toBe(0);
-    expect(client.request).toHaveBeenCalledWith("reviews.wait", {
+    // The inferred target only matters for a run the server does not track
+    // (the repository's own workflow's).
+    expect(client.request).toHaveBeenLastCalledWith("reviews.wait", {
       runId: "run_1",
       timeoutMs: 30_000,
+      repo: "acme/.github",
+      branch: "x",
     });
     expect(client.requestTimeoutMs).toBe(45_000);
     expect(text(io)).toContain("review run run_1 landed: bot[bot] CHANGES_REQUESTED");
@@ -98,7 +102,7 @@ describe("mullion review wait", () => {
       branch: "x",
       sessionId: "9",
     });
-    expect(text(io)).toContain("not known to this Mullion");
+    expect(text(io)).toContain("no review run is known for it");
   });
 
   it.each([
@@ -131,9 +135,21 @@ describe("mullion review wait", () => {
     expect(text(io)).toContain(expected);
   });
 
-  it("refuses a run id together with a PR target, a bad --pr, a bad --timeout, or two ids", async () => {
+  it("sends a run id together with a PR target", async () => {
+    const client = fakeClient({ request: vi.fn(async () => ({ state: "not_found" })) });
+    await runCommand(["--session", "9", "review", "wait", "r", "--pr", "4"], {
+      client,
+      io: waitIo(),
+    });
+    expect(client.request).toHaveBeenCalledWith("reviews.wait", {
+      runId: "r",
+      prNumber: 4,
+      sessionId: "9",
+    });
+  });
+
+  it("refuses a bad --pr, a bad --timeout, or two ids", async () => {
     for (const args of [
-      ["r", "--pr", "4"],
       ["--pr", "0"],
       ["--timeout", "-1"],
       ["a", "b"],

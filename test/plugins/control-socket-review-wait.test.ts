@@ -40,6 +40,11 @@ vi.mock("../../src/services/hermes-review.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getReviewRunById: (id: string) => runs.get(id) ?? null,
   getReviewRunForPr: () => [...runs.values()].at(-1) ?? null,
+  adoptLedgerRun: (run: { runId: string }) => {
+    const adopted = { ...run, kind: "pull_request", adopted: true };
+    if (!runs.has(run.runId)) runs.set(run.runId, adopted);
+    return runs.get(run.runId);
+  },
 }));
 vi.mock("../../src/services/github.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -274,9 +279,17 @@ describe("reviews.wait", () => {
       };
       expect(await askOnce()).toEqual({ state: "failed", runId: "run_1", runStatus: "failed" });
 
+      // A ledger answer with no start time cannot be paired with a review.
       statusReply = {
         statusCode: 200,
-        body: { runId: "r9", status: "running", source: "ledger", github: { checked: false } },
+        body: {
+          runId: "r9",
+          status: "running",
+          source: "ledger",
+          repo: "acme/widgets",
+          prNumber: 7,
+          github: { checked: false },
+        },
       };
       expect(await askOnce()).toEqual({
         state: "untracked",
@@ -287,6 +300,74 @@ describe("reviews.wait", () => {
 
       statusReply = { statusCode: 200, body: { status: "not_found", repo: "acme/widgets" } };
       expect(await askOnce()).toEqual({ state: "not_found" });
+    });
+
+    it("adopts a review the repository's workflow started and waits on it", async () => {
+      await setup();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      statusReply = {
+        statusCode: 200,
+        body: {
+          runId: "run_wf",
+          status: "running",
+          source: "ledger",
+          repo: "acme/widgets",
+          prNumber: 7,
+          headSha: "abc",
+          dispatchedAt: "2026-11-30T10:00:00.000Z",
+          github: { checked: true, review: null },
+        },
+      };
+      cache.value = prsWith({ state: "landed", runId: "run_wf", verdict: "COMMENTED" });
+      const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {});
+      expect(reply.result).toMatchObject({
+        state: "landed",
+        runId: "run_wf",
+        verdict: "COMMENTED",
+      });
+      expect(runs.get("run_wf")).toMatchObject({
+        adopted: true,
+        owner: "acme",
+        repo: "widgets",
+        prNumber: 7,
+        headSha: "abc",
+        dispatchedAt: Date.parse("2026-11-30T10:00:00.000Z"),
+      });
+    });
+
+    it("finds an unknown run id through the session's PR (a refused request's run)", async () => {
+      await setup();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      const ledger = {
+        runId: "run_wf",
+        status: "running",
+        source: "ledger",
+        repo: "acme/widgets",
+        prNumber: 7,
+        headSha: "abc",
+        dispatchedAt: "2026-11-30T10:00:00.000Z",
+      };
+      statusReply = { statusCode: 200, body: ledger };
+      cache.value = prsWith({ state: "landed", runId: "run_wf", verdict: "APPROVED" });
+      const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {
+        runId: "run_wf",
+        prNumber: 7,
+      });
+      expect(reply.result).toMatchObject({ state: "landed", runId: "run_wf" });
+      expect(statusUrls[0]).toMatch(/\?prNumber=7$/);
+
+      // Another run is the PR's: the id is unknown.
+      statusReply = { statusCode: 200, body: { ...ledger, runId: "run_other" } };
+      expect(
+        (await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "run_x" }))
+          .result,
+      ).toEqual({ state: "not_found", runId: "run_x" });
+      // The PR cannot be resolved: unknown too, not an error.
+      statusReply = { statusCode: 404, body: { message: "No open PR" } };
+      expect(
+        (await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "run_x" }))
+          .result,
+      ).toEqual({ state: "not_found", runId: "run_x" });
     });
 
     it("waits on the run the status route named, and reports it superseded", async () => {

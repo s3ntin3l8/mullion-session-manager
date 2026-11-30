@@ -64,30 +64,24 @@ export function createReviewWaitCommand({
     }
     const body = {};
     const runId = positionals[0];
-    if (runId !== undefined) {
-      if (flags.pr !== undefined || flags.repo !== undefined || flags.branch !== undefined) {
-        throw new CliUsageError("a runId names the review: --pr/--repo/--branch do not apply");
+    // With a run id, the PR flags only say where to find a run this Mullion did
+    // not dispatch (the repository's own workflow's).
+    if (runId !== undefined) body.runId = runId;
+    if (flags.repo !== undefined) body.repo = flags.repo;
+    if (flags.branch !== undefined) body.branch = flags.branch;
+    if (flags.pr !== undefined) {
+      const prNumber = Number(flags.pr);
+      if (!Number.isInteger(prNumber) || prNumber < 1) {
+        throw new CliUsageError("--pr must be a positive integer");
       }
-      body.runId = runId;
-    } else {
-      if (flags.repo !== undefined) body.repo = flags.repo;
-      if (flags.branch !== undefined) body.branch = flags.branch;
-      if (flags.pr !== undefined) {
-        const prNumber = Number(flags.pr);
-        if (!Number.isInteger(prNumber) || prNumber < 1) {
-          throw new CliUsageError("--pr must be a positive integer");
-        }
-        body.prNumber = prNumber;
-      }
+      body.prNumber = prNumber;
     }
     Object.assign(body, parseWaitFlags({ timeout: flags.timeout }));
     if (opts.session !== undefined) body.sessionId = opts.session;
     client.requestTimeoutMs = (body.timeoutMs ?? waitDefaultTimeoutMs) + waitSocketSlackMs;
-    // A named run needs no git target; without one, the PR is inferred from the
-    // checkout the way `review status` does it.
-    const result = await sendRelayOp(client, "reviews.wait", body, opts, io, {
-      infer: runId === undefined,
-    });
+    // The PR is inferred from the checkout the way `review status` does it; a
+    // named run the server already tracks ignores it.
+    const result = await sendRelayOp(client, "reviews.wait", body, opts, io, { infer: true });
     return { json: result, text: formatReviewWait(result, clipForTerminal) };
   };
 }
@@ -109,7 +103,7 @@ function formatReviewWait(r, clipForTerminal) {
     case "superseded":
       return `${run} was replaced by a newer run, ${r.supersededBy} — wait on that one`;
     case "not_found":
-      return `${run}: not known to this Mullion (never requested here, or the server restarted) — see "mullion review status"`;
+      return `${run}: no review run is known for it — see "mullion review status"`;
     case "untracked":
       return `${run} was started outside this Mullion (${r.runStatus ?? "unknown"}) — see "mullion review status"`;
     default:

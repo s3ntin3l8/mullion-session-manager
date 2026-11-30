@@ -515,6 +515,14 @@ export interface ReviewRunRecord {
    */
   lastRunStatus?: string;
   lastRunStatusAt?: number;
+  /**
+   * The run was not dispatched here: the repository's own workflow started it
+   * (or the index lost it in a restart), and a `reviews.wait` adopted it from
+   * the head's ledger marker so it can be waited on from the run index and the
+   * poller's cache like a relay run. The request guard, the status route and
+   * the Settings list keep treating it as the workflow's run (the marker path).
+   */
+  adopted?: true;
 }
 
 // Run index, also in-memory: Hermes keeps run status for 24h (durable, keyed by
@@ -809,7 +817,9 @@ async function findLiveRun(
   key: string,
 ): Promise<{ runId: string; headSha?: string } | null> {
   const record = getRunForTarget(target.kind, target.owner, target.repo, target.number);
-  if (record) {
+  // An adopted run is the workflow's: the marker path below judges it, with its
+  // stuck window, exactly as before it was adopted.
+  if (record && !record.adopted) {
     try {
       const status = await fetchRun(root, key, record);
       // An unreadable status is not proof of a live run (it is also not proof of
@@ -1472,6 +1482,26 @@ export function getReviewRunById(runId: string): ReviewRunRecord | null {
 }
 
 /**
+ * Adopts a run found through the head's ledger marker into the run index, so a
+ * `reviews.wait` can wait on it with no GitHub or Hermes call per tick: the
+ * marker sweep then reads its status while someone waits, and the PR poller
+ * annotates its landed review. A run the index already knows is left alone.
+ */
+export function adoptLedgerRun(run: {
+  runId: string;
+  owner: string;
+  repo: string;
+  prNumber: number;
+  headSha: string;
+  dispatchedAt: number;
+}): ReviewRunRecord {
+  const known = runsById.get(run.runId);
+  if (known) return known;
+  trackRun({ ...run, kind: "pull_request", adopted: true });
+  return runsById.get(run.runId)!;
+}
+
+/**
  * Registers a waiter on `runId`, so the marker sweep keeps the run's
  * `lastRunStatus` fresh while someone waits on it. Returns the release; a
  * run with several waiters stays registered until the last one releases.
@@ -1558,7 +1588,13 @@ export async function getRelayStatus(
   // A relay run for an older head does not describe this one: when the PR has
   // moved on, the head's own marker is the better answer (and the relay's run
   // is still the fallback).
-  if (!record || (target.headSha !== undefined && record.headSha !== target.headSha)) {
+  // An adopted run is answered through its marker, as it was before a wait
+  // adopted it (the route closes an orphaned marker on that path).
+  if (
+    !record ||
+    record.adopted ||
+    (target.headSha !== undefined && record.headSha !== target.headSha)
+  ) {
     const marker =
       target.kind === "pull_request" && target.headSha && target.readToken
         ? await findHeadMarkerRun(app, {
@@ -1754,7 +1790,10 @@ export async function sweepOpenReviewMarkers(
 export async function listHermesReviews(app: FastifyInstance): Promise<ReviewRunStatus[]> {
   const key = assertReviewerConfigured(app);
   const root = baseUrl(getStoredSettings(app.db).reviewRelay.apiUrl);
-  const recent = [...runsById.values()].reverse().slice(0, MAX_LISTED_RUNS);
+  const recent = [...runsById.values()]
+    .filter((r) => !r.adopted)
+    .reverse()
+    .slice(0, MAX_LISTED_RUNS);
   return Promise.all(
     recent.map((record) =>
       fetchRun(root, key, record).catch((): ReviewRunStatus => ({

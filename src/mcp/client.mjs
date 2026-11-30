@@ -879,10 +879,16 @@ export class MullionClient {
   }
 
   /** Server-side wait until a requested review lands (or fails, or is
-   * replaced). `runId` names the run; without it the session's PR is
-   * resolved like reviewStatus. The socket timeout outlasts the wait. */
+   * replaced). `runId` names the run; the PR fields (or, without them, the
+   * session's PR, resolved like reviewStatus) find it when this Mullion did
+   * not dispatch it. The socket timeout outlasts the wait. */
   async waitForReview({ runId, prNumber, repo, branch, timeoutMs, signal } = {}) {
-    const body = runId !== undefined ? { runId } : relayTarget({ prNumber, repo, branch });
+    // The target fields ride along with a run id: they say where to find a run
+    // this Mullion did not dispatch (the repository's own workflow's).
+    const body = {
+      ...(runId !== undefined ? { runId } : {}),
+      ...relayTarget({ prNumber, repo, branch }),
+    };
     if (timeoutMs !== undefined) body.timeoutMs = timeoutMs;
     return this.reviewOp(
       "reviews.wait",
