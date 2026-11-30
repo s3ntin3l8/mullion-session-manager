@@ -1,21 +1,15 @@
 import * as pty from "node-pty";
 import { attachPtyHost, type AttachClient } from "./pty-host-client.js";
 import { readPtyHostToken } from "./pty-host-token.js";
-import { mkdirSync, existsSync, unlinkSync, readFileSync } from "node:fs";
+import { mkdirSync, existsSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { URL } from "node:url";
 import { probeSocket } from "./unix-socket.js";
 import { ipcPath, isPipePath } from "../cli/ipc-path.mjs";
 
-const APP_VERSION: string = (() => {
-  try {
-    const pj = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
-    return typeof pj.version === "string" ? pj.version : "0.0.0";
-  } catch {
-    return "0.0.0";
-  }
-})();
+// The running build's version (stamped as launchedAtVersion), shared with
+// server-info/placement rather than read from package.json a second time.
+import { appVersion as APP_VERSION } from "./app-version.js";
 import {
   detectAttentionSignals,
   classifyActivityFromTitle,
@@ -479,6 +473,9 @@ export class Session {
   // injectAgentGuide's own public visibility exists for). Not part of
   // SessionInfo/toInfo()'s public surface, same as injectAgentGuide.
   readonly injectMullionBundle: boolean;
+  // CreateSessionOptions.mcpConfirm at this session's creation (spawn-time
+  // snapshot, `?? false`) — public so the spawn paths can echo it back.
+  readonly mcpConfirm: boolean;
   // Whether this session was spawned with tool-permission prompts bypassed.
   //
   // Public (not private) since issue: mcode support — plugins/hooks.ts needs
@@ -978,6 +975,7 @@ export class Session {
     injectAgentGuide?: boolean;
     injectProjectBriefing?: boolean;
     injectMullionBundle?: boolean;
+    mcpConfirm?: boolean;
     skipPermissions?: boolean;
     initialPrompt?: string;
     seedPrompt?: string;
@@ -1022,6 +1020,7 @@ export class Session {
     this.injectAgentGuide = opts.injectAgentGuide ?? true;
     this.injectProjectBriefing = opts.injectProjectBriefing ?? true;
     this.injectMullionBundle = opts.injectMullionBundle ?? true;
+    this.mcpConfirm = opts.mcpConfirm ?? false;
     this.skipPermissions = opts.skipPermissions ?? false;
     this.initialPrompt = opts.initialPrompt;
     this.seedPrompt = opts.seedPrompt;
@@ -1573,6 +1572,7 @@ export class Session {
       injectAgentGuide: this.injectAgentGuide,
       injectProjectBriefing: this.injectProjectBriefing,
       injectMullionBundle: this.injectMullionBundle,
+      mcpConfirm: this.mcpConfirm,
       skipPermissions: this.skipPermissions,
       initialPrompt: this.initialPrompt,
       seedPrompt: this.seedPrompt,
@@ -4205,6 +4205,10 @@ export class PtyManager {
         // DB-less getInjectMullionBundle() closure — always `true` — no
         // matter what the primary's actual stored setting was.
         injectMullionBundle: opts.injectMullionBundle ?? this.getInjectMullionBundle(),
+        // No live-settings fallback, unlike the inject* flags: a caller that
+        // omits it (a respawn, a dock/reconciler path) gets a session that
+        // never asks — see CreateSessionOptions.mcpConfirm.
+        mcpConfirm: opts.mcpConfirm ?? false,
         skipPermissions: opts.skipPermissions,
         initialPrompt: opts.initialPrompt,
         seedPrompt: opts.seedPrompt,

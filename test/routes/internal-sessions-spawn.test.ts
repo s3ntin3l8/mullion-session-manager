@@ -352,6 +352,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       injectAgentGuide: true,
       injectProjectBriefing: true,
       injectMullionBundle: true,
+      mcpConfirm: false,
       // No taskId in the payload, so the echo is `false` (the Session
       // was created without a taskId, the value echoed is the
       // post-creation state, not the absent request field). See
@@ -387,6 +388,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       injectAgentGuide: true,
       injectProjectBriefing: true,
       injectMullionBundle: true,
+      mcpConfirm: false,
       // Same `false` echo as the no-initialPrompt test below — neither
       // payload carries taskId, so the resulting Session's `taskId`
       // stays `undefined` and the echo reflects that.
@@ -410,6 +412,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       injectAgentGuide: true,
       injectProjectBriefing: true,
       injectMullionBundle: true,
+      mcpConfirm: false,
       // No taskId in the payload — same `false` echo as the `true` /
       // `false` initialPromptApplied tests above.
       taskIdApplied: false,
@@ -449,6 +452,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       injectAgentGuide: true,
       injectProjectBriefing: true,
       injectMullionBundle: true,
+      mcpConfirm: false,
       taskIdApplied: true,
     });
 
@@ -490,6 +494,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       injectAgentGuide: true,
       injectProjectBriefing: true,
       injectMullionBundle: true,
+      mcpConfirm: false,
       taskIdApplied: false,
     });
     expect(app.pty.get("506507")?.taskId).toBeUndefined();
@@ -525,6 +530,34 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     });
     expect(res.statusCode).toBe(201);
     expect(app.pty.get("509")?.injectMullionBundle).toBe(false);
+
+    await app.close();
+  });
+
+  // The MCP confirm flag is primary-resolved like injectMullionBundle, but
+  // fails the other way: omitted means off (a session that never asks).
+  it("threads mcpConfirm from the spawn body into the Session and echoes it; omitted means off", async () => {
+    const app = await buildApp();
+
+    const on = await app.inject({
+      method: "POST",
+      url: "/internal/sessions",
+      headers: agentAuth(app),
+      payload: { id: "520", cwd: "/tmp", command: "bash", cols: 80, rows: 24, mcpConfirm: true },
+    });
+    expect(on.statusCode).toBe(201);
+    expect(on.json().mcpConfirm).toBe(true);
+    expect(app.pty.get("520")?.mcpConfirm).toBe(true);
+
+    const omitted = await app.inject({
+      method: "POST",
+      url: "/internal/sessions",
+      headers: agentAuth(app),
+      payload: { id: "521", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
+    });
+    expect(omitted.statusCode).toBe(201);
+    expect(omitted.json().mcpConfirm).toBe(false);
+    expect(app.pty.get("521")?.mcpConfirm).toBe(false);
 
     await app.close();
   });

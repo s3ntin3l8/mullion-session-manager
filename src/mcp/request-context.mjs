@@ -23,6 +23,12 @@ export const PROGRESS_HEARTBEAT_MS = 30_000;
  * answer) may stay unanswered before it is given up on. */
 export const OUTBOUND_REQUEST_TIMEOUT_MS = 10 * 60_000;
 
+/** Whether the launching adapter asked for destructive tools to be confirmed
+ * with the human (MULLION_MCP_CONFIRM=1, see src/mcp/confirm.mjs). */
+export function resolveConfirm(env) {
+  return env?.MULLION_MCP_CONFIRM === "1";
+}
+
 /** The CLI that launched this server, from MULLION_MCP_HOST; undefined when
  * unset. */
 export function resolveHost(env) {
@@ -42,6 +48,7 @@ function abortError() {
  */
 export function createRequestContext({ send, env = {}, heartbeatMs = PROGRESS_HEARTBEAT_MS }) {
   const host = resolveHost(env);
+  const confirm = resolveConfirm(env);
   const pending = new Map();
   let nextId = 1;
 
@@ -130,6 +137,7 @@ export function createRequestContext({ send, env = {}, heartbeatMs = PROGRESS_HE
     heartbeat?.unref?.();
     return {
       host,
+      confirm,
       clientInfo: session.clientInfo,
       clientCapabilities: session.clientCapabilities,
       signal,

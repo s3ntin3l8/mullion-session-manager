@@ -132,6 +132,8 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         // agent's own DB-less getInjectMullionBundle() closure (always
         // `true`), no matter what the primary's actual stored setting was.
         injectMullionBundle,
+        // CreateSessionOptions.mcpConfirm — forwarded verbatim.
+        mcpConfirm,
         // Task Master marker — see CreateSessionOptions.taskId's own doc
         // comment (pty-manager.ts). Forwarded verbatim to getOrCreate
         // below; the opencode and codex adapters read it back off the
@@ -197,6 +199,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         injectAgentGuide,
         injectProjectBriefing,
         injectMullionBundle,
+        mcpConfirm,
         taskId,
         gitIdentity,
         githubAuth,
@@ -267,6 +270,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         // straight off the resulting Session for the same reattach-keeps-
         // original-values reason those two are.
         injectMullionBundle: session.injectMullionBundle,
+        mcpConfirm: session.mcpConfirm,
         taskIdApplied: taskId !== undefined && session.taskId === taskId,
       };
     },

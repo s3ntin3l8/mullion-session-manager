@@ -61,6 +61,13 @@ describe("buildCodexMcpFlags (issue #880)", () => {
     expect(flags).toContain("env_vars=");
   });
 
+  it("adds a constant MULLION_MCP_CONFIRM env override only when mcpConfirm is on", () => {
+    expect(buildCodexMcpFlags("/srv.mjs", "/usr/bin/node")).not.toContain("MCP_CONFIRM");
+    expect(buildCodexMcpFlags("/srv.mjs", "/usr/bin/node", false, true)).toContain(
+      `-c 'mcp_servers.mullion.env.MULLION_MCP_CONFIRM="1"'`,
+    );
+  });
+
   it("escapes a mcpServerPath containing a double quote and a backslash — a real install path is arbitrary text", () => {
     const path_ = '/opt/mull"ion\\dist/server.mjs';
     const flags = buildCodexMcpFlags(path_, "/usr/bin/node");
@@ -400,6 +407,21 @@ describe("codexAdapter.prepareLaunch / managed hooks.json merge (issue #252)", (
     // ctx() fixture's hookToken/hookSocketPath/controlSocketPath) may ever
     // appear in the transformed command string; only the constant env var
     // NAMES do, via env_vars.
+    it("carries ctx.mcpConfirm into the MCP flags, except for a Task Master session", () => {
+      const confirmFlag = `MULLION_MCP_CONFIRM="1"`;
+      expect(codexAdapter.prepareLaunch(ctx()).commandTransform!("codex")).not.toContain(
+        confirmFlag,
+      );
+      expect(
+        codexAdapter.prepareLaunch({ ...ctx(), mcpConfirm: true }).commandTransform!("codex"),
+      ).toContain(confirmFlag);
+      expect(
+        codexAdapter.prepareLaunch({ ...ctx(), mcpConfirm: true, taskId: 3 }).commandTransform!(
+          "codex",
+        ),
+      ).not.toContain(confirmFlag);
+    });
+
     it("appends --add-dir .git and the MCP flags to a simple codex command, with no secret value in the result", () => {
       const plan = codexAdapter.prepareLaunch(ctx());
       const transformed = plan.commandTransform!("codex");

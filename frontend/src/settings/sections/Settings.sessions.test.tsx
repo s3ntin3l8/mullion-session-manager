@@ -644,6 +644,63 @@ describe("Settings -> Sessions -> Auto-open child session panels", () => {
   });
 });
 
+describe("Settings -> Sessions -> Agents ask before irreversible actions", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/settings" && method === "PATCH") {
+        return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
+      }
+      if (url === "/api/bundle-sync/status" && method === "GET") {
+        return Promise.resolve(
+          jsonResponse(200, {
+            enabled: true,
+            bundleHash: "stub-hash",
+            manifestPath: "/home/user/.mullion/sync-manifest.json",
+            clis: [],
+          }),
+        );
+      }
+      return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    useDashboardStore.setState({ settings: DEFAULT_SETTINGS, settingsLoaded: true });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("renders the current (default-on) toggle state", async () => {
+    render(<Settings onClose={vi.fn()} initialSection="sessions" />);
+    const row = await screen.findByText("Agents ask before irreversible actions");
+    const toggle = row.closest(".settings-row")?.querySelector("button");
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("toggles the setting and PATCHes /api/settings", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="sessions" />);
+    const row = await screen.findByText("Agents ask before irreversible actions");
+    const toggle = row.closest(".settings-row")?.querySelector("button") as HTMLElement;
+
+    await user.click(toggle);
+
+    expect(useDashboardStore.getState().settings.sessions.confirmDestructiveMcpTools).toBe(false);
+    __flushPendingSettingsPatchForTests();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ sessions: { confirmDestructiveMcpTools: false } }),
+      }),
+    );
+  });
+});
+
 describe("Settings -> Sessions -> Max child sessions per parent", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 

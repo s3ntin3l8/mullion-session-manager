@@ -1792,6 +1792,17 @@ async function resolveSpawnInputs(
   // deliberately has no per-project override).
   const resolvedInjectMullionBundle = globalSessionSettings.injectMullionBundle;
 
+  // Ask the human before a destructive Mullion MCP tool runs (MCP
+  // elicitation; HookAdapterContext.mcpConfirm) — resolved here, once, to a
+  // single gated value. Off for a Task Master session (`taskId` set: nobody
+  // is at its terminal) and for an agent-spawned child (driven by its parent,
+  // whose wait_for_session would stall behind a dialog in the child's pane).
+  // `!== undefined`, not truthiness: a falsy id is still an id.
+  const resolvedMcpConfirm =
+    globalSessionSettings.confirmDestructiveMcpTools &&
+    params.taskId === undefined &&
+    params.parentSessionId === undefined;
+
   // Issue #937 — the install-wide workflow-conventions text, resolved to a
   // SINGLE already-gated value: inject only when this project hasn't
   // explicitly opted out AND there's a non-empty global text. `undefined`
@@ -1830,6 +1841,7 @@ async function resolveSpawnInputs(
     injectAgentGuide: resolvedInjectAgentGuide,
     injectProjectBriefing: resolvedInjectProjectBriefing,
     injectMullionBundle: resolvedInjectMullionBundle,
+    mcpConfirm: resolvedMcpConfirm,
     workflowConventionsText: resolvedWorkflowConventionsText,
     env: params.env,
     taskId: params.taskId,
@@ -1904,7 +1916,8 @@ async function spawnOrRollback(
   // placement host), not the project's: 8.10 replaces this one value.
   placementHost: string,
 ): Promise<Step<{ initialPromptApplied: boolean | undefined }>> {
-  const { injectAgentGuide, injectProjectBriefing, injectMullionBundle, taskId } = spawnOpts;
+  const { injectAgentGuide, injectProjectBriefing, injectMullionBundle, mcpConfirm, taskId } =
+    spawnOpts;
   let spawnResult;
   let unsupported: string | null = null;
   try {
@@ -1953,6 +1966,15 @@ async function spawnOrRollback(
           `${field}: remote agent did not echo this field, and likely predates it — an old build's own \`?? true\` fallback means it probably injected this even though it was requested off`,
         );
       }
+    }
+    // The MCP confirm flag fails the other way: an agent that strips it
+    // launches a session that never asks (its fallback is `false`), so the
+    // case worth a warning is a requested `true` that did not land.
+    if (mcpConfirm === true && spawnResult.mcpConfirm !== true) {
+      app.log.warn(
+        { sessionId, hostId: placementHost, applied: spawnResult.mcpConfirm },
+        "mcpConfirm: remote agent did not apply it, and likely predates it — this session's destructive MCP tools will not ask for confirmation",
+      );
     }
     // Hermes review, PR #966 — same version-skew safety net for the
     // `taskId` Task Master marker. `taskId` is set ONLY for Task Master

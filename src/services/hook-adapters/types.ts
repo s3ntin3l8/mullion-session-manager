@@ -89,6 +89,16 @@ export interface HookAdapterContext {
    * host-level sync already covers a given CLI, the per-session pointer
    * for the plain shipped-bundle case is skipped as redundant. */
   injectMullionBundle: boolean;
+  /** Whether the `mullion` MCP server should ask the human (MCP elicitation)
+   * before a destructive tool runs: the sessions.confirmDestructiveMcpTools
+   * setting, resolved once on the primary and already off for Task Master
+   * and agent-spawned child sessions (session-lifecycle.ts). Adapters that
+   * own a per-session MCP server config (claude-code, codex, opencode) turn
+   * it into `MULLION_MCP_CONFIRM=1` there, via mcpConfirmOn (shared.ts),
+   * which also re-checks `taskId`. agy (one host-wide MCP config file, last
+   * writer wins) and mcode (no per-session MCP env) never set it. Optional,
+   * absent = off. */
+  mcpConfirm?: boolean;
   /** This session's effective temp directory — the value that ends up in
    * the session env's `TMPDIR`/`TEMP`/`TMP`.
    *

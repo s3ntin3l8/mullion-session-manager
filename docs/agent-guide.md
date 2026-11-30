@@ -140,6 +140,17 @@ MCP tools. It is **never** enough for **full-scope** ops:
 authoritative source if it and this table ever drift; check there for
 anything a later PR added.)
 
+**Some MCP tools ask the human first.** With "Agents ask before irreversible
+actions" on (`settings.sessions.confirmDestructiveMcpTools`, Settings → Sessions,
+default on), `kill_child_session`, `set_dock_config` with `remove` or a whole
+`controls` list, and (on a full-scope connection) `close_task` and
+`delete_device` pause and show the human a yes/no dialog in your CLI (MCP
+elicitation; Claude Code, Codex and opencode). Expect it. If the call fails
+with "The human declined …", that is their answer: do not retry it, and do not
+reach the same op another way (the `mullion` CLI) — ask them what they want
+instead. Task Master sessions and agent-spawned children never ask. This is a
+guardrail against mistakes, not a permission boundary.
+
 The reason you can't just set `MULLION_AUTH_TOKEN` yourself and escalate:
 it's **deliberately never present** in a spawned session's environment
 (`session-env.ts`'s scrub). This is the actual security boundary — a session

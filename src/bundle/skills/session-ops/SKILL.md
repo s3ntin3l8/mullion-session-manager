@@ -66,7 +66,10 @@ on its host and the hook-reported `transcript_path` (`409` until its first hook,
 untracked, `501` for any CLI but Claude Code and Codex). `mullion session logs <childId> --text` / `get_scrollback`
 (with `sessionId`) is for plain shells and "what is on screen now": it reads the terminal output as plain text — the terminal replayed through an emulator, so a
 full-screen agent CLI reads as its final screen rather than as cursor-movement
-escapes (`mode: "raw"` / no `--text` gives the raw byte stream); `mullion session kill <childId>` / `kill_child_session` stops it.
+escapes (`mode: "raw"` / no `--text` gives the raw byte stream); `mullion session kill <childId>` / `kill_child_session` stops it. `kill_child_session` may first
+show the human a confirmation dialog (Settings → Sessions, "Agents ask before irreversible
+actions"); if it fails with "The human declined …", leave the child running and ask them — do
+not retry it or kill it another way.
 
 To hand a note to a session that is **already running in another project** (not your child),
 a coordinator project can use `mullion session message <id> "<text>"` / `message_session`, if that

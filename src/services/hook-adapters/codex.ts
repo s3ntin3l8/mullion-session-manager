@@ -10,6 +10,7 @@ import {
   buildModelFlag,
   SHELL_METACHARACTERS_RE,
   standardPromptFraming,
+  mcpConfirmOn,
 } from "./shared.js";
 import { ensureForwarderShim, forwarderHookCommand } from "./forwarder-shim.js";
 import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js";
@@ -479,6 +480,7 @@ export function buildCodexMcpFlags(
   mcpServerPath: string,
   execPath: string = process.execPath,
   browserEnabled = false,
+  mcpConfirm = false,
 ): string {
   const envVarNames = CODEX_MCP_ENV_VAR_NAMES.map(tomlString).join(", ");
   const overrides = [
@@ -499,6 +501,9 @@ export function buildCodexMcpFlags(
     // Names the launching CLI for the MCP server's per-call context — see
     // buildClaudeMcpConfig's identical field. Same `env.<VAR>` table as above.
     `mcp_servers.mullion.env.MULLION_MCP_HOST=${tomlString("codex")}`,
+    // Ask the human before a destructive tool runs — see
+    // buildClaudeMcpConfig's identical field. Same `env.<VAR>` table.
+    ...(mcpConfirm ? [`mcp_servers.mullion.env.MULLION_MCP_CONFIRM=${tomlString("1")}`] : []),
   ];
   return overrides.map((override) => `-c ${shellQuote(override)}`).join(" ");
 }
@@ -677,7 +682,12 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
       if (SHELL_METACHARACTERS_RE.test(command.trim())) return withGitDir;
       const parts = [
         withGitDir,
-        buildCodexMcpFlags(resolveMcpServerPath(), process.execPath, ctx.browserEnabled),
+        buildCodexMcpFlags(
+          resolveMcpServerPath(),
+          process.execPath,
+          ctx.browserEnabled,
+          mcpConfirmOn(ctx),
+        ),
       ];
       // ctx.skipPermissions && ctx.cwd — same gate as agy's
       // mergeAgyTrustedWorkspace, see buildCodexTrustFlag's own comment.

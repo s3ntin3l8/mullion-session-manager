@@ -397,6 +397,17 @@ describe("openCodeAdapter.prepareLaunch — agent-guide tier-0 push (issue #949,
     expect(config.mcp.mullion.environment.MULLION_BROWSER_ENABLED).toBe("1");
   });
 
+  it("sets MULLION_MCP_CONFIRM on the MCP env only for ctx.mcpConfirm outside Task Master", () => {
+    const mcpEnv = (extra: Record<string, unknown>) =>
+      JSON.parse(
+        openCodeAdapter.prepareLaunch({ ...baseCtx, ...extra }).envAdditions!
+          .OPENCODE_CONFIG_CONTENT,
+      ).mcp.mullion.environment;
+    expect(mcpEnv({})).not.toHaveProperty("MULLION_MCP_CONFIRM");
+    expect(mcpEnv({ mcpConfirm: true }).MULLION_MCP_CONFIRM).toBe("1");
+    expect(mcpEnv({ mcpConfirm: true, taskId: 9 })).not.toHaveProperty("MULLION_MCP_CONFIRM");
+  });
+
   it("reflects ctx.authEnabled in the tier-0 file's scope sentence, the same live host state hooks.ts's own SessionStart reply carries", () => {
     const plan = openCodeAdapter.prepareLaunch({
       ...baseCtx,

@@ -431,6 +431,15 @@ export interface AppSettings {
     // still appears in the sidebar unconditionally regardless of this flag;
     // this only gates whether its PANEL auto-opens.
     autoOpenChildPanels: boolean;
+    // Ask the human (MCP elicitation, a dialog in the agent's own terminal)
+    // before an agent's Mullion MCP tool does something irreversible:
+    // kill_child_session, a whole-list or remove set_dock_config, and at full
+    // scope close_task and delete_device. Resolved once on the primary at
+    // spawn (with Task Master and agent-spawned child sessions excluded, as
+    // nobody is at their terminal) and carried to the adapters as
+    // HookAdapterContext.mcpConfirm. A guardrail against an agent's mistake,
+    // not a security boundary: the `mullion` CLI reaches the same ops.
+    confirmDestructiveMcpTools: boolean;
     // The git identity stamped on commits made by Mullion sessions (as
     // command-scope user.name/user.email, see session-env.ts) and by
     // Mullion's own salvage commit (git-worktree.ts). A project's own

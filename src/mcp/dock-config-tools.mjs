@@ -1,4 +1,33 @@
 // MCP tools for an agent session's own project's dock config (#3050).
+import { CONFIRM_NOTE, confirmDestructive } from "./confirm.mjs";
+
+/** The ids of a dock config's controls, from projects.get_dock_config. */
+function controlIds(config) {
+  return Array.isArray(config?.controls)
+    ? config.controls.map((c) => c?.id).filter((id) => typeof id === "string")
+    : [];
+}
+
+/** The confirm question for a `remove` or whole-list `controls` edit (an
+ * `upsert` keeps the user's other controls and never asks). */
+async function describeDockEdit(client, args) {
+  const current = await client.getDockConfig(args?.projectId);
+  if (args?.controls !== undefined) {
+    const next = new Set(controlIds({ controls: args.controls }));
+    const dropped = controlIds(current).filter((id) => !next.has(id));
+    return (
+      `Replace the whole dock config (${controlIds(current).length} controls) with ` +
+      `${Array.isArray(args.controls) ? args.controls.length : 0} controls?` +
+      (dropped.length > 0 ? ` Removed: ${dropped.join(", ")}.` : "")
+    );
+  }
+  const control = current?.controls?.find?.((c) => c?.id === args.remove);
+  const detail = control?.title ?? control?.command;
+  return (
+    `Remove dock control "${args.remove}"${typeof detail === "string" ? ` (${detail})` : ""} ` +
+    "from the project's .crs/dock.json?"
+  );
+}
 const projectIdProp = {
   type: "string",
   description: "The project (full scope; defaults to your own project in a session).",
@@ -23,7 +52,9 @@ export const setDockConfig = {
     "worktree, so it will not appear in your worktree's diff). Pass exactly one of: `upsert` (one control object with an id — added, or replaced " +
     "if the id exists), `remove` (a control id), or `controls` (the whole list, replacing it). " +
     "Control fields: id, title, command, cwd, height, env, worktreeRefresh, port, preview. " +
-    "Validated exactly like the Settings editor; upsert/remove keep the user's other controls.",
+    "Validated exactly like the Settings editor; upsert/remove keep the user's other controls. " +
+    "`remove` and `controls`" +
+    CONFIRM_NOTE.replace(" May", " may"),
   inputSchema: {
     type: "object",
     properties: {
@@ -33,7 +64,17 @@ export const setDockConfig = {
       controls: { type: "array", items: { type: "object" }, description: "The whole list." },
     },
   },
-  async handler(args, client) {
+  async handler(args, client, ctx) {
+    if (args?.controls !== undefined || args?.remove !== undefined) {
+      const replacing = args?.controls !== undefined;
+      await confirmDestructive(ctx, client, {
+        action: replacing ? "replacing the dock config" : `removing dock control ${args.remove}`,
+        describe: () => describeDockEdit(client, args),
+        fallback: replacing
+          ? "Replace the whole dock config (.crs/dock.json)?"
+          : `Remove dock control "${args.remove}" from the project's .crs/dock.json?`,
+      });
+    }
     const result = await client.setDockConfig(args?.projectId, {
       controls: args?.controls,
       upsert: args?.upsert,

@@ -84,6 +84,20 @@ export function SessionsSection() {
         />
       </Row>
       <Row
+        label="Agents ask before irreversible actions"
+        desc={
+          "When an agent uses Mullion's tools to kill a child session, replace or remove dock" +
+          " controls, close a task or delete a device, its CLI asks you to confirm first." +
+          " Needs a CLI that supports MCP confirmation dialogs (Claude Code, Codex, opencode)." +
+          " Task Master and child sessions never ask. Applies to sessions started after the change."
+        }
+      >
+        <Toggle
+          on={s.confirmDestructiveMcpTools}
+          onChange={(v) => updateSettings({ sessions: { confirmDestructiveMcpTools: v } })}
+        />
+      </Row>
+      <Row
         label="Show exited & killed sessions"
         desc="Keep sessions that have ended visible in the sidebar."
       >

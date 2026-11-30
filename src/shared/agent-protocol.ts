@@ -83,6 +83,9 @@ export const AGENT_LAUNCH_OPTIONS = [
   "injectAgentGuide",
   "injectProjectBriefing",
   "injectMullionBundle",
+  // Not a required launch option (launch-requirements.ts): an agent that
+  // strips it launches a session that never asks, which is the old behaviour.
+  "mcpConfirm",
   "model",
   "smallModel",
   "taskId",

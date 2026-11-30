@@ -199,6 +199,9 @@ export interface SpawnOpts {
   // a remote host verbatim, never re-derived" posture as
   // injectAgentGuide/injectProjectBriefing above.
   injectMullionBundle?: boolean;
+  // See CreateSessionOptions.mcpConfirm (session-types.ts): primary-resolved,
+  // forwarded verbatim.
+  mcpConfirm?: boolean;
   // See CreateSessionOptions.taskId's own doc comment (pty-manager.ts) —
   // Task Master spawn sites set this to flag an unattended worker
   // session, which the opencode adapter uses to deny superpowers skills
@@ -555,6 +558,8 @@ class LocalBackend implements SessionBackend {
       // though there is no actual skew risk on this path (same process,
       // same build as the caller).
       injectMullionBundle: session.injectMullionBundle,
+      // Same "read off the Session" echo for the MCP confirm flag.
+      mcpConfirm: session.mcpConfirm,
       // Hermes review, PR #966 — same "echoed back, not assumed" posture
       // as the two injectAgentGuide fields above, but for taskId: read
       // straight off the resulting Session rather than echoing `opts.taskId`

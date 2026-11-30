@@ -677,6 +677,28 @@ describe("DEFAULT_SETTINGS.sessions.autoOpenChildPanels", () => {
   });
 });
 
+// MCP elicitation confirm for destructive Mullion tools: default on, and a
+// stored row that predates the key reads as on (deep-merged with defaults).
+describe("DEFAULT_SETTINGS.sessions.confirmDestructiveMcpTools", () => {
+  it("defaults to true, including for a stored row without the key", () => {
+    expect(DEFAULT_SETTINGS.sessions.confirmDestructiveMcpTools).toBe(true);
+    expect(mergeSettings({ sessions: { namePattern: "x" } }).sessions.confirmDestructiveMcpTools).toBe(
+      true,
+    );
+  });
+
+  it("can be turned off, and ignores a type-mismatched value", () => {
+    expect(
+      mergeSettings({ sessions: { confirmDestructiveMcpTools: false } }).sessions
+        .confirmDestructiveMcpTools,
+    ).toBe(false);
+    expect(
+      mergeSettings({ sessions: { confirmDestructiveMcpTools: "no" } }).sessions
+        .confirmDestructiveMcpTools,
+    ).toBe(true);
+  });
+});
+
 describe("DEFAULT_SETTINGS.notifications.notificationMatrix", () => {
   // Issue #428 added "background", bringing this from 14 to 15.
   // "awaiting_question" was missing entirely until issue #95's push-delivery

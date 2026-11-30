@@ -65,6 +65,9 @@ export interface SessionTarget {
   // injectProjectBriefing above. See CreateSessionOptions.injectMullionBundle's
   // own doc comment (pty-manager.ts) for the full multi-host reasoning.
   injectMullionBundle?: boolean;
+  // For spawn() only — see CreateSessionOptions.mcpConfirm. An older agent
+  // strips it, and the session then simply never asks (today's behaviour).
+  mcpConfirm?: boolean;
   // See CreateSessionOptions.taskId's own doc comment (pty-manager.ts) —
   // Task Master spawn sites set this to flag an unattended worker
   // session, which the opencode adapter uses to deny superpowers skills
@@ -122,6 +125,9 @@ export interface SpawnResult {
   // fields' own doc comments describe) was undetectable by the primary —
   // session-lifecycle.ts's warning loop had nothing to compare against.
   injectMullionBundle?: boolean;
+  // Echo of the applied CreateSessionOptions.mcpConfirm; absent on a build
+  // that predates it (session-lifecycle.ts warns when one was requested).
+  mcpConfirm?: boolean;
   // Hermes review, PR #966 — same "echoed back, not assumed" posture for
   // `taskId`. The remote `/internal/sessions` handler echoes this so
   // the primary can detect a version-skewed agent (an old build strips

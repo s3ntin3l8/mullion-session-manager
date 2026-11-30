@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { PromptFraming } from "./types.js";
+import type { HookAdapterContext, PromptFraming } from "./types.js";
 import { fileURLToPath } from "node:url";
 
 // Resolves the shared forwarder's absolute path relative to THIS module's
@@ -313,4 +313,13 @@ export function standardPromptFraming(
         .replace(/\s*\n\s*/g, " ")
         .trim();
   return { body, submit: "\r", submitDelayMs: PROMPT_SUBMIT_DELAY_MS };
+}
+
+/** Whether this launch's `mullion` MCP server gets `MULLION_MCP_CONFIRM=1`
+ * (ask the human before a destructive tool runs — src/mcp/confirm.mjs). The
+ * primary already resolved `mcpConfirm` with Task Master sessions excluded;
+ * the `taskId` re-check keeps an unattended worker from ever stalling on a
+ * dialog even if a caller sent both. */
+export function mcpConfirmOn(ctx: Pick<HookAdapterContext, "mcpConfirm" | "taskId">): boolean {
+  return ctx.mcpConfirm === true && ctx.taskId === undefined;
 }

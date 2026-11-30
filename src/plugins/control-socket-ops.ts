@@ -226,6 +226,17 @@ export const OPS: Record<string, OpSpec> = {
       reply({ ok: true, status: 200, result: { pong: true } });
     },
   },
+  // Which scope this connection authenticated at ("full" for the operator's
+  // token or an auth-disabled install, "session" for a session's hook token
+  // or a relayed connection). The MCP server asks once so it confirms a
+  // full-scope-only destructive tool with the human only where the op could
+  // actually run (src/mcp/confirm.mjs); at session scope it lets the op 403.
+  "connection.info": {
+    scopes: ["full", "session"],
+    handler: ({ conn, reply }) => {
+      reply({ ok: true, status: 200, result: { scope: conn.scope } });
+    },
+  },
   // Phase 4 (#187) — single-session inspect. Reachable at session scope
   // with no `sessionId` at all (defaults to the connection's own pinned
   // session — see resolveTargetSessionId), which is the shape an agent

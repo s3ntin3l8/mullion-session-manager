@@ -484,6 +484,115 @@ describe("mcp/server.mjs (issue #271)", () => {
     }
   });
 
+  // MCP elicitation (src/mcp/confirm.mjs): the test is the MCP client here,
+  // answering the server's own `elicitation/create` request on stdin; a fake
+  // control socket records which ops actually ran.
+  describe("confirming a destructive tool with the human (elicitation)", () => {
+    async function runKill(answer: (params: Record<string, unknown>) => unknown) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-confirm-"));
+      const sock = path.join(dir, "c.sock");
+      const ops: string[] = [];
+      const srv = net.createServer((c) => {
+        let buf = "";
+        c.on("data", (d) => {
+          buf += d.toString();
+          let nl;
+          while ((nl = buf.indexOf("\n")) !== -1) {
+            const msg = JSON.parse(buf.slice(0, nl));
+            buf = buf.slice(nl + 1);
+            if (typeof msg.op !== "string") continue; // the handshake line
+            ops.push(msg.op);
+            const result =
+              msg.op === "sessions.get"
+                ? { id: 5, name: "worker", status: "active" }
+                : { ok: true };
+            c.write(`${JSON.stringify({ id: msg.id, ok: true, status: 200, result })}\n`);
+          }
+        });
+      });
+      await new Promise<void>((r) => srv.listen(sock, r));
+      try {
+        child = spawnServer({
+          MULLION_SOCKET_PATH: sock,
+          MULLION_HOOK_TOKEN: "t",
+          MULLION_MCP_CONFIRM: "1",
+        });
+        const reader = new ResponseReader(child);
+        const proc = child;
+        // Answer the server's elicitation request the moment it appears.
+        const asked: Array<Record<string, unknown>> = [];
+        let pending = "";
+        proc.stdout.on("data", (chunk: Buffer) => {
+          pending += chunk.toString("utf8");
+          let idx;
+          while ((idx = pending.indexOf("\n")) !== -1) {
+            const line = pending.slice(0, idx);
+            pending = pending.slice(idx + 1);
+            if (line.trim() === "") continue;
+            const msg = JSON.parse(line);
+            if (msg.method !== "elicitation/create") continue;
+            asked.push(msg.params);
+            send(proc, { jsonrpc: "2.0", id: msg.id, result: answer(msg.params) });
+          }
+        });
+        send(proc, {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: { elicitation: { form: {} } },
+            clientInfo: { name: "t", version: "1" },
+          },
+        });
+        await reader.waitForId(1);
+        send(proc, {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "kill_child_session", arguments: { sessionId: "5" } },
+        });
+        const response = (await reader.waitForId(2)).result as {
+          content: Array<{ text: string }>;
+          isError: boolean;
+        };
+        return { response, ops, asked };
+      } finally {
+        srv.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    it("kills the child once the human accepts, naming it in the question", async () => {
+      const { response, ops, asked } = await runKill(() => ({
+        action: "accept",
+        content: { confirm: true },
+      }));
+      expect(response.isError).toBe(false);
+      expect(ops).toEqual(["sessions.get", "sessions.kill"]);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({
+        mode: "form",
+        requestedSchema: { type: "object", required: ["confirm"] },
+      });
+      expect(asked[0].message).toContain('child session 5 "worker" (active)');
+    });
+
+    it("does not kill when the human declines", async () => {
+      const { response, ops } = await runKill(() => ({ action: "decline" }));
+      expect(response.isError).toBe(true);
+      expect(response.content[0].text).toContain("The human declined killing session 5");
+      expect(ops).not.toContain("sessions.kill");
+    });
+
+    it("does not kill when the dialog is cancelled", async () => {
+      const { response, ops } = await runKill(() => ({ action: "cancel" }));
+      expect(response.isError).toBe(true);
+      expect(response.content[0].text).toContain("do not retry it");
+      expect(ops).not.toContain("sessions.kill");
+    });
+  });
+
   it("ignores a malformed (non-JSON) line without crashing, and keeps responding to later requests", async () => {
     child = spawnServer();
     const reader = new ResponseReader(child);

@@ -126,6 +126,15 @@ export interface CreateSessionOptions {
    * dock/reconciler respawn) keeps today's global-settings-only behavior
    * exactly as before. */
   injectMullionBundle?: boolean;
+  /** Whether this session's `mullion` MCP server asks the human (MCP
+   * elicitation) before a destructive tool runs — HookAdapterContext.mcpConfirm.
+   * Resolved ONCE on the primary by session-lifecycle.ts (the
+   * sessions.confirmDestructiveMcpTools setting, off for Task Master and
+   * agent-spawned child sessions) and forwarded verbatim to a remote host.
+   * Absent means off: unlike the inject* flags there is no live closure to
+   * fall back to, because a wrongly-on unattended session would stall on a
+   * dialog nobody answers, while wrongly-off is simply the old behaviour. */
+  mcpConfirm?: boolean;
   /** Issue #937 — the install-wide workflow-conventions text, already fully
    * resolved (gated on both the global text being non-empty AND this
    * project's own injectWorkflowConventions column) by

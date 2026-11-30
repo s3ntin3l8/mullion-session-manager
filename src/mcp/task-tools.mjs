@@ -2,6 +2,8 @@
  * MCP tools for Task Master tasks (#3165, #3173).
  */
 
+import { CONFIRM_NOTE, confirmDestructive, describeTarget } from "./confirm.mjs";
+
 const FULL_SCOPE_NOTE =
   "Requires full scope (MULLION_AUTH_TOKEN) — 403s from inside a normal agent session when " +
   "authentication is enabled (unrestricted if it's disabled entirely).";
@@ -98,7 +100,7 @@ export const closeTask = {
   name: "close_task",
   description:
     "Give up on a Task Master task currently in reviewing, marking it failed and cleaning up " +
-    `its sessions and worktree. ${FULL_SCOPE_NOTE}`,
+    `its sessions and worktree. ${FULL_SCOPE_NOTE}${CONFIRM_NOTE}`,
   inputSchema: {
     type: "object",
     required: ["taskId"],
@@ -107,7 +109,21 @@ export const closeTask = {
       reason: { type: "string", description: "Optional failure reason to record." },
     },
   },
-  async handler(args, client) {
+  async handler(args, client, ctx) {
+    // Full scope only: at session scope the op 403s, so there is nothing to
+    // ask. A missing taskId is left to the op's own 400.
+    if (args?.taskId != null) {
+      await confirmDestructive(ctx, client, {
+        action: `closing task ${args.taskId}`,
+        fullScopeOnly: true,
+        describe: async () =>
+          `Close ${describeTarget("Task Master task", args.taskId, await client.getTask(args.taskId))}? ` +
+          "It is marked failed, and its sessions and worktree are cleaned up.",
+        fallback:
+          `Close Task Master task ${args.taskId}? ` +
+          "It is marked failed, and its sessions and worktree are cleaned up.",
+      });
+    }
     const result = await client.closeTask(args.taskId, { reason: args?.reason });
     return JSON.stringify(result);
   },
