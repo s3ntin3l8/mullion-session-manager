@@ -37,6 +37,7 @@ import { clampDownloadTimeoutMs } from "../cli/browser-protocol.mjs";
 import {
   resolveSessionFileScope,
   saveDownloadCopy,
+  stageUploadFiles,
   validateUploadFiles,
 } from "./browser-file-transfer.js";
 
@@ -404,6 +405,9 @@ export async function executeBrowserAction(
   body: AgentAction,
   target: BrowserTarget,
   sessionId?: number | string,
+  /** False on the agent route, whose target comes from the primary's query
+   * string: its checkout is then not an upload root (session cwd still is). */
+  checkoutRootTrusted = true,
 ): Promise<Record<string, unknown>> {
   // Issue #382 (3.11) — extracted once, ahead of the switch, so every guard
   // below (and the trailing response fold) sees the same value regardless
@@ -592,14 +596,16 @@ export async function executeBrowserAction(
     case "upload": {
       const locator = resolveLocator(root, body);
       if (!locator) throw new Error("upload requires a selector or ref");
-      const scope = resolveSessionFileScope(app, sessionId, target);
+      const scope = resolveSessionFileScope(app, sessionId, target, checkoutRootTrusted);
       const files = await validateUploadFiles(
         body.files,
         scope,
         app.pty.get(scope.sessionId)?.cwd ?? target.checkoutRoot,
       );
+      // The browser gets verified copies, never the agent-named paths.
+      const staged = await stageUploadFiles(files, scope);
       if ((await locator.evaluate(isFileInput)) === true) {
-        await locator.setInputFiles(files);
+        await locator.setInputFiles(staged);
       } else {
         // A button/label that opens a picker: the chooser event fires on the
         // top-level page even when the element is inside a frame.
@@ -607,7 +613,7 @@ export async function executeBrowserAction(
           page.waitForEvent("filechooser", { timeout: FILE_CHOOSER_TIMEOUT_MS }),
           locator.click(),
         ]);
-        await chooser.setFiles(files);
+        await chooser.setFiles(staged);
       }
       result = { uploaded: files };
       break;
@@ -633,7 +639,9 @@ export async function executeBrowserAction(
       // download that already started/finished before this call.
       const managed = await app.browser.getOrLaunch(target);
       // Refuse a save that cannot work BEFORE waiting out the timeout.
-      const saveScope = body.save ? resolveSessionFileScope(app, sessionId, target) : null;
+      const saveScope = body.save
+        ? resolveSessionFileScope(app, sessionId, target, checkoutRootTrusted)
+        : null;
       const timeoutMs = clampDownloadTimeoutMs(body.timeout_ms);
       const maxBytes = clampDownloadMaxBytes(body.max_bytes);
       const wantContents = body.contents === true;
@@ -656,7 +664,7 @@ export async function executeBrowserAction(
           // One entry's failure (its buffered file evicted meanwhile, say)
           // is reported on that entry, not as a failed download call.
           try {
-            entries[i].savedPath = await saveDownloadCopy(toReturn[i], saveScope.downloadsDir);
+            Object.assign(entries[i], await saveDownloadCopy(toReturn[i], saveScope.downloadsDir));
           } catch (err) {
             entries[i].saveError = (err as Error).message;
           }

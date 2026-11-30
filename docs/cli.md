@@ -173,8 +173,10 @@ file as base64 (implied by `--out`); `--max-bytes` caps how large a file
 `docs/browser-automation.md`'s `download` section for why); `--save` copies
 each returned file into the session's temp dir (`$TMPDIR/mullion-downloads/`)
 and reports it as `savedPath`; `--out <path>` implies `--save` and copies the
-saved file to `<path>` when it is on this machine (any size), falling back to
-writing the decoded `contents` (the 1 MiB cap applies) only when it is not.
+saved file to `<path>` when that file is on this machine (any size; checked
+by its sha256, so a different file at the same path on another machine is
+never copied), falling back to writing the decoded `contents` (the 1 MiB cap
+applies) otherwise.
 
 `upload <file...>` puts files into the file input at `--ref`/`--selector`, or
 into the file picker that element opens when clicked (a button or label). The

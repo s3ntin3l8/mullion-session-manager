@@ -153,9 +153,10 @@ file, once the cap is exceeded).
 - `save` (default `false` here and in the CLI, `true` from the MCP
   `use_browser`/`browser_action` tools): copy each returned file into the
   session's temp dir, `<sessionsDir>/<id>.tmp/mullion-downloads/` (the
-  session's `$TMPDIR`; `os.tmpdir()/mullion-downloads-<id>` when the session
-  has none), under its sanitised name with `-1`, `-2`, ... on a clash, and
-  return it as `savedPath`, plus `savedHost` (the host the copy is on). The
+  session's `$TMPDIR`; `os.tmpdir()/mullion-downloads-<instance>-<id>` when
+  the session has none, removed with the session), under its sanitised name
+  with `-1`, `-2`, ... on a clash, and return it as `savedPath` with its
+  `savedSha256`, plus `savedHost` (the host the copy is on). The
   copy outlives the 50-entry buffer and the target's own downloads dir (which
   is deleted when the target closes); it goes when the session does. The
   server picks the destination — a caller cannot name one, and a directory
@@ -166,7 +167,7 @@ file, once the cap is exceeded).
   does the CLI's `--out`; an explicit `save: true` / `--save` is not retried.
 
 Response: `{ "downloads": [ { "filename", "path", "url", "size",
-"timestamp", "contents"?, "truncated"?, "savedPath"? } ], "savedHost"? }`, newest first. `contents` is
+"timestamp", "contents"?, "truncated"?, "savedPath"?, "savedSha256"?, "saveError"? } ], "savedHost"? }`, newest first. `contents` is
 present only when requested and the file is within `max_bytes`; otherwise,
 if `contents` was requested, `truncated: true` is set instead (the base64
 string itself is never partially truncated, nor is the field silently
@@ -206,6 +207,18 @@ and the whole call is refused when one fails:
   the agent into uploading `~/.ssh`. The shell's live cwd is not a root (it
   comes from terminal output). A relative path resolves against the session's
   launch cwd (the CLI and the MCP tool resolve against their own cwd first).
+
+The browser never gets the named paths. Each checked file is opened without
+following a final symlink, must still be the same file (device and inode)
+that its current real path names inside a root, and is copied from that open
+file into a private per-call dir under the session's temp dir
+(`mullion-uploads/`, kept for the session's lifetime because a page may read
+the file only at form submit). A file swapped for a symlink, or moved by
+swapping a parent directory, between the check and the upload is refused.
+On a remote host the target's checkout comes from the primary, so the agent
+uses it as a root only when it matches the target the agent itself stored
+for the session; otherwise uploads are limited to the session's cwd and
+temp dir.
 
 `upload` and a `download` with `save` need the browser to run where the
 session runs. A stale binding (the session moved hosts since the browser was

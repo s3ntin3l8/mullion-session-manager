@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -91,7 +92,14 @@ describe("mullion browser upload / download --save (browser file transfer)", () 
     fs.writeFileSync(saved, "saved bytes");
     const out = path.join(dir, "out.csv");
     const client = fakeClient({
-      downloads: [{ filename: "report.csv", savedPath: saved, truncated: true }],
+      downloads: [
+        {
+          filename: "report.csv",
+          savedPath: saved,
+          savedSha256: crypto.createHash("sha256").update("saved bytes").digest("hex"),
+          truncated: true,
+        },
+      ],
     });
     const io = fakeIo();
     const code = await runCommand(["browser", "download", "--out", out, "--session", "3"], {
@@ -126,6 +134,28 @@ describe("mullion browser upload / download --save (browser file transfer)", () 
     } as never);
     expect(code).toBe(0);
     expect(fs.readFileSync(out, "utf8")).toBe("b64 bytes");
+  });
+
+  it("download --out does not copy a local file that is not the saved copy (another host's path)", async () => {
+    const dir = tmp();
+    const lookalike = path.join(dir, "r.csv");
+    fs.writeFileSync(lookalike, "a different file at the same path");
+    const out = path.join(dir, "out.csv");
+    const client = fakeClient({
+      downloads: [
+        {
+          filename: "r.csv",
+          savedPath: lookalike,
+          savedSha256: crypto.createHash("sha256").update("remote bytes").digest("hex"),
+          contents: Buffer.from("remote bytes").toString("base64"),
+        },
+      ],
+    });
+    await runCommand(["browser", "download", "--out", out, "--session", "3"], {
+      client,
+      io: fakeIo(),
+    } as never);
+    expect(fs.readFileSync(out, "utf8")).toBe("remote bytes");
   });
 
   it("download --out retries without save when the save is refused", async () => {

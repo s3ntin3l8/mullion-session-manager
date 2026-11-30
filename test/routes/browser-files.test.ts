@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
@@ -113,8 +114,14 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { sessions } = await import("../../src/db/schema.js");
 const { UPLOAD_MAX_FILE_BYTES } = await import("../../src/cli/browser-protocol.mjs");
-const { resolveSessionFileScope, saveDownloadCopy, BrowserFileError } =
-  await import("../../src/services/browser-file-transfer.js");
+const {
+  resolveSessionFileScope,
+  saveDownloadCopy,
+  stageUploadFiles,
+  validateUploadFiles,
+  BrowserFileError,
+} = await import("../../src/services/browser-file-transfer.js");
+const { sessionFallbackTmpPath } = await import("../../src/services/session-files-cleanup.js");
 
 const tmpDb = path.join(os.tmpdir(), `browser-files-test-${process.pid}.db`);
 type App = Awaited<ReturnType<typeof buildApp>>;
@@ -177,7 +184,15 @@ describe("browser file transfer: upload and download save", () => {
   const act = (app: App, sessionId: number, payload: Record<string, unknown>) =>
     app.inject({ method: "POST", url: `/api/sessions/${sessionId}/browser`, payload });
 
-  it("uploads a worktree file into a file input (real path, setInputFiles)", async () => {
+  /** The staged copy the browser got for one uploaded file. */
+  function expectStagedCopy(app: App, sessionId: number, staged: string, source: string) {
+    const uploadsDir = path.join(app.config.SESSIONS_DIR, `${sessionId}.tmp`, "mullion-uploads");
+    expect(staged.startsWith(uploadsDir + path.sep)).toBe(true);
+    expect(path.basename(staged)).toBe(path.basename(source));
+    expect(fs.readFileSync(staged)).toEqual(fs.readFileSync(source));
+  }
+
+  it("uploads a worktree file into a file input (a verified copy, setInputFiles)", async () => {
     const app = await newApp();
     const { proj, sessionId, page } = await setup(app);
     fs.writeFileSync(path.join(proj, "a.png"), "png");
@@ -190,10 +205,10 @@ describe("browser file transfer: upload and download save", () => {
     expect(res.statusCode).toBe(200);
     // A relative path resolves against the session's launch cwd.
     expect(res.json().uploaded).toEqual([path.join(proj, "a.png"), path.join(proj, "a.png")]);
-    expect(page.inputLocator.setInputFilesSpy).toHaveBeenCalledWith([
-      path.join(proj, "a.png"),
-      path.join(proj, "a.png"),
-    ]);
+    const [staged] = page.inputLocator.setInputFilesSpy.mock.calls[0];
+    expect(staged).toHaveLength(2);
+    expect(staged[0]).not.toBe(staged[1]);
+    for (const copy of staged) expectStagedCopy(app, sessionId, copy, path.join(proj, "a.png"));
     await app.close();
   });
 
@@ -211,7 +226,8 @@ describe("browser file transfer: upload and download save", () => {
     expect(res.statusCode).toBe(200);
     expect(page.waitForEventSpy.mock.calls[0][0]).toBe("filechooser");
     expect(page.inputLocator.clickSpy).toHaveBeenCalled();
-    expect(page.chooserSetFiles).toHaveBeenCalledWith([path.join(proj, "b.txt")]);
+    const [staged] = page.chooserSetFiles.mock.calls[0];
+    expectStagedCopy(app, sessionId, staged[0], path.join(proj, "b.txt"));
     expect(page.inputLocator.setInputFilesSpy).not.toHaveBeenCalled();
     await app.close();
   });
@@ -271,8 +287,7 @@ describe("browser file transfer: upload and download save", () => {
     const app = await newApp();
     const { proj, sessionId, page } = await setup(app);
     page.emit("download", new FakeDownload("report.csv", "first"));
-    // The buffer's own file names are millisecond-stamped: keep them apart.
-    await new Promise((r) => setTimeout(r, 5));
+    // Emitted back to back: the buffer's own file names must not collide.
     page.emit("download", new FakeDownload("report.csv", "second"));
     await vi.waitFor(async () => {
       const r = await act(app, sessionId, { action: "download", timeout_ms: 0 });
@@ -283,6 +298,10 @@ describe("browser file transfer: upload and download save", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.savedHost).toBe("local");
+    for (const d of body.downloads) {
+      const sha = crypto.createHash("sha256").update(fs.readFileSync(d.savedPath)).digest("hex");
+      expect(d.savedSha256).toBe(sha);
+    }
     const [newest, oldest] = body.downloads as { savedPath: string; path: string }[];
     // Saved newest-first, the order they are returned in.
     expect(path.basename(newest.savedPath)).toBe("report.csv");
@@ -374,6 +393,49 @@ describe("browser file transfer: upload and download save", () => {
     expect(fs.readdirSync(outside)).toEqual(["secret"]);
   });
 
+  it("refuses a file swapped after its check: a symlinked last component or a swapped parent", async () => {
+    const app = await newApp();
+    const { proj, outside, sessionId } = await setup(app);
+    const target = { projectId: 1, hostId: "local", checkoutRoot: proj, legacy: false };
+    const scope = resolveSessionFileScope(app, sessionId, target);
+    fs.writeFileSync(path.join(outside, "a.txt"), "secret");
+
+    // 1. The checked file becomes a symlink to a file outside.
+    fs.writeFileSync(path.join(proj, "a.txt"), "ok");
+    const [real] = await validateUploadFiles([path.join(proj, "a.txt")], scope, proj);
+    fs.rmSync(real);
+    fs.symlinkSync(path.join(outside, "a.txt"), real);
+    await expect(stageUploadFiles([real], scope)).rejects.toThrow(
+      /changed while it was being checked/,
+    );
+
+    // 2. A parent directory is swapped for a symlink to a directory outside.
+    fs.mkdirSync(path.join(proj, "sub"));
+    fs.writeFileSync(path.join(proj, "sub", "a.txt"), "ok");
+    const [inSub] = await validateUploadFiles([path.join(proj, "sub", "a.txt")], scope, proj);
+    fs.renameSync(path.join(proj, "sub"), path.join(proj, "sub-old"));
+    fs.symlinkSync(outside, path.join(proj, "sub"));
+    await expect(stageUploadFiles([inSub], scope)).rejects.toThrow(
+      /changed while it was being checked/,
+    );
+
+    // An unchanged file stages fine, empty ones included.
+    fs.writeFileSync(path.join(proj, "empty.txt"), "");
+    const ok = await validateUploadFiles([path.join(proj, "empty.txt")], scope, proj);
+    const [copy] = await stageUploadFiles(ok, scope);
+    expect(fs.readFileSync(copy, "utf8")).toBe("");
+  });
+
+  it("an unvouched checkout root is not an upload root; the session cwd still is", async () => {
+    const app = await newApp();
+    const { proj, outside, sessionId } = await setup(app);
+    const target = { projectId: 1, hostId: "local", checkoutRoot: outside, legacy: false };
+    expect(resolveSessionFileScope(app, sessionId, target).roots).toContain(outside);
+    const roots = resolveSessionFileScope(app, sessionId, target, false).roots;
+    expect(roots).not.toContain(outside);
+    expect(roots).toContain(proj);
+  });
+
   it("the engine refuses file actions with no live session on this host", async () => {
     const app = await newApp();
     const target = { projectId: 1, hostId: "local", checkoutRoot: base, legacy: false };
@@ -393,7 +455,13 @@ describe("browser file transfer: upload and download save", () => {
     });
     const target = { projectId: 1, hostId: "local", checkoutRoot: proj, legacy: false };
     const scope = resolveSessionFileScope(app, sessionId, target);
-    expect(scope.downloadsDir).toBe(path.join(os.tmpdir(), `mullion-downloads-${sessionId}`));
+    expect(scope.downloadsDir).toBe(
+      sessionFallbackTmpPath(app.config.SESSIONS_DIR, String(sessionId), "downloads"),
+    );
+    expect(scope.uploadsDir).toBe(
+      sessionFallbackTmpPath(app.config.SESSIONS_DIR, String(sessionId), "uploads"),
+    );
+    expect(path.dirname(scope.downloadsDir)).toBe(os.tmpdir());
 
     const dir = path.join(base, `saves-${sessionId}`);
     fs.mkdirSync(dir);
@@ -401,16 +469,16 @@ describe("browser file transfer: upload and download save", () => {
     const src = path.join(base, `src-${sessionId}`);
     fs.writeFileSync(src, "new");
     const entry = { filename: "x.txt", path: src, url: "", size: 3, timestamp: 0 };
-    const saved = await saveDownloadCopy(entry, dir);
+    const saved = (await saveDownloadCopy(entry, dir)).savedPath;
     expect(path.basename(saved)).toBe("x-1.txt");
     expect(fs.readFileSync(path.join(dir, "x.txt"), "utf8")).toBe("existing");
     // Another session's dir gets its own copy of the same buffered entry.
     const otherDir = path.join(base, `saves-other-${sessionId}`);
     fs.mkdirSync(otherDir);
-    expect(path.dirname(await saveDownloadCopy(entry, otherDir))).toBe(otherDir);
-    expect(await saveDownloadCopy(entry, dir)).toBe(saved);
+    expect(path.dirname((await saveDownloadCopy(entry, otherDir)).savedPath)).toBe(otherDir);
+    expect((await saveDownloadCopy(entry, dir)).savedPath).toBe(saved);
     // A name that sanitises to "." still gets a real file name.
-    const dot = await saveDownloadCopy({ ...entry, filename: "." }, dir);
+    const dot = (await saveDownloadCopy({ ...entry, filename: "." }, dir)).savedPath;
     expect(path.basename(dot)).toBe("download");
     await app.close();
   });

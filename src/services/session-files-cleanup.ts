@@ -1,4 +1,6 @@
 import path from "node:path";
+import os from "node:os";
+import { createHash } from "node:crypto";
 import fsPromises from "node:fs/promises";
 import { isPipePath } from "../cli/ipc-path.mjs";
 import { sessionSocketPath } from "./scope/dtach.js";
@@ -24,6 +26,25 @@ import {
  */
 export function sessionTmpDirPath(sessionsDir: string, id: string): string {
   return path.join(sessionsDir, `${id}.tmp`);
+}
+
+/**
+ * The per-session directory under the system temp dir that browser file
+ * transfer (browser-file-transfer.ts) falls back to when a session has no
+ * temp dir of its own: `kind` is "downloads" or "uploads". Namespaced by a
+ * hash of `sessionsDir`, so two Mullion instances on one machine (whose
+ * session ids overlap) never share one.
+ */
+export function sessionFallbackTmpPath(
+  sessionsDir: string,
+  id: string,
+  kind: "downloads" | "uploads",
+): string {
+  const instance = createHash("sha256")
+    .update(path.resolve(sessionsDir))
+    .digest("hex")
+    .slice(0, 12);
+  return path.join(os.tmpdir(), `mullion-${kind}-${instance}-${id}`);
 }
 
 /**
@@ -58,6 +79,16 @@ export async function cleanupSessionFiles(sessionsDir: string, id: string): Prom
     fsPromises.rm(claudeSessionBundleDir(sessionsDir, id), { recursive: true, force: true }),
     fsPromises.rm(opencodeConfigDir(sessionsDir, id), { recursive: true, force: true }),
     fsPromises.rm(sessionTmpDirPath(sessionsDir, id), { recursive: true, force: true }),
+    // Browser file transfer's fallbacks for a session without a temp dir.
+    // fs.rm does not follow a symlink planted at either path.
+    fsPromises.rm(sessionFallbackTmpPath(sessionsDir, id, "downloads"), {
+      recursive: true,
+      force: true,
+    }),
+    fsPromises.rm(sessionFallbackTmpPath(sessionsDir, id, "uploads"), {
+      recursive: true,
+      force: true,
+    }),
     // The pty-host session token (Windows, #1728) — the backend's stop()
     // removes it too; this covers a session whose stop never ran.
     fsPromises.unlink(ptyHostTokenPath(sessionsDir, id)),

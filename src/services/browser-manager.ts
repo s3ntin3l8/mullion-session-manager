@@ -3,7 +3,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 // Manages the Playwright Chromium that agents script via 3.2's WS frame stream
 // and 3.5's automation API (Phase 3, issue #179): ONE Chromium process per
@@ -633,7 +633,10 @@ export class BrowserManager {
         const dir = this.downloadsDir(target);
         mkdirSync(dir, { recursive: true });
         const sanitized = sanitizeDownloadFilename(download.suggestedFilename());
-        const savedPath = path.join(dir, `${Date.now()}-${sanitized}`);
+        // Random part: two same-named downloads finishing in the same
+        // millisecond must not overwrite each other's buffered file.
+        const unique = `${Date.now()}-${randomBytes(4).toString("hex")}`;
+        const savedPath = path.join(dir, `${unique}-${sanitized}`);
         await download.saveAs(savedPath);
         const stats = await stat(savedPath).catch(() => null);
         downloads.push({

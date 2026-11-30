@@ -1,4 +1,20 @@
 import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { pipeline } from "node:stream/promises";
+
+/** Whether `file` exists HERE and is the server's saved copy: same sha256
+ * (the server's `savedSha256`). A CLI on another machine can find a
+ * different file at the same path; this tells them apart. */
+async function isSavedCopyHere(file, sha256) {
+  if (typeof file !== "string" || typeof sha256 !== "string" || !fs.existsSync(file)) return false;
+  try {
+    const hash = createHash("sha256");
+    await pipeline(fs.createReadStream(file), hash);
+    return hash.digest("hex") === sha256;
+  } catch {
+    return false;
+  }
+}
 
 // `mullion browser <action>` subcommands, split out of core.mjs (which has a
 // size ceiling). core.mjs owns the arg parsing and request plumbing and hands
@@ -67,7 +83,7 @@ export function buildBrowserCommands(deps) {
         // The saved copy is on the browser's host, which is usually this one
         // (the browser runs where the session does): copy the file, any size.
         // Only a CLI on another machine falls back to the 1 MiB base64.
-        if (typeof first.savedPath === "string" && fs.existsSync(first.savedPath)) {
+        if (await isSavedCopyHere(first.savedPath, first.savedSha256)) {
           fs.copyFileSync(first.savedPath, cliFlags.out);
           return { json: result, text: `Saved ${first.filename} to ${cliFlags.out}` };
         }
