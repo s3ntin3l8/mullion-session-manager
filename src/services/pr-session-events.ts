@@ -77,14 +77,14 @@ export function derivePrEvents(
   }
   // The relay's review landing is its own signal: GitHub's reviewDecision does
   // not move for a COMMENTED review or a second CHANGES_REQUESTED round, so
-  // the decision branch above alone never told the session. Only a transition
-  // from a KNOWN earlier state counts: null -> landed is a restart rehydrating
-  // an old review, not a new one.
+  // the decision branch above alone never told the session. null -> landed
+  // counts too: a review the repository's own workflow started is first seen
+  // already landed, through the ledger rehydrate (a restart's rehydrate is
+  // already in place on the first poll, which has no baseline to diff).
   if (
     !reviewEmitted &&
     after.relayState === "landed" &&
     after.relayVerdict !== null &&
-    before.relayState !== null &&
     (before.relayState !== "landed" || before.relayRunId !== after.relayRunId) &&
     !sameReviewRehydrated(before, after)
   ) {
@@ -98,13 +98,14 @@ export function derivePrEvents(
 
 /** A run index that dropped the PR's record (eviction, a restart) re-reads its
  * landed review from the ledger marker under a `marker-<id>` run id: the same
- * review, not a new one. */
+ * review, not a new one. Exactly one side is a marker id: marker-1 -> marker-2
+ * is two workflow rounds, a genuine second review. */
 function sameReviewRehydrated(before: PrSnapshot, after: PrSnapshot): boolean {
   const rehydrated = (id: string | null) => id?.startsWith("marker-") === true;
   return (
     before.relayState === "landed" &&
     before.relayVerdict === after.relayVerdict &&
-    (rehydrated(before.relayRunId) || rehydrated(after.relayRunId))
+    rehydrated(before.relayRunId) !== rehydrated(after.relayRunId)
   );
 }
 

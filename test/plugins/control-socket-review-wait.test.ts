@@ -374,15 +374,21 @@ describe("reviews.wait", () => {
     statusReply = { statusCode: 200, body: {} };
     const inject = vi.mocked(app!.inject);
     const real = inject.getMockImplementation() as unknown as (o: InjectOptions) => unknown;
-    inject.mockImplementation(((opts: InjectOptions) =>
-      gate.then(() => real(opts))) as unknown as typeof inject);
+    let entered = false;
+    inject.mockImplementation(((opts: InjectOptions) => {
+      entered = true;
+      return gate.then(() => real(opts));
+    }) as unknown as typeof inject);
     socket.write(`${JSON.stringify({ id: 1, op: "reviews.wait", body: { runId: "run_1" } })}\n`);
-    await waitUntil(() => statusUrls.length === 0 && vi.mocked(app!.inject).mock.calls.length > 0);
+    // The op is parked inside its status read: hang up now.
+    await waitUntil(() => entered);
+    const closed = new Promise((r) => socket.once("close", r));
     socket.destroy();
-    await new Promise((r) => setTimeout(r, 20));
+    await closed;
+    await new Promise((r) => setImmediate(r));
     release();
     await waitUntil(() => statusUrls.length === 1);
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setImmediate(r));
     expect(reviewWaiterCount("run_1")).toBe(0);
   });
 });

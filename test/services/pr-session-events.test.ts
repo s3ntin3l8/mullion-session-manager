@@ -75,8 +75,16 @@ describe("derivePrEvents", () => {
       ]);
     });
 
-    it("ignores a restart rehydrating an old review (no state before)", () => {
-      expect(kinds(updated({}, landed("APPROVED", "marker-9")))).toEqual([]);
+    it("reports a review the repository's workflow started, first seen landed", () => {
+      expect(kinds(updated({}, landed("COMMENTED", "marker-9")))).toEqual(["pr_review_submitted"]);
+    });
+
+    it("reports a second workflow round under a new marker id", () => {
+      expect(
+        kinds(
+          updated(landed("CHANGES_REQUESTED", "marker-1"), landed("CHANGES_REQUESTED", "marker-2")),
+        ),
+      ).toEqual(["pr_review_submitted"]);
     });
 
     it("ignores an unchanged landed run and a landed state without a verdict", () => {
