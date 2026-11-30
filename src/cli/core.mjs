@@ -10,6 +10,7 @@
 import { createDockCommands } from "./dock-commands.mjs";
 import { createDevicePairCommands } from "./device-pair-commands.mjs";
 import { createTaskCommands } from "./task-commands.mjs";
+import { createReviewWaitCommand, formatReviewStatus } from "./review-commands.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -36,8 +37,6 @@ import {
   REVIEW_PROTOCOL_NOTE,
   SETUP_RECIPE_RUN_REQUEST_TIMEOUT_MS,
   TASK_PUSH_REQUEST_TIMEOUT_MS,
-  hasNoReviewRun,
-  reviewStatusLines,
 } from "./review-protocol.mjs";
 
 /** Reads a whole stream (io.stdin in production, a fake in tests) as UTF-8. */
@@ -1629,9 +1628,21 @@ async function sendRelayOp(client, op, body, opts, io, { infer }) {
   }
 }
 
+const runReviewWait = createReviewWaitCommand({
+  extractFlags,
+  CliUsageError,
+  parseWaitFlags,
+  sendRelayOp,
+  clipForTerminal,
+  waitDefaultTimeoutMs: WAIT_DEFAULT_TIMEOUT_MS,
+  waitSocketSlackMs: WAIT_SOCKET_SLACK_MS,
+});
+
 async function runReview(client, args, opts, io) {
-  // `mullion review` requests; `status` and `stop <runId>` troubleshoot / cancel.
-  const sub = args[0] === "status" || args[0] === "stop" ? args[0] : "request";
+  // `mullion review` requests; `status` and `stop <runId>` troubleshoot / cancel;
+  // `wait [<runId>]` blocks until the review lands.
+  const sub = ["status", "stop", "wait"].includes(args[0]) ? args[0] : "request";
+  if (sub === "wait") return runReviewWait(client, args.slice(1), opts, io);
   const rest = sub === "request" ? args : args.slice(1);
   const { flags, rest: positionals } = extractFlags(rest, {
     pr: "string",
@@ -1669,7 +1680,7 @@ async function runReview(client, args, opts, io) {
     return { json: result, text: `review run ${result.runId}: ${result.status}` };
   }
   if (sub === "status") {
-    return { json: result, text: formatReviewStatus(result) };
+    return { json: result, text: formatReviewStatus(result, clipForTerminal) };
   }
   if (result.replayed) {
     // A replay dispatched no new run — but the warning (a bot review for this
@@ -1708,38 +1719,6 @@ function markerNote(result) {
   return result.marker && result.marker.written === false
     ? ` — marker not written: ${result.marker.message}`
     : "";
-}
-
-function formatReviewStatus(r) {
-  const lines = reviewStatusLines(r);
-  if (hasNoReviewRun(r)) return lines[0];
-  if (r.shuttingDown) lines.push("the review gateway is shutting down");
-  if (r.error) lines.push(`error: ${r.error}`);
-  if (r.output) lines.push(`reply: ${r.output}`);
-  if (r.marker && r.marker.written === false) {
-    lines.push(`marker: not written — ${r.marker.message}`);
-  }
-  if (r.github?.checked) {
-    lines.push(
-      r.github.review
-        ? // No commit SHA: GitHub re-points an approval's commit_id at the PR's
-          // current head when the branch is rewritten (s3ntin3l8/.github#129),
-          // so it may name a commit the review never covered.
-          `posted: ${r.github.review.author} ${r.github.review.state}`
-        : "posted: nothing from a review bot yet",
-    );
-    // Issue #1704 — the reviewer's actual words, so an agent that asked for a
-    // review does not have to go and fetch the PR to read them. The body is
-    // already bounded server-side; the CLI only cuts it to a readable length.
-    const body = r.github.review?.body;
-    if (body) {
-      const trimmed = clipForTerminal(body);
-      lines.push(`review text: ${trimmed}`);
-      if (r.github.review.bodyTruncated) lines.push("(the review text was cut short)");
-    }
-    if (r.github.review?.htmlUrl) lines.push(`review: ${r.github.review.htmlUrl}`);
-  }
-  return lines.join("\n");
 }
 
 /**
@@ -1954,6 +1933,7 @@ Commands:
   status <working|done|needs_input> [--message <text>]   (--message is ignored for working)
   review [--pr <n>] [--force]
   review status [--pr <n>]
+  review wait [<runId>] [--pr <n>] [--timeout <s>]
   review stop <runId>
   triage --issue <n>
   triage status --issue <n>

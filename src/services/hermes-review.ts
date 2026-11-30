@@ -508,6 +508,13 @@ export interface ReviewRunRecord {
   marker?: ReviewMarkerResult;
   /** The Hermes session the round runs in — the marker remembers it. */
   hermesSessionId?: string;
+  /**
+   * The run's Hermes status as the marker sweep last read it, and when
+   * (epoch ms). A `reviews.wait` reads these instead of asking Hermes itself,
+   * so a wait costs no Hermes call per tick however many clients wait.
+   */
+  lastRunStatus?: string;
+  lastRunStatusAt?: number;
 }
 
 // Run index, also in-memory: Hermes keeps run status for 24h (durable, keyed by
@@ -515,6 +522,10 @@ export interface ReviewRunRecord {
 // Insertion-ordered, so the oldest entries are evicted first.
 const runsById = new Map<string, ReviewRunRecord>();
 const latestRunByPr = new Map<string, string>();
+// Runs a `reviews.wait` is waiting on, with how many waiters each has: the
+// marker sweep reads their status even when they carry no marker, once per
+// run per pass however many clients wait on it.
+const waitedRuns = new Map<string, number>();
 
 function prKey(owner: string, repo: string, prNumber: number): string {
   return `${owner}/${repo}#${prNumber}`.toLowerCase();
@@ -605,6 +616,7 @@ export function resetHermesReviewState(): void {
   promptCache.clear();
   runsById.clear();
   latestRunByPr.clear();
+  waitedRuns.clear();
 }
 
 async function loadReviewPrompt(promptRepo: string, promptPath: string): Promise<string> {
@@ -1412,7 +1424,12 @@ async function fetchRun(
   key: string,
   record: ReviewRunRecord,
 ): Promise<ReviewRunStatus> {
-  return toStatus(record, await getRun({ root, key }, record.runId));
+  const run = await getRun({ root, key }, record.runId);
+  // Every read leaves its answer on the record, so a `reviews.wait` sees the
+  // newest status without asking Hermes itself.
+  record.lastRunStatus = run.status;
+  record.lastRunStatusAt = Date.now();
+  return toStatus(record, run);
 }
 
 /**
@@ -1437,6 +1454,33 @@ export function getReviewRunForPr(
   prNumber: number,
 ): ReviewRunRecord | null {
   return getRunForTarget("pull_request", owner, repo, prNumber);
+}
+
+/** The run this Mullion dispatched under `runId`, or null (never, evicted, or a restart). */
+export function getReviewRunById(runId: string): ReviewRunRecord | null {
+  return runsById.get(runId) ?? null;
+}
+
+/**
+ * Registers a waiter on `runId`, so the marker sweep keeps the run's
+ * `lastRunStatus` fresh while someone waits on it. Returns the release; a
+ * run with several waiters stays registered until the last one releases.
+ */
+export function registerReviewWaiter(runId: string): () => void {
+  waitedRuns.set(runId, (waitedRuns.get(runId) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = (waitedRuns.get(runId) ?? 1) - 1;
+    if (left > 0) waitedRuns.set(runId, left);
+    else waitedRuns.delete(runId);
+  };
+}
+
+/** How many waiters `runId` has (tests). */
+export function reviewWaiterCount(runId: string): number {
+  return waitedRuns.get(runId) ?? 0;
 }
 
 /**
@@ -1622,7 +1666,12 @@ export async function sweepOpenReviewMarkers(
   app: FastifyInstance,
   now: number = Date.now(),
 ): Promise<number> {
-  const open = [...runsById.values()].filter((r) => r.markerCheckRunId !== undefined);
+  // A run with an open marker is read to close it; a run someone waits on
+  // (`reviews.wait`) is read so the wait sees its status without a Hermes
+  // call of its own.
+  const open = [...runsById.values()].filter(
+    (r) => r.markerCheckRunId !== undefined || waitedRuns.has(r.runId),
+  );
   if (open.length === 0) return 0;
   let key: string;
   let root: string;
@@ -1640,20 +1689,26 @@ export async function sweepOpenReviewMarkers(
   let closed = 0;
   for (const record of open) {
     const checkRunId = record.markerCheckRunId;
-    if (checkRunId === undefined) continue;
+    const waited = waitedRuns.has(record.runId);
     try {
       // The token first: a repository that cannot mint one cannot close
-      // anything, so it must not cost a Hermes read per marker per pass.
-      const repoKey = `${record.owner}/${record.repo}`.toLowerCase();
-      if (!tokens.has(repoKey)) {
-        const { markerToken } = await resolveMarkerTokens(app, {
-          owner: record.owner,
-          repo: record.repo,
-        });
-        tokens.set(repoKey, markerToken);
+      // anything, so it must not cost a Hermes read per marker per pass —
+      // unless someone waits on the run, which needs its status regardless.
+      let token: string | null = null;
+      if (checkRunId !== undefined) {
+        const repoKey = `${record.owner}/${record.repo}`.toLowerCase();
+        if (!tokens.has(repoKey)) {
+          const { markerToken } = await resolveMarkerTokens(app, {
+            owner: record.owner,
+            repo: record.repo,
+          });
+          tokens.set(repoKey, markerToken);
+        }
+        token = tokens.get(repoKey) ?? null;
       }
-      const token = tokens.get(repoKey);
-      if (!token) continue;
+      // A terminal status is final: a waited run whose marker is closed (or
+      // never written) has nothing left to read.
+      if (!token && (!waited || isTerminal(record.lastRunStatus ?? ""))) continue;
       const expired = now - record.dispatchedAt > MARKER_MAX_AGE_MS;
       let conclusion: "success" | "failure" | "neutral" | null = null;
       try {
@@ -1661,12 +1716,13 @@ export async function sweepOpenReviewMarkers(
       } catch (err) {
         // An unreadable status (Hermes down, a revoked key) must not pin the
         // marker past its age limit: that is the outage the limit is for.
-        if (!expired) throw err;
+        if (!expired || !token) throw err;
         app.log.warn(
           { err, runId: record.runId, owner: record.owner, repo: record.repo },
           "closing the in-flight marker neutral — the run status is unreadable",
         );
       }
+      if (!token || checkRunId === undefined) continue;
       conclusion ??= expired ? "neutral" : null;
       if (!conclusion) continue;
       await completeReviewMarkerCheckRun(token, record.owner, record.repo, checkRunId, conclusion);
@@ -1675,7 +1731,9 @@ export async function sweepOpenReviewMarkers(
     } catch (err) {
       app.log.warn(
         { err, runId: record.runId, owner: record.owner, repo: record.repo },
-        "could not close the in-flight marker — retrying on the next pass",
+        record.markerCheckRunId !== undefined
+          ? "could not close the in-flight marker — retrying on the next pass"
+          : "could not read a waited review run's status — retrying on the next pass",
       );
     }
   }

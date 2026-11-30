@@ -65,6 +65,7 @@ mullion browser navigate|click|fill|type|press|select|check|uncheck|hover|
 mullion project list|actions|targets|dock|tooling|setup
 mullion review [--pr <n>] [--repo <owner/name>] [--branch <b>] [--force]
 mullion review status [--pr <n>] [--repo <owner/name>] [--branch <b>]
+mullion review wait [<runId>] [--pr <n>] [--repo <owner/name>] [--branch <b>] [--timeout <s>]
 mullion review stop <runId>
 mullion preview create|get|delete|list
 mullion task list [--status <s>] [--project <id>]
@@ -612,11 +613,26 @@ review`; **empty = the ledger is off**, like `hermes-review-ledger: off`), and
   asking again while one is in flight is refused (so the answer to "still
   nothing" is to wait, not to ask again). The MCP spelling of this command
   is `review_status`, and of `review` itself `request_review`.
+- `review wait [<runId>] [--pr <n>] [--repo <owner/name>] [--branch <b>] [--timeout <s>]` —
+  blocks (server-side, the `reviews.wait` op; MCP `wait_for_review`) until the
+  requested review lands on the pull request, then prints its verdict, author,
+  text and link. Without a run id it waits on the latest review of the PR
+  `review status` would pick. It also ends when the run failed (`failed`, with
+  Hermes' status), when a newer run replaced it (`superseded`), when this
+  Mullion does not know the run (`not_found`, e.g. after a restart), or when the
+  review was started outside this Mullion (`untracked`). `--timeout` is in
+  seconds (default 600, max 3600); on a timeout it says whether to wait again or
+  — when Mullion cannot see the review land (no GitHub token, no PR poller entry,
+  or a run Hermes finished that posted nothing) — to run `review status` once. It
+  only watches: it never requests a review, so waiting is always safe. Each
+  tick reads the relay's run index and the PR poller's cache, never GitHub or
+  Hermes; a run being waited on has its Hermes status refreshed by the
+  once-a-minute marker sweep.
 - `review stop <runId>` — stops a run **this session** dispatched; another
   session's run is refused (403). Operators can stop any tracked run from
   Settings → Review relay → Recent reviews.
 
-`review` and `review status` work for local and remote-hosted projects — a
+`review`, `review status` and `review wait` work for local and remote-hosted projects — a
 remote session's branch is resolved on the host that owns it. `review stop`
 takes a run id and does not look at the project.
 

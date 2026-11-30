@@ -54,6 +54,7 @@ export function derivePrEvents(
     after.commentCount !== null &&
     before.unresolvedThreads !== null &&
     after.unresolvedThreads !== null;
+  let reviewEmitted = false;
   if (reviewKnown) {
     if (
       after.reviewDecision !== before.reviewDecision &&
@@ -63,6 +64,7 @@ export function derivePrEvents(
         kind: "pr_review_submitted",
         payload: { ...base, decision: after.reviewDecision },
       });
+      reviewEmitted = true;
     }
     const added = (after.commentCount ?? 0) - (before.commentCount ?? 0);
     const newThreads = (after.unresolvedThreads ?? 0) - (before.unresolvedThreads ?? 0);
@@ -72,6 +74,23 @@ export function derivePrEvents(
         payload: { ...base, added: Math.max(added, 0), unresolvedThreads: after.unresolvedThreads },
       });
     }
+  }
+  // The relay's review landing is its own signal: GitHub's reviewDecision does
+  // not move for a COMMENTED review or a second CHANGES_REQUESTED round, so
+  // the decision branch above alone never told the session. Only a transition
+  // from a KNOWN earlier state counts: null -> landed is a restart rehydrating
+  // an old review, not a new one.
+  if (
+    !reviewEmitted &&
+    after.relayState === "landed" &&
+    after.relayVerdict !== null &&
+    before.relayState !== null &&
+    (before.relayState !== "landed" || before.relayRunId !== after.relayRunId)
+  ) {
+    events.push({
+      kind: "pr_review_submitted",
+      payload: { ...base, decision: after.relayVerdict },
+    });
   }
   return events;
 }

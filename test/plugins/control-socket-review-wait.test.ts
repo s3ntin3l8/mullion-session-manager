@@ -1,0 +1,324 @@
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import type * as ChildProcess from "node:child_process";
+import type { InjectOptions } from "fastify";
+import {
+  createControlSocketPtyMock,
+  mockControlSocketChildProcess,
+  ask,
+  cleanupControlSocketEnv,
+  enableControlSocketAuthEnv,
+  createRealSession,
+  fullScopeSocket,
+  sessionScopeSocket,
+} from "../helpers/control-socket.js";
+import type { ReviewRunRecord } from "../../src/services/hermes-review.js";
+import type { GitHubPRsStatus, RelayReviewState } from "../../src/shared/types.js";
+
+const ptyMock = createControlSocketPtyMock();
+vi.mock("../../src/services/hook-adapters/codex-trust.js", () => ({
+  getCodexHookTrust: () => "pending" as const,
+}));
+vi.mock("../../src/services/bundle-sync.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isBundleSyncedFor: () => false,
+}));
+vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
+vi.mock("node:child_process", async (importOriginal) =>
+  mockControlSocketChildProcess(await importOriginal<typeof ChildProcess>()),
+);
+
+// The run index and the poller's cache are the wait's only per-tick sources;
+// both are stood in for here, so the op is driven without Hermes or GitHub.
+const runs = vi.hoisted(() => new Map<string, unknown>());
+const cache = vi.hoisted(() => ({ value: null as unknown }));
+const fullState = vi.hoisted(() => ({ value: null as unknown }));
+vi.mock("../../src/services/hermes-review.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getReviewRunById: (id: string) => runs.get(id) ?? null,
+  getReviewRunForPr: () => [...runs.values()].at(-1) ?? null,
+}));
+vi.mock("../../src/services/github.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getPRsStatus: () => cache.value,
+}));
+vi.mock("../../src/services/relay-review-state.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getRelayReviewState: async () => fullState.value,
+}));
+
+const { buildApp } = await import("../../src/app.js");
+
+const record = (sessionId: number, runId = "run_1"): ReviewRunRecord => ({
+  runId,
+  kind: "pull_request",
+  owner: "acme",
+  repo: "widgets",
+  prNumber: 7,
+  headSha: "abc",
+  sessionId,
+  dispatchedAt: 0,
+});
+
+const prsWith = (relayReview: RelayReviewState): GitHubPRsStatus =>
+  ({
+    prs: [{ number: 7, relayReview }],
+    prSummary: { total: 1, pass: 0, fail: 0, pending: 0, unknown: 0 },
+  }) as unknown as GitHubPRsStatus;
+
+describe("reviews.wait", () => {
+  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
+  // What the injected reviews.status route answers, keyed by nothing: one per test.
+  let statusReply: { statusCode: number; body: unknown } | null;
+  let statusUrls: string[];
+
+  beforeEach(() => {
+    enableControlSocketAuthEnv();
+    runs.clear();
+    cache.value = null;
+    fullState.value = null;
+    statusReply = null;
+    statusUrls = [];
+  });
+
+  afterEach(async () => {
+    if (app) await app.close();
+    app = null;
+    ptyMock.spawnedPtys.length = 0;
+    cleanupControlSocketEnv();
+  });
+
+  async function setup() {
+    app = await buildApp();
+    await app.ready();
+    const real = app.inject.bind(app);
+    vi.spyOn(app, "inject").mockImplementation(((opts: InjectOptions) => {
+      const url = typeof opts === "object" ? String(opts.url ?? "") : "";
+      if (statusReply && /\/api\/sessions\/\d+\/review-request/.test(url)) {
+        statusUrls.push(url);
+        const reply = statusReply;
+        return Promise.resolve({
+          statusCode: reply.statusCode,
+          payload: JSON.stringify(reply.body),
+        });
+      }
+      return real(opts);
+    }) as typeof app.inject);
+    return app;
+  }
+
+  it("400s a full-scope request that names no session, and a bad timeout", async () => {
+    await setup();
+    expect(await ask(await fullScopeSocket(app!), "reviews.wait", {})).toMatchObject({
+      ok: false,
+      status: 400,
+      error: "'sessionId' is required",
+    });
+    const { hookToken } = await createRealSession(app!, ptyMock);
+    expect(
+      await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { timeoutMs: -1 }),
+    ).toMatchObject({ ok: false, status: 400 });
+    expect(
+      await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: 5 }),
+    ).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("refuses a session-scoped caller that names another session", async () => {
+    await setup();
+    const { hookToken } = await createRealSession(app!, ptyMock);
+    const { sessionId: other } = await createRealSession(app!, ptyMock);
+    const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {
+      sessionId: other,
+      runId: "run_1",
+    });
+    expect(reply).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("403s a stranger's run on a PR reviews.status would not resolve for it", async () => {
+    await setup();
+    const { hookToken } = await createRealSession(app!, ptyMock);
+    const { sessionId: other } = await createRealSession(app!, ptyMock);
+    runs.set("run_1", record(other));
+    statusReply = { statusCode: 403, body: { message: "not a registered project" } };
+    const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {
+      runId: "run_1",
+    });
+    expect(reply).toMatchObject({
+      ok: false,
+      status: 403,
+      error: "this review run is not one this session may wait on",
+    });
+    expect(statusUrls[0]).toMatch(/\?prNumber=7&repo=acme%2Fwidgets$/);
+  });
+
+  it("passes any other status-route failure through, and waits once it resolves", async () => {
+    await setup();
+    const { hookToken } = await createRealSession(app!, ptyMock);
+    const { sessionId: other } = await createRealSession(app!, ptyMock);
+    runs.set("run_1", record(other));
+    statusReply = { statusCode: 502, body: { message: "GitHub is unreachable" } };
+    expect(
+      await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "run_1" }),
+    ).toMatchObject({ ok: false, status: 502, error: "GitHub is unreachable" });
+
+    statusReply = { statusCode: 200, body: { runId: "run_1" } };
+    cache.value = prsWith({ state: "landed", runId: "run_1", verdict: "APPROVED" });
+    expect(
+      await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "run_1" }),
+    ).toMatchObject({ ok: true, result: { state: "landed", verdict: "APPROVED" } });
+  });
+
+  it("answers not_found for a run the index does not know", async () => {
+    await setup();
+    const { hookToken } = await createRealSession(app!, ptyMock);
+    expect(
+      await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "nope" }),
+    ).toEqual({ id: 1, ok: true, status: 200, result: { state: "not_found", runId: "nope" } });
+  });
+
+  it("resolves the caller's own run landing, with the full review text", async () => {
+    await setup();
+    const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+    runs.set("run_1", { ...record(sessionId), lastRunStatus: "completed" });
+    cache.value = prsWith({ state: "landed", runId: "run_1", verdict: "COMMENTED" });
+    fullState.value = {
+      state: "landed",
+      runId: "run_1",
+      verdict: "COMMENTED",
+      author: "bot[bot]",
+      body: "looks fine",
+      htmlUrl: "https://example.test/r",
+    };
+    const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {
+      runId: "run_1",
+    });
+    expect(reply).toEqual({
+      id: 1,
+      ok: true,
+      status: 200,
+      result: {
+        state: "landed",
+        runId: "run_1",
+        verdict: "COMMENTED",
+        author: "bot[bot]",
+        htmlUrl: "https://example.test/r",
+        body: "looks fine",
+        runStatus: "completed",
+      },
+    });
+    // The caller's own run needs no status-route check.
+    expect(statusUrls).toEqual([]);
+  });
+
+  it("times out pending when nothing lands", async () => {
+    await setup();
+    const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+    runs.set("run_1", record(sessionId));
+    const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {
+      runId: "run_1",
+      timeoutMs: 20,
+    });
+    expect(reply.result).toEqual({
+      state: "pending",
+      timedOut: true,
+      runId: "run_1",
+      landedSignal: "unavailable",
+    });
+  });
+
+  describe("without a runId (resolved like reviews.status)", () => {
+    it("passes the target fields to the status route and answers a landed review at once", async () => {
+      await setup();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      statusReply = {
+        statusCode: 200,
+        body: {
+          runId: "run_1",
+          status: "completed",
+          repo: "acme/widgets",
+          prNumber: 7,
+          github: {
+            checked: true,
+            review: { author: "bot[bot]", state: "APPROVED", body: "ok", bodyTruncated: true },
+          },
+        },
+      };
+      const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {
+        prNumber: 7,
+        repo: "acme/widgets",
+      });
+      expect(reply.result).toEqual({
+        state: "landed",
+        runId: "run_1",
+        verdict: "APPROVED",
+        author: "bot[bot]",
+        body: "ok",
+        bodyTruncated: true,
+        runStatus: "completed",
+      });
+      expect(statusUrls[0]).toMatch(/\?prNumber=7&repo=acme%2Fwidgets$/);
+    });
+
+    it("answers failed, untracked and not_found without waiting", async () => {
+      await setup();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      const askOnce = async () =>
+        (await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {})).result;
+
+      statusReply = {
+        statusCode: 200,
+        body: { runId: "run_1", status: "failed", repo: "acme/widgets", prNumber: 7 },
+      };
+      expect(await askOnce()).toEqual({ state: "failed", runId: "run_1", runStatus: "failed" });
+
+      statusReply = {
+        statusCode: 200,
+        body: { runId: "r9", status: "running", source: "ledger", github: { checked: false } },
+      };
+      expect(await askOnce()).toEqual({
+        state: "untracked",
+        runId: "r9",
+        runStatus: "running",
+        github: { checked: false },
+      });
+
+      statusReply = { statusCode: 200, body: { status: "not_found", repo: "acme/widgets" } };
+      expect(await askOnce()).toEqual({ state: "not_found" });
+    });
+
+    it("waits on the run the status route named, and reports it superseded", async () => {
+      await setup();
+      const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+      runs.set("run_1", record(sessionId));
+      runs.set("run_2", record(sessionId, "run_2"));
+      statusReply = {
+        statusCode: 200,
+        body: { runId: "run_1", status: "running", repo: "acme/widgets", prNumber: 7 },
+      };
+      const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {});
+      expect(reply.result).toEqual({ state: "superseded", runId: "run_1", supersededBy: "run_2" });
+    });
+
+    it("passes a status-route error through", async () => {
+      await setup();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      statusReply = { statusCode: 404, body: { message: "No open PR found for branch x" } };
+      expect(
+        await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { branch: "x" }),
+      ).toMatchObject({ ok: false, status: 404, error: "No open PR found for branch x" });
+    });
+  });
+
+  it("full scope may wait on any session's run", async () => {
+    await setup();
+    const { sessionId } = await createRealSession(app!, ptyMock);
+    const { sessionId: other } = await createRealSession(app!, ptyMock);
+    runs.set("run_1", record(other));
+    cache.value = prsWith({ state: "landed", runId: "run_1", verdict: "APPROVED" });
+    const reply = await ask(await fullScopeSocket(app!), "reviews.wait", {
+      sessionId,
+      runId: "run_1",
+    });
+    expect(reply).toMatchObject({ ok: true, result: { state: "landed" } });
+    expect(statusUrls).toEqual([]);
+  });
+});

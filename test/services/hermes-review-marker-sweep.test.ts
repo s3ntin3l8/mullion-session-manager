@@ -8,8 +8,11 @@ import { applySettingsPatch } from "../../src/services/settings.js";
 import { clearHermesKey, setHermesKey } from "../../src/services/hermes-integration.js";
 import {
   MARKER_MAX_AGE_MS,
+  getReviewRunById,
   getReviewRunForPr,
   markerConclusionForRunStatus,
+  registerReviewWaiter,
+  reviewWaiterCount,
   requestHermesReview,
   resetHermesReviewState,
   sweepOpenReviewMarkers,
@@ -218,5 +221,68 @@ describe("review marker sweep", () => {
     fetchMock.mockClear();
     await expect(sweepOpenReviewMarkers(app)).resolves.toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+  describe("waited runs (reviews.wait)", () => {
+    const runReads = () => fetchMock.mock.calls.filter(([u]) => u === `${API}/v1/runs/run_1`);
+
+    it("stores the run's status on its record", async () => {
+      await sweepOpenReviewMarkers(app);
+      const record = getReviewRunById("run_1");
+      expect(record?.lastRunStatus).toBe("running");
+      expect(typeof record?.lastRunStatusAt).toBe("number");
+    });
+
+    it("reads a waited run once per pass however many wait, even with no marker", async () => {
+      const record = getReviewRunById("run_1")!;
+      record.markerCheckRunId = undefined;
+      const releases = [registerReviewWaiter("run_1"), registerReviewWaiter("run_1")];
+      expect(reviewWaiterCount("run_1")).toBe(2);
+      fetchMock.mockClear();
+      await sweepOpenReviewMarkers(app);
+      expect(runReads()).toHaveLength(1);
+      expect(mintMarkerToken).not.toHaveBeenCalled();
+      expect(record.lastRunStatus).toBe("running");
+      releases[0]();
+      releases[0]();
+      expect(reviewWaiterCount("run_1")).toBe(1);
+      releases[1]();
+      expect(reviewWaiterCount("run_1")).toBe(0);
+      fetchMock.mockClear();
+      await sweepOpenReviewMarkers(app);
+      expect(runReads()).toHaveLength(0);
+    });
+
+    it("stops reading a waited run once its status is terminal and its marker closed", async () => {
+      const release = registerReviewWaiter("run_1");
+      runStatus = () => new Response(JSON.stringify({ run_id: "run_1", status: "failed" }));
+      await expect(sweepOpenReviewMarkers(app)).resolves.toBe(1);
+      expect(getReviewRunById("run_1")?.lastRunStatus).toBe("failed");
+      fetchMock.mockClear();
+      await sweepOpenReviewMarkers(app);
+      expect(runReads()).toHaveLength(0);
+      release();
+    });
+
+    it("still reads a waited run when no App token can be minted, without closing", async () => {
+      const release = registerReviewWaiter("run_1");
+      mintMarkerToken.mockResolvedValue({ markerToken: null });
+      runStatus = () => new Response(JSON.stringify({ run_id: "run_1", status: "cancelled" }));
+      await expect(sweepOpenReviewMarkers(app)).resolves.toBe(0);
+      expect(patched).toHaveLength(0);
+      expect(getReviewRunById("run_1")?.lastRunStatus).toBe("cancelled");
+      release();
+    });
+
+    it("logs and retries a waited run whose status cannot be read", async () => {
+      const record = getReviewRunById("run_1")!;
+      record.markerCheckRunId = undefined;
+      const release = registerReviewWaiter("run_1");
+      runStatus = () => {
+        throw new Error("hermes down");
+      };
+      await expect(sweepOpenReviewMarkers(app)).resolves.toBe(0);
+      expect(record.lastRunStatus).toBeUndefined();
+      release();
+    });
   });
 });

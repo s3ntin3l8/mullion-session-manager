@@ -35,6 +35,7 @@ import { dockConfigOps } from "./control-socket-dock-config.js";
 import { setupRecipeOps } from "./control-socket-setup-recipe.js";
 import { taskOps } from "./control-socket-tasks.js";
 import { readOps } from "./control-socket-reads.js";
+import { reviewWaitOps } from "./control-socket-review-wait.js";
 import {
   STREAM_UNAVAILABLE,
   bad,
@@ -220,6 +221,7 @@ export const OPS: Record<string, OpSpec> = {
   ...setupRecipeOps,
   ...taskOps,
   ...readOps,
+  ...reviewWaitOps,
   ping: {
     scopes: ["full", "session"],
     handler: ({ reply }) => {

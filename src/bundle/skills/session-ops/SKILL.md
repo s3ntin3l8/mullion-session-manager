@@ -205,7 +205,10 @@ What you _can_ do for a dev-server-shaped task, at session scope:
   exposes as a one-shot action, distinct from a persistent dock monitor.
 - `mullion review` (or the `request_review` MCP tool) — ask the Mullion
   server to relay an automated Hermes review of your PR. It posts to the PR
-  within a few minutes; wait for it instead of requesting again. Only works
+  within a few minutes; wait for it instead of requesting again —
+  `mullion review wait <runId>` (or `wait_for_review`) blocks until it lands
+  and returns the verdict and text (on Claude Code one call runs in the
+  background and you are told when it settles). Only works
   once an operator has configured the review relay in Mullion's Settings.
   A re-review of a **new** commit (after pushing fixes to a changes-requested
   review) goes through right away — only a repeat request for the same commit
