@@ -20,14 +20,8 @@ import { CONFIRM_NOTE, confirmDeleteDevice, confirmKillChild } from "./confirm.m
 import { useDevice } from "./device-use.mjs";
 import { useBrowser, browserAction } from "./browser-tools.mjs";
 import { SELF_REPORT_STATES, WAIT_MAX_TIMEOUT_MS, statusTruncationNote } from "../cli/client.mjs";
-import {
-  REVIEW_FORCE_NOTE,
-  REVIEW_PROTOCOL_NOTE,
-  REVIEW_REPO_NOTE,
-  REVIEW_STATUS_NOTE,
-  REVIEW_WAIT_NEXT_NOTE,
-} from "../cli/review-protocol.mjs";
-import { createWaitForReviewTool } from "./review-wait-tool.mjs";
+import { REVIEW_FORCE_NOTE, REVIEW_STATUS_NOTE } from "../cli/review-protocol.mjs";
+import { createRequestReviewDescription, createWaitForReviewTool } from "./review-wait-tool.mjs";
 
 /**
  * Issue #271, option 2 — lets the model itself decide "start work now" and
@@ -863,32 +857,7 @@ const pushTaskBranch = {
   },
 };
 
-function requestReviewDescription(host) {
-  return backgroundsLongCalls(host)
-    ? `${REQUEST_REVIEW_DESCRIPTION} ${REVIEW_WAIT_NEXT_NOTE}`
-    : REQUEST_REVIEW_DESCRIPTION;
-}
-
-const REQUEST_REVIEW_DESCRIPTION =
-  "Ask the Mullion server to request an automated Hermes review of this session's pull " +
-  "request. Reachable from inside a normal agent session (session scope). The review is " +
-  "dispatched asynchronously and posts to the PR as the review bot within a few minutes; " +
-  "the result carries a runId. " +
-  REVIEW_PROTOCOL_NOTE +
-  " Omit pr_number to use the open PR for the branch of the session's launch directory " +
-  "(an agent that works in another worktree, e.g. .wt/<branch>, must pass pr_number or " +
-  "branch — the tool cannot see where the agent cd'ed to). " +
-  REVIEW_REPO_NOTE +
-  " Fails with a clear " +
-  "message if the relay isn't configured in Mullion's Settings → Integrations or no PR " +
-  "exists yet. A commit that has ALREADY been reviewed is refused (409): there is nothing " +
-  "new to review, so push a new commit to ask for another round, or dismiss that review " +
-  "first. A session working an ACTIVE Task Master task is refused (409) for that task's own " +
-  "PR: Task Master runs the task's review. Use this for a re-review after pushing fixes to a " +
-  "changes-requested review; a newly opened PR is reviewed automatically. A PR the review bot " +
-  "already APPROVED is refused (409) too — apply its suggestions and push; see `force`. The result may carry a `marker` object: `written: false` means the in-flight " +
-  "marker (a check run the repository's own review workflow reads) could not be written, with " +
-  "the reason — the review still runs, but that workflow may not see it.";
+const requestReviewDescription = createRequestReviewDescription(backgroundsLongCalls);
 
 const requestReview = {
   name: "request_review",
