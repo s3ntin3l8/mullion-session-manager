@@ -44,7 +44,6 @@ const host = (id: string, extra: Partial<{ isLocal: boolean; baseUrl: string | n
   name: id,
   baseUrl: extra.baseUrl !== undefined ? extra.baseUrl : `http://${id}.example`,
   isLocal: extra.isLocal ?? false,
-  hasToken: true,
   createdAt: new Date(0),
   origin: "manual" as const,
 });

@@ -118,9 +118,10 @@ describe("credential transitions (issue #2452)", () => {
   });
 
   describe("revocation", () => {
-    it("is final: no credential slot nor a per-host token regains the host, across a restart", async () => {
+    it("is final: no credential slot regains the host, and a token registration is refused outright, across a restart", async () => {
       const { id, first } = await pairedHost("revoked");
-      // A legacy row's per-host token, presented for the revoked host.
+      // A legacy row's per-host token: with no hostId it exercises the blanket
+      // per-host-token refusal (#3617), not the revocation itself.
       const { token } = await seedHost(app, { name: "legacy-token" });
       const rotated = (await renew(id, first.machine_credential)).json();
 
@@ -129,7 +130,8 @@ describe("credential transitions (issue #2452)", () => {
       expect((await post(`/api/hosts/${id}/revoke`)).statusCode).toBe(204);
 
       const attempts = async () => [
-        // current credential, grace-slot credential, bootstrap token (with and without asking for identity)
+        // current credential, grace-slot credential (revocation), then a token
+        // registration with and without asking for identity (blanket refusal)
         (await renew(id, rotated.machine_credential)).statusCode,
         (await renew(id, first.machine_credential)).statusCode,
         (await register({ token, wantsMachineCredential: true })).statusCode,

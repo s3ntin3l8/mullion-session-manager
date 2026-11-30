@@ -76,7 +76,6 @@ function fakeHost(
     name: id,
     baseUrl: overrides.baseUrl !== undefined ? overrides.baseUrl : `http://${id}.example`,
     isLocal: overrides.isLocal ?? false,
-    hasToken: true,
     createdAt: new Date(0),
     origin: "manual" as const,
   };

@@ -127,10 +127,8 @@ returned **exactly once** in `machine_credential`.
   that presents a host row's static per-host token is refused with `401` and a
   message to pair the host (_Add host_, or _Re-pair_ for an existing host);
   nothing about any host row is read or changed. Pairing is the only way a host
-  gets a credential.
-  **The expired identity is the one remaining takeover window**: a credential
-  unused for 90 days expires, and the row's token can claim the row again
-  then. Revoke or re-pair such a row instead of leaving it idle.
+  gets a credential. An identity that expires (90 days unused) does not reopen
+  the row to its token either; the recovery is _Re-pair_.
 - **Revocation is final.** `POST /api/hosts/:id/revoke` (Settings → Hosts & SSH bridges →
   the row's menu → _Revoke identity_) drops the credential, its grace copy
   and the live session. The agent's next registration gets `401`, and it
@@ -209,9 +207,9 @@ returned **exactly once** in `machine_credential`.
   existing confirmation to delete the host and its projects. Nothing is deleted,
   parked or hidden automatically; the local host is never offered for removal.
 - **Legacy agents.** An agent without the state file (an older release, or
-  one that predates this feature) registers exactly as before — claim or
-  enroll with the bootstrap token, with the `baseUrl` dedupe — and is issued
-  no credential. The primary logs a line recommending the upgrade.
+  one that predates this feature) cannot register: a registration presenting
+  a token is refused with `401` and the pairing message. Pair it from Settings
+  → Hosts (_Add host_, or _Re-pair_ to keep its row).
 - **Known limit.** A _first_ enrollment whose response is lost leaves an
   unused extra row, because the agent has no identity yet to dedupe on; delete
   it from the Hosts list.

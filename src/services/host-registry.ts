@@ -88,7 +88,8 @@ export interface HostSummary {
   // agent still authenticates with the row's own static per-host token
   // (MULLION_AGENT_TOKEN). Nothing is refused on this flag itself — the legacy
   // entry points (POST /api/hosts and fleet-secret enrollment) were removed in
-  // issue #3535, while existing hosts keep working.
+  // issue #3535 and the per-host token claim in #3617; the flag only drives
+  // the "needs re-pair" chip.
   deprecatedKind: DeprecatedHostKind | null;
   // Issue #3441 — when this host was approved for execution (null = awaiting
   // approval; `local` is always approved by construction).

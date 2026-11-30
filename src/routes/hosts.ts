@@ -178,7 +178,7 @@ function pendingHostReply(app: FastifyInstance, id: string, reply: FastifyReply)
 }
 
 export async function hostsRoute(app: FastifyInstance) {
-  // Merges DB-recorded intent (name/baseUrl/token — listHosts) with the
+  // Merges DB-recorded intent (name/baseUrl — listHosts) with the
   // heartbeat tracker's live liveness state (see host-heartbeat.ts's own
   // doc comment for why that split exists), the same "DB row = intent,
   // in-memory map = live state, route merges the two" split CLAUDE.md
@@ -420,9 +420,8 @@ export async function hostsRoute(app: FastifyInstance) {
   });
 
   // Connection-test ping for the Settings hosts panel — `local` is always
-  // considered online (it's this same process); a remote host's token/
-  // baseUrl are read from the DB row, so this also implicitly validates
-  // that a just-saved token/baseUrl pair actually works.
+  // considered online (it's this same process); a remote host is pinged
+  // over its outbound channel.
   app.post<{ Params: { id: string } }>("/api/hosts/:id/ping", async (request, reply) => {
     const { id } = request.params;
     if (id === LOCAL_HOST_ID) return { online: true };
