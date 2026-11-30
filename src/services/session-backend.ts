@@ -904,7 +904,7 @@ class RemoteBackend implements SessionBackend {
     // sessions.ts's promote handler), so this is a defensive no-op, not a
     // silently-lossy path a real caller would hit.
     const { resumeAgentSessionId: _resumeAgentSessionId, ...remoteSpawnOpts } = opts;
-    return this.mutating("spawn", this.client.spawn(remoteSpawnOpts));
+    return this.mutating("spawn", this.client.sessions.spawn(remoteSpawnOpts));
   }
 
   liveStatus(
@@ -913,7 +913,7 @@ class RemoteBackend implements SessionBackend {
     sessionProjectIds?: Record<string, number>,
     opts?: { fresh?: boolean },
   ): Promise<Record<string, SessionInfo | null>> {
-    return this.client.bulkLiveStatus(ids, idleThresholdMs, sessionProjectIds, opts);
+    return this.client.sessions.liveStatus(ids, idleThresholdMs, sessionProjectIds, opts);
   }
 
   // Issue #1265 — derives the TOTAL tri-state map from the wire's existing
@@ -930,7 +930,7 @@ class RemoteBackend implements SessionBackend {
   // folded into "dead"; see livenessFromWire below, this file's only place
   // that interprets the wire's omission convention.
   async liveness(ids: string[]): Promise<Record<string, SessionLiveness>> {
-    const wire = await this.client.bulkIsMasterAlive(ids);
+    const wire = await this.client.sessions.liveness(ids);
     const result: Record<string, SessionLiveness> = Object.create(null);
     for (const id of ids) result[id] = livenessFromWire(wire, id);
     return result;
@@ -947,7 +947,7 @@ class RemoteBackend implements SessionBackend {
       if (signal?.aborted) return candidates.map(() => "unknown");
       const batch = candidates.slice(index, index + 256);
       try {
-        const result = await this.client.compareWorktreePaths(target, batch);
+        const result = await this.client.sessions.compareWorktreePaths(target, batch);
         if (signal?.aborted) return candidates.map(() => "unknown");
         if (!result || typeof result !== "object")
           throw new Error("Invalid path comparison response");
@@ -974,15 +974,15 @@ class RemoteBackend implements SessionBackend {
   }
 
   terminate(id: string): Promise<void> {
-    return this.mutating("terminate", this.client.terminate(id));
+    return this.mutating("terminate", this.client.sessions.terminate(id));
   }
 
   getScrollback(id: string): Promise<Buffer> {
-    return this.client.resolveScrollback(id);
+    return this.client.sessions.scrollback(id);
   }
 
   getRenderedScrollback(id: string): Promise<string> {
-    return this.client.resolveRenderedScrollback(id);
+    return this.client.sessions.renderedScrollback(id);
   }
 
   async getTranscript(id: string, query: TranscriptQuery): Promise<TranscriptResult> {
@@ -991,7 +991,7 @@ class RemoteBackend implements SessionBackend {
       return { ok: false, status: gate.code === "unreachable" ? 503 : 501, error: gate.message };
     }
     try {
-      return await this.client.resolveTranscript(id, query);
+      return await this.client.sessions.transcript(id, query);
     } catch (err) {
       // A refusal is a value, like prompt/wait: an agent too old for the route
       // (404), a rejection, or an unreachable host each get their own status.
@@ -1006,11 +1006,11 @@ class RemoteBackend implements SessionBackend {
   }
 
   uploadImage(cwd: string, buffer: Buffer, mime: string): Promise<{ path: string }> {
-    return this.mutating("image upload", this.client.uploadImage(cwd, buffer, mime));
+    return this.mutating("image upload", this.client.sessions.uploadImage(cwd, buffer, mime));
   }
 
   uploadFile(cwd: string, buffer: Buffer, name: string): Promise<{ path: string }> {
-    return this.mutating("file upload", this.client.uploadFile(cwd, buffer, name));
+    return this.mutating("file upload", this.client.sessions.uploadFile(cwd, buffer, name));
   }
 
   async resolveReviewGate(
@@ -1021,12 +1021,12 @@ class RemoteBackend implements SessionBackend {
   ): Promise<boolean> {
     return this.mutating(
       "review-gate",
-      this.client.resolveReviewGate(id, gateId, decision, reason),
+      this.client.sessions.reviewGate(id, gateId, decision, reason),
     );
   }
 
   acknowledgeAttention(id: string): Promise<boolean> {
-    return this.mutating("attention-ack", this.client.acknowledgeAttention(id));
+    return this.mutating("attention-ack", this.client.sessions.acknowledgeAttention(id));
   }
 
   async prompt(id: string, opts: { text: string; submit: boolean }): Promise<PromptOutcome> {
@@ -1035,7 +1035,7 @@ class RemoteBackend implements SessionBackend {
       return { ok: false, status: gate.code === "unreachable" ? 503 : 501, error: gate.message };
     }
     try {
-      const delivered = await this.client.resolvePrompt(id, opts);
+      const delivered = await this.client.sessions.prompt(id, opts);
       return { ok: true, outputOffset: delivered.outputOffset, afterSeq: delivered.afterSeq };
     } catch (err) {
       return { ok: false, ...this.remoteRefusal(err, "session-control", true) };
@@ -1062,7 +1062,7 @@ class RemoteBackend implements SessionBackend {
       }
       let chunk;
       try {
-        chunk = await this.client.resolveWaitOutput(id, {
+        chunk = await this.client.sessions.waitOutput(id, {
           match: req.match,
           regex: req.regex,
           timeoutMs: Math.min(remaining, REMOTE_WAIT_CHUNK_MS),
@@ -1168,20 +1168,20 @@ class RemoteBackend implements SessionBackend {
   ): Promise<WorktreeResult | null> {
     return this.changedWorktrees(
       "worktree resume",
-      this.client.resolveResumeTaskWorktree(cwd, branchName, opts),
+      this.client.sessions.resumeTaskWorktree(cwd, branchName, opts),
     );
   }
 
   listTaskWorktreeDirs(cwd: string): Promise<string[]> {
-    return this.client.resolveTaskWorktreeDirs(cwd);
+    return this.client.sessions.taskWorktreeDirs(cwd);
   }
 
   stashSeed(id: string, seed: string): Promise<void> {
-    return this.mutating("seed stash", this.client.resolveStashSeed(id, seed));
+    return this.mutating("seed stash", this.client.sessions.stashSeed(id, seed));
   }
 
   resolvePendingPromote(id: string, decision: PromoteDecision): Promise<boolean> {
-    return this.mutating("promote decision", this.client.resolvePendingPromote(id, decision));
+    return this.mutating("promote decision", this.client.sessions.pendingPromote(id, decision));
   }
 
   removeWorktreeIfClean(worktreePath: string, parentCwd?: string): Promise<RemoveIfCleanResult> {
@@ -1274,13 +1274,13 @@ class RemoteBackend implements SessionBackend {
   // ever being misread as "the findings file is absent" — see the
   // interface doc comment above.
   readTaskReviewFindings(taskId: number, round: number): Promise<string | null> {
-    return this.client.resolveReadTaskReviewFindings(taskId, round);
+    return this.client.sessions.readTaskReviewFindings(taskId, round);
   }
 
   deleteTaskReviewFindings(taskId: number, round: number): Promise<void> {
     return this.mutating(
       "deleteTaskReviewFindings",
-      this.client.resolveDeleteTaskReviewFindings(taskId, round),
+      this.client.sessions.deleteTaskReviewFindings(taskId, round),
     );
   }
 
@@ -1301,16 +1301,16 @@ class RemoteBackend implements SessionBackend {
   }
 
   readTaskCommitTitle(taskId: number): Promise<string | null> {
-    return this.client.resolveReadTaskCommitTitle(taskId);
+    return this.client.sessions.readTaskCommitTitle(taskId);
   }
 
   readTaskRereviewRequest(taskId: number, key: number): Promise<string | null> {
-    return this.client.resolveReadTaskRereviewRequest(taskId, key);
+    return this.client.sessions.readTaskRereviewRequest(taskId, key);
   }
 
   readTaskCiUnfixable(taskId: number, headSha: string): Promise<string | null> {
     assertFullSha(headSha);
-    return this.client.resolveReadTaskCiUnfixable(taskId, headSha);
+    return this.client.sessions.readTaskCiUnfixable(taskId, headSha);
   }
 }
 

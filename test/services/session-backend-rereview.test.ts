@@ -6,12 +6,12 @@ import type * as RemoteHostClientModule from "../../src/services/remote-host-cli
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const clientMock = vi.hoisted(() => ({
-  resolveReadTaskRereviewRequest: vi.fn(),
+  readTaskRereviewRequest: vi.fn(),
 }));
 
 vi.mock("../../src/services/remote-host-client.js", async (importActual) => ({
   ...(await importActual<typeof RemoteHostClientModule>()),
-  getRemoteHostClient: () => clientMock,
+  getRemoteHostClient: () => ({ sessions: clientMock }),
 }));
 
 import { resolveBackend } from "../../src/services/session-backend.js";
@@ -26,7 +26,7 @@ describe("SessionBackend.readTaskRereviewRequest", () => {
     app = {
       pty: { hookSocketPath: path.join(dir, "hooks.sock"), sessionsDir: dir },
     } as unknown as FastifyInstance;
-    clientMock.resolveReadTaskRereviewRequest.mockReset();
+    clientMock.readTaskRereviewRequest.mockReset();
   });
 
   afterEach(() => {
@@ -57,10 +57,10 @@ describe("SessionBackend.readTaskRereviewRequest", () => {
   });
 
   it("remote: delegates to the host client", async () => {
-    clientMock.resolveReadTaskRereviewRequest.mockResolvedValue("remote reason");
+    clientMock.readTaskRereviewRequest.mockResolvedValue("remote reason");
     await expect(resolveBackend(app, "remote-1").readTaskRereviewRequest(7, 99)).resolves.toBe(
       "remote reason",
     );
-    expect(clientMock.resolveReadTaskRereviewRequest).toHaveBeenCalledWith(7, 99);
+    expect(clientMock.readTaskRereviewRequest).toHaveBeenCalledWith(7, 99);
   });
 });

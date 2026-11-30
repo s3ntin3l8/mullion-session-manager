@@ -269,17 +269,16 @@ describe("startSetupRecipe / startSetupAfterClone", () => {
 
   it("dispatches a remote host's run through the client and records its outcome", async () => {
     const { app, project, session, status } = await setup("npm ci");
-    const resolveRunSetup = vi
+    const runSetup = vi
       .fn()
       .mockResolvedValue({ outcome: "timeout", exitCode: null, logPath: "/remote/1.setup.log" });
-    const resolveSetupLog = vi.fn().mockResolvedValue({ content: "remote log", truncated: false });
+    const setupLog = vi.fn().mockResolvedValue({ content: "remote log", truncated: false });
     vi.spyOn(remoteClientModule, "getRemoteHostClient").mockReturnValue({
-      resolveRunSetup,
-      resolveSetupLog,
+      sessions: { runSetup, setupLog },
     } as unknown as ReturnType<typeof remoteClientModule.getRemoteHostClient>);
     startSetupRecipe(app, project, { id: session.id, hostId: "h1", cwd: "/remote/wt" });
     await until(() => status() === "timeout");
-    expect(resolveRunSetup).toHaveBeenCalledWith("/remote/wt", "npm ci", String(session.id));
+    expect(runSetup).toHaveBeenCalledWith("/remote/wt", "npm ci", String(session.id));
     const row = app.db.select().from(sessions).where(eq(sessions.id, session.id)).all()[0];
     expect(row.setupLogPath).toBe("/remote/1.setup.log");
     expect(await readSessionSetupLog(app, "h1", session.id)).toEqual({
@@ -293,16 +292,20 @@ describe("startSetupRecipe / startSetupAfterClone", () => {
     const { app } = await setup(null);
     const spy = vi.spyOn(remoteClientModule, "getRemoteHostClient");
     spy.mockReturnValue({
-      resolveRunSetup: vi
-        .fn()
-        .mockRejectedValue(new remoteClientModule.HostRequestError("h1", 404, "nf")),
+      sessions: {
+        runSetup: vi
+          .fn()
+          .mockRejectedValue(new remoteClientModule.HostRequestError("h1", 404, "nf")),
+      },
     } as unknown as ReturnType<typeof remoteClientModule.getRemoteHostClient>);
     const old = await runSetupOnHost(app, "h1", { cwd: "/x", recipe: "true", logKey: "1" });
     expect(old).toMatchObject({ outcome: "failed" });
     expect(old.detail).toMatch(/too old/);
     spy.mockReturnValue({
-      resolveRunSetup: vi.fn().mockRejectedValue(new Error("down")),
-      resolveSetupLog: vi.fn().mockRejectedValue(new Error("down")),
+      sessions: {
+        runSetup: vi.fn().mockRejectedValue(new Error("down")),
+        setupLog: vi.fn().mockRejectedValue(new Error("down")),
+      },
     } as unknown as ReturnType<typeof remoteClientModule.getRemoteHostClient>);
     const down = await runSetupOnHost(app, "h1", { cwd: "/x", recipe: "true", logKey: "1" });
     expect(down).toMatchObject({ outcome: "failed", detail: "down" });

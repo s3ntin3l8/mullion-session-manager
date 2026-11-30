@@ -6,12 +6,12 @@ import type * as RemoteHostClientModule from "../../src/services/remote-host-cli
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const clientMock = vi.hoisted(() => ({
-  resolveReadTaskCiUnfixable: vi.fn(),
+  readTaskCiUnfixable: vi.fn(),
 }));
 
 vi.mock("../../src/services/remote-host-client.js", async (importActual) => ({
   ...(await importActual<typeof RemoteHostClientModule>()),
-  getRemoteHostClient: () => clientMock,
+  getRemoteHostClient: () => ({ sessions: clientMock }),
 }));
 
 import { resolveBackend } from "../../src/services/session-backend.js";
@@ -28,7 +28,7 @@ describe("SessionBackend.readTaskCiUnfixable", () => {
     app = {
       pty: { hookSocketPath: path.join(dir, "hooks.sock"), sessionsDir: dir },
     } as unknown as FastifyInstance;
-    clientMock.resolveReadTaskCiUnfixable.mockReset();
+    clientMock.readTaskCiUnfixable.mockReset();
   });
 
   afterEach(() => {
@@ -64,14 +64,14 @@ describe("SessionBackend.readTaskCiUnfixable", () => {
       );
       expect(() => resolveBackend(app, "remote-1").readTaskCiUnfixable(1, bad)).toThrow();
     }
-    expect(clientMock.resolveReadTaskCiUnfixable).not.toHaveBeenCalled();
+    expect(clientMock.readTaskCiUnfixable).not.toHaveBeenCalled();
   });
 
   it("remote: delegates to the host client", async () => {
-    clientMock.resolveReadTaskCiUnfixable.mockResolvedValue("remote reason");
+    clientMock.readTaskCiUnfixable.mockResolvedValue("remote reason");
     await expect(resolveBackend(app, "remote-1").readTaskCiUnfixable(7, HEAD)).resolves.toBe(
       "remote reason",
     );
-    expect(clientMock.resolveReadTaskCiUnfixable).toHaveBeenCalledWith(7, HEAD);
+    expect(clientMock.readTaskCiUnfixable).toHaveBeenCalledWith(7, HEAD);
   });
 });

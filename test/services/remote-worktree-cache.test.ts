@@ -7,7 +7,11 @@ import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
 import { resolveExecutionContext } from "../../src/services/execution-context.js";
-import { HostRequestError, RemoteHostClient } from "../../src/services/remote-host-client.js";
+import {
+  HostRequestError,
+  RemoteHostClient,
+  getRemoteHostClient,
+} from "../../src/services/remote-host-client.js";
 import { resolveBackend } from "../../src/services/session-backend.js";
 import { invalidateRemoteWorktreeCache } from "../../src/services/remote-worktree-cache.js";
 import { seedHostResponse } from "../helpers/hosts.js";
@@ -173,7 +177,10 @@ describe("the remote worktree listing cache", () => {
     // that was just created must start being. The agent's own replies are
     // stubbed — these tests are about WHICH changes drop the listing, not
     // about what the agent says.
-    const changes: Array<{ stub: () => void; change: (hostId: string) => Promise<unknown> }> = [
+    const changes: Array<{
+      stub: (hostId: string) => void;
+      change: (hostId: string) => Promise<unknown>;
+    }> = [
       {
         stub: () =>
           vi.spyOn(RemoteHostClient.prototype, "resolveRemoveWorktree").mockResolvedValue(true),
@@ -207,8 +214,10 @@ describe("the remote worktree listing cache", () => {
           ),
       },
       {
-        stub: () =>
-          vi.spyOn(RemoteHostClient.prototype, "resolveResumeTaskWorktree").mockResolvedValue(null),
+        stub: (hostId) =>
+          vi
+            .spyOn(getRemoteHostClient(app, hostId).sessions, "resumeTaskWorktree")
+            .mockResolvedValue(null),
         change: (hostId) =>
           resolveBackend(app, hostId).resumeTaskWorktree("/srv/repo", "mullion/task-1"),
       },
@@ -231,7 +240,7 @@ describe("the remote worktree listing cache", () => {
       });
       expect(spy).toHaveBeenCalledTimes(1);
 
-      stub();
+      stub(hostId);
       await change(hostId);
 
       // The listing was dropped, so the next lookup asks the agent again.

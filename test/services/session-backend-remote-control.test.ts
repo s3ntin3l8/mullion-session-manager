@@ -3,16 +3,16 @@ import type * as RemoteHostClientModule from "../../src/services/remote-host-cli
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const clientMock = vi.hoisted(() => ({
-  resolvePrompt: vi.fn(),
-  resolveTranscript: vi.fn(),
-  resolveWaitOutput: vi.fn(),
-  bulkLiveStatus: vi.fn(),
+  prompt: vi.fn(),
+  transcript: vi.fn(),
+  waitOutput: vi.fn(),
+  liveStatus: vi.fn(),
   compareWorktreePaths: vi.fn(),
 }));
 
 vi.mock("../../src/services/remote-host-client.js", async (importActual) => ({
   ...(await importActual<typeof RemoteHostClientModule>()),
-  getRemoteHostClient: () => clientMock,
+  getRemoteHostClient: () => ({ sessions: clientMock }),
 }));
 
 import { resolveBackend } from "../../src/services/session-backend.js";
@@ -35,21 +35,21 @@ const waitReq = (over: Record<string, unknown> = {}) => ({
 
 describe("RemoteBackend.prompt", () => {
   beforeEach(() => {
-    clientMock.resolvePrompt.mockReset();
-    clientMock.resolveWaitOutput.mockReset();
+    clientMock.prompt.mockReset();
+    clientMock.waitOutput.mockReset();
   });
 
   it("returns the output offset the agent reports", async () => {
-    clientMock.resolvePrompt.mockResolvedValue({ outputOffset: 17 });
+    clientMock.prompt.mockResolvedValue({ outputOffset: 17 });
     await expect(backend().prompt("5", { text: "go", submit: true })).resolves.toEqual({
       ok: true,
       outputOffset: 17,
     });
-    expect(clientMock.resolvePrompt).toHaveBeenCalledWith("5", { text: "go", submit: true });
+    expect(clientMock.prompt).toHaveBeenCalledWith("5", { text: "go", submit: true });
   });
 
   it("hands the agent's event head to the caller as afterSeq (#1962)", async () => {
-    clientMock.resolvePrompt.mockResolvedValue({ outputOffset: 17, afterSeq: 42 });
+    clientMock.prompt.mockResolvedValue({ outputOffset: 17, afterSeq: 42 });
     await expect(backend().prompt("5", { text: "go", submit: true })).resolves.toEqual({
       ok: true,
       outputOffset: 17,
@@ -58,15 +58,15 @@ describe("RemoteBackend.prompt", () => {
   });
 
   it("passes the `fresh` live-status option through to the client (#1962)", async () => {
-    clientMock.bulkLiveStatus.mockResolvedValue({ "5": null });
+    clientMock.liveStatus.mockResolvedValue({ "5": null });
     await backend().liveStatus(["5"], 1000, undefined, { fresh: true });
-    expect(clientMock.bulkLiveStatus).toHaveBeenCalledWith(["5"], 1000, undefined, {
+    expect(clientMock.liveStatus).toHaveBeenCalledWith(["5"], 1000, undefined, {
       fresh: true,
     });
   });
 
   it("passes through the status and message of an agent's 422 refusal", async () => {
-    clientMock.resolvePrompt.mockRejectedValue(
+    clientMock.prompt.mockRejectedValue(
       new HostRequestError("mac-1", 422, JSON.stringify({ status: 501, error: "no framing" })),
     );
     await expect(backend().prompt("5", { text: "go", submit: true })).resolves.toEqual({
@@ -77,19 +77,19 @@ describe("RemoteBackend.prompt", () => {
   });
 
   it("reports an agent too old to have the route as 501 'upgrade it'", async () => {
-    clientMock.resolvePrompt.mockRejectedValue(new HostRequestError("mac-1", 404, "Not Found"));
+    clientMock.prompt.mockRejectedValue(new HostRequestError("mac-1", 404, "Not Found"));
     const out = await backend().prompt("5", { text: "go", submit: true });
     expect(out).toMatchObject({ ok: false, status: 501 });
     expect(out.ok === false && out.error).toMatch(/does not support session-control.*Update/);
   });
 
   it("reports an unparseable 422 and any other rejection as 502", async () => {
-    clientMock.resolvePrompt.mockRejectedValueOnce(new HostRequestError("mac-1", 422, "not json"));
+    clientMock.prompt.mockRejectedValueOnce(new HostRequestError("mac-1", 422, "not json"));
     await expect(backend().prompt("5", { text: "go", submit: true })).resolves.toMatchObject({
       ok: false,
       status: 502,
     });
-    clientMock.resolvePrompt.mockRejectedValueOnce(new HostRequestError("mac-1", 403, ""));
+    clientMock.prompt.mockRejectedValueOnce(new HostRequestError("mac-1", 403, ""));
     await expect(backend().prompt("5", { text: "go", submit: true })).resolves.toMatchObject({
       ok: false,
       status: 502,
@@ -97,7 +97,7 @@ describe("RemoteBackend.prompt", () => {
   });
 
   it("reports an unreachable host as 502 rather than throwing", async () => {
-    clientMock.resolvePrompt.mockRejectedValue(
+    clientMock.prompt.mockRejectedValue(
       new HostUnreachableError("mac-1", new Error("ECONNREFUSED")),
     );
     await expect(backend().prompt("5", { text: "go", submit: true })).resolves.toMatchObject({
@@ -108,7 +108,7 @@ describe("RemoteBackend.prompt", () => {
   });
 
   it("reports a channel lost mid-prompt as possibly delivered, never as unreachable (#2637)", async () => {
-    clientMock.resolvePrompt.mockRejectedValue(
+    clientMock.prompt.mockRejectedValue(
       new HostOutcomeUnknownError("mac-1", new Error("channel closed")),
     );
     const out = await backend().prompt("5", { text: "go", submit: true });
@@ -123,12 +123,12 @@ describe("RemoteBackend.prompt", () => {
 
 describe("RemoteBackend.waitOutput", () => {
   beforeEach(() => {
-    clientMock.resolvePrompt.mockReset();
-    clientMock.resolveWaitOutput.mockReset();
+    clientMock.prompt.mockReset();
+    clientMock.waitOutput.mockReset();
   });
 
   it("reports a lost channel as plain unreachable: a read has nothing to double-deliver", async () => {
-    clientMock.resolveWaitOutput.mockRejectedValue(
+    clientMock.waitOutput.mockRejectedValue(
       new HostOutcomeUnknownError("mac-1", new Error("channel closed")),
     );
     const out = await backend().waitOutput("5", waitReq());
@@ -141,7 +141,7 @@ describe("RemoteBackend.waitOutput", () => {
   });
 
   it("reports a lost channel on the transcript read as plain unreachable", async () => {
-    clientMock.resolveTranscript.mockRejectedValue(
+    clientMock.transcript.mockRejectedValue(
       new HostOutcomeUnknownError("mac-1", new Error("channel closed")),
     );
     const out = await backend().getTranscript("5", {} as never);
@@ -153,7 +153,7 @@ describe("RemoteBackend.waitOutput", () => {
   });
 
   it("returns a match from the first chunk", async () => {
-    clientMock.resolveWaitOutput.mockResolvedValue({
+    clientMock.waitOutput.mockResolvedValue({
       matched: true,
       text: "BUILD OK",
       line: "BUILD OK",
@@ -165,7 +165,7 @@ describe("RemoteBackend.waitOutput", () => {
       line: "BUILD OK",
       outputOffset: 99,
     });
-    expect(clientMock.resolveWaitOutput).toHaveBeenCalledWith("5", {
+    expect(clientMock.waitOutput).toHaveBeenCalledWith("5", {
       match: "BUILD OK",
       regex: false,
       timeoutMs: REMOTE_WAIT_CHUNK_MS,
@@ -174,23 +174,23 @@ describe("RemoteBackend.waitOutput", () => {
   });
 
   it("sends afterSeq with every chunk so the host resolves the window (#3159)", async () => {
-    clientMock.resolveWaitOutput
+    clientMock.waitOutput
       .mockResolvedValueOnce({ matched: false, timedOut: true, outputOffset: 100 })
       .mockResolvedValueOnce({ matched: true, text: "x", line: "x", outputOffset: 120 });
     await backend().waitOutput("5", waitReq({ afterOffset: 4, afterSeq: 9 }));
-    const calls = clientMock.resolveWaitOutput.mock.calls.map((c) => c[1]);
+    const calls = clientMock.waitOutput.mock.calls.map((c) => c[1]);
     expect(calls[0]).toMatchObject({ afterOffset: 4, afterSeq: 9 });
     expect(calls[1]).toMatchObject({ afterOffset: 100, afterSeq: 9 });
   });
 
   it("loops in bounded chunks, resuming each from the previous chunk's offset", async () => {
-    clientMock.resolveWaitOutput
+    clientMock.waitOutput
       .mockResolvedValueOnce({ matched: false, timedOut: true, outputOffset: 100 })
       .mockResolvedValueOnce({ matched: false, timedOut: true, outputOffset: 250 })
       .mockResolvedValueOnce({ matched: true, text: "x", line: "x", outputOffset: 300 });
     const out = await backend().waitOutput("5", waitReq());
     expect(out).toMatchObject({ matched: true, outputOffset: 300 });
-    const calls = clientMock.resolveWaitOutput.mock.calls.map((c) => c[1]);
+    const calls = clientMock.waitOutput.mock.calls.map((c) => c[1]);
     // The first chunk had no cursor ("only output from now on"); later ones
     // resume exactly where the last stopped, so nothing is lost between two
     // requests.
@@ -203,15 +203,15 @@ describe("RemoteBackend.waitOutput", () => {
   it("times out once the overall deadline has passed, with the cursor to resume from", async () => {
     vi.useFakeTimers();
     try {
-      clientMock.resolveWaitOutput.mockImplementation(async () => {
+      clientMock.waitOutput.mockImplementation(async () => {
         await vi.advanceTimersByTimeAsync(REMOTE_WAIT_CHUNK_MS);
         return { matched: false, timedOut: true, outputOffset: 7 };
       });
       const out = await backend().waitOutput("5", waitReq({ timeoutMs: 90_000 }));
       expect(out).toEqual({ matched: false, timedOut: true, outputOffset: 7 });
       // 90s = one 60s chunk, then a 30s remainder — not a third request.
-      expect(clientMock.resolveWaitOutput).toHaveBeenCalledTimes(2);
-      expect(clientMock.resolveWaitOutput.mock.calls[1][1].timeoutMs).toBe(30_000);
+      expect(clientMock.waitOutput).toHaveBeenCalledTimes(2);
+      expect(clientMock.waitOutput.mock.calls[1][1].timeoutMs).toBe(30_000);
     } finally {
       vi.useRealTimers();
     }
@@ -219,48 +219,46 @@ describe("RemoteBackend.waitOutput", () => {
 
   it("stops without asking the host again once the caller aborts", async () => {
     const controller = new AbortController();
-    clientMock.resolveWaitOutput.mockImplementation(async () => {
+    clientMock.waitOutput.mockImplementation(async () => {
       controller.abort();
       return { matched: false, timedOut: true, outputOffset: 1 };
     });
     await expect(
       backend().waitOutput("5", waitReq({ signal: controller.signal })),
     ).resolves.toEqual({ aborted: true });
-    expect(clientMock.resolveWaitOutput).toHaveBeenCalledTimes(1);
+    expect(clientMock.waitOutput).toHaveBeenCalledTimes(1);
   });
 
   it("reports gone, without another request, once the caller is no longer active", async () => {
     let active = true;
-    clientMock.resolveWaitOutput.mockImplementation(async () => {
+    clientMock.waitOutput.mockImplementation(async () => {
       active = false;
       return { matched: false, timedOut: true, outputOffset: 5 };
     });
     await expect(
       backend().waitOutput("5", waitReq({ alive: () => active })),
     ).resolves.toMatchObject({ matched: false, gone: true });
-    expect(clientMock.resolveWaitOutput).toHaveBeenCalledTimes(1);
+    expect(clientMock.waitOutput).toHaveBeenCalledTimes(1);
   });
 
   it("passes through a gone result and a not-running one", async () => {
-    clientMock.resolveWaitOutput.mockResolvedValueOnce({
+    clientMock.waitOutput.mockResolvedValueOnce({
       matched: false,
       gone: true,
       outputOffset: 3,
     });
     await expect(backend().waitOutput("5", waitReq())).resolves.toMatchObject({ gone: true });
-    clientMock.resolveWaitOutput.mockResolvedValueOnce({ notRunning: true });
+    clientMock.waitOutput.mockResolvedValueOnce({ notRunning: true });
     await expect(backend().waitOutput("5", waitReq())).resolves.toEqual({ notRunning: true });
   });
 
   it("reports an old agent and an unreachable host as failures, not throws", async () => {
-    clientMock.resolveWaitOutput.mockRejectedValueOnce(
-      new HostRequestError("mac-1", 404, "Not Found"),
-    );
+    clientMock.waitOutput.mockRejectedValueOnce(new HostRequestError("mac-1", 404, "Not Found"));
     await expect(backend().waitOutput("5", waitReq())).resolves.toMatchObject({
       failed: true,
       status: 501,
     });
-    clientMock.resolveWaitOutput.mockRejectedValueOnce(
+    clientMock.waitOutput.mockRejectedValueOnce(
       new HostUnreachableError("mac-1", new Error("down")),
     );
     await expect(backend().waitOutput("5", waitReq())).resolves.toMatchObject({
@@ -319,32 +317,32 @@ describe("RemoteBackend.compareWorktreePaths", () => {
 // Issue #2268 — `sessions.transcript` against a session on another host.
 describe("RemoteBackend.getTranscript", () => {
   const query = { afterSeq: 0, limit: 10, fullTools: false };
-  beforeEach(() => clientMock.resolveTranscript.mockReset());
+  beforeEach(() => clientMock.transcript.mockReset());
 
   it("returns the agent's page unchanged, and a refusal as a value", async () => {
     const page = { ok: true, entries: [], nextSeq: 999, more: false };
-    clientMock.resolveTranscript.mockResolvedValueOnce(page);
+    clientMock.transcript.mockResolvedValueOnce(page);
     expect(await backend().getTranscript("5", query)).toEqual(page);
-    expect(clientMock.resolveTranscript).toHaveBeenCalledWith("5", query);
+    expect(clientMock.transcript).toHaveBeenCalledWith("5", query);
 
     const refusal = { ok: false, status: 501, error: "not-supported" };
-    clientMock.resolveTranscript.mockResolvedValueOnce(refusal);
+    clientMock.transcript.mockResolvedValueOnce(refusal);
     expect(await backend().getTranscript("5", query)).toEqual(refusal);
   });
 
   it("reports an agent that predates the route as not supported", async () => {
-    clientMock.resolveTranscript.mockRejectedValueOnce(new HostRequestError("mac-1", 404, ""));
+    clientMock.transcript.mockRejectedValueOnce(new HostRequestError("mac-1", 404, ""));
     expect(await backend().getTranscript("5", query)).toMatchObject({ ok: false, status: 501 });
   });
 
   it("tells a rejection apart from an unreachable host", async () => {
-    clientMock.resolveTranscript.mockRejectedValueOnce(new HostRequestError("mac-1", 429, "slow"));
+    clientMock.transcript.mockRejectedValueOnce(new HostRequestError("mac-1", 429, "slow"));
     expect(await backend().getTranscript("5", query)).toMatchObject({
       ok: false,
       status: 502,
       error: expect.stringContaining("HTTP 429"),
     });
-    clientMock.resolveTranscript.mockRejectedValueOnce(
+    clientMock.transcript.mockRejectedValueOnce(
       new HostUnreachableError("mac-1", new Error("down")),
     );
     expect(await backend().getTranscript("5", query)).toMatchObject({

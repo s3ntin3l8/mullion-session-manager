@@ -294,7 +294,7 @@ export async function readSessionSetupLog(
   const result = await viaRemote(
     app,
     hostId,
-    (client) => client.resolveSetupLog(String(sessionId)),
+    (client) => client.sessions.setupLog(String(sessionId)),
     "setup",
   );
   return result.ok ? result.value : null;
@@ -313,7 +313,7 @@ export async function runSetupOnHost(
   const result = await viaRemote(
     app,
     hostId,
-    (client) => client.resolveRunSetup(opts.cwd, opts.recipe, opts.logKey),
+    (client) => client.sessions.runSetup(opts.cwd, opts.recipe, opts.logKey),
     "setup",
   );
   if (result.ok) return result.value;

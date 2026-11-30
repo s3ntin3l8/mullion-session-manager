@@ -370,7 +370,7 @@ export async function sessionsRoute(app: FastifyInstance) {
       const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
       if (rows.length === 0) return [];
 
-      // Batch by host so a remote agent gets exactly one bulkLiveStatus
+      // Batch by host so a remote agent gets exactly one sessions.liveStatus
       // call for this whole list, not one HTTP round trip per session (see
       // remote-host-client.ts's short-TTL cache for the same concern when
       // several requests like this land close together). Only the projects

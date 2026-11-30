@@ -2146,7 +2146,7 @@ export interface GenerateScaffoldContentOptions {
  * `opts.cwd` (issue #1101). For `LOCAL_HOST_ID`, calls
  * `runGenerationTurnInScratchWorktree` directly, in this process. For a
  * remote host, dispatches to the new `/internal/run-generation-turn` route
- * (via `RemoteHostClient.resolveRunGenerationTurn`), which runs the
+ * (via `RemoteHostClient.sessions.runGenerationTurn`), which runs the
  * IDENTICAL `runGenerationTurnInScratchWorktree` on the agent's own
  * filesystem instead — see that function's own doc comment for why this is
  * genuine reuse, not a parallel implementation. Always tears the scratch
@@ -2235,7 +2235,7 @@ export async function generateScaffoldContent(
       opts.app,
       opts.hostId,
       (client) =>
-        client.resolveRunGenerationTurn(
+        client.sessions.runGenerationTurn(
           opts.cwd,
           opts.slug,
           baseRef,

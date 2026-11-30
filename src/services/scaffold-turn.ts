@@ -34,7 +34,7 @@ export const DEFAULT_GENERATION_TIMEOUT_MS = 5 * 60 * 1000;
  * `sandboxed` on `"ok"` is optional on the wire type because this route
  * shipped in 0.3.9 (PR #1134, issue #1101) before 0.3.11 (PR #1167, issues
  * #1144/#1159) added the field, and
- * `RemoteHostClient.resolveRunGenerationTurn` does a raw fetch-and-cast
+ * `RemoteHostClient.sessions.runGenerationTurn` does a raw fetch-and-cast
  * with no runtime validation (same version-skew posture as `SpawnResult`,
  * `AgentConfig`, and `resolveGitBranches` in `remote-host-client.ts`): a
  * remote agent on a 0.3.9 or 0.3.10 build omits `sandboxed`, and

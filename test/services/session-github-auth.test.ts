@@ -25,7 +25,7 @@ vi.mock("../../src/services/github-app.js", () => ({
   peekInstallationTokenExpiry: (...args: unknown[]) => mocks.peek(...args),
 }));
 vi.mock("../../src/services/remote-host-client.js", () => ({
-  getRemoteHostClient: () => ({ sendSessionGithubAuth: mocks.send }),
+  getRemoteHostClient: () => ({ sessions: { sendGithubAuth: mocks.send } }),
 }));
 vi.mock("../../src/services/host-git.js", () => ({ resolveRepoRef: vi.fn() }));
 

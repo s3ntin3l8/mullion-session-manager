@@ -517,7 +517,7 @@ create-scratch-worktree/spawn/teardown sequence
 (`runGenerationTurnInScratchWorktree`) directly, in-process; for a
 remote-hosted project it calls the same function via a new
 `POST /internal/run-generation-turn` route (`RemoteHostClient.
-resolveRunGenerationTurn`), which runs on the AGENT's own filesystem instead
+sessions.runGenerationTurn`), which runs on the AGENT's own filesystem instead
 — the identical sandboxing (`wrapWithSandbox`/`isSandboxCapable`) applies
 either way, since both paths call the same underlying implementation. The
 route always replies `200` with a discriminated `outcome` field

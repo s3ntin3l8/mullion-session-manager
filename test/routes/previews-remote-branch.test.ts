@@ -19,23 +19,29 @@ const agent = vi.hoisted(() => ({
 }));
 vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   const actual = await importOriginal<typeof RemoteHostClientModule>();
-  const client = new Proxy(
-    {},
-    {
-      get:
-        (_t, method: string) =>
-        async (...args: unknown[]) => {
-          agent.calls.push({ method, args });
-          const fn = agent.scripted[method];
-          if (!fn)
-            throw new actual.HostUnreachableError(
-              "scripted-agent",
-              new Error(`${method} not scripted`),
-            );
-          return fn(...args);
+  // A facet (client.sessions) is a nested fake whose calls are recorded as
+  // "<facet>.<method>".
+  const fake = (prefix: string): object =>
+    new Proxy(
+      {},
+      {
+        get: (_t, name: string) => {
+          if (prefix === "" && name === "sessions") return fake("sessions.");
+          const method = prefix + name;
+          return async (...args: unknown[]) => {
+            agent.calls.push({ method, args });
+            const fn = agent.scripted[method];
+            if (!fn)
+              throw new actual.HostUnreachableError(
+                "scripted-agent",
+                new Error(`${method} not scripted`),
+              );
+            return fn(...args);
+          };
         },
-    },
-  );
+      },
+    );
+  const client = fake("");
   return { ...actual, getRemoteHostClient: () => client };
 });
 
@@ -182,13 +188,13 @@ describe("branch previews on a remote host (#3428)", () => {
       worktreePath: `${REMOTE_CWD}/.mullion-worktrees/${nameOfBranch(String(branch))}`,
       branch,
     });
-    agent.scripted.spawn = () => ({ ok: true });
+    agent.scripted["sessions.spawn"] = () => ({ ok: true });
 
     const res = await start(projectId, "feat/real");
 
     expect(res.statusCode).toBe(201);
     expect(res.json()).toMatchObject({ branch: "feat/real", upstreamPort: 41235 });
-    const spawned = calls("spawn");
+    const spawned = calls("sessions.spawn");
     expect(spawned).toHaveLength(1);
     const opts = spawned[0].args[0] as { env?: Record<string, string>; command: string };
     expect(opts.env).toMatchObject({ PORT: "41235" });

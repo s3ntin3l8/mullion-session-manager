@@ -467,7 +467,7 @@ export async function projectDockerRoute(app: FastifyInstance): Promise<void> {
     const hostId = resolveSessionHostId(app, row);
     if (hostId === LOCAL_HOST_ID) return app.pty.isMasterAliveState(String(row.id));
     try {
-      const alive = await getRemoteHostClient(app, hostId).bulkIsMasterAlive([String(row.id)]);
+      const alive = await getRemoteHostClient(app, hostId).sessions.liveness([String(row.id)]);
       const state = alive[String(row.id)];
       return state === undefined ? "unknown" : state ? "alive" : "dead";
     } catch {

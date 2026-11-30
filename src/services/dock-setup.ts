@@ -218,7 +218,7 @@ async function readRunLog(
   const result = await viaRemote(
     app,
     hostId,
-    (client) => client.resolveSetupLog(logKey),
+    (client) => client.sessions.setupLog(logKey),
     "setup",
   ).catch(() => null);
   return result?.ok ? result.value.content : null;
