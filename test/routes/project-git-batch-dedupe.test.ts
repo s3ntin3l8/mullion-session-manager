@@ -27,7 +27,6 @@ async function seed(app: Awaited<ReturnType<typeof buildApp>>, cwds: string[]) {
     .values({
       id: hostId,
       name: hostId,
-      baseUrl: "http://127.0.0.1:1",
       machineCredentialEnc: "test-cred",
       approvedAt: new Date(),
     })

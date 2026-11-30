@@ -1,5 +1,5 @@
 import type { Host } from "./api/index.js";
-import { legacyChip } from "./hostStatus.js";
+import { repairChip } from "./hostStatus.js";
 import { namedHostStatus, PARKED_WORD } from "./lib/hostStatusWords.js";
 
 /**
@@ -14,12 +14,10 @@ import { namedHostStatus, PARKED_WORD } from "./lib/hostStatusWords.js";
  */
 export function HostStatusLabel({ host }: { host: Host }) {
   const { display, parked } = namedHostStatus(host);
-  // Issue #3476 / #3573 / #3578 — the chip text and hover come from ONE shared
-  // function (legacyChip), so this label and the Settings → Hosts row cannot
-  // drift apart. One chip, never two: both legacy kinds read "needs re-pair",
-  // and any legacy-agent detail plus the deprecation/Re-pair note live in the
-  // hover (`title`).
-  const chip = legacyChip(host);
+  // Issue #3573 / #3619 — the chip text and hover come from ONE shared
+  // function (repairChip), so this label and the Settings → Hosts row cannot
+  // drift apart.
+  const chip = repairChip(host);
   if (!display?.label && !parked && !chip) return null;
   return (
     <span className="host-derived-status">

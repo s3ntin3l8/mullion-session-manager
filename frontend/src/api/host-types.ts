@@ -9,14 +9,12 @@ import type {
   HostRecentIdentityReplacement,
   HostCapacityReport,
   HostChannelStatus,
-  DeprecatedHostKind,
 } from "../../../src/shared/types.js";
 export type {
   HostHealthStatus,
   HostRecentIdentityReplacement,
   HostCapacityReport,
   HostChannelStatus,
-  DeprecatedHostKind,
 } from "../../../src/shared/types.js";
 
 export interface HostSessionEnv {
@@ -34,29 +32,23 @@ export interface HostSessionEnv {
 export interface Host {
   id: string;
   name: string;
-  baseUrl: string | null;
   isLocal: boolean;
   createdAt: string;
-  // "enrolled" = created by an agent registering with the fleet secret;
-  // "manual" = added in Settings (including every pre-#245 row).
+  // "enrolled" = created by pairing (or, historically, the removed fleet
+  // secret); "manual" = added in Settings (including every pre-#245 row).
   origin?: "manual" | "enrolled";
   // Issue #2568 — the agent has a persistent machine identity / an operator
   // revoked it. Never the credential. Absent from an older primary.
   hasMachineIdentity?: boolean;
-  // Issue #3091 — that identity is also unrevoked and unexpired, so the agent connects
-  // out and the host's address may be cleared. Absent from an older primary.
+  // Issue #3091 — that identity is also unrevoked and unexpired, so the agent
+  // connects out. Absent from an older primary.
   hasLiveMachineIdentity?: boolean;
   machineIdentityRevoked?: boolean;
-  // Issue #2969 — an address-dialled agent with no machine identity: it cannot
-  // open the outbound channel, so it is unreachable off the primary's network.
+  // Issue #3619 — a remote host with no machine credential at all (an old
+  // manual-token or legacy-agent row): it cannot connect until it is
+  // re-paired. False for a revoked identity, which has its own display.
   // Absent from an older primary.
-  legacyAgent?: boolean;
-  // Issue #3476 — which legacy path this host is still on: "legacy-agent" (an
-  // agent without a machine identity that the primary dials by address) or
-  // "manual-token" (an agent that still authenticates with the row's own
-  // static token). Null/absent on a host that is on the current path.
-  // Absent from an older primary.
-  deprecatedKind?: DeprecatedHostKind | null;
+  needsRepair?: boolean;
   // Issue #2449 — created by redeeming a one-time pairing code. Absent from an
   // older primary.
   paired?: boolean;

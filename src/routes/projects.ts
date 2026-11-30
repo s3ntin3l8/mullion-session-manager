@@ -733,7 +733,7 @@ export async function projectsRoute(app: FastifyInstance) {
           // not also fail the other) via .catch() instead of a shared one.
           //
           // getRemoteHostClient() itself throws SYNCHRONOUSLY for a missing
-          // host row or a null baseUrl (round 5 review caught this: it had
+          // host row or one it cannot reach (round 5 review caught this: it had
           // been hoisted out here, so that throw rejected this row's whole
           // map callback and 500'd the entire GET /api/projects instead of
           // just this project's own currentBranch/ruleFiles degrading) — so
@@ -1945,8 +1945,8 @@ export async function projectsRoute(app: FastifyInstance) {
       // own comment) — pingDevServer needs a real URL, so resolve it the
       // same way preview-upstream.ts's resolveUpstreamBase does for a local
       // target. A full URL is honored as-is, including its own host (this
-      // process trusts itself, same admin-trust level as hosts.ts's own
-      // baseUrl) — only the remote branch above restricts to a bare
+      // process trusts itself, same admin-trust level as the hosts routes)
+      // — only the remote branch above restricts to a bare
       // port/scheme, never a caller-supplied host.
       const localUrl = DEV_SERVER_PORT_ONLY.test(project.devServerUrl)
         ? `http://127.0.0.1:${project.devServerUrl}`

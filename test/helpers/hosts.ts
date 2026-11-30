@@ -24,6 +24,11 @@ import {
 
 export interface SeedHostInput {
   name: string;
+  // Issue #3619 — a host row stores neither an address nor a token any more.
+  // Kept as inputs only to decide whether the seeded row gets a machine
+  // identity (the shape every caller relied on): `baseUrl: null` seeds an
+  // identity-less row (one that needs re-pair); a URL or a token seeds a
+  // paired one.
   baseUrl?: string | null;
   token?: string;
 }
@@ -37,8 +42,6 @@ export interface SeedHostInput {
 export async function seedHost(app: FastifyInstance, input: SeedHostInput) {
   await app.ready();
   const id = crypto.randomUUID();
-  const minted = input.token === undefined ? crypto.randomBytes(32).toString("hex") : undefined;
-  const token = input.token ?? minted!;
   const hasIdentity =
     input.baseUrl === null ? false : Boolean(input.baseUrl) || Boolean(input.token);
   const [row] = app.db
@@ -46,8 +49,6 @@ export async function seedHost(app: FastifyInstance, input: SeedHostInput) {
     .values({
       id,
       name: input.name,
-      baseUrl: input.baseUrl ?? null,
-      authTokenEnc: app.encryption.encryptString(token),
       ...(hasIdentity
         ? {
             machineCredentialEnc: app.encryption.encryptString(
@@ -66,11 +67,9 @@ export async function seedHost(app: FastifyInstance, input: SeedHostInput) {
   return {
     id: row.id,
     name: row.name,
-    baseUrl: row.baseUrl,
     origin: row.origin as "manual",
     role: row.role,
     drained: row.drained,
-    ...(minted !== undefined ? { token: minted } : {}),
   };
 }
 

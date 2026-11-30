@@ -67,7 +67,6 @@ describe("repo-identity", () => {
     macId = createPairedHost(app, {
       hostname: "mac",
       name: "mac",
-      baseUrl: "http://mac.test",
     }).hostId;
   });
 

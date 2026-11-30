@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import Fastify from "fastify";
+import { eq } from "drizzle-orm";
 import { buildTestApp } from "../helpers/app.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
@@ -58,6 +59,9 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
       token: "t",
     });
     const { id } = created.json();
+    // Issue #3619 — only a host with an identity and a saved contact is swept
+    // before its channel connects (no address to dial).
+    app.db.update(hosts).set({ lastSeenAt: new Date() }).where(eq(hosts.id, id)).run();
 
     await waitUntil(() => app.hostHeartbeatTracker?.getHealth(id).status === "degraded");
   });
@@ -74,7 +78,12 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
       // (and hostHeartbeatPlugin's onReady hook) is actually readied.
       const [row] = app.db
         .insert(hosts)
-        .values({ id: "boot-sweep-host", name: "boot-sweep", baseUrl: "http://127.0.0.1:1" })
+        .values({
+          id: "boot-sweep-host",
+          name: "boot-sweep",
+          machineCredentialEnc: "placeholder-credential",
+          lastSeenAt: new Date(),
+        })
         .returning()
         .all();
 
@@ -101,7 +110,7 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
     // into the DB the way #245's future enrollHost() will.
     const [row] = app.db
       .insert(hosts)
-      .values({ id: "pending-heartbeat-host", name: "pending-host", baseUrl: null })
+      .values({ id: "pending-heartbeat-host", name: "pending-host" })
       .returning()
       .all();
 

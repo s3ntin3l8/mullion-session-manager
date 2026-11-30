@@ -13,7 +13,6 @@ import {
   approveHost,
   deleteHost,
   getHostRow,
-  hasLiveMachineIdentity,
   isHostApproved,
   listHostIdentityEvents,
   listHosts,
@@ -31,7 +30,6 @@ import { getRawRemoteAddress } from "../services/raw-remote-address.js";
 import { resolveBackend } from "../services/session-backend.js";
 import { listActiveTasksOnHost } from "../services/session-live-info.js";
 import { getRemoteHostClient, HostRequestError } from "../services/remote-host-client.js";
-import { hostUrlPolicy, isAllowedHttpUrl } from "../services/url-guard.js";
 import { measureHostCapacity } from "../services/host-capacity.js";
 import { autoFillHostCwds } from "../services/host-checkout-detect.js";
 import { forwardHostRequestError, replyHostUnreachable } from "../services/host-error-reply.js";
@@ -52,8 +50,6 @@ import { boundedProbe } from "../services/host-heartbeat.js";
 
 interface UpdateHostBody {
   name?: string;
-  // `null` clears the address (issue #3091).
-  baseUrl?: string | null;
   // Issue #3617 — declared only so it is refused (400) rather than silently
   // stripped by Fastify's removeAdditional: a host's credential comes from
   // pairing, never from an edit.
@@ -77,9 +73,8 @@ const updateHostSchema = {
     minProperties: 1,
     properties: {
       name: { type: "string", minLength: 1 },
-      // Issue #3091 — `null` clears the address of a host that has a machine
-      // identity; an empty string is still invalid.
-      baseUrl: { type: ["string", "null"], minLength: 1 },
+      // Issue #3619 — `baseUrl` is gone: a host stores no address. An old
+      // client that still sends one has it stripped by removeAdditional.
       // Issue #3617 — accepted by the schema only so the handler can refuse it.
       token: {},
       // Issue #1725 — the drain flag (park the host / un-park it). A new
@@ -92,27 +87,6 @@ const updateHostSchema = {
     },
   },
 };
-
-// Loopback and private ranges are deliberately still allowed: this is an
-// admin-only, authenticated-boundary config action (same trust level as
-// editing PROJECTS_ROOTS), not user input crossing a privilege boundary,
-// and a loopback/private baseUrl is a legitimate, common case (e.g. the
-// dev/test setup this repo's own integration test uses). The accepted
-// trust boundary is: whoever can call POST/PATCH /api/hosts can already
-// point this process's bearer token at any http(s) URL they choose —
-// that's the deploy's admin, not an arbitrary caller. Link-local ranges are
-// rejected regardless (shared-NAT too, unless MULLION_ALLOW_TAILNET_HOSTS opts
-// into 100.64.0.0/10; Alibaba's 100.100.100.200 IMDS stays blocked even then), though: 169.254.169.254 (every major
-// cloud's instance metadata service) sits inside 169.254.0.0/16, and a
-// baseUrl pointed at it would make this process hand its own agent bearer
-// token — and any response body — to whatever's listening there, which is
-// a real credential-leak path even under the admin-trust rationale above.
-// See services/url-guard.ts for the shared classification logic this
-// policy sits on top of — issue #28 phase 5's external-preview validation
-// uses the same logic with the opposite allowLoopback/allowPrivate policy.
-function isValidHttpUrl(value: string, allowSharedNat: boolean): boolean {
-  return isAllowedHttpUrl(value, hostUrlPolicy(allowSharedNat));
-}
 
 function channelStatus(app: FastifyInstance, hostId: string): HostChannelStatus {
   const channel = app.agentChannels?.get(hostId);
@@ -134,20 +108,20 @@ function channelStatus(app: FastifyInstance, hostId: string): HostChannelStatus 
 export function onHostCredentialsChanged(app: FastifyInstance, id: string): void {
   app.hostHeartbeatTracker?.invalidateHost(id);
   // Issue #1721 — same staleness reasoning for the CAPACITY cache:
-  // numbers measured against the OLD baseUrl describe a different
+  // numbers measured against the OLD credential describe a different
   // agent, so they are dropped here rather than lingering for up to a
   // sweep interval as if they were this host's.
   app.hostCapacityTracker?.invalidateHost(id);
   app.hostAgentTracker?.invalidateHost(id);
   // Same staleness reasoning as invalidateHost above, applied to the
   // events subscription: an open socket built from the old
-  // baseUrl/token must not be left running until it happens to error
+  // credential must not be left running until it happens to error
   // out on its own — force it closed and reopened with the fresh row.
   app.reconfigureRemoteEventSubscriptions({ forceReconnect: [id] });
   // Issue #820 — known gap, not silently dropped: unlike the events
   // subscriber above, ssh-agent-fanout.ts's reconcile() has no
   // forceReconnect, so an ALREADY-OPEN fan-out connection for this
-  // host keeps running on the OLD baseUrl/token until it happens to
+  // host keeps running on the OLD credential until it happens to
   // error out on its own (bounded by the same reconnect backoff
   // every other case here already tolerates). Calling it anyway is
   // still correct, just not immediate: harmless no-op if this host
@@ -158,17 +132,18 @@ export function onHostCredentialsChanged(app: FastifyInstance, id: string): void
   app.reconfigureControlRelayFanout();
 }
 
-// A manual host added without a Base URL has no address to dial until its
-// agent registers (getRemoteHostClient throws for it, which would surface as
-// a 500). Per-host routes that reach the agent answer 409 instead.
+// A host with no machine credential cannot connect (getRemoteHostClient has no
+// channel for it, which would surface as a 500). Per-host routes that reach
+// the agent answer 409 instead.
 function pendingHostReply(app: FastifyInstance, id: string, reply: FastifyReply) {
   const row = getHostRow(app, id);
   if (!row) return reply.notFound();
-  // An outbound-only agent (#2572) has no address by design; it is reached over
-  // its channel, so only a row with neither is still waiting for its agent.
-  if (row.baseUrl === null && row.machineCredentialEnc === null) {
+  // Issue #3619 — a host is reached only over its outbound channel, which only
+  // a machine identity opens; a row without one (never paired, or revoked)
+  // has to be re-paired first.
+  if (row.machineCredentialEnc === null) {
     return reply.conflict(
-      `${row.name} hasn't registered yet — run its install command on the agent first`,
+      `${row.name} has no machine identity — re-pair it in Settings → Hosts first`,
     );
   }
   if (!isHostApproved(row)) {
@@ -178,7 +153,7 @@ function pendingHostReply(app: FastifyInstance, id: string, reply: FastifyReply)
 }
 
 export async function hostsRoute(app: FastifyInstance) {
-  // Merges DB-recorded intent (name/baseUrl — listHosts) with the
+  // Merges DB-recorded intent (name, role, drain — listHosts) with the
   // heartbeat tracker's live liveness state (see host-heartbeat.ts's own
   // doc comment for why that split exists), the same "DB row = intent,
   // in-memory map = live state, route merges the two" split CLAUDE.md
@@ -203,11 +178,6 @@ export async function hostsRoute(app: FastifyInstance) {
     }
     const recentReplacements = listRecentIdentityReplacements(app);
     const pendingEnrollmentPeers = listPendingEnrollmentPeers(app);
-    // Issue #2969 — an older offline row a newer registration replaced is a
-    // leftover, not an agent waiting for an upgrade: its successor already
-    // has an identity, so flagging the leftover would say "upgrade" about an
-    // agent that already did. It is reported as a possible duplicate instead.
-    const superseded = new Set([...duplicates.values()].flat());
     return listHosts(app).map((host) => {
       const health = app.hostHeartbeatTracker?.getHealth(host.id) ?? {
         status: "pending" as const,
@@ -246,15 +216,6 @@ export async function hostsRoute(app: FastifyInstance) {
       const agentEntry = app.hostAgentTracker?.get(host.id);
       return {
         ...host,
-        legacyAgent: host.legacyAgent && !superseded.has(host.id),
-        // Issue #3476 — the same reasoning as the legacyAgent override above:
-        // a superseded leftover is not a live legacy host (its successor
-        // already holds a machine identity), so it carries no deprecation
-        // flag either.
-        deprecatedKind:
-          host.deprecatedKind === "legacy-agent" && superseded.has(host.id)
-            ? null
-            : host.deprecatedKind,
         agents: agentEntry?.agents ?? null,
         capabilities: agentEntry?.capabilities ?? null,
         // Issue #3156 — null = not reported (an older agent, or nothing read yet).
@@ -318,37 +279,8 @@ export async function hostsRoute(app: FastifyInstance) {
           return reply.badRequest("the local host cannot be edited");
         }
       }
-      if (
-        typeof request.body.baseUrl === "string" &&
-        !isValidHttpUrl(request.body.baseUrl, app.config.MULLION_ALLOW_TAILNET_HOSTS)
-      ) {
-        return reply.badRequest("baseUrl must be a valid http(s) URL");
-      }
-      // Issue #3091 — an address is how a host WITHOUT a live machine identity
-      // is reached at all, so clearing it would strand one. Live means what
-      // renewal means by it (renewMachineCredential): present, not revoked,
-      // not expired. The agent then connects out and the address is only the
-      // in-app browser's.
-      if (request.body.baseUrl === null) {
-        const row = getHostRow(app, id);
-        if (!row) return reply.notFound();
-        if (!hasLiveMachineIdentity(row)) {
-          return reply.badRequest(
-            "the address can only be cleared for a host with a live machine identity: without " +
-              "one nothing else can reach it",
-          );
-        }
-      }
       const updated = updateHost(app, id, request.body);
       if (!updated) return reply.notFound();
-      // A changed baseUrl means the old health verdict no longer
-      // means anything (it was measured against a different URL/agent) —
-      // drop it so the row shows "pending" until the next real sweep,
-      // instead of a stale status lingering for up to
-      // HOST_HEARTBEAT_INTERVAL_SECONDS.
-      if (request.body.baseUrl !== undefined) {
-        onHostCredentialsChanged(app, id);
-      }
       return updated;
     },
   );

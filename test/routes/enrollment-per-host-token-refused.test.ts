@@ -66,9 +66,10 @@ describe("a per-host token is refused at register (issue #3617)", () => {
     { kind: "a live identity", baseUrl: "http://127.0.0.1:1", revoke: false },
     { kind: "a revoked identity", baseUrl: "http://127.0.0.1:1", revoke: true },
   ])("refuses the token of a row with $kind and changes no row", async ({ baseUrl, revoke }) => {
-    const created = (await seedHostResponse(app, { name: "legacy", baseUrl })).json() as {
-      id: string;
-      token: string;
+    const created = {
+      ...((await seedHostResponse(app, { name: "legacy", baseUrl })).json() as { id: string }),
+      // The row stores no token any more (#3619); any token is refused alike.
+      token: "legacy-per-host-token",
     };
     if (revoke) {
       app.db

@@ -7,8 +7,9 @@ import { ne } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
 import { hosts } from "../../src/db/schema.js";
 import { setDotenvPathForTests } from "../../src/plugins/env.js";
-import { createPairedHost } from "../../src/services/host-registry.js";
+import { createPairedHost, revokeMachineIdentity } from "../../src/services/host-registry.js";
 import {
+  hostsNeedingRepairWarning,
   LEGACY_ENROLLMENT_SECRET_WARNING,
   legacyHostDeprecationNotices,
   resetLegacyHostDeprecationNotices,
@@ -100,9 +101,9 @@ describe("the removed legacy host boot notice (issue #3535)", () => {
   });
 });
 
-// Issue #3578 — boot-time notice when any host row is still on a removed-soon
-// legacy path (`legacy-agent` or `manual-token`).
-describe("the deprecated host boot notice (issue #3578)", () => {
+// Issue #3619 (follows #3578) — boot-time notice when any host row has no
+// machine identity and so cannot connect until it is re-paired.
+describe("the needs re-pair boot notice (issue #3619)", () => {
   afterEach(async () => {
     const app = await buildApp();
     try {
@@ -113,10 +114,7 @@ describe("the deprecated host boot notice (issue #3578)", () => {
     resetLegacyHostDeprecationNotices();
   });
 
-  it("logs one warning per process listing both host names and kinds, and no credential or address", async () => {
-    const plainToken = "super-secret-agent-token-3578"; // pragma: allowlist secret
-    const legacyUrl = "http://192.168.99.41:3000";
-    const manualUrl = "http://user:pass@192.168.99.42:3000"; // pragma: allowlist secret
+  it("logs one warning per process with the count of hosts that need re-pair", async () => {
     const seedApp = await buildApp();
     try {
       seedApp.db
@@ -125,21 +123,21 @@ describe("the deprecated host boot notice (issue #3578)", () => {
           {
             id: crypto.randomUUID(),
             name: "legacy-box",
-            baseUrl: legacyUrl,
-            authTokenEnc: null,
             origin: "enrolled",
             approvedAt: new Date(),
           },
           {
             id: crypto.randomUUID(),
             name: "manual-box",
-            baseUrl: manualUrl,
-            authTokenEnc: seedApp.encryption.encryptString(plainToken),
             origin: "manual",
             approvedAt: new Date(),
           },
         ])
         .run();
+      // A paired host and a revoked one are not counted.
+      createPairedHost(seedApp, { hostname: "paired-box" });
+      const revoked = createPairedHost(seedApp, { hostname: "revoked-box" });
+      revokeMachineIdentity(seedApp, revoked.hostId);
     } finally {
       await seedApp.close();
     }
@@ -153,28 +151,19 @@ describe("the deprecated host boot notice (issue #3578)", () => {
       await secondApp.close();
     });
 
-    const warned = lines.filter((line) =>
-      line.includes("Deprecated host connection method(s) in use"),
-    );
+    const warned = lines.filter((line) => line.includes("have no machine identity"));
     expect(warned).toHaveLength(1);
     expect(warned[0]).toContain('"level":40');
-    expect(warned[0]).toContain("legacy-box (legacy-agent)");
-    expect(warned[0]).toContain("manual-box (manual-token)");
-    expect(warned[0]).toContain("removed in the next release");
-    expect(warned[0]).toContain("Re-pair (Settings → Hosts)");
-    expect(warned[0]).not.toContain(plainToken);
-    expect(warned[0]).not.toContain(legacyUrl);
-    expect(warned[0]).not.toContain(manualUrl);
-    expect(warned[0]).not.toContain("192.168.99.");
+    expect(warned[0]).toContain(hostsNeedingRepairWarning(2));
+    expect(hostsNeedingRepairWarning(2)).toBe(
+      "2 host(s) have no machine identity and cannot connect; re-pair them in Settings → Hosts",
+    );
   });
 
-  it("never warns when no host row has a deprecatedKind", async () => {
+  it("never warns when no host needs re-pair", async () => {
     const seedApp = await buildApp();
     try {
-      createPairedHost(seedApp, {
-        baseUrl: "http://127.0.0.1:4743",
-        hostname: "paired-box",
-      });
+      createPairedHost(seedApp, { hostname: "paired-box" });
     } finally {
       await seedApp.close();
     }
@@ -188,8 +177,6 @@ describe("the deprecated host boot notice (issue #3578)", () => {
         await app.close();
       }
     });
-    expect(
-      lines.filter((line) => line.includes("Deprecated host connection method(s)")),
-    ).toHaveLength(0);
+    expect(lines.filter((line) => line.includes("have no machine identity"))).toHaveLength(0);
   });
 });

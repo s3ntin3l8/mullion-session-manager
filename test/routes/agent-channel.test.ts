@@ -53,7 +53,6 @@ async function handshake(frame: unknown): Promise<{ ws: NodeWebSocket; reply: Re
 
 function enroll(): { hostId: string; credential: string } {
   const reg = createPairedHost(app, {
-    baseUrl: `http://agent-${Math.random().toString(36).slice(2)}:4000`,
     hostname: "laptop",
   });
   return { hostId: reg.hostId, credential: reg.machineCredential! };
@@ -210,7 +209,6 @@ describe("GET /ws/agent-channel (#2450)", () => {
       const gone = closed(ws);
       // The agent renewed: the channel's credential is now only the graced previous one.
       const renewed = renewMachineCredential(app, id.hostId, id.credential, {
-        baseUrl: "http://laptop:4000",
         hostname: "laptop",
       });
       expect(renewed).toBeTruthy();

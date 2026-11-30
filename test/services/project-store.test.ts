@@ -96,7 +96,7 @@ describe("project-store", () => {
       .values({ projectId: a.id, command: "bash", kind: "dock", status: "active" })
       .returning()
       .get();
-    app.db.insert(hosts).values({ id: "mac", name: "mac", baseUrl: "http://m" }).run();
+    app.db.insert(hosts).values({ id: "mac", name: "mac" }).run();
     const away = app.db
       .insert(sessions)
       .values({ projectId: a.id, command: "bash", kind: "dock", status: "active", hostId: "mac" })

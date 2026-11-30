@@ -122,7 +122,8 @@ describe("credential transitions (issue #2452)", () => {
       const { id, first } = await pairedHost("revoked");
       // A legacy row's per-host token: with no hostId it exercises the blanket
       // per-host-token refusal (#3617), not the revocation itself.
-      const { token } = await seedHost(app, { name: "legacy-token" });
+      await seedHost(app, { name: "legacy-token" });
+      const token = "legacy-per-host-token";
       const rotated = (await renew(id, first.machine_credential)).json();
 
       expect((await post(`/api/hosts/${id}/revoke`)).statusCode).toBe(204);
@@ -145,7 +146,7 @@ describe("credential transitions (issue #2452)", () => {
       const row = getHostRow(app, id)!;
       expect(row.machineCredentialEnc).toBeNull();
       expect(row.machineCredentialPrevEnc).toBeNull();
-      expect(row.sessionSecretEnc).toBeNull();
+      expect(row.sessionIdEnc).toBeNull();
     });
 
     it("does not let a new pairing take over a revoked row", async () => {

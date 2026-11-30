@@ -13,7 +13,7 @@ const tmpDb = path.join(os.tmpdir(), `enrollment-test-${process.pid}.db`);
 
 function seedManualHost(
   app: Awaited<ReturnType<typeof buildApp>>,
-  opts: { name: string; baseUrl?: string; token: string },
+  opts: { name: string; token: string },
 ): { id: string } {
   const id = crypto.randomUUID();
   app.db
@@ -21,8 +21,6 @@ function seedManualHost(
     .values({
       id,
       name: opts.name,
-      baseUrl: opts.baseUrl ?? null,
-      authTokenEnc: app.encryption.encryptString(opts.token),
       origin: "manual",
       approvedAt: new Date(),
     })
@@ -54,7 +52,6 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
     const app = await buildApp();
     const created = seedManualHost(app, {
       name: "pre-provisioned",
-      baseUrl: "http://placeholder:0",
       token: "claim-me",
     });
     const before = getHostRow(app, created.id);
@@ -83,56 +80,30 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
     await app.close();
   });
 
-  it("rejects a baseUrl pointed at cloud instance metadata / link-local", async () => {
+  // Issue #3619 — a host stores no address, so the URL checks that only
+  // validated one are gone: an agent that still sends a baseUrl (any value) is
+  // accepted, and the field is ignored.
+  it("accepts and ignores a baseUrl an older agent still sends", async () => {
     const app = await buildApp();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/internal/register",
-      payload: {
-        token: "any-token",
-        hostId: "any-host",
-        baseUrl: "http://169.254.169.254",
-        hostname: "x",
-      },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
-  });
-
-  it("accepts Tailscale CGNAT baseUrls only when MULLION_ALLOW_TAILNET_HOSTS=true", async () => {
-    const register = (
-      app: Awaited<ReturnType<typeof buildApp>>,
-      reg: { hostId: string; sessionId: string },
-      baseUrl: string,
-    ) =>
-      app.inject({
+    await app.ready();
+    const reg = createPairedHost(app, { hostname: "old-agent" });
+    for (const baseUrl of ["http://169.254.169.254", "http://100.64.0.10:4000", "not a url"]) {
+      const res = await app.inject({
         method: "POST",
         url: "/api/internal/register",
-        payload: { token: reg.sessionId, hostId: reg.hostId, baseUrl, hostname: "tailnet-box" },
+        payload: { token: reg.sessionId, hostId: reg.hostId, baseUrl, hostname: "old-agent" },
       });
-
-    let app = await buildApp();
-    await app.ready();
-    let reg = createPairedHost(app, { hostname: "tailnet-box" });
-    expect((await register(app, reg, "http://100.64.0.10:4000")).statusCode).toBe(400);
-    await app.close();
-
-    process.env.MULLION_ALLOW_TAILNET_HOSTS = "true";
-    try {
-      app = await buildApp();
-      await app.ready();
-      reg = createPairedHost(app, { hostname: "tailnet-box" });
-      expect((await register(app, reg, "http://100.64.0.10:4000")).statusCode).toBe(200);
-      expect((await register(app, reg, "http://169.254.169.254")).statusCode).toBe(400);
-      await app.close();
-    } finally {
-      delete process.env.MULLION_ALLOW_TAILNET_HOSTS;
+      expect(res.statusCode).toBe(200);
+      reg.sessionId = res.json().session_id;
+      expect(res.json()).not.toHaveProperty("session_secret");
     }
+    expect(getHostRow(app, reg.hostId)).not.toHaveProperty("baseUrl");
+    await app.close();
   });
 
   it("renews a session when hostId + the current session id are presented", async () => {
     const app = await buildApp();
-    const registered = createPairedHost(app, { baseUrl: "http://10.0.0.9:4000", hostname: "x" });
+    const registered = createPairedHost(app, { hostname: "x" });
 
     const renewed = await app.inject({
       method: "POST",
@@ -155,7 +126,6 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
   it("refreshes hosts.platform on session renewal and preserves it when omitted", async () => {
     const app = await buildApp();
     const registered = createPairedHost(app, {
-      baseUrl: "http://10.0.0.19:4000",
       hostname: "x",
       platform: "linux",
     });
@@ -194,7 +164,6 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
   it("refreshes hosts.platform on machine-credential renewal and preserves it when omitted", async () => {
     const app = await buildApp();
     const registered = createPairedHost(app, {
-      baseUrl: "http://10.0.0.20:4000",
       hostname: "x",
       platform: "linux",
     });
@@ -233,7 +202,7 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
   it("force-reconnects the events subscription after a session renewal", async () => {
     const app = await buildApp();
     await app.ready();
-    const registered = createPairedHost(app, { baseUrl: "http://10.0.0.52:4000", hostname: "x" });
+    const registered = createPairedHost(app, { hostname: "x" });
 
     const spy = vi.spyOn(app, "reconfigureRemoteEventSubscriptions").mockImplementation(() => {});
     await app.inject({
@@ -255,7 +224,6 @@ describe("POST /api/internal/register (issue #245 / roadmap 7.1)", () => {
     const app = await buildApp();
     const created = seedManualHost(app, {
       name: "no-fallback",
-      baseUrl: "http://10.0.0.10:4000",
       token: "claim-bootstrap-secret",
     });
     const res = await app.inject({
@@ -296,15 +264,15 @@ describe("POST /api/internal/deregister (issue #248 / roadmap 7.3)", () => {
     delete process.env.DATABASE_URL;
   });
 
-  async function registerAgent(app: Awaited<ReturnType<typeof buildApp>>, baseUrl: string) {
+  async function registerAgent(app: Awaited<ReturnType<typeof buildApp>>) {
     await app.ready();
-    const reg = createPairedHost(app, { baseUrl, hostname: "x" });
+    const reg = createPairedHost(app, { hostname: "x" });
     return { host_id: reg.hostId, session_id: reg.sessionId };
   }
 
   it("marks the host offline immediately when the current session id is presented", async () => {
     const app = await buildApp();
-    const { host_id, session_id } = await registerAgent(app, "http://10.0.1.1:4000");
+    const { host_id, session_id } = await registerAgent(app);
 
     expect(app.hostHeartbeatTracker?.getHealth(host_id).status).toBe("pending");
 
@@ -321,7 +289,7 @@ describe("POST /api/internal/deregister (issue #248 / roadmap 7.3)", () => {
 
   it("401s with a wrong session id and does not mark the host offline", async () => {
     const app = await buildApp();
-    const { host_id } = await registerAgent(app, "http://10.0.1.2:4000");
+    const { host_id } = await registerAgent(app);
 
     const res = await app.inject({
       method: "POST",
@@ -358,7 +326,7 @@ describe("POST /api/internal/deregister (issue #248 / roadmap 7.3)", () => {
 
   it("does not delete the host row or its projects (status-only, unlike DELETE /api/hosts/:id?cascade=true)", async () => {
     const app = await buildApp();
-    const { host_id, session_id } = await registerAgent(app, "http://10.0.1.3:4000");
+    const { host_id, session_id } = await registerAgent(app);
 
     const res = await app.inject({
       method: "POST",
@@ -373,7 +341,7 @@ describe("POST /api/internal/deregister (issue #248 / roadmap 7.3)", () => {
 
   it("revokes the session credential — a repeat deregister with the same session id 401s", async () => {
     const app = await buildApp();
-    const { host_id, session_id } = await registerAgent(app, "http://10.0.1.4:4000");
+    const { host_id, session_id } = await registerAgent(app);
 
     const first = await app.inject({
       method: "POST",
@@ -394,7 +362,7 @@ describe("POST /api/internal/deregister (issue #248 / roadmap 7.3)", () => {
 
   it("revokes the session credential — the deregistered session can no longer renew", async () => {
     const app = await buildApp();
-    const { host_id, session_id } = await registerAgent(app, "http://10.0.1.5:4000");
+    const { host_id, session_id } = await registerAgent(app);
 
     await app.inject({
       method: "POST",

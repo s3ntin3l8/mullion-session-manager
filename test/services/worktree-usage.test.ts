@@ -83,10 +83,7 @@ describe("worktreeInUse — the session's own host decides locality (issue #1722
   it("does NOT count a session PLACED on a remote host (issue #1722)", () => {
     // Its project lives here, so the old project-derived filter would have
     // counted it — and this host's worktrees would look busy forever.
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const projectId = seedProject("local");
     seedSession(projectId, "remote-b");
     expect(worktreeInUse(app, worktreePath)).toBe(false);
@@ -100,10 +97,7 @@ describe("worktreeInUse — the session's own host decides locality (issue #1722
     expect(worktreeInUse(app, worktreePath)).toBe(true);
   });
   it("compares all sessions on the owning remote host including aliases and fallback cwd", async () => {
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const project = seedProject("remote-b");
     const alias = app.db
       .insert(sessions)
@@ -132,10 +126,7 @@ describe("worktreeInUse — the session's own host decides locality (issue #1722
   });
 
   it("marks remote sessions unknown when the agent cannot compare paths", async () => {
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const project = seedProject("remote-b");
     const id = seedSession(project);
     const compareWorktreePaths = vi.fn().mockRejectedValue(new Error("old or unreachable"));
@@ -149,10 +140,7 @@ describe("worktreeInUse — the session's own host decides locality (issue #1722
     });
   });
   it("bounds a remote liveness probe during a sweep and does not compare afterward", async () => {
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const project = seedProject("remote-b");
     app.db
       .insert(sessions)
@@ -187,10 +175,7 @@ describe("worktreeInUse — the session's own host decides locality (issue #1722
     }
   });
   it("uses one remote deadline even when changed rows cause internal retries", async () => {
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const project = seedProject("remote-b");
     const id = Number(
       app.db
@@ -230,10 +215,7 @@ describe("worktreeInUse — the session's own host decides locality (issue #1722
     }
   });
   it("blocks a session added while ended-session liveness is checked", async () => {
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const project = seedProject("remote-b");
     app.db
       .insert(sessions)
@@ -255,10 +237,7 @@ describe("worktreeInUse — the session's own host decides locality (issue #1722
     expect(usage.unknown).toContain(created);
   });
   it("rechecks live paths after querying ended-session liveness", async () => {
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const project = seedProject("remote-b");
     const active = seedSession(project);
     app.db
@@ -276,10 +255,7 @@ describe("worktreeInUse — the session's own host decides locality (issue #1722
     expect((await sessionsUsingWorktree(app, worktreePath, "remote-b")).active).toContain(active);
   });
   it("does not trust a primary-host project path for a remotely placed session with no cwd", async () => {
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const project = seedProject("local");
     const sessionId = Number(
       app.db
@@ -299,10 +275,7 @@ describe("worktreeInUse — the session's own host decides locality (issue #1722
     ]);
   });
   it("does not resolve paths for confirmed-dead historical sessions", async () => {
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://remote-b.example" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     const project = seedProject("remote-b");
     const id = Number(
       app.db

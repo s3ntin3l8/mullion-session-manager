@@ -110,17 +110,10 @@ function ipv6EmbeddedIPv4Octets(addr: string): IPv4Octets | null {
 export interface UrlGuardPolicy {
   allowLoopback: boolean;
   allowPrivate: boolean;
-  // Opt-in (MULLION_ALLOW_TAILNET_HOSTS): permit 100.64.0.0/10, the range
-  // Tailscale assigns tailnet IPv4 addresses from. Link-local/IMDS (including
+  // Opt-in: permit 100.64.0.0/10, the range Tailscale assigns tailnet IPv4
+  // addresses from. Link-local/IMDS (including
   // Alibaba's 100.100.100.200) stays blocked either way. Absent means false.
   allowSharedNat?: boolean;
-}
-
-// The policy for a host baseUrl (hosts.ts, enrollment.ts, host-pairing.ts and
-// remote-host-transport.ts's connect time): loopback and private ranges are
-// the normal deployment shape. `allowSharedNat` is MULLION_ALLOW_TAILNET_HOSTS.
-export function hostUrlPolicy(allowSharedNat: boolean): UrlGuardPolicy {
-  return { allowLoopback: true, allowPrivate: true, allowSharedNat };
 }
 
 function isBlockedIPv4(octets: IPv4Octets, policy: UrlGuardPolicy): boolean {

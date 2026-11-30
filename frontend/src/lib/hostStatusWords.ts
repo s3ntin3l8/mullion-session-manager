@@ -1,7 +1,7 @@
 import type { Host } from "../api/index.js";
 import {
   deriveHostStatus,
-  legacyChip,
+  repairChip,
   type HostStatusDisplay,
   type PingState,
 } from "../hostStatus.js";
@@ -35,19 +35,19 @@ export function namedHostStatus(host: Host): {
 
 /**
  * The words HostStatusLabel shows, as one plain string, in the order it shows
- * them: the heartbeat's word, then the legacy chip, then "parked"
+ * them: the heartbeat's word, then the re-pair chip, then "parked"
  * ("unreachable", "unreachable needs re-pair parked"), or null when it shows
  * nothing. For an accessible name that has to say what the label says
  * (SessionRow's aria-label, #3286).
  *
- * The chip text comes from legacyChip — the one producer HostStatusLabel
- * renders too, called the same way (no `long` option) — so a host on a
- * removed-soon path is named as needing re-pair (#3532), and the chip and
- * the accessible name cannot drift apart.
+ * The chip text comes from repairChip — the one producer HostStatusLabel
+ * renders too — so a host with no machine identity is named as needing
+ * re-pair (#3532, #3619), and the chip and the accessible name cannot drift
+ * apart.
  */
 export function hostStatusWords(host: Host): string | null {
   const { display, parked } = namedHostStatus(host);
-  const words = [display?.label, legacyChip(host)?.text, parked ? PARKED_WORD : null].filter(
+  const words = [display?.label, repairChip(host)?.text, parked ? PARKED_WORD : null].filter(
     Boolean,
   );
   return words.length > 0 ? words.join(" ") : null;

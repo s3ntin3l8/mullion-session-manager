@@ -367,10 +367,7 @@ describe("reconcileExitedSessions", () => {
     const sessionId = await createSession(app);
     // A remote host that is not reachable from here (a closed port): the
     // reconciler must SKIP it entirely rather than treat it as dead.
-    app.db
-      .insert(hosts)
-      .values({ id: "remote-b", name: "remote-b", baseUrl: "http://127.0.0.1:1" })
-      .run();
+    app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     // The session lives on remote-b; its project lives here.
     app.db.update(sessions).set({ hostId: "remote-b" }).where(eq(sessions.id, sessionId)).run();
 
@@ -883,10 +880,7 @@ describe("reconcileExitedSessions", () => {
       const worktreePath = `${remoteCwd}/.mullion-worktrees/mullion-task-1`;
 
       const { hosts, projects, tasks } = await import("../../src/db/schema.js");
-      app.db
-        .insert(hosts)
-        .values({ id: remoteHostId, name: remoteHostId, baseUrl: "http://127.0.0.1:1" })
-        .run();
+      app.db.insert(hosts).values({ id: remoteHostId, name: remoteHostId }).run();
       app.db.update(sessions).set({ hostId: remoteHostId }).where(eq(sessions.id, sessionId)).run();
       app.db
         .update(projects)
@@ -934,10 +928,7 @@ describe("reconcileExitedSessions", () => {
       const worktreePath = `/Users/bjoern/Projects/unknown/.mullion-worktrees/mullion-task-2`;
 
       const { hosts, tasks } = await import("../../src/db/schema.js");
-      app.db
-        .insert(hosts)
-        .values({ id: remoteHostId, name: remoteHostId, baseUrl: "http://127.0.0.1:1" })
-        .run();
+      app.db.insert(hosts).values({ id: remoteHostId, name: remoteHostId }).run();
       app.db.update(sessions).set({ hostId: remoteHostId }).where(eq(sessions.id, sessionId)).run();
       // Deliberately no hostCwds entry for remoteHostId.
       app.db.update(tasks).set({ worktreePath }).where(eq(tasks.id, taskId)).run();

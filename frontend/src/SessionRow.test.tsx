@@ -409,15 +409,15 @@ describe("SessionRow", () => {
       expect(host?.textContent).toBe("mac-mini unreachable");
     });
 
-    // Issue #3532 — the legacy chip HostStatusLabel shows beside a host on a
-    // removed-soon path is in the badge's accessible name too.
-    it("says a manual-token host needs re-pair in the row's accessible name", () => {
+    // Issue #3532 / #3619 — the re-pair chip HostStatusLabel shows beside a
+    // host with no machine identity is in the badge's accessible name too.
+    it("says a host that needs re-pair does so in the row's accessible name", () => {
       hosts = [
         makeHost({
           id: "mac-mini",
           name: "mac-mini",
           health: "offline",
-          deprecatedKind: "manual-token",
+          needsRepair: true,
         }),
       ];
       render(

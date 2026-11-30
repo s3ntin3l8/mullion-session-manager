@@ -17,94 +17,37 @@ describe("CreateHostModal (edit mode)", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it("submits trimmed values and closes on success", async () => {
+  it("submits the trimmed name and closes on success", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
     render(<CreateHostModal onClose={onClose} onSave={onSave} />);
 
     await user.type(screen.getByLabelText("Name"), "  home-server  ");
-    await user.type(screen.getByLabelText(/^Base URL/), "  http://192.168.1.20:4000  ");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith("home-server", "http://192.168.1.20:4000");
+      expect(onSave).toHaveBeenCalledWith("home-server");
     });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
-  // Issue #3617 — a host's credential comes from pairing, so the edit dialog
-  // has no token field any more.
-  it("edit mode offers no token field", () => {
-    render(
-      <CreateHostModal
-        onClose={vi.fn()}
-        onSave={vi.fn()}
-        initialName="home-server"
-        initialBaseUrl="http://192.168.1.20:4000"
-      />,
-    );
+  // Issue #3617 / #3619 — a host's credential comes from pairing and it stores
+  // no address, so the edit dialog keeps the name only.
+  it("edit mode offers no token or address field", () => {
+    render(<CreateHostModal onClose={vi.fn()} onSave={vi.fn()} initialName="home-server" />);
 
     expect(screen.queryByLabelText(/^Token/)).toBeNull();
-    expect(screen.getByText("Update this host's name or address.")).toBeInTheDocument();
-  });
-
-  it("edit mode refuses to clear an existing Base URL instead of silently keeping it", async () => {
-    const user = userEvent.setup();
-    const onSave = vi.fn();
-    render(
-      <CreateHostModal
-        onClose={vi.fn()}
-        onSave={onSave}
-        initialName="home-server"
-        initialBaseUrl="http://192.168.1.20:4000"
-      />,
-    );
-
-    await user.clear(screen.getByLabelText(/^Base URL/));
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-
-    expect(
-      screen.getByText(/Base URL can't be cleared: this agent has no live machine identity/),
-    ).toBeInTheDocument();
-    expect(onSave).not.toHaveBeenCalled();
-  });
-
-  // Issue #3091
-  it("edit mode saves an emptied Base URL for a host with a machine identity, and says what else to do", async () => {
-    const user = userEvent.setup();
-    const onSave = vi.fn().mockResolvedValue(undefined);
-    render(
-      <CreateHostModal
-        onClose={vi.fn()}
-        onSave={onSave}
-        initialName="macbook"
-        initialBaseUrl="http://192.168.2.92:3000"
-        canClearBaseUrl
-      />,
-    );
-
-    expect(screen.getByText(/Clear it to make this host outbound-only/)).toBeInTheDocument();
-    expect(screen.getByText(/unset MULLION_AGENT_ADVERTISE_URL/)).toBeInTheDocument();
-    await user.clear(screen.getByLabelText(/^Base URL/));
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith("macbook", ""));
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByLabelText(/Base URL|Address/)).toBeNull();
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    expect(screen.getByText("Update this host's name.")).toBeInTheDocument();
   });
 
   it("surfaces a rejected save as an inline error and keeps the modal open", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockRejectedValue(new Error("host name already in use"));
     const onClose = vi.fn();
-    render(
-      <CreateHostModal
-        onClose={onClose}
-        onSave={onSave}
-        initialName="home-server"
-        initialBaseUrl="http://192.168.1.20:4000"
-      />,
-    );
+    render(<CreateHostModal onClose={onClose} onSave={onSave} initialName="home-server" />);
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
@@ -118,14 +61,7 @@ describe("re-entry guard (audit finding 18)", () => {
   it("swallows a second click on the disabled submit button", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockReturnValue(new Promise<void>(() => {}));
-    render(
-      <CreateHostModal
-        onClose={vi.fn()}
-        onSave={onSave}
-        initialName="home-server"
-        initialBaseUrl="http://192.168.1.20:4000"
-      />,
-    );
+    render(<CreateHostModal onClose={vi.fn()} onSave={onSave} initialName="home-server" />);
 
     const submit = screen.getByRole("button", { name: "Save changes" });
     await user.click(submit);
@@ -137,14 +73,7 @@ describe("re-entry guard (audit finding 18)", () => {
   it("does not submit twice when Enter is pressed twice", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockReturnValue(new Promise<void>(() => {}));
-    render(
-      <CreateHostModal
-        onClose={vi.fn()}
-        onSave={onSave}
-        initialName="home-server"
-        initialBaseUrl="http://192.168.1.20:4000"
-      />,
-    );
+    render(<CreateHostModal onClose={vi.fn()} onSave={onSave} initialName="home-server" />);
 
     await user.type(screen.getByLabelText("Name"), "{Enter}");
     await user.type(screen.getByLabelText("Name"), "{Enter}");
@@ -155,14 +84,7 @@ describe("re-entry guard (audit finding 18)", () => {
   it("allows a second submission after a failed one", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockRejectedValue(new Error("the server said no"));
-    render(
-      <CreateHostModal
-        onClose={vi.fn()}
-        onSave={onSave}
-        initialName="home-server"
-        initialBaseUrl="http://192.168.1.20:4000"
-      />,
-    );
+    render(<CreateHostModal onClose={vi.fn()} onSave={onSave} initialName="home-server" />);
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 

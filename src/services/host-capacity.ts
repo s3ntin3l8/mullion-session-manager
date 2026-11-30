@@ -95,7 +95,7 @@ export class HostCapacityTracker {
     }
   }
 
-  /** Drops one host's cached entry — call when its baseUrl/token changes
+  /** Drops one host's cached entry — call when its credential changes
    * (PATCH /api/hosts/:id), so numbers measured against the OLD address do
    * not linger for up to a sweep interval. Same self-invalidation reasoning
    * the health tracker uses for the same event. */

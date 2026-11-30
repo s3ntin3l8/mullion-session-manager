@@ -31,7 +31,7 @@ describe("db plugin", () => {
     // directly rather than trusting it stayed correct across future edits.
     const seededHosts = app.db.select().from(hosts).all();
     expect(seededHosts).toEqual([
-      expect.objectContaining({ id: "local", name: "Local", baseUrl: null, authTokenEnc: null }),
+      expect.objectContaining({ id: "local", name: "Local", machineCredentialEnc: null }),
     ]);
     const [project] = app.db
       .insert(projects)

@@ -9,7 +9,6 @@ import {
   type RegisterAgentInput,
 } from "../services/host-registry.js";
 import { refreshHostProtocolSoon } from "../services/host-agents.js";
-import { hostUrlPolicy, isAllowedHttpUrl } from "../services/url-guard.js";
 
 // Issue #245 / roadmap 7.1 — the primary-side half of agent-initiated
 // registration — plus, below, issue #248 / roadmap 7.3's graceful
@@ -22,15 +21,11 @@ import { hostUrlPolicy, isAllowedHttpUrl } from "../services/url-guard.js";
 //     accepted any more: fleet-secret enrollment (MULLION_ENROLLMENT_SECRET)
 //     was removed in #3535 and the per-host token claim in #3617, so such a
 //     request is refused with a pointer to pairing (POST /api/internal/pair).
-//   - hostId present: a renewal. `token` is the agent's CURRENT session id
-//     (never the bootstrap credential again — see host-registry.ts's own
-//     doc comments on why sessionIdEnc is itself the full inbound
-//     credential a registered session authenticates with).
+//   - hostId present: a renewal, by machine credential (#2568) or, with
+//     `token`, by the agent's CURRENT session id.
 //
-// Dual-mode auth stays intact throughout: nothing here touches or is
-// touched by internal.ts's static-Bearer onRequest gate. A manually
-// registered host that never calls this route keeps working exactly as it
-// does today.
+// Issue #3619 — an agent no longer advertises an address the primary keeps:
+// a `baseUrl` it still sends is accepted and ignored.
 
 interface RegisterBody {
   // Absent only when `machineCredential` is presented instead (issue #2568).
@@ -42,9 +37,6 @@ interface RegisterBody {
   // Issue #2568 — the agent persists an identity and wants a credential
   // issued on this (first) registration.
   wantsMachineCredential?: boolean;
-  // Issue #2572 — omitted by an outbound-capable agent with no address to
-  // advertise; required of one that gets no machine identity.
-  baseUrl?: string;
   hostname: string;
   name?: string;
   capabilities?: unknown;
@@ -64,7 +56,9 @@ const registerSchema = {
       hostId: { type: "string", minLength: 1 },
       machineCredential: { type: "string", minLength: 1 },
       wantsMachineCredential: { type: "boolean" },
-      baseUrl: { type: "string", minLength: 1 },
+      // Issue #3619 — declared so an agent that still sends an address keeps
+      // registering; the value is ignored (a host stores no address).
+      baseUrl: { type: "string" },
       hostname: { type: "string", minLength: 1 },
       name: { type: "string" },
       capabilities: {},
@@ -117,7 +111,6 @@ function respond(result: HostRegistration) {
   return {
     host_id: result.hostId,
     session_id: result.sessionId,
-    session_secret: result.sessionSecret,
     expires_at: result.expiresAt.toISOString(),
     // Issue #2568 — omitted (not null) when none was issued, so a legacy
     // agent's response is byte-for-byte what it was.
@@ -135,7 +128,6 @@ export async function enrollmentRoute(app: FastifyInstance) {
         hostId,
         machineCredential,
         wantsMachineCredential,
-        baseUrl,
         hostname,
         name,
         capabilities,
@@ -152,17 +144,7 @@ export async function enrollmentRoute(app: FastifyInstance) {
         return reply.unauthorized(PER_HOST_TOKEN_REFUSED);
       }
 
-      if (
-        baseUrl !== undefined &&
-        !isAllowedHttpUrl(baseUrl, hostUrlPolicy(app.config.MULLION_ALLOW_TAILNET_HOSTS))
-      ) {
-        return reply.badRequest("baseUrl must be a valid http(s) URL");
-      }
-      if (baseUrl === undefined && !machineCredential && !wantsMachineCredential) {
-        return reply.badRequest("baseUrl is required unless a machine identity is used");
-      }
       const input: RegisterAgentInput = {
-        baseUrl,
         hostname,
         name,
         capabilities,
@@ -171,7 +153,7 @@ export async function enrollmentRoute(app: FastifyInstance) {
       };
 
       // Issue #2568 — re-registration by persistent identity. Matched by host
-      // id, never by baseUrl; a revoked, expired or unknown credential is a
+      // id; a revoked, expired or unknown credential is a
       // plain 401 and the agent is expected NOT to retry with its bootstrap
       // token (the operator clears its state file to re-enroll).
       if (machineCredential) {

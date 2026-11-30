@@ -8,10 +8,7 @@ describe("POST /api/projects/:id guarded branch operations on a busy host", () =
   it("503s retryable when resolveGitBranches fails because the host is busy", async () => {
     const app = await buildApp();
     try {
-      app.db
-        .insert(hosts)
-        .values({ id: "busy-host", name: "busy", baseUrl: "http://127.0.0.1:1" })
-        .run();
+      app.db.insert(hosts).values({ id: "busy-host", name: "busy" }).run();
       const projectId = app.db
         .insert(projects)
         .values({ name: "p-busy", cwd: os.tmpdir(), hostId: "busy-host" })
@@ -44,10 +41,7 @@ describe("POST /api/projects/:id guarded branch operations on a busy host", () =
   it("503s retryable when the branch operation itself throws HostBusyError", async () => {
     const app = await buildApp();
     try {
-      app.db
-        .insert(hosts)
-        .values({ id: "busy-host-2", name: "busy-2", baseUrl: "http://127.0.0.1:1" })
-        .run();
+      app.db.insert(hosts).values({ id: "busy-host-2", name: "busy-2" }).run();
       const projectId = app.db
         .insert(projects)
         .values({ name: "p-busy-2", cwd: os.tmpdir(), hostId: "busy-host-2" })

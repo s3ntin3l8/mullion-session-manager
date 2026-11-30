@@ -41,8 +41,6 @@ describe("project creation on an outbound-only host (#2636)", () => {
       .values({
         id: pendingId,
         name: "pending-box",
-        baseUrl: null,
-        authTokenEnc: app.encryption.encryptString("pend-tok"),
         origin: "manual",
         approvedAt: new Date(),
       })

@@ -100,7 +100,7 @@ describe("headless enrolled agent: ongoing control operations (issue #2691)", ()
       .from(hosts)
       .all()
       .find((h) => h.id === hostId)!;
-    expect(row.baseUrl).toBeNull();
+    expect(row).not.toHaveProperty("baseUrl");
 
     const backend = resolveBackend(primary, hostId);
     // A read and a mutation, both carried by the channel (there is no URL to dial).

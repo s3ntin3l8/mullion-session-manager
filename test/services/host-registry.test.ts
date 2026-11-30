@@ -24,24 +24,19 @@ import {
   verifyHostSession,
 } from "../../src/services/host-registry.js";
 
-function createHost(
-  app: Awaited<ReturnType<typeof buildApp>>,
-  input: { name: string; baseUrl?: string; token: string },
-) {
+function createHost(app: Awaited<ReturnType<typeof buildApp>>, input: { name: string }) {
   const id = crypto.randomUUID();
   const [row] = app.db
     .insert(hosts)
     .values({
       id,
       name: input.name,
-      baseUrl: input.baseUrl ?? null,
-      authTokenEnc: app.encryption.encryptString(input.token),
       origin: "manual",
       approvedAt: new Date(),
     })
     .returning()
     .all();
-  return { id: row.id, origin: row.origin, baseUrl: row.baseUrl };
+  return { id: row.id, origin: row.origin };
 }
 
 const tmpDb = path.join(os.tmpdir(), `host-registry-test-${process.pid}.db`);
@@ -66,7 +61,7 @@ describe("host-registry", () => {
 
   it("updateHost leaves an existing session untouched", async () => {
     const app = await buildApp();
-    const { hostId } = createPairedHost(app, { baseUrl: "http://i:1", hostname: "i" });
+    const { hostId } = createPairedHost(app, { hostname: "i" });
     const before = getHostRow(app, hostId)!.sessionIdEnc;
     expect(before).not.toBeNull();
 
@@ -110,7 +105,7 @@ describe("host-registry", () => {
 
   it("deleteHost succeeds for a remote host with no projects", async () => {
     const app = await buildApp();
-    const summary = createHost(app, { name: "d", baseUrl: "http://d:1", token: "t" });
+    const summary = createHost(app, { name: "d" });
     expect(() => deleteHost(app, summary.id)).not.toThrow();
     expect(getHostRow(app, summary.id)).toBeUndefined();
     await app.close();
@@ -118,7 +113,7 @@ describe("host-registry", () => {
 
   it("createHost sets origin: manual, and local reports origin: manual too", async () => {
     const app = await buildApp();
-    const summary = createHost(app, { name: "e", baseUrl: "http://e:1", token: "t" });
+    const summary = createHost(app, { name: "e" });
     expect(summary.origin).toBe("manual");
     expect(listHosts(app)).toContainEqual(
       expect.objectContaining({ id: LOCAL_HOST_ID, origin: "manual" }),
@@ -126,47 +121,32 @@ describe("host-registry", () => {
     await app.close();
   });
 
-  // Issue #2969 — an agent the primary must dial, with no machine identity, is
-  // flagged so the UI can say why it is unreachable off the primary's network.
-  describe("legacyAgent (issue #2969)", () => {
+  // Issue #3619 — a remote host with no machine credential at all needs
+  // re-pairing; a revoked identity has its own display and is not flagged.
+  describe("needsRepair (issue #3619)", () => {
     const flagOf = (app: Awaited<ReturnType<typeof buildApp>>, id: string) =>
-      listHosts(app).find((h) => h.id === id)?.legacyAgent;
+      listHosts(app).find((h) => h.id === id)?.needsRepair;
 
-    it("flags a host that has an address but no machine identity, and never the local host", async () => {
+    it("flags a remote host with no machine identity, and never the local host", async () => {
       const app = await buildApp();
       try {
-        const manual = createHost(app, { name: "old", baseUrl: "http://old:3000", token: "t" });
-        const legacyId = crypto.randomUUID();
-        app.db
-          .insert(hosts)
-          .values({
-            id: legacyId,
-            name: "legacy",
-            baseUrl: "http://legacy:3000",
-            authTokenEnc: null,
-            origin: "enrolled",
-            approvedAt: new Date(),
-          })
-          .run();
+        const manual = createHost(app, { name: "old" });
         expect(flagOf(app, manual.id)).toBe(true);
-        expect(flagOf(app, legacyId)).toBe(true);
         expect(flagOf(app, LOCAL_HOST_ID)).toBe(false);
       } finally {
         await app.close();
       }
     });
 
-    it("does not flag a host with no address yet, or one whose identity an operator revoked", async () => {
+    it("does not flag a paired host, or one whose identity an operator revoked", async () => {
       const app = await buildApp();
       try {
-        const waiting = createHost(app, { name: "waiting", token: "t" });
-        expect(flagOf(app, waiting.id)).toBe(false);
-        const { hostId } = createPairedHost(app, {
-          baseUrl: "http://revoked:3000",
-          hostname: "revoked",
-        });
+        const paired = createPairedHost(app, { hostname: "paired" });
+        expect(flagOf(app, paired.hostId)).toBe(false);
+        const { hostId } = createPairedHost(app, { hostname: "revoked" });
         expect(revokeMachineIdentity(app, hostId)).toBe(true);
         expect(flagOf(app, hostId)).toBe(false);
+        expect(listHosts(app).find((h) => h.id === hostId)?.machineIdentityRevoked).toBe(true);
       } finally {
         await app.close();
       }
@@ -221,7 +201,6 @@ describe("host-registry", () => {
     it("createPairedHost records the agent's reported platform", async () => {
       const app = await buildApp();
       const result = createPairedHost(app, {
-        baseUrl: `http://192.168.1.60:${crypto.randomUUID()}`,
         hostname: "box-60",
         platform: "linux",
       });
@@ -233,17 +212,15 @@ describe("host-registry", () => {
     it("leaves the platform null when the agent reports none", async () => {
       const app = await buildApp();
       const result = createPairedHost(app, {
-        baseUrl: `http://192.168.1.61:${crypto.randomUUID()}`,
         hostname: "box-61",
       });
       expect(getHostRow(app, result.hostId)!.platform).toBeNull();
       await app.close();
     });
 
-    it("createPairedHost creates a brand-new host row with origin: enrolled and no manual token", async () => {
+    it("createPairedHost creates a brand-new host row with origin: enrolled and a machine identity", async () => {
       const app = await buildApp();
       const result = createPairedHost(app, {
-        baseUrl: "http://192.168.1.99:4000",
         hostname: "fresh-box",
         capabilities: { browser: true },
       });
@@ -251,9 +228,10 @@ describe("host-registry", () => {
       const row = getHostRow(app, result.hostId)!;
       expect(row).toBeDefined();
       expect(row.name).toBe("fresh-box"); // falls back to hostname when no `name` given
-      expect(row.baseUrl).toBe("http://192.168.1.99:4000");
+      expect(row).not.toHaveProperty("baseUrl");
       expect(row.origin).toBe("enrolled");
-      expect(row.authTokenEnc).toBeNull();
+      expect(row).not.toHaveProperty("authTokenEnc");
+      expect(row.machineCredentialEnc).not.toBeNull();
       expect(row.sessionIdEnc).not.toBeNull();
       expect(JSON.parse(row.agentMetadata!)).toEqual({
         hostname: "fresh-box",
@@ -270,7 +248,6 @@ describe("host-registry", () => {
     it("createPairedHost prefers an explicit name over the hostname fallback", async () => {
       const app = await buildApp();
       const result = createPairedHost(app, {
-        baseUrl: "http://x:1",
         hostname: "raw-hostname",
         name: "Home Server",
       });
@@ -280,14 +257,14 @@ describe("host-registry", () => {
 
     it("rotateSession issues a fresh session when the presented session id matches", async () => {
       const app = await buildApp();
-      const registered = createPairedHost(app, { baseUrl: "http://x:1", hostname: "x" });
+      const registered = createPairedHost(app, { hostname: "x" });
 
       const renewed = rotateSession(app, registered.hostId, registered.sessionId);
       expect(renewed).not.toBeNull();
       expect(renewed!.hostId).toBe(registered.hostId);
       // A genuinely fresh credential, not the same one echoed back.
       expect(renewed!.sessionId).not.toBe(registered.sessionId);
-      expect(renewed!.sessionSecret).not.toBe(registered.sessionSecret);
+      expect(renewed).not.toHaveProperty("sessionSecret");
 
       // The OLD session id no longer works — issueSession overwrote it.
       expect(rotateSession(app, registered.hostId, registered.sessionId)).toBeNull();
@@ -300,7 +277,7 @@ describe("host-registry", () => {
 
     it("rotateSession returns null for a wrong session id", async () => {
       const app = await buildApp();
-      const registered = createPairedHost(app, { baseUrl: "http://x:1", hostname: "x" });
+      const registered = createPairedHost(app, { hostname: "x" });
       expect(rotateSession(app, registered.hostId, "not-the-right-session-id")).toBeNull();
       await app.close();
     });
@@ -310,7 +287,7 @@ describe("host-registry", () => {
     // purely advisory and never actually bounds a leaked credential.
     it("rotateSession returns null for a session id that matches but has already expired", async () => {
       const app = await buildApp();
-      const registered = createPairedHost(app, { baseUrl: "http://x:1", hostname: "x" });
+      const registered = createPairedHost(app, { hostname: "x" });
       app.db
         .update(hosts)
         .set({ sessionExpiresAt: new Date(Date.now() - 1000) })
@@ -328,7 +305,7 @@ describe("host-registry", () => {
 
     it("rotateSession returns null for a host that was never registered (no session yet)", async () => {
       const app = await buildApp();
-      const created = createHost(app, { name: "g", baseUrl: "http://g:1", token: "t" });
+      const created = createHost(app, { name: "g" });
       expect(rotateSession(app, created.id, "anything")).toBeNull();
       await app.close();
     });
@@ -339,14 +316,14 @@ describe("host-registry", () => {
   describe("verifyHostSession", () => {
     it("returns true for a live session's own id", async () => {
       const app = await buildApp();
-      const registered = createPairedHost(app, { baseUrl: "http://x:1", hostname: "x" });
+      const registered = createPairedHost(app, { hostname: "x" });
       expect(verifyHostSession(app, registered.hostId, registered.sessionId)).toBe(true);
       await app.close();
     });
 
     it("does not mint a new session as a side effect (unlike rotateSession)", async () => {
       const app = await buildApp();
-      const registered = createPairedHost(app, { baseUrl: "http://x:1", hostname: "x" });
+      const registered = createPairedHost(app, { hostname: "x" });
       verifyHostSession(app, registered.hostId, registered.sessionId);
       // The original session id must still verify — a side-effecting
       // implementation would have overwritten it, exactly like rotateSession
@@ -357,14 +334,14 @@ describe("host-registry", () => {
 
     it("returns false for a wrong session id", async () => {
       const app = await buildApp();
-      const registered = createPairedHost(app, { baseUrl: "http://x:1", hostname: "x" });
+      const registered = createPairedHost(app, { hostname: "x" });
       expect(verifyHostSession(app, registered.hostId, "not-the-right-session-id")).toBe(false);
       await app.close();
     });
 
     it("returns false for a session id that matches but has already expired", async () => {
       const app = await buildApp();
-      const registered = createPairedHost(app, { baseUrl: "http://x:1", hostname: "x" });
+      const registered = createPairedHost(app, { hostname: "x" });
       app.db
         .update(hosts)
         .set({ sessionExpiresAt: new Date(Date.now() - 1000) })
@@ -386,8 +363,8 @@ describe("host-registry", () => {
     // (attacker-controlled session) mark host B offline instead.
     it("returns false when one host's valid session id is presented against a different hostId", async () => {
       const app = await buildApp();
-      const hostA = createPairedHost(app, { baseUrl: "http://a:1", hostname: "a" });
-      const hostB = createPairedHost(app, { baseUrl: "http://b:1", hostname: "b" });
+      const hostA = createPairedHost(app, { hostname: "a" });
+      const hostB = createPairedHost(app, { hostname: "b" });
       expect(verifyHostSession(app, hostB.hostId, hostA.sessionId)).toBe(false);
       // Sanity check: each session does verify against its own host.
       expect(verifyHostSession(app, hostA.hostId, hostA.sessionId)).toBe(true);
@@ -397,7 +374,7 @@ describe("host-registry", () => {
 
     it("returns false for a host that was never registered (no session yet)", async () => {
       const app = await buildApp();
-      const created = createHost(app, { name: "g", baseUrl: "http://g:1", token: "t" });
+      const created = createHost(app, { name: "g" });
       expect(verifyHostSession(app, created.id, "anything")).toBe(false);
       await app.close();
     });
@@ -408,7 +385,7 @@ describe("host-registry", () => {
   describe("clearHostSession", () => {
     it("makes the cleared session id fail verifyHostSession afterward", async () => {
       const app = await buildApp();
-      const registered = createPairedHost(app, { baseUrl: "http://x:1", hostname: "x" });
+      const registered = createPairedHost(app, { hostname: "x" });
       expect(verifyHostSession(app, registered.hostId, registered.sessionId)).toBe(true);
 
       clearHostSession(app, registered.hostId);
@@ -419,7 +396,7 @@ describe("host-registry", () => {
 
     it("also makes the cleared session id fail rotateSession afterward", async () => {
       const app = await buildApp();
-      const registered = createPairedHost(app, { baseUrl: "http://x:1", hostname: "x" });
+      const registered = createPairedHost(app, { hostname: "x" });
       clearHostSession(app, registered.hostId);
       expect(rotateSession(app, registered.hostId, registered.sessionId)).toBeNull();
       await app.close();
@@ -427,116 +404,82 @@ describe("host-registry", () => {
 
     it("is a no-op (no throw) for a host with no session to clear", async () => {
       const app = await buildApp();
-      const created = createHost(app, { name: "g", baseUrl: "http://g:1", token: "t" });
+      const created = createHost(app, { name: "g" });
       expect(() => clearHostSession(app, created.id)).not.toThrow();
       await app.close();
     });
 
     it("does not delete the host row itself, only the session fields", async () => {
       const app = await buildApp();
-      const registered = createPairedHost(app, { baseUrl: "http://x:1", hostname: "x" });
+      const registered = createPairedHost(app, { hostname: "x" });
       clearHostSession(app, registered.hostId);
       expect(getHostRow(app, registered.hostId)).toBeDefined();
       await app.close();
     });
   });
-  describe("findPossibleDuplicates (issue #2582)", () => {
-    // createPairedHost stamps createdAt to the second; backdate so "older" is unambiguous.
-    const enroll = (baseUrl: string, hostname: string, ageSec: number) => {
-      const app = appRef!;
-      const { hostId } = createPairedHost(app, { baseUrl, hostname });
-      app.db
+  // Issue #2582 / #3619 — a row stores no address, so the self-reported
+  // hostname is the only thing left to match on, and only an identity-less
+  // (needs re-pair) older row may be matched on it.
+  describe("findPossibleDuplicates (issue #2582, #3619)", () => {
+    let appRef: Awaited<ReturnType<typeof buildApp>> | undefined;
+    const backdate = (hostId: string, ageSec: number) =>
+      appRef!.db
         .update(hosts)
         .set({ createdAt: new Date(Date.now() - ageSec * 1000) })
         .where(eq(hosts.id, hostId))
         .run();
+    // A paired row: it holds a machine identity.
+    const enroll = (hostname: string, ageSec: number) => {
+      const { hostId } = createPairedHost(appRef!, { hostname });
+      backdate(hostId, ageSec);
       return hostId;
     };
-    let appRef: Awaited<ReturnType<typeof buildApp>> | undefined;
-    const u = () => `http://dup-${crypto.randomUUID()}:1`;
+    // An identity-less enrolled row (the removed fleet-secret path).
+    const legacy = (hostname: string, ageSec: number) => {
+      const hostId = crypto.randomUUID();
+      appRef!.db
+        .insert(hosts)
+        .values({
+          id: hostId,
+          name: hostname,
+          origin: "enrolled",
+          agentMetadata: JSON.stringify({ hostname, capabilities: null }),
+          approvedAt: new Date(),
+          createdAt: new Date(Date.now() - ageSec * 1000),
+        })
+        .run();
+      return hostId;
+    };
+    const n = () => `h-${crypto.randomUUID()}`;
 
-    it("flags the newer row when a lost state file left an offline row with the same URL", async () => {
+    it("flags the re-paired row when an offline identity-less row shares its hostname", async () => {
       appRef = await buildApp();
-      const url = u();
-      const stale = enroll(url, "ctr-a", 100);
-      const fresh = enroll(url, "ctr-a", 0);
+      const name = n();
+      const stale = legacy(name, 100);
+      const fresh = enroll(name, 0);
       const health = (id: string) => (id === stale ? "offline" : "online");
-      expect(findPossibleDuplicates(appRef, health).get(fresh)).toEqual([stale]);
+      const map = findPossibleDuplicates(appRef, health);
+      expect(map.get(fresh)).toEqual([stale]);
+      expect(map.has(stale)).toBe(false);
       await appRef.close();
     });
 
-    it("flags two identity-bearing rows that share a URL even when their hostnames differ (documented exception)", async () => {
+    it("flags a legacy (identity-less) row by hostname when its successor is legacy too", async () => {
       appRef = await buildApp();
-      const url = u();
-      const stale = enroll(url, "old-name", 100);
-      const fresh = enroll(url, "new-name", 0);
-      const health = (id: string) => (id === stale ? "offline" : "online");
-      expect(findPossibleDuplicates(appRef, health).get(fresh)).toEqual([stale]);
-      await appRef.close();
-    });
-
-    it("never flags two identity-bearing rows on the same hostname with different URLs", async () => {
-      appRef = await buildApp();
-      const stale = enroll(u(), "shared-name", 100);
-      const fresh = enroll(u(), "shared-name", 0);
-      const health = (id: string) => (id === stale ? "offline" : "online");
-      expect(findPossibleDuplicates(appRef, health).get(fresh)).toBeUndefined();
-      await appRef.close();
-    });
-
-    it("flags a legacy (identity-less) row by self-reported hostname when the URL differs", async () => {
-      appRef = await buildApp();
-      const name = `h-${crypto.randomUUID()}`;
-      const mk = (ageSec: number) => {
-        const hostId = crypto.randomUUID();
-        appRef!.db
-          .insert(hosts)
-          .values({
-            id: hostId,
-            name,
-            baseUrl: u(),
-            authTokenEnc: null,
-            origin: "enrolled",
-            agentMetadata: JSON.stringify({ hostname: name, capabilities: null }),
-            approvedAt: new Date(),
-            createdAt: new Date(Date.now() - ageSec * 1000),
-          })
-          .run();
-        return hostId;
-      };
-      const stale = mk(100);
-      const fresh = mk(0);
+      const name = n();
+      const stale = legacy(name, 100);
+      const fresh = legacy(name, 0);
       const map = findPossibleDuplicates(appRef, (id) => (id === stale ? "offline" : "online"));
       expect(map.get(fresh)).toEqual([stale]);
       expect(map.has(stale)).toBe(false);
       await appRef.close();
     });
 
-    it("never offers an identity-bearing row on hostname alone, even when both advertise a URL", async () => {
+    it("never offers an identity-bearing row on hostname alone", async () => {
       appRef = await buildApp();
-      const name = `h-${crypto.randomUUID()}`;
-      const stale = enroll(u(), name, 100);
-      const fresh = enroll(u(), name, 0);
-      const map = findPossibleDuplicates(appRef, (id) => (id === stale ? "offline" : "online"));
-      expect(map.has(fresh)).toBe(false);
-      expect(map.has(stale)).toBe(false);
-      await appRef.close();
-    });
-
-    it("leaves the stale row of a lost-state outbound-only agent alone: its re-enrolment is a new identity", async () => {
-      appRef = await buildApp();
-      const name = `h-${crypto.randomUUID()}`;
-      const mk = (ageSec: number) => {
-        const { hostId } = createPairedHost(appRef!, { hostname: name });
-        appRef!.db
-          .update(hosts)
-          .set({ createdAt: new Date(Date.now() - ageSec * 1000) })
-          .where(eq(hosts.id, hostId))
-          .run();
-        return hostId;
-      };
-      const stale = mk(100);
-      const fresh = mk(0);
+      const name = n();
+      const stale = enroll(name, 100);
+      const fresh = enroll(name, 0);
       expect(stale).not.toBe(fresh);
       // Both rows survive, and nothing is flagged or pruned on a hostname.
       expect(getHostRow(appRef, stale)).toBeDefined();
@@ -546,30 +489,20 @@ describe("host-registry", () => {
       await appRef.close();
     });
 
-    it("keeps two outbound-only agents with the same hostname on separate rows (#2636)", async () => {
+    it("never flags a row with a different hostname", async () => {
       appRef = await buildApp();
-      const name = `h-${crypto.randomUUID()}`;
-      const mk = (ageSec: number) => {
-        const { hostId } = createPairedHost(appRef!, { hostname: name });
-        appRef!.db
-          .update(hosts)
-          .set({ createdAt: new Date(Date.now() - ageSec * 1000) })
-          .where(eq(hosts.id, hostId))
-          .run();
-        return hostId;
-      };
-      const stale = mk(100);
-      const fresh = mk(0);
+      const stale = legacy(n(), 100);
+      const fresh = enroll(n(), 0);
       const map = findPossibleDuplicates(appRef, (id) => (id === stale ? "offline" : "online"));
       expect(map.has(fresh)).toBe(false);
       await appRef.close();
     });
 
-    it("does not flag two live agents sharing a URL", async () => {
+    it("does not flag rows that are both online", async () => {
       appRef = await buildApp();
-      const url = u();
-      const a = enroll(url, "x", 100);
-      const b = enroll(url, "x", 0);
+      const name = n();
+      const a = legacy(name, 100);
+      const b = enroll(name, 0);
       expect(findPossibleDuplicates(appRef, () => "online").has(b)).toBe(false);
       expect(findPossibleDuplicates(appRef, () => "online").has(a)).toBe(false);
       await appRef.close();
@@ -577,9 +510,9 @@ describe("host-registry", () => {
 
     it("does not offer a host with an active session", async () => {
       appRef = await buildApp();
-      const url = u();
-      const stale = enroll(url, "x", 100);
-      const fresh = enroll(url, "x", 0);
+      const name = n();
+      const stale = legacy(name, 100);
+      const fresh = enroll(name, 0);
       const [project] = appRef.db
         .insert(projects)
         .values({ name: "p", cwd: "/tmp/p", hostId: stale })
@@ -593,9 +526,9 @@ describe("host-registry", () => {
 
     it("clears the flag once the stale row is deleted", async () => {
       appRef = await buildApp();
-      const url = u();
-      const stale = enroll(url, "x", 100);
-      const fresh = enroll(url, "x", 0);
+      const name = n();
+      const stale = legacy(name, 100);
+      const fresh = enroll(name, 0);
       const health = (id: string) => (id === stale ? "offline" : "online");
       expect(findPossibleDuplicates(appRef, health).has(fresh)).toBe(true);
       deleteHost(appRef, stale);

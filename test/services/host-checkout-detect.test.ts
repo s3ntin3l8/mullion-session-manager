@@ -100,12 +100,10 @@ describe("host-checkout-detect", () => {
     macId = createPairedHost(app, {
       hostname: "mac",
       name: "mac",
-      baseUrl: "http://mac.test",
     }).hostId;
     boxId = createPairedHost(app, {
       hostname: "box",
       name: "box",
-      baseUrl: "http://box.test",
     }).hostId;
     tracker.recordSuccess(macId);
     tracker.recordSuccess(boxId);
@@ -278,13 +276,11 @@ describe("host-checkout-detect", () => {
       expect(await detectCheckouts(app, row(project.id))).toEqual([]);
 
       const down = {
-        id: createPairedHost(app, { hostname: "down", name: "down", baseUrl: "http://down.test" })
-          .hostId,
+        id: createPairedHost(app, { hostname: "down", name: "down" }).hostId,
       };
       discovery.set(down.id, [repo("app")]); // never contacted: no heartbeat yet
       const drained = {
-        id: createPairedHost(app, { hostname: "parked", name: "parked", baseUrl: "http://p.test" })
-          .hostId,
+        id: createPairedHost(app, { hostname: "parked", name: "parked" }).hostId,
       };
       app.hostHeartbeatTracker!.recordSuccess(drained.id);
       app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, drained.id)).run();
@@ -520,12 +516,10 @@ describe("host-checkout-detect", () => {
       enable(true);
       localProject("app");
       const down = {
-        id: createPairedHost(app, { hostname: "down", name: "down", baseUrl: "http://down.test" })
-          .hostId,
+        id: createPairedHost(app, { hostname: "down", name: "down" }).hostId,
       };
       const parked = {
-        id: createPairedHost(app, { hostname: "parked", name: "parked", baseUrl: "http://p.test" })
-          .hostId,
+        id: createPairedHost(app, { hostname: "parked", name: "parked" }).hostId,
       };
       app.hostHeartbeatTracker!.recordSuccess(parked.id);
       app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, parked.id)).run();

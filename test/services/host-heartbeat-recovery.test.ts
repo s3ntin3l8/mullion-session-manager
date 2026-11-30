@@ -65,7 +65,9 @@ function fakeHost(id: string) {
   return {
     id,
     name: id,
-    baseUrl: `http://${id}.example`,
+    // Swept: a machine identity with a saved contact (#3619 — no address).
+    hasMachineIdentity: true,
+    lastSeenAt: new Date(0),
     isLocal: false,
     createdAt: new Date(0),
     origin: "manual" as const,

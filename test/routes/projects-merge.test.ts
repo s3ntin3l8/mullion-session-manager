@@ -44,7 +44,6 @@ describe("project merge routes", () => {
     macId = createPairedHost(app, {
       hostname: "mac",
       name: "mac",
-      baseUrl: "http://mac.test",
     }).hostId;
     survivorId = localProject(app, tmp, "app", new Date("2024-01-01T00:00:00Z")).id;
     dupId = remoteProject(app, macId, "app-mac", "/Users/me/app", new Date("2025-01-01")).id;

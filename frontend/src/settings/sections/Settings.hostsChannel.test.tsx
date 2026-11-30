@@ -19,7 +19,6 @@ describe("Settings -> Hosts outbound channel status & unbind", () => {
       {
         id: "remote-1",
         name: "home-server",
-        baseUrl: "http://192.168.1.20:4000",
         isLocal: false,
         createdAt: "2026-01-01T00:00:00.000Z",
         health: "pending",

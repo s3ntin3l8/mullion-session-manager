@@ -83,8 +83,8 @@ describe("host pairing (issue #2449)", () => {
       platform: "darwin",
       name: "Mac mini",
     });
-    // Pairing success is not reachability: no URL was advertised.
-    expect(host.baseUrl).toBeNull();
+    // A host stores no address (#3619).
+    expect(host).not.toHaveProperty("baseUrl");
     const list = (await app.inject({ method: "GET", url: "/api/host-pairings" })).json();
     expect(list[0]).toMatchObject({ id: p.id, state: "paired", host_id: body.host_id });
     // The issued credential renews like any other machine credential.
@@ -267,9 +267,6 @@ describe("host pairing (issue #2449)", () => {
             200,
           );
         }
-        // A matching request with a bad baseUrl (400) is not a failure either.
-        const bad = issueHostPairingCode(app);
-        expect((await redeem(bad.code, { baseUrl: "ftp://x" })).statusCode).toBe(400);
         // Still blocked for non-matching traffic, with the same single window.
         expect((await redeem("ef".repeat(32))).statusCode).toBe(429);
       });
@@ -413,26 +410,20 @@ describe("host pairing (issue #2449)", () => {
     expect((await redeem(p.code, { capabilities: ["xcode", "docker"] })).statusCode).toBe(200);
   });
 
-  it("redeems with a tailnet 100.x baseUrl only with MULLION_ALLOW_TAILNET_HOSTS; IMDS stays blocked", async () => {
-    const tailnet = { baseUrl: "http://100.101.102.103:4000" };
-    const off = await create();
-    expect((await redeem(off.code, tailnet)).statusCode).toBe(400);
-
-    process.env.MULLION_ALLOW_TAILNET_HOSTS = "true";
-    try {
-      await app.close();
-      app = await buildApp();
-      const on = await create();
-      expect((await redeem(on.code, { baseUrl: "http://169.254.169.254" })).statusCode).toBe(400);
-      expect((await redeem(on.code, tailnet)).statusCode).toBe(200);
-    } finally {
-      delete process.env.MULLION_ALLOW_TAILNET_HOSTS;
-    }
+  // Issue #3619 — a host stores no address: an agent that still sends one
+  // pairs anyway, and the field is ignored.
+  it("accepts and ignores a baseUrl an older agent still sends", async () => {
+    const p = await create();
+    const res = await redeem(p.code, { baseUrl: "http://169.254.169.254" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).not.toHaveProperty("session_secret");
+    const host = listHosts(app).find((h) => h.id === res.json().host_id)!;
+    expect(host).not.toHaveProperty("baseUrl");
+    expect(host.needsRepair).toBe(false);
   });
 
   it("validates the redeem body", async () => {
     const p = await create();
-    expect((await redeem(p.code, { baseUrl: "ftp://x" })).statusCode).toBe(400);
     expect(
       (await app.inject({ method: "POST", url: "/api/internal/pair", payload: { code: p.code } }))
         .statusCode,

@@ -31,7 +31,7 @@ describe("hosts route (issue #26)", () => {
     const res = await app.inject({ method: "GET", url: "/api/hosts" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual([
-      expect.objectContaining({ id: "local", isLocal: true, baseUrl: null }),
+      expect.objectContaining({ id: "local", isLocal: true, needsRepair: false }),
     ]);
     // The raw response body must never contain a token field at all.
     expect(res.body).not.toMatch(/authToken/i);
@@ -187,11 +187,10 @@ describe("hosts route (issue #26)", () => {
     });
     expect(parked.statusCode).toBe(200);
 
-    // The row is otherwise untouched: same baseUrl, same origin. Parking is not a teardown and not a rename.
+    // The row is otherwise untouched: same name, same origin. Parking is not a teardown and not a rename.
     const listed = await app.inject({ method: "GET", url: "/api/hosts" });
     const host = listed.json().find((h: { id: string }) => h.id === hostId);
     expect(host.drained).toBe(true);
-    expect(host.baseUrl).toBe("http://127.0.0.1:1");
     expect(host.origin).toBe("manual");
     await app.close();
   });
@@ -348,135 +347,6 @@ describe("hosts route (issue #26)", () => {
     await app.close();
   });
 
-  it("invalidates the CAPACITY cache when a host's baseUrl/token is rotated via PATCH", async () => {
-    // Numbers measured against the OLD baseUrl describe a different agent.
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "box-2c",
-      baseUrl: "http://127.0.0.1:4004",
-      token: "t",
-    });
-    const { id } = created.json();
-    app.hostCapacityTracker?.record(id, {
-      platform: "linux",
-      logicalCores: 4,
-      loadAverage1m: 0,
-      memory: { totalBytes: 1, freeBytes: 1 },
-      sessions: { tracked: 0, alive: 0 },
-    });
-    expect(app.hostCapacityTracker?.get(id)).toBeDefined();
-
-    await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { baseUrl: "http://127.0.0.1:4009" },
-    });
-    expect(app.hostCapacityTracker?.get(id)).toBeUndefined();
-    await app.close();
-  });
-
-  it("rejects a non-http(s) baseUrl on PATCH", async () => {
-    const app = await buildApp();
-    const { id } = await seedHost(app, {
-      name: "bad",
-      baseUrl: "http://127.0.0.1:4001",
-      token: "t",
-    });
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { baseUrl: "not-a-url" },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
-  });
-
-  it("rejects a baseUrl pointed at cloud instance metadata / link-local (Hermes review, PR #34)", async () => {
-    const app = await buildApp();
-    const { id } = await seedHost(app, {
-      name: "ssrf",
-      baseUrl: "http://127.0.0.1:4001",
-      token: "t",
-    });
-    for (const baseUrl of ["http://169.254.169.254", "http://100.64.0.1:8080"]) {
-      const res = await app.inject({
-        method: "PATCH",
-        url: `/api/hosts/${id}`,
-        payload: { baseUrl },
-      });
-      expect(res.statusCode).toBe(400);
-    }
-    await app.close();
-  });
-
-  it("rejects an IPv6 link-local or AWS IMDS baseUrl (Hermes review, PR #34)", async () => {
-    const app = await buildApp();
-    const { id } = await seedHost(app, {
-      name: "ssrf-v6",
-      baseUrl: "http://127.0.0.1:4001",
-      token: "t",
-    });
-    for (const baseUrl of ["http://[fe80::1]", "http://[fd00:ec2::254]"]) {
-      const res = await app.inject({
-        method: "PATCH",
-        url: `/api/hosts/${id}`,
-        payload: { baseUrl },
-      });
-      expect(res.statusCode).toBe(400);
-    }
-    await app.close();
-  });
-
-  it("rejects an IPv4-mapped IPv6 literal pointed at IMDS/link-local (Hermes review, PR #34)", async () => {
-    const app = await buildApp();
-    const { id } = await seedHost(app, {
-      name: "ssrf-mapped-v6",
-      baseUrl: "http://127.0.0.1:4001",
-      token: "t",
-    });
-    for (const baseUrl of ["http://[::ffff:169.254.169.254]", "http://[::ffff:100.64.0.1]"]) {
-      const res = await app.inject({
-        method: "PATCH",
-        url: `/api/hosts/${id}`,
-        payload: { baseUrl },
-      });
-      expect(res.statusCode).toBe(400);
-    }
-    await app.close();
-  });
-
-  it("still allows a loopback baseUrl (admin-trust boundary, not a link-local block)", async () => {
-    const app = await buildApp();
-    const { id } = await seedHost(app, {
-      name: "loopback",
-      baseUrl: "http://127.0.0.1:4001",
-      token: "t",
-    });
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { baseUrl: "http://127.0.0.1:4002" },
-    });
-    expect(res.statusCode).toBe(200);
-    await app.close();
-  });
-
-  it("still allows IPv6 loopback too, consistent with IPv4 loopback being allowed", async () => {
-    const app = await buildApp();
-    const { id } = await seedHost(app, {
-      name: "loopback-v6",
-      baseUrl: "http://127.0.0.1:4001",
-      token: "t",
-    });
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { baseUrl: "http://[::1]:4001" },
-    });
-    expect(res.statusCode).toBe(200);
-    await app.close();
-  });
-
   it("404s patching an unknown host", async () => {
     const app = await buildApp();
     const res = await app.inject({
@@ -533,39 +403,6 @@ describe("hosts route (issue #26)", () => {
     await app.close();
   });
 
-  it("invalidates the heartbeat tracker's entry when a host's baseUrl/token is rotated via PATCH", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "box-2b",
-      baseUrl: "http://127.0.0.1:4002",
-      token: "t",
-    });
-    const { id } = created.json();
-
-    app.hostHeartbeatTracker?.recordSuccess(id);
-    expect(app.hostHeartbeatTracker?.getHealth(id).status).toBe("online");
-
-    // A renamed-only PATCH (no baseUrl/token change) must NOT invalidate —
-    // the old health verdict is still measuring the same URL.
-    await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { name: "renamed-only" },
-    });
-    expect(app.hostHeartbeatTracker?.getHealth(id).status).toBe("online");
-
-    // A baseUrl change invalidates — the old verdict measured a different
-    // URL and no longer means anything.
-    await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { baseUrl: "http://127.0.0.1:4009" },
-    });
-    expect(app.hostHeartbeatTracker?.getHealth(id).status).toBe("pending");
-
-    await app.close();
-  });
-
   // Issue #213 cross-host capture — proves the wiring (this route calls the
   // decorator with the right args), not remote-event-subscriber.ts's own
   // reconcile behavior (already covered by
@@ -581,36 +418,6 @@ describe("hosts route (issue #26)", () => {
     await seedHostResponse(app, { name: "box-3", baseUrl: "http://127.0.0.1:4003", token: "t" });
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith();
-
-    await app.close();
-  });
-
-  it("force-reconnects the events subscription when a host's baseUrl/token is rotated via PATCH", async () => {
-    const app = await buildApp();
-    await app.ready();
-    const created = await seedHostResponse(app, {
-      name: "box-4",
-      baseUrl: "http://127.0.0.1:4004",
-      token: "t",
-    });
-    const { id } = created.json();
-    const spy = vi.spyOn(app, "reconfigureRemoteEventSubscriptions").mockImplementation(() => {});
-
-    // Rename-only must NOT force a reconnect — same "no baseUrl/token
-    // change" gate the heartbeat-invalidation test above exercises.
-    await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { name: "renamed-only" },
-    });
-    expect(spy).not.toHaveBeenCalled();
-
-    await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { baseUrl: "http://127.0.0.1:4009" },
-    });
-    expect(spy).toHaveBeenCalledWith({ forceReconnect: [id] });
 
     await app.close();
   });
@@ -1505,7 +1312,7 @@ describe("hosts route (issue #26)", () => {
       ] as const) {
         const res = await app.inject({ method, url });
         expect(res.statusCode, `${method} ${url}`).toBe(409);
-        expect(res.json().message).toMatch(/hasn't registered yet/);
+        expect(res.json().message).toMatch(/no machine identity — re-pair it/);
       }
       await app.close();
     });
@@ -1528,7 +1335,6 @@ describe("hosts route (issue #26)", () => {
       const app = await buildApp();
       const manual = await seedHost(app, { name: "manual-token-host" });
       const enrolled = createPairedHost(app, {
-        baseUrl: "http://10.0.0.7:4000",
         hostname: "box-7",
       });
       const before = getHostRow(app, manual.id);

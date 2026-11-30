@@ -665,7 +665,6 @@ export interface HostsSlice {
     // terminated.
     patch: Partial<{
       name: string;
-      baseUrl: string | null;
       drained: boolean;
       role: HostEditableRole;
     }>,

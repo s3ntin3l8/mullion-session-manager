@@ -294,7 +294,6 @@ describe("POST /api/bundle-sync/remove", () => {
         id: createPairedHost(app, {
           hostname: "agent-1",
           name: "agent-1",
-          baseUrl: "http://agent-1.example:4000",
         }).hostId,
       };
       bindChannelHost(app, host.id);
@@ -330,7 +329,6 @@ describe("POST /api/bundle-sync/remove", () => {
         id: createPairedHost(app, {
           hostname: "unreachable-agent",
           name: "unreachable-agent",
-          baseUrl: "http://nope.example:4000",
         }).hostId,
       };
       bindChannelHost(app, host.id);
@@ -421,14 +419,12 @@ describe("POST /api/bundle-sync/remove", () => {
         id: createPairedHost(app, {
           hostname: "bad-agent",
           name: "bad-agent",
-          baseUrl: "http://nope.example:4000",
         }).hostId,
       };
       const goodHost = {
         id: createPairedHost(app, {
           hostname: "good-agent",
           name: "good-agent",
-          baseUrl: "http://good-agent.example:4000",
         }).hostId,
       };
       const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
@@ -492,7 +488,6 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
       id: createPairedHost(app, {
         hostname: "agent-1",
         name: "agent-1",
-        baseUrl: "http://agent-1.example:4000",
       }).hostId,
     };
     bindChannelHost(app, host.id);
@@ -555,7 +550,6 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
       id: createPairedHost(app, {
         hostname: "agent-1",
         name: "agent-1",
-        baseUrl: "http://agent-1.example:4000",
       }).hostId,
     };
     bindChannelHost(app, host.id);
@@ -592,7 +586,6 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
       id: createPairedHost(app, {
         hostname: "agent-1",
         name: "agent-1",
-        baseUrl: "http://agent-1.example:4000",
       }).hostId,
     };
     bindChannelHost(app, host.id);
@@ -628,7 +621,6 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
       id: createPairedHost(app, {
         hostname: "agent-1",
         name: "agent-1",
-        baseUrl: "http://agent-1.example:4000",
       }).hostId,
     };
     bindChannelHost(app, host.id);
@@ -657,7 +649,6 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
       id: createPairedHost(app, {
         hostname: "unreachable-agent",
         name: "unreachable-agent",
-        baseUrl: "http://nope.example:4000",
       }).hostId,
     };
     bindChannelHost(app, host.id);

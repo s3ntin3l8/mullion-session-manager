@@ -1002,6 +1002,13 @@
       "when": 1795893390610,
       "tag": "0142_flowery_pete_wisdom",
       "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "6",
+      "when": 1796013045003,
+      "tag": "0143_red_khan",
+      "breakpoints": true
     }
   ]
 }

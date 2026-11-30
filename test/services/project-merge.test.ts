@@ -78,7 +78,6 @@ describe("project-merge", () => {
     macId = createPairedHost(app, {
       hostname: "mac",
       name: "mac",
-      baseUrl: "http://mac.test",
     }).hostId;
     survivorId = localProject(app, tmp, "app", OLD).id;
     dupCwd = "/Users/me/app";
