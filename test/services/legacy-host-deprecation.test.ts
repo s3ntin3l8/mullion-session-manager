@@ -10,6 +10,7 @@ import { setDotenvPathForTests } from "../../src/plugins/env.js";
 import { createPairedHost, revokeMachineIdentity } from "../../src/services/host-registry.js";
 import {
   hostsNeedingRepairWarning,
+  LEGACY_ALLOW_TAILNET_HOSTS_NOTICE,
   LEGACY_ENROLLMENT_SECRET_WARNING,
   legacyHostDeprecationNotices,
   resetLegacyHostDeprecationNotices,
@@ -98,6 +99,37 @@ describe("the removed legacy host boot notice (issue #3535)", () => {
       }
     });
     expect(lines.filter((line) => line.includes("MULLION_ENROLLMENT_SECRET"))).toHaveLength(0);
+  });
+});
+
+// Issue #3619 — MULLION_ALLOW_TAILNET_HOSTS only widened the SSRF check on a
+// host's address, which is gone; a leftover setting is ignored, and said so once.
+describe("the removed MULLION_ALLOW_TAILNET_HOSTS boot notice (issue #3619)", () => {
+  afterEach(() => {
+    delete process.env.MULLION_ALLOW_TAILNET_HOSTS;
+  });
+
+  it("warns exactly once at startup when it is still set", async () => {
+    process.env.MULLION_ALLOW_TAILNET_HOSTS = "true";
+    const lines = await captureLogLines(async () => {
+      const app = await buildApp();
+      try {
+        expect([...legacyHostDeprecationNotices()]).toEqual([LEGACY_ALLOW_TAILNET_HOSTS_NOTICE]);
+      } finally {
+        await app.close();
+      }
+    });
+    expect(
+      lines.filter((line) => line.includes("MULLION_ALLOW_TAILNET_HOSTS is set")),
+    ).toHaveLength(1);
+  });
+
+  it("never warns when it is not set", async () => {
+    const lines = await captureLogLines(async () => {
+      const app = await buildApp();
+      await app.close();
+    });
+    expect(lines.filter((line) => line.includes("MULLION_ALLOW_TAILNET_HOSTS"))).toHaveLength(0);
   });
 });
 

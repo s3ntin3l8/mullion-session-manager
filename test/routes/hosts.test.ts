@@ -6,7 +6,7 @@ import Fastify from "fastify";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { appVersion } from "../../src/routes/server-info.js";
-import { PER_HOST_TOKEN_REMOVED } from "../../src/routes/hosts.js";
+import { HOST_ADDRESS_REMOVED, PER_HOST_TOKEN_REMOVED } from "../../src/routes/hosts.js";
 import { createPairedHost, getHostRow } from "../../src/services/host-registry.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
 import { connectTestChannel, seedHost, seedHostResponse } from "../helpers/hosts.js";
@@ -400,6 +400,33 @@ describe("hosts route (issue #26)", () => {
     expect(renamed.statusCode).toBe(200);
     expect(renamed.json()).toMatchObject({ name: "box-2-renamed" });
     expect(renamed.json()).not.toHaveProperty("hasToken");
+    await app.close();
+  });
+
+  // Issue #3619 — a host stores no address. An old client's PATCH that still
+  // carries one is answered 400 when the address is all it carries (never a
+  // 500 from an empty update), and still renames when it carries a name too.
+  it("ignores a stale baseUrl on PATCH and refuses one with nothing else", async () => {
+    const app = await buildApp();
+    const created = await seedHostResponse(app, { name: "box-3", token: "t" });
+    const { id } = created.json();
+    const before = getHostRow(app, id);
+
+    for (const payload of [{ baseUrl: "http://10.0.0.9:4000" }, { baseUrl: null }]) {
+      const patched = await app.inject({ method: "PATCH", url: `/api/hosts/${id}`, payload });
+      expect(patched.statusCode).toBe(400);
+      expect(patched.json().message).toBe(HOST_ADDRESS_REMOVED);
+    }
+    expect(getHostRow(app, id)).toEqual(before);
+
+    const renamed = await app.inject({
+      method: "PATCH",
+      url: `/api/hosts/${id}`,
+      payload: { name: "box-3-renamed", baseUrl: "http://10.0.0.9:4000" },
+    });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json()).toMatchObject({ name: "box-3-renamed" });
+    expect(renamed.json()).not.toHaveProperty("baseUrl");
     await app.close();
   });
 
@@ -1326,7 +1353,7 @@ describe("hosts route (issue #26)", () => {
         payload: { name: "p", cwd: "/tmp/p", hostId: created.id },
       });
       expect(res.statusCode).toBe(400);
-      expect(res.json().message).toMatch(/hasn't registered yet/);
+      expect(res.json().message).toMatch(/has no machine identity — re-pair it/);
       await app.close();
     });
 

@@ -517,7 +517,7 @@ describe("projects route", () => {
       },
     });
     expect(rejected.statusCode).toBe(400);
-    expect(rejected.json().message).toMatch(/hasn't registered yet/i);
+    expect(rejected.json().message).toMatch(/has no machine identity — re-pair it/i);
     await app.close();
     fs.rmSync(cwd, { recursive: true, force: true });
   });

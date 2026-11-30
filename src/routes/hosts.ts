@@ -54,12 +54,21 @@ interface UpdateHostBody {
   // stripped by Fastify's removeAdditional: a host's credential comes from
   // pairing, never from an edit.
   token?: unknown;
+  // Issue #3619 — a host stores no address. Declared only so the handler can
+  // drop it itself: stripped silently, a body carrying nothing else would
+  // reach updateHost with nothing to set.
+  baseUrl?: unknown;
   // Issue #1725 / roadmap 8.11 — park this host: it takes no new work.
   // A flag, not an action — nothing is terminated.
   drained?: boolean;
   // Issue #2239 — worker | burst. "main" is the primary's, fixed.
   role?: HostEditableRole;
 }
+
+// Issue #3619 — the answer to a PATCH whose only field is the removed address.
+export const HOST_ADDRESS_REMOVED =
+  "a host stores no address: it connects over its outbound channel " +
+  "(Re-pair it in Settings → Hosts if it cannot connect)";
 
 // Issue #3617 — the answer to a PATCH that still sends a per-host token.
 export const PER_HOST_TOKEN_REMOVED =
@@ -73,8 +82,10 @@ const updateHostSchema = {
     minProperties: 1,
     properties: {
       name: { type: "string", minLength: 1 },
-      // Issue #3619 — `baseUrl` is gone: a host stores no address. An old
-      // client that still sends one has it stripped by removeAdditional.
+      // Issue #3619 — `baseUrl` is gone: a host stores no address. Accepted
+      // by the schema so the handler ignores it (an old client's edit still
+      // renames) and refuses a body that carries nothing else.
+      baseUrl: {},
       // Issue #3617 — accepted by the schema only so the handler can refuse it.
       token: {},
       // Issue #1725 — the drain flag (park the host / un-park it). A new
@@ -265,6 +276,12 @@ export async function hostsRoute(app: FastifyInstance) {
       if (request.body.token !== undefined) {
         return reply.badRequest(PER_HOST_TOKEN_REMOVED);
       }
+      // Issue #3619 — drop the removed address; with nothing left to set the
+      // update would otherwise fail inside drizzle (`No values to set`, a 500).
+      const { baseUrl: _baseUrl, ...body } = request.body;
+      if (Object.keys(body).length === 0) {
+        return reply.badRequest(HOST_ADDRESS_REMOVED);
+      }
       // Issue #1725 — the DRAIN flag is a placement decision, not an edit of
       // the local host's identity, and it is the one thing about the primary
       // an operator needs to be able to change: parking the primary is how
@@ -274,12 +291,12 @@ export async function hostsRoute(app: FastifyInstance) {
       // carries a name would otherwise apply it to the primary as well —
       // renaming the primary is exactly the edit this host refuses.
       if (id === LOCAL_HOST_ID) {
-        const keys = Object.keys(request.body);
+        const keys = Object.keys(body);
         if (keys.length !== 1 || keys[0] !== "drained") {
           return reply.badRequest("the local host cannot be edited");
         }
       }
-      const updated = updateHost(app, id, request.body);
+      const updated = updateHost(app, id, body);
       if (!updated) return reply.notFound();
       return updated;
     },

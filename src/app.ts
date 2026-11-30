@@ -104,6 +104,7 @@ import { registerDispatchCleanup } from "./services/task-dispatch.js";
 import {
   warnHostsNeedingRepairAtBoot,
   warnLegacyAgentTokenAtBoot,
+  warnLegacyAllowTailnetHostsAtBoot,
   warnLegacyEnrollmentSecretAtBoot,
 } from "./services/legacy-host-deprecation.js";
 import { identityStatePath, loadAgentIdentity } from "./services/agent-identity.js";
@@ -128,6 +129,8 @@ export async function buildApp() {
   warnLegacyEnrollmentSecretAtBoot(app, dotenvOverrides);
   // Issue #3618 — the static agent token is gone; a leftover line is ignored.
   warnLegacyAgentTokenAtBoot(app, dotenvOverrides);
+  // Issue #3619 — the tailnet opt-in only widened the (removed) host URL check.
+  warnLegacyAllowTailnetHostsAtBoot(app, dotenvOverrides);
 
   // Multi-host support (issue #26). "primary" (default) is today's full
   // single-process app, unchanged below. "agent" is a lightweight, DB-less

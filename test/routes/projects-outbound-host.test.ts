@@ -51,7 +51,7 @@ describe("project creation on an outbound-only host (#2636)", () => {
       payload: { name: "pend", cwd: "/srv/p", hostId: pendingId },
     });
     expect(rejected.statusCode).toBe(400);
-    expect(rejected.json().message).toMatch(/hasn't registered yet/i);
+    expect(rejected.json().message).toMatch(/has no machine identity — re-pair it/i);
     await app.close();
   });
 });

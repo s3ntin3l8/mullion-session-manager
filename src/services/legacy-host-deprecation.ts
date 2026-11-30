@@ -83,6 +83,28 @@ export function warnLegacyAgentTokenAtBoot(
   emitOnce(app, LEGACY_AGENT_TOKEN_NOTICE);
 }
 
+/** What the primary logs at startup when the removed tailnet opt-in is still set. */
+export const LEGACY_ALLOW_TAILNET_HOSTS_NOTICE =
+  "MULLION_ALLOW_TAILNET_HOSTS is set, but it has been removed and is ignored — " +
+  "a host stores no address, so there is no host URL left to check. Remove the line from .env.";
+
+/**
+ * Issue #3619 — boot-time notice when the removed MULLION_ALLOW_TAILNET_HOSTS
+ * is still present in the `.env` file or process environment. It only widened
+ * the SSRF check on a host's address, which no longer exists; the key is gone
+ * from `src/plugins/env.ts`, so a leftover line is ignored and this says why.
+ */
+export function warnLegacyAllowTailnetHostsAtBoot(
+  app: FastifyInstance,
+  dotenvOverrides: NodeJS.Dict<string>,
+): void {
+  if (app.config.MULLION_ROLE === "agent") return;
+  const value =
+    dotenvOverrides.MULLION_ALLOW_TAILNET_HOSTS ?? process.env.MULLION_ALLOW_TAILNET_HOSTS ?? "";
+  if (value.trim() === "") return;
+  emitOnce(app, LEGACY_ALLOW_TAILNET_HOSTS_NOTICE);
+}
+
 /** What the primary logs at startup when `count` hosts need re-pairing. */
 export function hostsNeedingRepairWarning(count: number): string {
   return (

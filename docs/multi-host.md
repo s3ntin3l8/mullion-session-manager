@@ -62,13 +62,13 @@ no token of any kind:
 ```bash
 MULLION_ROLE=agent
 MULLION_PRIMARY_URL=https://primary.example.com
-MULLION_AGENT_ADVERTISE_URL=http://192.168.1.20:4000   # optional; leave unset for an outbound-only agent (below)
-MULLION_AGENT_NAME=home-server                          # optional; defaults to the hostname
+MULLION_AGENT_NAME=home-server   # optional; defaults to the hostname
 ```
 
 An agent needs **no advertised URL and no inbound port**: it dials the primary
 (see [Outbound-only agents](#outbound-only-agents-no-advertised-url-or-inbound-port)).
-Set `MULLION_AGENT_ADVERTISE_URL` only for a primary that must dial this agent.
+The primary never dials an agent, so `MULLION_AGENT_ADVERTISE_URL` changes
+nothing it does (an agent still reports it at registration, and it is ignored).
 
 > **Use `https://` for `MULLION_PRIMARY_URL` outside a trusted network.** The
 > outbound agent channel (`/ws/agent-channel`) sends the machine credential in
@@ -1344,9 +1344,7 @@ does not report simulator support — update its agent."`. For `platform: "ios"`
   (`bufferedAmount`), the proxy drops delta data frames, waits for a keyframe,
   and sends `{"type":"requestKeyframe"}` upstream (retrying on a stall timer).
   The socket rides the host's outbound agent channel as the `device` stream
-  (#3273) when the host negotiated `channel-streams`, and the agent's
-  advertised address otherwise; before #3273 a host reachable only over the
-  channel could not serve it at all.
+  (#3273); it is the only path, since the primary never dials an agent.
 - **No relay step hangs silently (#3526).** Each step is bounded and ends in an
   `{"type":"error","message":…}` to the panel and a warning in the primary's
   log naming `hostId` and `deviceId`: the get-or-create (10 s), the upstream's
@@ -1805,13 +1803,13 @@ not ask the agent every request. The cache never answers a miss: a cwd the
 cached list does not mention is re-checked against the agent before it is
 refused, so a worktree created seconds ago is still accepted. The listing is
 dropped when Mullion itself changes a worktree on that host, and when the
-host's address or credentials change (a listing fetched under the old ones may
-come from a different agent). Failures are not cached.
+host's credentials change (a listing fetched under the old ones may come from
+a different agent). Failures are not cached.
 
 Errors map to HTTP as `invalid_context` (including an agent 4xx about the
 session's directory, e.g. outside its `PROJECTS_ROOTS`) → 400,
-`host_unavailable` (host not registered, no address, unreachable, rejecting our
-agent token with 401/403, or the directory can't be verified) → 503,
+`host_unavailable` (host unknown or without a machine identity, unreachable,
+rejecting the request with 401/403, or the directory can't be verified) → 503,
 `unsupported` (agent too old to list worktrees, a 404) → 501. The per-session git
 status targets read the recorded cwd as is (`trustSessionCwd`) because they
 validate it themselves; the host is still the session's own.
@@ -2170,11 +2168,11 @@ sweeps, then marks the host degraded with the reason "channel saturated"
 (`healthReason`), so hung transfers cannot hold a dead host looking alive.
 A bound host whose channel is down is skipped by the event, relay and ssh-agent
 fan-outs (debug log, no warning), and they reconnect immediately when the
-channel comes up, for hosts with an address as well as outbound-only ones.
+channel comes up.
 
 **Transfer ceiling (#2674).** Over the channel a file upload or download, and a
-preview response, is capped at **64 MiB** (the inbound path allows up to
-`FILE_TRANSFER_MAX_BYTES`). This is a decision, not a gap to be closed later:
+preview response, is capped at **64 MiB** (a local transfer is bounded by
+`FILE_TRANSFER_MAX_BYTES` alone). This is a decision, not a gap to be closed later:
 the agent replays each operation through its own Fastify instance, and raising
 the ceiling would mean a bespoke streaming path for every transfer route. A
 transfer over the cap is refused **413** by `RemoteHostClient` with a message
