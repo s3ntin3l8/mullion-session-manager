@@ -2334,7 +2334,7 @@ lint** check (e.g. `wagoid/commitlint-github-action` on repos that adopted
 it after #761/#1037) is now self-healed rather than left `unstable`. The
 shape — a check name like `lint-pr-title` / `commitlint` / `pr-title` / etc.
 failing on a task's PR — is recognized by
-`task-reconciler.ts`'s `attemptSelfHealPrTitle` at **two** call sites, not
+`task-pr-title-heal.ts`'s `attemptSelfHealPrTitle` at **two** call sites, not
 one: the auto-approve gate's own red-required-check return path (ahead of
 the ordinary "return to worker" flow, so a title-lint failure doesn't burn
 an auto-return round) and the merge sweep's `unstable` handling above.

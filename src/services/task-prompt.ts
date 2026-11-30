@@ -1695,7 +1695,11 @@ export function buildCiFailurePrompt(
         `Write one short paragraph naming the check and saying why to ${opts.ciUnfixablePath} ` +
         "(outside the worktree, so it does not dirty it), then finish your turn. Mullion will " +
         "stop re-running it and tell a human exactly what you wrote. Use this only when no " +
-        "change to this PR could fix the check."
+        "change to this PR could fix the check. A flaky run is not unfixable: when the failure " +
+        "is in code your diff does not touch and looks like the runner, not the code (empty " +
+        "output, a lost or cancelled runner, console or network errors from the machine), " +
+        "finish without a change and without writing that file. Mullion re-runs the failed " +
+        "jobs itself and only then asks a human."
       : "") +
     (opts.rereviewRequestPath
       ? "\n\nThis work was already reviewed and approved, and a fix for CI is not " +

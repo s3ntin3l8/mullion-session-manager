@@ -69,6 +69,8 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
   getPullRequestByNumber: mockGetPullRequestByNumber,
   rerunFailedJobs: mockRerunFailedJobs,
   createPullRequestReview: mockCreatePullRequestReview,
+  // A green head walks on into the PR-comment return: no threads, no network.
+  fetchPullRequestReviewThreads: vi.fn().mockResolvedValue({ threads: [], truncated: false }),
 }));
 vi.mock("../../src/services/github.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -652,6 +654,91 @@ describe("red CI on a head the worker was already returned for", () => {
       expect(body).toContain("other/repo#\u200B101");
       expect(body).toContain("@\u200Boctocat");
       expect(body).toContain("@\u200Borg/team");
+
+      await app.close();
+    });
+  });
+
+  describe("a parked red check that has since gone green on the same head", () => {
+    // Inconclusive, so the tick stops at the verdict gate instead of approving:
+    // these tests are about the park, not what the approve path does next.
+    const parked = (reason: "ci-unfixable" | "ci-still-red", head = HEAD_SHA) => ({
+      ciReturnHeadSha: HEAD_SHA,
+      autoReturnCapAnnouncedAt: new Date(),
+      needsHumanReason: reason,
+      ciHoldNote: "test-windows",
+      lastReviewedHeadSha: head,
+      lastReviewVerdict: "inconclusive" as const,
+    });
+
+    beforeEach(() => {
+      mockFetchRunsForHeadChecked.mockResolvedValue({ ok: true, runs: workflowRun("success") });
+    });
+
+    it.each(["ci-unfixable", "ci-still-red"] as const)(
+      "lifts a %s park once every check on the parked head passed",
+      async (reason) => {
+        const app = await buildApp();
+        const taskId = await createCandidate(app, parked(reason));
+        mockFetchCheckRunsForHead.mockResolvedValue([
+          { name: "test-windows", conclusion: "success", url: runUrl(4242) },
+          { name: "visual", conclusion: "skipped" },
+        ]);
+
+        await reconcileTasks(app);
+
+        const row = getTask(app, taskId);
+        expect(row.status).toBe("reviewing");
+        expect(row.needsHumanReason).toBeNull();
+        expect(row.ciHoldNote).toBeNull();
+        expect(row.autoReturnCapAnnouncedAt).toBeNull();
+        expect(mockRerunFailedJobs).not.toHaveBeenCalled();
+        expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
+
+        await app.close();
+      },
+    );
+
+    it("keeps the park while a re-run is still in flight", async () => {
+      const app = await buildApp();
+      const taskId = await createCandidate(app, parked("ci-unfixable"));
+      mockFetchCheckRunsForHead.mockResolvedValue([
+        { name: "test-windows", conclusion: null, url: runUrl(4242) },
+      ]);
+
+      await reconcileTasks(app);
+
+      const row = getTask(app, taskId);
+      expect(row.needsHumanReason).toBe("ci-unfixable");
+      expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
+
+      await app.close();
+    });
+
+    it("keeps the park when a check on the head was cancelled, not passed", async () => {
+      const app = await buildApp();
+      const taskId = await createCandidate(app, parked("ci-still-red"));
+      mockFetchCheckRunsForHead.mockResolvedValue([
+        { name: "test-windows", conclusion: "cancelled", url: runUrl(4242) },
+      ]);
+
+      await reconcileTasks(app);
+
+      expect(getTask(app, taskId).needsHumanReason).toBe("ci-still-red");
+
+      await app.close();
+    });
+
+    it("leaves a park made on another head to the human-push re-arm", async () => {
+      const app = await buildApp();
+      const taskId = await createCandidate(app, parked("ci-unfixable", "sha-older-head"));
+      mockFetchCheckRunsForHead.mockResolvedValue([
+        { name: "test-windows", conclusion: "success", url: runUrl(4242) },
+      ]);
+
+      await reconcileTasks(app);
+
+      expect(getTask(app, taskId).needsHumanReason).not.toBe(null);
 
       await app.close();
     });
