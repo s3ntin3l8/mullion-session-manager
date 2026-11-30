@@ -8,7 +8,9 @@ import { applySettingsPatch } from "../../src/services/settings.js";
 import { clearHermesKey, setHermesKey } from "../../src/services/hermes-integration.js";
 import {
   adoptLedgerRun,
+  dropAdoptedRunIfUnwaited,
   findHeadMarkerRun,
+  registerReviewWaiter,
   getReviewRunById,
   getReviewRunForPr,
   listHermesReviews,
@@ -418,6 +420,47 @@ describe("hermes review relay — ledger marker", () => {
         record.lastRunStatus = "running";
         expect(adopt()).toBe(record);
         expect(getReviewRunById("run_wf")?.lastRunStatus).toBe("running");
+      });
+
+      it("lives only as long as a wait on it, restoring the run it displaced", async () => {
+        await requestHermesReview(app, PR); // run_1, a relay run on an older head
+        adopt();
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_wf");
+        const release = registerReviewWaiter("run_wf");
+        dropAdoptedRunIfUnwaited("run_wf"); // still waited on: kept
+        expect(getReviewRunById("run_wf")).not.toBeNull();
+        release();
+        expect(getReviewRunById("run_wf")).toBeNull();
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_1");
+        // With nothing displaced, the PR has no run again.
+        resetHermesReviewState();
+        adopt();
+        registerReviewWaiter("run_wf")();
+        expect(getReviewRunForPr("acme", "widgets", 7)).toBeNull();
+        dropAdoptedRunIfUnwaited("nope"); // unknown: nothing to do
+      });
+
+      it("becomes the requester's run when a request replays it", async () => {
+        adopt();
+        const dispatch = fetchMock.getMockImplementation() as (
+          url: string,
+          init?: RequestInit,
+        ) => Promise<Response>;
+        fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+          url === `${API}/v1/runs`
+            ? Promise.resolve(
+                new Response(JSON.stringify({ run_id: "run_wf", status: "running" }), {
+                  status: 202,
+                }),
+              )
+            : dispatch(url, init),
+        );
+        await requestHermesReview(app, { ...PR, sessionId: 5 });
+        const record = getReviewRunById("run_wf");
+        expect(record).toMatchObject({ sessionId: 5 });
+        expect(record?.adopted).toBeUndefined();
+        registerReviewWaiter("run_wf")();
+        expect(getReviewRunById("run_wf")).not.toBeNull();
       });
 
       it("leaves a run the index already knows alone", async () => {

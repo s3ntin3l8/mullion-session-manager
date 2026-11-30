@@ -577,14 +577,17 @@ function trackRun(incoming: ReviewRunRecord): void {
   // its original dispatch time (or the landed-review check would ignore a
   // review that posted before the replay).
   const existing = runsById.get(incoming.runId);
-  const record = existing
-    ? {
-        ...incoming,
-        sessionId: existing.sessionId,
-        dispatchedAt: existing.dispatchedAt,
-        marker: incoming.marker ?? existing.marker,
-      }
-    : incoming;
+  // An adopted run (a wait borrowed the workflow's run) that a request now
+  // replays becomes the requester's own run, owner included.
+  const record =
+    existing && !existing.adopted
+      ? {
+          ...incoming,
+          sessionId: existing.sessionId,
+          dispatchedAt: existing.dispatchedAt,
+          marker: incoming.marker ?? existing.marker,
+        }
+      : incoming;
   runsById.delete(record.runId);
   runsById.set(record.runId, record);
   latestRunByPr.set(
@@ -635,6 +638,7 @@ export function resetHermesReviewState(): void {
   runsById.clear();
   latestRunByPr.clear();
   waitedRuns.clear();
+  displacedBy.clear();
 }
 
 async function loadReviewPrompt(promptRepo: string, promptPath: string): Promise<string> {
@@ -1497,8 +1501,34 @@ export function adoptLedgerRun(run: {
 }): ReviewRunRecord {
   const known = runsById.get(run.runId);
   if (known) return known;
+  const displaced = latestRunByPr.get(targetKey("pull_request", run.owner, run.repo, run.prNumber));
   trackRun({ ...run, kind: "pull_request", adopted: true });
-  return runsById.get(run.runId)!;
+  const record = runsById.get(run.runId)!;
+  if (displaced) displacedBy.set(run.runId, displaced);
+  return record;
+}
+
+// What an adopted run displaced as its PR's latest run, restored when it goes.
+const displacedBy = new Map<string, string>();
+
+/**
+ * Drops an adopted run nobody waits on any more, so it lives only as long as a
+ * wait needs it: afterwards the PR is described as before (the poller
+ * rehydrates the workflow's review from its marker), and a later workflow
+ * round is not read as this run's. A run a request has since replayed is the
+ * requester's and stays.
+ */
+export function dropAdoptedRunIfUnwaited(runId: string): void {
+  const record = runsById.get(runId);
+  if (!record?.adopted || waitedRuns.has(runId)) return;
+  runsById.delete(runId);
+  const key = targetKey(record.kind, record.owner, record.repo, record.prNumber);
+  if (latestRunByPr.get(key) === runId) {
+    const previous = displacedBy.get(runId);
+    if (previous && runsById.has(previous)) latestRunByPr.set(key, previous);
+    else latestRunByPr.delete(key);
+  }
+  displacedBy.delete(runId);
 }
 
 /**
@@ -1514,7 +1544,10 @@ export function registerReviewWaiter(runId: string): () => void {
     released = true;
     const left = (waitedRuns.get(runId) ?? 1) - 1;
     if (left > 0) waitedRuns.set(runId, left);
-    else waitedRuns.delete(runId);
+    else {
+      waitedRuns.delete(runId);
+      dropAdoptedRunIfUnwaited(runId);
+    }
   };
 }
 

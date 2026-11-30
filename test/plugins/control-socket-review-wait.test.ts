@@ -179,6 +179,7 @@ describe("reviews.wait", () => {
   it("answers not_found for a run the index does not know", async () => {
     await setup();
     const { hookToken } = await createRealSession(app!, ptyMock);
+    statusReply = { statusCode: 404, body: { message: "No open PR" } };
     expect(
       await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "nope" }),
     ).toEqual({ id: 1, ok: true, status: 200, result: { state: "not_found", runId: "nope" } });
@@ -362,6 +363,11 @@ describe("reviews.wait", () => {
         (await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "run_x" }))
           .result,
       ).toEqual({ state: "not_found", runId: "run_x" });
+      // GitHub down is an error, not an answer about the run.
+      statusReply = { statusCode: 502, body: { message: "GitHub is unreachable" } };
+      expect(
+        await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "run_x" }),
+      ).toMatchObject({ ok: false, status: 502 });
       // The PR cannot be resolved: unknown too, not an error.
       statusReply = { statusCode: 404, body: { message: "No open PR" } };
       expect(

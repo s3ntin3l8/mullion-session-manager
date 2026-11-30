@@ -25,6 +25,7 @@ import { getPRsStatus } from "../services/github.js";
 import { resolveGitHubToken } from "../services/github-integration.js";
 import {
   adoptLedgerRun,
+  dropAdoptedRunIfUnwaited,
   getReviewRunById,
   getReviewRunForPr,
   markerConclusionForRunStatus,
@@ -131,7 +132,9 @@ function fromStatus(status: StatusReply): { target: ReviewWaitTarget } | { reply
   if (status.source === "ledger") {
     const dispatchedAt = Date.parse(status.dispatchedAt ?? "");
     if (!status.headSha || Number.isNaN(dispatchedAt)) {
-      // Nothing to pair a landed review with: its current state is the answer.
+      // Defensive: the ledger path always carries a head and a start time
+      // (a marker with none reads as "now"). Without them there is nothing
+      // to pair a landed review with, so its current state is the answer.
       return {
         reply: ok({
           state: "untracked",
@@ -176,6 +179,10 @@ async function resolveWaitTarget(
       // session's PR (or the one the body names); anything else is unknown,
       // which says nothing about anyone else's run.
       const read = await readStatus(app, sessionId, relayTargetFields(body));
+      // No PR to look on (404) or not one this session may ask about (403):
+      // the run is unknown. Anything else (GitHub down, a rate limit) is the
+      // error it is, not an answer about the run.
+      if (!read.ok && read.status !== 403 && read.status !== 404) return { reply: read };
       const status = (read.ok ? read.result : null) as StatusReply | null;
       return status?.runId === runId
         ? fromStatus(status)
@@ -250,7 +257,11 @@ export const reviewWaitOps: Record<string, OpSpec> = {
       try {
         const resolved = await resolveWaitTarget(ctx, pin.id);
         // The peer hung up while the target was resolved: nobody to wait for.
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) {
+          // Adopted for a wait that will not run: it must not outlive it.
+          if ("target" in resolved) dropAdoptedRunIfUnwaited(resolved.target.runId);
+          return;
+        }
         if ("reply" in resolved) {
           reply(resolved.reply);
           return;
