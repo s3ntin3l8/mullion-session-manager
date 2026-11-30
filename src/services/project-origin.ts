@@ -41,7 +41,7 @@ async function readRemoteOrigin(
   project: { hostId: string; cwd: string },
 ): Promise<string | null> {
   try {
-    const list = await getRemoteHostClient(app, project.hostId).discover();
+    const list = await getRemoteHostClient(app, project.hostId).config.discover();
     if (!Array.isArray(list)) return null;
     const own = list.find((c) => typeof c?.cwd === "string" && sameHostPath(c.cwd, project.cwd));
     return typeof own?.origin === "string" && own.origin.length <= 4096 ? own.origin : null;

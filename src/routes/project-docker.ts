@@ -144,7 +144,7 @@ export async function discoverDockerForProject(
       services: mapServicesToProject(all, project.cwd, projectCwdsOnHost(app, LOCAL_HOST_ID)),
     };
   }
-  const remote = await getRemoteHostClient(app, project.hostId).resolveDockerServices(project.cwd);
+  const remote = await getRemoteHostClient(app, project.hostId).config.dockerServices(project.cwd);
   return {
     services: mapServicesToProject(
       remote.services,
@@ -242,7 +242,7 @@ export async function projectDockerRoute(app: FastifyInstance): Promise<void> {
       return await getRemoteHostClient(
         app,
         project.hostId,
-      ).runDockerComposeAction<CheckUpdateResult>(project.cwd, service, "check-update");
+      ).config.dockerComposeAction<CheckUpdateResult>(project.cwd, service, "check-update");
     } catch (err) {
       app.log.warn({ hostId: project.hostId, err }, "docker check-update on host failed");
       return { updateAvailable: false, reason: "pull-failed" };
@@ -256,7 +256,7 @@ export async function projectDockerRoute(app: FastifyInstance): Promise<void> {
   ): Promise<boolean> {
     if (project.hostId === LOCAL_HOST_ID) return runServiceLifecycleAction(action, service);
     try {
-      const answer = await getRemoteHostClient(app, project.hostId).runDockerComposeAction<{
+      const answer = await getRemoteHostClient(app, project.hostId).config.dockerComposeAction<{
         success: boolean;
       }>(project.cwd, service, action);
       return answer.success === true;
@@ -377,7 +377,7 @@ export async function projectDockerRoute(app: FastifyInstance): Promise<void> {
   ): Promise<boolean | null> {
     if (project.hostId === LOCAL_HOST_ID) return willRecreateLocally(service);
     try {
-      const answer = await getRemoteHostClient(app, project.hostId).runDockerComposeAction<{
+      const answer = await getRemoteHostClient(app, project.hostId).config.dockerComposeAction<{
         willRecreate: boolean | null;
       }>(project.cwd, service, "will-recreate");
       return answer.willRecreate ?? null;

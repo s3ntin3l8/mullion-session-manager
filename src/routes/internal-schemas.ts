@@ -1103,7 +1103,7 @@ export interface BundleSyncRemoveBody {
 
 // Issue #1089 — the agent-side counterpart of routes/bundle-sync.ts's own
 // POST /api/bundle-sync/remove fan-out (via agent-bundle-state.ts's
-// removeHostBundle/RemoteHostClient.removeAgentBundle). Not built via
+// removeHostBundle/RemoteHostClient config.removeAgentBundle). Not built via
 // schemaFor above (that helper's field family is the cwd/path-shaped git
 // primitives; this is a single, unrelated boolean) — a plain literal
 // schema instead, same posture as promoteDecisionSchema just below.

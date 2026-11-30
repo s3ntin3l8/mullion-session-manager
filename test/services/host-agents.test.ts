@@ -16,11 +16,10 @@ vi.mock("../../src/services/agent-detect.js", () => ({
   getCachedAgents: (...args: unknown[]) => getCachedAgents(...args),
 }));
 const client = {
-  detectAgents: vi.fn(),
   detectCapabilities: vi.fn(),
   detectSessionEnv: vi.fn(),
-  resolveConfig: vi.fn(),
   detectProtocol: vi.fn(),
+  config: { agents: vi.fn(), read: vi.fn() },
 };
 vi.mock("../../src/services/remote-host-client.js", async () => {
   class HostRequestError extends Error {
@@ -145,10 +144,10 @@ describe("host agent tracker (issue #2240)", () => {
     expect(isOlderVersion("unknown", "0.3.2")).toBe(false);
   });
 
-  it("fills a remote host from detectAgents() and resolveConfig().version", async () => {
+  it("fills a remote host from config.agents() and config.read().version", async () => {
     const tracker = new HostAgentTracker();
-    client.detectAgents.mockResolvedValue([agent("claude", true), agent("codex", false)]);
-    client.resolveConfig.mockResolvedValue({ version: "0.3.40" });
+    client.config.agents.mockResolvedValue([agent("claude", true), agent("codex", false)]);
+    client.config.read.mockResolvedValue({ version: "0.3.40" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")).toMatchObject({
       agents: ["claude"],
@@ -166,8 +165,8 @@ describe("host agent tracker (issue #2240)", () => {
       recoveredKeys: [],
     };
     const tracker = new HostAgentTracker();
-    client.detectAgents.mockResolvedValue([]);
-    client.resolveConfig.mockResolvedValue({ version: "1" });
+    client.config.agents.mockResolvedValue([]);
+    client.config.read.mockResolvedValue({ version: "1" });
     client.detectSessionEnv.mockResolvedValue(env);
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")?.sessionEnv).toEqual(env);
@@ -183,8 +182,8 @@ describe("host agent tracker (issue #2240)", () => {
 
   it("records an old agent (404 on the list) as unknown, not as having none", async () => {
     const tracker = new HostAgentTracker();
-    client.detectAgents.mockRejectedValue(new HostRequestError("mac", 404, ""));
-    client.resolveConfig.mockResolvedValue({ version: "0.2.0" });
+    client.config.agents.mockRejectedValue(new HostRequestError("mac", 404, ""));
+    client.config.read.mockResolvedValue({ version: "0.2.0" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")).toMatchObject({ agents: null, mullionVersion: "0.2.0" });
   });
@@ -192,12 +191,12 @@ describe("host agent tracker (issue #2240)", () => {
   it("keeps the previous entry when the host is unreachable, and survives a version failure", async () => {
     const tracker = new HostAgentTracker();
     tracker.record("mac", { agents: ["claude"], capabilities: null, mullionVersion: "0.3.40" });
-    client.detectAgents.mockRejectedValue(new HostRequestError("mac", 502, ""));
+    client.config.agents.mockRejectedValue(new HostRequestError("mac", 502, ""));
     await expect(refreshRemoteHostAgents(fakeApp(tracker), "mac")).rejects.toThrow();
     expect(tracker.get("mac")?.agents).toEqual(["claude"]);
 
-    client.detectAgents.mockResolvedValue([agent("codex", true)]);
-    client.resolveConfig.mockRejectedValue(new Error("down"));
+    client.config.agents.mockResolvedValue([agent("codex", true)]);
+    client.config.read.mockRejectedValue(new Error("down"));
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")).toMatchObject({ agents: ["codex"], mullionVersion: null });
   });
@@ -205,13 +204,13 @@ describe("host agent tracker (issue #2240)", () => {
   it("does not stack a second refresh on a host that is still being read", async () => {
     const tracker = new HostAgentTracker();
     let release!: () => void;
-    client.detectAgents.mockReturnValue(
+    client.config.agents.mockReturnValue(
       new Promise<DetectedAgent[]>((r) => (release = () => r([]))),
     );
-    client.resolveConfig.mockResolvedValue({ version: "1" });
+    client.config.read.mockResolvedValue({ version: "1" });
     const first = refreshRemoteHostAgents(fakeApp(tracker), "mac");
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
-    expect(client.detectAgents).toHaveBeenCalledTimes(1);
+    expect(client.config.agents).toHaveBeenCalledTimes(1);
     release();
     await first;
     expect(tracker.refreshing.has("mac")).toBe(false);
@@ -220,10 +219,10 @@ describe("host agent tracker (issue #2240)", () => {
   it("drops a read that raced with a credential change", async () => {
     const tracker = new HostAgentTracker();
     let release!: () => void;
-    client.detectAgents.mockReturnValue(
+    client.config.agents.mockReturnValue(
       new Promise<DetectedAgent[]>((r) => (release = () => r([agent("claude", true)]))),
     );
-    client.resolveConfig.mockResolvedValue({ version: "1" });
+    client.config.read.mockResolvedValue({ version: "1" });
     const pending = refreshRemoteHostAgents(fakeApp(tracker), "mac");
     tracker.invalidateHost("mac");
     release();
@@ -234,7 +233,7 @@ describe("host agent tracker (issue #2240)", () => {
   it("does nothing without a tracker (an agent process)", async () => {
     await refreshRemoteHostAgents(fakeApp(undefined), "mac");
     refreshLocalAgents(fakeApp(undefined));
-    expect(client.detectAgents).not.toHaveBeenCalled();
+    expect(client.config.agents).not.toHaveBeenCalled();
     expect(getCachedAgents).not.toHaveBeenCalled();
   });
 
@@ -259,9 +258,9 @@ describe("host agent tracker (issue #2240)", () => {
 
   it("records a remote host's capabilities beside its agents", async () => {
     const tracker = new HostAgentTracker();
-    client.detectAgents.mockResolvedValue([agent("claude", true)]);
+    client.config.agents.mockResolvedValue([agent("claude", true)]);
     client.detectCapabilities.mockResolvedValue({ capabilities: ["xcode"] });
-    client.resolveConfig.mockResolvedValue({ version: "1" });
+    client.config.read.mockResolvedValue({ version: "1" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")).toMatchObject({ agents: ["claude"], capabilities: ["xcode"] });
   });
@@ -283,9 +282,9 @@ describe("host agent tracker (issue #2240)", () => {
           mullionVersion: null,
         });
         const caps = deferred<{ capabilities: string[] }>();
-        client.detectAgents.mockResolvedValue([agent("claude", true)]);
+        client.config.agents.mockResolvedValue([agent("claude", true)]);
         client.detectCapabilities.mockReturnValue(caps.promise);
-        client.resolveConfig.mockResolvedValue({ version: "1" });
+        client.config.read.mockResolvedValue({ version: "1" });
         const run = refreshRemoteHostAgents(fakeApp(tracker), "mac");
         await vi.advanceTimersByTimeAsync(CAPABILITIES_INLINE_WAIT_MS);
         await run;
@@ -308,9 +307,9 @@ describe("host agent tracker (issue #2240)", () => {
       try {
         const tracker = new HostAgentTracker();
         const caps = deferred<{ capabilities: string[] }>();
-        client.detectAgents.mockResolvedValue([agent("claude", true)]);
+        client.config.agents.mockResolvedValue([agent("claude", true)]);
         client.detectCapabilities.mockReturnValue(caps.promise);
-        client.resolveConfig.mockResolvedValue({ version: "1" });
+        client.config.read.mockResolvedValue({ version: "1" });
         const run = refreshRemoteHostAgents(fakeApp(tracker), "mac");
         await vi.advanceTimersByTimeAsync(CAPABILITIES_INLINE_WAIT_MS);
         await run;
@@ -335,9 +334,9 @@ describe("host agent tracker (issue #2240)", () => {
       try {
         const tracker = new HostAgentTracker();
         const caps = deferred<{ capabilities: string[] }>();
-        client.detectAgents.mockResolvedValue([agent("claude", true)]);
+        client.config.agents.mockResolvedValue([agent("claude", true)]);
         client.detectCapabilities.mockReturnValue(caps.promise);
-        client.resolveConfig.mockResolvedValue({ version: "1" });
+        client.config.read.mockResolvedValue({ version: "1" });
         const app = fakeApp(tracker);
         const first = refreshRemoteHostAgents(app, "mac");
         await vi.advanceTimersByTimeAsync(CAPABILITIES_INLINE_WAIT_MS);
@@ -361,9 +360,9 @@ describe("host agent tracker (issue #2240)", () => {
 
   it("records an older agent (404 on capabilities) as unknown and keeps its agents", async () => {
     const tracker = new HostAgentTracker();
-    client.detectAgents.mockResolvedValue([agent("claude", true)]);
+    client.config.agents.mockResolvedValue([agent("claude", true)]);
     client.detectCapabilities.mockRejectedValue(new HostRequestError("mac", 404, ""));
-    client.resolveConfig.mockResolvedValue({ version: "1" });
+    client.config.read.mockResolvedValue({ version: "1" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")).toMatchObject({ agents: ["claude"], capabilities: null });
   });
@@ -371,18 +370,18 @@ describe("host agent tracker (issue #2240)", () => {
   it("keeps the previous capabilities when a later read fails (not a 404)", async () => {
     const tracker = new HostAgentTracker();
     tracker.record("mac", { agents: [], capabilities: ["xcode"], mullionVersion: null });
-    client.detectAgents.mockResolvedValue([agent("claude", true)]);
+    client.config.agents.mockResolvedValue([agent("claude", true)]);
     client.detectCapabilities.mockRejectedValue(new HostRequestError("mac", 502, ""));
-    client.resolveConfig.mockResolvedValue({ version: "1" });
+    client.config.read.mockResolvedValue({ version: "1" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")).toMatchObject({ agents: ["claude"], capabilities: ["xcode"] });
   });
 
   it("keeps the agent list when the capabilities read fails", async () => {
     const tracker = new HostAgentTracker();
-    client.detectAgents.mockResolvedValue([agent("codex", true)]);
+    client.config.agents.mockResolvedValue([agent("codex", true)]);
     client.detectCapabilities.mockRejectedValue(new Error("boom"));
-    client.resolveConfig.mockResolvedValue({ version: "1" });
+    client.config.read.mockResolvedValue({ version: "1" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")).toMatchObject({ agents: ["codex"], capabilities: null });
   });
@@ -411,16 +410,16 @@ describe("host agent tracker (issue #2240)", () => {
 describe("protocol negotiation (issue #2248)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    client.detectAgents.mockResolvedValue([]);
+    client.config.agents.mockResolvedValue([]);
     client.detectCapabilities.mockResolvedValue({ capabilities: [] });
-    client.resolveConfig.mockResolvedValue({ version: "0.3.1" });
+    client.config.read.mockResolvedValue({ version: "0.3.1" });
   });
 
   it("negotiates independently of the release version", async () => {
     const tracker = new HostAgentTracker();
     const app = fakeApp(tracker);
     // A different release than the primary, same protocol, a subset of operations.
-    client.resolveConfig.mockResolvedValue({ version: "0.1.0" });
+    client.config.read.mockResolvedValue({ version: "0.1.0" });
     client.detectProtocol.mockResolvedValue({
       protocolVersion: PROTOCOL_VERSION,
       operations: ["sessions", "git"],
@@ -627,9 +626,9 @@ describe("bounded protocol read before a gate (issue #2596)", () => {
   };
   beforeEach(() => {
     vi.clearAllMocks();
-    client.detectAgents.mockResolvedValue([]);
+    client.config.agents.mockResolvedValue([]);
     client.detectCapabilities.mockResolvedValue({ capabilities: [] });
-    client.resolveConfig.mockResolvedValue({ version: "0.3.1" });
+    client.config.read.mockResolvedValue({ version: "0.3.1" });
   });
 
   it("refuses a launch needing model on a legacy host and allows it on a current one", async () => {
@@ -659,7 +658,7 @@ describe("bounded protocol read before a gate (issue #2596)", () => {
   it("falls back to the baseline without caching when the read times out or fails", async () => {
     vi.useFakeTimers();
     try {
-      client.detectAgents.mockReturnValue(new Promise(() => {}));
+      client.config.agents.mockReturnValue(new Promise(() => {}));
       const tracker = new HostAgentTracker();
       const app = fakeApp(tracker);
       const gate = gateLaunchOptions(app, "mac", ["model"]);
@@ -672,7 +671,7 @@ describe("bounded protocol read before a gate (issue #2596)", () => {
     }
 
     // A non-404 failure of the handshake: baseline for this decision, nothing cached.
-    client.detectAgents.mockResolvedValue([]);
+    client.config.agents.mockResolvedValue([]);
     client.detectProtocol.mockRejectedValue(new HostRequestError("mac", 502, ""));
     const tracker = new HostAgentTracker();
     const app = fakeApp(tracker);
@@ -702,9 +701,9 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    client.detectAgents.mockResolvedValue([]);
+    client.config.agents.mockResolvedValue([]);
     client.detectCapabilities.mockResolvedValue({ capabilities: [] });
-    client.resolveConfig.mockResolvedValue({ version: "0.3.1" });
+    client.config.read.mockResolvedValue({ version: "0.3.1" });
   });
 
   it("remembers failed protocol reads for 60 seconds and clears on success, renewal or online", () => {
@@ -748,7 +747,7 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
   it("with one unreachable host, a second Auto placement within 60 seconds does not wait", async () => {
     vi.useFakeTimers();
     try {
-      client.detectAgents.mockImplementation(
+      client.config.agents.mockImplementation(
         () =>
           new Promise((_, reject) => {
             setTimeout(() => reject(new HostRequestError("unreachable-host", 504, "")), 5000);
@@ -767,14 +766,14 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
 
       expect(tracker.get("unreachable-host")).toBeUndefined();
       expect(tracker.hasRecentProtocolReadFailure("unreachable-host")).toBe(true);
-      expect(client.detectAgents).toHaveBeenCalledTimes(1);
+      expect(client.config.agents).toHaveBeenCalledTimes(1);
 
       // Second Auto placement 10 seconds later: skips the unreachable host without waiting
       await vi.advanceTimersByTimeAsync(10_000);
-      client.detectAgents.mockClear();
+      client.config.agents.mockClear();
 
       await ensureRemoteHostProtocols(app);
-      expect(client.detectAgents).toHaveBeenCalledTimes(0);
+      expect(client.config.agents).toHaveBeenCalledTimes(0);
 
       // After 60 seconds total, the cooldown expires and the next placement tries again
       await vi.advanceTimersByTimeAsync(50_000);
@@ -782,7 +781,7 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
       await vi.advanceTimersByTimeAsync(PROTOCOL_READ_TIMEOUT_MS + 1);
       await thirdRun;
       await vi.advanceTimersByTimeAsync(3000);
-      expect(client.detectAgents).toHaveBeenCalledTimes(1);
+      expect(client.config.agents).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
@@ -794,10 +793,10 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
     tracker.recordProtocolReadFailure("named-host");
 
     await ensureRemoteHostProtocols(app);
-    expect(client.detectAgents).toHaveBeenCalledTimes(0);
+    expect(client.config.agents).toHaveBeenCalledTimes(0);
 
     await ensureRemoteHostProtocols(app, { target: { hostId: "named-host" } });
-    expect(client.detectAgents).toHaveBeenCalledTimes(1);
+    expect(client.config.agents).toHaveBeenCalledTimes(1);
   });
 
   it("hosts a platform target could match are read despite a remembered failure", async () => {
@@ -811,7 +810,7 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
 
     await ensureRemoteHostProtocols(app, { target: { platform: "Darwin" } });
     // The Mac and the host with no platform yet; not the Linux box.
-    expect(client.detectAgents).toHaveBeenCalledTimes(2);
+    expect(client.config.agents).toHaveBeenCalledTimes(2);
     expect(tracker.get("mac")).toBeDefined();
     expect(tracker.get("unreported")).toBeDefined();
     expect(tracker.get("linux-box")).toBeUndefined();
@@ -828,11 +827,11 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
     await ensureRemoteHostProtocols(app as unknown as FastifyInstance, {
       target: { platform: "win32" },
     });
-    expect(client.detectAgents).toHaveBeenCalledTimes(0);
+    expect(client.config.agents).toHaveBeenCalledTimes(0);
     await ensureRemoteHostProtocols(app as unknown as FastifyInstance, {
       target: { platform: "darwin" },
     });
-    expect(client.detectAgents).toHaveBeenCalledTimes(1);
+    expect(client.config.agents).toHaveBeenCalledTimes(1);
   });
 
   it("an offline host is not read at all", async () => {
@@ -843,7 +842,7 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
     const app = fakeApp(tracker, heartbeatTracker, hostRows);
 
     await ensureRemoteHostProtocols(app);
-    expect(client.detectAgents).toHaveBeenCalledTimes(0);
+    expect(client.config.agents).toHaveBeenCalledTimes(0);
     expect(client.detectProtocol).toHaveBeenCalledTimes(0);
     expect(tracker.get("offline-host")).toBeUndefined();
   });
@@ -855,7 +854,7 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
     const app = fakeApp(tracker, heartbeatTracker, hostRows);
 
     await ensureRemoteHostProtocols(app);
-    expect(client.detectAgents).toHaveBeenCalledTimes(0);
+    expect(client.config.agents).toHaveBeenCalledTimes(0);
     expect(client.detectProtocol).toHaveBeenCalledTimes(0);
     expect(tracker.get("parked-host")).toBeUndefined();
   });
@@ -863,7 +862,7 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
   it("a host coming back online is read on the next placement", async () => {
     vi.useFakeTimers();
     try {
-      client.detectAgents.mockImplementation(
+      client.config.agents.mockImplementation(
         () =>
           new Promise((_, reject) => {
             setTimeout(() => reject(new HostRequestError("peer", 504, "")), 5000);
@@ -887,7 +886,7 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
       expect(tracker.hasRecentProtocolReadFailure("peer")).toBe(false);
 
       // Next placement reads the host now that it came back online
-      client.detectAgents.mockResolvedValue([]);
+      client.config.agents.mockResolvedValue([]);
       client.detectProtocol.mockResolvedValue(currentProtocol);
       await ensureRemoteHostProtocols(app);
 
@@ -901,7 +900,7 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
   it("an explicit launch on an unknown host still reads once", async () => {
     vi.useFakeTimers();
     try {
-      client.detectAgents.mockImplementation(
+      client.config.agents.mockImplementation(
         () =>
           new Promise((_, reject) => {
             setTimeout(() => reject(new HostRequestError("peer", 504, "")), 5000);
@@ -920,7 +919,7 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
       expect(tracker.hasRecentProtocolReadFailure("peer")).toBe(true);
 
       // Now an explicit launch happens targeting "peer" within the 60s window
-      client.detectAgents.mockResolvedValue([]);
+      client.config.agents.mockResolvedValue([]);
       client.detectProtocol.mockResolvedValue(currentProtocol);
 
       const gatePromise = gateLaunchOptions(app, "peer", ["model"]);

@@ -92,7 +92,7 @@ export async function skillsRoute(app: FastifyInstance) {
         }
       }
       try {
-        return await getRemoteHostClient(app, project.hostId).resolveSkills(project.cwd);
+        return await getRemoteHostClient(app, project.hostId).config.skills(project.cwd);
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
         app.log.warn({ hostId: project.hostId, err }, "host unreachable, skills unavailable");
@@ -141,7 +141,7 @@ export async function skillsRoute(app: FastifyInstance) {
         }
       }
       try {
-        return await getRemoteHostClient(app, project.hostId).writeSkillEnabled(
+        return await getRemoteHostClient(app, project.hostId).config.writeSkillEnabled(
           project.cwd,
           agent,
           name,

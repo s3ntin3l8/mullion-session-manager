@@ -429,7 +429,7 @@ export async function resolveHostDockControls(
   if (hostId === LOCAL_HOST_ID) {
     return { ok: true, value: resolveProjectDock(cwd, app.config.CRS_CONFIG_DIR) };
   }
-  return viaRemote(app, hostId, (client) => client.resolveDock(cwd), "dock");
+  return viaRemote(app, hostId, (client) => client.config.dock(cwd), "dock");
 }
 
 /**
@@ -491,7 +491,7 @@ export async function allocateHostPreviewPort(
       return { ok: true, value: null };
     }
   }
-  return viaRemote(app, hostId, (client) => client.allocatePreviewPort(taken), "previews");
+  return viaRemote(app, hostId, (client) => client.config.allocatePreviewPort(taken), "previews");
 }
 
 /**

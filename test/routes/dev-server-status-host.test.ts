@@ -7,8 +7,8 @@ import { projects, sessions } from "../../src/db/schema.js";
 import { clearDevServerHostCache } from "../../src/services/dev-server-host.js";
 
 const remote = vi.hoisted(() => ({
-  getDevServerStatus: vi.fn(),
-  resolveDock: vi.fn(),
+  devServerStatus: vi.fn(),
+  dock: vi.fn(),
   hostIds: [] as string[],
 }));
 vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
@@ -17,7 +17,7 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
     ...actual,
     getRemoteHostClient: (_app: unknown, hostId: string) => {
       remote.hostIds.push(hostId);
-      return { getDevServerStatus: remote.getDevServerStatus, resolveDock: remote.resolveDock };
+      return { config: { devServerStatus: remote.devServerStatus, dock: remote.dock } };
     },
   };
 });
@@ -30,8 +30,8 @@ describe("GET /api/projects/:id/dev-server-status follows the running preview co
   beforeEach(() => {
     clearDevServerHostCache();
     remote.hostIds.length = 0;
-    remote.getDevServerStatus.mockReset().mockResolvedValue({ online: true });
-    remote.resolveDock
+    remote.devServerStatus.mockReset().mockResolvedValue({ online: true });
+    remote.dock
       .mockReset()
       .mockResolvedValue([{ id: "dev", title: "Dev", command: "npm run dev" }]);
     cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dss-host-"));
@@ -84,7 +84,7 @@ describe("GET /api/projects/:id/dev-server-status follows the running preview co
     expect(res.json()).toEqual({ online: true });
     // The host is asked for its dock config, then for the dev server's status.
     expect(new Set(remote.hostIds)).toEqual(new Set(["mac"]));
-    expect(remote.getDevServerStatus).toHaveBeenCalledWith(5173, "http");
+    expect(remote.devServerStatus).toHaveBeenCalledWith(5173, "http");
   });
 
   it("probes locally when the control is not running anywhere else", async () => {

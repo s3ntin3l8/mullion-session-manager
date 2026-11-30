@@ -14,10 +14,10 @@ vi.mock("../../src/services/agent-channel-tunnel.js", async (importOriginal) => 
 });
 
 const { RemoteHostClient } = await import("../../src/services/remote-host-client.js");
-const { AGENTS_REQUEST_TIMEOUT_MS } = await import("../../src/services/remote-host-client-core.js");
+const { AGENTS_REQUEST_TIMEOUT_MS } = await import("../../src/services/remote-host-config.js");
 const { DEFAULT_RESOLVE_TIMEOUT_MS } = await import("../../src/services/user-shell-env.js");
 
-describe("RemoteHostClient.detectAgents budget (#3524)", () => {
+describe("RemoteHostClient config.agents budget (#3524)", () => {
   beforeEach(() => {
     requestViaChannelMock.mockReset();
   });
@@ -32,7 +32,7 @@ describe("RemoteHostClient.detectAgents budget (#3524)", () => {
       resolveTransport: () => ({ kind: "channel", channel: {} as never }),
     });
 
-    await expect(client.detectAgents()).resolves.toEqual([]);
+    await expect(client.config.agents()).resolves.toEqual([]);
     expect(requestViaChannelMock).toHaveBeenCalledWith(
       "h1",
       expect.anything(),

@@ -749,9 +749,9 @@ export async function projectsRoute(app: FastifyInstance) {
                 return null;
               }),
               // Names-only — see remote-host-client.ts's own doc comment on
-              // resolveExistingRuleFileNames for why this isn't
-              // resolveAgentRules (full content, up to 512KB x 12 targets).
-              client.resolveExistingRuleFileNames(row.cwd).catch((err: unknown) => {
+              // config.existingRuleFileNames for why this isn't
+              // config.agentRules (full content, up to 512KB x 12 targets).
+              client.config.existingRuleFileNames(row.cwd).catch((err: unknown) => {
                 app.log.warn(
                   { hostId: row.hostId, projectId: row.id, err },
                   "host unreachable, ruleFiles unavailable",
@@ -874,7 +874,7 @@ export async function projectsRoute(app: FastifyInstance) {
       } else {
         if (!getHostRow(app, hostId)) return reply.notFound(`Unknown host ${hostId}`);
         try {
-          candidates = await getRemoteHostClient(app, hostId).discover();
+          candidates = await getRemoteHostClient(app, hostId).config.discover();
         } catch (err) {
           app.log.warn({ hostId, err }, "host unreachable, discovery unavailable");
           return reply.serviceUnavailable(`Host ${hostId} is unreachable`);
@@ -1065,10 +1065,10 @@ export async function projectsRoute(app: FastifyInstance) {
     }
     // Global presets (installed CLIs, global .crs/actions.json) come from
     // the remote agent's own host, not this process — see
-    // remote-host-client.ts's resolveActions and routes/internal.ts's
+    // remote-host-config.ts's actions() and routes/internal.ts's
     // /internal/actions, which resolves both halves host-side already.
     try {
-      return await getRemoteHostClient(app, project.hostId).resolveActions(project.cwd);
+      return await getRemoteHostClient(app, project.hostId).config.actions(project.cwd);
     } catch (err) {
       app.log.warn({ hostId: project.hostId, err }, "host unreachable, actions unavailable");
       return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
@@ -1113,7 +1113,7 @@ export async function projectsRoute(app: FastifyInstance) {
         configured = resolveProjectDock(project.cwd, app.config.CRS_CONFIG_DIR);
       } else {
         try {
-          configured = await getRemoteHostClient(app, project.hostId).resolveDock(project.cwd);
+          configured = await getRemoteHostClient(app, project.hostId).config.dock(project.cwd);
         } catch (err) {
           app.log.warn({ hostId: project.hostId, err }, "host unreachable, dock unavailable");
           return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
@@ -1918,7 +1918,7 @@ export async function projectsRoute(app: FastifyInstance) {
         const target = parseDevServerTarget(project.devServerUrl);
         if (!target) return { online: false };
         try {
-          return await getRemoteHostClient(app, devServerHostId).getDevServerStatus(
+          return await getRemoteHostClient(app, devServerHostId).config.devServerStatus(
             target.port,
             target.scheme,
           );

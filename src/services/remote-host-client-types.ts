@@ -173,7 +173,7 @@ export interface AgentConfig {
   // see env.ts's own comment on MULLION_SSH_AUTH_SOCK. This field is
   // read-only diagnostics for Settings > Hosts, never used to gate the
   // injection itself. Optional, same as SpawnResult.initialPromptApplied
-  // just above — resolveConfig() does a raw fetch-and-cast with no runtime
+  // just above — config.read() does a raw fetch-and-cast with no runtime
   // validation, so a remote agent on a build that predates this field
   // simply omits the key, and `undefined` (not `null`) is what actually
   // arrives at runtime despite this being a locally-built object on this

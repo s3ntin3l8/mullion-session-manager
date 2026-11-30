@@ -110,9 +110,9 @@ describe("agent-bundle-state.ts", () => {
       expect(result).toEqual({ ok: true, value: true });
     });
 
-    it("remote: proxies to the remote client's getAgentBundleState", async () => {
+    it("remote: proxies to the remote client's config.agentBundleState", async () => {
       const mockGetState = vi.fn().mockResolvedValue({ disabled: true });
-      mockGetRemoteHostClient.mockReturnValue({ getAgentBundleState: mockGetState });
+      mockGetRemoteHostClient.mockReturnValue({ config: { agentBundleState: mockGetState } });
 
       const result = await getHostBundleDisabled(fakeApp, "remote-host-1");
 
@@ -122,9 +122,11 @@ describe("agent-bundle-state.ts", () => {
 
     it("remote: an unreachable host maps to reason 'unreachable'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        getAgentBundleState: vi
-          .fn()
-          .mockRejectedValue(new HostUnreachableError("h1", new Error("timeout"))),
+        config: {
+          agentBundleState: vi
+            .fn()
+            .mockRejectedValue(new HostUnreachableError("h1", new Error("timeout"))),
+        },
       });
 
       const result = await getHostBundleDisabled(fakeApp, "remote-host-1");
@@ -153,9 +155,9 @@ describe("agent-bundle-state.ts", () => {
       expect(result).toEqual({ ok: true, value: { removed: 0, legacySwept: 0 } });
     });
 
-    it("remote: proxies to the remote client's removeAgentBundle", async () => {
+    it("remote: proxies to the remote client's config.removeAgentBundle", async () => {
       const mockRemove = vi.fn().mockResolvedValue({ removed: 5, legacySwept: 2 });
-      mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: mockRemove });
+      mockGetRemoteHostClient.mockReturnValue({ config: { removeAgentBundle: mockRemove } });
 
       const result = await removeHostBundle(fakeApp, "remote-host-1");
 
@@ -165,7 +167,9 @@ describe("agent-bundle-state.ts", () => {
 
     it("remote: an old agent build (404) maps to reason 'unsupported'", async () => {
       mockGetRemoteHostClient.mockReturnValue({
-        removeAgentBundle: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        config: {
+          removeAgentBundle: vi.fn().mockRejectedValue(new HostRequestError("h1", 404, "")),
+        },
       });
 
       const result = await removeHostBundle(fakeApp, "remote-host-1");

@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 const mockListHosts = vi.hoisted(() => vi.fn(() => [] as unknown[]));
 const setPalette = vi.hoisted(() => vi.fn(async (_p: unknown) => {}));
 const getClient = vi.hoisted(() =>
-  vi.fn((_app: unknown, _id: string) => ({ setTerminalPalette: setPalette })),
+  vi.fn((_app: unknown, _id: string) => ({ config: { setTerminalPalette: setPalette } })),
 );
 
 vi.mock("../../src/services/host-registry.js", () => ({

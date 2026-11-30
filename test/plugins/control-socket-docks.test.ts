@@ -23,15 +23,17 @@ const launch = vi.hoisted(() => ({
   live: "idle",
   fail: false,
 }));
-const remote = vi.hoisted(() => ({ resolveDock: vi.fn(), unreachable: false }));
+const remote = vi.hoisted(() => ({ dock: vi.fn(), unreachable: false }));
 vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
     getRemoteHostClient: () => ({
-      resolveDock: async (cwd: string) => {
-        if (remote.unreachable) throw new Error("ECONNREFUSED");
-        return remote.resolveDock(cwd);
+      config: {
+        dock: async (cwd: string) => {
+          if (remote.unreachable) throw new Error("ECONNREFUSED");
+          return remote.dock(cwd);
+        },
       },
     }),
   };
@@ -472,7 +474,7 @@ describe("docks.* ops (#2494)", () => {
         .where(eq(projects.id, base.projectA))
         .run();
       remote.unreachable = false;
-      remote.resolveDock
+      remote.dock
         .mockReset()
         .mockResolvedValue([
           { id: "dev-server", title: "Dev server", command: "npm run dev", cwd: "web" },
@@ -489,7 +491,7 @@ describe("docks.* ops (#2494)", () => {
         body: { dockControlId: "dev-server", hostId: "mac" },
       });
       expect(frames[0]).toMatchObject({ ok: true, status: 201 });
-      expect(remote.resolveDock).toHaveBeenCalledWith(MAC_CWD);
+      expect(remote.dock).toHaveBeenCalledWith(MAC_CWD);
       // The command is the Mac checkout's own, not the project host's.
       expect(launch.calls[0]).toMatchObject({
         command: "npm run dev",
@@ -508,7 +510,7 @@ describe("docks.* ops (#2494)", () => {
         body: { dockControlId: "logs", hostId: "local" },
       });
       expect(frames[0]).toMatchObject({ ok: true, status: 201 });
-      expect(remote.resolveDock).not.toHaveBeenCalled();
+      expect(remote.dock).not.toHaveBeenCalled();
       expect(launch.calls[0]).toMatchObject({ target: { hostId: "local" } });
     });
 
@@ -566,9 +568,7 @@ describe("docks.* ops (#2494)", () => {
 
     it("stops a control that exists only in the checkout on the host it runs on", async () => {
       const { app, agentSession } = await setupMac();
-      remote.resolveDock.mockResolvedValue([
-        { id: "mac-only", title: "Mac dev", command: "npm run dev" },
-      ]);
+      remote.dock.mockResolvedValue([{ id: "mac-only", title: "Mac dev", command: "npm run dev" }]);
       const { conn, frames } = makeConnectionState("session", agentSession);
       await dispatch(app, conn, {
         id: 1,
@@ -586,9 +586,7 @@ describe("docks.* ops (#2494)", () => {
 
     it("switches a stopped control that exists only on the chosen host's checkout", async () => {
       const { app, agentSession } = await setupMac();
-      remote.resolveDock.mockResolvedValue([
-        { id: "mac-only", title: "Mac dev", command: "npm run dev" },
-      ]);
+      remote.dock.mockResolvedValue([{ id: "mac-only", title: "Mac dev", command: "npm run dev" }]);
       const { conn, frames } = makeConnectionState("session", agentSession);
       await dispatch(app, conn, {
         id: 1,

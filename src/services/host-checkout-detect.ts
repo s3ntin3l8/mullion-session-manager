@@ -91,7 +91,7 @@ function discoverOnHost(
         const raw =
           hostId === LOCAL_HOST_ID
             ? discoverCandidates(resolveProjectRoots(app))
-            : await getRemoteHostClient(app, hostId).discover();
+            : await getRemoteHostClient(app, hostId).config.discover();
         const list = sanitizeCandidates(raw);
         if (list === null) {
           app.log.warn({ hostId }, "[host-checkout-detect] discovery did not return a list");

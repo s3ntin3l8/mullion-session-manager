@@ -299,7 +299,9 @@ describe("POST /api/bundle-sync/remove", () => {
       };
       bindChannelHost(app, host.id);
       const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 2, legacySwept: 0 });
-      mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
+      mockGetRemoteHostClient.mockReturnValue({
+        config: { removeAgentBundle: removeAgentBundleMock },
+      });
 
       try {
         const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
@@ -334,9 +336,11 @@ describe("POST /api/bundle-sync/remove", () => {
       bindChannelHost(app, host.id);
       const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
       mockGetRemoteHostClient.mockReturnValue({
-        removeAgentBundle: vi
-          .fn()
-          .mockRejectedValue(new HostUnreachableError(host.id, new Error("timeout"))),
+        config: {
+          removeAgentBundle: vi
+            .fn()
+            .mockRejectedValue(new HostUnreachableError(host.id, new Error("timeout"))),
+        },
       });
       const warnSpy = vi.spyOn(app.log, "warn");
 
@@ -378,7 +382,9 @@ describe("POST /api/bundle-sync/remove", () => {
       expect(app.agentChannels.has(host.id)).toBe(false);
       bindChannelHost(app, host.id);
       const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 1, legacySwept: 0 });
-      mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
+      mockGetRemoteHostClient.mockReturnValue({
+        config: { removeAgentBundle: removeAgentBundleMock },
+      });
 
       try {
         const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
@@ -397,7 +403,7 @@ describe("POST /api/bundle-sync/remove", () => {
         id: createPairedHost(app, { hostname: "nothing-to-reach", name: "nothing-to-reach" })
           .hostId,
       };
-      mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: vi.fn() });
+      mockGetRemoteHostClient.mockReturnValue({ config: { removeAgentBundle: vi.fn() } });
 
       try {
         const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
@@ -433,12 +439,14 @@ describe("POST /api/bundle-sync/remove", () => {
       mockGetRemoteHostClient.mockImplementation((_app: unknown, hostId: string) => {
         if (hostId === badHost.id) {
           return {
-            removeAgentBundle: vi
-              .fn()
-              .mockRejectedValue(new HostUnreachableError(badHost.id, new Error("timeout"))),
+            config: {
+              removeAgentBundle: vi
+                .fn()
+                .mockRejectedValue(new HostUnreachableError(badHost.id, new Error("timeout"))),
+            },
           };
         }
-        return { removeAgentBundle: removeAgentBundleMock };
+        return { config: { removeAgentBundle: removeAgentBundleMock } };
       });
 
       try {
@@ -489,7 +497,9 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     };
     bindChannelHost(app, host.id);
     const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
-    mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
+    mockGetRemoteHostClient.mockReturnValue({
+      config: { removeAgentBundle: removeAgentBundleMock },
+    });
 
     try {
       await setInjectMullionBundle(app, true);
@@ -517,7 +527,9 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     };
     bindChannelHost(app, outbound.id);
     const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
-    mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
+    mockGetRemoteHostClient.mockReturnValue({
+      config: { removeAgentBundle: removeAgentBundleMock },
+    });
 
     try {
       await setInjectMullionBundle(app, true);
@@ -548,7 +560,9 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     };
     bindChannelHost(app, host.id);
     const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
-    mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
+    mockGetRemoteHostClient.mockReturnValue({
+      config: { removeAgentBundle: removeAgentBundleMock },
+    });
 
     try {
       // injectMullionBundle is already true — re-sending the same value
@@ -583,7 +597,9 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     };
     bindChannelHost(app, host.id);
     const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
-    mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
+    mockGetRemoteHostClient.mockReturnValue({
+      config: { removeAgentBundle: removeAgentBundleMock },
+    });
 
     try {
       // injectMullionBundle is untouched by this patch — a bare
@@ -617,7 +633,9 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     };
     bindChannelHost(app, host.id);
     const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
-    mockGetRemoteHostClient.mockReturnValue({ removeAgentBundle: removeAgentBundleMock });
+    mockGetRemoteHostClient.mockReturnValue({
+      config: { removeAgentBundle: removeAgentBundleMock },
+    });
 
     try {
       const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
@@ -645,9 +663,11 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     bindChannelHost(app, host.id);
     const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
     mockGetRemoteHostClient.mockReturnValue({
-      removeAgentBundle: vi
-        .fn()
-        .mockRejectedValue(new HostUnreachableError(host.id, new Error("timeout"))),
+      config: {
+        removeAgentBundle: vi
+          .fn()
+          .mockRejectedValue(new HostUnreachableError(host.id, new Error("timeout"))),
+      },
     });
     const warnSpy = vi.spyOn(app.log, "warn");
 

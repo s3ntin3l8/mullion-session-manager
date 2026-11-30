@@ -96,7 +96,7 @@ describe("RemoteHostClient", () => {
     it("PUTs the palette to the agent", async () => {
       fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
       const palette = { foreground: "#111111", background: "#f2f2f2", cursor: "#111111" };
-      await client().setTerminalPalette(palette);
+      await client().config.setTerminalPalette(palette);
       const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
       expect(url).toBe("http://example.invalid:1234/internal/terminal/palette");
       expect(init.method).toBe("PUT");
@@ -129,17 +129,17 @@ describe("RemoteHostClient", () => {
       fetchMock.mockImplementation(async () => jsonResponse(200, []));
       const restores: Array<() => void> = [];
       try {
-        await client().discover();
+        await client().config.discover();
         expect(timeoutSpy).toHaveBeenLastCalledWith(5_000);
         restores.push(overrideDefaultRequestTimeoutForTests(15_000));
         restores.push(overrideDefaultRequestTimeoutForTests(20_000));
-        await client().discover();
+        await client().config.discover();
         expect(timeoutSpy).toHaveBeenLastCalledWith(20_000);
         restores.pop()!();
-        await client().discover();
+        await client().config.discover();
         expect(timeoutSpy).toHaveBeenLastCalledWith(15_000);
         restores.pop()!();
-        await client().discover();
+        await client().config.discover();
         expect(timeoutSpy).toHaveBeenLastCalledWith(5_000);
       } finally {
         // Unwind in reverse so a failed assertion can't leak a widened
@@ -157,11 +157,11 @@ describe("RemoteHostClient", () => {
     );
   });
 
-  describe("agent self-update (getUpdateStatus / applyUpdate)", () => {
+  describe("agent self-update (config.updateStatus / config.applyUpdate)", () => {
     it("resolves this agent's update status via GET /internal/updates/status", async () => {
       const status = { phase: "idle" as const };
       fetchMock.mockResolvedValue(jsonResponse(200, status));
-      await expect(client().getUpdateStatus()).resolves.toEqual(status);
+      await expect(client().config.updateStatus()).resolves.toEqual(status);
       expect(fetchMock).toHaveBeenCalledWith(
         "http://example.invalid:1234/internal/updates/status",
         expect.objectContaining({}),
@@ -176,7 +176,7 @@ describe("RemoteHostClient", () => {
         checksumUrl: "https://github.com/x/y/a.tgz.sha256",
       };
 
-      await expect(client().applyUpdate(body)).resolves.toEqual({
+      await expect(client().config.applyUpdate(body)).resolves.toEqual({
         phase: "downloading",
         version: "0.1.5",
       });
@@ -193,7 +193,11 @@ describe("RemoteHostClient", () => {
     it("surfaces a 404 apply response as HostRequestError (old agent build signal)", async () => {
       fetchMock.mockResolvedValue(new Response("not found", { status: 404 }));
       await expect(
-        client().applyUpdate({ version: "0.1.5", assetUrl: "https://x", checksumUrl: "https://x" }),
+        client().config.applyUpdate({
+          version: "0.1.5",
+          assetUrl: "https://x",
+          checksumUrl: "https://x",
+        }),
       ).rejects.toThrow(HostRequestError);
     });
   });
@@ -209,7 +213,7 @@ describe("RemoteHostClient", () => {
       sshAuthSock: null,
     };
     fetchMock.mockResolvedValue(jsonResponse(200, config));
-    await expect(client().resolveConfig()).resolves.toEqual(config);
+    await expect(client().config.read()).resolves.toEqual(config);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/config",
       expect.objectContaining({}),
@@ -221,7 +225,7 @@ describe("RemoteHostClient", () => {
   // build has no capacity route", NOT "the host is broken" — so it comes
   // back as null rather than as an error the caller might mistake for a
   // health failure.
-  describe("resolveCapacity (issue #1721)", () => {
+  describe("config.capacity (issue #1721)", () => {
     const report = {
       platform: "darwin",
       logicalCores: 16,
@@ -233,7 +237,7 @@ describe("RemoteHostClient", () => {
 
     it("resolves the agent's capacity report via GET /internal/capacity", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, report));
-      await expect(client().resolveCapacity()).resolves.toEqual(report);
+      await expect(client().config.capacity()).resolves.toEqual(report);
       expect(fetchMock).toHaveBeenCalledWith(
         "http://example.invalid:1234/internal/capacity",
         expect.objectContaining({}),
@@ -246,7 +250,7 @@ describe("RemoteHostClient", () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       try {
         fetchMock.mockResolvedValue(jsonResponse(200, report));
-        await client().resolveCapacity();
+        await client().config.capacity();
         expect(timeoutSpy).toHaveBeenLastCalledWith(2_000);
       } finally {
         timeoutSpy.mockRestore();
@@ -261,7 +265,7 @@ describe("RemoteHostClient", () => {
       const restore = overrideDefaultRequestTimeoutForTests(15_000);
       try {
         fetchMock.mockResolvedValue(jsonResponse(200, report));
-        await client().resolveCapacity();
+        await client().config.capacity();
         expect(timeoutSpy).toHaveBeenLastCalledWith(15_000);
       } finally {
         restore();
@@ -271,19 +275,19 @@ describe("RemoteHostClient", () => {
 
     it("returns null for a 404 — an agent build that predates the route", async () => {
       fetchMock.mockResolvedValue(new Response("not found", { status: 404 }));
-      await expect(client().resolveCapacity()).resolves.toBeNull();
+      await expect(client().config.capacity()).resolves.toBeNull();
     });
 
     it("still throws for any other 4xx, so the caller can tell it apart", async () => {
       // A 403 is the agent REJECTING the request — a real failure, not an
       // absent route.
       fetchMock.mockResolvedValue(new Response("nope", { status: 403 }));
-      await expect(client().resolveCapacity()).rejects.toThrow(HostRequestError);
+      await expect(client().config.capacity()).rejects.toThrow(HostRequestError);
     });
 
     it("still throws for a 5xx, so the caller can tell it apart", async () => {
       fetchMock.mockResolvedValue(new Response("boom", { status: 500 }));
-      await expect(client().resolveCapacity()).rejects.toThrow(HostUnreachableError);
+      await expect(client().config.capacity()).rejects.toThrow(HostUnreachableError);
     });
   });
 
@@ -315,7 +319,7 @@ describe("RemoteHostClient", () => {
   // removeHostBundle).
   it("resolves this agent's own persisted bundle-disabled flag via /internal/bundle-sync/status", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { disabled: true }));
-    await expect(client().getAgentBundleState()).resolves.toEqual({ disabled: true });
+    await expect(client().config.agentBundleState()).resolves.toEqual({ disabled: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/bundle-sync/status",
       expect.objectContaining({}),
@@ -325,7 +329,7 @@ describe("RemoteHostClient", () => {
   it("removes bundle content on this agent via POST /internal/bundle-sync/remove, defaulting disabled to true", async () => {
     const result = { removed: 3, legacySwept: 1 };
     fetchMock.mockResolvedValue(jsonResponse(200, result));
-    await expect(client().removeAgentBundle()).resolves.toEqual(result);
+    await expect(client().config.removeAgentBundle()).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/bundle-sync/remove",
       expect.objectContaining({
@@ -337,7 +341,7 @@ describe("RemoteHostClient", () => {
 
   it("removeAgentBundle(false) sends disabled: false, to only clear the flag", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { removed: 0, legacySwept: 0 }));
-    await client().removeAgentBundle(false);
+    await client().config.removeAgentBundle(false);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/bundle-sync/remove",
       expect.objectContaining({
@@ -350,7 +354,7 @@ describe("RemoteHostClient", () => {
   it("resolves a remote project's agent-rules targets via /internal/agent-rules", async () => {
     const targets = [{ id: "claude-code:project", exists: false }];
     fetchMock.mockResolvedValue(jsonResponse(200, targets));
-    await expect(client().resolveAgentRules("/x/y")).resolves.toEqual(targets);
+    await expect(client().config.agentRules("/x/y")).resolves.toEqual(targets);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/agent-rules?cwd=%2Fx%2Fy",
       expect.objectContaining({}),
@@ -360,9 +364,9 @@ describe("RemoteHostClient", () => {
   it("PUTs new content to /internal/agent-rules/:target and returns the updated target", async () => {
     const updated = { id: "claude-code:project", exists: true, content: "hi" };
     fetchMock.mockResolvedValue(jsonResponse(200, updated));
-    await expect(client().writeAgentRule("/x/y", "claude-code:project", "hi")).resolves.toEqual(
-      updated,
-    );
+    await expect(
+      client().config.writeAgentRule("/x/y", "claude-code:project", "hi"),
+    ).resolves.toEqual(updated);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/agent-rules/claude-code%3Aproject?cwd=%2Fx%2Fy",
       expect.objectContaining({
@@ -375,7 +379,9 @@ describe("RemoteHostClient", () => {
 
   it("DELETEs /internal/agent-rules/:target and resolves undefined on 204", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
-    await expect(client().deleteAgentRule("/x/y", "claude-code:project")).resolves.toBeUndefined();
+    await expect(
+      client().config.deleteAgentRule("/x/y", "claude-code:project"),
+    ).resolves.toBeUndefined();
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/agent-rules/claude-code%3Aproject?cwd=%2Fx%2Fy",
       expect.objectContaining({ method: "DELETE" }),
@@ -385,11 +391,86 @@ describe("RemoteHostClient", () => {
   // Issue #431, Hermes review on PR #458 — the names-only counterpart.
   it("resolves existing rule filenames via /internal/agent-rules/exists", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, ["CLAUDE.md"]));
-    await expect(client().resolveExistingRuleFileNames("/x/y")).resolves.toEqual(["CLAUDE.md"]);
+    await expect(client().config.existingRuleFileNames("/x/y")).resolves.toEqual(["CLAUDE.md"]);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://example.invalid:1234/internal/agent-rules/exists?cwd=%2Fx%2Fy",
       expect.objectContaining({}),
     );
+  });
+
+  // Issue #3624 — the config facet's dock, skills and dev-server calls.
+  describe("config facet: dock, skills and dev server", () => {
+    const BASE = "http://example.invalid:1234";
+    function lastCall(): [string, RequestInit] {
+      return fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    }
+
+    it("reads the launchers, the merged dock and the dock config by cwd", async () => {
+      fetchMock.mockImplementation(async () => jsonResponse(200, []));
+      await client().config.actions("/a b");
+      expect(lastCall()[0]).toBe(`${BASE}/internal/actions?cwd=%2Fa%20b`);
+      await client().config.dock("/a b");
+      expect(lastCall()[0]).toBe(`${BASE}/internal/dock?cwd=%2Fa%20b`);
+      await client().config.dockConfig("/a b");
+      expect(lastCall()[0]).toBe(`${BASE}/internal/dock-config?cwd=%2Fa%20b`);
+    });
+
+    it("PUTs the dock controls", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, { controls: [] }));
+      const controls = [{ id: "dev", title: "Dev", command: "npm run dev" }];
+      await client().config.writeDockConfig("/p", controls);
+      const [url, init] = lastCall();
+      expect(url).toBe(`${BASE}/internal/dock-config?cwd=%2Fp`);
+      expect(init.method).toBe("PUT");
+      expect(JSON.parse(init.body as string)).toEqual({ controls });
+    });
+
+    it("reads and toggles skills", async () => {
+      fetchMock.mockImplementation(async () => jsonResponse(200, []));
+      await client().config.skills("/p");
+      expect(lastCall()[0]).toBe(`${BASE}/internal/skills?cwd=%2Fp`);
+      await client().config.writeSkillEnabled("/p", "claude-code", "s", false);
+      const [url, init] = lastCall();
+      expect(url).toBe(`${BASE}/internal/skills?cwd=%2Fp`);
+      expect(init.method).toBe("PUT");
+      expect(JSON.parse(init.body as string)).toEqual({
+        agent: "claude-code",
+        name: "s",
+        enabled: false,
+      });
+    });
+
+    it("asks for the dev-server status and a free preview port", async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { online: true }));
+      await expect(client().config.devServerStatus(5173, "https")).resolves.toEqual({
+        online: true,
+      });
+      expect(lastCall()[0]).toBe(`${BASE}/internal/dev-server-status?port=5173&scheme=https`);
+
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { port: 40002 }));
+      await expect(client().config.allocatePreviewPort(new Set([40001]))).resolves.toBe(40002);
+      const [url, init] = lastCall();
+      expect(url).toBe(`${BASE}/internal/preview-port`);
+      expect(JSON.parse(init.body as string)).toEqual({ taken: [40001] });
+    });
+
+    it("routes the dock port probe and the Docker calls through their builders", async () => {
+      fetchMock.mockImplementation(async () => jsonResponse(200, { port: null }));
+      const body = { cwd: "/p", command: "vite", devServerUrl: null };
+      await client().config.dockPortCheck(body);
+      expect(lastCall()[0]).toBe(`${BASE}/internal/dock-port-check`);
+      expect(JSON.parse(lastCall()[1].body as string)).toEqual(body);
+      await client().config.dockerServices("/p");
+      expect(lastCall()[0]).toBe(`${BASE}/internal/docker-services?cwd=%2Fp`);
+      await client().config.dockerComposeAction(
+        "/p",
+        { composeProject: "s", service: "web" },
+        "stop",
+      );
+      expect(lastCall()[0]).toBe(`${BASE}/internal/docker-compose-action`);
+      await client().config.devServerPort(["1", "2"]);
+      expect(lastCall()[0]).toBe(`${BASE}/internal/dev-server-port?sessionIds=1%2C2`);
+    });
   });
 
   it("resolves a remote project's git status via /internal/git-status (issue #76)", async () => {
@@ -716,7 +797,7 @@ describe("RemoteHostClient", () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { ok: true })));
 
-      await client().discover();
+      await client().config.discover();
       const defaultTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
       timeoutSpy.mockClear();
@@ -1079,7 +1160,7 @@ describe("RemoteHostClient", () => {
   it("throws HostUnreachableError on a network failure", async () => {
     fetchMock.mockRejectedValue(new Error("ECONNREFUSED"));
     const err = await client()
-      .discover()
+      .config.discover()
       .catch((e) => e);
     expect(err).toBeInstanceOf(HostUnreachableError);
     // An ordinary failure must NOT be reported as a guard block, or the
@@ -1089,13 +1170,13 @@ describe("RemoteHostClient", () => {
 
   it("throws HostUnreachableError (not HostRequestError) on a 5xx response", async () => {
     fetchMock.mockResolvedValue(new Response("oops", { status: 503 }));
-    await expect(client().discover()).rejects.toThrow(HostUnreachableError);
+    await expect(client().config.discover()).rejects.toThrow(HostUnreachableError);
   });
 
   it("throws HostRequestError, carrying the status, on a 4xx response (Hermes review, PR #34)", async () => {
     fetchMock.mockResolvedValue(new Response("cwd not in roots", { status: 400 }));
     const err = await client()
-      .resolveActions("/x")
+      .config.actions("/x")
       .catch((e) => e);
     expect(err).toBeInstanceOf(HostRequestError);
     expect(err).not.toBeInstanceOf(HostUnreachableError);
@@ -1226,7 +1307,7 @@ describe("RemoteHostClient", () => {
 
   it("PUTs the roots to /internal/projects-roots and returns the agent's fresh config (issue #1951)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { projectsRoots: ["/a"] }));
-    await expect(client().resolveSetProjectsRoots(["/a"])).resolves.toEqual({
+    await expect(client().config.setProjectsRoots(["/a"])).resolves.toEqual({
       projectsRoots: ["/a"],
     });
     expect(fetchMock).toHaveBeenCalledWith(
@@ -1235,9 +1316,9 @@ describe("RemoteHostClient", () => {
     );
   });
 
-  it("resolveSetProjectsRoots sends null to remove the override, and surfaces a 422 body (issue #1951)", async () => {
+  it("config.setProjectsRoots sends null to remove the override, and surfaces a 422 body (issue #1951)", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
-    await client().resolveSetProjectsRoots(null);
+    await client().config.setProjectsRoots(null);
     expect(fetchMock).toHaveBeenLastCalledWith(
       expect.any(String),
       expect.objectContaining({ body: JSON.stringify({ roots: null }) }),
@@ -1246,7 +1327,7 @@ describe("RemoteHostClient", () => {
       new Response(JSON.stringify({ status: 400, error: "nope" }), { status: 422 }),
     );
     const err = await client()
-      .resolveSetProjectsRoots(["/x"])
+      .config.setProjectsRoots(["/x"])
       .catch((e) => e);
     expect(err).toBeInstanceOf(HostRequestError);
     expect(JSON.parse((err as RequestError).body)).toEqual({ status: 400, error: "nope" });
@@ -1479,7 +1560,7 @@ describe("RemoteHostClient", () => {
     const uploadTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
     timeoutSpy.mockClear();
-    await client().discover();
+    await client().config.discover();
     const defaultTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
 
     expect(uploadTimeout).toBeGreaterThan(defaultTimeout);

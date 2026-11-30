@@ -245,7 +245,7 @@ describe("machine identity (issue #2568)", () => {
       // Reached over its channel, so a client exists; an inbound-only call is
       // refused as unreachable instead of dialing nothing.
       const client = getRemoteHostClient(app, body.host_id);
-      await expect(client.getDevServerStatus(1, "http")).rejects.toBeInstanceOf(
+      await expect(client.config.devServerStatus(1, "http")).rejects.toBeInstanceOf(
         HostUnreachableError,
       );
       expect(await client.ping()).toBe(false);

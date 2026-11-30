@@ -232,7 +232,7 @@ describe("host approval gate (issue #3441)", () => {
     expect((cfgRes.json() as { message: string }).message).toBe("host is awaiting approval");
 
     // RemoteHostTransport.request() fails with HostAwaitingApprovalError (409)
-    await expect(getRemoteHostClient(app, hostId).resolveConfig()).rejects.toThrow(
+    await expect(getRemoteHostClient(app, hostId).config.read()).rejects.toThrow(
       HostAwaitingApprovalError,
     );
 

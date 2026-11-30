@@ -11,7 +11,8 @@ import { resetHostWarnThrottle } from "../../src/services/host-warn-throttle.js"
 
 type Client = Record<string, ReturnType<typeof vi.fn>>;
 
-function stubClient(client: Client) {
+// `object`: a fake may nest a facet (`config: { … }`).
+function stubClient(client: object) {
   return vi
     .spyOn(remoteHostClient, "getRemoteHostClient")
     .mockReturnValue(client as unknown as remoteHostClient.RemoteHostClient);
@@ -193,9 +194,9 @@ describe("GET /api/projects skips an offline remote host (#2991)", () => {
     try {
       const { hostId, projectId, cwd } = await seed(app);
       app.hostHeartbeatTracker?.markOffline(hostId);
-      const client: Client = {
+      const client = {
         resolveGitBranch: vi.fn().mockResolvedValue("main"),
-        resolveExistingRuleFileNames: vi.fn().mockResolvedValue(["CLAUDE.md"]),
+        config: { existingRuleFileNames: vi.fn().mockResolvedValue(["CLAUDE.md"]) },
       };
       stubClient(client);
 
@@ -208,7 +209,7 @@ describe("GET /api/projects skips an offline remote host (#2991)", () => {
       // project's own cwd must not be.
       const askedCwds = [
         ...client.resolveGitBranch.mock.calls,
-        ...client.resolveExistingRuleFileNames.mock.calls,
+        ...client.config.existingRuleFileNames.mock.calls,
       ].map(([c]) => c);
       expect(askedCwds).not.toContain(cwd);
     } finally {
@@ -220,9 +221,9 @@ describe("GET /api/projects skips an offline remote host (#2991)", () => {
     const app = await buildApp();
     try {
       const { projectId } = await seed(app);
-      const client: Client = {
+      const client = {
         resolveGitBranch: vi.fn().mockResolvedValue("main"),
-        resolveExistingRuleFileNames: vi.fn().mockResolvedValue(["CLAUDE.md"]),
+        config: { existingRuleFileNames: vi.fn().mockResolvedValue(["CLAUDE.md"]) },
       };
       stubClient(client);
 

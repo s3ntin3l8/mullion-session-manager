@@ -470,7 +470,7 @@ export async function hostsRoute(app: FastifyInstance) {
     const pending = pendingHostReply(app, id, reply);
     if (pending) return pending;
     try {
-      return await getRemoteHostClient(app, id).resolveConfig();
+      return await getRemoteHostClient(app, id).config.read();
     } catch (err) {
       // The agent responded and said no — a build too old to have
       // /internal/config yet (404) forwards verbatim; a rotated
@@ -530,7 +530,7 @@ export async function hostsRoute(app: FastifyInstance) {
       const pending = pendingHostReply(app, id, reply);
       if (pending) return pending;
       try {
-        return await getRemoteHostClient(app, id).resolveSetProjectsRoots(request.body.roots);
+        return await getRemoteHostClient(app, id).config.setProjectsRoots(request.body.roots);
       } catch (err) {
         if (err instanceof HostRequestError) {
           if (err.statusCode === 404) {
@@ -594,7 +594,7 @@ export async function hostsRoute(app: FastifyInstance) {
 
     let hostVersion: string;
     try {
-      hostVersion = (await client.resolveConfig()).version;
+      hostVersion = (await client.config.read()).version;
     } catch (err) {
       if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
       app.log.warn({ hostId: id, err }, "host unreachable, update status unavailable");
@@ -605,7 +605,7 @@ export async function hostsRoute(app: FastifyInstance) {
 
     let status: UpdateStatus;
     try {
-      status = await client.getUpdateStatus();
+      status = await client.config.updateStatus();
     } catch (err) {
       // A 404 here specifically means this agent's build predates #647's
       // /internal/updates/* routes (the "updates" operation, issue #2569) —
@@ -708,7 +708,7 @@ export async function hostsRoute(app: FastifyInstance) {
       // call, or a race could otherwise trigger a redundant re-install/
       // restart on an already-current agent.
       try {
-        const hostVersion = (await client.resolveConfig()).version;
+        const hostVersion = (await client.config.read()).version;
         if (hostVersion === appVersion) {
           return reply.badRequest("this host is already on the primary's version");
         }
@@ -732,7 +732,7 @@ export async function hostsRoute(app: FastifyInstance) {
       }
 
       try {
-        const status = await client.applyUpdate({
+        const status = await client.config.applyUpdate({
           version: appVersion,
           assetUrl: release.assetUrl,
           checksumUrl: release.checksumUrl,

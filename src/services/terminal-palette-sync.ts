@@ -17,7 +17,7 @@ export async function pushTerminalPaletteToHost(
   const palette = getTerminalPalette();
   if (!palette || hostId === LOCAL_HOST_ID) return;
   try {
-    await getRemoteHostClient(app, hostId).setTerminalPalette(palette);
+    await getRemoteHostClient(app, hostId).config.setTerminalPalette(palette);
   } catch (err) {
     if (err instanceof HostRequestError && err.statusCode === 404) {
       // An agent that predates the route: one-time, fixed by updating it.

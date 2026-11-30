@@ -38,7 +38,7 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   return {
     ...actual,
     getRemoteHostClient: (_app: unknown, hostId: string) => ({
-      discover: async () => mergeDiscovery.get(hostId) ?? [],
+      config: { discover: async () => mergeDiscovery.get(hostId) ?? [] },
     }),
   };
 });

@@ -1,22 +1,14 @@
 import type { AgentProtocolInfo } from "../shared/agent-protocol.js";
-import type { TerminalPalette } from "./terminal-query-reply.js";
 import type { GitIdentity } from "./git-env.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import type { FastifyInstance } from "fastify";
 import type { WebSocket as NodeWebSocket } from "ws";
-import type { HostCapacityReport } from "./host-capacity.js";
 import type { CloneResult } from "./git-clone.js";
-import type { DiscoveredCandidate, Launcher, DockControl } from "./project-config.js";
-import type { AgentRuleTarget } from "./agent-rules.js";
-import type { DockConfigReadResult } from "./dock-config.js";
-import type { SkillInfo, SkillAgent } from "./skills.js";
-import type { DetectedAgent } from "./agent-detect.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import type { GitStatusResult } from "./git-status.js";
 import type { GitBranchInfo, GitWorktreeInfo } from "./git-refs.js";
 import type { GitDiffStats } from "./git-diff.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
-import type { UpdateStatus, ApplyUpdateBody } from "./update-apply.js";
 import type { HostTransport } from "./agent-channel-tunnel.js";
 import { openStreamOnTransport } from "./agent-channel-streams.js";
 import {
@@ -25,10 +17,8 @@ import {
   AGENT_CHANNEL_STREAMS_OPERATION,
   type AgentChannelStreamKind,
 } from "../shared/agent-channel.js";
-import { HostRequestError, isHostBusyError } from "./remote-host-errors.js";
+import { isHostBusyError } from "./remote-host-errors.js";
 import * as git from "./remote-host-git.js";
-import * as dock from "./remote-host-dock.js";
-import * as docker from "./remote-host-docker.js";
 import { createBrowserClient, type BrowserClient } from "./remote-host-browser.js";
 import { createAvdsClient, type AvdsClient } from "./remote-host-avds.js";
 import { createDevicesClient, type DevicesClient } from "./remote-host-devices.js";
@@ -36,13 +26,13 @@ import { createStreamsClient, type StreamsClient } from "./remote-host-streams.j
 import { createPreviewsClient, type PreviewsClient } from "./remote-host-previews.js";
 import { createFilesClient, type FilesClient } from "./remote-host-files.js";
 import { createSessionsClient, type SessionsClient } from "./remote-host-sessions.js";
+import { createConfigClient, type ConfigClient } from "./remote-host-config.js";
 
 export {
   HostOutcomeUnknownError,
   HostRequestError,
   HostUnreachableError,
 } from "./remote-host-errors.js";
-import type { AgentConfig } from "./remote-host-client-types.js";
 import { RemoteHostTransport } from "./remote-host-transport.js";
 import type {
   CheckoutWorktreeResult,
@@ -99,16 +89,6 @@ const CAPACITY_REQUEST_TIMEOUT_MS = 2_000;
 // default by definition. host-agents.ts reads it off the critical path, so a
 // long wait does not hold up the agent list or the protocol handshake.
 export const CAPABILITIES_REQUEST_TIMEOUT_MS = XCODE_PROBE_WORST_CASE_MS + 10_000;
-
-// Issue #3524 — the agent-list call's own budget. On a cold cache the agent's
-// `/internal/agents` first waits on the interactive-PATH resolve
-// (user-shell-env.ts: 10 s by default, plus its 2 s kill escalation) and then
-// on the login-shell probes (login-shell.ts: 5 s each, run in parallel), so
-// the 5 s default would time the primary out of exactly the read that
-// recovers a slow rc. An agent configured with a longer
-// SESSION_ENV_RESOLVE_TIMEOUT_MS can still outlast this; the read then keeps
-// its previous answer and the next one hits the warm cache.
-export const AGENTS_REQUEST_TIMEOUT_MS = 20_000;
 
 // Test-only knob (issue #1634): a full local `make test` runs hundreds of real
 // Fastify servers in parallel, and the multi-host integration tests make REAL
@@ -225,12 +205,6 @@ const GIT_WORKTREE_REQUEST_TIMEOUT_MS = 45_000;
 // remote needs more than the default, so the same budget as a branch op.
 const GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS = 60_000;
 
-// Issue #1951 follow-up — the agent validates every root with a few stat/realpath
-// calls on its own disk; a network share or a sleeping disk makes that slower
-// than the default 5 s, and a timeout here would read as "host unreachable"
-// for a save that may in fact have been applied.
-const PROJECTS_ROOTS_REQUEST_TIMEOUT_MS = 15_000;
-
 export class RemoteHostClient {
   // Addressing, signing, SSRF pinning and the credential state (token / session
   // secret) live in the transport (remote-host-transport.ts); every fetch site
@@ -288,7 +262,7 @@ export class RemoteHostClient {
     return this.transport.request<T>(path, init, timeoutMs);
   }
 
-  // `request`, bound, for the facet modules (remote-host-git.ts, remote-host-devices.ts, remote-host-browser.ts, remote-host-streams.ts, remote-host-files.ts, remote-host-sessions.ts).
+  // `request`, bound, for the facet modules (remote-host-git.ts, remote-host-devices.ts, remote-host-browser.ts, remote-host-streams.ts, remote-host-files.ts, remote-host-sessions.ts, remote-host-config.ts).
   private readonly boundRequest: git.GitRequest = (path, init, timeoutMs) =>
     this.request(path, init, timeoutMs);
 
@@ -331,135 +305,18 @@ export class RemoteHostClient {
    */
   readonly sessions: SessionsClient = createSessionsClient({ request: this.boundRequest });
 
-  discover(): Promise<DiscoveredCandidate[]> {
-    return this.request("/internal/discover");
-  }
-
   /**
-   * Issue #1951 follow-up — saves (or, with `null`, removes) this agent's
-   * project-roots override. The agent answers a refusal (locked, an unsafe or
-   * missing directory) as HTTP 422 `{status, error}`; an agent build too old
-   * to have the route answers 404.
+   * The config facet (issue #3289 / #3624): the agent's config, project-roots
+   * override, capacity and updates, discovery, launchers, the dock (controls,
+   * config file, port probe, Docker services, dev-server port/status, branch
+   * preview port), agent rules, skills, the terminal palette and the agent
+   * bundle. The capacity budget is read per call, so the test override still
+   * widens it.
    */
-  resolveSetProjectsRoots(roots: string[] | null): Promise<AgentConfig> {
-    return this.request(
-      "/internal/projects-roots",
-      {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ roots }),
-      },
-      PROJECTS_ROOTS_REQUEST_TIMEOUT_MS,
-    );
-  }
-
-  // Issue #247 / roadmap 7.4 — see internal.ts's GET /internal/config for
-  // what's (and isn't — no idle timeout, no DB-backed anything) included.
-  resolveConfig(): Promise<AgentConfig> {
-    return this.request("/internal/config");
-  }
-
-  /**
-   * Issue #1721 / roadmap 8.7 — this agent's own capacity report.
-   *
-   * Returns null — NOT an error — when the agent answers 404, which is what
-   * an agent build that predates the route does. "This build does not
-   * report capacity" and "this host is broken" are different facts, and
-   * only the second one may ever affect a health verdict (see
-   * host-heartbeat.ts's sweep). Every other failure (timeout, unreachable,
-   * 5xx) propagates to the caller, which decides what to do with it.
-   */
-  async resolveCapacity(): Promise<HostCapacityReport | null> {
-    try {
-      return await this.request<HostCapacityReport>(
-        "/internal/capacity",
-        undefined,
-        capacityRequestTimeoutMs,
-      );
-    } catch (err) {
-      if (err instanceof HostRequestError && err.statusCode === 404) return null;
-      throw err;
-    }
-  }
-
-  // Issue #647 / roadmap 7.8 — mirrors GET /internal/updates/status; see
-  // that route's own comment for why it lives under /internal/ rather than
-  // the primary's /api/updates/* path.
-  getUpdateStatus(): Promise<UpdateStatus> {
-    return this.request("/internal/updates/status");
-  }
-
-  applyUpdate(body: ApplyUpdateBody): Promise<{ phase: string; version: string }> {
-    return this.request("/internal/updates/apply", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  }
-
-  resolveActions(cwd: string): Promise<Launcher[]> {
-    return this.request(`/internal/actions?cwd=${encodeURIComponent(cwd)}`);
-  }
-
-  resolveDock(cwd: string): Promise<DockControl[]> {
-    return this.request(`/internal/dock?cwd=${encodeURIComponent(cwd)}`);
-  }
-
-  // U4 — the client half of the dock-config write triple; see
-  // routes/internal.ts's /internal/dock-config for the agent-side
-  // resolveWithinRoots containment these two rely on. Deliberately a
-  // separate pair from resolveDock above, not a rename/reuse of it: that
-  // route returns the MERGED view (global default + Docker-discovered
-  // controls), the wrong shape for an editor to read back or write through
-  // (see dock-config.ts's readDockConfig doc comment).
-  resolveDockConfig(cwd: string): Promise<DockConfigReadResult> {
-    return this.request(`/internal/dock-config?cwd=${encodeURIComponent(cwd)}`);
-  }
-
-  writeDockConfig(cwd: string, controls: DockControl[]): Promise<DockConfigReadResult> {
-    return this.request(`/internal/dock-config?cwd=${encodeURIComponent(cwd)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ controls }),
-    });
-  }
-
-  // Issue #431 — the client half of the agent-rules triple; see
-  // routes/internal.ts's /internal/agent-rules for the agent-side
-  // containment (resolveWithinRoots) these three all rely on.
-  resolveAgentRules(cwd: string): Promise<AgentRuleTarget[]> {
-    return this.request(`/internal/agent-rules?cwd=${encodeURIComponent(cwd)}`);
-  }
-
-  // Issue #431, Hermes review on PR #458 — a names-only counterpart for the
-  // sidebar's per-project indicator, so GET /api/projects's ruleFiles field
-  // doesn't pull full file content (up to 512KB x 12 targets) for a remote
-  // project on every poll — see /internal/agent-rules/exists's own comment.
-  resolveExistingRuleFileNames(cwd: string): Promise<string[]> {
-    return this.request(`/internal/agent-rules/exists?cwd=${encodeURIComponent(cwd)}`);
-  }
-
-  writeAgentRule(cwd: string, target: string, content: string): Promise<AgentRuleTarget> {
-    return this.request(
-      `/internal/agent-rules/${encodeURIComponent(target)}?cwd=${encodeURIComponent(cwd)}`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
-      },
-    );
-  }
-
-  deleteAgentRule(cwd: string, target: string): Promise<void> {
-    return this.request(
-      `/internal/agent-rules/${encodeURIComponent(target)}?cwd=${encodeURIComponent(cwd)}`,
-      { method: "DELETE" },
-    );
-  }
-
-  detectAgents(): Promise<DetectedAgent[]> {
-    return this.request("/internal/agents", undefined, AGENTS_REQUEST_TIMEOUT_MS);
-  }
+  readonly config: ConfigClient = createConfigClient({
+    request: this.boundRequest,
+    capacityTimeoutMs: () => capacityRequestTimeoutMs,
+  });
 
   // Issue #2306 — an agent build without the route answers 404 (unknown).
   detectCapabilities = (): Promise<{ capabilities: string[] }> =>
@@ -471,69 +328,8 @@ export class RemoteHostClient {
   // Issue #2248 — the protocol handshake; an agent build without it answers 404.
   detectProtocol = (): Promise<AgentProtocolInfo> => this.request("/internal/protocol");
 
-  // Issue #432 — the client half of the skills-discovery triple; see
-  // routes/internal.ts's /internal/skills for the agent-side resolveWithinRoots
-  // containment this relies on, same as resolveAgentRules above.
-  resolveSkills(cwd: string): Promise<SkillInfo[]> {
-    return this.request(`/internal/skills?cwd=${encodeURIComponent(cwd)}`);
-  }
-
-  // Forwards the dashboard's resolved terminal palette so this agent can answer
-  // its sessions' startup color queries (see terminal-query-reply.ts).
-  async setTerminalPalette(palette: TerminalPalette): Promise<void> {
-    await this.request<void>("/internal/terminal/palette", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(palette),
-    });
-  }
-
-  // Issue #463 — the client half of the skills enable/disable triple; see
-  // routes/internal.ts's PUT /internal/skills. Same body-only
-  // {agent, name, enabled} contract as writeAgentRule above.
-  writeSkillEnabled(
-    cwd: string,
-    agent: SkillAgent,
-    name: string,
-    enabled: boolean,
-  ): Promise<SkillInfo> {
-    return this.request(`/internal/skills?cwd=${encodeURIComponent(cwd)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent, name, enabled }),
-    });
-  }
-
   resolveGitHubRepo(cwd: string): Promise<GitHubRepoRef | null> {
     return git.resolveGitHubRepo(this.boundRequest, cwd);
-  }
-
-  /** Issue #3426 — mirrors POST /internal/dock-port-check (read-only). */
-  resolveDockPortCheck(body: {
-    cwd: string;
-    command: string;
-    devServerUrl: string | null;
-  }): Promise<dock.DockPortCheckAnswer | null> {
-    return dock.resolveDockPortCheck(this.boundRequest, body);
-  }
-
-  /** Issue #3427 — mirrors GET /internal/docker-services. */
-  resolveDockerServices(cwd: string): Promise<docker.RemoteDockerServices> {
-    return docker.resolveDockerServices(this.boundRequest, cwd);
-  }
-
-  /** Issue #3427 — mirrors POST /internal/docker-compose-action (mutating). */
-  runDockerComposeAction<T>(
-    cwd: string,
-    service: { composeProject: string; service: string },
-    action: docker.DockerComposeAction,
-  ): Promise<T> {
-    return docker.runDockerComposeAction<T>(this.boundRequest, cwd, service, action);
-  }
-
-  /** Issue #3427 — mirrors GET /internal/dev-server-port. */
-  resolveDevServerPort(sessionIds: string[]): Promise<{ port: string | null }> {
-    return docker.resolveDevServerPort(this.boundRequest, sessionIds);
   }
 
   resolveGitBranch(cwd: string): Promise<string | null> {
@@ -984,42 +780,6 @@ export class RemoteHostClient {
     return git.resolveGitClone(this.boundRequest, url, name, token);
   }
 
-  /** Reads this agent's own persisted "bundle disabled" flag (#1089) —
-   * mirrors /internal/bundle-sync/status' `{disabled}` shape. A single
-   * local JSON-file read on the agent side, so the default timeout is
-   * fine. Named distinctly from bundle-sync.ts's own (unrelated, local-only)
-   * `getBundleSyncStatus` to avoid confusion between the two. */
-  async getAgentBundleState(): Promise<{ disabled: boolean }> {
-    return this.request("/internal/bundle-sync/status");
-  }
-
-  /** Disables (or re-enables) bundle sync on this agent's own filesystem
-   * and, when disabling, removes previously-installed bundle content
-   * (#1089) — mirrors /internal/bundle-sync/remove's `{disabled}` ->
-   * `{removed, legacySwept}` shape. See agent-bundle-state.ts's
-   * removeHostBundle for the caller-side dispatch this backs.
-   *
-   * Cost differs by direction (Hermes review, PR #1151 — this comment
-   * used to call both branches uniformly "fast/cheap"): `disabled: true`
-   * is a JSON-file write plus a manifest-driven filesystem sweep, cheap by
-   * construction. `disabled: false` (issue #1128) now also runs a full
-   * `runBundleSyncExclusive(true)` reinstall across all four CLI roots
-   * plus content hashing — real work, not the trivial write the old
-   * comment implied. Still synchronous, local-disk-only (no network, no
-   * subprocess), so it comfortably clears the default timeout in the
-   * ordinary case; a host with an unusually large bundle or a genuinely
-   * slow disk could in principle push closer to it, at which point this
-   * client sees a spurious "unreachable" even though the agent completes
-   * the install anyway (see plugins/bundle-sync.ts's reenableAgentBundles
-   * for how that log-only symptom is handled). */
-  async removeAgentBundle(disabled = true): Promise<{ removed: number; legacySwept: number }> {
-    return this.request("/internal/bundle-sync/remove", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ disabled }),
-    });
-  }
-
   /** Salvages uncommitted work in `cwd` on this agent's own filesystem into
    * a single commit (#895) — mirrors /internal/git-commit-wip's `{cwd,
    * message?}` -> `CommitWipChangesResult` shape. See git-worktree.ts's
@@ -1088,18 +848,6 @@ export class RemoteHostClient {
     );
   }
 
-  /** Issue #3428 — a free loopback port on this agent for a branch preview's
-   * dev server, outside `taken` — mirrors /internal/preview-port's
-   * `{taken}` -> `{port}` (null: none free). Read-only. */
-  async allocatePreviewPort(taken: Iterable<number>): Promise<number | null> {
-    const result = await this.request<{ port: number | null }>("/internal/preview-port", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ taken: [...taken] }),
-    });
-    return result.port;
-  }
-
   /** Issue #2571 — a stream over the outbound channel (see openStreamOnTransport). */
   private channelStream(
     kind: AgentChannelStreamKind,
@@ -1139,11 +887,4 @@ export class RemoteHostClient {
   // agent at all, so this class carries no methods for them (issue #522;
   // the agent-side routes these used to call always 500'd, since an agent
   // has no app.db to satisfy them).
-
-  getDevServerStatus(port: number, scheme: "http" | "https"): Promise<{ online: boolean }> {
-    return this.request<{ online: boolean }>(
-      `/internal/dev-server-status?port=${port}&scheme=${scheme}`,
-      { method: "GET" },
-    );
-  }
 }

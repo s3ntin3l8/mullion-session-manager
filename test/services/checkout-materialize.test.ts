@@ -528,16 +528,20 @@ describe("materializing a checkout", () => {
       });
       const second = addProject(repoDir(ORIGIN), { name: "second" });
       vi.spyOn(remoteClientModule, "getRemoteHostClient").mockReturnValue({
-        discover: async () => [
-          { name: "widget", cwd: REMOTE_CWD, isGitRepo: true, origin: ORIGIN },
-        ],
+        config: {
+          discover: async () => [
+            { name: "widget", cwd: REMOTE_CWD, isGitRepo: true, origin: ORIGIN },
+          ],
+        },
       } as never);
       expect(await detectCheckouts(app, second)).toEqual([]);
 
       vi.spyOn(remoteClientModule, "getRemoteHostClient").mockReturnValue({
-        discover: async () => [
-          { name: "widget", cwd: "/srv/other/widget", isGitRepo: true, origin: ORIGIN },
-        ],
+        config: {
+          discover: async () => [
+            { name: "widget", cwd: "/srv/other/widget", isGitRepo: true, origin: ORIGIN },
+          ],
+        },
       } as never);
       const found = await detectCheckouts(app, second);
       expect(found[0].candidates[0].cwd).toBe("/srv/other/widget");

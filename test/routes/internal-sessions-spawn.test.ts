@@ -548,7 +548,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
   // Issue #1089 — the agent-side query/remove surface routes/bundle-sync.ts's
   // primary-side fan-out talks to (via agent-bundle-state.ts's
   // getHostBundleDisabled/removeHostBundle, RemoteHostClient.
-  // getAgentBundleState/removeAgentBundle). readAgentBundleDisabled/
+  // config.agentBundleState/removeAgentBundle). readAgentBundleDisabled/
   // writeAgentBundleDisabled resolve off os.homedir(), redirected here the
   // same way the /internal/agent-rules describe block above does, so this
   // never touches the real test-runner's own ~/.mullion. uninstallBundleContent

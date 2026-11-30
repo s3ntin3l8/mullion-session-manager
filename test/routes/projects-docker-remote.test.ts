@@ -18,14 +18,14 @@ const agent = vi.hoisted(() => ({
 }));
 vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   const actual = await importOriginal<typeof RemoteHostClientModule>();
-  // A facet (client.sessions) is a nested fake whose calls are recorded as
+  // A facet (client.sessions, client.config) is a nested fake whose calls are recorded as
   // "<facet>.<method>".
   const fake = (prefix: string): object =>
     new Proxy(
       {},
       {
         get: (_t, name: string) => {
-          if (prefix === "" && name === "sessions") return fake("sessions.");
+          if (prefix === "" && (name === "sessions" || name === "config")) return fake(`${name}.`);
           const method = prefix + name;
           return async (...args: unknown[]) => {
             agent.calls.push({ method, args });
@@ -92,11 +92,11 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
 
   it("a remote-host project merges the controls its agent discovers under its configured ones (#3427)", async () => {
     agent.scripted = {
-      resolveDock: () => [
+      "config.dock": () => [
         { id: "dev", title: "Dev", command: "npm run dev" },
         { id: "docker:sanctuary:web", title: "Web (custom)", command: "tail -f x" },
       ],
-      resolveDockerServices: () => ({
+      "config.dockerServices": () => ({
         composeAvailable: true,
         services: [
           service({ workingDir: "/remote/path" }),
@@ -118,7 +118,7 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
     ]);
     // configured wins on an id collision
     expect(controls.find((c) => c.id === "docker:sanctuary:web")?.title).toBe("Web (custom)");
-    expect(agent.calls.some((c) => c.method === "resolveDockerServices")).toBe(true);
+    expect(agent.calls.some((c) => c.method === "config.dockerServices")).toBe(true);
 
     await app.close();
   });
@@ -127,15 +127,15 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
     const app = await buildApp();
     const projectId = await remoteProjectOn(app, "remote-nodocker");
     agent.scripted = {
-      resolveDock: () => [{ id: "dev", title: "Dev", command: "npm run dev" }],
-      resolveDockerServices: () => ({ composeAvailable: false, services: [] }),
+      "config.dock": () => [{ id: "dev", title: "Dev", command: "npm run dev" }],
+      "config.dockerServices": () => ({ composeAvailable: false, services: [] }),
     };
     const empty = await app.inject({ method: "GET", url: `/api/projects/${projectId}/dock` });
     expect(empty.json().map((c: { id: string }) => c.id)).toEqual(["dev"]);
 
     // an older agent that lacks the route: discovery throws, the dock still answers
     agent.scripted = {
-      resolveDock: () => [{ id: "dev", title: "Dev", command: "npm run dev" }],
+      "config.dock": () => [{ id: "dev", title: "Dev", command: "npm run dev" }],
     };
     const old = await app.inject({ method: "GET", url: `/api/projects/${projectId}/dock` });
     expect(old.statusCode).toBe(200);
@@ -154,11 +154,11 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
     const projectId = await remoteProjectOn(app, "remote-actions");
     agent.calls = [];
     agent.scripted = {
-      resolveDockerServices: () => ({
+      "config.dockerServices": () => ({
         composeAvailable: true,
         services: [service({ workingDir: "/remote/path" })],
       }),
-      runDockerComposeAction: (_cwd, _svc, action) =>
+      "config.dockerComposeAction": (_cwd, _svc, action) =>
         action === "check-update"
           ? { updateAvailable: true, currentImageId: "a", latestImageId: "b", imageRef: "r" }
           : { success: action !== "stop" },
@@ -184,10 +184,10 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
       payload,
     });
     expect(stop.json()).toEqual({ success: false });
-    expect(agent.calls.filter((c) => c.method === "runDockerComposeAction")).toHaveLength(3);
+    expect(agent.calls.filter((c) => c.method === "config.dockerComposeAction")).toHaveLength(3);
 
     // an agent that fails mid-action degrades, never 5xx
-    agent.scripted.runDockerComposeAction = () => {
+    agent.scripted["config.dockerComposeAction"] = () => {
       throw new Error("boom");
     };
     const failedCheck = await app.inject({
@@ -207,7 +207,7 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
   });
 
   it("404s for a remote project's service its agent does not report", async () => {
-    agent.scripted = { resolveDockerServices: () => ({ composeAvailable: true, services: [] }) };
+    agent.scripted = { "config.dockerServices": () => ({ composeAvailable: true, services: [] }) };
     const app = await buildApp();
     const projectId = await remoteProjectOn(app, "remote2");
 
@@ -237,7 +237,7 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
   describe("a remote stack session's liveness is the agent's, not this host's scope (#3427)", () => {
     async function stackRestart(mode: "alive" | "dead" | "omitted" | "unreachable") {
       agent.scripted = {
-        resolveDockerServices: () => ({ composeAvailable: true, services: [service()] }),
+        "config.dockerServices": () => ({ composeAvailable: true, services: [service()] }),
         "sessions.liveness": (ids) => {
           if (mode === "unreachable") throw new Error("down");
           if (mode === "omitted") return {};

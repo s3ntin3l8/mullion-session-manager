@@ -103,7 +103,7 @@ export interface AgentBundleRemovalResult {
 /**
  * `hostId`'s own current "bundle disabled" flag — `readAgentBundleDisabled`
  * directly for `LOCAL_HOST_ID`, `/internal/bundle-sync/status` (via
- * `RemoteHostClient.getAgentBundleState`) otherwise. See host-files.ts's
+ * `RemoteHostClient`'s `config.agentBundleState`) otherwise. See host-files.ts's
  * `readHostFiles`/`writeHostFiles` for the identical local/remote dispatch
  * shape this mirrors. Not currently called by any route in this repo (the
  * `LOCAL_HOST_ID` branch in particular has no real caller today: the
@@ -123,7 +123,7 @@ export async function getHostBundleDisabled(
     app,
     hostId,
     async (client) => {
-      const { disabled } = await client.getAgentBundleState();
+      const { disabled } = await client.config.agentBundleState();
       return disabled;
     },
     "bundle-sync",
@@ -137,7 +137,7 @@ export async function getHostBundleDisabled(
  * plugins/bundle-sync.ts, takes the removal branch instead of silently
  * reinstalling on its next restart) then runs the real removal,
  * `uninstallBundleContent` (bundle-sync.ts) directly for `LOCAL_HOST_ID`,
- * `/internal/bundle-sync/remove` (via `RemoteHostClient.removeAgentBundle`)
+ * `/internal/bundle-sync/remove` (via `RemoteHostClient`'s `config.removeAgentBundle`)
  * otherwise.
  *
  * `disabled: false`'s LOCAL_HOST_ID branch only clears the flag — this
@@ -174,5 +174,10 @@ export async function removeHostBundle(
     const result = await uninstallBundleContent();
     return { ok: true, value: result };
   }
-  return viaRemote(app, hostId, (client) => client.removeAgentBundle(disabled), "bundle-sync");
+  return viaRemote(
+    app,
+    hostId,
+    (client) => client.config.removeAgentBundle(disabled),
+    "bundle-sync",
+  );
 }
