@@ -66,6 +66,15 @@ describe("derivePrEvents", () => {
       expect(kinds(change)).toEqual(["pr_review_submitted"]);
     });
 
+    it("ignores the same review re-read from the ledger after its record was evicted", () => {
+      expect(kinds(updated(landed("APPROVED"), landed("APPROVED", "marker-9")))).toEqual([]);
+      expect(kinds(updated(landed("APPROVED", "marker-9"), landed("APPROVED")))).toEqual([]);
+      // A different verdict under a marker id is still news.
+      expect(kinds(updated(landed("APPROVED"), landed("COMMENTED", "marker-9")))).toEqual([
+        "pr_review_submitted",
+      ]);
+    });
+
     it("ignores a restart rehydrating an old review (no state before)", () => {
       expect(kinds(updated({}, landed("APPROVED", "marker-9")))).toEqual([]);
     });

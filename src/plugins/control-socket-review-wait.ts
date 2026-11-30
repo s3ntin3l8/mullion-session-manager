@@ -206,17 +206,22 @@ export const reviewWaitOps: Record<string, OpSpec> = {
         reply(bad(429, "too many pending waits on this connection"));
         return;
       }
-      const resolved = await resolveWaitTarget(ctx, pin.id);
-      if ("reply" in resolved) {
-        reply(resolved.reply);
-        return;
-      }
-      const { target } = resolved;
-
+      // The slot and the close listener are taken BEFORE the first await: ops
+      // on one connection are dispatched without waiting for each other, so a
+      // check-then-await-then-increment would let a burst past the cap, and a
+      // close during the status read would never reach a listener added after.
       const controller = new AbortController();
       const offClose = conn.onClose(() => controller.abort());
       conn.activeWaits = (conn.activeWaits ?? 0) + 1;
       try {
+        const resolved = await resolveWaitTarget(ctx, pin.id);
+        // The peer hung up while the target was resolved: nobody to wait for.
+        if (controller.signal.aborted) return;
+        if ("reply" in resolved) {
+          reply(resolved.reply);
+          return;
+        }
+        const { target } = resolved;
         const result = await waitForReview(
           target,
           { timeoutMs: timeout.timeoutMs },

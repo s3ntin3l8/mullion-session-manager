@@ -5,13 +5,14 @@ import {
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
   ask,
+  waitUntil,
   cleanupControlSocketEnv,
   enableControlSocketAuthEnv,
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
 } from "../helpers/control-socket.js";
-import type { ReviewRunRecord } from "../../src/services/hermes-review.js";
+import { reviewWaiterCount, type ReviewRunRecord } from "../../src/services/hermes-review.js";
 import type { GitHubPRsStatus, RelayReviewState } from "../../src/shared/types.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -320,5 +321,68 @@ describe("reviews.wait", () => {
     });
     expect(reply).toMatchObject({ ok: true, result: { state: "landed" } });
     expect(statusUrls).toEqual([]);
+  });
+  it("caps pending waits per connection even for a burst, and releases the waiter", async () => {
+    await setup();
+    const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+    runs.set("run_1", record(sessionId));
+    const socket = await sessionScopeSocket(app!, hookToken);
+    const frames: Record<string, unknown>[] = [];
+    let buffer = "";
+    socket.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      let nl;
+      while ((nl = buffer.indexOf("\n")) !== -1) {
+        frames.push(JSON.parse(buffer.slice(0, nl)));
+        buffer = buffer.slice(nl + 1);
+      }
+    });
+    // Sent together, so none is past the first await when the next arrives.
+    const lines = [1, 2, 3, 4, 5]
+      .map((id) =>
+        JSON.stringify({ id, op: "reviews.wait", body: { runId: "run_1", timeoutMs: 300 } }),
+      )
+      .join("\n");
+    socket.write(`${lines}\n`);
+    await waitUntil(() => frames.length === 5);
+    expect(frames.filter((f) => f.status === 429)).toHaveLength(1);
+    expect(frames.filter((f) => f.ok === true)).toHaveLength(4);
+    expect(reviewWaiterCount("run_1")).toBe(0);
+    socket.destroy();
+  });
+
+  it("stops the wait and releases the run when the caller hangs up", async () => {
+    await setup();
+    const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+    runs.set("run_1", record(sessionId));
+    const socket = await sessionScopeSocket(app!, hookToken);
+    socket.write(
+      `${JSON.stringify({ id: 1, op: "reviews.wait", body: { runId: "run_1", timeoutMs: 600_000 } })}\n`,
+    );
+    await waitUntil(() => reviewWaiterCount("run_1") === 1);
+    socket.destroy();
+    await waitUntil(() => reviewWaiterCount("run_1") === 0);
+  });
+
+  it("does not start a wait when the caller hung up while the target resolved", async () => {
+    await setup();
+    const { hookToken } = await createRealSession(app!, ptyMock);
+    runs.set("run_1", record(999));
+    const socket = await sessionScopeSocket(app!, hookToken);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    statusReply = { statusCode: 200, body: {} };
+    const inject = vi.mocked(app!.inject);
+    const real = inject.getMockImplementation() as unknown as (o: InjectOptions) => unknown;
+    inject.mockImplementation(((opts: InjectOptions) =>
+      gate.then(() => real(opts))) as unknown as typeof inject);
+    socket.write(`${JSON.stringify({ id: 1, op: "reviews.wait", body: { runId: "run_1" } })}\n`);
+    await waitUntil(() => statusUrls.length === 0 && vi.mocked(app!.inject).mock.calls.length > 0);
+    socket.destroy();
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await waitUntil(() => statusUrls.length === 1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reviewWaiterCount("run_1")).toBe(0);
   });
 });

@@ -5,7 +5,7 @@
 // the poller owns the I/O (finding sessions, emitting).
 
 import type { NotificationEvent } from "../shared/types.js";
-import type { PrChange } from "./github-pr-phase.js";
+import type { PrChange, PrSnapshot } from "./github-pr-phase.js";
 
 export interface PrEventSpec {
   kind: Extract<NotificationEvent["kind"], `pr_${string}`>;
@@ -85,7 +85,8 @@ export function derivePrEvents(
     after.relayState === "landed" &&
     after.relayVerdict !== null &&
     before.relayState !== null &&
-    (before.relayState !== "landed" || before.relayRunId !== after.relayRunId)
+    (before.relayState !== "landed" || before.relayRunId !== after.relayRunId) &&
+    !sameReviewRehydrated(before, after)
   ) {
     events.push({
       kind: "pr_review_submitted",
@@ -93,6 +94,18 @@ export function derivePrEvents(
     });
   }
   return events;
+}
+
+/** A run index that dropped the PR's record (eviction, a restart) re-reads its
+ * landed review from the ledger marker under a `marker-<id>` run id: the same
+ * review, not a new one. */
+function sameReviewRehydrated(before: PrSnapshot, after: PrSnapshot): boolean {
+  const rehydrated = (id: string | null) => id?.startsWith("marker-") === true;
+  return (
+    before.relayState === "landed" &&
+    before.relayVerdict === after.relayVerdict &&
+    (rehydrated(before.relayRunId) || rehydrated(after.relayRunId))
+  );
 }
 
 export interface ProjectSession {

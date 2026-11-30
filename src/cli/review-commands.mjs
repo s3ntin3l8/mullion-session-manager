@@ -113,8 +113,12 @@ function formatReviewWait(r, clipForTerminal) {
     case "untracked":
       return `${run} was started outside this Mullion (${r.runStatus ?? "unknown"}) — see "mullion review status"`;
     default:
-      return r.landedSignal === "ok" && r.runStatus !== "completed"
-        ? `${run}: not landed yet (${r.runStatus ?? "status not read yet"}) — wait again`
-        : `${run}: Mullion cannot see whether it landed (${r.landedSignal}, run ${r.runStatus ?? "unknown"}) — see "mullion review status"`;
+      if (r.landedSignal !== "ok") {
+        return `${run}: Mullion cannot see whether it landed (${r.landedSignal}, run ${r.runStatus ?? "unknown"}) — see "mullion review status"`;
+      }
+      // Hermes can report a run completed that posted nothing.
+      return r.runStatus === "completed"
+        ? `${run}: Hermes reports the run completed, but no review has landed yet — see "mullion review status"`
+        : `${run}: not landed yet (${r.runStatus ?? "status not read yet"}) — wait again`;
   }
 }

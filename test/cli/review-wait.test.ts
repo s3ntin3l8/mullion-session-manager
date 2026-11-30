@@ -118,7 +118,7 @@ describe("mullion review wait", () => {
         runStatus: "completed",
         landedSignal: "ok",
       },
-      'see "mullion review status"',
+      "Hermes reports the run completed, but no review has landed yet",
     ],
     [{ state: "pending", timedOut: true, landedSignal: "ok" }, "status not read yet"],
     [{ state: "landed" }, "review landed: the review bot reviewed"],
