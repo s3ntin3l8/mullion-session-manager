@@ -123,7 +123,7 @@ async function handleMessage(message) {
   // request this server sent (e.g. elicitation/create) — route it to the
   // waiting caller rather than answering it as an unknown method, which
   // would put an error reply to a reply on the wire.
-  if (method === undefined && id !== undefined) {
+  if (method === undefined && id !== undefined && ("result" in message || "error" in message)) {
     context.handleResponse(message);
     return;
   }

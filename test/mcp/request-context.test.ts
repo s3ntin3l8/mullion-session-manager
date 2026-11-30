@@ -169,6 +169,14 @@ describe("forCall", () => {
     expect(sent).toHaveLength(0);
   });
 
+  it("sends no progress after the call has ended", () => {
+    const { sent, ctx } = harness();
+    const call = ctx.forCall({ progressToken: "t" });
+    call.dispose();
+    call.progress("late");
+    expect(sent).toHaveLength(0);
+  });
+
   it("stops reporting progress once the call is cancelled", () => {
     const { sent, ctx } = harness();
     const controller = new AbortController();

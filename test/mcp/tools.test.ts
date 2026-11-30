@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   LONG_WAIT_DEFAULT_SECONDS,
   SERVER_INSTRUCTIONS,
@@ -38,6 +38,16 @@ type Tool = {
 };
 
 const TOOLS = INFERRED_TOOLS as Tool[];
+
+// The wait tools cap a timeout below the client's MCP_TOOL_TIMEOUT when this
+// process's env carries one; this suite may itself run under a CLI that sets
+// it, so blank it and let the tests that care pass their own env.
+beforeEach(() => {
+  vi.stubEnv("MCP_TOOL_TIMEOUT", "");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 // Issue #271 — unit tests for the `mullion mcp` tool registry against a
 // fake MullionClient (real transport is covered by client.test.ts) — the

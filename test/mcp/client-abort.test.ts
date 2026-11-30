@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
 import { MullionClient } from "../../src/mcp/client.mjs";
+import { CONNECTION_CLOSED, MullionSocketClient } from "../../src/cli/client.mjs";
 
 // MullionClient.controlRequest's abort path: when the MCP client cancels a
 // tool call (notifications/cancelled), server.mjs aborts the call's signal,
@@ -110,6 +111,56 @@ describe("MullionClient control requests with an abort signal", () => {
     await expect(dock).rejects.toMatchObject({ name: "AbortError" });
     await closedTwice;
     expect(ops.sort()).toEqual(["docks.wait_for_output", "sessions.prompt"]);
+  });
+
+  it("a cancel that lands while the connection is still being made never sends the request", async () => {
+    const ops: string[] = [];
+    const socketPath = await startControlServer((msg, socket) => {
+      ops.push(msg.op);
+      socket.write(`${JSON.stringify({ id: msg.id, ok: true, status: 200, result: {} })}\n`);
+    });
+    const client = new MullionClient({ MULLION_SOCKET_PATH: socketPath });
+    const controller = new AbortController();
+    const pending = client.waitForSession({
+      sessionId: "5",
+      timeoutMs: 600_000,
+      signal: controller.signal,
+    } as never);
+    // Same tick: the socket has not connected yet.
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    // A later request on a fresh client is answered, and is the only one the
+    // server ever saw.
+    await client.listSessions({});
+    expect(ops).toEqual(["sessions.list"]);
+  });
+
+  it("MullionSocketClient.close() during connect rejects the request without sending it", async () => {
+    const onRequest = vi.fn();
+    const socketPath = await startControlServer(onRequest);
+    const socketClient = new MullionSocketClient({ env: { MULLION_SOCKET_PATH: socketPath } });
+    const pending = socketClient.request("sessions.wait", { sessionId: "5" });
+    socketClient.close();
+    await expect(pending).rejects.toMatchObject({ code: CONNECTION_CLOSED });
+    // A second, unrelated client still reaches the server, so the first
+    // request would have arrived by now had it been sent.
+    const probe = new MullionSocketClient({ env: { MULLION_SOCKET_PATH: socketPath } });
+    onRequest.mockImplementation((msg: Msg, socket: net.Socket) =>
+      socket.write(`${JSON.stringify({ id: msg.id, ok: true, status: 200, result: 1 })}\n`),
+    );
+    await expect(probe.request("sessions.list", {})).resolves.toBe(1);
+    probe.close();
+    expect(onRequest.mock.calls.map(([msg]) => (msg as Msg).op)).toEqual(["sessions.list"]);
+  });
+
+  it("close() stops the connect retry loop while the socket is not there yet", async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "mullion-mcp-abort-"));
+    const socketClient = new MullionSocketClient({
+      env: { MULLION_SOCKET_PATH: path.join(dir, "missing.sock") },
+    });
+    const pending = socketClient.request("sessions.wait", {});
+    socketClient.close();
+    await expect(pending).rejects.toMatchObject({ code: CONNECTION_CLOSED });
   });
 
   it("a request whose signal is already aborted is never sent", async () => {

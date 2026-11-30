@@ -408,6 +408,10 @@ describe("mcp/server.mjs (issue #271)", () => {
     // A response (id, no method) to a request this server never sent.
     send(child, { jsonrpc: "2.0", id: 41, result: { action: "accept" } });
     send(child, { jsonrpc: "2.0", id: 42, error: { code: -1, message: "x" } });
+    // An id with neither a method nor a result/error is not a response: it
+    // still gets an error reply.
+    send(child, { jsonrpc: "2.0", id: 43 });
+    expect((await reader.waitForId(43)).error).toBeDefined();
     send(child, { jsonrpc: "2.0", id: 1, method: "tools/list" });
     await reader.waitForId(1);
     const ids = stdout
@@ -415,7 +419,7 @@ describe("mcp/server.mjs (issue #271)", () => {
       .split("\n")
       .filter((line) => line.trim() !== "")
       .map((line) => JSON.parse(line).id);
-    expect(ids).toEqual([1]);
+    expect(ids).toEqual([43, 1]);
   });
 
   it("describes the wait tools for the launching CLI (MULLION_MCP_HOST)", async () => {

@@ -129,6 +129,14 @@ export function resolveOwnSessionId(env) {
  * error" (print it, exit non-zero) from "got a result" without a bespoke
  * decision object per call site.
  */
+/** The rejection for a request whose client was closed by its caller before
+ * the connection was made or the request was sent. */
+function closedByCallerError() {
+  const err = new Error("control socket client was closed");
+  err.code = CONNECTION_CLOSED;
+  return err;
+}
+
 export class MullionSocketClient extends EventEmitter {
   constructor(opts = {}) {
     super();
@@ -158,6 +166,11 @@ export class MullionSocketClient extends EventEmitter {
     this.streams = new Map();
     this._connectPromise = null;
     this._closed = false;
+    // Set by close() alone (a server-side close is _onClose's business): a
+    // connection still being made when the caller closed must not open
+    // afterwards and send its request — an MCP tool call cancelled before its
+    // socket connected would otherwise leave a server-side wait running.
+    this._closeRequested = false;
 
     // Without this, a caller that never attaches its own "error" listener
     // (mullion.mjs's one-shot CLI invocations; MullionClient.controlRequest,
@@ -193,6 +206,7 @@ export class MullionSocketClient extends EventEmitter {
     const deadline = Date.now() + this.connectRetryMs;
     let delay = CONNECT_RETRY_MIN_DELAY_MS;
     for (;;) {
+      if (this._closeRequested) throw closedByCallerError();
       try {
         return await this._connectOnce();
       } catch (err) {
@@ -216,6 +230,11 @@ export class MullionSocketClient extends EventEmitter {
       socket.once("error", failBeforeConnect);
       socket.once("connect", () => {
         socket.removeListener("error", failBeforeConnect);
+        if (this._closeRequested) {
+          socket.destroy();
+          reject(closedByCallerError());
+          return;
+        }
         socket.on("error", (err) => this._onError(err));
         socket.on("close", () => this._onClose());
         socket.on("data", (chunk) => this._onData(chunk));
@@ -304,6 +323,7 @@ export class MullionSocketClient extends EventEmitter {
    * `ok:false`. Used by every non-streaming op. */
   async request(op, body, { timeoutMs } = {}) {
     await this.connect();
+    if (this._closeRequested) throw closedByCallerError();
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       // `timeoutMs` overrides the safety-net default for ops that legitimately
@@ -356,6 +376,7 @@ export class MullionSocketClient extends EventEmitter {
   }
 
   close() {
+    this._closeRequested = true;
     if (this.socket) this.socket.destroy();
     this._closed = true;
   }

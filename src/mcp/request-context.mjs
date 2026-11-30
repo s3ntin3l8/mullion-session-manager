@@ -14,8 +14,9 @@
 // hand) gets the conservative behaviour.
 
 /** How often a call that carries a progressToken reports that it is still
- * running. Keeps a long wait clear of a client's idle timeout (Claude Code
- * drops a stdio call after 30 idle minutes by default). */
+ * running, so a client that times out idle calls (Claude Code documents a
+ * 30-minute idle window for stdio servers) sees activity during a long wait.
+ * Harmless where a client ignores progress. */
 export const PROGRESS_HEARTBEAT_MS = 30_000;
 
 /** How long a server->client request (e.g. an elicitation the human has to
@@ -110,9 +111,11 @@ export function createRequestContext({ send, env = {}, heartbeatMs = PROGRESS_HE
    *   signal?: AbortSignal, progressToken?: string | number }} [options] */
   function forCall({ session = {}, signal, progressToken } = {}) {
     let progress = 0;
+    let disposed = false;
     const reportProgress = (message) => {
-      // Progress is only ever sent against a token the client supplied.
-      if (progressToken === undefined || signal?.aborted) return;
+      // Progress is only ever sent against a token the client supplied, and
+      // never after the call has ended or been cancelled.
+      if (progressToken === undefined || disposed || signal?.aborted) return;
       progress += 1;
       send({
         jsonrpc: "2.0",
@@ -136,6 +139,7 @@ export function createRequestContext({ send, env = {}, heartbeatMs = PROGRESS_HE
       request: (method, params, options = {}) =>
         request(method, params, { ...options, signal: options.signal ?? signal }),
       dispose() {
+        disposed = true;
         if (heartbeat) clearInterval(heartbeat);
       },
     };

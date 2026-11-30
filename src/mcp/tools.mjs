@@ -500,8 +500,10 @@ export function toolDescription(tool, host) {
 }
 
 /** A client-side cap on any single tool call (Claude Code's MCP_TOOL_TIMEOUT,
- * in ms), when the environment carries one: a wait longer than it would be
- * killed by the client instead of returning timedOut. */
+ * in ms), when this server's environment carries one (it does when the
+ * variable is set where the CLI was started and the CLI passes its
+ * environment down): a wait longer than it would be killed by the client
+ * instead of returning timedOut. Absent, no cap applies. */
 function toolTimeoutCapMs(env) {
   const raw = Number(env?.MCP_TOOL_TIMEOUT);
   if (!Number.isFinite(raw) || raw <= 0) return undefined;
