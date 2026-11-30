@@ -139,7 +139,7 @@ no task state at all, which is what Mullion needs, because that process dies
 with the CLI. Since the SDK supplies none of the tasks logic, a stateless
 id is equally easy to do without it.
 
-### Q3: Elicitation in both eras. One SDK handler covers both; Mullion does not need it yet
+### Q3: Elicitation in both eras. One SDK handler covers both; Mullion adds it in #3647 and its modern branch in #3640
 
 In SDK v2, a tool handler returns
 `inputRequired({ inputRequests: { confirm: inputRequired.elicit({...}) } })`
@@ -336,7 +336,11 @@ The recommendation is confirmed.
 ## Follow-up PRs
 
 Both are filed under the agent-control-surface epic (#2182). The tasks issue
-is `blocked_by` the dual-era issue.
+is `blocked_by` the dual-era issue. Each also builds on pull requests from this
+wave, which GitHub's issue dependencies cannot express, so they are named here:
+#3640 needs #3643 (the per-call handler context) and #3647 (`confirm.mjs`,
+where its modern elicitation branch goes); #3641 needs #3649 and #3650 (the
+`reviews.wait` read its `tasks/get` reuses).
 
 1. **[#3640](https://github.com/s3ntin3l8/mullion-session-manager/issues/3640): feat(hooks): serve MCP 2026-07-28 next to 2025-11-25 from
    the hand-rolled stdio server.**
