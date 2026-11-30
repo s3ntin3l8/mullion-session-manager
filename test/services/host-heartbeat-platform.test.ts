@@ -22,19 +22,21 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
     ...actual,
     getRemoteHostClient: (_app: unknown, hostId: string) => ({
       probe: async () => "ok",
-      resolveCapacity: async (): Promise<HostCapacityReport> => ({
-        sampledAt: new Date().toISOString(),
-        platform: "linux",
-        logicalCores: 4,
-        loadAverage1m: 0,
-        memory: { totalBytes: 1, freeBytes: 1 },
-        sessions: { tracked: 0, alive: 0 },
-        // A test overrides `platform` with values the type forbids (a number,
-        // null) on purpose: the report is remote input.
-        ...(capacity.get(hostId) as Partial<HostCapacityReport> | undefined),
-      }),
-      detectAgents: async () => [],
-      resolveConfig: async () => ({ version: "0.3.61" }),
+      config: {
+        capacity: async (): Promise<HostCapacityReport> => ({
+          sampledAt: new Date().toISOString(),
+          platform: "linux",
+          logicalCores: 4,
+          loadAverage1m: 0,
+          memory: { totalBytes: 1, freeBytes: 1 },
+          sessions: { tracked: 0, alive: 0 },
+          // A test overrides `platform` with values the type forbids (a number,
+          // null) on purpose: the report is remote input.
+          ...(capacity.get(hostId) as Partial<HostCapacityReport> | undefined),
+        }),
+        agents: async () => [],
+        read: async () => ({ version: "0.3.61" }),
+      },
     }),
   };
 });

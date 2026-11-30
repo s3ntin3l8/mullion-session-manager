@@ -52,10 +52,13 @@ describe("remote mutations that lose the connection mid-request", () => {
     vi.restoreAllMocks();
   });
 
+  // `method` may name a facet's method ("config.writeAgentRule").
   function stubClient(method: string) {
-    vi.spyOn(clientModule, "getRemoteHostClient").mockReturnValue({
-      [method]: vi.fn().mockRejectedValue(unknown()),
-    } as never);
+    const [facet, name] = method.includes(".") ? method.split(".") : [undefined, method];
+    const stub = { [name]: vi.fn().mockRejectedValue(unknown()) };
+    vi.spyOn(clientModule, "getRemoteHostClient").mockReturnValue(
+      (facet ? { [facet]: stub } : stub) as never,
+    );
   }
 
   it("git branch delete says so exactly once, through the backend's typed error", async () => {
@@ -104,7 +107,7 @@ describe("remote mutations that lose the connection mid-request", () => {
   });
 
   it("writing an agent rule reports an unknown outcome as 502, not 'unreachable'", async () => {
-    stubClient("writeAgentRule");
+    stubClient("config.writeAgentRule");
     const res = await app.inject({
       method: "PUT",
       url: `/api/projects/${projectId}/agent-rules/claude-code:project`,
@@ -115,7 +118,7 @@ describe("remote mutations that lose the connection mid-request", () => {
   });
 
   it("deleting an agent rule reports an unknown outcome", async () => {
-    stubClient("deleteAgentRule");
+    stubClient("config.deleteAgentRule");
     const res = await app.inject({
       method: "DELETE",
       url: `/api/projects/${projectId}/agent-rules/claude-code:project`,
@@ -125,7 +128,7 @@ describe("remote mutations that lose the connection mid-request", () => {
   });
 
   it("writing the dock config reports an unknown outcome", async () => {
-    stubClient("writeDockConfig");
+    stubClient("config.writeDockConfig");
     const res = await app.inject({
       method: "PUT",
       url: `/api/projects/${projectId}/dock/config`,
@@ -136,7 +139,7 @@ describe("remote mutations that lose the connection mid-request", () => {
   });
 
   it("toggling a skill reports an unknown outcome", async () => {
-    stubClient("writeSkillEnabled");
+    stubClient("config.writeSkillEnabled");
     const res = await app.inject({
       method: "PUT",
       url: `/api/projects/${projectId}/skills`,
@@ -147,7 +150,7 @@ describe("remote mutations that lose the connection mid-request", () => {
   });
 
   it("changing the host's project roots reports an unknown outcome", async () => {
-    stubClient("resolveSetProjectsRoots");
+    stubClient("config.setProjectsRoots");
     const res = await app.inject({
       method: "PUT",
       url: `/api/hosts/${hostId}/config/projects-roots`,
@@ -159,8 +162,10 @@ describe("remote mutations that lose the connection mid-request", () => {
 
   it("applying an update reports an unknown outcome: the update may already be installing", async () => {
     vi.spyOn(clientModule, "getRemoteHostClient").mockReturnValue({
-      resolveConfig: vi.fn().mockResolvedValue({ version: "0.0.1" }),
-      applyUpdate: vi.fn().mockRejectedValue(unknown()),
+      config: {
+        read: vi.fn().mockResolvedValue({ version: "0.0.1" }),
+        applyUpdate: vi.fn().mockRejectedValue(unknown()),
+      },
     } as never);
     const res = await app.inject({ method: "POST", url: `/api/hosts/${hostId}/update/apply` });
     expect(res.statusCode).toBe(502);
@@ -169,11 +174,13 @@ describe("remote mutations that lose the connection mid-request", () => {
 
   it("the update's version pre-check is a read: losing it is plain 'unreachable'", async () => {
     vi.spyOn(clientModule, "getRemoteHostClient").mockReturnValue({
-      resolveConfig: vi
-        .fn()
-        .mockRejectedValue(
-          new clientModule.HostUnreachableError(hostId, new Error("ECONNREFUSED")),
-        ),
+      config: {
+        read: vi
+          .fn()
+          .mockRejectedValue(
+            new clientModule.HostUnreachableError(hostId, new Error("ECONNREFUSED")),
+          ),
+      },
     } as never);
     const res = await app.inject({ method: "POST", url: `/api/hosts/${hostId}/update/apply` });
     expect(res.statusCode).toBe(503);
@@ -182,11 +189,13 @@ describe("remote mutations that lose the connection mid-request", () => {
 
   it("a plain unreachable host still reads 'unreachable', never an unknown outcome", async () => {
     vi.spyOn(clientModule, "getRemoteHostClient").mockReturnValue({
-      writeAgentRule: vi
-        .fn()
-        .mockRejectedValue(
-          new clientModule.HostUnreachableError(hostId, new Error("ECONNREFUSED")),
-        ),
+      config: {
+        writeAgentRule: vi
+          .fn()
+          .mockRejectedValue(
+            new clientModule.HostUnreachableError(hostId, new Error("ECONNREFUSED")),
+          ),
+      },
     } as never);
     const res = await app.inject({
       method: "PUT",

@@ -2,9 +2,9 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 
 // Issue #3427 — the project dev-server port across the hosts its dock sessions run on.
-const remote = vi.hoisted(() => ({ resolveDevServerPort: vi.fn() }));
+const remote = vi.hoisted(() => ({ devServerPort: vi.fn() }));
 vi.mock("../../src/services/remote-host-client.js", () => ({
-  getRemoteHostClient: () => remote,
+  getRemoteHostClient: () => ({ config: remote }),
 }));
 const local = vi.hoisted(() => ({ detect: vi.fn() }));
 vi.mock("../../src/services/dev-server-detect.js", () => ({
@@ -26,7 +26,7 @@ function fakeApp(offline: string[] = []): FastifyInstance {
 describe("detectDevServerPortAcrossHosts", () => {
   beforeEach(() => {
     clearRemoteDevServerPortCacheForTests();
-    remote.resolveDevServerPort.mockReset();
+    remote.devServerPort.mockReset();
     local.detect.mockReset().mockReturnValue(null);
   });
 
@@ -41,23 +41,23 @@ describe("detectDevServerPortAcrossHosts", () => {
       ["mac", ["2"]],
     ]);
     expect(await detectDevServerPortAcrossHosts(fakeApp(), byHost)).toBe("3000");
-    expect(remote.resolveDevServerPort).not.toHaveBeenCalled();
+    expect(remote.devServerPort).not.toHaveBeenCalled();
   });
 
   it("asks the agent for the sessions it holds, and caches the answer for 10 s", async () => {
-    remote.resolveDevServerPort.mockResolvedValue({ port: "5173" });
+    remote.devServerPort.mockResolvedValue({ port: "5173" });
     const byHost = new Map([["mac", ["2", "3"]]]);
     expect(await detectDevServerPortAcrossHosts(fakeApp(), byHost)).toBe("5173");
     expect(await detectDevServerPortAcrossHosts(fakeApp(), byHost)).toBe("5173");
-    expect(remote.resolveDevServerPort).toHaveBeenCalledTimes(1);
-    expect(remote.resolveDevServerPort).toHaveBeenCalledWith(["2", "3"]);
+    expect(remote.devServerPort).toHaveBeenCalledTimes(1);
+    expect(remote.devServerPort).toHaveBeenCalledWith(["2", "3"]);
   });
 
   it("sends at most 100 session ids, the newest", async () => {
-    remote.resolveDevServerPort.mockResolvedValue({ port: null });
+    remote.devServerPort.mockResolvedValue({ port: null });
     const ids = Array.from({ length: 130 }, (_, i) => String(i + 1));
     await detectDevServerPortAcrossHosts(fakeApp(), new Map([["mac", ids]]));
-    const sent = remote.resolveDevServerPort.mock.calls[0][0] as string[];
+    const sent = remote.devServerPort.mock.calls[0][0] as string[];
     expect(sent).toHaveLength(100);
     expect(sent[0]).toBe("31");
   });
@@ -65,11 +65,11 @@ describe("detectDevServerPortAcrossHosts", () => {
   it("degrades to null for an offline host, a failing agent, or an agent with no port", async () => {
     const byHost = new Map([["mac", ["2"]]]);
     expect(await detectDevServerPortAcrossHosts(fakeApp(["mac"]), byHost)).toBeNull();
-    expect(remote.resolveDevServerPort).not.toHaveBeenCalled();
-    remote.resolveDevServerPort.mockRejectedValue(new Error("404"));
+    expect(remote.devServerPort).not.toHaveBeenCalled();
+    remote.devServerPort.mockRejectedValue(new Error("404"));
     expect(await detectDevServerPortAcrossHosts(fakeApp(), byHost)).toBeNull();
     clearRemoteDevServerPortCacheForTests();
-    remote.resolveDevServerPort.mockResolvedValue({ port: null });
+    remote.devServerPort.mockResolvedValue({ port: null });
     expect(await detectDevServerPortAcrossHosts(fakeApp(), byHost)).toBeNull();
   });
 });

@@ -110,7 +110,7 @@ export async function checkDockPortConflict(
 
   if (targetHostId !== LOCAL_HOST_ID) {
     try {
-      const answer = await getRemoteHostClient(app, targetHostId).resolveDockPortCheck({
+      const answer = await getRemoteHostClient(app, targetHostId).config.dockPortCheck({
         cwd,
         command,
         devServerUrl: project.devServerUrl ?? null,

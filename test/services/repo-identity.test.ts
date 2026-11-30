@@ -27,12 +27,14 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   return {
     ...actual,
     getRemoteHostClient: (_app: unknown, hostId: string) => ({
-      discover: async () => {
-        discoverCalls.push(hostId);
-        const value = discovery.get(hostId);
-        if (value === "hang") return new Promise(() => {});
-        if (value instanceof Error) throw value;
-        return value ?? [];
+      config: {
+        discover: async () => {
+          discoverCalls.push(hostId);
+          const value = discovery.get(hostId);
+          if (value === "hang") return new Promise(() => {});
+          if (value instanceof Error) throw value;
+          return value ?? [];
+        },
       },
     }),
   };

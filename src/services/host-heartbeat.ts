@@ -398,7 +398,7 @@ async function sweepHost(
   try {
     const deadlineMs = heartbeatCapacityDeadlineMs();
     const report = await withDeadline(
-      getRemoteHostClient(app, hostId).resolveCapacity(),
+      getRemoteHostClient(app, hostId).config.capacity(),
       deadlineMs,
     );
     if (report === TIMED_OUT) {

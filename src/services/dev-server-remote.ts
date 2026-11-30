@@ -32,7 +32,7 @@ async function remotePort(
   if (hit && hit.expiresAt > Date.now()) return hit.port;
   let port: string | null = null;
   try {
-    port = (await getRemoteHostClient(app, hostId).resolveDevServerPort(ids)).port;
+    port = (await getRemoteHostClient(app, hostId).config.devServerPort(ids)).port;
   } catch (err) {
     // An agent that predates the route, or an unreachable host: no detection.
     app.log.warn({ hostId, err }, "host unreachable, dev-server port detection unavailable");

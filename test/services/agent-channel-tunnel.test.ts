@@ -119,7 +119,7 @@ describe("request/response over the outbound channel (#2451)", () => {
     const r = await rig((agent) => {
       agent.get("/internal/config", async () => ({ role: "agent" }));
     });
-    await expect(r.client.resolveConfig()).resolves.toEqual({ role: "agent" });
+    await expect(r.client.config.read()).resolves.toEqual({ role: "agent" });
   });
 
   it("carries a raw upload body across several mux windows", async () => {
@@ -178,7 +178,7 @@ describe("request/response over the outbound channel (#2451)", () => {
       constructor: HostRequestError,
       statusCode: 422,
     });
-    const err = await r.client.resolveConfig().catch((e: unknown) => e);
+    const err = await r.client.config.read().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HostUnreachableError);
     expect(err).not.toBeInstanceOf(HostOutcomeUnknownError);
   });
@@ -239,7 +239,7 @@ describe("request/response over the outbound channel (#2451)", () => {
         return {};
       });
     });
-    const err = await r.client.resolveConfig().catch((e: unknown) => e);
+    const err = await r.client.config.read().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HostUnreachableError);
     expect(err).not.toBeInstanceOf(HostOutcomeUnknownError);
   });
@@ -296,7 +296,7 @@ describe("request/response over the outbound channel (#2451)", () => {
         return { role: "agent" };
       });
     });
-    const pending = r.client.resolveConfig().catch((e: unknown) => e);
+    const pending = r.client.config.read().catch((e: unknown) => e);
     await sleep(50);
     (r.entry as { terminal: string | null }).terminal = "revoked";
     r.entry.close(4002, "identity revoked");
@@ -337,7 +337,7 @@ describe("request/response over the outbound channel (#2451)", () => {
       if (open > maxConcurrent) maxConcurrent = open;
     }, 5);
     try {
-      const results = await Promise.all(Array.from({ length: 70 }, () => r.client.resolveConfig()));
+      const results = await Promise.all(Array.from({ length: 70 }, () => r.client.config.read()));
       expect(results).toHaveLength(70);
       expect(results.every((res) => (res as unknown as { ok: boolean }).ok === true)).toBe(true);
       expect(maxConcurrent).toBeLessThanOrEqual(64);
@@ -575,7 +575,7 @@ describe("request/response over the outbound channel (#2451)", () => {
   it("maps a peer OpenFail to HostBusyError", async () => {
     const r = await rig(() => {});
     vi.spyOn(r.entry.mux, "openChannel").mockRejectedValueOnce(new MuxPeerRefusedError(7));
-    await expect(r.client.resolveConfig()).rejects.toBeInstanceOf(HostBusyError);
+    await expect(r.client.config.read()).rejects.toBeInstanceOf(HostBusyError);
   });
 
   it("enforces default request body limit on non-upload paths while permitting large uploads", async () => {
@@ -635,7 +635,7 @@ describe("request/response over the outbound channel (#2451)", () => {
     vi.spyOn(r.entry.mux, "openChannel").mockRejectedValueOnce(
       new MuxBusyError("local channel cap reached"),
     );
-    await expect(r.client.resolveConfig()).rejects.toBeInstanceOf(HostBusyError);
+    await expect(r.client.config.read()).rejects.toBeInstanceOf(HostBusyError);
   });
 });
 

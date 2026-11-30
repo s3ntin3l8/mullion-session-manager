@@ -237,7 +237,7 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
   // Issue #1089 — reads this agent's own persisted "bundle disabled" flag
   // (agent-bundle-state.ts), for routes/bundle-sync.ts's primary-side
   // per-host query (via agent-bundle-state.ts's getHostBundleDisabled /
-  // RemoteHostClient.getAgentBundleState). No `cwd`/PROJECTS_ROOTS
+  // RemoteHostClient config.agentBundleState). No `cwd`/PROJECTS_ROOTS
   // containment to apply here — unlike /internal/read-files and friends,
   // this reads a single fixed, host-local state file, not caller-supplied
   // paths under a project checkout.

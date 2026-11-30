@@ -88,7 +88,7 @@ export async function agentRulesRoute(app: FastifyInstance) {
         }
       }
       try {
-        return await getRemoteHostClient(app, project.hostId).resolveAgentRules(project.cwd);
+        return await getRemoteHostClient(app, project.hostId).config.agentRules(project.cwd);
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
         app.log.warn({ hostId: project.hostId, err }, "host unreachable, agent rules unavailable");
@@ -137,7 +137,7 @@ export async function agentRulesRoute(app: FastifyInstance) {
         }
       }
       try {
-        return await getRemoteHostClient(app, project.hostId).writeAgentRule(
+        return await getRemoteHostClient(app, project.hostId).config.writeAgentRule(
           project.cwd,
           target.id,
           request.body.content,
@@ -180,7 +180,10 @@ export async function agentRulesRoute(app: FastifyInstance) {
         return;
       }
       try {
-        await getRemoteHostClient(app, project.hostId).deleteAgentRule(project.cwd, target.id);
+        await getRemoteHostClient(app, project.hostId).config.deleteAgentRule(
+          project.cwd,
+          target.id,
+        );
         reply.code(204);
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);

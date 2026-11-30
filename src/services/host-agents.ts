@@ -236,7 +236,7 @@ async function readRemoteHostAgents(
   const capabilitiesRead = startCapabilitiesRead(tracker, client, hostId);
   let agents: string[] | null;
   try {
-    agents = availableAgentBins(await client.detectAgents());
+    agents = availableAgentBins(await client.config.agents());
   } catch (err) {
     if (!(err instanceof HostRequestError && err.statusCode === 404)) throw err;
     agents = null;
@@ -251,7 +251,7 @@ async function readRemoteHostAgents(
   let mullionVersion: string | null = null;
   let projectsRoots: string[] | null = tracker.get(hostId)?.projectsRoots ?? null;
   try {
-    const config = await client.resolveConfig();
+    const config = await client.config.read();
     mullionVersion = config.version ?? null;
     if (Array.isArray(config.projectsRoots)) projectsRoots = config.projectsRoots;
   } catch {

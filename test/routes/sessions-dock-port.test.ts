@@ -27,16 +27,16 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 const remoteDock = vi.hoisted(() => ({
-  resolveDockPortCheck: undefined as unknown as ReturnType<typeof vi.fn>,
+  dockPortCheck: undefined as unknown as ReturnType<typeof vi.fn>,
 }));
 vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   const actual = await importOriginal<typeof RemoteHostClientModule>();
-  remoteDock.resolveDockPortCheck = vi.fn();
+  remoteDock.dockPortCheck = vi.fn();
   return {
     ...actual,
     getRemoteHostClient: (...args: Parameters<typeof actual.getRemoteHostClient>) =>
       args[1] === "remote-1" || args[1] === "mac"
-        ? remoteDock
+        ? { config: remoteDock }
         : actual.getRemoteHostClient(...args),
   };
 });
@@ -249,7 +249,7 @@ describe("POST /api/sessions — dock port conflict", () => {
 
     it("409s port_in_use when the agent reports the port taken", async () => {
       const id = await remoteProject();
-      remoteDock.resolveDockPortCheck.mockResolvedValueOnce({ port: 5173 });
+      remoteDock.dockPortCheck.mockResolvedValueOnce({ port: 5173 });
       const res = await app.inject({
         method: "POST",
         url: "/api/sessions",
@@ -261,7 +261,7 @@ describe("POST /api/sessions — dock port conflict", () => {
         port: 5173,
         message: "Port 5173 is in use by another process",
       });
-      expect(remoteDock.resolveDockPortCheck).toHaveBeenCalledWith({
+      expect(remoteDock.dockPortCheck).toHaveBeenCalledWith({
         cwd: "/remote/checkout",
         command: "npm run dev",
         devServerUrl: "3000",
@@ -275,14 +275,14 @@ describe("POST /api/sessions — dock port conflict", () => {
         .values({ projectId: id, command: "bash", status: "active" })
         .returning({ id: sessions.id })
         .get().id;
-      remoteDock.resolveDockPortCheck.mockResolvedValueOnce({ port: 5173, holderSessionId });
+      remoteDock.dockPortCheck.mockResolvedValueOnce({ port: 5173, holderSessionId });
       expect(await checkDockPortConflict(app, id, "npm run dev")).toEqual({
         port: 5173,
         holderSessionId,
         message: `Port 5173 is in use by session ${holderSessionId}`,
       });
       // A holder id the primary has no row for degrades to "another process".
-      remoteDock.resolveDockPortCheck.mockResolvedValueOnce({
+      remoteDock.dockPortCheck.mockResolvedValueOnce({
         port: 5173,
         holderSessionId: 999999,
       });
@@ -298,18 +298,18 @@ describe("POST /api/sessions — dock port conflict", () => {
         .set({ hostCwds: JSON.stringify({ mac: "/mac/checkout" }) })
         .where(eq(projects.id, id))
         .run();
-      remoteDock.resolveDockPortCheck.mockResolvedValueOnce(null);
+      remoteDock.dockPortCheck.mockResolvedValueOnce(null);
       await checkDockPortConflict(app, id, "npm run dev", "mac");
-      expect(remoteDock.resolveDockPortCheck).toHaveBeenLastCalledWith(
+      expect(remoteDock.dockPortCheck).toHaveBeenLastCalledWith(
         expect.objectContaining({ cwd: "/mac/checkout" }),
       );
     });
 
     it("lets the launch through when the agent finds no conflict or cannot answer", async () => {
       const id = await remoteProject();
-      remoteDock.resolveDockPortCheck.mockResolvedValueOnce(null);
+      remoteDock.dockPortCheck.mockResolvedValueOnce(null);
       expect(await checkDockPortConflict(app, id, "npm run dev")).toBeNull();
-      remoteDock.resolveDockPortCheck.mockRejectedValueOnce(new Error("404 old agent"));
+      remoteDock.dockPortCheck.mockRejectedValueOnce(new Error("404 old agent"));
       expect(await checkDockPortConflict(app, id, "npm run dev")).toBeNull();
     });
   });

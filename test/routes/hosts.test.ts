@@ -1397,7 +1397,7 @@ describe("hosts route (issue #26)", () => {
       // /internal/config succeeds (an older build still has it — #647 only
       // ever added the update routes) so this genuinely reaches — and
       // 404s at — POST /internal/updates/apply specifically, not the
-      // up-to-date guard's own resolveConfig() call.
+      // up-to-date guard's own config.read() call.
       const agent = await startStubAgent({
         "/internal/config": {
           status: 200,

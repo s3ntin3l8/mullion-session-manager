@@ -12,12 +12,12 @@ import {
 import { resolvePreviewTarget } from "../../src/services/preview-upstream.js";
 import { getOrCreateProjectPreview } from "../../src/services/preview-registry.js";
 
-const remote = vi.hoisted(() => ({ resolveDock: vi.fn() }));
+const remote = vi.hoisted(() => ({ dock: vi.fn() }));
 vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    getRemoteHostClient: () => ({ resolveDock: remote.resolveDock }),
+    getRemoteHostClient: () => ({ config: { dock: remote.dock } }),
   };
 });
 
@@ -53,7 +53,7 @@ describe("resolveDevServerHostId and the preview target (#3425)", () => {
 
   beforeEach(async () => {
     clearDevServerHostCache();
-    remote.resolveDock.mockReset().mockResolvedValue([PREVIEW_DEV]);
+    remote.dock.mockReset().mockResolvedValue([PREVIEW_DEV]);
     cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dev-server-host-"));
     fs.mkdirSync(path.join(cwd, ".crs"));
     fs.writeFileSync(
@@ -82,25 +82,25 @@ describe("resolveDevServerHostId and the preview target (#3425)", () => {
 
   it("is the project's host when nothing is running, and reads no config", async () => {
     expect(await resolveDevServerHostId(app, project())).toBe("local");
-    expect(remote.resolveDock).not.toHaveBeenCalled();
+    expect(remote.dock).not.toHaveBeenCalled();
   });
 
   it("is the project's host when every dock session runs there, without a config read", async () => {
     startDock("dev", "local");
     startDock("dev", null);
     expect(await resolveDevServerHostId(app, project())).toBe("local");
-    expect(remote.resolveDock).not.toHaveBeenCalled();
+    expect(remote.dock).not.toHaveBeenCalled();
   });
 
   it("follows the running preview control to the host it was started on", async () => {
     startDock("dev", "mac");
     expect(await resolveDevServerHostId(app, project())).toBe("mac");
     // Judged by the checkout on the host it runs on.
-    expect(remote.resolveDock).toHaveBeenCalledWith(MAC_CWD);
+    expect(remote.dock).toHaveBeenCalledWith(MAC_CWD);
   });
 
   it("judges a control by the dock.json of the host it runs on, not the project host's", async () => {
-    remote.resolveDock.mockResolvedValue([
+    remote.dock.mockResolvedValue([
       { id: "mac-only", title: "Mac dev", command: "npm run dev", preview: true },
     ]);
     startDock("mac-only", "mac");
@@ -113,7 +113,7 @@ describe("resolveDevServerHostId and the preview target (#3425)", () => {
   });
 
   it("ignores a running control that is not the preview control", async () => {
-    remote.resolveDock.mockResolvedValue([
+    remote.dock.mockResolvedValue([
       PREVIEW_DEV,
       { id: "logs", title: "Logs", command: "tail -f log" },
     ]);
@@ -134,18 +134,18 @@ describe("resolveDevServerHostId and the preview target (#3425)", () => {
     startDock("dev", "mac");
     await Promise.all(Array.from({ length: 5 }, () => resolveDevServerHostId(app, project())));
     await resolveDevServerHostId(app, project());
-    expect(remote.resolveDock).toHaveBeenCalledTimes(1);
+    expect(remote.dock).toHaveBeenCalledTimes(1);
     clearDevServerHostCache();
     await resolveDevServerHostId(app, project());
-    expect(remote.resolveDock).toHaveBeenCalledTimes(2);
+    expect(remote.dock).toHaveBeenCalledTimes(2);
   });
 
   it("falls back to the project's host when the host's config cannot be read, without a read per request", async () => {
-    remote.resolveDock.mockRejectedValue(new Error("ECONNREFUSED"));
+    remote.dock.mockRejectedValue(new Error("ECONNREFUSED"));
     startDock("dev", "mac");
     expect(await resolveDevServerHostId(app, project())).toBe("local");
     expect(await resolveDevServerHostId(app, project())).toBe("local");
-    expect(remote.resolveDock).toHaveBeenCalledTimes(1);
+    expect(remote.dock).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to the project's host for a project it cannot read", async () => {

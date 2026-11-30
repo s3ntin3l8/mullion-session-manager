@@ -30,10 +30,12 @@ vi.mock("../../src/services/remote-host-client.js", () => ({
       const v = await pingMock();
       return v === "busy" ? "busy" : v ? "ok" : "down";
     },
-    resolveCapacity: async () => null,
-    // Issue #2240 — the agent-CLI list rides on the same client.
-    detectAgents: detectAgentsMock,
-    resolveConfig: resolveConfigMock,
+    config: {
+      capacity: async () => null,
+      // Issue #2240 — the agent-CLI list rides on the same client.
+      agents: detectAgentsMock,
+      read: resolveConfigMock,
+    },
   }),
   HostRequestError: class HostRequestError extends Error {
     statusCode = 0;

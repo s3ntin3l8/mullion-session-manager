@@ -1292,11 +1292,11 @@ class RemoteBackend implements SessionBackend {
   // frequency. A cached value would also risk staleness across a remote
   // host redeploy that changes its own SESSIONS_DIR — the primary process
   // doesn't restart when a peer does, so a stale cache entry would silently
-  // outlive the value it cached. Throws on any resolveConfig failure
+  // outlive the value it cached. Throws on any config.read() failure
   // (unreachable host, version-skewed peer, ...) — callers decide the
   // fallback, this method doesn't guess one.
   async resolveSessionsDir(): Promise<string> {
-    const config = await this.client.resolveConfig();
+    const config = await this.client.config.read();
     return config.sessionsDir;
   }
 

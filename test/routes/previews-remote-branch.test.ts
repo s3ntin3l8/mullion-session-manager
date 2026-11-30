@@ -19,14 +19,14 @@ const agent = vi.hoisted(() => ({
 }));
 vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   const actual = await importOriginal<typeof RemoteHostClientModule>();
-  // A facet (client.sessions) is a nested fake whose calls are recorded as
+  // A facet (client.sessions, client.config) is a nested fake whose calls are recorded as
   // "<facet>.<method>".
   const fake = (prefix: string): object =>
     new Proxy(
       {},
       {
         get: (_t, name: string) => {
-          if (prefix === "" && name === "sessions") return fake("sessions.");
+          if (prefix === "" && (name === "sessions" || name === "config")) return fake(`${name}.`);
           const method = prefix + name;
           return async (...args: unknown[]) => {
             agent.calls.push({ method, args });
@@ -99,13 +99,13 @@ describe("branch previews on a remote host (#3428)", () => {
   /** The agent's happy path; a test overrides one step. */
   function scriptAgent(port = 41234) {
     agent.scripted = {
-      resolveDock: () => [{ id: "web", title: "Web", command: "vite --port $PORT" }],
+      "config.dock": () => [{ id: "web", title: "Web", command: "vite --port $PORT" }],
       ensureGitBranch: () => true,
       resolveClearStalePreviewWorktree: (_cwd: unknown, name: unknown) => ({
         outcome: "absent",
         worktreePath: `${REMOTE_CWD}/.mullion-worktrees/${String(name)}`,
       }),
-      allocatePreviewPort: () => port,
+      "config.allocatePreviewPort": () => port,
     };
   }
 
@@ -155,14 +155,14 @@ describe("branch previews on a remote host (#3428)", () => {
 
     expect(res.statusCode).toBe(201);
     expect(res.json()).toMatchObject({ branch: "feat/x", upstreamPort: 41234 });
-    expect(calls("resolveDock")[0].args).toEqual([REMOTE_CWD]);
+    expect(calls("config.dock")[0].args).toEqual([REMOTE_CWD]);
     expect(calls("ensureGitBranch")[0].args).toEqual([REMOTE_CWD, "feat/x", {}]);
     // The directory's name: the agent resolves it under its own checkout.
     expect(calls("resolveClearStalePreviewWorktree")[0].args).toEqual([
       REMOTE_CWD,
       path.basename(dockPreviewWorktreePath(REMOTE_CWD, "feat/x")),
     ]);
-    expect([...(calls("allocatePreviewPort")[0].args[0] as Set<number>)]).toContain(40001);
+    expect([...(calls("config.allocatePreviewPort")[0].args[0] as Set<number>)]).toContain(40001);
     const params = create.mock.calls[0][1];
     expect(params.target).toBeUndefined();
     expect(params).toMatchObject({
@@ -315,7 +315,7 @@ describe("branch previews on a remote host (#3428)", () => {
   it("answers an agent rejecting the dock read (cwd outside its roots) as host_refused", async () => {
     const { projectId, hostId } = await remoteProject();
     scriptAgent();
-    agent.scripted.resolveDock = () => {
+    agent.scripted["config.dock"] = () => {
       throw new HostRequestError(hostId, 400, "cwd must be within this agent's PROJECTS_ROOTS");
     };
     fakeCreate(hostId);
@@ -396,12 +396,12 @@ describe("branch previews on a remote host (#3428)", () => {
     it("keeps an outage a 503, but tells a rejecting or outdated agent apart", async () => {
       const { projectId, hostId } = await remoteProject();
       scriptAgent();
-      delete agent.scripted.resolveDock;
+      delete agent.scripted["config.dock"];
       const down = await list(projectId);
       expect(down.statusCode).toBe(503);
       expect(down.json().message).toMatch(/is unreachable/);
 
-      agent.scripted.resolveDock = () => {
+      agent.scripted["config.dock"] = () => {
         throw new HostRequestError(hostId, 400, "cwd must be within this agent's PROJECTS_ROOTS");
       };
       const refused = await list(projectId);
@@ -409,7 +409,7 @@ describe("branch previews on a remote host (#3428)", () => {
       expect(refused.json()).toMatchObject({ code: "host_refused" });
       expect(refused.json().message).toMatch(/PROJECTS_ROOTS/);
 
-      agent.scripted.resolveDock = () => {
+      agent.scripted["config.dock"] = () => {
         throw new HostRequestError(hostId, 404, "Not Found");
       };
       const old = await list(projectId);
@@ -424,7 +424,7 @@ describe("branch previews on a remote host (#3428)", () => {
     scriptAgent();
     // The agent's allocator: the lowest of two ports not in `taken`, answered
     // after a delay, as a round trip would.
-    agent.scripted.allocatePreviewPort = async (taken: unknown) => {
+    agent.scripted["config.allocatePreviewPort"] = async (taken: unknown) => {
       await new Promise((r) => setTimeout(r, 20));
       return [43000, 43001].find((p) => !(taken as Set<number>).has(p)) ?? null;
     };
@@ -439,7 +439,7 @@ describe("branch previews on a remote host (#3428)", () => {
   it("answers an unreadable dock config as host_unavailable", async () => {
     const { projectId, hostId } = await remoteProject();
     scriptAgent();
-    delete agent.scripted.resolveDock;
+    delete agent.scripted["config.dock"];
     fakeCreate(hostId);
     const res = await start(projectId);
     expect(res.statusCode).toBe(503);
@@ -450,10 +450,10 @@ describe("branch previews on a remote host (#3428)", () => {
   it("refuses when the agent has no free port, or can't be asked for one", async () => {
     const { projectId, hostId } = await remoteProject();
     scriptAgent();
-    agent.scripted.allocatePreviewPort = () => null;
+    agent.scripted["config.allocatePreviewPort"] = () => null;
     const create = fakeCreate(hostId);
     expect((await start(projectId)).json()).toMatchObject({ code: "start_failed" });
-    delete agent.scripted.allocatePreviewPort;
+    delete agent.scripted["config.allocatePreviewPort"];
     expect((await start(projectId)).json()).toMatchObject({ code: "host_unavailable" });
     expect(create).not.toHaveBeenCalled();
   });

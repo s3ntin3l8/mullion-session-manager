@@ -28,8 +28,10 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
           probeCalls.set(id, (probeCalls.get(id) ?? 0) + 1);
           return probe();
         },
-        resolveCapacity: () =>
-          capacityHangs.has(id) ? new Promise(() => undefined) : Promise.resolve(null),
+        config: {
+          capacity: () =>
+            capacityHangs.has(id) ? new Promise(() => undefined) : Promise.resolve(null),
+        },
       } as unknown as ReturnType<typeof actual.getRemoteHostClient>;
     },
   };

@@ -141,7 +141,7 @@ export async function dockConfigRoute(app: FastifyInstance) {
         }
       }
       try {
-        return await getRemoteHostClient(app, target.hostId).resolveDockConfig(target.cwd);
+        return await getRemoteHostClient(app, target.hostId).config.dockConfig(target.cwd);
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
         app.log.warn({ hostId: target.hostId, err }, "host unreachable, dock config unavailable");
@@ -197,7 +197,10 @@ export async function dockConfigRoute(app: FastifyInstance) {
         }
       }
       try {
-        return await getRemoteHostClient(app, target.hostId).writeDockConfig(target.cwd, controls);
+        return await getRemoteHostClient(app, target.hostId).config.writeDockConfig(
+          target.cwd,
+          controls,
+        );
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
         app.log.warn(
