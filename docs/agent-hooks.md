@@ -58,6 +58,34 @@ loop, and their descriptions say so. The server also honours
 `notifications/cancelled`: a cancelled wait closes its control-socket
 connection, which ends the server-side wait.
 
+`MULLION_MCP_CONFIRM=1` rides in the same per-session MCP config (Claude Code's
+`<id>.mcp.json`, Codex's `-c mcp_servers.mullion.env.*`, opencode's
+`OPENCODE_CONFIG_CONTENT`), never in the session env, when the primary resolved
+`HookAdapterContext.mcpConfirm` on: the `sessions.confirmDestructiveMcpTools`
+setting is on and the session is neither a Task Master session nor an
+agent-spawned child. Then `src/mcp/confirm.mjs` asks the human through MCP
+elicitation (a legacy server-to-client `elicitation/create` form with one
+`confirm` boolean) before `kill_child_session`, a `remove` or whole-list
+`set_dock_config`, and, on a full-scope connection (the `connection.info` op),
+`close_task` and `delete_device`. It asks only when the client declared form
+elicitation in `initialize`; anything but an accepted, ticked confirm (decline,
+cancel, a 10-minute timeout, an error) fails the tool call and the op never
+runs. A skip-permissions Codex or opencode session gets no
+`MULLION_MCP_CONFIRM`: Codex auto-rejects MCP elicitations whenever its approval
+policy does not prompt (`--dangerously-bypass-approvals-and-sandbox` is policy
+"never"), so every confirm would read as a decline, and opencode's `--auto`
+gets the same rule conservatively. Claude Code keeps it under
+`--dangerously-skip-permissions`: its dialog is independent of tool
+permissions. agy is left out (its MCP config is one host-wide file, so the last session
+to launch would decide for every other) and so is mcode (no per-session MCP
+env). In Claude Code the dashboard already shows a session waiting on the
+dialog as blocked on a human, through the `Elicitation` hook; no other adapter
+registers an elicitation hook, so a Codex or opencode session waiting on it
+still reads as running. It is a guardrail, not a security
+boundary: the `mullion` CLI reaches the same ops without asking. The
+2026-07-28 protocol forbids server-to-client requests; the dual-era work
+(#3640) adds the `inputRequests` path inside `confirmWithHuman`.
+
 ### How a hook command finds the forwarder
 
 `forwarder.mjs` is the actual per-agent JSON shim that speaks this socket's

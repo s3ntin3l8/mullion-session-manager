@@ -5,6 +5,7 @@ import {
   resolveMcpServerPath,
   shellQuote,
   standardPromptFraming,
+  mcpConfirmOnUnlessSkipPermissions,
 } from "./shared.js";
 import {
   agentGuideSourceExists,
@@ -216,6 +217,7 @@ export function buildOpenCodeMcpConfig(
   controlSocketPath: string,
   execPath: string = process.execPath,
   browserEnabled = false,
+  mcpConfirm = false,
 ) {
   return {
     mullion: {
@@ -237,6 +239,8 @@ export function buildOpenCodeMcpConfig(
         // Names the launching CLI for the MCP server's per-call context —
         // see buildClaudeMcpConfig's identical field.
         MULLION_MCP_HOST: "opencode",
+        // See buildClaudeMcpConfig's identical field.
+        ...(mcpConfirm ? { MULLION_MCP_CONFIRM: "1" } : {}),
       },
       enabled: true,
     },
@@ -389,6 +393,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     ctx.controlSocketPath,
     process.execPath,
     ctx.browserEnabled,
+    mcpConfirmOnUnlessSkipPermissions(ctx),
   );
 
   const configContent: Record<string, unknown> = { mcp: mcpConfig, plugins: [pluginDir] };

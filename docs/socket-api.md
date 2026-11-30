@@ -151,6 +151,7 @@ split across two cells.
 | Op                          | Scope           | REST equivalent                                                                       | CLI                                                                           | MCP                                                   |
 | --------------------------- | --------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------- |
 | `ping`                      | full, session   | — (answered in-process, no REST call)                                                 | `config` (reachability probe)                                                 | —                                                     |
+| `connection.info`           | full, session   | — (answered in-process: `{scope}`, the scope this connection authenticated at)        | —                                                                             | — (used by the MCP confirm, see ‡)                    |
 | `sessions.list`             | full, session   | `GET /api/sessions`                                                                   | `session list` (alias `ps`)                                                   | `list_sessions`                                       |
 | `sessions.get`              | full, session   | `GET /api/sessions/:id`                                                               | `session get`                                                                 | —                                                     |
 | `sessions.children`         | full, session   | `GET /api/sessions?parentSessionId=:id`                                               | `session children`                                                            | `list_child_sessions`                                 |
@@ -250,6 +251,13 @@ the caller's own project only** (`resolveTargetProjectId`; another project is a
 403, an unknown or Docker-sourced control a 404). Only a Docker-discovered
 control, or `dock stop <sessionId>`, still goes through the full-scope
 `projects.dock` + `sessions.create` / `sessions.kill` path.
+
+‡ **`connection.info`** replies `{scope: "full" | "session"}`. The `mullion`
+MCP server asks it once per process, and caches a successful answer, to decide
+whether to confirm a full-scope-only destructive tool (`close_task`,
+`delete_device`) with the human through MCP elicitation: at session scope the
+op would 403 anyway, so it skips the question and lets it. See
+`MULLION_MCP_CONFIRM` in [`agent-hooks.md`](agent-hooks.md).
 
 \* `device.create` is reachable at session scope only for an emulator body
 (`{avdName, ...}`); a `{kind: "physical", ...}` body 403s at session scope —

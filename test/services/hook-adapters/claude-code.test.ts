@@ -235,6 +235,27 @@ describe("claudeCodeAdapter.prepareLaunch (issue #174)", () => {
     expect(mcpEnv({ ...ctx, browserEnabled: true }).MULLION_BROWSER_ENABLED).toBe("1");
   });
 
+  it("sets MULLION_MCP_CONFIRM on the MCP server env only for ctx.mcpConfirm outside Task Master", () => {
+    const plan = (c: typeof ctx) => claudeCodeAdapter.prepareLaunch(c);
+    const mcpEnv = (c: typeof ctx) =>
+      JSON.parse(plan(c).settingsFiles?.[1].contents ?? "{}").mcpServers.mullion.env;
+    expect(mcpEnv(ctx)).not.toHaveProperty("MULLION_MCP_CONFIRM");
+    expect(mcpEnv({ ...ctx, mcpConfirm: true }).MULLION_MCP_CONFIRM).toBe("1");
+    // A Task Master session never asks, even if the flag arrived on.
+    expect(mcpEnv({ ...ctx, mcpConfirm: true, taskId: 0 })).not.toHaveProperty(
+      "MULLION_MCP_CONFIRM",
+    );
+    // Claude Code's elicitation dialog is independent of tool permissions,
+    // so a skip-permissions session still asks.
+    expect(mcpEnv({ ...ctx, mcpConfirm: true, skipPermissions: true }).MULLION_MCP_CONFIRM).toBe(
+      "1",
+    );
+    // Only the MCP server's own env, never the whole session's.
+    expect(plan({ ...ctx, mcpConfirm: true }).envAdditions ?? {}).not.toHaveProperty(
+      "MULLION_MCP_CONFIRM",
+    );
+  });
+
   it("includes exactly one PreToolUse entry, ExitPlanMode, and registers PermissionRequest unconditionally (issue #264)", () => {
     const plan = claudeCodeAdapter.prepareLaunch(ctx);
     const parsed = JSON.parse(plan.settingsFiles?.[0].contents ?? "{}");

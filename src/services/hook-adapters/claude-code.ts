@@ -9,6 +9,7 @@ import {
   validateClaudeSmallModel,
   SHELL_METACHARACTERS_RE,
   standardPromptFraming,
+  mcpConfirmOn,
 } from "./shared.js";
 import { resolveMullionBundleDir, composeClaudeSessionBundle } from "./mullion-bundle.js";
 import { isBundleSyncedFor, removeBundleContentForCli } from "../bundle-sync.js";
@@ -408,6 +409,7 @@ export function buildClaudeMcpConfig(
   controlSocketPath: string,
   execPath: string = process.execPath,
   browserEnabled = false,
+  mcpConfirm = false,
 ) {
   return {
     mcpServers: {
@@ -436,6 +438,11 @@ export function buildClaudeMcpConfig(
           // (src/mcp/request-context.mjs): Claude Code backgrounds a long
           // tool call, so the wait tools default to one long wait here.
           MULLION_MCP_HOST: "claude-code",
+          // Ask the human (MCP elicitation) before a destructive tool runs —
+          // see HookAdapterContext.mcpConfirm and src/mcp/confirm.mjs. Only
+          // in this per-session MCP config, never the session env, so no
+          // other CLI's MCP server inherits it.
+          ...(mcpConfirm ? { MULLION_MCP_CONFIRM: "1" } : {}),
         },
       },
     },
@@ -473,6 +480,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     ctx.controlSocketPath,
     process.execPath,
     ctx.browserEnabled,
+    mcpConfirmOn(ctx),
   );
   // Only appended when both the setting is on AND the bundle actually
   // shipped (resolveMullionBundleDir()'s own doc comment) — never emit a

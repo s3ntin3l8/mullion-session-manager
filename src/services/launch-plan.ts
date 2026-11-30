@@ -163,6 +163,9 @@ export interface LaunchPlanSession {
    * (hook-adapters/types.ts) — threaded through unchanged to that ctx
    * field below. */
   readonly injectMullionBundle: boolean;
+  /** See HookAdapterContext.mcpConfirm — passed through unchanged. Optional
+   * (absent = off) so existing plan fixtures need not set it. */
+  readonly mcpConfirm?: boolean;
   readonly skipPermissions: boolean;
   readonly initialPrompt: string | undefined;
   /** Issue #678 — see HookAdapterContext.seedPrompt's own doc comment for
@@ -505,6 +508,7 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     worktreesInDotWt,
     injectProjectBriefing: session.injectProjectBriefing,
     injectMullionBundle: session.injectMullionBundle,
+    mcpConfirm: session.mcpConfirm === true,
     authEnabled: session.authEnabled,
     browserEnabled: session.browserEnabled,
     tmpDir: effectiveTmpDir,

@@ -300,6 +300,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     workflowConventionsAppliedText: "",
     maxChildSessionsPerParent: 5,
     autoOpenChildPanels: false,
+    confirmDestructiveMcpTools: true,
     gitIdentity: { name: "", email: "" },
   },
   taskMaster: {

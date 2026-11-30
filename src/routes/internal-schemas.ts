@@ -203,6 +203,9 @@ export interface SpawnSessionBody {
   // primary; no maxLength needed, just a boolean type below, same as
   // injectAgentGuide/injectProjectBriefing above.
   injectMullionBundle?: boolean;
+  // See CreateSessionOptions.mcpConfirm (session-types.ts): primary-resolved,
+  // an older agent strips it and the session never asks.
+  mcpConfirm?: boolean;
   // Set ONLY by Task Master spawn sites (task-claim.ts /
   // task-reconciler.ts / task-reseed.ts) to flag an unattended worker
   // session, which the opencode and codex adapters use to deny superpowers
@@ -319,6 +322,7 @@ export const spawnSessionSchema = {
       injectProjectBriefing: { type: "boolean" },
       // Issue #1089 — see the interface's own doc comment above.
       injectMullionBundle: { type: "boolean" },
+      mcpConfirm: { type: "boolean" },
       // Issue #1337 — opencode model overrides forwarded from spawn_child_session
       // MCP tool. When omitted and parentSessionId is set on the public POST
       // /api/sessions route, the parent session's model/smallModel are inherited.

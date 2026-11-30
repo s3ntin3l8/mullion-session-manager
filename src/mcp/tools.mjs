@@ -16,6 +16,7 @@ import { createDockTools } from "./dock-tools.mjs";
 import { getDockConfig, setDockConfig } from "./dock-config-tools.mjs";
 import { getSetupRecipe, setSetupRecipe } from "./setup-recipe-tools.mjs";
 import { listTasks, getTask, retryTask, startTask, closeTask, archiveTask } from "./task-tools.mjs";
+import { CONFIRM_NOTE, confirmDeleteDevice, confirmKillChild } from "./confirm.mjs";
 import { useDevice } from "./device-use.mjs";
 import { useBrowser, browserAction } from "./browser-tools.mjs";
 import { SELF_REPORT_STATES, WAIT_MAX_TIMEOUT_MS, statusTruncationNote } from "../cli/client.mjs";
@@ -717,7 +718,8 @@ const killChildSession = {
   name: "kill_child_session",
   description:
     "Kill a child session the calling session spawned. Session scope may only name its own " +
-    "children — naming itself, a sibling or an unrelated session is rejected with 403.",
+    "children — naming itself, a sibling or an unrelated session is rejected with 403." +
+    CONFIRM_NOTE,
   inputSchema: {
     type: "object",
     required: ["sessionId"],
@@ -725,10 +727,11 @@ const killChildSession = {
       sessionId: { type: "string", description: "The child session id to kill." },
     },
   },
-  async handler(args, client) {
+  async handler(args, client, ctx) {
     if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
       throw new Error("sessionId is required");
     }
+    await confirmKillChild(ctx, client, args.sessionId);
     await client.killChildSession(args.sessionId);
     return JSON.stringify({ killed: args.sessionId });
   },
@@ -1257,15 +1260,17 @@ const deleteDevice = {
   description:
     "IRREVERSIBLY remove a Mullion-managed Android device's row after tearing it down — the " +
     "device disappears from every list. Prefer stop_device when the device may come back. " +
-    "Full-scope only; use list_devices to find a deviceId first.",
+    "Full-scope only; use list_devices to find a deviceId first." +
+    CONFIRM_NOTE,
   inputSchema: {
     type: "object",
     required: ["deviceId"],
     properties: { deviceId: deviceIdProperty },
   },
-  async handler(args, client) {
+  async handler(args, client, ctx) {
     const { deviceId } = args ?? {};
     if (!deviceId) throw new Error("deviceId is required");
+    await confirmDeleteDevice(ctx, client, deviceId);
     return JSON.stringify(await client.deleteDevice(deviceId));
   },
 };

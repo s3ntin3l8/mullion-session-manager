@@ -405,6 +405,11 @@ describe("mergeAgyMcpConfig (issue #253, issue #271)", () => {
     expect(readMcpConfig().mcpServers.mullion.env).not.toHaveProperty("MULLION_BROWSER_ENABLED");
   });
 
+  it("never sets MULLION_MCP_CONFIRM: agy's MCP config is one host-wide file (last writer wins)", () => {
+    mergeAgyMcpConfig({ ...ctx(), mcpConfirm: true }, mcpConfigPath);
+    expect(readMcpConfig().mcpServers.mullion.env).not.toHaveProperty("MULLION_MCP_CONFIRM");
+  });
+
   it("preserves existing non-Mullion MCP servers", () => {
     const flatPath = path.join(dir, "mcp_config.json");
     writeFileSync(

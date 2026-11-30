@@ -737,6 +737,18 @@ export class MullionClient {
     return this.controlRequest("sessions.message_status", { messageId });
   }
 
+  /** One session's row (sessions.get). Session scope may name itself or one
+   * of its own children — kill_child_session's confirm reads the child's name. */
+  getSession(sessionId) {
+    return this.controlRequest("sessions.get", { sessionId });
+  }
+
+  /** The scope this connection authenticates at (`{scope: "full"|"session"}`,
+   * the connection.info op). */
+  connectionInfo() {
+    return this.controlRequest("connection.info", {});
+  }
+
   /** Kills a child session. Session scope may only name a child of its own
    * session (control-socket.ts's resolveOwnedSessionId). */
   async killChildSession(sessionId) {

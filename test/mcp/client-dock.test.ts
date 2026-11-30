@@ -239,6 +239,20 @@ describe("MullionClient dock methods", () => {
       ["projects.set_dock_config", { remove: "a" }],
     ]);
   });
+  it("getSession / connectionInfo use sessions.get / connection.info (the confirm reads)", async () => {
+    const ops: unknown[] = [];
+    const socketPath = await startControlServer((msg, socket) => {
+      ops.push([msg.op, msg.body]);
+      socket.write(`${JSON.stringify({ id: msg.id, ok: true, status: 200, result: {} })}\n`);
+    });
+    const client = new MullionClient({ MULLION_SOCKET_PATH: socketPath });
+    await client.getSession("5");
+    await client.connectionInfo();
+    expect(ops).toEqual([
+      ["sessions.get", { sessionId: "5" }],
+      ["connection.info", {}],
+    ]);
+  });
   it("getSetupRecipe / setSetupRecipe use projects.get_setup_recipe / set_setup_recipe (#3592)", async () => {
     const ops: unknown[] = [];
     const socketPath = await startControlServer((msg, socket) => {
