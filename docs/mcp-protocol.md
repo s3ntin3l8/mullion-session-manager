@@ -61,8 +61,9 @@ removes the `initialize` handshake. Instead:
   `…/clientCapabilities` and `…/clientInfo`.
 - Servers MUST implement `server/discover`. It returns `supportedVersions`,
   `capabilities`, `ttlMs` and `cacheScope`.
-- Every result carries `resultType`: `complete` or `input_required`, plus
-  `task` from the tasks extension.
+- Every result carries `resultType`, which has three values: `complete`,
+  `input_required`, and `task` (the tasks extension's `CreateTaskResult`).
+  A task handle is `resultType: "task"`, not `complete` with a task field.
 - An unsupported version is answered with `-32022`, with
   `data: {supported, requested}`.
 - Server-to-client requests are gone. Elicitation, sampling and roots ride
@@ -158,14 +159,20 @@ The spike observed both paths (transcripts A and B). The push-style
 `inputRequired`. So one handler API covers both eras, but only if it is
 written in the MRTR style.
 
-Mullion's tools do not elicit today. Unmerged in-flight work on per-call
-request context adds server-to-client requests to the hand-rolled server.
-On the modern era those are forbidden (a server MUST NOT write requests to
-stdout), so that path has to stay legacy-only. If Mullion ever elicits, the hand-rolled
-equivalent of the shim is: in the legacy era, send `elicitation/create`
-and re-run the handler with the response, and in the modern era, return
-`input_required`. That is small, and only needed once there is a tool that
-asks.
+Mullion's tools did not elicit when the spike ran. Two open PRs change that:
+
+- #3643 (branch `feat-mcp-request-context`) gives each tool call a per-call
+  context. Its `ctx.request()` sends server-to-client requests.
+- #3647, stacked on #3643, uses that context: `confirmWithHuman` in
+  `src/mcp/confirm.mjs` asks the human to confirm destructive tools with
+  `elicitation/create`.
+
+Both are legacy-era paths. On the modern era a server MUST NOT write
+requests to stdout, so `ctx.request()` stays legacy-only. #3640 adds the
+modern branch in `confirm.mjs`: return `input_required` with an
+`elicitation/create` input request, and finish the tool when the client
+retries with `inputResponses`. That is the hand-rolled equivalent of the
+SDK's shim, and it is small.
 
 ### Q4: Packaging. It resolves everywhere, but adds ~17 MB per install
 
@@ -218,8 +225,8 @@ its installed bundle, not observed. The stub answered `server/discover` in one r
 
 What this means for Mullion:
 
-- **The premise "Codex/opencode/agy stay legacy" is only half right.** Codex
-  and mcode are legacy-only. opencode and agy go modern as soon as the
+- **The premise "Codex/opencode/agy stay legacy" is mostly wrong.** Only
+  Codex (with mcode) is legacy-only. opencode and agy go modern as soon as the
   server answers `server/discover`, so shipping dual-era moves **three**
   CLIs onto the new path at once.
 - **Modern clients validate strictly.** opencode 2.4.1 rejected a
@@ -252,14 +259,15 @@ What this means for Mullion:
   person stops a task, but not on exit.
 - **What tasks add over Claude Code's own backgrounding.** Claude Code
   already moves a main-conversation MCP call that runs past two minutes into
-  a background task, and the in-flight request-context work raises the
-  Claude Code wait default to 900 s to use that. Tasks add three things on
+  a background task, and #3643 raises the Claude Code wait default to 900 s
+  to use that. Tasks add three things on
   top: the wait no longer holds a JSON-RPC call open (and with it the
   control-socket connection) for up to 15 minutes, there is an explicit
   cancel that stops only the waiting, and the poll is driven by the server's
   `pollIntervalMs`. The spike did not establish whether Claude Code's
-  two-minute backgrounding still applies on a 2026-07-28 connection. #3641
-  should check that before building the backend half.
+  two-minute backgrounding still applies on a 2026-07-28 connection. #3640
+  should check that once the server speaks 2026-07-28, before #3641 builds
+  on it.
 
 ## Decision: hand-rolled, dual-era, tasks gated per request
 
@@ -346,7 +354,14 @@ is `blocked_by` the dual-era issue.
    - Legacy `initialize` answers with the requested version when it is one
      of `2025-11-25` or `2025-06-18` (Codex asks for the latter).
    - Modern requests read per-request `clientCapabilities`/`clientInfo`
-     into the per-call request context from the in-flight request-context work (its server-to-client requests stay legacy-only).
+     into #3643's per-call context. `ctx.request()` (server-to-client
+     requests) stays legacy-only.
+   - `confirmWithHuman` (`src/mcp/confirm.mjs`, #3647) gets its modern
+     branch: on a modern request whose envelope declares form elicitation,
+     return `input_required` and read the answer from `inputResponses` on
+     the retry.
+   - Check whether Claude Code's two-minute backgrounding of long MCP calls
+     still applies on a 2026-07-28 connection.
    - Unknown or removed notifications (agy's `roots/list_changed`) are
      ignored.
    - Decide whether the Claude Code adapter sets
@@ -354,7 +369,12 @@ is `blocked_by` the dual-era issue.
    - Tests use `@modelcontextprotocol/client` (devDependency) in both eras,
      plus transcript fixtures for opencode's strict validation.
 2. **[#3641](https://github.com/s3ntin3l8/mullion-session-manager/issues/3641): feat(hooks): MCP tasks for wait_for_session and a new
-   wait_for_review, with stateless task ids.**
+   wait_for_review, with stateless task ids.** The `wait_for_review` tool
+   itself is now #3649 (the `reviews.wait` control-socket op, with a wait
+   tick that reads only the relay's in-memory run index), plus #3650 (it also
+   waits on a review the repository's own workflow started). What remains
+   of #3641 is the tasks extension on top of `wait_for_session` and
+   `wait_for_review`.
    - Modern era only, and only when the request declares
      `io.modelcontextprotocol/tasks`. Otherwise the tool keeps today's
      blocking wait.
@@ -367,13 +387,12 @@ is `blocked_by` the dual-era issue.
    - `tasks/get` is a **short server-side wait** (a few seconds) on the
      backend's local state: the session-status event stream, and the
      review-relay run record. It **never calls Hermes or GitHub**.
-     `review_status` does both today (`GET /api/sessions/:id/review-request`
-     walks PR reviews), so this needs a new local-only read.
+     `review_status` does both (`GET /api/sessions/:id/review-request`
+     walks PR reviews). #3649's `reviews.wait` tick reads only memory, so
+     `tasks/get` for a review reuses that read.
    - `pollIntervalMs: 10000`, `ttlMs: null`.
    - `tasks/cancel` stops the **waiting**, not the review or the child
      session, and returns `cancelled`.
-   - `wait_for_review` is a new tool: it waits on a requested run until it
-     settles. It does not exist today; agents call `review_status` once.
    - Starts by confirming, in an authenticated interactive Claude Code
      session, that the client declares the extension.
 
