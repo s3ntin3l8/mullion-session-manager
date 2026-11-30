@@ -148,7 +148,8 @@ default on), `kill_child_session`, `set_dock_config` with `remove` or a whole
 elicitation; Claude Code, Codex and opencode). Expect it. If the call fails
 with "The human declined …", that is their answer: do not retry it, and do not
 reach the same op another way (the `mullion` CLI) — ask them what they want
-instead. Task Master sessions and agent-spawned children never ask. This is a
+instead. Task Master sessions, agent-spawned children and skip-permissions
+Codex/opencode sessions never ask. This is a
 guardrail against mistakes, not a permission boundary.
 
 The reason you can't just set `MULLION_AUTH_TOKEN` yourself and escalate:

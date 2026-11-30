@@ -407,6 +407,18 @@ describe("codexAdapter.prepareLaunch / managed hooks.json merge (issue #252)", (
     // ctx() fixture's hookToken/hookSocketPath/controlSocketPath) may ever
     // appear in the transformed command string; only the constant env var
     // NAMES do, via env_vars.
+    // Codex auto-rejects MCP elicitations when its approval policy does not
+    // prompt, and --dangerously-bypass-approvals-and-sandbox is policy
+    // "never": every confirm there would read as a human decline.
+    it("leaves MULLION_MCP_CONFIRM out of a skip-permissions launch", () => {
+      const confirmFlag = `MULLION_MCP_CONFIRM="1"`;
+      const transformed = (skipPermissions: boolean) =>
+        codexAdapter.prepareLaunch({ ...ctx(), mcpConfirm: true, skipPermissions })
+          .commandTransform!("codex");
+      expect(transformed(false)).toContain(confirmFlag);
+      expect(transformed(true)).not.toContain(confirmFlag);
+    });
+
     it("carries ctx.mcpConfirm into the MCP flags, except for a Task Master session", () => {
       const confirmFlag = `MULLION_MCP_CONFIRM="1"`;
       expect(codexAdapter.prepareLaunch(ctx()).commandTransform!("codex")).not.toContain(

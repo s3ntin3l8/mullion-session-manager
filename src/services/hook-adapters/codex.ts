@@ -10,7 +10,7 @@ import {
   buildModelFlag,
   SHELL_METACHARACTERS_RE,
   standardPromptFraming,
-  mcpConfirmOn,
+  mcpConfirmOnUnlessSkipPermissions,
 } from "./shared.js";
 import { ensureForwarderShim, forwarderHookCommand } from "./forwarder-shim.js";
 import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js";
@@ -686,7 +686,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
           resolveMcpServerPath(),
           process.execPath,
           ctx.browserEnabled,
-          mcpConfirmOn(ctx),
+          mcpConfirmOnUnlessSkipPermissions(ctx),
         ),
       ];
       // ctx.skipPermissions && ctx.cwd — same gate as agy's

@@ -323,3 +323,19 @@ export function standardPromptFraming(
 export function mcpConfirmOn(ctx: Pick<HookAdapterContext, "mcpConfirm" | "taskId">): boolean {
   return ctx.mcpConfirm === true && ctx.taskId === undefined;
 }
+
+/** mcpConfirmOn, and also off for a skip-permissions launch — for a CLI whose
+ * no-approval mode answers an MCP elicitation itself instead of showing it.
+ * Codex does: its approval policy covers `mcp_elicitations`, and a category
+ * that does not prompt is "automatically rejected instead of prompting the
+ * user" (the installed binary's own text); `--dangerously-bypass-approvals-
+ * and-sandbox` (SKIP_PERMISSION_FLAGS.codex) is policy "never", so every
+ * confirm would read as a human decline. opencode's `--auto` could not be
+ * shown either way, so it gets the same rule, conservatively. Claude Code is
+ * not on this list: its elicitation dialog is independent of tool
+ * permissions. */
+export function mcpConfirmOnUnlessSkipPermissions(
+  ctx: Pick<HookAdapterContext, "mcpConfirm" | "taskId" | "skipPermissions">,
+): boolean {
+  return mcpConfirmOn(ctx) && ctx.skipPermissions !== true;
+}

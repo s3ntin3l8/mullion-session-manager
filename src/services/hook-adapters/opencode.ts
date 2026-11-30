@@ -5,7 +5,7 @@ import {
   resolveMcpServerPath,
   shellQuote,
   standardPromptFraming,
-  mcpConfirmOn,
+  mcpConfirmOnUnlessSkipPermissions,
 } from "./shared.js";
 import {
   agentGuideSourceExists,
@@ -393,7 +393,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     ctx.controlSocketPath,
     process.execPath,
     ctx.browserEnabled,
-    mcpConfirmOn(ctx),
+    mcpConfirmOnUnlessSkipPermissions(ctx),
   );
 
   const configContent: Record<string, unknown> = { mcp: mcpConfig, plugins: [pluginDir] };

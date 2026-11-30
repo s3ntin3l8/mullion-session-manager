@@ -95,7 +95,8 @@ export interface HookAdapterContext {
    * and agent-spawned child sessions (session-lifecycle.ts). Adapters that
    * own a per-session MCP server config (claude-code, codex, opencode) turn
    * it into `MULLION_MCP_CONFIRM=1` there, via mcpConfirmOn (shared.ts),
-   * which also re-checks `taskId`. agy (one host-wide MCP config file, last
+   * which also re-checks `taskId` (codex and opencode: also off under
+   * skipPermissions, mcpConfirmOnUnlessSkipPermissions). agy (one host-wide MCP config file, last
    * writer wins) and mcode (no per-session MCP env) never set it. Optional,
    * absent = off. */
   mcpConfirm?: boolean;

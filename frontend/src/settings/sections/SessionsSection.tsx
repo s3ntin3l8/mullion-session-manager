@@ -89,7 +89,8 @@ export function SessionsSection() {
           "When an agent uses Mullion's tools to kill a child session, replace or remove dock" +
           " controls, close a task or delete a device, its CLI asks you to confirm first." +
           " Needs a CLI that supports MCP confirmation dialogs (Claude Code, Codex, opencode)." +
-          " Task Master and child sessions never ask. Applies to sessions started after the change."
+          " Task Master, child and skip-permissions Codex/opencode sessions never ask." +
+          " Applies to sessions started after the change."
         }
       >
         <Toggle

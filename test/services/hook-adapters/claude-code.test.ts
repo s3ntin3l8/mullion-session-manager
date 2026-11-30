@@ -245,6 +245,11 @@ describe("claudeCodeAdapter.prepareLaunch (issue #174)", () => {
     expect(mcpEnv({ ...ctx, mcpConfirm: true, taskId: 0 })).not.toHaveProperty(
       "MULLION_MCP_CONFIRM",
     );
+    // Claude Code's elicitation dialog is independent of tool permissions,
+    // so a skip-permissions session still asks.
+    expect(mcpEnv({ ...ctx, mcpConfirm: true, skipPermissions: true }).MULLION_MCP_CONFIRM).toBe(
+      "1",
+    );
     // Only the MCP server's own env, never the whole session's.
     expect(plan({ ...ctx, mcpConfirm: true }).envAdditions ?? {}).not.toHaveProperty(
       "MULLION_MCP_CONFIRM",

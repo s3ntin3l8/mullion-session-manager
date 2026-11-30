@@ -70,7 +70,13 @@ elicitation (a legacy server-to-client `elicitation/create` form with one
 `close_task` and `delete_device`. It asks only when the client declared form
 elicitation in `initialize`; anything but an accepted, ticked confirm (decline,
 cancel, a 10-minute timeout, an error) fails the tool call and the op never
-runs. agy is left out (its MCP config is one host-wide file, so the last session
+runs. A skip-permissions Codex or opencode session gets no
+`MULLION_MCP_CONFIRM`: Codex auto-rejects MCP elicitations whenever its approval
+policy does not prompt (`--dangerously-bypass-approvals-and-sandbox` is policy
+"never"), so every confirm would read as a decline, and opencode's `--auto`
+gets the same rule conservatively. Claude Code keeps it under
+`--dangerously-skip-permissions`: its dialog is independent of tool
+permissions. agy is left out (its MCP config is one host-wide file, so the last session
 to launch would decide for every other) and so is mcode (no per-session MCP
 env). The dashboard already shows a session waiting on the dialog as blocked
 on a human, through the `Elicitation` hook. It is a guardrail, not a security
