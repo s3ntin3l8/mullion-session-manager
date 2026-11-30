@@ -25,7 +25,7 @@ import type {
 // the agent's own 30 s supervisor timeout (pty-manager.ts's
 // BOOTSTRAP_MASTER_TIMEOUT_MS) plus its socket probe. The 5 s default would
 // turn a slow but successful launch on a loaded Mac into an unknown outcome.
-export const SPAWN_REQUEST_TIMEOUT_MS = 45_000;
+const SPAWN_REQUEST_TIMEOUT_MS = 45_000;
 
 // Bulk live-status responses are reused for this long — see the plan's
 // "list performance" note: multiple browser tabs/poll cycles hitting

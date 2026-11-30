@@ -917,7 +917,7 @@ class RemoteBackend implements SessionBackend {
   }
 
   // Issue #1265 — derives the TOTAL tri-state map from the wire's existing
-  // boolean-with-omitted-keys shape (`bulkIsMasterAlive`/
+  // boolean-with-omitted-keys shape (`sessions.liveness`/
   // `/internal/sessions/liveness`), which stays unchanged on purpose: an
   // agent legitimately runs a different build than the primary
   // (docs/multi-host.md's "Agent updates" — updates are per-host and
@@ -1268,7 +1268,7 @@ class RemoteBackend implements SessionBackend {
   // #760 — mirrors LocalBackend's own pair exactly, over the wire. `null`
   // is a genuine 200 response (`{ content: null }`) from the peer's own
   // /internal/task-review-findings — never confused with a thrown
-  // HostRequestError, which `resolveReadTaskReviewFindings` (and this
+  // HostRequestError, which `sessions.readTaskReviewFindings` (and this
   // method) let propagate unchanged. That distinction is what keeps a
   // version-skew 404 (the route doesn't exist on an old peer build) from
   // ever being misread as "the findings file is absent" — see the
