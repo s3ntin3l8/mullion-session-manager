@@ -11,6 +11,7 @@ import { killSession } from "./session-lifecycle.js";
 import { sweepTaskSessions } from "./task-orphan-sessions.js";
 import { repairExited, resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
 import { holdForUnpushedHead, setBounded } from "./task-unpushed-hold.js";
+import { detectReviewStall, type ReviewStallReason } from "./task-review-stall.js";
 import {
   healUntrackedLocalSession,
   TASK_REVIEW_STATUS,
@@ -110,17 +111,12 @@ import {
   taskRereviewRequestPath,
   isApprovingVerdict,
   parseReviewFindings,
-  type ParsedReviewFindings,
   parseCommitTitle,
   renderReviewFindingsMarkdown,
   type PrReviewCommentInfo,
 } from "./task-prompt.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
-import {
-  openRefsOfRenderedRound,
-  hasCurrentApproval,
-  rereviewRequestKey,
-} from "./task-review-signals.js";
+import { hasCurrentApproval, rereviewRequestKey } from "./task-review-signals.js";
 import { priorRoundFor } from "./task-prior-round.js";
 import { openDraftPRForTask } from "./task-promote.js";
 import { maybeAutoEnableConventionalTitles } from "./project-release-please.js";
@@ -186,70 +182,6 @@ import { reopenForPostApproveRedCheck } from "./task-post-approve-ci-fix.js";
 import { ciAllowsAutoApprovalOrRecover } from "./task-ci-approval-gate.js";
 import type { ReleaseMergeResult } from "../shared/types.js";
 export { REBASE_ATTEMPT_STALE_MS };
-
-export type ReviewStallReason = "no-progress" | "finding-persisted";
-
-/**
- * Is a review loop with no human watching it going nowhere? Two signals, both
- * about a task the reviewer just sent back AGAIN:
- *
- * - `finding-persisted` — an earlier finding this round marks still-open /
- *   re-broken was already still-open in the previous round's rendered review.
- * - `no-progress` — the worker's last return was a review fix-up, yet the PR
- *   head is the very commit that review covered: it pushed nothing.
- *
- * A stall stops the automatic loop and asks a human, instead of spending the
- * rest of the cap on the same defect. Fails OPEN: any GitHub lookup problem
- * just means no `no-progress` verdict, never a wrongly parked task.
- */
-async function detectReviewStall(
-  app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
-  project: typeof projects.$inferSelect,
-  parsed: ParsedReviewFindings,
-): Promise<ReviewStallReason | null> {
-  if (parsed.verdict !== "changes-requested") return null;
-
-  // Both signals are about a worker round that just came back, so they only
-  // mean anything if one was actually sent since the last verdict
-  // (`autoReturnTask`/Reject stamp `claimedAt` for the new spell). After a
-  // human-push re-arm no worker ran — `lastReviewedHeadSha` is then the
-  // human's own head and the next review's findings are about THAT, so
-  // neither a matching head nor a repeated ref is a stall.
-  const workerReturnedSinceVerdict =
-    task.claimedAt !== null &&
-    task.lastReviewVerdictAt !== null &&
-    task.claimedAt.getTime() > task.lastReviewVerdictAt.getTime();
-  if (!workerReturnedSinceVerdict) return null;
-
-  const blocks = task.reviewFindings?.split(/\n\n(?=## Round )/);
-  const previousOpen = openRefsOfRenderedRound(blocks?.[blocks.length - 1]);
-  if (parsed.previous.some((d) => d.status !== "addressed" && previousOpen.has(d.ref))) {
-    return "finding-persisted";
-  }
-
-  if (
-    task.lastAutoReturnReason === "review" &&
-    task.lastReviewVerdict === "changes-requested" &&
-    task.lastReviewedHeadSha !== null &&
-    task.prNumber !== null
-  ) {
-    try {
-      const repoRef = await resolveRepoRef(app, project);
-      const token = repoRef ? await resolveGitHubToken(app, repoRef, "read") : null;
-      if (repoRef && token) {
-        const pr = await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber);
-        if (pr.headSha === task.lastReviewedHeadSha) return "no-progress";
-      }
-    } catch (err) {
-      app.log.warn(
-        { err, taskId: task.id },
-        "task reconcile: could not read the PR head to check for review-loop progress — not treating it as a stall",
-      );
-    }
-  }
-  return null;
-}
 
 /**
  * Review agent decision (this phase's binding design) — when a project or
@@ -497,6 +429,29 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           .run();
         if (claimed.changes === 0) continue;
 
+        // #3639 — same hold as processHermesDispatch. A session reviewer
+        // reads the worktree, including commits the pull request does not
+        // have yet; dispatching it before the push lands reviews a round
+        // GitHub will not see, and the next pass can park the task as
+        // no-progress. Release the claim so the next tick can retry.
+        const headSha = ci !== undefined && "headSha" in ci ? ci.headSha : null;
+        if (
+          headSha !== null &&
+          (await holdForUnpushedHead(app, task, headSha, now, {
+            backoff: draftPrRetryBackoff,
+            push: () => maybeOpenDraftPR(app, task, project),
+          }))
+        ) {
+          app.db
+            .update(tasks)
+            .set({ reviewSpawnClaimedAt: null })
+            .where(
+              and(eq(tasks.id, task.id), isNull(tasks.reviewSessionId), isNull(tasks.reviewRunId)),
+            )
+            .run();
+          continue;
+        }
+
         await spawnReviewAgentNow(
           app,
           task,
@@ -662,10 +617,11 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
               await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber!)
             ).headSha;
           })());
-        // The run reviews a clone of the PR's head, so commits that never
-        // reached it (a workflow-approval hold, a failed push) would be
-        // reviewed as the old head and the round reported as "no progress".
-        // Hold, retrying the push, until the PR carries the worktree's head.
+        // The run reviews a clone of the PR's head, so a head the worktree
+        // does not match (a failed push, a dirty tree, a tip that is not
+        // the PR's) would be reviewed as the old head and the round
+        // reported as "no progress" (#3639). Hold, retrying the push when
+        // the branch is ahead, until the two heads match.
         if (
           await holdForUnpushedHead(app, task, headSha, now, {
             backoff: draftPrRetryBackoff,

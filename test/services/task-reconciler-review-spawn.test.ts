@@ -34,9 +34,27 @@ vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io)
 vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
+const gitRefsMocks = vi.hoisted(() => ({
+  resolveCommitSha: vi.fn(),
+  isAncestorOf: vi.fn(),
+  real: {} as Record<string, (...args: never[]) => unknown>,
+}));
+vi.mock("../../src/services/git-refs.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  gitRefsMocks.real.resolveCommitSha = actual.resolveCommitSha as never;
+  gitRefsMocks.real.isAncestorOf = actual.isAncestorOf as never;
+  gitRefsMocks.resolveCommitSha.mockImplementation(actual.resolveCommitSha as never);
+  gitRefsMocks.isAncestorOf.mockImplementation(actual.isAncestorOf as never);
+  return {
+    ...actual,
+    resolveCommitSha: gitRefsMocks.resolveCommitSha,
+    isAncestorOf: gitRefsMocks.isAncestorOf,
+  };
+});
 
 const { buildApp } = await import("../../src/app.js");
-const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
+const { reconcileTasks, resetDraftPrRetryBackoff } =
+  await import("../../src/services/task-reconciler.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.js");
@@ -46,6 +64,7 @@ const {
   mockResolveGitHubToken,
   mockGetPullRequestByNumber,
   mockFetchRunsForHead,
+  mockOpenDraftPRForTask,
 } = reconcilerMocks;
 
 describe("reconcileTasks — CI-gated review spawn", () => {
@@ -120,6 +139,53 @@ describe("reconcileTasks — CI-gated review spawn", () => {
       row = await getTask(app, taskId);
       expect(row.reviewSessionId).not.toBeNull();
 
+      await app.close();
+    });
+
+    it("holds a session review while the worktree is ahead, then spawns once the pull request carries the tip", async () => {
+      const app = await buildApp();
+      const { taskId } = await claimWithPR(app);
+      const branch = "mullion/task-spawn-held";
+      app.db
+        .update(tasks)
+        .set({ branchName: branch, worktreePath: "/tmp/spawn-held" })
+        .where(eq(tasks.id, taskId))
+        .run();
+      gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) =>
+        Promise.resolve(ref === `refs/heads/${branch}` ? "tip-spawn" : null)) as never);
+      gitRefsMocks.isAncestorOf.mockResolvedValue(true);
+      mockOpenDraftPRForTask.mockResolvedValue({
+        ok: false,
+        reason: "dirty-tree",
+        detail: "uncommitted changes",
+      });
+      mockFetchRunsForHead.mockResolvedValue([
+        {
+          name: "CI",
+          status: "completed",
+          conclusion: "success",
+          htmlUrl: "https://x/1",
+          headSha: "sha1",
+        },
+      ]);
+
+      await reconcileTasks(app);
+
+      let row = await getTask(app, taskId);
+      expect(row.reviewSessionId).toBeNull();
+      expect(row.reviewSpawnClaimedAt).toBeNull();
+      expect(mockOpenDraftPRForTask).toHaveBeenCalled();
+
+      gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) =>
+        Promise.resolve(ref === `refs/heads/${branch}` ? "sha1" : null)) as never);
+      resetDraftPrRetryBackoff(taskId);
+      await reconcileTasks(app);
+
+      row = await getTask(app, taskId);
+      expect(row.reviewSessionId).not.toBeNull();
+      gitRefsMocks.resolveCommitSha.mockImplementation(gitRefsMocks.real.resolveCommitSha as never);
+      gitRefsMocks.isAncestorOf.mockImplementation(gitRefsMocks.real.isAncestorOf as never);
+      mockOpenDraftPRForTask.mockReset();
       await app.close();
     });
 

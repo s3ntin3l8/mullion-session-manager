@@ -33,6 +33,17 @@ vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io)
 vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
+// Pass through unless a test pins the worktree tip (#3639).
+const gitRefsMocks = vi.hoisted(() => ({
+  resolveCommitSha: vi.fn(),
+  real: {} as Record<string, (...args: never[]) => unknown>,
+}));
+vi.mock("../../src/services/git-refs.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  gitRefsMocks.real.resolveCommitSha = actual.resolveCommitSha as never;
+  gitRefsMocks.resolveCommitSha.mockImplementation(actual.resolveCommitSha as never);
+  return { ...actual, resolveCommitSha: gitRefsMocks.resolveCommitSha };
+});
 
 const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
@@ -340,6 +351,28 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         writeFindings(app, task.id, 1, BLOCKER_JSON);
         return task;
       }
+
+      it("does not record no-progress when the worktree head differs from the pull request", async () => {
+        const app = await buildApp();
+        const task = await seedNoProgress(app, "sha-reviewed");
+        app.db
+          .update(tasks)
+          .set({ branchName: "mullion/task-stall", worktreePath: "/tmp/stall-worktree" })
+          .where(eq(tasks.id, task.id))
+          .run();
+        gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) =>
+          Promise.resolve(ref === "refs/heads/mullion/task-stall" ? "sha-local" : null)) as never);
+
+        await reconcileTasks(app);
+
+        const row = await getTask(app, task.id);
+        expect(row.needsHumanReason).not.toBe("no-progress");
+        expect(row.status).toBe("in_progress");
+        gitRefsMocks.resolveCommitSha.mockImplementation(
+          gitRefsMocks.real.resolveCommitSha as never,
+        );
+        await app.close();
+      });
 
       it("parks the task when the worker came back and the PR head is the commit last reviewed", async () => {
         const app = await buildApp();

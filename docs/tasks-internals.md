@@ -823,16 +823,23 @@ reviewing` transition itself — `task-reconciler.ts`'s
   dispatches as before. Once the PR reads mergeable again, the `Conflicts with`
   note the rebase flow left in `mergeError` is cleared.
 
-  **Commits the PR does not carry are not reviewed (#3382).** A Hermes run reviews
-  a clone of the PR's head, so `processHermesDispatch` holds (claim released)
-  while the task branch tip is strictly ahead of that head, i.e. the PR head is
-  its ancestor (`worktreeAheadOfPr`; a PR that is ahead or diverged never holds,
-  because the retry is a force-with-lease push). While held it retries the push
-  on the draft-PR backoff. After `UNPUSHED_HEAD_MAX_PUSHES` (3) refused pushes
-  for one tip it gives up, records a sync error on the card and reviews the PR
-  head. A refusal for workflow approval does not count: only a human clears it,
-  and approving resets the backoff. Session reviewers read the worktree and are
-  not held; their approved push is not retried (#3385).
+  **Commits the PR does not carry are not reviewed (#3382, #3639).** A Hermes run
+  reviews a clone of the PR's head, and a session reviewer dispatched early
+  judges a tree the pull request does not have, so both dispatch passes hold
+  (the spawn claim is released) while the worktree tip carries commits that
+  head does not (`holdForUnpushedHead`). The push is retried on the draft-PR
+  backoff only when the PR head is an ancestor of the branch tip
+  (`worktreeAheadOfPr`); a diverged branch is held but not pushed, because the
+  retry is a force-with-lease. A tip that is **behind** the pull request (or
+  that cannot be compared, because this checkout does not have the PR commit)
+  does not hold: the worktree has nothing the PR lacks, and holding it would
+  stall the review of a human push or GitHub's "Update branch" forever. An
+  unreadable tip does not hold. After `UNPUSHED_HEAD_MAX_PUSHES` (3) refused
+  pushes for one tip the card records a sync error and an ahead or diverged
+  review stays held — it is not dispatched on the old head, which is what a
+  later `no-progress` park was misreading. A refusal for workflow approval
+  does not count: only a human clears it, and approving resets the backoff.
+  Once the pull request's head is the worktree head, the next tick dispatches.
 
   Model resolution for the reviewer follows the same per-CLI split as the
   worker's own (see [`tasks.md`](tasks.md#agent-selection)) — `commandIsOpencode`/
@@ -1140,15 +1147,17 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `conflict` return (see review dispatch gating, #3339).
 - **A loop that stops converging asks a human.** When a `changes-requested`
   review would otherwise send the task back again, `detectReviewStall`
-  (`task-reconciler.ts`) checks two signals, and either one parks the task
+  (`task-review-stall.ts`) checks two signals, and either one parks the task
   exactly like reaching the cap — `autoReturnCapAnnouncedAt` is stamped, a note
   is added to the review comment, and `tasks.needsHumanReason` records why
   (the board card and task detail show it): `finding-persisted` when an earlier
   finding this round marks `still-open`/`re-broken` was already still open in
   the previous round's rendered review (matched on the reviewer's `ref`), and
   `no-progress` when the last return was a review fix-up yet the PR's live head
-  is still the commit that review covered (a GitHub read that fails open — an
-  unreadable head is never a stall). `cap` is the third reason. Both checks only run when a worker
+  is still the commit that review covered AND the worktree head is that same
+  commit or could not be read (a GitHub read that fails open — an unreadable
+  head is never a stall; a worktree head that differs is not `no-progress`
+  either, #3639). `cap` is the third reason. Both checks only run when a worker
   was actually sent back after the last verdict (`claimedAt` newer than
   `lastReviewVerdictAt`) — after a human-push re-arm no worker ran, so the review
   of the human's own commit is never read as a stall. A human push
