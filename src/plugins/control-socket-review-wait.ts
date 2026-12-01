@@ -32,6 +32,7 @@ import {
   registerReviewWaiter,
 } from "../services/hermes-review.js";
 import { getRelayReviewState } from "../services/relay-review-state.js";
+import { isTerminal } from "../services/hermes-client.js";
 import { parseWaitTimeout } from "../services/session-wait.js";
 import {
   landedSignalFromCache,
@@ -131,10 +132,18 @@ function fromStatus(status: StatusReply): { target: ReviewWaitTarget } | { reply
   }
   if (status.source === "ledger") {
     const dispatchedAt = Date.parse(status.dispatchedAt ?? "");
-    if (!status.headSha || Number.isNaN(dispatchedAt)) {
-      // Defensive: the ledger path always carries a head and a start time
-      // (a marker with none reads as "now"). Without them there is nothing
-      // to pair a landed review with, so its current state is the answer.
+    // A run that has already finished (a failure is answered above) has
+    // nothing left to wait for: its review either landed (answered above) or
+    // Mullion cannot see one, and adopting it would only wait out the timeout.
+    // Its current state is the answer, as before adoption existed. Defensive
+    // too: the ledger path always carries a head and a start time (a marker
+    // with none reads as "now"); without them there is nothing to pair a
+    // landed review with.
+    if (
+      (status.status !== undefined && isTerminal(status.status)) ||
+      !status.headSha ||
+      Number.isNaN(dispatchedAt)
+    ) {
       return {
         reply: ok({
           state: "untracked",

@@ -34,17 +34,23 @@ vi.mock("node:child_process", async (importOriginal) =>
 // The run index and the poller's cache are the wait's only per-tick sources;
 // both are stood in for here, so the op is driven without Hermes or GitHub.
 const runs = vi.hoisted(() => new Map<string, unknown>());
+const adopted = vi.hoisted(() => {
+  const fn = vi.fn((run: { runId: string }) => {
+    if (!runs.has(run.runId)) runs.set(run.runId, { ...run, kind: "pull_request", adopted: true });
+    return runs.get(run.runId);
+  });
+  return { fn };
+});
 const cache = vi.hoisted(() => ({ value: null as unknown }));
 const fullState = vi.hoisted(() => ({ value: null as unknown }));
 vi.mock("../../src/services/hermes-review.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getReviewRunById: (id: string) => runs.get(id) ?? null,
   getReviewRunForPr: () => [...runs.values()].at(-1) ?? null,
-  adoptLedgerRun: (run: { runId: string }) => {
-    const adopted = { ...run, kind: "pull_request", adopted: true };
-    if (!runs.has(run.runId)) runs.set(run.runId, adopted);
-    return runs.get(run.runId);
-  },
+  // A stand-in that only records what it is handed: the run's lifetime in the
+  // real index (adopted, dropped when the wait ends) is
+  // test/services/hermes-review-ledger.test.ts's business.
+  adoptLedgerRun: adopted.fn,
 }));
 vi.mock("../../src/services/github.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -326,14 +332,44 @@ describe("reviews.wait", () => {
         runId: "run_wf",
         verdict: "COMMENTED",
       });
-      expect(runs.get("run_wf")).toMatchObject({
-        adopted: true,
+      // What the op adopts the run with (the ledger answer's fields).
+      expect(adopted.fn).toHaveBeenCalledWith({
+        runId: "run_wf",
         owner: "acme",
         repo: "widgets",
         prNumber: 7,
         headSha: "abc",
         dispatchedAt: Date.parse("2026-11-30T10:00:00.000Z"),
       });
+    });
+
+    it("answers a workflow review that already finished at once, without adopting it", async () => {
+      await setup();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      adopted.fn.mockClear();
+      statusReply = {
+        statusCode: 200,
+        body: {
+          runId: "run_done",
+          status: "completed",
+          source: "ledger",
+          repo: "acme/widgets",
+          prNumber: 7,
+          headSha: "abc",
+          dispatchedAt: "2026-11-30T10:00:00.000Z",
+          github: { checked: true, review: null },
+        },
+      };
+      const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {
+        timeoutMs: 600_000,
+      });
+      expect(reply.result).toEqual({
+        state: "untracked",
+        runId: "run_done",
+        runStatus: "completed",
+        github: { checked: true, review: null },
+      });
+      expect(adopted.fn).not.toHaveBeenCalled();
     });
 
     it("finds an unknown run id through the session's PR (a refused request's run)", async () => {

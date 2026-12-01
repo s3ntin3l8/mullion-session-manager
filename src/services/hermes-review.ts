@@ -534,6 +534,8 @@ const latestRunByPr = new Map<string, string>();
 // marker sweep reads their status even when they carry no marker, once per
 // run per pass however many clients wait on it.
 const waitedRuns = new Map<string, number>();
+// What an adopted run displaced as its PR's latest run, restored when it goes.
+const displacedBy = new Map<string, string>();
 
 function prKey(owner: string, repo: string, prNumber: number): string {
   return `${owner}/${repo}#${prNumber}`.toLowerCase();
@@ -578,16 +580,22 @@ function trackRun(incoming: ReviewRunRecord): void {
   // review that posted before the replay).
   const existing = runsById.get(incoming.runId);
   // An adopted run (a wait borrowed the workflow's run) that a request now
-  // replays becomes the requester's own run, owner included.
-  const record =
-    existing && !existing.adopted
-      ? {
-          ...incoming,
-          sessionId: existing.sessionId,
-          dispatchedAt: existing.dispatchedAt,
-          marker: incoming.marker ?? existing.marker,
-        }
-      : incoming;
+  // replays becomes the requester's own run: only the ownership switches. It
+  // keeps its dispatch time (the landed check must still see a review that
+  // posted before the replay) and its last read status, and is no longer
+  // adopted, so nothing is restored in its place when a wait ends.
+  if (existing?.adopted) displacedBy.delete(existing.runId);
+  const record: ReviewRunRecord = existing
+    ? {
+        ...incoming,
+        sessionId: existing.adopted ? incoming.sessionId : existing.sessionId,
+        dispatchedAt: existing.dispatchedAt,
+        marker: incoming.marker ?? existing.marker,
+        ...(existing.lastRunStatus !== undefined
+          ? { lastRunStatus: existing.lastRunStatus, lastRunStatusAt: existing.lastRunStatusAt }
+          : {}),
+      }
+    : incoming;
   runsById.delete(record.runId);
   runsById.set(record.runId, record);
   latestRunByPr.set(
@@ -1507,9 +1515,6 @@ export function adoptLedgerRun(run: {
   if (displaced) displacedBy.set(run.runId, displaced);
   return record;
 }
-
-// What an adopted run displaced as its PR's latest run, restored when it goes.
-const displacedBy = new Map<string, string>();
 
 /**
  * Drops an adopted run nobody waits on any more, so it lives only as long as a

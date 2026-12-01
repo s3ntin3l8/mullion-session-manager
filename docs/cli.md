@@ -622,7 +622,9 @@ review`; **empty = the ledger is off**, like `hermes-review-ledger: off`), and
   opened — is waited on too: the wait adopts it from the head's ledger marker
   (the PR flags say where to find it, else the session's PR). It also ends when
   the run failed (`failed`, with Hermes' status), when a newer run replaced it
-  (`superseded`), or when no run is known (`not_found`). An adopted run lives
+  (`superseded`), or when no run is known (`not_found`). A workflow review that
+  has already finished with no review Mullion can see answers at once
+  (`untracked`, with its state). An adopted run lives
   only as long as a wait on it: everywhere else (the request guard, `review
 status`, Settings) it stays the workflow's run. `--timeout` is in
   seconds (default 600, max 3600); on a timeout it says whether to wait again or

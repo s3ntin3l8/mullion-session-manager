@@ -455,12 +455,46 @@ describe("hermes review relay — ledger marker", () => {
               )
             : dispatch(url, init),
         );
+        const adoptedAt = getReviewRunById("run_wf")!.dispatchedAt;
+        getReviewRunById("run_wf")!.lastRunStatus = "running";
         await requestHermesReview(app, { ...PR, sessionId: 5 });
         const record = getReviewRunById("run_wf");
-        expect(record).toMatchObject({ sessionId: 5 });
+        // Only the ownership switches: the landed check still sees a review
+        // posted before the replay, and the last read status stays.
+        expect(record).toMatchObject({
+          sessionId: 5,
+          dispatchedAt: adoptedAt,
+          lastRunStatus: "running",
+        });
         expect(record?.adopted).toBeUndefined();
         registerReviewWaiter("run_wf")();
         expect(getReviewRunById("run_wf")).not.toBeNull();
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_wf");
+      });
+
+      it("a replayed adopted run no longer restores what it displaced", async () => {
+        await requestHermesReview(app, { ...PR, headSha: "older" }); // run_1, an older head
+        adopt();
+        const dispatch = fetchMock.getMockImplementation() as (
+          url: string,
+          init?: RequestInit,
+        ) => Promise<Response>;
+        fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+          url === `${API}/v1/runs`
+            ? Promise.resolve(
+                new Response(JSON.stringify({ run_id: "run_wf", status: "running" }), {
+                  status: 202,
+                }),
+              )
+            : dispatch(url, init),
+        );
+        const release = registerReviewWaiter("run_wf");
+        await requestHermesReview(app, { ...PR, sessionId: 5 });
+        release();
+        // The requester's run stays the PR's latest; run_1 is not put back.
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_wf");
+        dropAdoptedRunIfUnwaited("run_wf");
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_wf");
       });
 
       it("leaves a run the index already knows alone", async () => {

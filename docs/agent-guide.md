@@ -512,7 +512,9 @@ again, unless it says Mullion cannot see the review land — then check
 without a review: tell the human), `superseded` (a newer run replaced it),
 or `not_found`. A review the repository's own workflow started — the PR's
 automatic review when it opened, or the run id a refused `request_review`
-hands you — is waited on the same way. Waiting never requests a review, so it
+hands you — is waited on the same way; one that already finished with no review
+Mullion can see answers at once with `untracked` (check `review_status` once).
+Waiting never requests a review, so it
 is always safe while one is in flight.
 
 Why this is worth knowing: a request that comes back "still running" used to
