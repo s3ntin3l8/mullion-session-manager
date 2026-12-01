@@ -38,8 +38,9 @@ export function deriveApprovalState(
     hasIngestedCurrentReview(row) &&
     isApprovingVerdict(row.lastReviewVerdict);
   if (!approved) return null;
-  // A turn-capped (or otherwise unfinished) approving review is not one the
-  // sweep may act on: the verdict ignores areas the run never reached.
+  // A turn-capped Hermes review can still read as approving; the sweep will
+  // not merge it (#3348). A row that omits the flag (or a session review,
+  // which never sets it) reads as finished.
   if (row.lastReviewUnfinished === true) return "awaiting-human";
   // The approving review never reached GitHub: the approve sweep stands down
   // (holdsForReviewPost) until a human acts.

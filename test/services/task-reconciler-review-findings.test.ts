@@ -650,6 +650,11 @@ describe("reconcileTasks — review-findings loop", () => {
       expect(row.reviewFindings).toContain("Looked clean right before the crash.");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
       expect(row.sessionId).toBe(workerSessionId);
+      // #3348 — `exited` is not the Hermes turn cap. `finished` is false here,
+      // but the flag stays false so auto-approve keeps today's behavior for an
+      // agent that ends its process at the end of the turn (#576). Auto-return
+      // still refuses this signal on its own (#580).
+      expect(row.lastReviewUnfinished).toBe(false);
 
       await app.close();
     });
