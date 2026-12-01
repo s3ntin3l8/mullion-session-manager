@@ -557,7 +557,9 @@ export function TaskCard({
           host, a worktree git cannot cut, a required host that is not
           eligible yet) is still retried, so this is a waiting notice, not the
           terminal failure above. Cleared when the task dispatches. */}
-      {/* #2940 — parked until the provider's usage limit resets; resumes by itself. */}
+      {/* #2940 — parked until the provider's usage limit resets; resumes by itself.
+          The provider's own text (often several repeated sentences) stays in
+          the tooltip: the card line already says everything a glance needs. */}
       {isRateLimitParked(task) && task.rateLimitUntil && (
         <div
           className="task-card-dispatch-reason"
@@ -565,15 +567,16 @@ export function TaskCard({
         >
           <ClockIcon size={11} />
           Rate limited · resumes {rateLimitResumeText(task.rateLimitUntil)}
-          {task.rateLimitMessage && `: ${task.rateLimitMessage}`}
         </div>
       )}
       {/* #3234 — the quota resets beyond the park limit: failed, with the reset. */}
       {isQuotaExhausted(task) && (
-        <div className="task-card-dispatch-reason" title={task.failureReason ?? undefined}>
+        <div
+          className="task-card-dispatch-reason"
+          title={task.rateLimitMessage ?? task.failureReason ?? undefined}
+        >
           <ClockIcon size={11} />
           {quotaExhaustedText(task)}
-          {task.rateLimitMessage && `: ${task.rateLimitMessage}`}
         </div>
       )}
       {task.status === "claimed" && task.failureReason && (
