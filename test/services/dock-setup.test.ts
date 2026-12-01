@@ -1,9 +1,13 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { plainNodePtyMock } from "../helpers/mock-pty.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import { eq } from "drizzle-orm";
 import { projects, setupStamps } from "../../src/db/schema.js";
+
+vi.mock("node-pty", () => plainNodePtyMock());
 
 // Issue #3588 — prepareDockCheckout's rules, with the recipe runner faked: a
 // fresh worktree always installs; another host's checkout installs only when
@@ -21,9 +25,12 @@ const {
   controlInstalling,
   DOCK_CONTROL_INSTALLING,
   prepareDockLaunch,
+  LOCKFILES,
 } = await import("../../src/services/dock-setup.js");
 const { setupLogPath } = await import("../../src/services/setup-recipe.js");
 const { LOCAL_HOST_ID } = await import("../../src/services/host-registry.js");
+const { gitEnv } = await import("../../src/services/git-env.js");
+const remoteHostClient = await import("../../src/services/remote-host-client.js");
 
 type Runner = Parameters<typeof setDockSetupRunnerForTests>[0];
 type RunOpts = { cwd: string; recipe: string; logKey: string };
@@ -324,6 +331,102 @@ describe("prepareDockCheckout (#3588)", () => {
     if (!one.ok || !empty.ok) return;
     expect(one.hash).not.toBe(empty.hash);
     await app.close();
+  });
+
+  it("re-runs on another host when a tracked nested lockfile changes, not an untracked one", async () => {
+    const { app, project, calls, ok } = await setup("npm ci", "mac");
+    setDockSetupRunnerForTests(ok);
+    execFileSync("git", ["init", "-b", "main"], { cwd: dir, env: gitEnv() });
+    const track = (rel: string, content: string) => {
+      const file = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+      execFileSync("git", ["add", "--", rel], { cwd: dir, env: gitEnv() });
+    };
+    track("package-lock.json", '{"v":1}');
+    const target = { hostId: LOCAL_HOST_ID, cwd: dir, freshWorktree: false };
+
+    await prepareDockCheckout(app, project, target);
+    await prepareDockCheckout(app, project, target);
+    expect(calls).toHaveLength(1);
+
+    // Untracked, so it is not part of the checkout the stamp watches.
+    fs.mkdirSync(path.join(dir, "frontend"));
+    fs.writeFileSync(path.join(dir, "frontend", "pnpm-lock.yaml"), "untracked\n");
+    await prepareDockCheckout(app, project, target);
+    expect(calls).toHaveLength(1);
+
+    track("frontend/package-lock.json", '{"nested":1}');
+    await prepareDockCheckout(app, project, target);
+    expect(calls).toHaveLength(2);
+    await prepareDockCheckout(app, project, target);
+    expect(calls).toHaveLength(2);
+
+    fs.writeFileSync(path.join(dir, "frontend", "package-lock.json"), '{"nested":2}');
+    await prepareDockCheckout(app, project, target);
+    expect(calls).toHaveLength(3);
+    await app.close();
+  });
+
+  it("hashes a nested lockfile the agent lists, and drops a path that escapes", async () => {
+    const { app } = await setup(null);
+    app.hostAgentTracker = undefined;
+    const readFiles = vi.fn(async (_cwd: string, paths: string[]) => {
+      const files: Record<string, string> = {};
+      for (const rel of paths) files[rel] = `body:${rel}`;
+      return files;
+    });
+    const spy = vi.spyOn(remoteHostClient, "getRemoteHostClient").mockReturnValue({
+      git: {
+        trackedLockfiles: vi.fn(async () => ({
+          ok: true,
+          paths: ["frontend/package-lock.json", "../package-lock.json", "package-lock.json"],
+          truncated: false,
+        })),
+      },
+      files: { readFiles },
+    } as never);
+    try {
+      const fp = await lockfileFingerprint(app, "other-host", "/remote/checkout");
+      expect(fp.ok).toBe(true);
+      if (!fp.ok) return;
+      expect(fp.lockfiles).toContain("frontend/package-lock.json");
+      expect(fp.lockfiles).not.toContain("../package-lock.json");
+      const asked = readFiles.mock.calls[0]?.[1] as string[];
+      expect(asked).toContain("frontend/package-lock.json");
+      expect(asked).not.toContain("../package-lock.json");
+    } finally {
+      spy.mockRestore();
+      await app.close();
+    }
+  });
+
+  it("falls back to the top-level read when the agent has no listing route", async () => {
+    const { app, project, calls, ok } = await setup("npm ci", "mac");
+    setDockSetupRunnerForTests(ok);
+    app.hostAgentTracker = undefined;
+    const readFiles = vi.fn(async () => ({ "package-lock.json": "top\n" }));
+    const spy = vi.spyOn(remoteHostClient, "getRemoteHostClient").mockReturnValue({
+      git: {
+        trackedLockfiles: vi.fn(async () => {
+          throw new remoteHostClient.HostRequestError("old-agent", 404, "not found");
+        }),
+      },
+      files: { readFiles },
+    } as never);
+    try {
+      const target = { hostId: "old-agent", cwd: "/remote/checkout", freshWorktree: false };
+      expect(await prepareDockCheckout(app, project, target)).toEqual({ ok: true, hint: null });
+      expect(calls).toHaveLength(1);
+      expect(readFiles).toHaveBeenCalledWith("/remote/checkout", [...LOCKFILES], 30_000);
+      // Unchanged top-level content: no second install, and the missing route
+      // did not fail the start.
+      expect(await prepareDockCheckout(app, project, target)).toEqual({ ok: true, hint: null });
+      expect(calls).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+      await app.close();
+    }
   });
 
   it("logTail keeps the last non-blank lines without escapes", () => {

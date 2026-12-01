@@ -33,6 +33,7 @@ import {
 import type { GitBranchOpResult } from "../services/git-branch-ops.js";
 import { pushBranch } from "../services/git-push.js";
 import { cloneCheckout } from "../services/git-clone.js";
+import { listTrackedLockfiles, LOCKFILES } from "../services/tracked-lockfiles.js";
 import {
   gitPullSchema,
   gitCheckoutSchema,
@@ -41,6 +42,7 @@ import {
   gitBranchPullSchema,
   gitPushSchema,
   gitCloneSchema,
+  gitLockfilesSchema,
   gitRepairSchema,
 } from "./internal-schemas.js";
 import type {
@@ -51,6 +53,7 @@ import type {
   GitBranchPullBody,
   GitPushBody,
   GitCloneBody,
+  GitLockfilesBody,
   GitRepairBody,
 } from "./internal-schemas.js";
 import { INTERNAL_RATE_LIMIT, GIT_CLONE_RATE_LIMIT } from "./internal-rate-limits.js";
@@ -538,5 +541,21 @@ export function registerGitRoutes(app: FastifyInstance): void {
     "/internal/git-clone",
     { ...GIT_CLONE_RATE_LIMIT, schema: gitCloneSchema },
     async (request) => cloneCheckout(app, request.body),
+  );
+
+  // Issue #3594 — tracked lockfiles anywhere under cwd, for the dock setup
+  // stamp on another host. A read (`git ls-files`), bounded in count and
+  // size. `{ ok: false }` means git could not list (not a repo, or it
+  // failed), which the primary treats as "hash the top-level names". An
+  // older agent has no such route and 404s; that is the fallback too, and
+  // it must not fail the start.
+  app.post<{ Body: GitLockfilesBody }>(
+    "/internal/git-lockfiles",
+    { ...INTERNAL_RATE_LIMIT, schema: gitLockfilesSchema },
+    async (request, reply) => {
+      const resolvedCwd = requireWithinRoots(app, reply, request.body.cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return listTrackedLockfiles(resolvedCwd, LOCKFILES);
+    },
   );
 }
