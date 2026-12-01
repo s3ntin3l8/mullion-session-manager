@@ -4,7 +4,9 @@
 // hold (`holdForUnpushedHead`) retries the push only while no review is
 // attached. After a session review has been spawned, or a Hermes run has
 // already ended, approving a workflow change records `workflowApprovedSha`
-// and nothing pushes — the pull request stays on the old head.
+// and nothing pushes — the pull request stays on the old head. Only a task
+// with that approval recorded is selected: a normal reviewing task is not an
+// extra pull-request read on every tick.
 //
 // The push is `openDraftPRForTask`'s existing-PR branch, a force-with-lease,
 // so this only fires when the worktree tip is a strict ancestor of the pull
@@ -57,6 +59,7 @@ export async function retryUnpushedExistingPrs(
       and(
         eq(tasks.status, "reviewing"),
         isNotNull(tasks.prNumber),
+        isNotNull(tasks.workflowApprovedSha),
         or(
           isNotNull(tasks.reviewSessionId),
           and(isNotNull(tasks.reviewRunId), eq(tasks.reviewRunIngestedId, tasks.reviewRunId)),

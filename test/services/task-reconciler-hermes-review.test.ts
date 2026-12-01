@@ -740,7 +740,11 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
         it("pushes a session-reviewed task whose branch is strictly ahead of the pull request", async () => {
           const app = await buildApp();
-          const taskId = await createHermesTask(app, { branchName: BRANCH, reviewAgent: "codex" });
+          const taskId = await createHermesTask(app, {
+            branchName: BRANCH,
+            reviewAgent: "codex",
+            workflowApprovedSha: "a".repeat(40),
+          });
           const task = await getTask(app, taskId);
           const session = await app.inject({
             method: "POST",
@@ -768,7 +772,11 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
         it("does not push a session-reviewed task that is behind the pull request", async () => {
           const app = await buildApp();
-          const taskId = await createHermesTask(app, { branchName: BRANCH, reviewAgent: "codex" });
+          const taskId = await createHermesTask(app, {
+            branchName: BRANCH,
+            reviewAgent: "codex",
+            workflowApprovedSha: "a".repeat(40),
+          });
           const task = await getTask(app, taskId);
           const session = await app.inject({
             method: "POST",
@@ -804,6 +812,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           await createDispatchedTask(app, {
             branchName: BRANCH,
             reviewRunIngestedId: "run_1",
+            workflowApprovedSha: "b".repeat(40),
           });
           pinAhead("tip-hermes-ended");
           mockOpenDraftPRForTask.mockResolvedValue({
