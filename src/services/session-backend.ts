@@ -858,7 +858,7 @@ function livenessFromWire(wire: unknown, id: string): SessionLiveness {
   return "unknown";
 }
 
-class RemoteBackend implements SessionBackend {
+export class RemoteBackend implements SessionBackend {
   constructor(
     private readonly app: FastifyInstance,
     private readonly hostId: string,

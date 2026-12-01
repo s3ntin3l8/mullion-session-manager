@@ -12,6 +12,7 @@ import { sweepTaskSessions } from "./task-orphan-sessions.js";
 import { repairExited, resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
 import { holdForUnpushedHead, setBounded } from "./task-unpushed-hold.js";
 import { retryUnpushedExistingPrs } from "./task-unpushed-pr.js";
+import { returnSuggestionsRoundOnBudget } from "./task-suggestions-budget.js";
 import { detectReviewStall, type ReviewStallReason } from "./task-review-stall.js";
 import {
   healUntrackedLocalSession,
@@ -4532,6 +4533,22 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
               !salvage &&
               !isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)
             ) {
+              // #3552 — a suggestions round already has an approved head.
+              // Falling back to it must happen before the failure write, and
+              // only that path continues: anything else still fails below.
+              if (
+                await returnSuggestionsRoundOnBudget(app, {
+                  task,
+                  session,
+                  project,
+                  hostId,
+                  backend,
+                  now,
+                  budgetMinutes,
+                })
+              ) {
+                continue;
+              }
               await failActiveTaskWithDiagnostics(app, {
                 task,
                 session,
