@@ -28,6 +28,38 @@ import {
 /** Upper bound on the diagnostics read before a worker is killed. */
 export const KILL_DIAGNOSTICS_TIMEOUT_MS = 5_000;
 
+/** Git status for a failure snapshot. A missing worktree was never asked
+ * (`not-collected`); a read that failed or returned nothing is `unreachable`.
+ * Never throws — diagnostics must not block the failure they describe. */
+async function readDiagnosticGitStatus(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+): Promise<Pick<DiagnosticParts, "gitStatus" | "gitStatusUnavailableReason">> {
+  if (!task.worktreePath) {
+    return { gitStatus: null, gitStatusUnavailableReason: "not-collected" };
+  }
+  try {
+    const status = await resolveHostGitStatus(
+      app,
+      resolveTaskWorkerHost(app, task),
+      task.worktreePath,
+    );
+    if (status.ok && status.value.status) {
+      return {
+        gitStatus: {
+          files: status.value.status.files.map((f) => ({ path: f.path, status: f.status })),
+        },
+      };
+    }
+  } catch (err) {
+    app.log.warn(
+      { err, taskId: task.id, worktreePath: task.worktreePath },
+      "task reconcile: git status unavailable for failure diagnostics",
+    );
+  }
+  return { gitStatus: null, gitStatusUnavailableReason: "unreachable" };
+}
+
 /**
  * Diagnostic snapshot for a task about to be failed WITH its live session
  * killed (budget exceeded): the scrollback dies with the PTY, so it is read
@@ -48,11 +80,8 @@ export async function killDiags(
     const collect = (async () => {
       const scrollback = await collectRenderedScrollbackTail(backend, session.id);
       const events = collectRecentEvents(app, session.id);
-      return formatFailureDiagnostics(
-        task,
-        { scrollback, events, gitStatus: null, salvage: null },
-        now,
-      );
+      const git = await readDiagnosticGitStatus(app, task);
+      return formatFailureDiagnostics(task, { scrollback, events, salvage: null, ...git }, now);
     })();
     // A late rejection after the timeout wins the race must not go unhandled.
     collect.catch(() => {});
@@ -176,17 +205,10 @@ export async function failReviewingGate(
   try {
     parts.scrollback = await collectScrollbackTail(app, backend, session.id);
     parts.events = collectRecentEvents(app, session.id);
-    if (task.worktreePath) {
-      const status = await resolveHostGitStatus(app, workerHostId, task.worktreePath);
-      if (status.ok && status.value.status) {
-        parts.gitStatus = {
-          files: status.value.status.files.map((f) => ({ path: f.path, status: f.status })),
-        };
-      }
-    }
   } catch (err) {
     app.log.warn({ err, taskId: task.id }, "task reconcile: failure diagnostics collection failed");
   }
+  Object.assign(parts, await readDiagnosticGitStatus(app, task));
 
   if (task.worktreePath) {
     // Issue #1724 — the worktree is on the WORKER's host, so the commit
