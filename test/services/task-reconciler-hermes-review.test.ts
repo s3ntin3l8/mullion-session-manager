@@ -593,21 +593,21 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           await app.close();
         });
 
-        it("reviews the pull request's head and never pushes when the PR is ahead of or diverged from the branch", async () => {
+        it("holds the review and does not push when the PR is ahead of or diverged from the branch", async () => {
           const app = await buildApp();
-          await heldTask(app);
+          const taskId = await heldTask(app);
           // The branch tip differs from the PR head but does not descend from it.
           pinTip("tip-behind", false);
 
           await reconcileTasks(app);
 
-          expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
-          expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("sha1");
+          expect(mockDispatchTaskReview).not.toHaveBeenCalled();
           expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
+          expect((await getTask(app, taskId)).reviewRunId).toBeNull();
           await app.close();
         });
 
-        it("gives up after three refused pushes and reviews the pull request's head", async () => {
+        it("after three refused pushes records the sync error and still does not review the old head", async () => {
           const app = await buildApp();
           const taskId = await heldTask(app);
           pinTip("tip-dirty", true);
@@ -625,10 +625,43 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           resetDraftPrRetryBackoff(taskId);
           await reconcileTasks(app);
 
-          expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(3);
+          expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(4);
           expect((await getTask(app, taskId)).githubSyncError).toContain("could not be pushed");
+          expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+
+          // The tree is clean: the push lands, and the review waits until the
+          // pull request actually carries the new head.
+          mockOpenDraftPRForTask.mockResolvedValue({
+            ok: true,
+            prUrl: "https://x/pull/9",
+            prNumber: 9,
+          });
+          resetDraftPrRetryBackoff(taskId);
+          await reconcileTasks(app);
+          expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+          expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(5);
+
+          mockGetPullRequestByNumber.mockResolvedValue({
+            number: 9,
+            htmlUrl: "https://x/pull/9",
+            nodeId: "n",
+            draft: true,
+            headSha: "tip-dirty",
+          });
+          mockFetchRunsForHead.mockResolvedValue([
+            {
+              name: "CI",
+              status: "completed",
+              conclusion: "success",
+              htmlUrl: "https://x/1",
+              headSha: "tip-dirty",
+            },
+          ]);
+          await reconcileTasks(app);
+
           expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
-          expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("sha1");
+          expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("tip-dirty");
+          expect((await getTask(app, taskId)).reviewRunHeadSha).toBe("tip-dirty");
           await app.close();
         });
 
