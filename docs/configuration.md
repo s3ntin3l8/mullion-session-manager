@@ -140,7 +140,7 @@ another host — waits for the recipe before its command runs, on the host it ru
 - **A fresh worktree** (a branch preview, a Dock start on a branch): the recipe
   always runs.
 - **The project's checkout on another host** (Dock **Run on: <host>**): the recipe
-  runs only when the lockfiles at the top of that checkout (`package-lock.json`,
+  runs only when that checkout's tracked lockfiles (`package-lock.json`,
   `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `uv.lock`, `poetry.lock`,
   `Pipfile.lock`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `go.sum`, …)
   differ from the last successful run there — Mullion keeps a hash of them per
@@ -162,9 +162,10 @@ that host (removed after a successful local run). `mullion dock start`/`switch`
 and the `start_dock_session` tool wait up to 32 minutes for such a start (another
 run already installing in the same directory is waited out first). A second start
 of a control that is still installing is refused (`409`). The stamp also covers the
-recipe text, so changing the recipe installs again; only lockfiles at the top of the
-session's directory count — a lockfile in a subdirectory (e.g. `frontend/`) is not
-seen.
+recipe text, so changing the recipe installs again. A tracked lockfile in a
+subdirectory counts too (for example `frontend/package-lock.json`). An agent too
+old to list them still only sees lockfiles at the top of the directory, and that
+does not fail the start.
 
 **No recipe:** nothing is guessed or run. When a dock session starts in a fresh
 worktree or another host's checkout that has a lockfile, the session is marked

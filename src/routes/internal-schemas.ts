@@ -921,6 +921,17 @@ export const readFilesSchema = schemaFor({
   required: ["cwd", "paths"],
 });
 
+export interface GitLockfilesBody {
+  cwd: string;
+}
+
+// Issue #3594 — the agent-side counterpart of listTrackedLockfiles
+// (tracked-lockfiles.ts). `cwd` is the only input: the lockfile names are the
+// agent's own list, so a caller cannot turn this into a general file listing.
+export const gitLockfilesSchema = schemaFor({
+  required: ["cwd"],
+});
+
 export interface ScaffoldScanBody {
   cwd: string;
 }

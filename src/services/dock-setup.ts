@@ -37,30 +37,18 @@ import {
   type SetupRunResult,
 } from "./setup-recipe.js";
 import { stripTerminalEscapes } from "./terminal-text.js";
+import {
+  acceptLockfileRelPath,
+  listTrackedLockfiles,
+  LOCKFILES,
+  MAX_TRACKED_LOCKFILES,
+} from "./tracked-lockfiles.js";
 import type { DockSetupRun } from "../shared/types.js";
 
 export type { DockSetupRun };
+export { LOCKFILES };
 
 type ProjectRow = typeof projects.$inferSelect;
-
-/** Lockfiles whose presence says "this tree needs an install" and whose
- * content says whether an install already done is still current. Checked at
- * the top of the session's directory only. */
-export const LOCKFILES = [
-  "package-lock.json",
-  "npm-shrinkwrap.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-  "bun.lock",
-  "bun.lockb",
-  "uv.lock",
-  "poetry.lock",
-  "Pipfile.lock",
-  "Cargo.lock",
-  "Gemfile.lock",
-  "composer.lock",
-  "go.sum",
-] as const;
 
 /** A remote host's budget for sending the lockfiles' full content (several
  * MB is common): the client's 5 s default would fail the read on a slow link,
@@ -138,16 +126,85 @@ export function dockSetupLogKey(projectId: number, slot: number): string {
 
 export type Fingerprint = { ok: true; lockfiles: string[]; hash: string } | { ok: false };
 
-/** The lockfiles at the top of `cwd` on `hostId` and a hash over their names
- * and content. A read the host could not answer is `ok: false`. */
+/** Tracked lockfile paths on `hostId`, or no list. `"unreadable"` means the
+ * host could not be asked (it is down, not merely old): the fingerprint is
+ * then unreadable, and the recipe runs on every start. An agent without the
+ * listing route, or a checkout that is not a git repo, is `{ paths: [] }` —
+ * the caller still hashes the top-level names, and the start is not failed. */
+async function trackedLockfilePaths(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+): Promise<{ paths: string[]; truncated: boolean } | "unreadable"> {
+  if (hostId === LOCAL_HOST_ID) {
+    const listed = await listTrackedLockfiles(cwd, LOCKFILES);
+    return listed.ok
+      ? { paths: listed.paths, truncated: listed.truncated }
+      : { paths: [], truncated: false };
+  }
+  const result = await viaRemote(app, hostId, (client) => client.git.trackedLockfiles(cwd), "git");
+  if (!result.ok) {
+    return result.reason === "unsupported" ? { paths: [], truncated: false } : "unreadable";
+  }
+  return acceptTrackedList(result.value);
+}
+
+/** The agent's answer, kept only where every path is one of our lockfiles.
+ * A shape it doesn't match (or `{ ok: false }`, git could not list) is no
+ * list: the top-level names still get hashed. Paths past the cap are dropped
+ * and the list is marked truncated, same as the local listing. */
+function acceptTrackedList(value: unknown): { paths: string[]; truncated: boolean } {
+  if (!value || typeof value !== "object") return { paths: [], truncated: false };
+  const record = value as { ok?: unknown; paths?: unknown; truncated?: unknown };
+  if (record.ok !== true || !Array.isArray(record.paths)) return { paths: [], truncated: false };
+  const allowed = new Set<string>(LOCKFILES);
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  // Read a little past the cap so the kept set is the sorted prefix, not
+  // whichever paths the agent happened to send first.
+  const hardCap = MAX_TRACKED_LOCKFILES * 4;
+  let overflow = false;
+  for (const entry of record.paths) {
+    if (typeof entry !== "string") continue;
+    const relPath = acceptLockfileRelPath(entry, allowed);
+    if (!relPath || seen.has(relPath)) continue;
+    seen.add(relPath);
+    if (paths.length >= hardCap) {
+      overflow = true;
+      break;
+    }
+    paths.push(relPath);
+  }
+  paths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return {
+    paths: paths.slice(0, MAX_TRACKED_LOCKFILES),
+    truncated: record.truncated === true || overflow || paths.length > MAX_TRACKED_LOCKFILES,
+  };
+}
+
+/** The lockfiles of `cwd` on `hostId` and a hash over their names and
+ * content. Tracked lockfiles in subdirectories are included when the host
+ * can list them (#3594); a host whose agent has no such route is hashed
+ * from the top-level names only. A read the host could not answer is
+ * `ok: false`. */
 export async function lockfileFingerprint(
   app: FastifyInstance,
   hostId: string,
   cwd: string,
 ): Promise<Fingerprint> {
+  const tracked = await trackedLockfilePaths(app, hostId, cwd);
+  if (tracked === "unreadable") return { ok: false };
+  // Top-level names stay in LOCKFILES order, so a checkout with no tracked
+  // lockfile below the top keeps the hash it had before nested files counted.
+  // Extras are sorted so the hash does not depend on git's own order.
+  const top = new Set<string>(LOCKFILES);
+  const extras = tracked.paths
+    .filter((relPath) => !top.has(relPath))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const names = [...LOCKFILES, ...extras];
   let read;
   try {
-    read = await readHostFiles(app, hostId, cwd, [...LOCKFILES], {
+    read = await readHostFiles(app, hostId, cwd, names, {
       timeoutMs: LOCKFILE_READ_TIMEOUT_MS,
     });
   } catch {
@@ -156,13 +213,16 @@ export async function lockfileFingerprint(
   if (!read.ok) return { ok: false };
   const hash = createHash("sha256");
   const lockfiles: string[] = [];
-  for (const name of LOCKFILES) {
+  for (const name of names) {
     const content = read.value[name];
     if (content === undefined) continue;
     lockfiles.push(name);
     hash.update(`${name}\0${content.length}\0`);
     hash.update(content);
   }
+  // A list that was cut short is a different stamp from the same files
+  // without the cut, so a checkout that grows past the cap re-runs once.
+  if (tracked.truncated) hash.update("\0truncated");
   return { ok: true, lockfiles, hash: hash.digest("hex") };
 }
 

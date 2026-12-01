@@ -23,6 +23,7 @@ import type { DeleteBranchResult } from "./git-branch-delete.js";
 import type { PushResult } from "./git-push.js";
 import { toGitStatusFailure, type GitStatusResult } from "./git-status.js";
 import { GIT_CLONE_TIMEOUT_MS } from "./git-run.js";
+import { LOCKFILE_LIST_TIMEOUT_MS, type TrackedLockfileList } from "./tracked-lockfiles.js";
 
 // RemoteHostClient git facet (issue #3289 / #3625; convention in
 // remote-host-devices.ts): the `/internal/git-*` and `/internal/git-worktree*`
@@ -103,6 +104,10 @@ const GIT_WORKTREE_REQUEST_TIMEOUT_MS = 45_000;
 // fetch` from origin (git-worktree.ts's runGit allows 15 s each): a slow
 // remote needs more than the default, so the same budget as a branch op.
 const GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS = 60_000;
+// tracked-lockfiles.ts's LOCKFILE_LIST_TIMEOUT_MS is 15s (one `git ls-files`).
+// The request budget sits above it so a slow listing is not reported as the
+// host being down while git is still reading.
+const GIT_LOCKFILES_REQUEST_TIMEOUT_MS = LOCKFILE_LIST_TIMEOUT_MS + 5_000;
 
 // Issue #2991 — the dashboard's git-status / git-diff batches ask the agent for
 // the same (cwd[, base]) once per session and once per open tab. A successful
@@ -166,6 +171,17 @@ export function createGitClient({ request }: GitClientDeps) {
 
     branch(cwd: string): Promise<string | null> {
       return request(`/internal/git-branch${q(cwd)}`);
+    },
+
+    /** Tracked lockfiles under `cwd` (#3594) — `POST /internal/git-lockfiles`.
+     * `{ ok: false }` is git failing to list, not a missing route: an older
+     * agent 404s, and viaRemote reports that as unsupported. */
+    trackedLockfiles(cwd: string): Promise<TrackedLockfileList> {
+      return request<TrackedLockfileList>(
+        "/internal/git-lockfiles",
+        jsonPost({ cwd }),
+        GIT_LOCKFILES_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /** Mirrors `/internal/git-status`'s `{ isRepo, status }` shape exactly (see
