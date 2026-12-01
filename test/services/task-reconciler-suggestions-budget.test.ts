@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { registerTaskTransitionListener } from "../../src/services/task-state.js";
+import { gitEnv } from "../../src/services/git-env.js";
 
 vi.mock("node-pty", () => ({
   spawn: vi.fn(() => ({
@@ -46,21 +47,15 @@ const tmpDb = path.join(os.tmpdir(), `task-suggestions-budget-${process.pid}.db`
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "suggestions-budget-"));
 
 function git(cwd: string, args: string[]): string {
-  const env = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  delete env.GIT_CONFIG_COUNT;
-  return execFileSync("git", args, { cwd, encoding: "utf8", env }).trim();
+  return execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnv() }).trim();
 }
 
 function initRepo(): { work: string; branch: string } {
   const bare = path.join(root, `bare-${Date.now()}-${Math.random().toString(16).slice(2)}`);
   const work = path.join(root, `work-${Date.now()}-${Math.random().toString(16).slice(2)}`);
   const branch = "mullion/task-suggestions";
-  execFileSync("git", ["init", "--bare", "-q", bare]);
-  execFileSync("git", ["init", "-q", "-b", "main", work]);
-  git(work, ["config", "user.email", "test@example.com"]);
-  git(work, ["config", "user.name", "Test"]);
+  execFileSync("git", ["init", "--bare", "-q", bare], { env: gitEnv() });
+  execFileSync("git", ["init", "-q", "-b", "main", work], { env: gitEnv() });
   fs.writeFileSync(path.join(work, "README.md"), "approved\n");
   git(work, ["add", "README.md"]);
   git(work, ["commit", "-q", "-m", "approved head"]);
@@ -219,7 +214,7 @@ describe("suggestions-round budget overrun (#3552)", () => {
     const side = spawnSync(
       "git",
       ["show-ref", "--verify", "--quiet", `refs/heads/${branch}-suggestions-wip`],
-      { cwd: work, stdio: "pipe" },
+      { cwd: work, stdio: "pipe", env: gitEnv() },
     );
     expect(side.status).not.toBe(0);
     expect(transitions).toContainEqual(
@@ -312,7 +307,7 @@ describe("suggestions-round budget overrun (#3552)", () => {
     const side = spawnSync(
       "git",
       ["show-ref", "--verify", "--quiet", `refs/heads/${branch}-suggestions-wip`],
-      { cwd: work, stdio: "pipe" },
+      { cwd: work, stdio: "pipe", env: gitEnv() },
     );
     expect(side.status).not.toBe(0);
     await app.close();
