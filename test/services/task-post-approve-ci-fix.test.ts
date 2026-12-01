@@ -15,6 +15,7 @@ const {
   mockResume,
   mockFetchCheckRunsForHead,
   mockFetchRunsForHeadChecked,
+  mockSyncTaskTransition,
 } = vi.hoisted(() => ({
   mockResolveRepoRef: vi.fn(),
   mockResolveGitHubToken: vi.fn(),
@@ -22,6 +23,7 @@ const {
   mockResume: vi.fn(),
   mockFetchCheckRunsForHead: vi.fn(),
   mockFetchRunsForHeadChecked: vi.fn(),
+  mockSyncTaskTransition: vi.fn(),
 }));
 
 vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
@@ -41,6 +43,10 @@ vi.mock("../../src/services/github.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   fetchCheckRunsForHead: mockFetchCheckRunsForHead,
   fetchRunsForHeadChecked: mockFetchRunsForHeadChecked,
+}));
+vi.mock("../../src/services/task-github-sync.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  syncTaskTransition: mockSyncTaskTransition,
 }));
 vi.mock("../../src/services/git-worktree.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -138,6 +144,7 @@ describe("a done task held by a non-required check that first ran after approve"
         },
       ],
     });
+    mockSyncTaskTransition.mockReset().mockResolvedValue(undefined);
     mockResume.mockReset().mockResolvedValue({
       path: "/tmp/.mullion-worktrees/mullion-task-x",
       branch: "mullion/task-x",
@@ -208,10 +215,19 @@ describe("a done task held by a non-required check that first ran after approve"
   it("puts the task back into review, where the red-CI return sends its worker", async () => {
     const { app, create, getTask } = await setup("p-post-approve-reopen");
 
+    const before = Date.now();
     // Tick 1: the merge sweep reopens it (done -> reviewing).
     await reconcileTasks(app);
     expect(getTask().status).toBe("reviewing");
     expect(create).not.toHaveBeenCalled();
+    // Re-entering review restamps reviewingAt, as every path into it does
+    // (whole seconds in the column, so compare at that resolution).
+    expect(getTask().reviewingAt!.getTime()).toBeGreaterThanOrEqual(
+      Math.floor(before / 1000) * 1000,
+    );
+    // The linked issue swaps mullion-done back to mullion-reviewing, naming the check.
+    const reopened = mockSyncTaskTransition.mock.calls.find((c) => c[3] === "reopened");
+    expect(reopened?.[4]?.message).toContain("visual / health");
 
     // Tick 2: the ordinary red-CI return sends the worker, approval carried.
     await reconcileTasks(app);
@@ -290,6 +306,22 @@ describe("a done task held by a non-required check that first ran after approve"
     expect(getTask().status).toBe("done");
     expect(getTask().postApproveCiFixAttempts).toBe(0);
     expect(mockResume).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("does not reopen a task that has spent its auto-return rounds (the red-CI return could not act on it)", async () => {
+    const { app, getTask } = await setup("p-post-approve-capped", {
+      task: { autoReturnRounds: 10 },
+    });
+
+    await reconcileTasks(app);
+
+    const row = getTask();
+    expect(row.status).toBe("done");
+    expect(row.postApproveCiFixAttempts).toBe(0);
+    expect(mockResume).not.toHaveBeenCalled();
+    // The plain hold stays, so "Merge anyway" (which needs `done`) still works.
+    expect(row.mergeError).toContain("Held: a non-required check is red");
     await app.close();
   });
 

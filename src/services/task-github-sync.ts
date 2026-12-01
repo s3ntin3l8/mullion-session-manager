@@ -77,7 +77,16 @@ export const FAILURE_REASON_LABEL_LOST = "GitHub issue lost its tracking label";
 export const FAILURE_REASON_ISSUE_CLOSED = "GitHub issue was closed";
 
 export type TaskSyncEvent =
-  "claimed" | "in_progress" | "reviewing" | "done" | "failed" | "rejected" | "rate_limited";
+  | "claimed"
+  | "in_progress"
+  | "reviewing"
+  | "done"
+  | "failed"
+  | "rejected"
+  | "rate_limited"
+  // done -> reviewing (task-post-approve-ci-fix.ts): unlike "reviewing", it
+  // must take back the `mullion-done` label approve just added.
+  | "reopened";
 
 type TaskRow = typeof tasks.$inferSelect;
 // Narrowed to exactly what resolveRepoRef needs, not the full projects row
@@ -205,6 +214,18 @@ async function runSync(
         repo,
         issueNumber,
         `Task ready for review.${diffStatSuffix}`,
+      );
+      break;
+    }
+    case "reopened": {
+      await removeLabel(token, owner, repo, issueNumber, LABEL_DONE);
+      await addLabels(token, owner, repo, issueNumber, [LABEL_REVIEWING]);
+      await createComment(
+        token,
+        owner,
+        repo,
+        issueNumber,
+        extra.message ?? "Back in review: a check that first ran after approve is red.",
       );
       break;
     }

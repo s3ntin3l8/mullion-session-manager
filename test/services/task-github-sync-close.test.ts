@@ -41,6 +41,7 @@ const { syncTaskTransition, closeIssueOnMerge } =
   await import("../../src/services/task-github-sync.js");
 const { markTaskMerged } = await import("../../src/services/task-merged.js");
 const taskApproveModule = await import("../../src/services/task-approve.js");
+const githubWrite = await import("../../src/services/github-write.js");
 const { eq } = await import("drizzle-orm");
 
 const tmpDb = path.join(os.tmpdir(), `task-github-sync-close-test-${process.pid}.db`);
@@ -89,6 +90,36 @@ describe("task-github-sync: closing the issue", () => {
   });
 
   describe("the → done sync", () => {
+    it("reopened (done -> reviewing) takes back the done label and says why, without closing", async () => {
+      const task = insertTask({ status: "reviewing", prNumber: 9 });
+      await syncTaskTransition(app, task, project, "reopened", {
+        message: "Back in review: visual / health first ran after approve.",
+      });
+      expect(githubWrite.removeLabel).toHaveBeenCalledWith(
+        "ghp_token",
+        repoRef.owner,
+        repoRef.repo,
+        5,
+        "mullion-done",
+      );
+      expect(githubWrite.addLabels).toHaveBeenCalledWith(
+        "ghp_token",
+        repoRef.owner,
+        repoRef.repo,
+        5,
+        ["mullion-reviewing"],
+      );
+      expect(mockCreateComment).toHaveBeenCalledWith(
+        "ghp_token",
+        repoRef.owner,
+        repoRef.repo,
+        5,
+        "Back in review: visual / health first ran after approve.",
+      );
+      expect(mockCloseIssue).not.toHaveBeenCalled();
+      app.db.delete(tasks).where(eq(tasks.id, task.id)).run();
+    });
+
     it("leaves the issue open and says so while the PR awaits its merge", async () => {
       const task = insertTask({ issueNumber: 5, prNumber: 9 });
       await syncTaskTransition(app, task, project, "done", { prUrl: PR_URL });

@@ -30,6 +30,10 @@ import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
 import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
+import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
+import { resolveTaskMasterConfig } from "./task-config.js";
+import { neutraliseCiHoldCommentText } from "./task-decisions.js";
+import { syncTaskTransition } from "./task-github-sync.js";
 import { recordTaskTransition } from "./task-state.js";
 
 /** Times a `done` task is put back into review for a post-approve red check. */
@@ -69,11 +73,16 @@ function mayReopen(
   project: typeof projects.$inferSelect,
   current: PostApproveCiFixInput,
   now: number,
+  maxRounds: number,
 ): boolean {
   if (!project.autoApprove || task.status !== "done" || task.mergedAt !== null) return false;
   if (current.redChecks.length === 0) return false;
   if (task.postApproveCiFixHeadSha === current.headSha) return false;
   if (task.postApproveCiFixAttempts >= MAX_POST_APPROVE_CI_FIXES) return false;
+  // The red-CI return that owns a reopened task shares the round cap and only
+  // posts a cap notice at it: reopening then strands the task in `reviewing`
+  // with no worker, no merge attempt and no "Merge anyway" (which needs `done`).
+  if (task.autoReturnRounds >= maxRounds) return false;
   // A human chose to merge this head past its red checks: that decision stands.
   if (task.mergeOverrideHeadSha === current.headSha) return false;
   // The worker already had its round for this exact head while reviewing (the
@@ -94,7 +103,11 @@ async function reopen(
   project: typeof projects.$inferSelect,
   current: PostApproveCiFixInput,
 ): Promise<PostApproveCiFixOutcome> {
-  if (!mayReopen(task, project, current, Date.now())) return "skipped";
+  const maxRounds = resolveMaxAutoReturnRounds(
+    project,
+    resolveTaskMasterConfig(app).maxAutoReturnRounds,
+  );
+  if (!mayReopen(task, project, current, Date.now(), maxRounds)) return "skipped";
 
   // Approve removed the worktree (cleanupTaskWorktree on `-> done`); the worker
   // round needs it back, on the host that holds it, the way auto-rebase does.
@@ -123,6 +136,9 @@ async function reopen(
     .update(tasks)
     .set({
       status: "reviewing",
+      // Every path into `reviewing` stamps it; readers ("in review since", the
+      // review gate's grace, Hermes' dispatch key) take it at face value.
+      reviewingAt: new Date(),
       completedAt: null,
       mergeRequestedAt: null,
       mergeError: null,
@@ -143,7 +159,19 @@ async function reopen(
       ),
     )
     .run();
-  if (updated.changes === 0) return "skipped";
+  if (updated.changes === 0) {
+    // A merge or archive won the race: the worktree recreated above belongs to
+    // nothing now, so take it back out.
+    await forceRemoveCheckout(app, project.id, workerHostId, worktree.path, workerCwd).catch(
+      (err) => {
+        app.log.warn(
+          { err, taskId: task.id, path: worktree.path },
+          "post-approve CI fix: lost the reopen race and could not remove the recreated worktree",
+        );
+      },
+    );
+    return "skipped";
+  }
   recordTaskTransition(app, {
     taskId: task.id,
     projectId: task.projectId,
@@ -155,6 +183,12 @@ async function reopen(
       checks: current.redChecks.map((c) => c.name),
       attempt: task.postApproveCiFixAttempts + 1,
     },
+  });
+  // Check names are not ours and the comment is markdown: neutralise mentions,
+  // issue auto-links and markup, as the CI-hold comments do.
+  const names = neutraliseCiHoldCommentText(current.redChecks.map((c) => c.name).join(", "));
+  await syncTaskTransition(app, { ...task, status: "reviewing" }, project, "reopened", {
+    message: `Back in review: ${names} first ran after approve (it skips draft pull requests) and is red. The worker is sent to fix it; the approval is carried.`,
   });
   return "reopened";
 }
