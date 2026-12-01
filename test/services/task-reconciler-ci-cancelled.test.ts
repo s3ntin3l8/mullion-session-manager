@@ -339,4 +339,77 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
 
     await app.close();
   });
+
+  it("re-runs then parks when the only workflow run was cancelled (#3609)", async () => {
+    const app = await buildApp();
+    const { taskId } = await createAutoApproveCandidate(app);
+    // computeCiStatus drops cancelled runs, so this head's aggregate is null —
+    // the same answer as "no workflow runs" — and the success-path hold never saw it.
+    mockFetchRunsForHead.mockResolvedValue([
+      {
+        name: "CI/CD",
+        status: "completed" as const,
+        conclusion: "cancelled",
+        htmlUrl: "https://x/2",
+        headSha: "sha-head",
+      },
+    ]);
+    mockFetchCheckRunsForHead.mockResolvedValue([
+      { name: "CI/CD / test", conclusion: "cancelled", url: runUrl(4242) },
+    ]);
+
+    await reconcileTasks(app);
+
+    expect(mockRerunFailedJobs).toHaveBeenCalledTimes(1);
+    expect(mockRerunFailedJobs).toHaveBeenCalledWith("tok", "o", "r", 4242);
+    expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
+    expect((await getTask(app, taskId)).ciCancelledRerunCount).toBe(1);
+
+    await nextTick(app, taskId);
+    await nextTick(app, taskId);
+
+    expect(mockRerunFailedJobs).toHaveBeenCalledTimes(2);
+    const row = await getTask(app, taskId);
+    expect(row.status).toBe("reviewing");
+    expect(row.needsHumanReason).toBe("ci-cancelled");
+    expect(row.ciHoldNote).toBe("CI/CD / test");
+    expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
+
+    await app.close();
+  });
+
+  it("does not approve a null aggregate whose checks are all green (#3609)", async () => {
+    const app = await buildApp();
+    const { taskId } = await createAutoApproveCandidate(app);
+    mockFetchRunsForHead.mockResolvedValue([
+      {
+        name: "CI/CD",
+        status: "completed" as const,
+        conclusion: "cancelled",
+        htmlUrl: "https://x/2",
+        headSha: "sha-head",
+      },
+    ]);
+    mockFetchCheckRunsForHead.mockResolvedValue([
+      { name: "CI/CD / test", conclusion: "success", url: runUrl(4242) },
+    ]);
+    // Clean and mergeable: the only thing that may hold the approval is the
+    // null aggregate. A green check list must not turn that into an approve.
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
+    mockPromoteTaskToPR.mockResolvedValueOnce({
+      ok: true,
+      prUrl: "https://github.com/o/r/pull/9",
+      prNumber: 9,
+    });
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, taskId);
+    expect(row.status).toBe("reviewing");
+    expect(row.needsHumanReason).toBeNull();
+    expect(mockRerunFailedJobs).not.toHaveBeenCalled();
+    expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
+
+    await app.close();
+  });
 });

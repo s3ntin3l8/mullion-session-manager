@@ -2598,9 +2598,18 @@ once **all** of the following hold:
    A superseded cancelled run does not block a newer passing run of the same
    name. Anything else — any other failed workflow, a red, running or cancelled
    latest check run, an unreadable list, no token, no check runs — still holds
-   it. Without this, a task could sit approved and green forever with nothing
+   it. A `null` aggregate is the same answer `computeCiStatus` gives for "no
+   workflow runs" and for a head whose every run was cancelled or skipped
+   (`#3609`). That is never an approval, even when every latest check is
+   green. When the lookup answered (`runsAnswered !== false`) and a latest
+   check is cancelled, the refusal is `check-run-cancelled` (with
+   `cancelledChecks`) instead of `no-workflow-runs`, so the recovery below
+   runs; no checks, an unreadable list, or a red or green list stay
+   `no-workflow-runs`. A lookup that did not answer stays
+   `workflow-runs-lookup-failed` and does not read check runs. Without this, a task could sit approved and green forever with nothing
    in the log (a run GitHub lost), or be approved on a head GitHub refuses to
-   merge (a cancelled required check). The gate also logs why it is waiting,
+   merge (a cancelled required check), or sit in `reviewing` forever when the
+   only workflow on the head was cancelled. The gate also logs why it is waiting,
    with the actual reason (once per task per hour), instead of returning
    silently: `check-run-cancelled` (a cancelled required check — it needs a
    CI/CD re-run, not a fix), `check-run-red`, `check-run-still-running`,
@@ -2612,7 +2621,8 @@ once **all** of the following hold:
    worker back for it and `holdRedCiWithoutProgress` never re-runs it, and the
    task sat in `reviewing` with a clean verdict and only the throttled log line.
    So the reconciler calls the gate as `ciAllowsAutoApprovalOrRecover`, which
-   hands a `check-run-cancelled` refusal (on either path) to `holdCancelledCi`
+   hands a `check-run-cancelled` refusal — a green or lost-run aggregate, or a
+   null one whose latest check was cancelled (`#3609`) — to `holdCancelledCi`
    (`task-ci-return-hold.ts`):
    - it re-runs the Actions run that OWNS each cancelled latest check (read
      from the check's `details_url`, `rerunFailedJobs` with the `dispatch`
