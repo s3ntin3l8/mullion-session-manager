@@ -2712,6 +2712,15 @@ async function attemptAutoApprove(
 
   if (!hasIngestedCurrentReview(task)) return;
   if (!isApprovingVerdict(task.lastReviewVerdict)) return;
+  // #3348 — an approving verdict from a review that did not finish (a Hermes
+  // run that hit its turn cap) must not merge. A human approves that one.
+  if (task.lastReviewUnfinished) {
+    app.log.info(
+      { taskId: task.id },
+      "task reconcile: auto-approve held — the approving review did not finish",
+    );
+    return;
+  }
 
   if (current.mergeable === false || current.mergeableState === "dirty") {
     // Judge a finished attempt first: a rapid exit is refunded, which can
@@ -3920,6 +3929,9 @@ async function ingestReviewOutcome(
         ? { reviewFindingsIngestedSessionId: latch.sessionId }
         : { reviewRunIngestedId: latch.runId }),
       lastReviewVerdict: verdict,
+      // #3348 — a failed Hermes run (turn cap) is parsed like a finished one,
+      // so the verdict alone cannot tell the sweep the review was cut short.
+      lastReviewUnfinished: !finished,
       // A fresh review of the current head supersedes any carried
       // approval — the verdict above is now earned, not inherited.
       approvalCarriedAt: null,

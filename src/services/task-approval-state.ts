@@ -16,6 +16,8 @@ export interface ApprovalStateRow {
   needsHumanReason?: string | null;
   /** The terminal failed-post hold, which sits beside any other reason (withAutoReturnCapped). */
   reviewPostFailed?: boolean;
+  /** The ingested review ended unfinished (#3348). Optional so a row that omits it reads as finished. */
+  lastReviewUnfinished?: boolean | null;
 }
 
 // #2234 — an approving review whose findings are in leaves the task waiting
@@ -36,6 +38,9 @@ export function deriveApprovalState(
     hasIngestedCurrentReview(row) &&
     isApprovingVerdict(row.lastReviewVerdict);
   if (!approved) return null;
+  // A turn-capped (or otherwise unfinished) approving review is not one the
+  // sweep may act on: the verdict ignores areas the run never reached.
+  if (row.lastReviewUnfinished === true) return "awaiting-human";
   // The approving review never reached GitHub: the approve sweep stands down
   // (holdsForReviewPost) until a human acts.
   if (row.needsHumanReason === "review-post-failed" || row.reviewPostFailed === true) {

@@ -79,6 +79,18 @@ describe("deriveApprovalState (#2252)", () => {
       expect(deriveApprovalState({ ...run, projectAutoApprove: true }, true)).toBe("auto-pending");
     });
 
+    it("is awaiting-human when that approving review did not finish (#3348)", () => {
+      expect(
+        deriveApprovalState({ ...run, projectAutoApprove: true, lastReviewUnfinished: true }, true),
+      ).toBe("awaiting-human");
+      expect(
+        deriveApprovalState(
+          { ...run, projectAutoApprove: true, lastReviewUnfinished: false },
+          true,
+        ),
+      ).toBe("auto-pending");
+    });
+
     it("is null while the run's verdict has not been ingested, or an earlier run's was", () => {
       expect(deriveApprovalState({ ...run, reviewRunIngestedId: null }, true)).toBeNull();
       expect(deriveApprovalState({ ...run, reviewRunIngestedId: "run_0" }, true)).toBeNull();

@@ -890,6 +890,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
         const row = await getTask(app, taskId);
         expect(row.lastReviewVerdict).toBe("approved");
+        expect(row.lastReviewUnfinished).toBe(false);
         expect(row.reviewRunIngestedId).toBe("run_1");
         expect(row.lastReviewedHeadSha).toBe("sha1");
         expect(row.reviewFindings).toContain("All good.");
@@ -995,8 +996,79 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
         const row = await getTask(app, taskId);
         expect(row.lastReviewVerdict).toBe("approved");
+        expect(row.lastReviewUnfinished).toBe(true);
         expect(row.reviewFindings).toContain("All good.");
         await app.close();
+      });
+
+      it("does not auto-approve a turn-capped approving review (#3348)", async () => {
+        process.env.MULLION_TASK_MASTER_ENABLED = "true";
+        try {
+          const app = await buildApp();
+          const taskId = await createDispatchedTask(app);
+          const seeded = await getTask(app, taskId);
+          app.db
+            .update(projects)
+            .set({ autoApprove: true })
+            .where(eq(projects.id, seeded.projectId))
+            .run();
+          mockGetPullRequestByNumber.mockResolvedValue({
+            number: 9,
+            htmlUrl: "https://x/pull/9",
+            nodeId: "n",
+            draft: false,
+            headSha: "sha1",
+            state: "open",
+            merged: false,
+            mergeable: true,
+            mergeableState: "clean",
+            baseRef: "main",
+            headRef: "mullion/task-x",
+            title: "feat",
+          });
+          reconcilerMocks.mockPromoteTaskToPR.mockResolvedValue({
+            ok: true,
+            prUrl: "https://github.com/o/r/pull/9",
+            prNumber: 9,
+          });
+          mockPollTaskReview.mockResolvedValue({
+            status: "failed",
+            error: "max_iterations_reached",
+            output: cleanReply,
+            terminal: true,
+            gone: false,
+          });
+
+          await reconcileTasks(app);
+
+          const row = await getTask(app, taskId);
+          expect(row.lastReviewVerdict).toBe("approved");
+          expect(row.lastReviewUnfinished).toBe(true);
+          expect(row.status).toBe("reviewing");
+          expect(reconcilerMocks.mockPromoteTaskToPR).not.toHaveBeenCalled();
+
+          // The same verdict from a finished run does approve, so this is the
+          // unfinished flag and not a CI mock that never allows approval.
+          const finishedId = await createDispatchedTask(app, { reviewRunId: "run_done" });
+          const finished = await getTask(app, finishedId);
+          app.db
+            .update(projects)
+            .set({ autoApprove: true })
+            .where(eq(projects.id, finished.projectId))
+            .run();
+          mockPollTaskReview.mockResolvedValue({
+            status: "completed",
+            output: cleanReply,
+            terminal: true,
+            gone: false,
+          });
+          await reconcileTasks(app);
+          expect((await getTask(app, finishedId)).status).toBe("done");
+          expect(reconcilerMocks.mockPromoteTaskToPR).toHaveBeenCalled();
+          await app.close();
+        } finally {
+          delete process.env.MULLION_TASK_MASTER_ENABLED;
+        }
       });
 
       it("notes an unfinished run on its verdict and does not auto-return it", async () => {

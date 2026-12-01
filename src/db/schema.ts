@@ -1655,6 +1655,12 @@ export const tasks = sqliteTable(
     // read it back later, not just at ingestion time — re-parsing the
     // rendered reviewFindings prose is not a gate worth betting a merge on.
     lastReviewVerdict: text("last_review_verdict"),
+    // #3348 — the ingested review ended before it finished (a Hermes run that
+    // hit its turn cap, or a review session that exited). Written in the same
+    // ingest as `lastReviewVerdict`. Auto-approve treats it as not an approval:
+    // the verdict can still read "approved" while areas were `not-checked`.
+    // Null on rows written before this column; only `true` holds the gate.
+    lastReviewUnfinished: integer("last_review_unfinished", { mode: "boolean" }),
     // Durable "this round's review post has not landed on GitHub yet" marker:
     // a JSON `PendingReviewPost` (task-github-sync.ts) holding everything a
     // retry needs to re-post the round — the findings file is gone by then.
