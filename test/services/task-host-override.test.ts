@@ -362,6 +362,80 @@ describe("a task's host choice (hostOverride)", () => {
       }
     });
 
+    function insertWorker(
+      app: Awaited<ReturnType<typeof buildApp>>,
+      opts: { projectId: number; taskId: number; hostId: string },
+    ) {
+      const [worker] = app.db
+        .insert(sessions)
+        .values({
+          projectId: opts.projectId,
+          // Every worker `createSessionRecord` writes carries the task it runs.
+          taskId: opts.taskId,
+          hostId: opts.hostId,
+          command: "claude",
+          cwd: MAC_CWD,
+          name: `Task #${opts.taskId} · worker`,
+        })
+        .returning()
+        .all();
+      return worker;
+    }
+
+    it("a failed task with a branch answers the host its retry resumes on", async () => {
+      const { app, mac, task, project } = await setup("ov-prev-retry", "Build it.");
+      try {
+        // The worker ran on the busy Mac; auto placement would now pick the
+        // idle Linux box, so a fresh claim's answer would name the wrong host.
+        const worker = insertWorker(app, { projectId: project.id, taskId: task.id, hostId: mac });
+        app.db
+          .update(tasks)
+          .set({ status: "failed", branchName: "mullion/task-1-x", sessionId: worker.id })
+          .where(eq(tasks.id, task.id))
+          .run();
+
+        const res = await app.inject({ url: `/api/tasks/${task.id}/placement-preview` });
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json()).toMatchObject({ hostId: mac, source: "retry" });
+        expect(res.json().reason).toContain(`resumes the task's branch on ${mac}`);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it("a retry whose worker session was pruned still answers the worker's host", async () => {
+      const { app, mac, task, project } = await setup("ov-prev-retry-pruned", "Build it.");
+      try {
+        // `enqueueRetry` (like a pruned worker session) clears `tasks.sessionId`
+        // before the retry is dispatched, so this answer can only come from the
+        // worker row the task still points at through `sessions.taskId`.
+        insertWorker(app, { projectId: project.id, taskId: task.id, hostId: mac });
+        app.db
+          .update(tasks)
+          .set({ status: "failed", branchName: "mullion/task-1-x", sessionId: null })
+          .where(eq(tasks.id, task.id))
+          .run();
+
+        const res = await app.inject({ url: `/api/tasks/${task.id}/placement-preview` });
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json()).toMatchObject({ hostId: mac, source: "retry" });
+      } finally {
+        await app.close();
+      }
+    });
+
+    it("a failed task with no branch still answers a fresh-claim placement", async () => {
+      const { app, linux, task } = await setup("ov-prev-failed-nobranch", "Build it.");
+      try {
+        app.db.update(tasks).set({ status: "failed" }).where(eq(tasks.id, task.id)).run();
+        const res = await app.inject({ url: `/api/tasks/${task.id}/placement-preview` });
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json()).toMatchObject({ hostId: linux, source: "project", requirement: null });
+      } finally {
+        await app.close();
+      }
+    });
+
     it("a parked chosen host means the claim would wait, with no host", async () => {
       const { app, mac, task } = await setup("ov-prev-parked", "Build it.", {
         hostOverride: (m) => m,

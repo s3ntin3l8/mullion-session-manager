@@ -643,8 +643,11 @@ The strip is on every layout, phone included.
   Before a claim, the Details panel's **Host** row also asks
   `GET /api/tasks/:id/placement-preview` where the worker would land right now
   (`→ <host>`, or "waits for a host" / "no eligible host", with the reason as
-  its tooltip) — the same placement the claim runs, as a read. It is a reading
-  of the fleet _now_: load can move it before the claim happens.
+  its tooltip) — the same placement the claim runs, as a read, except for a
+  failed task that still has a branch: that one is answered with the host its
+  retry resumes on (see
+  [Where a task runs](#where-a-task-runs-platform-host-and-capability)). It is
+  a reading of the fleet _now_: load can move it before the claim happens.
 - A `reviewing` task whose last review **approved** (and whose findings are
   ingested) shows a status strip — "Round N · approved, needs your approval",
   or "approved, auto-approving once CI is green" when the project
@@ -1246,7 +1249,9 @@ Host: 3f2a9c1e-…
   been claimed yet (backlog, ready, failed — the same rule as its agents)
   offers a **Host** picker. A failed task that still has a branch is the
   exception: its Retry resumes that branch on the host it ran on, so it offers
-  no picker (start it fresh to place it anew). A chosen host (`hostOverride`
+  no picker (start it fresh to place it anew). The placement preview says the
+  same: for that task it names the host the retry resumes on, not a fresh
+  claim's host. A chosen host (`hostOverride`
   on the task, `PATCH /api/tasks/:id`) takes the place of the issue's `Host:`
   line; its
   `Platform:` and `Capability:` lines still apply, so a choice that cannot meet
