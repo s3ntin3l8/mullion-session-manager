@@ -546,8 +546,10 @@ export function TaskCard({
         </div>
       )}
       {/* D5 — a Failed column of several identical-looking cards conveys
-          nothing on its own; the reason is the one thing worth a glance. */}
-      {task.status === "failed" && task.failureReason && (
+          nothing on its own; the reason is the one thing worth a glance.
+          A quota-exhausted task says so on its own line below instead: its
+          reason embeds the provider's full error text. */}
+      {task.status === "failed" && task.failureReason && !isQuotaExhausted(task) && (
         <div className="task-card-failure-reason" title={task.failureReason}>
           <WarningTriangleIcon size={11} />
           {task.failureReason}
@@ -569,11 +571,12 @@ export function TaskCard({
           Rate limited · resumes {rateLimitResumeText(task.rateLimitUntil)}
         </div>
       )}
-      {/* #3234 — the quota resets beyond the park limit: failed, with the reset. */}
+      {/* #3234 — the quota resets beyond the park limit: failed, with the reset.
+          The tooltip is the full reason (provider text and the park limit). */}
       {isQuotaExhausted(task) && (
         <div
           className="task-card-dispatch-reason"
-          title={task.rateLimitMessage ?? task.failureReason ?? undefined}
+          title={task.failureReason ?? task.rateLimitMessage ?? undefined}
         >
           <ClockIcon size={11} />
           {quotaExhaustedText(task)}

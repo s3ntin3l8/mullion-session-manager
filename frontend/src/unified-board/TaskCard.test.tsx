@@ -161,6 +161,7 @@ beforeEach(() => {
 
 const PROVIDER_QUOTA_TEXT =
   "generating and executing: transport error (ResourceExhausted, HTTP 429): Individual quota reached. Resets in 1h59m19s.";
+const BEYOND_CAP_REASON = `Provider quota exhausted: ${PROVIDER_QUOTA_TEXT} — resets 2026-12-05T10:00:00Z, beyond the 24h park limit. Retry once the quota is back.`;
 
 describe("UnifiedBoard task columns", () => {
   describe("awaiting-merge badge", () => {
@@ -1109,7 +1110,8 @@ describe("UnifiedBoard task columns", () => {
         id: 1,
         status: "failed",
         needsHumanReason: "rate-limited",
-        failureReason: "rate limited beyond the park limit",
+        // The shape task-rate-limit-park.ts's failBeyondCap writes.
+        failureReason: BEYOND_CAP_REASON,
         rateLimitUntil: new Date(Date.now() + 4 * 24 * 3_600_000).toISOString(),
         rateLimitMessage: PROVIDER_QUOTA_TEXT,
       }),
@@ -1117,7 +1119,9 @@ describe("UnifiedBoard task columns", () => {
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     const note = document.querySelector(".task-card-dispatch-reason");
     expect(note?.textContent).toBe("Quota exhausted · resets in 4d");
-    expect(note?.getAttribute("title")).toBe(PROVIDER_QUOTA_TEXT);
+    expect(note?.getAttribute("title")).toBe(BEYOND_CAP_REASON);
+    // The red failure line would repeat the provider text: not shown.
+    expect(document.querySelector(".task-card-failure-reason")).toBeNull();
   });
 
   it("#1997 — shows no dispatch note for a queued task without a recorded reason", () => {

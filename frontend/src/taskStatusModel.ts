@@ -60,7 +60,7 @@ export function isQuotaExhausted(
   );
 }
 
-/** "Quota exhausted · resets in 4d", with the provider's own text when it sent one. */
+/** "Quota exhausted · resets in 4d". The provider's own text is left to the tooltip / detail view. */
 export function quotaExhaustedText(
   task: Pick<Task, "rateLimitUntil" | "rateLimitMessage">,
 ): string {
