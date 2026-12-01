@@ -24,12 +24,15 @@ import {
 import { getPRsStatus } from "../services/github.js";
 import { resolveGitHubToken } from "../services/github-integration.js";
 import {
+  adoptLedgerRun,
+  dropAdoptedRunIfUnwaited,
   getReviewRunById,
   getReviewRunForPr,
   markerConclusionForRunStatus,
   registerReviewWaiter,
 } from "../services/hermes-review.js";
 import { getRelayReviewState } from "../services/relay-review-state.js";
+import { isTerminal } from "../services/hermes-client.js";
 import { parseWaitTimeout } from "../services/session-wait.js";
 import {
   landedSignalFromCache,
@@ -71,6 +74,8 @@ function readStatus(
 
 type StatusReply = {
   runId?: string;
+  headSha?: string;
+  dispatchedAt?: string;
   status?: string;
   repo?: string;
   prNumber?: number;
@@ -93,6 +98,76 @@ function splitRepo(full: string | undefined): { owner: string; repo: string } | 
 }
 
 /**
+ * The wait target behind a `reviews.status` answer, or the reply that ends the
+ * wait before it starts (a review already landed or failed, or no run).
+ *
+ * A run the repository's own workflow started (`source: "ledger"`) is adopted
+ * into the run index, so it is waited on like a relay run: the marker sweep
+ * keeps its Hermes status, the PR poller annotates its landed review, and no
+ * tick asks GitHub or Hermes anything.
+ */
+function fromStatus(status: StatusReply): { target: ReviewWaitTarget } | { reply: ReplyPayload } {
+  const ref = splitRepo(status.repo);
+  if (!status.runId || !ref || typeof status.prNumber !== "number") {
+    return { reply: ok({ state: "not_found", ...(status.runId ? { runId: status.runId } : {}) }) };
+  }
+  // Already settled when the wait starts: no need to wait at all.
+  const review = status.github?.checked ? status.github.review : null;
+  if (review) {
+    return {
+      reply: ok({
+        state: "landed",
+        runId: status.runId,
+        ...(review.state !== undefined ? { verdict: review.state } : {}),
+        ...(review.author !== undefined ? { author: review.author } : {}),
+        ...(review.htmlUrl !== undefined ? { htmlUrl: review.htmlUrl } : {}),
+        ...(review.body !== undefined ? { body: review.body } : {}),
+        ...(review.bodyTruncated ? { bodyTruncated: true } : {}),
+        ...(status.status !== undefined ? { runStatus: status.status } : {}),
+      }),
+    };
+  }
+  if (status.status !== undefined && markerConclusionForRunStatus(status.status) === "failure") {
+    return { reply: ok({ state: "failed", runId: status.runId, runStatus: status.status }) };
+  }
+  if (status.source === "ledger") {
+    const dispatchedAt = Date.parse(status.dispatchedAt ?? "");
+    // A run that has already finished (a failure is answered above) has
+    // nothing left to wait for: its review either landed (answered above) or
+    // Mullion cannot see one, and adopting it would only wait out the timeout.
+    // Its current state is the answer, as before adoption existed. Defensive
+    // too: the ledger path always carries a head and a start time (a marker
+    // with none reads as "now"); without them there is nothing to pair a
+    // landed review with.
+    if (
+      (status.status !== undefined && isTerminal(status.status)) ||
+      !status.headSha ||
+      Number.isNaN(dispatchedAt)
+    ) {
+      return {
+        reply: ok({
+          state: "untracked",
+          runId: status.runId,
+          ...(status.status !== undefined ? { runStatus: status.status } : {}),
+          ...(status.github ? { github: status.github } : {}),
+        }),
+      };
+    }
+    adoptLedgerRun({
+      runId: status.runId,
+      owner: ref.owner,
+      repo: ref.repo,
+      prNumber: status.prNumber,
+      headSha: status.headSha,
+      dispatchedAt,
+    });
+  }
+  return {
+    target: { runId: status.runId, owner: ref.owner, repo: ref.repo, prNumber: status.prNumber },
+  };
+}
+
+/**
  * Decides what the wait is about, or the reply that ends it before it starts
  * (an error, or an answer that needs no waiting).
  */
@@ -106,9 +181,23 @@ async function resolveWaitTarget(
       return { reply: bad(400, "'runId' must be a non-empty string") };
     }
     const record = getReviewRunById(runId);
-    // Unknown here (a restart, or never this Mullion's run) says nothing about
-    // anyone else's run, so it is not a refusal.
-    if (!record || record.kind !== "pull_request") {
+    if (!record) {
+      // Not one this Mullion dispatched — e.g. the run id a refused
+      // request_review named, which the repository's own workflow started.
+      // It is waited on if it is the run reviews.status finds for this
+      // session's PR (or the one the body names); anything else is unknown,
+      // which says nothing about anyone else's run.
+      const read = await readStatus(app, sessionId, relayTargetFields(body));
+      // No PR to look on (404) or not one this session may ask about (403):
+      // the run is unknown. Anything else (GitHub down, a rate limit) is the
+      // error it is, not an answer about the run.
+      if (!read.ok && read.status !== 403 && read.status !== 404) return { reply: read };
+      const status = (read.ok ? read.result : null) as StatusReply | null;
+      return status?.runId === runId
+        ? fromStatus(status)
+        : { reply: ok({ state: "not_found", runId }) };
+    }
+    if (record.kind !== "pull_request") {
       return { reply: ok({ state: "not_found", runId }) };
     }
     const own = record.sessionId !== undefined && String(record.sessionId) === sessionId;
@@ -136,46 +225,7 @@ async function resolveWaitTarget(
 
   const read = await readStatus(app, sessionId, relayTargetFields(body));
   if (!read.ok) return { reply: read };
-  const status = (read.result ?? {}) as StatusReply;
-  if (status.source === "ledger") {
-    // The repository's own workflow (or a run index lost to a restart) started
-    // this review: the relay does not track it, so there is nothing to wait on
-    // here. Its current state is the answer.
-    return {
-      reply: ok({
-        state: "untracked",
-        ...(status.runId !== undefined ? { runId: status.runId } : {}),
-        ...(status.status !== undefined ? { runStatus: status.status } : {}),
-        ...(status.github ? { github: status.github } : {}),
-      }),
-    };
-  }
-  const ref = splitRepo(status.repo);
-  if (!status.runId || !ref || typeof status.prNumber !== "number") {
-    return { reply: ok({ state: "not_found" }) };
-  }
-  // Already settled when the wait starts: no need to wait at all.
-  const review = status.github?.checked ? status.github.review : null;
-  if (review) {
-    return {
-      reply: ok({
-        state: "landed",
-        runId: status.runId,
-        ...(review.state !== undefined ? { verdict: review.state } : {}),
-        ...(review.author !== undefined ? { author: review.author } : {}),
-        ...(review.htmlUrl !== undefined ? { htmlUrl: review.htmlUrl } : {}),
-        ...(review.body !== undefined ? { body: review.body } : {}),
-        ...(review.bodyTruncated ? { bodyTruncated: true } : {}),
-        ...(status.status !== undefined ? { runStatus: status.status } : {}),
-      }),
-    };
-  }
-  if (status.status !== undefined && markerConclusionForRunStatus(status.status) === "failure") {
-    return { reply: ok({ state: "failed", runId: status.runId, runStatus: status.status }) };
-  }
-  return {
-    target: { runId: status.runId, owner: ref.owner, repo: ref.repo, prNumber: status.prNumber },
-  };
+  return fromStatus((read.result ?? {}) as StatusReply);
 }
 
 export const reviewWaitOps: Record<string, OpSpec> = {
@@ -216,7 +266,11 @@ export const reviewWaitOps: Record<string, OpSpec> = {
       try {
         const resolved = await resolveWaitTarget(ctx, pin.id);
         // The peer hung up while the target was resolved: nobody to wait for.
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) {
+          // Adopted for a wait that will not run: it must not outlive it.
+          if ("target" in resolved) dropAdoptedRunIfUnwaited(resolved.target.runId);
+          return;
+        }
         if ("reply" in resolved) {
           reply(resolved.reply);
           return;

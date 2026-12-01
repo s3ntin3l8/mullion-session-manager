@@ -7,7 +7,13 @@ import { closeDb } from "../../src/db/client.js";
 import { applySettingsPatch } from "../../src/services/settings.js";
 import { clearHermesKey, setHermesKey } from "../../src/services/hermes-integration.js";
 import {
+  adoptLedgerRun,
+  dropAdoptedRunIfUnwaited,
   findHeadMarkerRun,
+  registerReviewWaiter,
+  getReviewRunById,
+  getReviewRunForPr,
+  listHermesReviews,
   getHermesReviewStatus,
   orphanMarkerConclusion,
   requestHermesReview,
@@ -398,6 +404,121 @@ describe("hermes review relay — ledger marker", () => {
         withMarkers(markerRun());
         runEndpoint = hermesRun("running");
         await expect(requestHermesReview(app, PR)).resolves.toMatchObject({ runId: "run_1" });
+      });
+    });
+    // reviews.wait adopts the workflow's run into the run index so it can be
+    // waited on from memory; everything else keeps treating it as the
+    // workflow's run.
+    describe("an adopted run (reviews.wait)", () => {
+      const adopt = () =>
+        adoptLedgerRun({ runId: "run_wf", ...PR, dispatchedAt: Date.now() - 5 * 60_000 });
+
+      it("joins the run index as the PR's latest run, once", () => {
+        const record = adopt();
+        expect(record).toMatchObject({ runId: "run_wf", kind: "pull_request", adopted: true });
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_wf");
+        record.lastRunStatus = "running";
+        expect(adopt()).toBe(record);
+        expect(getReviewRunById("run_wf")?.lastRunStatus).toBe("running");
+      });
+
+      it("lives only as long as a wait on it, restoring the run it displaced", async () => {
+        await requestHermesReview(app, PR); // run_1, a relay run on an older head
+        adopt();
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_wf");
+        const release = registerReviewWaiter("run_wf");
+        dropAdoptedRunIfUnwaited("run_wf"); // still waited on: kept
+        expect(getReviewRunById("run_wf")).not.toBeNull();
+        release();
+        expect(getReviewRunById("run_wf")).toBeNull();
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_1");
+        // With nothing displaced, the PR has no run again.
+        resetHermesReviewState();
+        adopt();
+        registerReviewWaiter("run_wf")();
+        expect(getReviewRunForPr("acme", "widgets", 7)).toBeNull();
+        dropAdoptedRunIfUnwaited("nope"); // unknown: nothing to do
+      });
+
+      it("becomes the requester's run when a request replays it", async () => {
+        adopt();
+        const dispatch = fetchMock.getMockImplementation() as (
+          url: string,
+          init?: RequestInit,
+        ) => Promise<Response>;
+        fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+          url === `${API}/v1/runs`
+            ? Promise.resolve(
+                new Response(JSON.stringify({ run_id: "run_wf", status: "running" }), {
+                  status: 202,
+                }),
+              )
+            : dispatch(url, init),
+        );
+        const adoptedAt = getReviewRunById("run_wf")!.dispatchedAt;
+        getReviewRunById("run_wf")!.lastRunStatus = "running";
+        await requestHermesReview(app, { ...PR, sessionId: 5 });
+        const record = getReviewRunById("run_wf");
+        // Only the ownership switches: the landed check still sees a review
+        // posted before the replay, and the last read status stays.
+        expect(record).toMatchObject({
+          sessionId: 5,
+          dispatchedAt: adoptedAt,
+          lastRunStatus: "running",
+        });
+        expect(record?.adopted).toBeUndefined();
+        registerReviewWaiter("run_wf")();
+        expect(getReviewRunById("run_wf")).not.toBeNull();
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_wf");
+      });
+
+      it("a replayed adopted run no longer restores what it displaced", async () => {
+        await requestHermesReview(app, { ...PR, headSha: "older" }); // run_1, an older head
+        adopt();
+        const dispatch = fetchMock.getMockImplementation() as (
+          url: string,
+          init?: RequestInit,
+        ) => Promise<Response>;
+        fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+          url === `${API}/v1/runs`
+            ? Promise.resolve(
+                new Response(JSON.stringify({ run_id: "run_wf", status: "running" }), {
+                  status: 202,
+                }),
+              )
+            : dispatch(url, init),
+        );
+        const release = registerReviewWaiter("run_wf");
+        await requestHermesReview(app, { ...PR, sessionId: 5 });
+        release();
+        // The requester's run stays the PR's latest; run_1 is not put back.
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_wf");
+        dropAdoptedRunIfUnwaited("run_wf");
+        expect(getReviewRunForPr("acme", "widgets", 7)?.runId).toBe("run_wf");
+      });
+
+      it("leaves a run the index already knows alone", async () => {
+        await requestHermesReview(app, PR); // run_1, a relay run
+        const known = adoptLedgerRun({ runId: "run_1", ...PR, dispatchedAt: 0 });
+        expect(known.adopted).toBeUndefined();
+        expect(known.dispatchedAt).not.toBe(0);
+      });
+
+      it("is still answered through its marker, and is not listed in Settings", async () => {
+        adopt();
+        withMarkers(markerRun());
+        runEndpoint = hermesRun("running");
+        await expect(status()).resolves.toMatchObject({ source: "ledger", runId: "run_wf" });
+        await expect(listHermesReviews(app)).resolves.toEqual([]);
+      });
+
+      it("refuses a request only the way the marker does", async () => {
+        adopt();
+        runEndpoint = hermesRun("running");
+        // No marker (or one past the stuck window): the adopted run does not block.
+        await expect(
+          requestHermesReview(app, { ...PR, githubToken: TOKEN }),
+        ).resolves.toMatchObject({ runId: "run_1" });
       });
     });
   });

@@ -34,12 +34,23 @@ vi.mock("node:child_process", async (importOriginal) =>
 // The run index and the poller's cache are the wait's only per-tick sources;
 // both are stood in for here, so the op is driven without Hermes or GitHub.
 const runs = vi.hoisted(() => new Map<string, unknown>());
+const adopted = vi.hoisted(() => {
+  const fn = vi.fn((run: { runId: string }) => {
+    if (!runs.has(run.runId)) runs.set(run.runId, { ...run, kind: "pull_request", adopted: true });
+    return runs.get(run.runId);
+  });
+  return { fn };
+});
 const cache = vi.hoisted(() => ({ value: null as unknown }));
 const fullState = vi.hoisted(() => ({ value: null as unknown }));
 vi.mock("../../src/services/hermes-review.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getReviewRunById: (id: string) => runs.get(id) ?? null,
   getReviewRunForPr: () => [...runs.values()].at(-1) ?? null,
+  // A stand-in that only records what it is handed: the run's lifetime in the
+  // real index (adopted, dropped when the wait ends) is
+  // test/services/hermes-review-ledger.test.ts's business.
+  adoptLedgerRun: adopted.fn,
 }));
 vi.mock("../../src/services/github.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -174,6 +185,7 @@ describe("reviews.wait", () => {
   it("answers not_found for a run the index does not know", async () => {
     await setup();
     const { hookToken } = await createRealSession(app!, ptyMock);
+    statusReply = { statusCode: 404, body: { message: "No open PR" } };
     expect(
       await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "nope" }),
     ).toEqual({ id: 1, ok: true, status: 200, result: { state: "not_found", runId: "nope" } });
@@ -274,9 +286,17 @@ describe("reviews.wait", () => {
       };
       expect(await askOnce()).toEqual({ state: "failed", runId: "run_1", runStatus: "failed" });
 
+      // A ledger answer with no start time cannot be paired with a review.
       statusReply = {
         statusCode: 200,
-        body: { runId: "r9", status: "running", source: "ledger", github: { checked: false } },
+        body: {
+          runId: "r9",
+          status: "running",
+          source: "ledger",
+          repo: "acme/widgets",
+          prNumber: 7,
+          github: { checked: false },
+        },
       };
       expect(await askOnce()).toEqual({
         state: "untracked",
@@ -287,6 +307,109 @@ describe("reviews.wait", () => {
 
       statusReply = { statusCode: 200, body: { status: "not_found", repo: "acme/widgets" } };
       expect(await askOnce()).toEqual({ state: "not_found" });
+    });
+
+    it("adopts a review the repository's workflow started and waits on it", async () => {
+      await setup();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      statusReply = {
+        statusCode: 200,
+        body: {
+          runId: "run_wf",
+          status: "running",
+          source: "ledger",
+          repo: "acme/widgets",
+          prNumber: 7,
+          headSha: "abc",
+          dispatchedAt: "2026-11-30T10:00:00.000Z",
+          github: { checked: true, review: null },
+        },
+      };
+      cache.value = prsWith({ state: "landed", runId: "run_wf", verdict: "COMMENTED" });
+      const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {});
+      expect(reply.result).toMatchObject({
+        state: "landed",
+        runId: "run_wf",
+        verdict: "COMMENTED",
+      });
+      // What the op adopts the run with (the ledger answer's fields).
+      expect(adopted.fn).toHaveBeenCalledWith({
+        runId: "run_wf",
+        owner: "acme",
+        repo: "widgets",
+        prNumber: 7,
+        headSha: "abc",
+        dispatchedAt: Date.parse("2026-11-30T10:00:00.000Z"),
+      });
+    });
+
+    it("answers a workflow review that already finished at once, without adopting it", async () => {
+      await setup();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      adopted.fn.mockClear();
+      statusReply = {
+        statusCode: 200,
+        body: {
+          runId: "run_done",
+          status: "completed",
+          source: "ledger",
+          repo: "acme/widgets",
+          prNumber: 7,
+          headSha: "abc",
+          dispatchedAt: "2026-11-30T10:00:00.000Z",
+          github: { checked: true, review: null },
+        },
+      };
+      const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {
+        timeoutMs: 600_000,
+      });
+      expect(reply.result).toEqual({
+        state: "untracked",
+        runId: "run_done",
+        runStatus: "completed",
+        github: { checked: true, review: null },
+      });
+      expect(adopted.fn).not.toHaveBeenCalled();
+    });
+
+    it("finds an unknown run id through the session's PR (a refused request's run)", async () => {
+      await setup();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      const ledger = {
+        runId: "run_wf",
+        status: "running",
+        source: "ledger",
+        repo: "acme/widgets",
+        prNumber: 7,
+        headSha: "abc",
+        dispatchedAt: "2026-11-30T10:00:00.000Z",
+      };
+      statusReply = { statusCode: 200, body: ledger };
+      cache.value = prsWith({ state: "landed", runId: "run_wf", verdict: "APPROVED" });
+      const reply = await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", {
+        runId: "run_wf",
+        prNumber: 7,
+      });
+      expect(reply.result).toMatchObject({ state: "landed", runId: "run_wf" });
+      expect(statusUrls[0]).toMatch(/\?prNumber=7$/);
+
+      // Another run is the PR's: the id is unknown.
+      statusReply = { statusCode: 200, body: { ...ledger, runId: "run_other" } };
+      expect(
+        (await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "run_x" }))
+          .result,
+      ).toEqual({ state: "not_found", runId: "run_x" });
+      // GitHub down is an error, not an answer about the run.
+      statusReply = { statusCode: 502, body: { message: "GitHub is unreachable" } };
+      expect(
+        await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "run_x" }),
+      ).toMatchObject({ ok: false, status: 502 });
+      // The PR cannot be resolved: unknown too, not an error.
+      statusReply = { statusCode: 404, body: { message: "No open PR" } };
+      expect(
+        (await ask(await sessionScopeSocket(app!, hookToken), "reviews.wait", { runId: "run_x" }))
+          .result,
+      ).toEqual({ state: "not_found", runId: "run_x" });
     });
 
     it("waits on the run the status route named, and reports it superseded", async () => {

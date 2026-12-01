@@ -17,7 +17,7 @@ function description(host, waitDefaultNote) {
   return (
     "Wait for a review requested with request_review to land on the pull request. " +
     REVIEW_WAIT_NOTE +
-    " Pass run_id (request_review's runId), or omit it to wait on the latest review of the " +
+    " Pass run_id (request_review's runId, or the one a refused request named), or omit it to wait on the latest review of the " +
     "session's PR (pr_number / repo / branch as for review_status). " +
     waitDefaultNote(host, REVIEW_WAIT_DEFAULTS)
   );
@@ -39,18 +39,18 @@ export function createWaitForReviewTool({ normalizeWaitArgs, waitDefaultNote, wa
           type: "integer",
           minimum: 1,
           description:
-            "Without run_id: the PR number. Defaults to the open PR for the current branch.",
+            "The PR number (with run_id: where to find a run the repository's own workflow started). Defaults to the open PR for the current branch.",
         },
         repo: {
           type: "string",
           pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$",
           description:
-            "Without run_id: owner/name of the repository the PR is in, when it is not the session's project's repository.",
+            "owner/name of the repository the PR is in, when it is not the session's project's repository.",
         },
         branch: {
           type: "string",
           description:
-            "Without run_id, with repo and no pr_number: the branch in that repository to find the open PR for.",
+            "With repo and no pr_number: the branch in that repository to find the open PR for.",
         },
         timeoutSeconds: waitTimeoutProp,
       },

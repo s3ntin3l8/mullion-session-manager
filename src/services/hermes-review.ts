@@ -515,6 +515,14 @@ export interface ReviewRunRecord {
    */
   lastRunStatus?: string;
   lastRunStatusAt?: number;
+  /**
+   * The run was not dispatched here: the repository's own workflow started it
+   * (or the index lost it in a restart), and a `reviews.wait` adopted it from
+   * the head's ledger marker so it can be waited on from the run index and the
+   * poller's cache like a relay run. The request guard, the status route and
+   * the Settings list keep treating it as the workflow's run (the marker path).
+   */
+  adopted?: true;
 }
 
 // Run index, also in-memory: Hermes keeps run status for 24h (durable, keyed by
@@ -526,6 +534,8 @@ const latestRunByPr = new Map<string, string>();
 // marker sweep reads their status even when they carry no marker, once per
 // run per pass however many clients wait on it.
 const waitedRuns = new Map<string, number>();
+// What an adopted run displaced as its PR's latest run, restored when it goes.
+const displacedBy = new Map<string, string>();
 
 function prKey(owner: string, repo: string, prNumber: number): string {
   return `${owner}/${repo}#${prNumber}`.toLowerCase();
@@ -569,12 +579,21 @@ function trackRun(incoming: ReviewRunRecord): void {
   // its original dispatch time (or the landed-review check would ignore a
   // review that posted before the replay).
   const existing = runsById.get(incoming.runId);
-  const record = existing
+  // An adopted run (a wait borrowed the workflow's run) that a request now
+  // replays becomes the requester's own run: only the ownership switches. It
+  // keeps its dispatch time (the landed check must still see a review that
+  // posted before the replay) and its last read status, and is no longer
+  // adopted, so nothing is restored in its place when a wait ends.
+  if (existing?.adopted) displacedBy.delete(existing.runId);
+  const record: ReviewRunRecord = existing
     ? {
         ...incoming,
-        sessionId: existing.sessionId,
+        sessionId: existing.adopted ? incoming.sessionId : existing.sessionId,
         dispatchedAt: existing.dispatchedAt,
         marker: incoming.marker ?? existing.marker,
+        ...(existing.lastRunStatus !== undefined
+          ? { lastRunStatus: existing.lastRunStatus, lastRunStatusAt: existing.lastRunStatusAt }
+          : {}),
       }
     : incoming;
   runsById.delete(record.runId);
@@ -627,6 +646,7 @@ export function resetHermesReviewState(): void {
   runsById.clear();
   latestRunByPr.clear();
   waitedRuns.clear();
+  displacedBy.clear();
 }
 
 async function loadReviewPrompt(promptRepo: string, promptPath: string): Promise<string> {
@@ -809,7 +829,9 @@ async function findLiveRun(
   key: string,
 ): Promise<{ runId: string; headSha?: string } | null> {
   const record = getRunForTarget(target.kind, target.owner, target.repo, target.number);
-  if (record) {
+  // An adopted run is the workflow's: the marker path below judges it, with its
+  // stuck window, exactly as before it was adopted.
+  if (record && !record.adopted) {
     try {
       const status = await fetchRun(root, key, record);
       // An unreadable status is not proof of a live run (it is also not proof of
@@ -1472,6 +1494,49 @@ export function getReviewRunById(runId: string): ReviewRunRecord | null {
 }
 
 /**
+ * Adopts a run found through the head's ledger marker into the run index, so a
+ * `reviews.wait` can wait on it with no GitHub or Hermes call per tick: the
+ * marker sweep then reads its status while someone waits, and the PR poller
+ * annotates its landed review. A run the index already knows is left alone.
+ */
+export function adoptLedgerRun(run: {
+  runId: string;
+  owner: string;
+  repo: string;
+  prNumber: number;
+  headSha: string;
+  dispatchedAt: number;
+}): ReviewRunRecord {
+  const known = runsById.get(run.runId);
+  if (known) return known;
+  const displaced = latestRunByPr.get(targetKey("pull_request", run.owner, run.repo, run.prNumber));
+  trackRun({ ...run, kind: "pull_request", adopted: true });
+  const record = runsById.get(run.runId)!;
+  if (displaced) displacedBy.set(run.runId, displaced);
+  return record;
+}
+
+/**
+ * Drops an adopted run nobody waits on any more, so it lives only as long as a
+ * wait needs it: afterwards the PR is described as before (the poller
+ * rehydrates the workflow's review from its marker), and a later workflow
+ * round is not read as this run's. A run a request has since replayed is the
+ * requester's and stays.
+ */
+export function dropAdoptedRunIfUnwaited(runId: string): void {
+  const record = runsById.get(runId);
+  if (!record?.adopted || waitedRuns.has(runId)) return;
+  runsById.delete(runId);
+  const key = targetKey(record.kind, record.owner, record.repo, record.prNumber);
+  if (latestRunByPr.get(key) === runId) {
+    const previous = displacedBy.get(runId);
+    if (previous && runsById.has(previous)) latestRunByPr.set(key, previous);
+    else latestRunByPr.delete(key);
+  }
+  displacedBy.delete(runId);
+}
+
+/**
  * Registers a waiter on `runId`, so the marker sweep keeps the run's
  * `lastRunStatus` fresh while someone waits on it. Returns the release; a
  * run with several waiters stays registered until the last one releases.
@@ -1484,7 +1549,10 @@ export function registerReviewWaiter(runId: string): () => void {
     released = true;
     const left = (waitedRuns.get(runId) ?? 1) - 1;
     if (left > 0) waitedRuns.set(runId, left);
-    else waitedRuns.delete(runId);
+    else {
+      waitedRuns.delete(runId);
+      dropAdoptedRunIfUnwaited(runId);
+    }
   };
 }
 
@@ -1558,7 +1626,13 @@ export async function getRelayStatus(
   // A relay run for an older head does not describe this one: when the PR has
   // moved on, the head's own marker is the better answer (and the relay's run
   // is still the fallback).
-  if (!record || (target.headSha !== undefined && record.headSha !== target.headSha)) {
+  // An adopted run is answered through its marker, as it was before a wait
+  // adopted it (the route closes an orphaned marker on that path).
+  if (
+    !record ||
+    record.adopted ||
+    (target.headSha !== undefined && record.headSha !== target.headSha)
+  ) {
     const marker =
       target.kind === "pull_request" && target.headSha && target.readToken
         ? await findHeadMarkerRun(app, {
@@ -1754,7 +1828,10 @@ export async function sweepOpenReviewMarkers(
 export async function listHermesReviews(app: FastifyInstance): Promise<ReviewRunStatus[]> {
   const key = assertReviewerConfigured(app);
   const root = baseUrl(getStoredSettings(app.db).reviewRelay.apiUrl);
-  const recent = [...runsById.values()].reverse().slice(0, MAX_LISTED_RUNS);
+  const recent = [...runsById.values()]
+    .filter((r) => !r.adopted)
+    .reverse()
+    .slice(0, MAX_LISTED_RUNS);
   return Promise.all(
     recent.map((record) =>
       fetchRun(root, key, record).catch((): ReviewRunStatus => ({
