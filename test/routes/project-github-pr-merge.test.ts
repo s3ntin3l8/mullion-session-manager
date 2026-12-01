@@ -604,6 +604,7 @@ describe("projects route", () => {
         expect(prs.find((p) => p.number === 62)).toMatchObject({
           ciStatus: "failure",
           prPhase: "ci_failing",
+          checksRollup: "failure",
           actionsRuns: [{ name: "CI/CD", conclusion: "failure" }],
         });
         expect(prs.find((p) => p.number === 70)).toMatchObject({
@@ -611,6 +612,60 @@ describe("projects route", () => {
           actionsRuns: [],
         });
         fs.rmSync(projectCwd, { recursive: true, force: true });
+      });
+
+      it("does not refresh the list snapshot's age when it writes one PR back (#3610)", async () => {
+        const { setRepoPRsStatus, getPRsStatus, patchCachedPrRuns } =
+          await import("../../src/services/github.js");
+        const { PR_REVIEW_DEFAULTS } = await import("../helpers/pr-review-defaults.js");
+        setRepoPRsStatus("acme", "widgets", {
+          prs: [
+            {
+              ...PR_REVIEW_DEFAULTS,
+              number: 62,
+              title: "PR 62",
+              htmlUrl: "https://github.com/acme/widgets/pull/62",
+              author: "me",
+              headSha: "sha62",
+              headBranch: "feat",
+              baseBranch: "main",
+              ciStatus: null,
+              ciFetched: true,
+              actionsRuns: [],
+            },
+          ],
+          prSummary: { total: 1, pass: 0, fail: 0, pending: 0, unknown: 1 },
+        });
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          // 25 minutes old: still served, but past the fresh TTL.
+          vi.setSystemTime(Date.now() + 25 * 60_000);
+          expect(
+            patchCachedPrRuns(
+              "acme",
+              "widgets",
+              62,
+              "sha62",
+              [
+                {
+                  name: "CI/CD",
+                  status: "completed",
+                  conclusion: "failure",
+                  htmlUrl: "https://github.com/acme/widgets/actions/runs/62",
+                  headSha: "sha62",
+                },
+              ],
+              "failure",
+              "failure",
+            ),
+          ).toBe(true);
+          // Ten more minutes puts the original poll past PRS_MAX_STALE_MS.
+          // Resetting the timestamp on the write would keep serving it.
+          vi.setSystemTime(Date.now() + 10 * 60_000);
+          expect(getPRsStatus("acme", "widgets")).toBeNull();
+        } finally {
+          vi.useRealTimers();
+        }
       });
 
       it("does not write a live re-read onto a head a poll replaced (#3610)", async () => {

@@ -573,7 +573,7 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
             detail.headSha,
             runs,
             actionsStatus,
-            detail.checksRollup ?? undefined,
+            detail.checksRollup,
           );
         }
       } else {
