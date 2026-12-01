@@ -458,9 +458,12 @@ waiting for a free concurrency slot. It never holds a session; see the
     sends the worker to fix it, with the approval carried as in any CI round,
     and auto-approve approves and merges the fixed commit.
   - **When it doesn't:** once per commit and at most twice per task. Never on
-    a commit you already chose **Merge anyway** for. Never without
-    auto-approve: there the PR stays held, and **Merge anyway** is the way
-    past it.
+    a commit you already chose **Merge anyway** for, or one the worker already
+    had a CI round for while reviewing. Never once the task has used all its
+    automatic rounds. Never without auto-approve. In each of these cases the PR
+    stays held, and **Merge anyway** is the way past it.
+  - The linked issue moves back from `mullion-done` to `mullion-reviewing`,
+    with a comment naming the check.
 
 Every transition is logged and broadcast on the live `/ws/tasks` channel
 (`#488`, see The task board below) through a single chokepoint,

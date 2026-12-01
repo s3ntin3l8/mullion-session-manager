@@ -16,6 +16,7 @@ const {
   mockFetchCheckRunsForHead,
   mockFetchRunsForHeadChecked,
   mockSyncTaskTransition,
+  mockForceRemoveCheckout,
 } = vi.hoisted(() => ({
   mockResolveRepoRef: vi.fn(),
   mockResolveGitHubToken: vi.fn(),
@@ -24,6 +25,7 @@ const {
   mockFetchCheckRunsForHead: vi.fn(),
   mockFetchRunsForHeadChecked: vi.fn(),
   mockSyncTaskTransition: vi.fn(),
+  mockForceRemoveCheckout: vi.fn(),
 }));
 
 vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
@@ -47,6 +49,10 @@ vi.mock("../../src/services/github.js", async (importOriginal) => ({
 vi.mock("../../src/services/task-github-sync.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   syncTaskTransition: mockSyncTaskTransition,
+}));
+vi.mock("../../src/services/checkout-removal.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  forceRemoveCheckout: mockForceRemoveCheckout,
 }));
 vi.mock("../../src/services/git-worktree.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -81,8 +87,9 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks, resetMergeBackoff } = await import("../../src/services/task-reconciler.js");
 const lifecycle = await import("../../src/services/session-lifecycle.js");
-const { MAX_POST_APPROVE_CI_FIXES } =
+const { MAX_POST_APPROVE_CI_FIXES, reopenForPostApproveRedCheck } =
   await import("../../src/services/task-post-approve-ci-fix.js");
+const { projects } = await import("../../src/db/schema.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
@@ -145,6 +152,7 @@ describe("a done task held by a non-required check that first ran after approve"
       ],
     });
     mockSyncTaskTransition.mockReset().mockResolvedValue(undefined);
+    mockForceRemoveCheckout.mockReset().mockResolvedValue(undefined);
     mockResume.mockReset().mockResolvedValue({
       path: "/tmp/.mullion-worktrees/mullion-task-x",
       branch: "mullion/task-x",
@@ -323,6 +331,47 @@ describe("a done task held by a non-required check that first ran after approve"
     // The plain hold stays, so "Merge anyway" (which needs `done`) still works.
     expect(row.mergeError).toContain("Held: a non-required check is red");
     await app.close();
+  });
+
+  describe("a reopen that loses its CAS", () => {
+    // Drives the reopen directly with a stale row: the stored row moved on
+    // (attempts counted elsewhere) after this caller read it.
+    async function loseRace(name: string, winner: Partial<typeof tasks.$inferInsert>) {
+      const { app, task } = await setup(name);
+      const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
+      app.db
+        .update(tasks)
+        .set({ postApproveCiFixAttempts: 1, ...winner })
+        .where(eq(tasks.id, task.id))
+        .run();
+      const outcome = await reopenForPostApproveRedCheck(app, task, project, {
+        headSha: HEAD,
+        redChecks: [{ name: "visual / health" }],
+      });
+      return { app, outcome };
+    }
+    const RECREATED = "/tmp/.mullion-worktrees/mullion-task-x";
+    const removedRecreated = () =>
+      mockForceRemoveCheckout.mock.calls.filter((c) => c[3] === RECREATED).length;
+
+    it("leaves the worktree to a concurrent reopen that won (its worker uses it)", async () => {
+      const { app, outcome } = await loseRace("p-post-approve-race-reopen", {
+        status: "reviewing",
+      });
+      expect(outcome).toBe("skipped");
+      // Only the stale-path clear before recreating it, never after the loss.
+      expect(removedRecreated()).toBe(1);
+      await app.close();
+    });
+
+    it("removes the recreated worktree when a merge won instead", async () => {
+      const { app, outcome } = await loseRace("p-post-approve-race-merge", {
+        mergedAt: new Date(),
+      });
+      expect(outcome).toBe("skipped");
+      expect(removedRecreated()).toBe(2);
+      await app.close();
+    });
   });
 
   it("leaves a project without auto-approve to a human", async () => {

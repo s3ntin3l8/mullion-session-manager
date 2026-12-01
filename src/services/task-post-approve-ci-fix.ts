@@ -161,7 +161,14 @@ async function reopen(
     .run();
   if (updated.changes === 0) {
     // A merge or archive won the race: the worktree recreated above belongs to
-    // nothing now, so take it back out.
+    // nothing now, so take it back out. But a concurrent reopen of this same
+    // task won with the same derived path and its worker is using it: leave it.
+    const [now] = app.db
+      .select({ status: tasks.status })
+      .from(tasks)
+      .where(eq(tasks.id, task.id))
+      .all();
+    if (now?.status === "reviewing") return "skipped";
     await forceRemoveCheckout(app, project.id, workerHostId, worktree.path, workerCwd).catch(
       (err) => {
         app.log.warn(
