@@ -1468,6 +1468,9 @@ describe("buildCiFailurePrompt", () => {
     expect(out).toContain("cannot be fixed from this PR");
     expect(out).toContain("do not push a workaround and do not disable, skip or loosen the check");
     expect(out).toContain("/sessions/task-1.ci-unfixable.abc1234");
+    // A runner flake is routed to Mullion's own re-run, not to the declaration.
+    expect(out).toContain("A flaky run is not unfixable");
+    expect(out).toContain("Mullion re-runs the failed jobs itself");
     // Absent when the caller has no path to offer.
     expect(buildCiFailurePrompt({ ...base, failingChecks: [{ name: "x" }] })).not.toContain(
       "cannot be fixed from this PR",

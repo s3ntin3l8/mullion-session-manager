@@ -2334,7 +2334,7 @@ lint** check (e.g. `wagoid/commitlint-github-action` on repos that adopted
 it after #761/#1037) is now self-healed rather than left `unstable`. The
 shape — a check name like `lint-pr-title` / `commitlint` / `pr-title` / etc.
 failing on a task's PR — is recognized by
-`task-reconciler.ts`'s `attemptSelfHealPrTitle` at **two** call sites, not
+`task-pr-title-heal.ts`'s `attemptSelfHealPrTitle` at **two** call sites, not
 one: the auto-approve gate's own red-required-check return path (ahead of
 the ordinary "return to worker" flow, so a title-lint failure doesn't burn
 an auto-return round) and the merge sweep's `unstable` handling above.
@@ -2776,7 +2776,16 @@ red check is not an Actions run at all, it parks the task through
 `autoReturnCapAnnouncedAt`, the check names in `ciHoldNote`, and one PR comment
 naming the checks (and, from GitHub's `mergeable_state`, whether any is required:
 `unstable` means none is, `blocked` means one is). A human push moves the head,
-and `reannounceCappedTasksAfterHumanPush` re-arms the task. A rerun request that
+and `reannounceCappedTasksAfterHumanPush` re-arms the task. A re-run that passes
+lifts the park instead: `releaseGreenRedCiPark` (called in `attemptAutoApprove`,
+ahead of the verdict gates) clears a `ci-unfixable` or `ci-still-red` park once
+the Actions aggregate is `success` and every check run on the parked head
+(`lastReviewedHeadSha`) has finished passing (`isPassingCheckConclusion`; pending
+or cancelled is not an answer yet). It resets `ciRerunCount`, since the green
+head disproves the "re-runs did not clear it" premise, and the inconclusive-review
+re-arm and auto-approve see the task again. Legacy commit statuses are invisible
+here, as they are to the whole red-CI path; a red one then holds the merge on
+GitHub's `unstable`/`blocked` with "Merge anyway" available. A rerun request that
 itself fails (rate limit, network) holds the tick without parking. A new head
 that is still red is a real round and returns the worker as before.
 
@@ -2787,7 +2796,10 @@ that is down, a check that is red on the base branch too. The CI-return prompt
 headSha)` (`task-<id>.ci-unfixable.<head>`, outside the worktree, keyed by the
 head the worker was returned for so a stale declaration never matches a later
 push), where the worker writes one short paragraph naming the check and why, and
-tells it not to push a workaround or disable the check. On the next sweep
+tells it not to push a workaround or disable the check. It also tells it that a
+runner flake (empty output, a lost runner, console errors, in code the diff does
+not touch) is not unfixable: the worker finishes without a change, and the rerun
+arm below re-runs the jobs. On the next sweep
 `holdRedCiWithoutProgress` reads it (`SessionBackend.readTaskCiUnfixable`, the
 same backend → `/internal/task-ci-unfixable` path as the re-review request; the
 route validates `headSha` as a 40-char lowercase hex SHA) BEFORE any rerun and

@@ -710,15 +710,17 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
 
 - `cap`, `no-progress`, `finding-persisted` — the review loop stopped (round
   cap, a worker that came back unchanged, the same finding open twice).
-- `ci-unfixable`, `ci-still-red` — a CI check is red and no further automatic step
-  will clear it, and the card names the check. `ci-unfixable`: the worker was sent
+- `ci-unfixable`, `ci-still-red` — a CI check is red, re-running it did not clear
+  it, and the card names the check. `ci-unfixable`: the worker was sent
   back for it and reported that no change to the PR can fix it (an upstream advisory
   with no patched release, an outside service down); its reason is on the card.
   `ci-still-red`: the worker pushed nothing and two reruns of the failed jobs did
   not clear it. If the check is not required, **Approve** the task and use **Merge
   anyway** (it applies to that commit only; a new push voids it). If it is
   required, fix the cause on the base branch and update the PR's branch, which
-  re-arms the task.
+  re-arms the task. The simplest way out of a flake: re-run the failed check on
+  GitHub. Once every check on that commit passes, the park lifts on its own and
+  the task carries on (re-review if its review was cut short, then auto-approve).
 - `ci-cancelled` — a CI check was cancelled (typically by a newer run
   in the same concurrency group) and never ran again (GitHub will not merge the
   commit while a cancelled check is required), and re-running its Actions run

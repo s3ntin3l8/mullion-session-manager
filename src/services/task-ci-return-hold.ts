@@ -5,11 +5,12 @@ import type { projects } from "../db/schema.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { rerunFailedJobs } from "./github-write.js";
-import { actionsRunIdFromCheckUrl } from "./github.js";
+import { actionsRunIdFromCheckUrl, isPassingCheckConclusion } from "./github.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { redactSecrets } from "./scaffold-failure.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { readPrCheckRuns } from "./pr-check-runs.js";
 import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { postReviewFindingsComment } from "./task-github-sync.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
@@ -396,6 +397,80 @@ export async function holdCancelledCi(
     // An accepted re-run of this head is what spent an attempt.
     rerunAttempted: spent > 0,
   });
+}
+
+/** The red-CI parks a later green run of the same head answers. */
+const RED_CI_PARK_REASONS = ["ci-unfixable", "ci-still-red"] as const;
+
+/**
+ * A `ci-unfixable` / `ci-still-red` park whose head has since gone green (a
+ * human re-ran a flaky job, or the base-branch cause was fixed and the job
+ * re-ran): lift the park. Without this the task stays parked forever on a head
+ * that is now fine — the inconclusive-review re-arm and the approve gates both
+ * skip a parked task, and only a NEW push re-arms it
+ * (`reannounceCappedTasksAfterHumanPush`).
+ *
+ * Only on the head that was parked (`lastReviewedHeadSha`, which the park
+ * stamps), and only once every check on it has finished and passed: a
+ * re-run still in flight would otherwise lift the park, go red again and
+ * re-park with a second PR comment. CAS'd on the reason and the head, so a
+ * newer park or push wins.
+ *
+ * The lift also resets `ciRerunCount`: the green head disproves the "re-runs did
+ * not clear it" premise that budget encodes, so a fresh red on the same head gets
+ * its re-runs again instead of parking at once.
+ *
+ * Decided, not overlooked: "green" means the Actions aggregate and the check
+ * runs. Legacy commit statuses are invisible here, as they are to the whole
+ * red-CI path and the approve gate (`readPrCheckRuns` reads check runs only;
+ * `mergeableState` cannot stand in, since a reviewing task's PR is a draft). A
+ * red legacy status therefore lifts the park and then lands where it always
+ * did: the merge sweep holds on GitHub's `unstable`/`blocked` with "Merge
+ * anyway" available, not in a state with no way out.
+ */
+export async function releaseGreenRedCiPark(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  current: { headSha: string; repoRef: GitHubRepoRef; status: string | null },
+): Promise<boolean> {
+  const reason = task.needsHumanReason;
+  if (!RED_CI_PARK_REASONS.some((r) => r === reason)) return false;
+  const headSha = current.headSha;
+  if (task.lastReviewedHeadSha !== headSha) return false;
+  // The Actions aggregate first: it is already in hand, and anything but a
+  // finished green run answers "not yet" without another GitHub call.
+  if (current.status !== "success") return false;
+  const token = await resolveGitHubToken(app, current.repoRef, "read");
+  if (!token) return false;
+  const read = await readPrCheckRuns(app, task, token, current.repoRef, headSha, "park-release");
+  if (!read.ok) return false;
+  const checkRuns = read.runs;
+  if (checkRuns.length === 0) return false;
+  // Finished and passing only (the merge gate's own definition): a pending
+  // (null) or cancelled run is not an answer yet, and a red one is still red.
+  if (!checkRuns.every((c) => isPassingCheckConclusion(c.conclusion))) return false;
+  const released = app.db
+    .update(tasks)
+    .set({ autoReturnCapAnnouncedAt: null, ciRerunCount: 0, ...CLEARED_NEEDS_HUMAN })
+    .where(
+      and(
+        eq(tasks.id, task.id),
+        eq(tasks.status, "reviewing"),
+        eq(tasks.needsHumanReason, reason!),
+        eq(tasks.lastReviewedHeadSha, headSha),
+      ),
+    )
+    .run();
+  if (released.changes === 0) return false;
+  ciRerunRequestedAt.delete(task.id);
+  task.autoReturnCapAnnouncedAt = null;
+  task.ciRerunCount = 0;
+  Object.assign(task, CLEARED_NEEDS_HUMAN);
+  app.log.info(
+    { taskId: task.id, headSha, reason },
+    "task reconcile: the parked red check is green on the same head — lifted the park",
+  );
+  return true;
 }
 
 /**
