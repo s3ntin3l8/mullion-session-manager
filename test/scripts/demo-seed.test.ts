@@ -434,3 +434,27 @@ describe("seedDemo held sessions", () => {
     expect(stamps).toContain("2026-10-01T07:40:00.000Z");
   });
 });
+
+describe("seedDemo remote host", () => {
+  const seedWith = async (hostsError?: string) => {
+    const root = mkdtempSync(path.join(dir, "seed-"));
+    const calls: { url: string; method?: string }[] = [];
+    const api = async (url: string, init?: { method?: string }) => {
+      calls.push({ url, method: init?.method });
+      if (hostsError && url === "/api/demo/fixtures/hosts") throw new Error(hostsError);
+      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true } };
+    };
+    await seedDemo({ api, root });
+    return calls;
+  };
+
+  it("posts the second-host fixture the tasks-host-choice scene needs", async () => {
+    const calls = await seedWith();
+    expect(calls).toContainEqual({ url: "/api/demo/fixtures/hosts", method: "POST" });
+  });
+
+  it("tolerates a merge base without the route, but no other failure", async () => {
+    await expect(seedWith("POST /api/demo/fixtures/hosts -> 404")).resolves.toBeDefined();
+    await expect(seedWith("POST /api/demo/fixtures/hosts -> 500")).rejects.toThrow("-> 500");
+  });
+});
