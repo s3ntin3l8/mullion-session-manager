@@ -451,6 +451,14 @@ describe("seedDemo remote host", () => {
   it("posts the second-host fixture the tasks-host-choice scene needs", async () => {
     const calls = await seedWith();
     expect(calls).toContainEqual({ url: "/api/demo/fixtures/hosts", method: "POST" });
+    // Once, and after every demo session: a host row that existed earlier
+    // could let auto-claim place a session on it.
+    const urls = calls.map((c) => c.url);
+    expect(urls.filter((u) => u === "/api/demo/fixtures/hosts")).toHaveLength(1);
+    expect(urls.lastIndexOf("/api/sessions")).toBeGreaterThan(-1);
+    expect(urls.indexOf("/api/demo/fixtures/hosts")).toBeGreaterThan(
+      urls.lastIndexOf("/api/sessions"),
+    );
   });
 
   it("tolerates a merge base without the route, but no other failure", async () => {
