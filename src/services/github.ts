@@ -1356,6 +1356,42 @@ export function setRepoPRsStatus(owner: string, repo: string, data: GitHubPRsSta
 }
 
 /**
+ * Fold a detail view's live Actions re-read into the poller's cached list
+ * entry, so the list row and the detail agree (#3610).
+ *
+ * No-op unless that entry still names `headSha`. A poll that replaced it
+ * with a newer head while the re-read was in flight is left alone — writing
+ * this head's runs onto it would pin a stale CI answer to the new commit.
+ *
+ * Does not broadcast. The poller's push diffs the whole list, and a push of
+ * this one PR would look like every other PR was deleted. The open list
+ * picks the write up on its next fetch.
+ */
+export function patchCachedPrRuns(
+  owner: string,
+  repo: string,
+  number: number,
+  headSha: string,
+  runs: GitHubActionsRun[],
+  actionsStatus: GitHubCiStatus,
+  rollup: ChecksRollupState | undefined,
+): boolean {
+  const current = getPRsStatus(owner, repo);
+  if (!current) return false;
+  const entry = current.prs.find((p) => p.number === number);
+  if (!entry || entry.headSha !== headSha) return false;
+  entry.actionsRuns = runs;
+  entry.ciFetched = true;
+  entry.ciStatus = combineCiStatus(actionsStatus, rollup);
+  applyPrPhase(entry);
+  setRepoPRsStatus(owner, repo, {
+    ...current,
+    prSummary: computePRSummary(current.prs),
+  });
+  return true;
+}
+
+/**
  * Reads per-PR status from the cache, stale-while-revalidate: an entry past
  * CACHE_TTL_MS is still returned (flagged `stale: true`) because the poller
  * is already refreshing it, and a slightly old CI answer beats a blank one.

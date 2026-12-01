@@ -541,6 +541,141 @@ describe("projects route", () => {
         fs.rmSync(projectCwd, { recursive: true, force: true });
       });
 
+      it("writes a same-head live re-read back to the list cache (#3610)", async () => {
+        const failedRollup = {
+          headCommit: {
+            nodes: [
+              {
+                commit: {
+                  statusCheckRollup: { state: "FAILURE", contexts: { totalCount: 0, nodes: [] } },
+                },
+              },
+            ],
+          },
+        };
+        mockGithub(gqlPr(62, failedRollup), (url) => {
+          if (!url.includes("/actions/runs?head_sha=sha62")) return null;
+          return jsonResponse(200, {
+            workflow_runs: [
+              {
+                name: "CI/CD",
+                status: "completed",
+                conclusion: "failure",
+                html_url: "https://github.com/acme/widgets/actions/runs/62",
+                head_sha: "sha62",
+              },
+            ],
+          });
+        });
+        const { setRepoPRsStatus } = await import("../../src/services/github.js");
+        const { PR_REVIEW_DEFAULTS } = await import("../helpers/pr-review-defaults.js");
+        const row = (number: number, ciStatus: "success" | null) => ({
+          ...PR_REVIEW_DEFAULTS,
+          number,
+          title: `PR ${number}`,
+          htmlUrl: `https://github.com/acme/widgets/pull/${number}`,
+          author: "me",
+          headSha: `sha${number}`,
+          headBranch: "feat",
+          baseBranch: "main",
+          ciStatus,
+          ciFetched: true,
+          actionsRuns: [] as [],
+        });
+        setRepoPRsStatus("acme", "widgets", {
+          prs: [row(62, null), row(70, "success")],
+          prSummary: { total: 2, pass: 1, fail: 0, pending: 0, unknown: 1 },
+        });
+        const app = await buildTestApp();
+        const { projectCwd, id } = await connectedProject(app);
+        const detail = await app.inject({
+          method: "GET",
+          url: `/api/projects/${id}/github/prs/62`,
+        });
+        expect(detail.json()).toMatchObject({ ciStatus: "failure", prPhase: "ci_failing" });
+        const list = await app.inject({ method: "GET", url: `/api/projects/${id}/github/prs` });
+        const prs = list.json().prs as Array<{
+          number: number;
+          ciStatus: string | null;
+          prPhase: string;
+          actionsRuns: { name: string; conclusion: string | null }[];
+        }>;
+        expect(prs).toHaveLength(2);
+        expect(prs.find((p) => p.number === 62)).toMatchObject({
+          ciStatus: "failure",
+          prPhase: "ci_failing",
+          actionsRuns: [{ name: "CI/CD", conclusion: "failure" }],
+        });
+        expect(prs.find((p) => p.number === 70)).toMatchObject({
+          ciStatus: "success",
+          actionsRuns: [],
+        });
+        fs.rmSync(projectCwd, { recursive: true, force: true });
+      });
+
+      it("does not write a live re-read onto a head a poll replaced (#3610)", async () => {
+        const { setRepoPRsStatus } = await import("../../src/services/github.js");
+        const { PR_REVIEW_DEFAULTS } = await import("../helpers/pr-review-defaults.js");
+        const failedRollup = {
+          headCommit: {
+            nodes: [
+              {
+                commit: {
+                  statusCheckRollup: { state: "FAILURE", contexts: { totalCount: 0, nodes: [] } },
+                },
+              },
+            ],
+          },
+        };
+        mockGithub(gqlPr(62, failedRollup), (url) => {
+          if (!url.includes("/actions/runs?head_sha=sha62")) return null;
+          setRepoPRsStatus("acme", "widgets", {
+            prs: [
+              {
+                ...PR_REVIEW_DEFAULTS,
+                number: 62,
+                title: "PR 62",
+                htmlUrl: "https://github.com/acme/widgets/pull/62",
+                author: "me",
+                headSha: "sha-newer",
+                headBranch: "feat",
+                baseBranch: "main",
+                ciStatus: null,
+                ciFetched: true,
+                actionsRuns: [],
+              },
+            ],
+            prSummary: { total: 1, pass: 0, fail: 0, pending: 0, unknown: 1 },
+          });
+          return jsonResponse(200, {
+            workflow_runs: [
+              {
+                name: "CI/CD",
+                status: "completed",
+                conclusion: "failure",
+                html_url: "https://github.com/acme/widgets/actions/runs/62",
+                head_sha: "sha62",
+              },
+            ],
+          });
+        });
+        await warmCiCache(62, null, true);
+        const app = await buildTestApp();
+        const { projectCwd, id } = await connectedProject(app);
+        const detail = await app.inject({
+          method: "GET",
+          url: `/api/projects/${id}/github/prs/62`,
+        });
+        expect(detail.json().actionsRuns).toHaveLength(1);
+        const list = await app.inject({ method: "GET", url: `/api/projects/${id}/github/prs` });
+        expect(list.json().prs[0]).toMatchObject({
+          headSha: "sha-newer",
+          ciStatus: null,
+          actionsRuns: [],
+        });
+        fs.rmSync(projectCwd, { recursive: true, force: true });
+      });
+
       it("keeps the poller's answer when the re-read it contradicts fails: no ready, merge refused", async () => {
         // Held runs read as in progress while the rollup already says green.
         // If the live re-read fails, the rollup alone must not vouch for ready.
