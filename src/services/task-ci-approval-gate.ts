@@ -29,8 +29,13 @@ import { holdCancelledCi, releaseCancelledCiPark } from "./task-ci-return-hold.j
  *     leaves the aggregate `success` while GitHub's own merge gate still
  *     refuses the head. Approving that head approves a merge GitHub rejects
  *     (#3591).
+ *   - every workflow run was cancelled or skipped: `computeCiStatus` drops
+ *     those and returns `null`, the same answer as "no runs". The
+ *     `no-workflow-runs` arm used to return without reading check runs, so
+ *     `holdCancelledCi` never ran and the task sat in `reviewing` (#3609).
  *
- * So BOTH paths read the head's check runs:
+ * So BOTH the success path and the failure path read the head's check runs,
+ * and the null-aggregate path reads them only to notice a cancelled check:
  *
  *   - `success` — the latest run of EVERY check name must satisfy the merge
  *     gate (`isPassingCheckConclusion`: success, skipped or neutral). A
@@ -157,6 +162,18 @@ async function ciApprovalVerdict(
         : current.runsAnswered === false
           ? "workflow-runs-lookup-failed"
           : "no-workflow-runs";
+    // #3609 — `status: null` with a lookup that answered is also what an
+    // all-cancelled (or all-skipped) head looks like. Read the check runs,
+    // and only a cancelled latest check leaves this arm: that is the refusal
+    // `holdCancelledCi` acts on. A green, red, running, empty or unreadable
+    // list stays `no-workflow-runs`. A null aggregate is never approved.
+    if (reason === "no-workflow-runs" && current.status === null) {
+      const verdict = await evaluateLatestChecks(app, task, current);
+      if (!verdict.ok && verdict.cancelledChecks) {
+        logWaiting(app, task, current, verdict.reason);
+        return verdict;
+      }
+    }
   } else {
     const failedRuns = current.runs
       .filter((r) => r.conclusion !== null && isRedCheckConclusion(r.conclusion))

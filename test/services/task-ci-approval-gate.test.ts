@@ -296,11 +296,39 @@ describe("ciAllowsAutoApproval", () => {
     expect(mockFetchCheckRunsForHead).not.toHaveBeenCalled();
   });
 
-  it("holds without consulting check runs while the workflow runs are still going or absent", async () => {
+  it("holds without consulting check runs while the workflow runs are still going", async () => {
     const { app } = appWithLog();
     await expect(ciAllowsAutoApproval(app, task, current("in_progress"))).resolves.toBe(false);
-    await expect(ciAllowsAutoApproval(app, task, current(null))).resolves.toBe(false);
     expect(mockFetchCheckRunsForHead).not.toHaveBeenCalled();
+  });
+
+  it("reads check runs on a null aggregate, and stays no-workflow-runs when none is cancelled", async () => {
+    const { app, log } = appWithLog();
+    mockFetchCheckRunsForHead.mockResolvedValue([{ name: "lint-and-test", conclusion: "success" }]);
+
+    // #3609 — a null aggregate is "no signal", not green. Green checks do not
+    // approve it, and a red list is not promoted to check-run-red either.
+    await expect(ciAllowsAutoApproval(app, task, current(null))).resolves.toBe(false);
+    expect(holdReason(log)).toBe("no-workflow-runs");
+    expect(mockFetchCheckRunsForHead).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns check-run-cancelled on a null aggregate when a latest check was cancelled", async () => {
+    const { app, log } = appWithLog();
+    mockFetchCheckRunsForHead.mockResolvedValue([
+      { name: "CI/CD / test", conclusion: "cancelled" },
+    ]);
+
+    await expect(ciAllowsAutoApproval(app, task, current(null))).resolves.toBe(false);
+    expect(holdReason(log)).toBe("check-run-cancelled");
+  });
+
+  it("stays no-workflow-runs when the null aggregate's check runs cannot be read", async () => {
+    const { app, log } = appWithLog();
+    mockFetchCheckRunsForHead.mockRejectedValue(new Error("HTTP 502"));
+
+    await expect(ciAllowsAutoApproval(app, task, current(null))).resolves.toBe(false);
+    expect(holdReason(log)).toBe("no-workflow-runs");
   });
 
   it("logs why it is waiting, at most once per task per hour", async () => {
