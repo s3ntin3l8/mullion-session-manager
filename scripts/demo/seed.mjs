@@ -559,6 +559,19 @@ export async function seedDemo({
     },
   );
 
+  // A second execution host, "mac-mini", so the multi-host UI renders: host
+  // chips on the board and the Task Details Host picker and placement preview
+  // (tasks-host-choice scene). POST /api/hosts is gone (#3535), so the row
+  // comes from the demo-only fixture route: paired and approved, but it never
+  // connects, and a host is reached only over the channel it dials itself, so
+  // nothing ever contacts it. The projects stay pinned to this machine, so no
+  // session, worktree or task placement ever targets it. Against the merge
+  // base's app (visual-kit's base render) the route may not exist yet; a 404
+  // there only means a single-host demo.
+  await api("/api/demo/fixtures/hosts", { method: "POST", body: "{}" }).catch((err) => {
+    if (!String(err).includes("-> 404")) throw err;
+  });
+
   // Task Master board. Backlog/ready tasks are plain REST creates. Every
   // other status is a real lifecycle transition that spins up a worker
   // session and worktree, so those come from the demo-only fixture route

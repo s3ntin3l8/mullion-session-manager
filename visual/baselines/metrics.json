@@ -265,6 +265,38 @@
     ],
     "console": []
   },
+  "tasks-host-choice.desktop.dark.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 44
+      }
+    ],
+    "console": []
+  },
+  "tasks-host-choice.desktop.light.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 44
+      }
+    ],
+    "console": []
+  },
   "tasks-workflow-approval.desktop.dark.png": {
     "status": 200,
     "overflow": false,

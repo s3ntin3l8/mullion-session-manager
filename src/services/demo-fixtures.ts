@@ -1,5 +1,6 @@
+import crypto from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { devices, tasks, TASK_STATUSES } from "../db/schema.js";
+import { devices, hosts, tasks, TASK_STATUSES } from "../db/schema.js";
 import type { IosSimulator, SimulatorCatalog } from "./ios-simulators.js";
 
 export { TASK_STATUSES };
@@ -84,4 +85,34 @@ export function insertDemoDevices(
   return app.db.transaction((tx) =>
     valuesFor.map((values) => tx.insert(devices).values(values).returning().get()),
   );
+}
+
+// A second execution host for the demo (#3660), so the multi-host UI renders
+// (the Task Details Host picker and placement preview, host chips). Paired
+// (it holds a machine identity) and approved, but it has never connected:
+// a host is reached only over the outbound channel it dials itself (#3619),
+// so this one stays "pending" and nothing ever tries to reach it. The id and
+// timestamp are fixed so a baseline never moves between runs.
+export const DEMO_REMOTE_HOST = {
+  id: "5f0c7a2e-3b1d-4c8e-9a6f-2d4b8e1c7a90",
+  name: "mac-mini",
+  platform: "darwin",
+} as const;
+
+/** Inserts the demo's remote host row. */
+export function insertDemoRemoteHost(app: FastifyInstance): typeof hosts.$inferSelect {
+  const createdAt = new Date("2026-09-20T09:00:00Z");
+  return app.db
+    .insert(hosts)
+    .values({
+      ...DEMO_REMOTE_HOST,
+      origin: "manual",
+      // A random secret nobody holds: the row reads as paired, not "needs
+      // re-pair", but no agent can ever present it.
+      machineCredentialEnc: app.encryption.encryptString(crypto.randomBytes(32).toString("hex")),
+      approvedAt: createdAt,
+      createdAt,
+    })
+    .returning()
+    .get();
 }

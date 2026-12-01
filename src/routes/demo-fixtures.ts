@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import {
   DEMO_SIMULATORS,
   insertDemoDevices,
+  insertDemoRemoteHost,
   insertDemoTasks,
   TASK_STATUSES,
 } from "../services/demo-fixtures.js";
@@ -182,5 +183,14 @@ export async function demoFixturesRoute(app: FastifyInstance): Promise<void> {
       { name: sim.name, platform: "ios", kind: "emulator", udid: sim.udid, createdAt },
     ]);
     return reply.code(201).send({ devices: created });
+  });
+
+  // A second, never-connected execution host ("mac-mini"), so the multi-host
+  // UI renders. Fixed, like the devices: the body names nothing. Nothing is
+  // reconfigured or probed — a host is reached only over the channel it
+  // dials itself, and this one never dials.
+  app.post("/api/demo/fixtures/hosts", async (_request, reply) => {
+    const host = insertDemoRemoteHost(app);
+    return reply.code(201).send({ host: { id: host.id, name: host.name } });
   });
 }

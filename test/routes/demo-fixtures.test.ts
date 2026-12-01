@@ -180,6 +180,46 @@ describe("demo fixture routes", () => {
     await app.close();
   });
 
+  it("seed a paired remote host that stays pending, while a pinned task still places here", async () => {
+    process.env.MULLION_DEMO = "true";
+    const app = await buildApp();
+    const seeded = await app.inject({ method: "POST", url: "/api/demo/fixtures/hosts" });
+    expect(seeded.statusCode).toBe(201);
+    expect(seeded.json().host.name).toBe("mac-mini");
+
+    const hosts = (await app.inject({ method: "GET", url: "/api/hosts" })).json();
+    const remote = hosts.find((h: { name: string }) => h.name === "mac-mini");
+    expect(remote).toMatchObject({
+      id: seeded.json().host.id,
+      platform: "darwin",
+      hasMachineIdentity: true,
+      approvalPending: false,
+      health: "pending",
+    });
+
+    // The tasks-host-choice scene's preview: the project is pinned to this
+    // machine, so the remote host's (missing) load never moves the answer.
+    const projectId = await project(app);
+    const task = await app.inject({
+      method: "POST",
+      url: "/api/tasks",
+      payload: { projectId, title: "Ready", status: "ready" },
+    });
+    const preview = await app.inject({
+      method: "GET",
+      url: `/api/tasks/${task.json().id}/placement-preview`,
+    });
+    expect(preview.json()).toMatchObject({ hostId: "local", source: "project" });
+    await app.close();
+  });
+
+  it("host fixtures do not exist without MULLION_DEMO", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "POST", url: "/api/demo/fixtures/hosts" });
+    expect(res.statusCode).toBe(404);
+    await app.close();
+  });
+
   it("device fixtures do not exist without MULLION_DEMO", async () => {
     const app = await buildApp();
     const res = await app.inject({ method: "POST", url: "/api/demo/fixtures/devices" });
