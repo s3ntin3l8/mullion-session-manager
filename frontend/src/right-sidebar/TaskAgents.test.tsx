@@ -371,6 +371,15 @@ describe("TaskAgents", () => {
       expect(updateTask).toHaveBeenLastCalledWith(1, { hostOverride: null });
     });
 
+    it("offers no host choice or preview for a failed task that resumes its branch", async () => {
+      const user = userEvent.setup();
+      render(<TaskAgents task={task({ status: "failed", branchName: "mullion/task-1-x" })} />);
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      expect(screen.getByText(/resumes the branch on the host it ran on/)).toBeInTheDocument();
+      expect(screen.queryByText("Runs on")).toBeNull();
+      expect(taskPlacementPreview).not.toHaveBeenCalled();
+    });
+
     it("offers the issue's requirement as the default when it has one", async () => {
       const user = userEvent.setup();
       render(<TaskAgents task={task({ issuePlacementRequirement: '{"platform":"darwin"}' })} />);

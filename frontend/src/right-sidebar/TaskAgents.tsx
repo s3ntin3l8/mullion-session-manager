@@ -93,6 +93,10 @@ export function TaskAgents({ task }: { task: Task }) {
   const project = projects?.find((p) => p.id === task.projectId);
   const fleet = hosts ?? [];
   const multiHost = hasRemoteHosts(fleet);
+  // A failed task with a branch is retried on the host it ran on (its branch
+  // lives there), so a host choice and a fresh-claim preview would both be
+  // wrong for it — services/task-config-edit.ts's hostChoiceApplies.
+  const hostChoosable = editable && (task.status !== "failed" || task.branchName === null);
   // Before a claim, ask the backend where the worker would land RIGHT NOW: the
   // same placement the claim runs. Re-asked whenever an input to it changes.
   useAsyncData(
@@ -109,8 +113,10 @@ export function TaskAgents({ task }: { task: Task }) {
       project?.placement,
       project?.hostCwds,
       project?.placementConstraints,
+      project?.defaultAgent,
+      project?.defaultReviewAgent,
     ],
-    { enabled: editable && multiHost, onStart: () => setPreview(null) },
+    { enabled: hostChoosable && multiHost, onStart: () => setPreview(null) },
   );
   const host = describeTaskHost(task, workerSession, project, hosts ?? [], sessionsLoaded) ?? {
     label: "this machine",
@@ -238,7 +244,7 @@ export function TaskAgents({ task }: { task: Task }) {
           <dt>Host</dt>
           <dd title={host.title}>
             {host.detailsLabel ?? host.label}
-            {editable && multiHost && (
+            {hostChoosable && multiHost && (
               <>
                 {" "}
                 <SourceTag source={hostSource} />
@@ -318,7 +324,15 @@ export function TaskAgents({ task }: { task: Task }) {
               variant="sidebar"
             />
           )}
-          {multiHost && (
+          {multiHost && !hostChoosable && (
+            <>
+              <div className="sb-agent-grp">Host</div>
+              <p className="sb-dim sb-agent-hint">
+                Its retry resumes the branch on the host it ran on. Start it fresh to place it anew.
+              </p>
+            </>
+          )}
+          {multiHost && hostChoosable && (
             <>
               <div className="sb-agent-grp">Host</div>
               <div className="sb-agent-fld">

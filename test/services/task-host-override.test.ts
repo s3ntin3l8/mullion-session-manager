@@ -260,6 +260,48 @@ describe("a task's host choice (hostOverride)", () => {
       }
     });
 
+    it("refuses a host for a failed task whose retry resumes its branch, but lets it clear", async () => {
+      const { app, mac, task } = await setup("ov-failed-branch", "Build it.");
+      try {
+        app.db
+          .update(tasks)
+          .set({ status: "failed", branchName: "mullion/task-1-x" })
+          .where(eq(tasks.id, task.id))
+          .run();
+        const res = await app.inject({
+          method: "PATCH",
+          url: `/api/tasks/${task.id}`,
+          payload: { hostOverride: mac },
+        });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().message).toContain("resumes its branch");
+
+        const cleared = await app.inject({
+          method: "PATCH",
+          url: `/api/tasks/${task.id}`,
+          payload: { hostOverride: null },
+        });
+        expect(cleared.statusCode).toBe(200);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it("allows a host for a failed task with no branch (refused at placement)", async () => {
+      const { app, mac, task } = await setup("ov-failed-nobranch", "Build it.");
+      try {
+        app.db.update(tasks).set({ status: "failed" }).where(eq(tasks.id, task.id)).run();
+        const res = await app.inject({
+          method: "PATCH",
+          url: `/api/tasks/${task.id}`,
+          payload: { hostOverride: mac },
+        });
+        expect(res.statusCode, res.body).toBe(200);
+      } finally {
+        await app.close();
+      }
+    });
+
     it("refuses once a worker has claimed the task", async () => {
       const { app, mac, task } = await setup("ov-locked", "Build it.");
       try {
