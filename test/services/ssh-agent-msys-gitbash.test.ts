@@ -262,18 +262,21 @@ describe("Git Bash ssh-add helper (#3635)", () => {
 
   it("retries once when stdout is empty and the call was not killed, then accepts the second", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const runner = viRunner([failing(), ok]);
+    try {
+      const runner = viRunner([failing(), ok]);
 
-    const outcome = await runGitBashSshAdd("bash", env, runner.fn);
+      const outcome = await runGitBashSshAdd("bash", env, runner.fn);
 
-    expect(runner.calls).toBe(2);
-    expect(runner.lastTimeout).toBe(CALL_TIMEOUT_MS);
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("retrying once (#3635): exit=1 signal= killed=false"),
-    );
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("AttachConsole failed"));
-    expectNoIdentities(outcome);
-    warn.mockRestore();
+      expect(runner.calls).toBe(2);
+      expect(runner.lastTimeout).toBe(CALL_TIMEOUT_MS);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("retrying once (#3635): exit=1 signal= killed=false"),
+      );
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("AttachConsole failed"));
+      expectNoIdentities(outcome);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("does not retry a timeout, and the assertion names killed, signal, exit and stderr", async () => {
