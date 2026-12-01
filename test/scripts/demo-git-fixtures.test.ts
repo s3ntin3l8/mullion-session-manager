@@ -76,17 +76,30 @@ describe("demo git fixtures", () => {
   });
 
   it("keeps fixture dates in the past across repos", async () => {
-    // Two real repos still exercise the wired clock. The 12-repo loop of
-    // addBranchDepth plus widenHistory was hundreds of git processes and
-    // blew the 20s test timeout under host load (#3637). The shared-clock
-    // regression lives in the pure test below, not in more subprocesses.
+    // Two real repos still exercise the clock wired into commit(). The
+    // 12-repo loop was hundreds of git processes and blew the 20s timeout
+    // under host load (#3637). Compare the newest *fixture* commit (author
+    // Demo) — the harness's own init commit is stamped with the real clock
+    // and would hide a shared clock. Per-repo clocks end together; one
+    // shared key ends the second repo ~11 minutes later.
+    const newestDemo = (repo: string) => {
+      const stamps = git(repo, "log", "--all", "--format=%ct %an")
+        .split("\n")
+        .filter((line) => line.endsWith(" Demo"))
+        .map((line) => Number(line.split(" ")[0]));
+      expect(stamps.length).toBeGreaterThan(0);
+      return Math.max(...stamps);
+    };
+    const newest: number[] = [];
     for (let i = 0; i < 2; i++) {
       const { repo } = repoWithOrigin();
       await addBranchDepth(repo);
       await widenHistory(repo, 4);
-      const newest = Math.max(...git(repo, "log", "--all", "--format=%ct").split("\n").map(Number));
-      expect(newest).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
+      const stamp = newestDemo(repo);
+      expect(stamp).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
+      newest.push(stamp);
     }
+    expect(Math.abs(newest[0] - newest[1])).toBeLessThanOrEqual(60);
   });
 
   it("a shared commit clock runs into the future; a per-repo clock does not (#3637)", () => {
