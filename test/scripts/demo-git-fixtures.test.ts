@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   addBranchDepth,
   addWorktree,
+  advanceCommitClock,
   widenHistory,
   writeDockControl,
 } from "../../scripts/demo/git-fixtures.mjs";
@@ -74,15 +75,44 @@ describe("demo git fixtures", () => {
     expect(Math.max(...stamps.map(Number))).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
   });
 
-  it("keeps every repo's fixture dates in the past however many repos a process seeds", async () => {
-    // One shared clock would run 60 s ahead per commit across repos and pass "now".
-    for (let i = 0; i < 12; i++) {
+  it("keeps fixture dates in the past across repos", async () => {
+    // Two real repos still exercise the wired clock. The 12-repo loop of
+    // addBranchDepth plus widenHistory was hundreds of git processes and
+    // blew the 20s test timeout under host load (#3637). The shared-clock
+    // regression lives in the pure test below, not in more subprocesses.
+    for (let i = 0; i < 2; i++) {
       const { repo } = repoWithOrigin();
       await addBranchDepth(repo);
       await widenHistory(repo, 4);
       const newest = Math.max(...git(repo, "log", "--all", "--format=%ct").split("\n").map(Number));
       expect(newest).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
     }
+  });
+
+  it("a shared commit clock runs into the future; a per-repo clock does not (#3637)", () => {
+    // addBranchDepth writes 7 commits and widenHistory(4) writes 4 more.
+    // Twelve repos on one clock is 132 minutes, past the two-hour origin.
+    const now = Date.now();
+    const repos = 12;
+    const commitsEach = 11;
+
+    const perRepo = new Map<string, number>();
+    let newest = 0;
+    for (let r = 0; r < repos; r++) {
+      for (let c = 0; c < commitsEach; c++) {
+        newest = Math.max(newest, advanceCommitClock(perRepo, `repo-${r}`, now));
+      }
+    }
+    expect(newest).toBeLessThanOrEqual(now);
+
+    const shared = new Map<string, number>();
+    let sharedNewest = 0;
+    for (let r = 0; r < repos; r++) {
+      for (let c = 0; c < commitsEach; c++) {
+        sharedNewest = Math.max(sharedNewest, advanceCommitClock(shared, "shared", now));
+      }
+    }
+    expect(sharedNewest).toBeGreaterThan(now);
   });
 
   it("widens history without duplicating existing branches", async () => {
