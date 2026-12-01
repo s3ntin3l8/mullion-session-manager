@@ -19,7 +19,8 @@ export type NeedsHumanReason =
   | "ci-cancelled"
   | "review-inconclusive"
   | "rate-limited"
-  | "worker-not-started";
+  | "worker-not-started"
+  | "dirty-worktree";
 
 /** The review-loop reasons that name a parked CI check — red, or (#3604
  * `ci-cancelled`) cancelled and not re-run (`ciHoldNote` carries the check
@@ -121,6 +122,8 @@ export function needsHumanText(
     // was stopped rather than held for days; the card adds the reset time.
     case "rate-limited":
       return "provider quota exhausted";
+    case "dirty-worktree":
+      return "Uncommitted changes in the worktree — commit or discard them";
     default:
       return "round cap reached";
   }

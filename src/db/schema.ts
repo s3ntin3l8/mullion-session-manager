@@ -1353,6 +1353,10 @@ export const tasks = sqliteTable(
         // `rateLimitUntil` and the provider text in `rateLimitMessage`.
         "rate-limited",
         "worker-not-started",
+        // #3553 — a follow-up round reached reviewing with uncommitted work
+        // the worker was asked to commit and did not. Cleared when a later
+        // auto-approve finds the tree clean.
+        "dirty-worktree",
       ],
     }),
     // `ci-unfixable` — the worker was returned for a red check and declared, in
