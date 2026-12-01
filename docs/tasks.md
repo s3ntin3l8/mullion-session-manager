@@ -110,8 +110,8 @@ label"` vs. `"GitHub issue was closed"` — even though both route
 
   **Done tasks are deletable too (`#746`)**, for both local and
   GitHub-linked rows, since the board otherwise accumulates finished tasks
-  forever. Local: no extra check — `done` is terminal, no Retry exists for
-  it, and the row itself carries no live state. GitHub-linked: reuses the
+  forever. Local: no extra check — `done` has no Retry (its only way out is the
+  automatic `done → reviewing` below), and the row itself carries no live state. GitHub-linked: reuses the
   same fresh-`isIssueStillTrackable` round-trip the `failed` case above
   uses, rather than trusting local status alone — the linked issue's own
   closed-and-relabeled-`mullion-done` state usually confirms it, but a
@@ -235,7 +235,7 @@ ready       → claimed, backlog, failed
 claimed     → in_progress, reviewing, failed
 in_progress → reviewing, failed
 reviewing   → done, in_progress, failed
-done        → (terminal)
+done        → reviewing   (only for a check that first went red after approve)
 failed      → backlog, ready
 ```
 
@@ -448,6 +448,22 @@ waiting for a free concurrency slot. It never holds a session; see the
   up entirely" rather than "try again." Not automatic on session exit, same
   as Reject — always a deliberate human action. Ungated, the same escape
   hatch reasoning as Reject (see Safety envelope below).
+
+- **`done → reviewing`** — the one edge out of `done`, and automatic. A task's
+  pull request stays a draft until approve, so a check that skips drafts (a
+  visual or screenshot check) runs for the first time after the task is
+  already done. If such a check is red, the PR can't merge.
+  - **What happens:** on an auto-approve project, Mullion recreates the
+    worktree and puts the task back into review. The usual red-CI return then
+    sends the worker to fix it, with the approval carried as in any CI round,
+    and auto-approve approves and merges the fixed commit.
+  - **When it doesn't:** once per commit and at most twice per task. Never on
+    a commit you already chose **Merge anyway** for, or one the worker already
+    had a CI round for while reviewing. Never once the task has used all its
+    automatic rounds. Never without auto-approve. In each of these cases the PR
+    stays held, and **Merge anyway** is the way past it.
+  - The linked issue moves back from `mullion-done` to `mullion-reviewing`,
+    with a comment naming the check.
 
 Every transition is logged and broadcast on the live `/ws/tasks` channel
 (`#488`, see The task board below) through a single chokepoint,

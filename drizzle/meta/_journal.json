@@ -1009,6 +1009,13 @@
       "when": 1796013045003,
       "tag": "0143_red_khan",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "6",
+      "when": 1796117702721,
+      "tag": "0144_public_black_knight",
+      "breakpoints": true
     }
   ]
 }

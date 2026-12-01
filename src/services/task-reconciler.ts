@@ -182,6 +182,7 @@ import { PARKABLE_RATE_LIMIT_STATUSES, parkRateLimitedTask } from "./task-rate-l
 import { holdRedCiWithoutProgress, releaseGreenRedCiPark } from "./task-ci-return-hold.js";
 import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
+import { reopenForPostApproveRedCheck } from "./task-post-approve-ci-fix.js";
 import { ciAllowsAutoApprovalOrRecover } from "./task-ci-approval-gate.js";
 import type { ReleaseMergeResult } from "../shared/types.js";
 export { REBASE_ATTEMPT_STALE_MS };
@@ -1524,6 +1525,13 @@ async function attemptMerge(
         // sends a human hunting, while "codecov/patch: 66.66% of diff hit
         // (target 75.00%)" says what to fix — or what "Merge now" overrides.
         const redUnstable = unstableCheckRuns.filter((c) => isRedCheckConclusion(c.conclusion));
+        // A non-required check that only runs out of draft first ran at approve,
+        // so no worker has seen it: back to review, where the red-CI return owns it.
+        const reopened = await reopenForPostApproveRedCheck(app, task, project, {
+          headSha: pr.headSha,
+          redChecks: redUnstable,
+        });
+        if (reopened === "reopened") return;
         const heldReason = unstableHeldReason(redUnstable);
         // #2904 — a non-Actions status (codecov's `codecov/patch`) that stays
         // `pending` on a green head holds the PR forever, and the red-check

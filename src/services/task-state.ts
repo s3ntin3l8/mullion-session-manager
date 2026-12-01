@@ -26,7 +26,8 @@ export const ACTIVE_TASK_STATUSES: readonly TaskStatus[] = ["claimed", "in_progr
  * claimed     -> in_progress, reviewing, failed
  * in_progress -> reviewing, failed, ready  (turn ended / session died / rate-limit park)
  * reviewing   -> done, in_progress, failed  (approve / reject / give up)
- * done        -> (terminal)
+ * done        -> reviewing            (a non-required check first red after approve,
+ *                                       task-post-approve-ci-fix.ts)
  * failed      -> backlog, ready       (explicit human retry, or an
  *                                       automatic relabel-resurrection —
  *                                       see upsertIssueTask, task-watcher.ts)
@@ -56,7 +57,7 @@ const TASK_TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> = {
   claimed: ["in_progress", "reviewing", "failed"],
   in_progress: ["reviewing", "failed", "ready"],
   reviewing: ["done", "in_progress", "failed"],
-  done: [],
+  done: ["reviewing"],
   // claimed: Retry queues a resume of the preserved branch (task-retry.ts).
   failed: ["backlog", "ready", "claimed"],
 };

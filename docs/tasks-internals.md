@@ -1604,6 +1604,7 @@ GitHub, not a correctness problem.
 | `→ in_progress` | Progress comment, throttled (see [`tasks.md`](tasks.md#safety-envelope))                                                                                                                                                                                                                                                                                                                         |
 | `→ reviewing`   | Swap `mullion-claimed` → `mullion-reviewing`, comment "Task ready for review." plus a diff-stat summary when available (`#491`); also opens a **draft** pull request (see [Task → PR promotion](#task--pr-promotion) below) — a separate, best-effort write, not part of this label/comment sync and not blocked by its failure or vice versa                                                    |
 | `→ done`        | Swap `mullion-reviewing` → `mullion-done`, comment with the PR link. The issue is closed **only if no PR is waiting to merge**: `done` means approved, so while the PR is open the issue stays open and closes on merge (the PR body's `Closes #N`, backed up by `closeIssueOnMerge` from `markTaskMerged`), which keeps `blocked_by` dependents blocked until the code is on the default branch |
+| `reopened`      | Swap `mullion-done` → `mullion-reviewing` and comment which check sent it back. `done → reviewing` for a non-required check that first ran after approve (`task-post-approve-ci-fix.ts`); the plain `→ reviewing` row never takes the done label back                                                                                                                                            |
 | `→ failed`      | Comment with the failure summary, remove active labels, leave the issue open                                                                                                                                                                                                                                                                                                                     |
 | reject          | Comment with the human's feedback text                                                                                                                                                                                                                                                                                                                                                           |
 
@@ -2212,6 +2213,40 @@ the task's branch to fix the conflict instead of just backing off:
   that reads a settled PR after the worker finishes: the merge sweep (a `done`
   task, on its retry backoff) and the auto-approve tick (a `reviewing` task, when
   the PR reads mergeable) both run it before main can re-conflict the PR.
+
+**A red non-required check that first ran after approve.** A task's PR stays
+draft until approve, so a check that skips draft PRs (a visual or screenshot
+check) runs for the first time on the un-draft, after the task is `done`, and
+no worker has seen it. When the `unstable` arm finds red checks, it first calls
+`reopenForPostApproveRedCheck` (`task-post-approve-ci-fix.ts`). On an
+auto-approve project it recreates the worktree (approve removed it) and moves
+the task `done -> reviewing` (`via: "post-approve-ci"`, the one edge out of
+`done`). That move clears `completedAt` and `mergeRequestedAt`, restamps
+`reviewingAt` (every path into `reviewing` does), and syncs the linked issue
+with the `reopened` event (see the table below). From there the
+ordinary red-CI return (`attemptReturnRedCiToWorker`) owns it, exactly as for a
+check that ran before approve: one worker round with the approval carried
+(`approvalCarriedAt`; the worker can ask for a re-review), the rerun arm for a
+flake, and the park for a check no change can fix. Auto-approve then approves
+the fixed head, which re-arms the merge. The reopen is skipped, and the hold
+recorded as before, in each of these cases:
+
+- the head was already reopened (`postApproveCiFixHeadSha`);
+- the task has spent `MAX_POST_APPROVE_CI_FIXES` (2) reopens
+  (`postApproveCiFixAttempts`);
+- the task has spent its auto-return rounds (`resolveMaxAutoReturnRounds`): the
+  red-CI return only posts a cap notice at the cap, so a reopen would strand the
+  task in `reviewing` with no worker and no "Merge anyway" (which needs `done`);
+- a human chose "Merge anyway" on this head (`mergeOverrideHeadSha`);
+- the worker already had a CI round for this head while reviewing
+  (`ciReturnHeadSha`), so a human approved past that park;
+- an auto-rebase attempt is live;
+- the worktree cannot be recreated.
+
+A reopen that loses its CAS removes the worktree it recreated only when the row
+did not end up in `reviewing`: a merge or archive leaves the checkout orphaned,
+but a concurrent reopen of the same task won with the same path and its worker
+is using it.
 
 **Why `unstable` doesn't merge.** `unstable` means a _non-required_ check is
 failing or still running — and this repo deliberately does not require
