@@ -23,6 +23,15 @@ export interface WorktreeAhead {
   ahead: boolean;
   /** The tip that was compared, for logging; null when it could not be read. */
   tip: string | null;
+  /**
+   * True only when the tip is known to carry commits the pull request does
+   * not: it is ahead, or the two commits both exist and neither contains the
+   * other (diverged). A tip that is behind the PR, or that cannot be compared
+   * (the PR commit is not in this checkout — a human push or "Update branch"
+   * this worktree has not fetched), is false. Holding those cannot make the
+   * heads meet (#3639 review).
+   */
+  carriesCommits: boolean;
 }
 
 /**
@@ -40,14 +49,21 @@ export async function worktreeAheadOfPr(
   task: TaskRow,
   prHeadSha: string,
 ): Promise<WorktreeAhead> {
-  const none: WorktreeAhead = { ahead: false, tip: null };
+  const none: WorktreeAhead = { ahead: false, tip: null, carriesCommits: false };
   if (!task.worktreePath || !task.branchName) return none;
   const hostId = resolveTaskWorkerHost(app, task);
   if (hostId === LOCAL_HOST_ID) {
     const tip = await resolveCommitSha(task.worktreePath, `refs/heads/${task.branchName}`);
     if (!tip) return none;
-    if (tip === prHeadSha) return { ahead: false, tip };
-    return { ahead: await isAncestorOf(task.worktreePath, prHeadSha, tip), tip };
+    if (tip === prHeadSha) return { ahead: false, tip, carriesCommits: false };
+    const ahead = await isAncestorOf(task.worktreePath, prHeadSha, tip);
+    if (ahead) return { ahead: true, tip, carriesCommits: true };
+    // Behind, or the PR commit is not here to compare against. Either way the
+    // tip is not known to hold commits the pull request lacks.
+    const prPresent = await resolveCommitSha(task.worktreePath, prHeadSha);
+    if (!prPresent) return { ahead: false, tip, carriesCommits: false };
+    const behind = await isAncestorOf(task.worktreePath, tip, prHeadSha);
+    return { ahead: false, tip, carriesCommits: !behind };
   }
   const result = await resolveHostGitLog(app, hostId, task.worktreePath, {
     skip: 0,
@@ -57,6 +73,10 @@ export async function worktreeAheadOfPr(
   if (!result.ok || result.value.forbidden) return none;
   const shas = (result.value.value ?? []).map((c) => c.sha);
   const tip = shas[0] ?? null;
-  if (tip === null || tip === prHeadSha) return { ahead: false, tip };
-  return { ahead: shas.includes(prHeadSha), tip };
+  if (tip === null || tip === prHeadSha) return { ahead: false, tip, carriesCommits: false };
+  const ahead = shas.includes(prHeadSha);
+  // A remote log that does not contain the PR head cannot tell "behind" from
+  // "diverged". Treating that as carriesCommits would hold a checkout that
+  // is merely behind, with no push that can catch it up.
+  return { ahead, tip, carriesCommits: ahead };
 }

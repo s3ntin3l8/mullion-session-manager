@@ -19,7 +19,14 @@ const MAX_ENTRIES = 500;
 // Per task, process-local like the other retry ledgers: a restart just restarts the count.
 const state = new Map<
   number,
-  { tip: string; pushes: number; gated: boolean; noted: boolean; mismatched: number }
+  {
+    tip: string;
+    pushes: number;
+    gated: boolean;
+    notedPush: boolean;
+    notedMismatch: boolean;
+    mismatched: number;
+  }
 >();
 
 /** FIFO-bounded insert: past `max`, the oldest key makes room for a new one. */
@@ -42,12 +49,14 @@ export interface UnpushedHoldDeps {
 }
 
 /**
- * True while the worktree head differs from the pull request, so a review
- * would target the wrong commit. A tip that is strictly ahead also retries
- * the push on the draft-PR backoff (a force-with-lease, so a branch that is
- * behind or diverged is held but not pushed). An unreadable tip does not
- * hold. Past {@link UNPUSHED_HEAD_MAX_PUSHES} the card records why and the
- * review stays held; a later tick whose heads match dispatches.
+ * True while the worktree tip carries commits the pull request does not, so
+ * a review would target the wrong commit. A tip that is strictly ahead also
+ * retries the push on the draft-PR backoff (a force-with-lease, so a branch
+ * that is merely behind, or diverged, is not pushed). A behind tip reviews
+ * the pull request head: it has nothing the PR lacks, and holding it cannot
+ * make the heads meet. An unreadable tip does not hold. Past
+ * {@link UNPUSHED_HEAD_MAX_PUSHES} the card records why and an ahead or
+ * diverged review stays held; a later tick whose heads match dispatches.
  */
 export async function holdForUnpushedHead(
   app: FastifyInstance,
@@ -56,25 +65,26 @@ export async function holdForUnpushedHead(
   now: number,
   deps: UnpushedHoldDeps,
 ): Promise<boolean> {
-  const { ahead, tip } = await worktreeAheadOfPr(app, task, prHeadSha);
-  if (tip === null || tip === prHeadSha) {
+  const { ahead, tip, carriesCommits } = await worktreeAheadOfPr(app, task, prHeadSha);
+  if (tip === null || tip === prHeadSha || !carriesCommits) {
     state.delete(task.id);
     return false;
   }
   let held = state.get(task.id);
   if (held?.tip !== tip) {
-    held = { tip, pushes: 0, gated: false, noted: false, mismatched: 0 };
+    held = { tip, pushes: 0, gated: false, notedPush: false, notedMismatch: false, mismatched: 0 };
     setBounded(state, task.id, held, MAX_ENTRIES);
     app.log.info(
       { taskId: task.id, tip, prHeadSha, ahead },
-      "task reconcile: holding the review — the worktree head does not match the pull request",
+      "task reconcile: holding the review — the worktree head carries commits the pull request does not",
     );
   }
-  // Not a fast-forward of the PR: holding is safe, pushing is not.
+  // Diverged: the tip has commits the PR lacks, but it is not a fast-forward.
+  // Holding is safe; pushing (a force-with-lease) is not.
   if (!ahead) {
     held.mismatched += 1;
-    if (!held.noted && held.mismatched >= UNPUSHED_HEAD_MAX_PUSHES) {
-      held.noted = true;
+    if (!held.notedMismatch && held.mismatched >= UNPUSHED_HEAD_MAX_PUSHES) {
+      held.notedMismatch = true;
       app.log.warn(
         { taskId: task.id, tip, prHeadSha },
         "task reconcile: the worktree head still differs from the pull request and the branch is not ahead — the review stays held",
@@ -82,13 +92,13 @@ export async function holdForUnpushedHead(
       recordGithubSyncError(
         app,
         task.id,
-        `The worktree head ${tip} does not match the pull request head ${prHeadSha}. The branch is not ahead of the pull request, so the push was not retried and the review is held until they match.`,
+        `The worktree head ${tip} does not match the pull request head ${prHeadSha}, and the branch is not a fast-forward of the pull request, so the push was not retried. The review is held until they match. Rebase the worktree onto the pull request head, or push that head from this checkout.`,
       );
     }
     return true;
   }
-  if (!held.gated && held.pushes >= UNPUSHED_HEAD_MAX_PUSHES && !held.noted) {
-    held.noted = true;
+  if (!held.gated && held.pushes >= UNPUSHED_HEAD_MAX_PUSHES && !held.notedPush) {
+    held.notedPush = true;
     app.log.warn(
       { taskId: task.id, tip, prHeadSha, pushes: held.pushes },
       "task reconcile: the worktree's commits could not be pushed — the review stays held",

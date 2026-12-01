@@ -826,17 +826,20 @@ reviewing` transition itself — `task-reconciler.ts`'s
   **Commits the PR does not carry are not reviewed (#3382, #3639).** A Hermes run
   reviews a clone of the PR's head, and a session reviewer dispatched early
   judges a tree the pull request does not have, so both dispatch passes hold
-  (the spawn claim is released) while the worktree head differs from that
-  head (`holdForUnpushedHead`). The push is retried on the draft-PR backoff
-  only when the PR head is an ancestor of the branch tip (`worktreeAheadOfPr`);
-  a branch that is behind or diverged is held but not pushed, because the
-  retry is a force-with-lease. An unreadable tip does not hold. After
-  `UNPUSHED_HEAD_MAX_PUSHES` (3) refused pushes for one tip the card records a
-  sync error and the review stays held — it is not dispatched on the old head,
-  which is what a later `no-progress` park was misreading. A refusal for
-  workflow approval does not count: only a human clears it, and approving
-  resets the backoff. Once the pull request's head is the worktree head, the
-  next tick dispatches.
+  (the spawn claim is released) while the worktree tip carries commits that
+  head does not (`holdForUnpushedHead`). The push is retried on the draft-PR
+  backoff only when the PR head is an ancestor of the branch tip
+  (`worktreeAheadOfPr`); a diverged branch is held but not pushed, because the
+  retry is a force-with-lease. A tip that is **behind** the pull request (or
+  that cannot be compared, because this checkout does not have the PR commit)
+  does not hold: the worktree has nothing the PR lacks, and holding it would
+  stall the review of a human push or GitHub's "Update branch" forever. An
+  unreadable tip does not hold. After `UNPUSHED_HEAD_MAX_PUSHES` (3) refused
+  pushes for one tip the card records a sync error and an ahead or diverged
+  review stays held — it is not dispatched on the old head, which is what a
+  later `no-progress` park was misreading. A refusal for workflow approval
+  does not count: only a human clears it, and approving resets the backoff.
+  Once the pull request's head is the worktree head, the next tick dispatches.
 
   Model resolution for the reviewer follows the same per-CLI split as the
   worker's own (see [`tasks.md`](tasks.md#agent-selection)) — `commandIsOpencode`/

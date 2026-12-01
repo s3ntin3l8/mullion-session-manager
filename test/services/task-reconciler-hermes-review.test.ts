@@ -593,11 +593,52 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           await app.close();
         });
 
-        it("holds the review and does not push when the PR is ahead of or diverged from the branch", async () => {
+        it("reviews the pull request's head and never pushes when the branch is behind or the PR commit is not in the checkout", async () => {
+          const app = await buildApp();
+          await heldTask(app);
+          // isAncestorOf is false and the PR commit does not resolve, so the
+          // tip is not known to carry commits the pull request lacks.
+          pinTip("tip-behind", false);
+
+          await reconcileTasks(app);
+
+          expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
+          expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("sha1");
+          expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
+          await app.close();
+        });
+
+        it("reviews a tip that is a strict ancestor of the pull request head", async () => {
+          const app = await buildApp();
+          await heldTask(app);
+          gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) => {
+            if (ref === `refs/heads/${BRANCH}`) return Promise.resolve("tip-behind");
+            if (ref === "sha1") return Promise.resolve("sha1");
+            return Promise.resolve(null);
+          }) as never);
+          gitRefsMocks.isAncestorOf.mockImplementation(((
+            _cwd: string,
+            commit: string,
+            base: string,
+          ) => Promise.resolve(commit === "tip-behind" && base === "sha1")) as never);
+
+          await reconcileTasks(app);
+
+          expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
+          expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("sha1");
+          expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
+          await app.close();
+        });
+
+        it("holds without pushing when the branch and the pull request have diverged", async () => {
           const app = await buildApp();
           const taskId = await heldTask(app);
-          // The branch tip differs from the PR head but does not descend from it.
-          pinTip("tip-behind", false);
+          gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) => {
+            if (ref === `refs/heads/${BRANCH}`) return Promise.resolve("tip-diverged");
+            if (ref === "sha1") return Promise.resolve("sha1");
+            return Promise.resolve(null);
+          }) as never);
+          gitRefsMocks.isAncestorOf.mockResolvedValue(false);
 
           await reconcileTasks(app);
 
