@@ -191,8 +191,14 @@ export function describeTaskHost(
   }
 
   // The live issue body first: the recorded requirement is the LAST claim's,
-  // and the body may have changed since.
-  const req = parseRequirement(task.issuePlacementRequirement ?? task.placementRequirement);
+  // and the body may have changed since. `null` means the live body asks for
+  // nothing (so a stale record must not show); only an ABSENT field (a row
+  // from before the derived field existed) falls back to the record.
+  const req = parseRequirement(
+    task.issuePlacementRequirement !== undefined
+      ? task.issuePlacementRequirement
+      : task.placementRequirement,
+  );
   if (req) {
     const parts: string[] = [];
     if (req.platform) parts.push(req.platform);

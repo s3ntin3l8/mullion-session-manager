@@ -606,7 +606,9 @@ export async function dispatchClaimedTask(
       project: placementProject,
       target: requirement,
       unattended: true,
-      requestedBy: "the task's requirement",
+      // Same words as the Details panel's preview, so the recorded placement
+      // reason names the source the operator was shown.
+      requestedBy: task.hostOverride !== null ? "the task's host choice" : "the task's requirement",
       requiredAgent,
       ...TASK_LAUNCH_NEEDS,
     });

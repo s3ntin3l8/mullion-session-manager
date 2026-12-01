@@ -273,6 +273,22 @@ describe("hasRemoteHosts / describeTaskHost (#2236)", () => {
       )?.label,
     ).toBe("needs darwin");
   });
+
+  it("a live issue with no requirement hides the last claim's stale record", () => {
+    expect(
+      describeTaskHost(
+        {
+          sessionId: null,
+          placementRequirement: '{"platform":"linux"}',
+          issuePlacementRequirement: null,
+        },
+        null,
+        { hostId: "local", placement: "pinned" },
+        [local, mini],
+        true,
+      )?.label,
+    ).toBe("pinned · this machine");
+  });
 });
 
 // Issue #2238 — once a project spans hosts, a local session gets a badge too.

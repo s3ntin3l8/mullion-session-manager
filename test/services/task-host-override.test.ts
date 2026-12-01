@@ -185,7 +185,9 @@ describe("a task's host choice (hostOverride)", () => {
         const outcome = await claimAndDispatch(app, task.id);
 
         expect(outcome, JSON.stringify(outcome)).toMatchObject({ ok: true });
-        expect((await sessionOf(app, task.id))?.hostId).toBe(mac);
+        const session = await sessionOf(app, task.id);
+        expect(session?.hostId).toBe(mac);
+        expect(session?.placementReason).toContain("at the task's host choice");
         expect(getTask(app, task.id).placementRequirement).toBe(JSON.stringify({ hostId: mac }));
       } finally {
         await app.close();
