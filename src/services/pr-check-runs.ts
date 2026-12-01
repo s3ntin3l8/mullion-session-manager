@@ -11,12 +11,13 @@
 // This is the same shape as the Workflow Runs path's `runsAnswered` flag
 // (the `warnUnstableRunsUnreadable` helper in task-reconciler.ts): the
 // lookup says whether GitHub answered, and the CALLER decides what an
-// unanswered lookup means. Four callers share it — the unstable-PR path
+// unanswered lookup means. Five callers share it — the unstable-PR path
 // (which holds the PR either way and only changes what the operator is
 // told), the blocked-PR path (#2971, which names a stuck non-Actions status
 // only from a list it actually read), the red-CI return (which stands down on
 // an unanswered lookup, exactly as it stood down on the old empty-list
-// answer) and auto-approve's CI gate (which holds the approval on one).
+// answer), auto-approve's CI gate (which holds the approval on one) and the
+// red-CI park release (`releaseGreenRedCiPark`, which keeps the park on one).
 //
 // The warning is throttled the same way — once per task per hour — because
 // this runs on every sweep tick (30s by default) and an unstable PR that
