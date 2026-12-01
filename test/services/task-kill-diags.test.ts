@@ -137,6 +137,21 @@ describe("killDiags git status (#3554)", () => {
     await app.close();
   });
 
+  it("keeps the scrollback when the git read outlasts the diagnostics budget", async () => {
+    const work = initRepo();
+    const { app, task, sessionRow, backend } = await setup(work);
+    const hostGit = await import("../../src/services/host-git.js");
+    vi.spyOn(hostGit, "resolveHostGitStatus").mockImplementation(() => new Promise(() => {}));
+
+    const started = Date.now();
+    const text = await killDiags(app, task, sessionRow, backend as never, new Date(), 80);
+
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(text).toContain("worker finished the turn");
+    expect(text).toContain("Git status: unavailable (worktree or host not reachable)");
+    await app.close();
+  });
+
   it("says git status was not collected when the task has no worktree", async () => {
     const { app, task, sessionRow, backend } = await setup(null);
     const hostGit = await import("../../src/services/host-git.js");

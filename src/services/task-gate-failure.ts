@@ -51,6 +51,18 @@ async function readDiagnosticGitStatus(
         },
       };
     }
+    // `unsupported` is an old agent, `busy` is a full channel, and a path that
+    // is not a repo comes back `ok` with a null status. None of those is a
+    // proven network failure; the copy stays "unreachable" and the log says
+    // which one it was.
+    app.log.warn(
+      {
+        taskId: task.id,
+        worktreePath: task.worktreePath,
+        reason: status.ok ? "empty" : status.reason,
+      },
+      "task reconcile: git status unavailable for failure diagnostics",
+    );
   } catch (err) {
     app.log.warn(
       { err, taskId: task.id, worktreePath: task.worktreePath },
@@ -63,9 +75,10 @@ async function readDiagnosticGitStatus(
 /**
  * Diagnostic snapshot for a task about to be failed WITH its live session
  * killed (budget exceeded): the scrollback dies with the PTY, so it is read
- * first. Strictly best-effort — any error or a timeout yields `null` (logged
- * at warn) and must never stop the caller from failing the task or killing
- * the session.
+ * first. Strictly best-effort — a scrollback error, or a timeout before that
+ * tail is in hand, yields `null` (logged at warn) and must never stop the
+ * caller from failing the task or killing the session. A git-status read that
+ * outlasts whatever budget is left is dropped; the tail is still returned.
  */
 export async function killDiags(
   app: FastifyInstance,
@@ -76,22 +89,44 @@ export async function killDiags(
   timeoutMs: number = KILL_DIAGNOSTICS_TIMEOUT_MS,
 ): Promise<string | null> {
   let timer: NodeJS.Timeout | undefined;
+  const started = Date.now();
+  // Started alongside the scrollback so a slow status read spends the same
+  // budget instead of running after it. A git read that outlasts the budget
+  // degrades to "unreachable"; it must not discard the scrollback already in
+  // hand — that tail dies with the PTY the caller is about to kill.
+  const gitPromise = readDiagnosticGitStatus(app, task);
   try {
-    const collect = (async () => {
+    const prelude = (async () => {
       const scrollback = await collectRenderedScrollbackTail(backend, session.id);
       const events = collectRecentEvents(app, session.id);
-      const git = await readDiagnosticGitStatus(app, task);
-      return formatFailureDiagnostics(task, { scrollback, events, salvage: null, ...git }, now);
+      return { scrollback, events };
     })();
     // A late rejection after the timeout wins the race must not go unhandled.
-    collect.catch(() => {});
+    prelude.catch(() => {});
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
         () => reject(new Error(`diagnostics read timed out after ${timeoutMs}ms`)),
         timeoutMs,
       );
     });
-    return await Promise.race([collect, timeout]);
+    const { scrollback, events } = await Promise.race([prelude, timeout]);
+    clearTimeout(timer);
+    timer = undefined;
+    const remaining = timeoutMs - (Date.now() - started);
+    const unreachable = {
+      gitStatus: null,
+      gitStatusUnavailableReason: "unreachable" as const,
+    };
+    const git =
+      remaining <= 0
+        ? unreachable
+        : await Promise.race([
+            gitPromise,
+            new Promise<typeof unreachable>((resolve) => {
+              timer = setTimeout(() => resolve(unreachable), remaining);
+            }),
+          ]);
+    return formatFailureDiagnostics(task, { scrollback, events, salvage: null, ...git }, now);
   } catch (err) {
     app.log.warn(
       { err, taskId: task.id, sessionId: session.id },
