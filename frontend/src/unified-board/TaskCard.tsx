@@ -546,8 +546,10 @@ export function TaskCard({
         </div>
       )}
       {/* D5 — a Failed column of several identical-looking cards conveys
-          nothing on its own; the reason is the one thing worth a glance. */}
-      {task.status === "failed" && task.failureReason && (
+          nothing on its own; the reason is the one thing worth a glance.
+          A quota-exhausted task says so on its own line below instead: its
+          reason embeds the provider's full error text. */}
+      {task.status === "failed" && task.failureReason && !isQuotaExhausted(task) && (
         <div className="task-card-failure-reason" title={task.failureReason}>
           <WarningTriangleIcon size={11} />
           {task.failureReason}
@@ -557,7 +559,9 @@ export function TaskCard({
           host, a worktree git cannot cut, a required host that is not
           eligible yet) is still retried, so this is a waiting notice, not the
           terminal failure above. Cleared when the task dispatches. */}
-      {/* #2940 — parked until the provider's usage limit resets; resumes by itself. */}
+      {/* #2940 — parked until the provider's usage limit resets; resumes by itself.
+          The provider's own text (often several repeated sentences) stays in
+          the tooltip: the card line already says everything a glance needs. */}
       {isRateLimitParked(task) && task.rateLimitUntil && (
         <div
           className="task-card-dispatch-reason"
@@ -565,15 +569,17 @@ export function TaskCard({
         >
           <ClockIcon size={11} />
           Rate limited · resumes {rateLimitResumeText(task.rateLimitUntil)}
-          {task.rateLimitMessage && `: ${task.rateLimitMessage}`}
         </div>
       )}
-      {/* #3234 — the quota resets beyond the park limit: failed, with the reset. */}
+      {/* #3234 — the quota resets beyond the park limit: failed, with the reset.
+          The tooltip is the full reason (provider text and the park limit). */}
       {isQuotaExhausted(task) && (
-        <div className="task-card-dispatch-reason" title={task.failureReason ?? undefined}>
+        <div
+          className="task-card-dispatch-reason"
+          title={task.failureReason ?? task.rateLimitMessage ?? undefined}
+        >
           <ClockIcon size={11} />
           {quotaExhaustedText(task)}
-          {task.rateLimitMessage && `: ${task.rateLimitMessage}`}
         </div>
       )}
       {task.status === "claimed" && task.failureReason && (
