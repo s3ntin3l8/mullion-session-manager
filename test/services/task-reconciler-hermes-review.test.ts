@@ -719,6 +719,121 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         });
       });
 
+      describe("an approved head the existing pull request does not carry (#3385)", () => {
+        const BRANCH = "mullion/task-approved-head";
+
+        function pinAhead(tip: string): void {
+          gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) =>
+            Promise.resolve(ref === `refs/heads/${BRANCH}` ? tip : null)) as never);
+          gitRefsMocks.isAncestorOf.mockResolvedValue(true);
+        }
+
+        afterEach(() => {
+          gitRefsMocks.resolveCommitSha
+            .mockReset()
+            .mockImplementation(gitRefsMocks.real.resolveCommitSha as never);
+          gitRefsMocks.isAncestorOf
+            .mockReset()
+            .mockImplementation(gitRefsMocks.real.isAncestorOf as never);
+          mockOpenDraftPRForTask.mockReset();
+        });
+
+        it("pushes a session-reviewed task whose branch is strictly ahead of the pull request", async () => {
+          const app = await buildApp();
+          const taskId = await createHermesTask(app, {
+            branchName: BRANCH,
+            reviewAgent: "codex",
+            workflowApprovedSha: "a".repeat(40),
+          });
+          const task = await getTask(app, taskId);
+          const session = await app.inject({
+            method: "POST",
+            url: "/api/sessions",
+            payload: { projectId: task.projectId, command: "bash" },
+          });
+          app.db
+            .update(tasks)
+            .set({ reviewSessionId: session.json().id as number })
+            .where(eq(tasks.id, taskId))
+            .run();
+          pinAhead("tip-session");
+          mockOpenDraftPRForTask.mockResolvedValue({
+            ok: true,
+            prUrl: "https://x/pull/9",
+            prNumber: 9,
+          });
+
+          await reconcileTasks(app);
+
+          expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(1);
+          expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+          await app.close();
+        });
+
+        it("does not push a session-reviewed task that is behind the pull request", async () => {
+          const app = await buildApp();
+          const taskId = await createHermesTask(app, {
+            branchName: BRANCH,
+            reviewAgent: "codex",
+            workflowApprovedSha: "a".repeat(40),
+          });
+          const task = await getTask(app, taskId);
+          const session = await app.inject({
+            method: "POST",
+            url: "/api/sessions",
+            payload: { projectId: task.projectId, command: "bash" },
+          });
+          app.db
+            .update(tasks)
+            .set({ reviewSessionId: session.json().id as number })
+            .where(eq(tasks.id, taskId))
+            .run();
+          // Unequal, but the tip is an ancestor of the pull request head.
+          // A plain inequality would push; the force-with-lease must not.
+          gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) => {
+            if (ref === `refs/heads/${BRANCH}`) return Promise.resolve("tip-behind");
+            if (ref === "sha1") return Promise.resolve("sha1");
+            return Promise.resolve(null);
+          }) as never);
+          gitRefsMocks.isAncestorOf.mockImplementation(((
+            _cwd: string,
+            ancestor: string,
+            child: string,
+          ) => Promise.resolve(ancestor === "tip-behind" && child === "sha1")) as never);
+
+          await reconcileTasks(app);
+
+          expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
+          await app.close();
+        });
+
+        it("pushes a task whose Hermes run has already ended when the branch is strictly ahead", async () => {
+          const app = await buildApp();
+          const taskId = await createDispatchedTask(app, {
+            branchName: BRANCH,
+            reviewRunIngestedId: "run_1",
+            workflowApprovedSha: "b".repeat(40),
+          });
+          pinAhead("tip-hermes-ended");
+          mockOpenDraftPRForTask.mockResolvedValue({
+            ok: true,
+            prUrl: "https://x/pull/9",
+            prNumber: 9,
+          });
+
+          await reconcileTasks(app);
+
+          expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(1);
+          expect(mockPollTaskReview).not.toHaveBeenCalled();
+          expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+          // The run reviewed the old pull request head. The push drops that
+          // handle so the next dispatch reviews the tip, and auto-approve
+          // cannot spend the old verdict on it.
+          expect((await getTask(app, taskId)).reviewRunId).toBeNull();
+          await app.close();
+        });
+      });
+
       it("keys a re-entry into reviewing at the same head differently, but a retry within one entry the same", async () => {
         const app = await buildApp();
         const t0 = new Date(Date.now() - 60_000);

@@ -11,6 +11,7 @@ import { killSession } from "./session-lifecycle.js";
 import { sweepTaskSessions } from "./task-orphan-sessions.js";
 import { repairExited, resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
 import { holdForUnpushedHead, setBounded } from "./task-unpushed-hold.js";
+import { retryUnpushedExistingPrs } from "./task-unpushed-pr.js";
 import { detectReviewStall, type ReviewStallReason } from "./task-review-stall.js";
 import {
   healUntrackedLocalSession,
@@ -4372,6 +4373,13 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
   // needs to keep being retried regardless of whether anything is currently
   // claimed/in_progress.
   await retryStrandedDraftPRs(app);
+  // #3385 — a reviewing task that already has a PR, once a session review is
+  // attached or its Hermes run has ended, is invisible to the sweep above and
+  // to the pre-dispatch hold. An approved workflow change still has to be pushed.
+  await retryUnpushedExistingPrs(app, {
+    backoff: draftPrRetryBackoff,
+    push: (task, project) => maybeOpenDraftPR(app, task, project),
+  });
   // Same independence reasoning again — a "done" task with a merge
   // outstanding needs to keep being retried regardless of what's currently
   // claimed/in_progress.
