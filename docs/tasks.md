@@ -635,11 +635,16 @@ The strip is on every layout, phone included.
   sits in, not repeated on the card. The task the detail view is showing is
   ringed.
 - A **host chip** on the card and in the task detail says where the task will run
-  (`pinned · <host>`, `auto`, `needs <platform / host>` from its `Platform:` /
-  `Host:` lines, or `on <host>` / `on this machine` once a worker session exists). It is read from
-  data already on the task, its worker session and its project, never from
-  the placement-preview endpoint, and is absent on an install with no remote
-  hosts.
+  (`chosen · <host>` for a host picked in the task's Details, `needs <platform / host>`
+  from its `Platform:` / `Host:` lines, `pinned · <host>` or `auto` from the
+  project's placement mode, or `on <host>` / `on this machine` once a worker
+  session exists). The card reads it from data already on the task, its worker
+  session and its project, and it is absent on an install with no remote hosts.
+  Before a claim, the Details panel's **Host** row also asks
+  `GET /api/tasks/:id/placement-preview` where the worker would land right now
+  (`→ <host>`, or "waits for a host" / "no eligible host", with the reason as
+  its tooltip) — the same placement the claim runs, as a read. It is a reading
+  of the fleet _now_: load can move it before the claim happens.
 - A `reviewing` task whose last review **approved** (and whose findings are
   ingested) shows a status strip — "Round N · approved, needs your approval",
   or "approved, auto-approving once CI is green" when the project
@@ -1237,6 +1242,17 @@ Host: 3f2a9c1e-…
     the issue), and nothing is run on a host where it would just break. Fix the
     host (register it, add the project's path on it), then move the task back to
     `ready`.
+- **Choosing the host in the task's Details.** **Edit** on a task that has not
+  been claimed yet (backlog, ready, failed — the same rule as its agents)
+  offers a **Host** picker. A failed task that still has a branch is the
+  exception: its Retry resumes that branch on the host it ran on, so it offers
+  no picker (start it fresh to place it anew). A chosen host (`hostOverride`
+  on the task, `PATCH /api/tasks/:id`) takes the place of the issue's `Host:`
+  line; its
+  `Platform:` and `Capability:` lines still apply, so a choice that cannot meet
+  them is refused naming both. It is the same hard requirement as `Host:`: the
+  host has to be eligible, and the task waits or is refused exactly as above.
+  "Project default" clears it. Deleting the host clears it too.
 - The chosen host runs the whole task: the worktree is cut and the base ref
   resolved there, and the reviewer, the rebase worker and Retry join the
   worker's host. The requirement is recorded on the task

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api, normalizeAgentId } from "../api/index.js";
-import type { Launcher, Task } from "../api/index.js";
+import type { Launcher, Task, TaskPlacementPreview } from "../api/index.js";
 import { commandToBinary } from "../cliLogos.js";
 import { useAsyncData } from "../hooks/useAsyncData.js";
-import { describeTaskHost } from "../lib/hostBadge.js";
+import { describeTaskHost, hasRemoteHosts, hostDisplayName } from "../lib/hostBadge.js";
 import { resolvedDefaultModel } from "../lib/taskModelDefault.js";
 import { commandModelCli } from "../models/modelCatalogs.js";
 import {
@@ -67,6 +67,7 @@ export function TaskAgents({ task }: { task: Task }) {
   const toggled = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [launchers, setLaunchers] = useState<Launcher[]>([]);
+  const [preview, setPreview] = useState<TaskPlacementPreview | null>(null);
 
   const editable = isAgentConfigEditable(task);
   const unfolded = open && editable;
@@ -90,13 +91,34 @@ export function TaskAgents({ task }: { task: Task }) {
   );
 
   const project = projects?.find((p) => p.id === task.projectId);
-  const host = describeTaskHost(
-    task,
-    workerSession,
-    project?.hostId,
-    hosts ?? [],
-    sessionsLoaded,
-  ) ?? {
+  const fleet = hosts ?? [];
+  const multiHost = hasRemoteHosts(fleet);
+  // A failed task with a branch is retried on the host it ran on (its branch
+  // lives there), so a host choice and a fresh-claim preview would both be
+  // wrong for it — services/task-config-edit.ts's hostChoiceApplies.
+  const hostChoosable = editable && (task.status !== "failed" || task.branchName === null);
+  // Before a claim, ask the backend where the worker would land RIGHT NOW: the
+  // same placement the claim runs. Re-asked whenever an input to it changes.
+  useAsyncData(
+    () => api.taskPlacementPreview(task.id),
+    setPreview,
+    () => setPreview(null),
+    [
+      task.id,
+      task.hostOverride,
+      task.body,
+      task.agent,
+      task.reviewAgent,
+      project?.hostId,
+      project?.placement,
+      project?.hostCwds,
+      project?.placementConstraints,
+      project?.defaultAgent,
+      project?.defaultReviewAgent,
+    ],
+    { enabled: hostChoosable && multiHost, onStart: () => setPreview(null) },
+  );
+  const host = describeTaskHost(task, workerSession, project, hosts ?? [], sessionsLoaded) ?? {
     label: "this machine",
     detailsLabel: "this machine",
     title: "Runs on this machine",
@@ -139,6 +161,46 @@ export function TaskAgents({ task }: { task: Task }) {
     ? `${task.issueReviewAgent === "none" ? "None (disabled)" : task.issueReviewAgent} (from issue)`
     : `Project default (${projectDefaultReviewAgent === "none" ? "None" : projectDefaultReviewAgent})`;
 
+  const hostSource: Source = task.hostOverride
+    ? "task"
+    : task.issuePlacementRequirement
+      ? "issue"
+      : "default";
+  const unsetHostLabel = task.issuePlacementRequirement
+    ? "From the issue"
+    : project?.placement === "auto"
+      ? "Project default (auto)"
+      : `Project default (${hostDisplayName(project?.hostId ?? "local", fleet)})`;
+  const hostOptions = [
+    { value: UNSET_AGENT, label: unsetHostLabel },
+    ...fleet
+      .filter((h) => !h.approvalPending || h.id === task.hostOverride)
+      .map((h) => ({ value: h.id, label: hostDisplayName(h.id, fleet) })),
+  ];
+  // The host the row's label already names (a chosen or pinned host), so the
+  // preview's "→ host" is shown only when it adds something: auto, an issue
+  // requirement, or a claim that would not start.
+  const labelHostId =
+    task.hostOverride ??
+    (!task.issuePlacementRequirement && project && project.placement !== "auto"
+      ? project.hostId
+      : null);
+  const previewText =
+    preview === null
+      ? null
+      : preview.hostId !== null
+        ? preview.hostId === labelHostId
+          ? null
+          : `→ ${hostDisplayName(preview.hostId, fleet)}`
+        : preview.wouldWait
+          ? "waits for a host"
+          : "no eligible host";
+  // Placement reasons name hosts by id; a remote host's id is a UUID.
+  const previewReason = (preview?.reason ?? "").replace(
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
+    (id) => hostDisplayName(id, fleet),
+  );
+
   const save = async (patch: Parameters<typeof updateTask>[1]) => {
     setError(null);
     try {
@@ -180,7 +242,24 @@ export function TaskAgents({ task }: { task: Task }) {
             <SourceTag source={sourceOf(task.reviewAgent, task.issueReviewAgent)} />
           </dd>
           <dt>Host</dt>
-          <dd title={host.title}>{host.detailsLabel ?? host.label}</dd>
+          <dd title={host.title}>
+            {host.detailsLabel ?? host.label}
+            {hostChoosable && multiHost && (
+              <>
+                {" "}
+                <SourceTag source={hostSource} />
+                {previewText && (
+                  <span
+                    className="sb-dim sb-host-preview"
+                    title={`If claimed now: ${previewReason}`}
+                  >
+                    {" "}
+                    {previewText}
+                  </span>
+                )}
+              </>
+            )}
+          </dd>
         </dl>
       )}
       {!editable && (
@@ -244,6 +323,36 @@ export function TaskAgents({ task }: { task: Task }) {
               section="reviewer"
               variant="sidebar"
             />
+          )}
+          {multiHost && !hostChoosable && (
+            <>
+              <div className="sb-agent-grp">Host</div>
+              <p className="sb-dim sb-agent-hint">
+                Its retry resumes the branch on the host it ran on. Start it fresh to place it anew.
+              </p>
+            </>
+          )}
+          {multiHost && hostChoosable && (
+            <>
+              <div className="sb-agent-grp">Host</div>
+              <div className="sb-agent-fld">
+                <span className="sb-agent-lbl">Runs on</span>
+                <Dropdown
+                  small
+                  ariaLabel="Host"
+                  value={task.hostOverride ?? UNSET_AGENT}
+                  onChange={(val) => save({ hostOverride: val === UNSET_AGENT ? null : val })}
+                  options={hostOptions}
+                />
+              </div>
+              {preview && (
+                <p className="sb-dim sb-agent-hint" role="status">
+                  {preview.hostId !== null
+                    ? `If claimed now: ${hostDisplayName(preview.hostId, fleet)}.`
+                    : `If claimed now: ${preview.wouldWait ? "it waits for a host" : "it would be refused"} — ${previewReason}.`}
+                </p>
+              )}
+            </>
           )}
           {error && <ErrorText>{error}</ErrorText>}
           <div className="sb-agent-done">

@@ -1,17 +1,32 @@
 import type { FastifyInstance } from "fastify";
 import { issueDirectiveAgents } from "./task-agent-resolve.js";
+import {
+  parsePlacementRequirement,
+  serializePlacementRequirement,
+} from "./task-placement-resolve.js";
 import { MAX_WORKER_NUDGES, nudgesThisSpell } from "./task-nudge.js";
 import { withPrTitleFallback } from "./task-pr-title-fallback.js";
 
 // Derived fields layered onto a task row by routes/tasks.ts.
 
 // The task detail dropdowns' view of the issue body's `Agent:` /
-// `ReviewAgent:` directives, computed with the resolvers' own parsing.
+// `ReviewAgent:` directives, computed with the resolvers' own parsing — and
+// its `Platform:` / `Host:` / `Capability:` requirement, which the claim only
+// records on `placementRequirement` once it runs, so a not-yet-started task's
+// Host row can say what it will need.
 export function withIssueDirectives<T extends { body: string | null }>(
   app: FastifyInstance,
   row: T,
-): T & { issueAgent: string | null; issueReviewAgent: string | null } {
-  return { ...row, ...issueDirectiveAgents(app, row.body) };
+): T & {
+  issueAgent: string | null;
+  issueReviewAgent: string | null;
+  issuePlacementRequirement: string | null;
+} {
+  return {
+    ...row,
+    ...issueDirectiveAgents(app, row.body),
+    issuePlacementRequirement: serializePlacementRequirement(parsePlacementRequirement(row.body)),
+  };
 }
 
 // #3179 — the continuation nudges of the CURRENT in_progress spell, for the

@@ -909,6 +909,7 @@ export type {
   BundleSyncCliFieldStatus,
   BundleSyncCliAgentsStatus,
   PlacementConstraints,
+  TaskPlacementPreview,
   IssueComment,
   GitHubAppStatus,
   BridgeSummary,
@@ -1585,6 +1586,16 @@ export interface Task {
   // `Platform:` / `Host:` lines, resolved at dispatch. `null` = no requirement.
   // Rendered as the card/drawer host chip when the task has no worker session yet.
   placementRequirement: string | null;
+  // The host chosen for this task in its Details panel (a host id), editable
+  // until a worker claims it; it replaces the issue body's `Host:` line at
+  // claim. null = no choice. Optional so the partial task fixtures (which
+  // predate the column) still type-check.
+  hostOverride?: string | null;
+  // Server-computed from the issue body's `Platform:` / `Host:` /
+  // `Capability:` lines, same JSON as `placementRequirement` — which the claim
+  // only records once it runs, so this is what a not-yet-started task needs.
+  // Optional for the same fixture reason.
+  issuePlacementRequirement?: string | null;
   // #3194 — the host a QUEUED RETRY is waiting for: its worker's host, whose
   // preserved branch the retry resumes. Set while the retry waits (the
   // original host is offline and the branch is not on origin); null when the

@@ -873,7 +873,15 @@ describe("UnifiedBoard task columns", () => {
       expect(hostChip()).toHaveTextContent("pinned · mac-mini");
     });
 
-    it("shows 'auto' for a local project with remote hosts available", () => {
+    it("shows a project pinned to this machine as pinned, not auto", () => {
+      hosts = [makeHost({ id: "local", name: "local" }), makeHost({ id: "h1", name: "mac-mini" })];
+      tasks = [makeTask({ id: 1, status: "ready" })];
+      render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+      expect(hostChip()).toHaveTextContent("pinned · this machine");
+    });
+
+    it("shows 'auto' for an auto-placed project with remote hosts available", () => {
+      projects = [makeProject({ id: 1, name: "demo", placement: "auto" })];
       hosts = [makeHost({ id: "local", name: "local" }), makeHost({ id: "h1", name: "mac-mini" })];
       tasks = [makeTask({ id: 1, status: "ready" })];
       render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);

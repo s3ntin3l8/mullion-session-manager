@@ -405,3 +405,25 @@ export type * from "./api-types/projects.js";
 export type * from "./api-types/sessions.js";
 export type * from "./api-types/settings.js";
 export type * from "./api-types/storage.js";
+
+// GET /api/tasks/:id/placement-preview — where a task's worker would run if it
+// were claimed right now (src/services/task-placement-preview.ts).
+export interface TaskPlacementPreview {
+  /** The host the worker would land on, or null when the claim would be held or refused. */
+  hostId: string | null;
+  /** Why — the placement's own reason, or the refusal's. */
+  reason: string;
+  /** What decided it: the operator's host choice, the issue body, or the project. */
+  source: "override" | "issue" | "project";
+  /** The project's placement mode (the answer for `source: "project"`). */
+  placement: "pinned" | "auto";
+  /** The requirement the claim would place with (services/placement.ts's PlacementTarget). */
+  requirement: {
+    hostId?: string;
+    platform?: string;
+    capabilities?: string[];
+    unknownCapabilities?: string[];
+  } | null;
+  /** True when the claim would wait for a host rather than fail. */
+  wouldWait?: boolean;
+}

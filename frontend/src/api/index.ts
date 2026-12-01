@@ -132,6 +132,7 @@ export type {
   Host,
   HostCapacityReport,
   PlacementPreview,
+  TaskPlacementPreview,
   PlacementConstraints,
   PreProvision,
   MaterializeStatus,

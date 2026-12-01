@@ -3,6 +3,7 @@ import {
   parsePlacementRequirement,
   serializePlacementRequirement,
   describeRequirementSource,
+  effectivePlacementRequirement,
 } from "../../src/services/task-placement-resolve.js";
 
 // Issue #1954 — `Platform:` / `Host:` in an issue body, with the same matching
@@ -115,6 +116,44 @@ describe("serializePlacementRequirement", () => {
     expect(serializePlacementRequirement({ platform: "darwin" })).toBe('{"platform":"darwin"}');
     expect(serializePlacementRequirement({ hostId: "h1", platform: "darwin" })).toBe(
       '{"hostId":"h1","platform":"darwin"}',
+    );
+  });
+});
+
+describe("effectivePlacementRequirement", () => {
+  it("is the issue body's requirement when no host was chosen", () => {
+    expect(effectivePlacementRequirement({ body: "Platform: darwin", hostOverride: null })).toEqual(
+      { platform: "darwin" },
+    );
+    expect(effectivePlacementRequirement({ body: "Build it.", hostOverride: null })).toBeNull();
+  });
+
+  it("puts the chosen host in place of the body's Host: line, keeping the rest", () => {
+    expect(
+      effectivePlacementRequirement({
+        body: "Host: other\nPlatform: Darwin\nCapability: xcode",
+        hostOverride: "mac",
+      }),
+    ).toEqual({ hostId: "mac", platform: "darwin", capabilities: ["xcode"] });
+    expect(effectivePlacementRequirement({ body: null, hostOverride: "mac" })).toEqual({
+      hostId: "mac",
+    });
+  });
+});
+
+describe("describeRequirementSource", () => {
+  it("names the issue lines without a host choice", () => {
+    expect(describeRequirementSource({ hostId: "h", platform: "darwin" })).toBe(
+      "the `Host:` and `Platform:` lines in its issue body",
+    );
+  });
+
+  it("names the Details panel for a chosen host, and the body for the rest", () => {
+    expect(describeRequirementSource({ hostId: "h" }, "h")).toBe(
+      "the host chosen in its Details panel",
+    );
+    expect(describeRequirementSource({ hostId: "h", platform: "darwin" }, "h")).toBe(
+      "the host chosen in its Details panel and the `Platform:` line in its issue body",
     );
   });
 });

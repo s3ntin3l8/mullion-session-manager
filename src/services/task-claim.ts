@@ -31,7 +31,7 @@ import {
 } from "./placement.js";
 import {
   describeRequirementSource,
-  parsePlacementRequirement,
+  effectivePlacementRequirement,
   serializePlacementRequirement,
 } from "./task-placement-resolve.js";
 import { decideRetryHost } from "./task-retry-host.js";
@@ -339,7 +339,7 @@ const BLOCKED_HOLD_RECHECK_MS = 5 * 60 * 1000;
 // Issue #2569 — what every Task Master worker launch needs of its host: a
 // worktree and an initial prompt tied to the task. Placement skips a host
 // whose agent is known to lack them; the launch gate refuses the rest.
-const TASK_LAUNCH_NEEDS = {
+export const TASK_LAUNCH_NEEDS = {
   requiredOperations: ["sessions", "git-worktrees"],
   requiredLaunchOptions: ["initialPrompt", "taskId"],
 } as const;
@@ -518,7 +518,7 @@ export async function dispatchClaimedTask(
   // usual load scoring among the matches), works for a `pinned` project too,
   // and is REFUSED, with a recorded reason, when nothing matches. A task with
   // no requirement is decided exactly as before.
-  const requirement = parsePlacementRequirement(task.body);
+  const requirement = effectivePlacementRequirement(task);
   const requirementJson = serializePlacementRequirement(requirement);
   const placementProject = {
     hostId: project.hostId,
@@ -606,12 +606,14 @@ export async function dispatchClaimedTask(
       project: placementProject,
       target: requirement,
       unattended: true,
-      requestedBy: "the task's requirement",
+      // Same words as the Details panel's preview, so the recorded placement
+      // reason names the source the operator was shown.
+      requestedBy: task.hostOverride !== null ? "the task's host choice" : "the task's requirement",
       requiredAgent,
       ...TASK_LAUNCH_NEEDS,
     });
     if (!targeted.ok && targeted.transient) {
-      const requires = `this task requires ${describeTarget(requirement)} (from ${describeRequirementSource(requirement)})`;
+      const requires = `this task requires ${describeTarget(requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)})`;
       return holdClaim(
         targeted.unreadable
           ? `${requires}, but the hosts could not be checked just now. It will be tried again shortly.`
@@ -621,7 +623,7 @@ export async function dispatchClaimedTask(
     }
     if (!targeted.ok) {
       return refuseClaim(
-        `this task requires ${describeTarget(requirement)} (from ${describeRequirementSource(requirement)}), ` +
+        `this task requires ${describeTarget(requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)}), ` +
           "but no eligible host matches: a host " +
           "has to be online, not parked, report its capacity, and have a path for this project " +
           `(Edit project → Also lives on), and have the agent CLIs the task needs. Placement said: ${targeted.detail}. ` +
@@ -1265,7 +1267,7 @@ export async function dispatchQueuedRetry(
   // Issue #1954 — the task's `Platform:` / `Host:` / `Capability:`
   // requirement. A requirement is a HARD one on every path (the issue's
   // review focus): a retry never lands on a host that does not satisfy it.
-  const requirement = parsePlacementRequirement(task.body);
+  const requirement = effectivePlacementRequirement(task);
   const requirementJson = serializePlacementRequirement(requirement);
 
   // Issue #1724 — the host the task's worker ran on, which is where its

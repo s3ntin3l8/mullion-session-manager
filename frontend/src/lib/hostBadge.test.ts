@@ -116,7 +116,7 @@ describe("hasRemoteHosts / describeTaskHost (#2236)", () => {
       describeTaskHost(
         { sessionId: null, placementRequirement: '{"platform":"darwin"}' },
         null,
-        "x",
+        { hostId: "x", placement: "pinned" },
         [local],
         true,
       ),
@@ -127,7 +127,7 @@ describe("hasRemoteHosts / describeTaskHost (#2236)", () => {
     const chip = describeTaskHost(
       { sessionId: null, placementRequirement: '{"platform":"darwin"}' },
       { resolvedHostId: "mac-mini", placementReason: null },
-      "local",
+      { hostId: "local", placement: "pinned" },
       [local, mini],
       true,
     );
@@ -139,7 +139,7 @@ describe("hasRemoteHosts / describeTaskHost (#2236)", () => {
       describeTaskHost(
         { sessionId: null, placementRequirement: null },
         { resolvedHostId: "local", placementReason: null },
-        "local",
+        { hostId: "local", placement: "pinned" },
         [local, mini],
         true,
       )?.label,
@@ -150,7 +150,7 @@ describe("hasRemoteHosts / describeTaskHost (#2236)", () => {
     const chip = describeTaskHost(
       { sessionId: 42, placementRequirement: '{"platform":"darwin"}' },
       undefined,
-      "mac-mini",
+      { hostId: "mac-mini", placement: "pinned" },
       [local, mini],
       true,
     );
@@ -162,7 +162,7 @@ describe("hasRemoteHosts / describeTaskHost (#2236)", () => {
     const chip = describeTaskHost(
       { sessionId: null, placementRequirement: '{"hostId":"gone","platform":"linux"}' },
       null,
-      "local",
+      { hostId: "local", placement: "pinned" },
       [local, mini],
       true,
     );
@@ -174,7 +174,7 @@ describe("hasRemoteHosts / describeTaskHost (#2236)", () => {
       describeTaskHost(
         { sessionId: null, placementRequirement: raw },
         null,
-        "local",
+        { hostId: "local", placement: "pinned" },
         [local, mini],
         true,
       )?.label;
@@ -188,7 +188,7 @@ describe("hasRemoteHosts / describeTaskHost (#2236)", () => {
         describeTaskHost(
           { sessionId: null, placementRequirement: raw },
           null,
-          "local",
+          { hostId: "local", placement: "auto" },
           [local, mini],
           true,
         )?.label,
@@ -201,7 +201,7 @@ describe("hasRemoteHosts / describeTaskHost (#2236)", () => {
       describeTaskHost(
         { sessionId: null, placementRequirement: null },
         null,
-        "mac-mini",
+        { hostId: "mac-mini", placement: "pinned" },
         [local, mini],
         true,
       )?.label,
@@ -215,6 +215,79 @@ describe("hasRemoteHosts / describeTaskHost (#2236)", () => {
         true,
       )?.label,
     ).toBe("auto");
+  });
+
+  it("a project pinned to this machine reads as pinned, not auto", () => {
+    expect(
+      describeTaskHost(
+        { sessionId: null, placementRequirement: null },
+        null,
+        { hostId: "local", placement: "pinned" },
+        [local, mini],
+        true,
+      ),
+    ).toMatchObject({ label: "pinned · this machine" });
+  });
+
+  it("a project placed automatically reads as auto, even when its own host is remote", () => {
+    expect(
+      describeTaskHost(
+        { sessionId: null, placementRequirement: null },
+        null,
+        { hostId: "mac-mini", placement: "auto" },
+        [local, mini],
+        true,
+      )?.label,
+    ).toBe("auto");
+  });
+
+  it("a host chosen for the task wins over the issue and the project", () => {
+    expect(
+      describeTaskHost(
+        {
+          sessionId: null,
+          placementRequirement: null,
+          hostOverride: "mac-mini",
+          issuePlacementRequirement: '{"platform":"linux"}',
+        },
+        null,
+        { hostId: "local", placement: "pinned" },
+        [local, mini],
+        true,
+      ),
+    ).toMatchObject({ label: "chosen · Mac mini", detailsLabel: "Mac mini" });
+  });
+
+  it("before a claim, the live issue requirement wins over the last claim's record", () => {
+    expect(
+      describeTaskHost(
+        {
+          sessionId: null,
+          placementRequirement: '{"platform":"linux"}',
+          issuePlacementRequirement: '{"platform":"darwin"}',
+        },
+        null,
+        { hostId: "local", placement: "pinned" },
+        [local, mini],
+        true,
+      )?.label,
+    ).toBe("needs darwin");
+  });
+
+  it("a live issue with no requirement hides the last claim's stale record", () => {
+    expect(
+      describeTaskHost(
+        {
+          sessionId: null,
+          placementRequirement: '{"platform":"linux"}',
+          issuePlacementRequirement: null,
+        },
+        null,
+        { hostId: "local", placement: "pinned" },
+        [local, mini],
+        true,
+      )?.label,
+    ).toBe("pinned · this machine");
   });
 });
 

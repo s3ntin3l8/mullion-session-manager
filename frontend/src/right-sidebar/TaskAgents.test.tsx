@@ -6,15 +6,38 @@ import type * as ApiModule from "../api/index.js";
 import type { Host, Project, Session, Task } from "../api/index.js";
 import { makeHost, makeProject, makeSession, makeTask } from "../test/fixtures.js";
 import { TaskAgents } from "./TaskAgents.js";
-import { findDropdownsWithOption, pickDropdownOption } from "../test/dropdown.js";
+import {
+  findDropdownByLabel,
+  findDropdownsWithOption,
+  getDropdownByLabel,
+  pickDropdownOption,
+} from "../test/dropdown.js";
 
 let settings: unknown;
 let projects: Project[];
 let hosts: Host[];
 let sessions: Session[];
 let sessionsLoaded: boolean;
-const { updateTask, listProjectActions } = vi.hoisted(() => ({
+const { updateTask, listProjectActions, taskPlacementPreview } = vi.hoisted(() => ({
   updateTask: vi.fn(async (..._a: unknown[]) => ({})),
+  taskPlacementPreview: vi.fn(
+    async (
+      _id: number,
+    ): Promise<{
+      hostId: string | null;
+      reason: string;
+      source: "override" | "issue" | "project";
+      placement: "pinned" | "auto";
+      requirement: null;
+      wouldWait?: boolean;
+    }> => ({
+      hostId: "local",
+      reason: "pinned to the project's host local",
+      source: "project",
+      placement: "pinned",
+      requirement: null,
+    }),
+  ),
   listProjectActions: vi.fn(async (_id: number) => [
     { id: "agent:claude", title: "Claude Code", kind: "agent" },
     { id: "agent:codex", title: "Codex", kind: "agent" },
@@ -34,7 +57,7 @@ vi.mock("../store/index.js", () => ({
 }));
 vi.mock("../api/index.js", async () => {
   const actual = await vi.importActual<typeof ApiModule>("../api/index.js");
-  return { ...actual, api: { ...actual.api, listProjectActions } };
+  return { ...actual, api: { ...actual.api, listProjectActions, taskPlacementPreview } };
 });
 
 const task = (o: Partial<Task>) => makeTask({ id: 1, projectId: 1, status: "backlog", ...o });
@@ -50,6 +73,7 @@ beforeEach(() => {
   sessionsLoaded = true;
   updateTask.mockClear();
   listProjectActions.mockClear();
+  taskPlacementPreview.mockClear();
 });
 
 describe("TaskAgents", () => {
@@ -91,6 +115,7 @@ describe("TaskAgents", () => {
   });
 
   it("shows automatic placement for an unclaimed task without a requirement", () => {
+    projects = [makeProject({ id: 1, placement: "auto" })];
     render(<TaskAgents task={task({})} />);
     expect(screen.getByText("auto")).toBeInTheDocument();
   });
@@ -143,7 +168,8 @@ describe("TaskAgents", () => {
 
   it("falls back to the project defaults and names Hermes", () => {
     const { rerender } = render(<TaskAgents task={task({})} />);
-    expect(screen.getAllByText("(default)")).toHaveLength(2);
+    // Worker, Reviewer and Host.
+    expect(screen.getAllByText("(default)")).toHaveLength(3);
     expect(screen.getByText(/^codex/)).toBeInTheDocument();
     rerender(<TaskAgents task={task({ reviewAgent: "hermes" })} />);
     expect(screen.getByText(/Hermes/)).toBeInTheDocument();
@@ -263,5 +289,104 @@ describe("TaskAgents", () => {
   it.each(["backlog", "failed"] as const)("is editable while %s", (status) => {
     render(<TaskAgents task={task({ status })} />);
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+  });
+
+  describe("host choice and preview", () => {
+    it("says where an auto project would place the task right now, with hosts named", async () => {
+      projects = [makeProject({ id: 1, placement: "auto" })];
+      hosts = [
+        makeHost({ id: "local", name: "local", isLocal: true }),
+        makeHost({ id: "0cf756ac-e1fa-407f-980f-e82c82fcf5eb", name: "macbook" }),
+      ];
+      taskPlacementPreview.mockResolvedValueOnce({
+        hostId: "0cf756ac-e1fa-407f-980f-e82c82fcf5eb",
+        reason: "least loaded: 0cf756ac-e1fa-407f-980f-e82c82fcf5eb at 0.10 load per core",
+        source: "project",
+        placement: "auto",
+        requirement: null,
+      });
+      render(<TaskAgents task={task({})} />);
+      const arrow = await screen.findByText("→ macbook");
+      expect(arrow).toHaveAttribute(
+        "title",
+        "If claimed now: least loaded: macbook at 0.10 load per core",
+      );
+      expect(taskPlacementPreview).toHaveBeenCalledWith(1);
+    });
+
+    it("does not repeat the pinned host as a preview", async () => {
+      render(<TaskAgents task={task({})} />);
+      expect(screen.getByText("pinned · this machine")).toBeInTheDocument();
+      await vi.waitFor(() => expect(taskPlacementPreview).toHaveBeenCalled());
+      expect(screen.queryByText(/^→/)).toBeNull();
+    });
+
+    it("says the claim would wait when no host can take it", async () => {
+      taskPlacementPreview.mockResolvedValueOnce({
+        hostId: null,
+        reason: "requires host macbook: a matching host is offline",
+        source: "override",
+        placement: "pinned",
+        requirement: null,
+        wouldWait: true,
+      });
+      render(<TaskAgents task={task({ hostOverride: "remote-macbook" })} />);
+      expect(screen.getByTitle("Chosen for this task: runs on macbook")).toHaveTextContent(
+        /^macbook/,
+      );
+      expect(await screen.findByText("waits for a host")).toBeInTheDocument();
+      expect(screen.getByText("(task)")).toBeInTheDocument();
+    });
+
+    it("does not ask for a preview once the task is claimed, or on a local-only install", () => {
+      render(<TaskAgents task={task({ status: "in_progress" })} />);
+      hosts = [makeHost({ id: "local", name: "local", isLocal: true })];
+      render(<TaskAgents task={task({})} />);
+      expect(taskPlacementPreview).not.toHaveBeenCalled();
+    });
+
+    it("saves and clears the chosen host from the editor", async () => {
+      const user = userEvent.setup();
+      taskPlacementPreview.mockResolvedValue({
+        hostId: null,
+        reason:
+          "no eligible host matches host macbook (the project has no checkout on a matching host)",
+        source: "override",
+        placement: "pinned",
+        requirement: null,
+      });
+      const { rerender } = render(<TaskAgents task={task({})} />);
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      pickDropdownOption(
+        await findDropdownByLabel("Project default (this machine)"),
+        "remote-macbook",
+      );
+      expect(updateTask).toHaveBeenCalledWith(1, { hostOverride: "remote-macbook" });
+
+      rerender(<TaskAgents task={task({ hostOverride: "remote-macbook" })} />);
+      expect(
+        await screen.findByText(/If claimed now: it would be refused — no eligible host matches/),
+      ).toBeInTheDocument();
+      pickDropdownOption(getDropdownByLabel("macbook"), "");
+      expect(updateTask).toHaveBeenLastCalledWith(1, { hostOverride: null });
+    });
+
+    it("offers no host choice or preview for a failed task that resumes its branch", async () => {
+      const user = userEvent.setup();
+      render(<TaskAgents task={task({ status: "failed", branchName: "mullion/task-1-x" })} />);
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      expect(screen.getByText(/resumes the branch on the host it ran on/)).toBeInTheDocument();
+      expect(screen.queryByText("Runs on")).toBeNull();
+      expect(taskPlacementPreview).not.toHaveBeenCalled();
+    });
+
+    it("offers the issue's requirement as the default when it has one", async () => {
+      const user = userEvent.setup();
+      render(<TaskAgents task={task({ issuePlacementRequirement: '{"platform":"darwin"}' })} />);
+      expect(screen.getByText("needs darwin")).toBeInTheDocument();
+      expect(screen.getByText("(issue)")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      expect(await findDropdownsWithOption("From the issue")).toHaveLength(1);
+    });
   });
 });

@@ -47,6 +47,7 @@ import {
 } from "../services/task-reconciler.js";
 import { approveWorkflowChange } from "../services/task-workflow-gate.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
+import { taskConfigEditRefusal } from "../services/task-config-edit.js";
 import { deliverRejectFeedback } from "../services/task-reject.js";
 import { readLiveWorkerState } from "../services/task-reseed.js";
 import { deleteTaskBranch, type TaskBranchDelete } from "../services/task-branch-delete.js";
@@ -103,6 +104,7 @@ interface UpdateTaskBody extends TaskModelPatchBody {
   boardOrder?: number;
   agent?: string | null;
   reviewAgent?: string | null;
+  hostOverride?: string | null; // Task Details → Host; null clears it
 }
 
 interface ClaimTaskBody {
@@ -173,6 +175,7 @@ const updateTaskSchema = {
       boardOrder: { type: "integer", minimum: 0 },
       agent: { type: ["string", "null"], enum: [...KNOWN_AGENTS, null] },
       reviewAgent: { type: ["string", "null"], enum: REVIEW_AGENT_ENUM },
+      hostOverride: { type: ["string", "null"], minLength: 1, maxLength: 200 },
       ...TASK_MODEL_SCHEMA_PROPS, // #2491
     },
   },
@@ -490,7 +493,7 @@ export async function tasksRoute(app: FastifyInstance) {
       const existing = getLocalTaskOr404(taskId);
       if (!existing) return reply.notFound();
 
-      const { title, body, status, boardOrder, agent, reviewAgent } = request.body;
+      const { title, body, status, boardOrder, agent, reviewAgent, hostOverride } = request.body;
       const hermesRefusal = hermesReviewAgentRefusal(app, reviewAgent);
       if (hermesRefusal) return reply.badRequest(hermesRefusal);
       const modelFieldsGiven = hasModelFields(request.body);
@@ -525,15 +528,9 @@ export async function tasksRoute(app: FastifyInstance) {
         );
       }
 
-      if (
-        (agent !== undefined || reviewAgent !== undefined || modelFieldsGiven) &&
-        !LOCAL_CREATABLE_STATUSES.includes(existing.status as LocalCreatableStatus) &&
-        existing.status !== "failed"
-      ) {
-        return reply.conflict(
-          `Cannot edit ${agent !== undefined || reviewAgent !== undefined ? "agents" : "models"} for a task in status "${existing.status}"`,
-        );
-      }
+      const configRefusal = taskConfigEditRefusal(app, existing, request.body);
+      if (configRefusal?.kind === "conflict") return reply.conflict(configRefusal.message);
+      if (configRefusal) return reply.badRequest(configRefusal.message);
 
       const patch: TaskPatch = {};
       if (modelFieldsGiven || agent !== undefined || reviewAgent !== undefined) {
@@ -550,6 +547,7 @@ export async function tasksRoute(app: FastifyInstance) {
       if (body !== undefined) patch.body = body;
       if (status !== undefined) patch.status = status;
       if (boardOrder !== undefined) patch.boardOrder = boardOrder;
+      if (hostOverride !== undefined) patch.hostOverride = hostOverride;
       // `agent: null` alongside a model keeps the pin resolveTaskModelPatch set.
       if (agent !== undefined && !(agent === null && patch.agent)) patch.agent = agent;
       if (reviewAgent !== undefined && !(reviewAgent === null && patch.reviewAgent)) {
