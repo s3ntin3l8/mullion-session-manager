@@ -20,12 +20,8 @@ import { CONFIRM_NOTE, confirmDeleteDevice, confirmKillChild } from "./confirm.m
 import { useDevice } from "./device-use.mjs";
 import { useBrowser, browserAction } from "./browser-tools.mjs";
 import { SELF_REPORT_STATES, WAIT_MAX_TIMEOUT_MS, statusTruncationNote } from "../cli/client.mjs";
-import {
-  REVIEW_FORCE_NOTE,
-  REVIEW_PROTOCOL_NOTE,
-  REVIEW_REPO_NOTE,
-  REVIEW_STATUS_NOTE,
-} from "../cli/review-protocol.mjs";
+import { REVIEW_FORCE_NOTE, REVIEW_STATUS_NOTE } from "../cli/review-protocol.mjs";
+import { createRequestReviewDescription, createWaitForReviewTool } from "./review-wait-tool.mjs";
 
 /**
  * Issue #271, option 2 — lets the model itself decide "start work now" and
@@ -114,7 +110,7 @@ export function serverInstructions(env = process.env) {
 // agent to read). They work when `mullion mcp` is run directly with
 // MULLION_AUTH_TOKEN set. get_scrollback (defaults to the caller's own
 // session), list_actions (defaults to the caller's own project) and
-// request_review / review_status / stop_review (always the caller's own
+// request_review / review_status / wait_for_review / stop_review (always the caller's own
 // session's PR and runs) are reachable at session scope too.
 
 const listSessions = {
@@ -378,8 +374,19 @@ export function backgroundsLongCalls(host) {
  * When this process's env carries a client per-call cap (MCP_TOOL_TIMEOUT,
  * see toolTimeoutCapMs) the stated default and max are the capped ones, so
  * the agent plans with what it will actually get. `again` is what to do on
- * a timeout (prompt_session continues with wait_for_session). */
-export function waitDefaultNote(host, { again = "call it again", env = process.env } = {}) {
+ * a timeout (prompt_session continues with wait_for_session).
+ * `longSeconds`/`shortSeconds` override the default for a tool whose wait is
+ * longer by nature (wait_for_review), the same override normalizeWaitArgs
+ * takes. */
+export function waitDefaultNote(
+  host,
+  {
+    again = "call it again",
+    env = process.env,
+    longSeconds = LONG_WAIT_DEFAULT_SECONDS,
+    shortSeconds = WAIT_DEFAULT_SECONDS,
+  } = {},
+) {
   const cap = toolTimeoutCapMs(env);
   const capSeconds = cap === undefined ? undefined : Math.floor(cap / 1000);
   const limit = (seconds) => (capSeconds === undefined ? seconds : Math.min(seconds, capSeconds));
@@ -389,11 +396,11 @@ export function waitDefaultNote(host, { again = "call it again", env = process.e
       ? ` Your client limits a single tool call (MCP_TOOL_TIMEOUT), so no wait here runs past ${capSeconds}s.`
       : "";
   return backgroundsLongCalls(host)
-    ? `The default timeout is ${limit(LONG_WAIT_DEFAULT_SECONDS)}s (max ${max}): prefer one long ` +
+    ? `The default timeout is ${limit(longSeconds)}s (max ${max}): prefer one long ` +
         "call to repeated short ones — in the main conversation a call still running after two " +
         "minutes moves to the background and you are told when it settles, so keep working " +
         `meanwhile. On timedOut:true ${again}.${capNote}`
-    : `The default timeout is ${limit(WAIT_DEFAULT_SECONDS)}s so it fits an MCP tool-call budget: ` +
+    : `The default timeout is ${limit(shortSeconds)}s so it fits an MCP tool-call budget: ` +
         `on timedOut:true ${again === "call it again" ? "just call it again" : again}.${capNote}`;
 }
 
@@ -426,10 +433,13 @@ function toolTimeoutCapMs(env) {
  * slack, fire the client timer first and surface as a misleading "timed out
  * waiting for a reply".
  */
-export function normalizeWaitArgs(args, ctx, env = process.env) {
-  const fallback = backgroundsLongCalls(ctx?.host)
-    ? LONG_WAIT_DEFAULT_SECONDS
-    : WAIT_DEFAULT_SECONDS;
+export function normalizeWaitArgs(
+  args,
+  ctx,
+  env = process.env,
+  { longSeconds = LONG_WAIT_DEFAULT_SECONDS, shortSeconds = WAIT_DEFAULT_SECONDS } = {},
+) {
+  const fallback = backgroundsLongCalls(ctx?.host) ? longSeconds : shortSeconds;
   const seconds = typeof args?.timeoutSeconds === "number" ? args.timeoutSeconds : fallback;
   if (!Number.isFinite(seconds) || seconds <= 0) {
     throw new Error("timeoutSeconds must be a positive number");
@@ -847,28 +857,12 @@ const pushTaskBranch = {
   },
 };
 
+const requestReviewDescription = createRequestReviewDescription(backgroundsLongCalls);
+
 const requestReview = {
   name: "request_review",
-  description:
-    "Ask the Mullion server to request an automated Hermes review of this session's pull " +
-    "request. Reachable from inside a normal agent session (session scope). The review is " +
-    "dispatched asynchronously and posts to the PR as the review bot within a few minutes; " +
-    "the result carries a runId. " +
-    REVIEW_PROTOCOL_NOTE +
-    " Omit pr_number to use the open PR for the branch of the session's launch directory " +
-    "(an agent that works in another worktree, e.g. .wt/<branch>, must pass pr_number or " +
-    "branch — the tool cannot see where the agent cd'ed to). " +
-    REVIEW_REPO_NOTE +
-    " Fails with a clear " +
-    "message if the relay isn't configured in Mullion's Settings → Integrations or no PR " +
-    "exists yet. A commit that has ALREADY been reviewed is refused (409): there is nothing " +
-    "new to review, so push a new commit to ask for another round, or dismiss that review " +
-    "first. A session working an ACTIVE Task Master task is refused (409) for that task's own " +
-    "PR: Task Master runs the task's review. Use this for a re-review after pushing fixes to a " +
-    "changes-requested review; a newly opened PR is reviewed automatically. A PR the review bot " +
-    "already APPROVED is refused (409) too — apply its suggestions and push; see `force`. The result may carry a `marker` object: `written: false` means the in-flight " +
-    "marker (a check run the repository's own review workflow reads) could not be written, with " +
-    "the reason — the review still runs, but that workflow may not see it.",
+  description: requestReviewDescription(undefined),
+  descriptionFor: requestReviewDescription,
   inputSchema: {
     type: "object",
     properties: {
@@ -1319,6 +1313,12 @@ const {
   waitTimeoutProp: WAIT_TIMEOUT_PROP,
 });
 
+const waitForReview = createWaitForReviewTool({
+  normalizeWaitArgs,
+  waitDefaultNote,
+  waitTimeoutProp: WAIT_TIMEOUT_PROP,
+});
+
 export const TOOLS = [
   promoteToWorktree,
   reportStatus,
@@ -1361,6 +1361,7 @@ export const TOOLS = [
   archiveTask,
   requestReview,
   reviewStatus,
+  waitForReview,
   stopReview,
   requestTriage,
   triageStatus,

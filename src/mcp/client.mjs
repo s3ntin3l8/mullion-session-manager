@@ -799,14 +799,22 @@ export class MullionClient {
 
   /** Runs a session-pinned `reviews.*` op. Same "try direct, retry only on the
    * specific no-pin 400" shape as getScrollback above. */
-  async reviewOp(op, body, timeoutMs = REVIEW_REQUEST_TIMEOUT_MS) {
+  async reviewOp(op, body, timeoutMs = REVIEW_REQUEST_TIMEOUT_MS, { signal } = {}) {
+    // Only a call that carries a signal passes one, so the other review ops
+    // keep their exact controlRequest call.
+    const options = signal ? [{ signal }] : [];
     try {
-      return await this.controlRequest(op, body, timeoutMs);
+      return await this.controlRequest(op, body, timeoutMs, ...options);
     } catch (err) {
       if (!isMissingIdError(err, "'sessionId' is required") || this.ownSessionId === undefined) {
         throw err;
       }
-      return this.controlRequest(op, { ...body, sessionId: this.ownSessionId }, timeoutMs);
+      return this.controlRequest(
+        op,
+        { ...body, sessionId: this.ownSessionId },
+        timeoutMs,
+        ...options,
+      );
     }
   }
 
@@ -868,6 +876,20 @@ export class MullionClient {
    * whether the bot's review landed on GitHub). */
   async reviewStatus(prNumber, target) {
     return this.reviewOp("reviews.status", relayTarget({ prNumber, ...target }));
+  }
+
+  /** Server-side wait until a requested review lands (or fails, or is
+   * replaced). `runId` names the run; without it the session's PR is
+   * resolved like reviewStatus. The socket timeout outlasts the wait. */
+  async waitForReview({ runId, prNumber, repo, branch, timeoutMs, signal } = {}) {
+    const body = runId !== undefined ? { runId } : relayTarget({ prNumber, repo, branch });
+    if (timeoutMs !== undefined) body.timeoutMs = timeoutMs;
+    return this.reviewOp(
+      "reviews.wait",
+      body,
+      (timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS) + WAIT_SOCKET_SLACK_MS,
+      { signal },
+    );
   }
 
   /** Stops a review run this session dispatched. */

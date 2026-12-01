@@ -137,3 +137,35 @@ export const REVIEW_REPO_NOTE =
   "a sibling repo), pass repo as owner/name — it must be registered as a " +
   "Mullion project — together with pr_number, or the branch you are on there; " +
   "without repo, a pr_number is looked up in the session's own repository.";
+
+/**
+ * How long `wait_for_review` waits by default where the client backgrounds a
+ * long call (Claude Code): a review takes 10-30 minutes, so one call covers
+ * the usual run. Other clients block on a call, so they keep the short wait
+ * default (tools.mjs).
+ */
+export const REVIEW_WAIT_LONG_DEFAULT_SECONDS = 1500;
+
+/**
+ * What `wait_for_review` (and `mullion review wait`) answers, and what to do
+ * with each answer. It only watches: it never asks for another review, so it
+ * cannot queue one behind the running review.
+ */
+export const REVIEW_WAIT_NOTE =
+  "Blocks (server-side) until the requested review lands on the pull request and returns " +
+  "its verdict, author, text and link (state: landed). It also ends when the run failed " +
+  "(failed, with Hermes' runStatus), when a newer review run replaced it (superseded), when " +
+  "this Mullion does not know the run (not_found, e.g. after a restart), or when the review " +
+  "was started outside this Mullion (untracked, with its current state). On timedOut:true " +
+  "with landedSignal ok, call it again; with landedSignal unconfirmed or unavailable, or " +
+  "runStatus completed and nothing landed, Mullion cannot see the review land — call " +
+  "review_status once instead. It never requests a review, so waiting is always safe.";
+
+/**
+ * What `request_review` adds on a client that backgrounds a long tool call
+ * (Claude Code): the next step is one wait, not a status check ten minutes on.
+ */
+export const REVIEW_WAIT_NEXT_NOTE =
+  "On this client, call wait_for_review with the runId next: one long call that moves to " +
+  "the background after two minutes, and you are told when the review lands — keep working " +
+  "meanwhile instead of checking review_status.";

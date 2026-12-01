@@ -232,7 +232,7 @@ project's rows always, and another project's only when your project is a coordin
 else is absent, exactly as if it did not exist. `command`, `env` and `agentCommand`
 are omitted from those replies. `get_scrollback` and `get_session_transcript` (both default to your own session),
 `list_actions` (defaults to your own project), `get_project_tooling`
-(defaults to your own project), and `request_review` / `review_status` / `stop_review` (your own session's
+(defaults to your own project), and `request_review` / `review_status` / `wait_for_review` / `stop_review` (your own session's
 PR and runs; pass `repo` for a PR in another registered project's repository)
 work normally at session scope. So do `request_triage` / `triage_status` — an
 issue triage in your own project's repository (or another registered one, via
@@ -489,7 +489,8 @@ draft PR itself when you finish your turn.
 
 Mullion can ask the review bot to review your pull request. Ask for it with
 `mullion review` (or the `request_review` MCP tool), then check on it with
-`mullion review status` (or `review_status`). The request is about the
+`mullion review status` (or `review_status`), or wait for it with
+`mullion review wait <runId>` (or `wait_for_review`). The request is about the
 repository you run the command in; over MCP, or when the PR is in another
 registered project's repository, pass `--repo owner/name` (MCP: `repo`) with
 the PR number.
@@ -499,6 +500,18 @@ If you ask again while one is running, the request is _refused_ and hands you
 the run id of the review that is already working — that refusal is the answer,
 not an error to retry. Wait for it, or stop it deliberately with
 `mullion review stop <runId>` (the `stop_review` MCP tool).
+
+**Waiting for the verdict.** `wait_for_review` (CLI: `mullion review wait`)
+blocks until the review lands and returns its verdict and text, so you do not
+have to guess when to look. On Claude Code its default timeout is 1500 s: a
+call still running after two minutes moves to the background and you are told
+when it settles, so call it once right after `request_review` and keep working.
+Elsewhere the default is 50 s (the CLI's 600 s); on `timedOut: true` call it
+again, unless it says Mullion cannot see the review land — then check
+`review_status` once instead. It ends early with `failed` (the run finished
+without a review: tell the human), `superseded` (a newer run replaced it),
+`not_found` or `untracked`. Waiting never requests a review, so it is always
+safe while one is in flight.
 
 Why this is worth knowing: a request that comes back "still running" used to
 be read as "nothing happened", and the retry queued a _second_ review behind

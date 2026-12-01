@@ -1245,6 +1245,11 @@ describe("pr_* events", () => {
       text: "#7: changes requested",
       attention: true,
     });
+    // A COMMENTED review (the relay's bot can land one) is not an approval.
+    expect(describeEvent(pr("pr_review_submitted", { decision: "COMMENTED" }))).toEqual({
+      text: "#7: review comments posted",
+      attention: false,
+    });
   });
 
   it("notifies only on bad news, as an error", () => {

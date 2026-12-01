@@ -115,6 +115,8 @@ export interface PrSnapshot {
   relayState: RelayReviewState["state"] | null;
   /** The landed review's verdict, so "Review posted" reaches the panel by push. */
   relayVerdict: string | null;
+  /** The relay run the state describes, so a second round landing reads as new. */
+  relayRunId: string | null;
 }
 
 export interface PrChange {
@@ -125,7 +127,9 @@ export interface PrChange {
 }
 
 export function snapshotPr(
-  pr: Omit<PrSnapshot, "relayState" | "relayVerdict"> & { relayReview?: RelayReviewState },
+  pr: Omit<PrSnapshot, "relayState" | "relayVerdict" | "relayRunId"> & {
+    relayReview?: RelayReviewState;
+  },
 ): PrSnapshot {
   return {
     number: pr.number,
@@ -141,6 +145,7 @@ export function snapshotPr(
     prPhase: pr.prPhase,
     relayState: pr.relayReview?.state ?? null,
     relayVerdict: pr.relayReview?.verdict ?? null,
+    relayRunId: pr.relayReview?.runId ?? null,
   };
 }
 

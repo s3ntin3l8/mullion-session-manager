@@ -144,8 +144,15 @@ function describePrEvent(event: Pick<NotificationEvent, "kind" | "payload">): {
     }
     case "pr_review_submitted": {
       const changes = event.payload.decision === "CHANGES_REQUESTED";
+      // A COMMENTED review (the relay's bot can land one) neither approves nor
+      // blocks, so it must not read as an approval.
+      const commented = event.payload.decision === "COMMENTED";
       return {
-        text: changes ? `${n}: changes requested` : `${n}: approved`,
+        text: changes
+          ? `${n}: changes requested`
+          : commented
+            ? `${n}: review comments posted`
+            : `${n}: approved`,
         attention: changes,
       };
     }
@@ -1377,7 +1384,12 @@ export function sessionOpenDecisions(
         settled.ci = true;
       }
       if (e.kind === "pr_conflicts" || e.kind === "pr_merged") settled.conflicts = true;
-      if (e.kind === "pr_review_submitted" || e.kind === "pr_merged") settled.review = true;
+      // Only a decisive verdict settles an older review row: a COMMENTED review
+      // (the relay can land one) makes no row of its own (bellClass drops it),
+      // so it must not silently close a CHANGES_REQUESTED still to be handled.
+      if ((e.kind === "pr_review_submitted" && cls === "verdict") || e.kind === "pr_merged") {
+        settled.review = true;
+      }
       prSettled.set(pr, settled);
     }
   }

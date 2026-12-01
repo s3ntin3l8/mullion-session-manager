@@ -5,7 +5,7 @@
 // the poller owns the I/O (finding sessions, emitting).
 
 import type { NotificationEvent } from "../shared/types.js";
-import type { PrChange } from "./github-pr-phase.js";
+import type { PrChange, PrSnapshot } from "./github-pr-phase.js";
 
 export interface PrEventSpec {
   kind: Extract<NotificationEvent["kind"], `pr_${string}`>;
@@ -54,6 +54,7 @@ export function derivePrEvents(
     after.commentCount !== null &&
     before.unresolvedThreads !== null &&
     after.unresolvedThreads !== null;
+  let reviewEmitted = false;
   if (reviewKnown) {
     if (
       after.reviewDecision !== before.reviewDecision &&
@@ -63,6 +64,7 @@ export function derivePrEvents(
         kind: "pr_review_submitted",
         payload: { ...base, decision: after.reviewDecision },
       });
+      reviewEmitted = true;
     }
     const added = (after.commentCount ?? 0) - (before.commentCount ?? 0);
     const newThreads = (after.unresolvedThreads ?? 0) - (before.unresolvedThreads ?? 0);
@@ -73,7 +75,38 @@ export function derivePrEvents(
       });
     }
   }
+  // The relay's review landing is its own signal: GitHub's reviewDecision does
+  // not move for a COMMENTED review or a second CHANGES_REQUESTED round, so
+  // the decision branch above alone never told the session. null -> landed
+  // counts too: a review the repository's own workflow started is first seen
+  // already landed, through the ledger rehydrate (a restart's rehydrate is
+  // already in place on the first poll, which has no baseline to diff).
+  if (
+    !reviewEmitted &&
+    after.relayState === "landed" &&
+    after.relayVerdict !== null &&
+    (before.relayState !== "landed" || before.relayRunId !== after.relayRunId) &&
+    !sameReviewRehydrated(before, after)
+  ) {
+    events.push({
+      kind: "pr_review_submitted",
+      payload: { ...base, decision: after.relayVerdict },
+    });
+  }
   return events;
+}
+
+/** A run index that dropped the PR's record (eviction, a restart) re-reads its
+ * landed review from the ledger marker under a `marker-<id>` run id: the same
+ * review, not a new one. Exactly one side is a marker id: marker-1 -> marker-2
+ * is two workflow rounds, a genuine second review. */
+function sameReviewRehydrated(before: PrSnapshot, after: PrSnapshot): boolean {
+  const rehydrated = (id: string | null) => id?.startsWith("marker-") === true;
+  return (
+    before.relayState === "landed" &&
+    before.relayVerdict === after.relayVerdict &&
+    rehydrated(before.relayRunId) !== rehydrated(after.relayRunId)
+  );
 }
 
 export interface ProjectSession {

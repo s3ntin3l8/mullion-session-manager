@@ -226,6 +226,7 @@ describe("mcp/server.mjs (issue #271)", () => {
       "archive_task",
       "request_review",
       "review_status",
+      "wait_for_review",
       "stop_review",
       "request_triage",
       "triage_status",

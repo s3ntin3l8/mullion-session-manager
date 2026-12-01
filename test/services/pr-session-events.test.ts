@@ -23,6 +23,7 @@ const snap = (over: Partial<PrSnapshot> = {}): PrSnapshot => ({
   // is what snapshotPr() produces for a PR without one.
   relayState: null,
   relayVerdict: null,
+  relayRunId: null,
   ...over,
 });
 const meta = { number: 7, title: "Add x", url: "https://example.test/pull/7" };
@@ -35,6 +36,69 @@ const updated = (before: Partial<PrSnapshot>, after: Partial<PrSnapshot>): PrCha
 const kinds = (c: PrChange, merged = false) => derivePrEvents(c, meta, merged).map((e) => e.kind);
 
 describe("derivePrEvents", () => {
+  describe("the relay's review landing", () => {
+    const requested = { relayState: "requested" as const, relayRunId: "run_1" };
+    const landed = (verdict: string, relayRunId = "run_1") => ({
+      relayState: "landed" as const,
+      relayVerdict: verdict,
+      relayRunId,
+    });
+
+    it("reports a COMMENTED review, which moves no reviewDecision", () => {
+      const events = derivePrEvents(updated(requested, landed("COMMENTED")), meta, false);
+      expect(events).toEqual([
+        { kind: "pr_review_submitted", payload: { ...meta, decision: "COMMENTED" } },
+      ]);
+    });
+
+    it("reports a second CHANGES_REQUESTED round on the same decision", () => {
+      const change = updated(
+        { ...landed("CHANGES_REQUESTED"), reviewDecision: "CHANGES_REQUESTED" },
+        { ...landed("CHANGES_REQUESTED", "run_2"), reviewDecision: "CHANGES_REQUESTED" },
+      );
+      expect(derivePrEvents(change, meta, false)).toEqual([
+        { kind: "pr_review_submitted", payload: { ...meta, decision: "CHANGES_REQUESTED" } },
+      ]);
+    });
+
+    it("is not reported twice when the decision moved too", () => {
+      const change = updated(requested, { ...landed("APPROVED"), reviewDecision: "APPROVED" });
+      expect(kinds(change)).toEqual(["pr_review_submitted"]);
+    });
+
+    it("ignores the same review re-read from the ledger after its record was evicted", () => {
+      expect(kinds(updated(landed("APPROVED"), landed("APPROVED", "marker-9")))).toEqual([]);
+      expect(kinds(updated(landed("APPROVED", "marker-9"), landed("APPROVED")))).toEqual([]);
+      // A different verdict under a marker id is still news.
+      expect(kinds(updated(landed("APPROVED"), landed("COMMENTED", "marker-9")))).toEqual([
+        "pr_review_submitted",
+      ]);
+    });
+
+    it("reports a review the repository's workflow started, first seen landed", () => {
+      expect(kinds(updated({}, landed("COMMENTED", "marker-9")))).toEqual(["pr_review_submitted"]);
+    });
+
+    it("reports a second workflow round under a new marker id", () => {
+      expect(
+        kinds(
+          updated(landed("CHANGES_REQUESTED", "marker-1"), landed("CHANGES_REQUESTED", "marker-2")),
+        ),
+      ).toEqual(["pr_review_submitted"]);
+    });
+
+    it("ignores an unchanged landed run and a landed state without a verdict", () => {
+      expect(kinds(updated(landed("APPROVED"), { ...landed("APPROVED"), headSha: "d" }))).toEqual(
+        [],
+      );
+      expect(
+        kinds(
+          updated(requested, { relayState: "landed", relayVerdict: null, relayRunId: "run_1" }),
+        ),
+      ).toEqual([]);
+    });
+  });
+
   it("reports CI turning red or green, but not first-time CI knowledge", () => {
     expect(kinds(updated({}, { ciStatus: "failure" }))).toEqual(["pr_ci_failed"]);
     expect(kinds(updated({ ciStatus: "failure" }, { ciStatus: "success" }))).toEqual([
