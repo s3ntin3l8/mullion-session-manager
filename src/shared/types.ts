@@ -409,9 +409,13 @@ export type * from "./api-types/storage.js";
 // GET /api/tasks/:id/placement-preview — where a task's worker would run if it
 // were claimed right now (src/services/task-placement-preview.ts).
 export interface TaskPlacementPreview {
-  /** The host the worker would land on, or null when the claim would be held or refused. */
+  /**
+   * The host the worker would land on, or null when the claim would be held or
+   * refused. For `source: "retry"` it is the host the retry resumes on (the
+   * retry may still wait there).
+   */
   hostId: string | null;
-  /** Why — the placement's own reason, or the refusal's. */
+  /** Why — the placement's own reason, the refusal's, or the retry's. */
   reason: string;
   /**
    * What decided it: the operator's host choice, the issue body, the project,
@@ -428,6 +432,9 @@ export interface TaskPlacementPreview {
     capabilities?: string[];
     unknownCapabilities?: string[];
   } | null;
-  /** True when the claim would wait for a host rather than fail. */
+  /**
+   * True when the claim would wait for a host rather than fail. Unset for
+   * `source: "retry"`, whose wait is `decideRetryHost`'s to decide.
+   */
   wouldWait?: boolean;
 }

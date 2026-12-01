@@ -643,8 +643,11 @@ The strip is on every layout, phone included.
   Before a claim, the Details panel's **Host** row also asks
   `GET /api/tasks/:id/placement-preview` where the worker would land right now
   (`→ <host>`, or "waits for a host" / "no eligible host", with the reason as
-  its tooltip) — the same placement the claim runs, as a read. It is a reading
-  of the fleet _now_: load can move it before the claim happens.
+  its tooltip) — the same placement the claim runs, as a read, except for a
+  failed task that still has a branch: that one is answered with the host its
+  retry resumes on (see
+  [Where a task runs](#where-a-task-runs-platform-host-and-capability)). It is
+  a reading of the fleet _now_: load can move it before the claim happens.
 - A `reviewing` task whose last review **approved** (and whose findings are
   ingested) shows a status strip — "Round N · approved, needs your approval",
   or "approved, auto-approving once CI is green" when the project
