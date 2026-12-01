@@ -40,6 +40,24 @@ describe("task failure diagnostics", () => {
     expect(text).toContain("Terminal tail: unavailable");
   });
 
+  it("names an uncollected git status differently from an unreachable one (#3554)", () => {
+    const base = { scrollback: "", events: [], gitStatus: null, salvage: null };
+    expect(
+      formatFailureDiagnostics(
+        task,
+        { ...base, gitStatusUnavailableReason: "not-collected" },
+        new Date(60_000),
+      ),
+    ).toContain("Git status: not collected");
+    expect(
+      formatFailureDiagnostics(
+        task,
+        { ...base, gitStatusUnavailableReason: "unreachable" },
+        new Date(60_000),
+      ),
+    ).toContain("Git status: unavailable (worktree or host not reachable)");
+  });
+
   it("includes the host's session env when known, skips it when not (#3156)", () => {
     const parts = { scrollback: "", events: [], gitStatus: null, salvage: null };
     const withEnv = formatFailureDiagnostics(

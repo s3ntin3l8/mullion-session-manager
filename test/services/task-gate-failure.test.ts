@@ -119,7 +119,7 @@ describe("failReviewingGate — failure diagnostics", () => {
         new Date(),
       );
     const row = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
-    return { app, run, row };
+    return { app, run, row, task, session, project, backend };
   }
 
   it("stores the scrollback tail, agent, model, runtime, git status and salvage outcome", async () => {
@@ -172,6 +172,34 @@ describe("failReviewingGate — failure diagnostics", () => {
     expect(r.failureDiagnostics).toContain("Terminal tail: unavailable");
     expect(r.failureDiagnostics).toContain("Git status: unavailable");
     expect(r.failureDiagnostics).toContain("failed (git add -u failed)");
+    await app.close();
+  });
+
+  it("says git status was not collected when the task has no worktree (#3554)", async () => {
+    const { app, row, task, session, project, backend } = await setup(async () =>
+      Buffer.from("tail"),
+    );
+    mockResolveHostGitStatus.mockResolvedValue({
+      ok: true,
+      value: { isRepo: true, status: { files: [{ path: "should-not-appear.ts", status: "M" }] } },
+    });
+    mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: false } });
+
+    await failReviewingGate(
+      app,
+      { ...task, worktreePath: null },
+      session,
+      project,
+      backend as never,
+      "in_progress",
+      "agent ended its turn with no commits",
+      new Date(),
+    );
+
+    const d = row().failureDiagnostics!;
+    expect(d).toContain("Git status: not collected");
+    expect(d).not.toContain("should-not-appear.ts");
+    expect(mockResolveHostGitStatus).not.toHaveBeenCalled();
     await app.close();
   });
 

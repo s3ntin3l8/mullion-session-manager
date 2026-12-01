@@ -62,6 +62,9 @@ export interface DiagnosticParts {
   scrollback: string | null;
   events: string[] | null;
   gitStatus: DiagnosticGitStatus | null;
+  /** Why `gitStatus` is null. Unset keeps the old "unreachable" wording so a
+   * caller that has not started naming the reason does not change copy. */
+  gitStatusUnavailableReason?: "unreachable" | "not-collected";
   /** What the salvage commit did; null if it was not attempted. */
   salvage: string | null;
   /** The worker host's session environment (issue #3156); absent/null when unknown. */
@@ -155,7 +158,11 @@ export function formatFailureDiagnostics(
   }
 
   if (parts.gitStatus === null) {
-    lines.push("Git status: unavailable (worktree or host not reachable)");
+    lines.push(
+      parts.gitStatusUnavailableReason === "not-collected"
+        ? "Git status: not collected"
+        : "Git status: unavailable (worktree or host not reachable)",
+    );
   } else if (parts.gitStatus.files.length === 0) {
     lines.push("Git status: clean (no files edited)");
   } else {
