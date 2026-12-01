@@ -194,6 +194,10 @@ one of its sessions. `scripts/demo/env.mjs` enforces that, and
   itself stays off, so nothing can start. The seed posts `/api/demo/fixtures/devices` for the rows: a Pixel 8 emulator,
   a physical Pixel 7 and an iOS Simulator (iPhone 16 Pro, iOS 18.2). The `settings-devices` and
   `settings-devices-ios-form` scenes cover them.
+- A second execution host, `mac-mini`, comes from `POST /api/demo/fixtures/hosts` (`POST /api/hosts` no longer
+  exists): paired and approved, but it never connects, and a host is reached only over the channel it dials itself,
+  so it stays "pending" and nothing contacts it. The projects stay pinned to this machine. It is what makes the
+  multi-host UI render (host chips, the Task Details Host picker and placement preview, the `tasks-host-choice` scene).
 - The backend's per-address rate limit (`RATE_LIMIT_MAX`, 300 a minute by default) is
   lifted for the demo: a renderer that loads the app dozens of times from one address
   otherwise gets 429 on every read and sees an empty sidebar.
