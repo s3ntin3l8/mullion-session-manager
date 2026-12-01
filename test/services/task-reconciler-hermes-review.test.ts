@@ -809,7 +809,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
         it("pushes a task whose Hermes run has already ended when the branch is strictly ahead", async () => {
           const app = await buildApp();
-          await createDispatchedTask(app, {
+          const taskId = await createDispatchedTask(app, {
             branchName: BRANCH,
             reviewRunIngestedId: "run_1",
             workflowApprovedSha: "b".repeat(40),
@@ -826,6 +826,10 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(1);
           expect(mockPollTaskReview).not.toHaveBeenCalled();
           expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+          // The run reviewed the old pull request head. The push drops that
+          // handle so the next dispatch reviews the tip, and auto-approve
+          // cannot spend the old verdict on it.
+          expect((await getTask(app, taskId)).reviewRunId).toBeNull();
           await app.close();
         });
       });
