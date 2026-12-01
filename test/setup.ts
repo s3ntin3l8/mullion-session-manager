@@ -190,27 +190,36 @@ afterAll(() => {
   fs.rmSync(tmpSessionsDir, { recursive: true, force: true });
 });
 
-// No test reaches the real GitHub API. Many suites mock only part of a GitHub
-// module and let the rest pass through, so src/ code went out to
+// No test reaches GitHub over the network. Many suites mock only part of a
+// GitHub module and let the rest pass through, so src/ code went out to
 // api.github.com with a fake token: one reconciler file made ~490 requests per
 // run, and on a loaded host those round trips pushed tests past their 20 s
 // timeout and failed the pre-push gate on diffs that never touched them. The
 // 401 the real API gave a fake token is answered here instead, so the code
-// under test sees the same response. A suite that stubs fetch itself replaces
-// this, and restoring its stub puts this back.
-const passThroughFetch = globalThis.fetch;
-globalThis.fetch = function offlineGitHubFetch(input, init) {
-  const url = input instanceof Request ? input.url : String(input);
-  if (URL.canParse(url) && new URL(url).hostname === "api.github.com") {
-    return Promise.resolve(
-      new Response(JSON.stringify({ message: "Bad credentials", status: "401" }), {
-        status: 401,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-  }
-  return passThroughFetch(input, init);
-} as typeof fetch;
+// under test sees the same response; github.com (the OAuth device flow) and
+// raw.githubusercontent.com (hermes-review's raw file reads) get it too. A
+// suite that stubs fetch itself replaces this, and restoring its stub puts
+// this back. MULLION_TEST_ALLOW_GITHUB_NETWORK=1 opts a run out, for a suite
+// that genuinely talks to GitHub. Interceptions are not logged: a partially
+// mocked suite would print hundreds of lines per run.
+const OFFLINE_GITHUB_HOSTS = new Set(["api.github.com", "github.com", "raw.githubusercontent.com"]);
+if (!process.env.MULLION_TEST_ALLOW_GITHUB_NETWORK) {
+  const passThroughFetch = globalThis.fetch;
+  globalThis.fetch = function offlineGitHubFetch(input, init) {
+    // Not `instanceof Request`: a Request from the undici package is a
+    // different class from Node's global one, and would slip through.
+    const url = typeof input === "object" && "url" in input ? input.url : String(input);
+    if (URL.canParse(url) && OFFLINE_GITHUB_HOSTS.has(new URL(url).hostname)) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ message: "Bad credentials", status: "401" }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+    return passThroughFetch(input, init);
+  } as typeof fetch;
+}
 
 // The unreachable-host warning throttle is module-scope state; start every
 // test with it empty so no assertion depends on test order (#2753).
