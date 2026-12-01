@@ -23,8 +23,8 @@ vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return {
     ...actual,
-    spawn: vi.fn((file: string, args?: readonly string[], opts?: ChildProcess.SpawnOptions) => {
-      if (file === "git") return actual.spawn(file, args as string[], opts);
+    spawn: vi.fn((file: string, args: string[] = [], options?: unknown) => {
+      if (file === "git") return actual.spawn(file, args, options as ChildProcess.SpawnOptions);
       const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
       setImmediate(() => {
         ee.emit("exit", 0);
