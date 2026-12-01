@@ -2569,6 +2569,18 @@ once **all** of the following hold:
    **and its review has landed on GitHub** (`tasks.reviewPostPending` is
    null, `#2749`): `processAutoApprovals` skips an approving verdict whose
    post is still pending, so it never runs into an older `CHANGES_REQUESTED`.
+   **And the review finished (`#3348`).** A Hermes run that hit its turn cap
+   is ingested like a completed one (`#3340`), so the verdict can read
+   approving while areas were `not-checked` (`deriveVerdict` ignores
+   `focus`). `tasks.lastReviewUnfinished` is written on that same ingest,
+   and only for a Hermes run that did not complete. The sweep holds the
+   merge when it is `true`. A session review that exits after writing
+   findings is a supported completion and is not this flag — auto-return
+   already refuses to act on `exited` on its own, and marking it unfinished
+   would stop auto-approve for every agent that ends its process at the end
+   of the turn. The check is the last one before `approveTask`, after the
+   dirty/rebase branch, so a conflicted PR is still auto-rebased and only
+   the merge is held.
 4. CI on the PR head reads an explicit `success` — via the same
    PR-plus-Actions-runs lookup the review-agent spawn already uses to wait
    for CI (`fetchCurrentCiStatus`, factored out of `resolveReviewCi`).
@@ -2659,9 +2671,13 @@ once **all** of the following hold:
    (feeding the CI-return and PR-comment-return auto-return checks below),
    then steps 2 and 3 (round ingestion, approving verdict), then the
    dirty/mergeable check right below, then step 5 (`mergeable === true`),
-   and only then step 4 (`ciAllowsAutoApproval`: `status === "success"` with
-   every latest check passing, or the lost-run exception above) as the final
-   gate before `approveTask` runs. If the PR is `dirty` or `mergeable === false` once
+   then step 4 (`ciAllowsAutoApproval`: `status === "success"` with
+   every latest check passing, or the lost-run exception above), and only
+   then the unfinished-review hold (`#3348`, `lastReviewUnfinished`) as the
+   last check before `approveTask`. That hold does not sit above the
+   dirty/rebase branch: a conflicted PR whose approving review was a
+   turn-capped Hermes run is still auto-rebased, and only the merge is held.
+   If the PR is `dirty` or `mergeable === false` once
    steps 2/3 pass, `project.autoApprove` + an unspent `rebaseAttempts`
    budget triggers [Auto-rebase](#auto-rebase-758) right there — on the
    still-`reviewing` task, before it has ever been approved — instead of
@@ -2670,7 +2686,8 @@ once **all** of the following hold:
    record `mergeError` and hold.
 
 Anything else — no review agent configured on the project (so no verdict is
-ever ingested), `changes-requested`, `inconclusive`, CI red or still
+ever ingested), `changes-requested`, `inconclusive`, an unfinished Hermes
+review (`lastReviewUnfinished`), CI red or still
 running, or an unresolved `mergeable` state — leaves the task in `reviewing`
 for a human... with one exception below (`#755`). Auto-approving records
 the transition with `via: "auto-approve"`, distinct from a human's `via:

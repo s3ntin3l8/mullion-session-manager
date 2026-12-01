@@ -1893,7 +1893,14 @@ async function processReleaseRequests(app: FastifyInstance): Promise<void> {
 //      (reviewFindingsIngestedSessionId === reviewSessionId — the latest
 //      round's verdict, never a stale one from an earlier round).
 //   3. That round's verdict (tasks.lastReviewVerdict, written alongside
-//      ingestion in processReviewingTasks above) is "clean".
+//      ingestion in processReviewingTasks above) is "clean", and the review
+//      finished (#3348). A Hermes run that hit its turn cap is parsed like a
+//      completed one, so the verdict can read approving while areas were
+//      `not-checked`. `lastReviewUnfinished` is set only for that run. A
+//      session review that exits after writing findings is a supported
+//      completion and is not this flag. The hold is the last check before
+//      approveTask — after the dirty/rebase branch — so a conflicted PR is
+//      still auto-rebased and only the merge is held.
 //   4. CI on the PR head reads an explicit "success" AND the latest run of
 //      every check name on the head satisfies GitHub's merge gate
 //      (`ciAllowsAutoApproval`). The aggregate alone is not enough: it
@@ -1905,8 +1912,9 @@ async function processReleaseRequests(app: FastifyInstance): Promise<void> {
 //      by approveTask's own CAS, not checked here; a human racing the
 //      sweep simply wins.
 // Anything else — no review agent configured (never ingests a verdict at
-// all), "changes-requested", "inconclusive", CI red/still running/absent —
-// leaves the task in "reviewing" for a human, exactly today's behavior...
+// all), "changes-requested", "inconclusive", an unfinished Hermes review,
+// CI red/still running/absent — leaves the task in "reviewing" for a human,
+// exactly today's behavior...
 // EXCEPT one case #755 now closes: a red check (required or not — see
 // `attemptReturnRedCiToWorker`) returns the task to the worker
 // automatically, same as a "changes-requested" review round — even for a
@@ -2743,6 +2751,18 @@ async function attemptAutoApprove(
   if (current.mergeable !== true) return;
 
   if (!(await ciAllowsAutoApprovalOrRecover(app, task, project, current))) return;
+
+  // #3348 — every other gate passed, including a conflicted PR's auto-rebase
+  // above. A turn-capped Hermes verdict can still read as approving; it must
+  // not merge. Sitting here, and not before the rebase branch, is deliberate:
+  // the hold stops the merge, not the rebase.
+  if (task.lastReviewUnfinished) {
+    app.log.info(
+      { taskId: task.id },
+      "task reconcile: auto-approve held — the approving review did not finish",
+    );
+    return;
+  }
 
   const outcome = await approveTask(app, task, project, "auto-approve");
   if (outcome.ok) {
@@ -3920,6 +3940,12 @@ async function ingestReviewOutcome(
         ? { reviewFindingsIngestedSessionId: latch.sessionId }
         : { reviewRunIngestedId: latch.runId }),
       lastReviewVerdict: verdict,
+      // #3348 — only a Hermes run that did not complete. A session that exits
+      // after writing findings is a supported completion (#576); `finished`
+      // is false for it, but marking that unfinished would stop auto-approve
+      // for every agent that ends its process at the end of the turn.
+      // Auto-return already refuses `exited` on its own (#580).
+      lastReviewUnfinished: latch.kind === "run" && !finished,
       // A fresh review of the current head supersedes any carried
       // approval — the verdict above is now earned, not inherited.
       approvalCarriedAt: null,

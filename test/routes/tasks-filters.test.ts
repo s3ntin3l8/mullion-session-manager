@@ -233,6 +233,7 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
       worktreePath?: string | null;
       reviewAgent?: string | null;
       reviewRunId?: string | null;
+      lastReviewUnfinished?: boolean;
     }) {
       // resolveTaskMasterConfig reads the env at request time; the describe
       // block's default is on (top-level beforeAll), so restore it after.
@@ -276,6 +277,7 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
           worktreePath: opts.worktreePath === undefined ? "/tmp/wt-x" : opts.worktreePath,
           reviewAgent: opts.reviewAgent === undefined ? "claude" : opts.reviewAgent,
           reviewRunId: opts.reviewRunId ?? null,
+          lastReviewUnfinished: opts.lastReviewUnfinished ?? null,
         })
         .returning()
         .all();
@@ -389,6 +391,25 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
       });
       const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
       expect(res.json().approvalState).toBe("auto-pending");
+      expect(res.json()).not.toHaveProperty("lastReviewUnfinished");
+      await app.close();
+    });
+
+    it("is awaiting-human, not auto-pending, when the approving review did not finish (#3348)", async () => {
+      const { app, taskId } = await seed({
+        autoApprove: true,
+        verdict: "approved",
+        ingested: true,
+        lastReviewUnfinished: true,
+      });
+      const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
+      expect(res.json().approvalState).toBe("awaiting-human");
+      expect(res.json()).not.toHaveProperty("lastReviewUnfinished");
+      expect(res.json()).not.toHaveProperty("projectAutoApprove");
+      const list = await app.inject({ method: "GET", url: "/api/tasks" });
+      expect(list.json().find((t: { id: number }) => t.id === taskId).approvalState).toBe(
+        "awaiting-human",
+      );
       await app.close();
     });
 

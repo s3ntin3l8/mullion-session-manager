@@ -83,6 +83,11 @@ const TASK_ROW_COLUMNS = {
   // Every read of `task.lastReviewVerdict` was `undefined` at runtime while
   // typechecking as `string | null`.
   lastReviewVerdict: tasks.lastReviewVerdict,
+  // #3348 — a turn-capped Hermes review. Read only to derive `approvalState`
+  // (withApprovalState strips it). Without this entry GET /api/tasks passes
+  // `undefined` and still reports `auto-pending` for a review the sweep will
+  // not merge — the same TASK_ROW_COLUMNS silent-drop as lastReviewVerdict.
+  lastReviewUnfinished: tasks.lastReviewUnfinished,
   // Raw retry payload — not surfaced; withAutoReturnCapped turns it into the
   // `reviewPostPending` boolean the board shows ("review waiting to be posted").
   reviewPostPending: tasks.reviewPostPending,
