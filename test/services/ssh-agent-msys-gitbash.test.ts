@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import net from "node:net";
@@ -28,11 +28,12 @@ const run = promisify(execFile);
 // and Git Bash's `ssh-add`. writeMsysSocketFile retries once when powershell
 // never started, so a PowerShell call can take two timeouts. ssh-add is
 // attempted a second time only when the first call returns empty stdout
-// without being killed (#3635, AttachConsole failed before the shell ran).
-// A timeout is not retried, so it still counts as one call here. The worst
-// case is therefore create (2x) + write (2x) + ssh-add (1x); the test timeout
-// sits above that sum, so a slow runner fails on a call's own error (exit
-// code, signal, "killed (timed out)") and never on an opaque vitest timeout.
+// without being killed (#3635). That first call has already returned — a
+// timeout sets `killed` and is not retried — so it does not add another
+// CALL_TIMEOUT_MS. The worst case is therefore create (2x) + write (2x) +
+// ssh-add (1x); the test timeout sits above that sum, so a slow runner fails
+// on a call's own error (exit code, signal, "killed (timed out)") and never
+// on an opaque vitest timeout.
 // Keep the whole file inside the test-windows job's timeout-minutes.
 //
 // Open question: the original cause of the intermittent generic
@@ -169,10 +170,18 @@ async function runGitBashSshAdd(
   runner: BashRunner = run,
 ): Promise<{ call: BashCall; detail: string }> {
   const first = await oneBashCall(bashPath, env, runner);
-  const empty = first.stdout.trim() === "" && !first.stdout.includes("rc=");
+  // Empty stdout is the AttachConsole symptom: the shell produced nothing,
+  // so there is no `rc=` line either. A non-empty stdout, even one without
+  // `rc=`, is a different failure and is not retried.
+  const empty = first.stdout.trim() === "";
   if (first.killed || !empty) {
     return { call: first, detail: describeBashCall(first) };
   }
+  // A green retry would otherwise drop the only evidence the flake still
+  // happens (#3635). Same log the msys writer failure already uses.
+  console.warn(
+    `[ssh-agent-msys] Git Bash returned empty stdout; retrying once (#3635): ${describeBashCall(first)}`,
+  );
   const second = await oneBashCall(bashPath, env, runner);
   return {
     call: second,
@@ -252,13 +261,19 @@ describe("Git Bash ssh-add helper (#3635)", () => {
   }
 
   it("retries once when stdout is empty and the call was not killed, then accepts the second", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const runner = viRunner([failing(), ok]);
 
     const outcome = await runGitBashSshAdd("bash", env, runner.fn);
 
     expect(runner.calls).toBe(2);
     expect(runner.lastTimeout).toBe(CALL_TIMEOUT_MS);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("retrying once (#3635): exit=1 signal= killed=false"),
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("AttachConsole failed"));
     expectNoIdentities(outcome);
+    warn.mockRestore();
   });
 
   it("does not retry a timeout, and the assertion names killed, signal, exit and stderr", async () => {
@@ -282,6 +297,17 @@ describe("Git Bash ssh-add helper (#3635)", () => {
       /attempt 1:.*exit=null.*killed=false.*AttachConsole failed.*attempt 2:/,
     );
     expect(runner.calls).toBe(2);
+  });
+
+  it("does not retry a non-empty stdout that has no rc= line", async () => {
+    const runner = viRunner([
+      failing({ stdout: "bash: ssh-add: command not found\n", stderr: "" }),
+    ]);
+
+    await expect(runGitBashSshAdd("bash", env, runner.fn).then(expectNoIdentities)).rejects.toThrow(
+      /command not found/,
+    );
+    expect(runner.calls).toBe(1);
   });
 
   it("does not retry a call that already printed rc=", async () => {
