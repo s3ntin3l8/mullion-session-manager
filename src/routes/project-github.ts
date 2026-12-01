@@ -46,6 +46,7 @@ import {
   combineCiStatus,
   ciContradictsRollup,
   fetchRunsForHeadChecked,
+  patchCachedPrRuns,
   getWorkflowRunJobs,
   getJobLogs,
   getDefaultBranch,
@@ -560,6 +561,21 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
         runs = live.runs;
         runsAnswered = live.ok;
         actionsStatus = computeCiStatus(live.runs, { approvalPending: true });
+        // Same head, and the re-read answered: the list row is still showing
+        // the stale cache this lookup just replaced. Write it back. A poll
+        // that moved the head during the lookup is not overwritten
+        // (patchCachedPrRuns). No broadcast — see that function.
+        if (live.ok && sameHead) {
+          patchCachedPrRuns(
+            ctx.repoRef.owner,
+            ctx.repoRef.repo,
+            number,
+            detail.headSha,
+            runs,
+            actionsStatus,
+            detail.checksRollup,
+          );
+        }
       } else {
         // The re-read failed: the poller's older answer still beats none —
         // dropping it would leave the rollup alone to vouch for "ready".

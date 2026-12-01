@@ -1348,11 +1348,56 @@ export function invalidatePRsCache(owner: string, repo: string): void {
 }
 
 /**
- * Writes per-PR status to the cache. Called by the background poller
- * (github-pr-poller.ts) — not meant for direct route use.
+ * Writes per-PR status to the cache and stamps it as freshly polled.
+ * The background poller (github-pr-poller.ts) is the caller that refreshes
+ * the snapshot's age. A route that patches one entry uses
+ * `patchCachedPrRuns`, which keeps this timestamp: resetting it would make
+ * sibling rows look fresh and would keep `PRS_MAX_STALE_MS` from expiring
+ * while details are opened.
  */
 export function setRepoPRsStatus(owner: string, repo: string, data: GitHubPRsStatus): void {
   prsCacheSet(prsCacheKey(owner, repo), { ts: Date.now(), data });
+}
+
+/**
+ * Fold a detail view's live Actions re-read into the poller's cached list
+ * entry, so the list row and the detail agree (#3610).
+ *
+ * No-op unless that entry still names `headSha`. A poll that replaced it
+ * with a newer head while the re-read was in flight is left alone — writing
+ * this head's runs onto it would pin a stale CI answer to the new commit.
+ *
+ * The snapshot's timestamp is left alone, and a read-time `stale` flag is
+ * not stored. One detail view must not make the rest of the repo look freshly
+ * polled, and must not freeze an hours-old answer inside `PRS_MAX_STALE_MS`.
+ *
+ * Does not broadcast. The poller's push diffs the whole list, and a push of
+ * this one PR would look like every other PR was deleted. The open list
+ * picks the write up on its next fetch.
+ */
+export function patchCachedPrRuns(
+  owner: string,
+  repo: string,
+  number: number,
+  headSha: string,
+  runs: GitHubActionsRun[],
+  actionsStatus: GitHubCiStatus,
+  rollup: ChecksRollupState,
+): boolean {
+  const cached = prsCache.get(prsCacheKey(owner, repo));
+  if (!cached) return false;
+  const entry = cached.data.prs.find((p) => p.number === number);
+  if (!entry || entry.headSha !== headSha) return false;
+  entry.actionsRuns = runs;
+  entry.ciFetched = true;
+  // Keep the rollup beside the status it was folded into, the same way
+  // enrichPrsWithReviewState does. A cold entry has no rollup of its own.
+  entry.checksRollup = rollup;
+  entry.ciStatus = combineCiStatus(actionsStatus, rollup);
+  applyPrPhase(entry);
+  cached.data.prSummary = computePRSummary(cached.data.prs);
+  delete cached.data.stale;
+  return true;
 }
 
 /**
