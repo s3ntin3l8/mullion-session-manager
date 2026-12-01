@@ -13,6 +13,11 @@ import { repairExited, resolveSessionHostId, resolveTaskWorkerHost } from "./ses
 import { holdForUnpushedHead, setBounded } from "./task-unpushed-hold.js";
 import { retryUnpushedExistingPrs } from "./task-unpushed-pr.js";
 import { returnSuggestionsRoundOnBudget } from "./task-suggestions-budget.js";
+import {
+  clearDirtyWorktreeHold,
+  decideDirtyWorktree,
+  noteAutoApproveWorktree,
+} from "./task-dirty-worktree.js";
 import { detectReviewStall, type ReviewStallReason } from "./task-review-stall.js";
 import {
   healUntrackedLocalSession,
@@ -905,7 +910,11 @@ export async function checkReviewingGate(
   // necessarily the project's. Asking the project's host about a
   // directory it does not have would always report "no commits".
   hostId: string,
-): Promise<{ ok: true } | { ok: false; failureReason: string }> {
+): Promise<
+  | { ok: true; needsHumanReason?: "dirty-worktree" }
+  | { ok: false; failureReason: string }
+  | { ok: false; held: true }
+> {
   if (!task.baseSha || !task.worktreePath) return { ok: true };
 
   const statusResult = await resolveHostGitStatus(app, hostId, task.worktreePath);
@@ -913,7 +922,12 @@ export async function checkReviewingGate(
     return { ok: true };
   }
   const { hash } = statusResult.value.status;
-  if (hash === null || !task.baseSha.startsWith(hash)) return { ok: true };
+  // A null hash is not "no commits" and not "dirty with commits" — fail open.
+  if (hash === null) return { ok: true };
+  // #3553 — commits past base with a dirty tree are not ready to review.
+  if (!task.baseSha.startsWith(hash)) {
+    return decideDirtyWorktree(app, task, info, statusResult.value.status, new Date());
+  }
 
   // Best-effort enrichment only — errorState is TTL-backed and often
   // already cleared by the time a human has resumed and re-finished the
@@ -2780,8 +2794,12 @@ async function attemptAutoApprove(
     // "reviewing"` WHERE clause on the next tick regardless), but keeping
     // the ledger to live-in-flight candidates only is worth the one line.
     autoApproveRetryBackoff.clear(task.id);
+    clearDirtyWorktreeHold(app, task.id);
     return;
   }
+
+  // #3553 — three dirty-tree attempts park the task; a clean tree clears it.
+  noteAutoApproveWorktree(app, task, outcome.reason);
 
   // What happens once `approveTask` actually runs — the check above says
   // WHEN to attempt; this says what to do with each `ApproveOutcome`. In a
@@ -4782,6 +4800,8 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
             // branch above — same "don't strand it in reviewing" reasoning.
             const gate = await checkReviewingGate(app, task, project, info, hostId);
             if (!gate.ok) {
+              // #3553 — nudged, or waiting on a nudge already sent. Stay put.
+              if ("held" in gate) continue;
               // Shell tail + no commits: mid-work behind a long job (pocket #1264); keep
               // waiting, nudging past SHELL_TAIL_NUDGE_MS so a stuck wait loop can be
               // killed while the budget deadline stays the backstop.
@@ -4989,6 +5009,9 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
                       suggestionsRapidExits: task.suggestionsRapidExits + 1,
                     }
                   : {}),
+                // #3553 — wins over the rapid-exit reason: the uncommitted
+                // files are what a human has to deal with.
+                ...(gate.needsHumanReason ? { needsHumanReason: gate.needsHumanReason } : {}),
                 // #761 — `?? task.prTitle`, not a bare overwrite: a later
                 // round that doesn't rewrite the title file (see
                 // `taskCommitTitlePath`'s own doc comment on why that's

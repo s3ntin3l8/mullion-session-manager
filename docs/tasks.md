@@ -804,6 +804,15 @@ gone, the merge error changes, or the PR merges. `ci-status-stalled` is set on
 a `done` task (it is a merge hold) and clears itself when the status finally
 settles or the PR merges.
 
+- `dirty-worktree` — a follow-up round already had commits past base, so it
+  could leave `in_progress` with uncommitted edits still in the worktree. The
+  worker is asked to commit its work and delete scratch files (twice, the same
+  nudge budget as any other continuation). When those nudges are spent, or the
+  session can no longer take one, the task moves to `reviewing` with this
+  reason. Auto-approve sets the same reason after three consecutive dirty-tree
+  refusals, and clears it once a later attempt finds the tree clean. Nothing
+  is auto-committed.
+
 ### The Tasks sidebar
 
 The right sidebar's **Tasks** view lists the followed project's active tasks

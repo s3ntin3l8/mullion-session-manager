@@ -35,6 +35,12 @@ describe("needsHumanText", () => {
     expect(needsHumanText("rate-limited")).toBe("provider quota exhausted");
   });
 
+  it("#3553 — names uncommitted work left in the worktree", () => {
+    expect(needsHumanText("dirty-worktree")).toBe(
+      "Uncommitted changes in the worktree — commit or discard them",
+    );
+  });
+
   it("treats pr-closed as a merge-tied reason, standing on its own", () => {
     expect(isMergeNeedsHumanReason("pr-closed")).toBe(true);
     expect(isMergeNeedsHumanReason("cap")).toBe(false);

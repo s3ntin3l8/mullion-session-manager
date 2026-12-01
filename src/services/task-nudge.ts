@@ -72,6 +72,22 @@ export function buildStallNudge(branchName: string | null): string {
   );
 }
 
+const UNCOMMITTED_NUDGE_PATHS = 20;
+
+/** Tells a worker that ended its turn with a dirty tree to commit or delete
+ * the leftovers. At most 20 paths; the rest is a count. */
+export function buildUncommittedNudge(branchName: string | null, paths: readonly string[]): string {
+  const shown = paths.slice(0, UNCOMMITTED_NUDGE_PATHS);
+  const extra = paths.length - shown.length;
+  const list = shown.map((p) => `- ${p}`).join("\n");
+  const more = extra > 0 ? `\n- … and ${extra} more` : "";
+  return (
+    `Your turn ended with uncommitted changes${branchName ? ` on ${branchName}` : ""}. ` +
+    "Commit the work that belongs in this pull request, delete scratch files you created, " +
+    `and end your turn.${list ? `\n${list}${more}` : ""}`
+  );
+}
+
 type NudgeTask = Pick<
   typeof tasks.$inferSelect,
   | "id"
@@ -214,6 +230,36 @@ export async function nudgeInsteadOfFailing(
     "task nudge: worker ended its turn with no commits — typed a continuation instead of failing",
   );
   return true;
+}
+
+export type UncommittedNudge = "nudged" | "waiting" | "give-up";
+
+/**
+ * A follow-up round that already has commits past base but left the worktree
+ * dirty (#3553). Same per-spell budget as the no-commit continuation. `give-up`
+ * means the nudges are spent or the session can no longer take one — the caller
+ * parks the task for a human instead of moving the uncommitted work along.
+ */
+export async function nudgeUncommittedWork(
+  app: FastifyInstance,
+  task: NudgeTask,
+  info: SessionInfo | null,
+  now: Date,
+  paths: readonly string[],
+): Promise<UncommittedNudge> {
+  const guard = evaluateNudgeGuard(app, task, info, now, false);
+  if (guard.action === "wait" || guard.action === "stale_row") return "waiting";
+  if (guard.action === "stop") return "give-up";
+
+  const typed = await sendWorkerNudge(
+    app,
+    task,
+    guard.sent,
+    now,
+    buildUncommittedNudge(task.branchName, paths),
+    "task uncommitted nudge",
+  );
+  return typed ? "nudged" : "give-up";
 }
 
 /**
