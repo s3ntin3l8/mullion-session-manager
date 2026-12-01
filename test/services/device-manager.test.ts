@@ -279,10 +279,9 @@ afterAll(() => {
   fs.rmSync(SESSIONS_DIR, { recursive: true, force: true });
 });
 // AdbScrcpyClient.pushServer is mocked and never actually reads this file's
-// contents, but `createReadStream` (device-manager.ts) still tries to OPEN
-// it eagerly — a nonexistent path throws an unhandled 'error' event since
-// nothing consumes the stream in this mock. A real, empty fixture file
-// sidesteps that without needing to mock node:fs itself.
+// contents. startScrcpySession opens it before streaming and rejects a missing
+// file inside the spawn promise (#3547); the fixture still has to exist for
+// the spawns this file does await.
 const SCRCPY_SERVER_FIXTURE = path.join(SESSIONS_DIR, "fixture-scrcpy-server");
 
 /** Appends a `systemctl --user list-units`-shaped line to `listUnitsReply`
@@ -1727,11 +1726,12 @@ describe("DeviceManager", () => {
         await expect(device.setClipboard("x", false)).rejects.toThrow(
           "no live scrcpy control connection",
         );
-        // Clean up the marker file kill()'s teardown removes — this test
-        // never reaches "streaming" naturally, and a later test reusing id
-        // "1" would otherwise hit the isScopeAlive() "left running from
-        // before a restart" guard against this test's own leftover marker.
-        await device.kill();
+        // The assertion needs the boot window, so spawn() was left in flight.
+        // Settle it, then kill, before returning: this file's afterAll deletes
+        // the scrcpy fixture, and a createReadStream that has not opened yet
+        // then throws an uncaught ENOENT (#3547). One statement on purpose —
+        // this file is at its code-line ceiling.
+        await waitForStatus(manager, "1", "streaming").then(() => device.kill());
       });
 
       it("does NOT replay lastClipboard to a late onClipboard subscriber — the no-replay contract stays live-only", async () => {

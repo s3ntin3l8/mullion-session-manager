@@ -811,6 +811,38 @@ export class Device {
     if (!this.manager.scrcpyServerPath) {
       throw new Error("DEVICE_SCRCPY_SERVER_PATH is not configured");
     }
+    // createReadStream opens lazily, on a later turn. Nothing in this
+    // function used to listen for its 'error', and AdbScrcpyClient.pushServer
+    // (or a test mock of it) may never consume the stream — so a path that
+    // is missing, or removed before that open (device-manager.test.ts deletes
+    // the fixture in afterAll while a spawn is still in flight), throws an
+    // uncaught 'error' event outside this promise. Wait for the open here.
+    // The listener stays attached: an 'error' with no listener is thrown,
+    // and a no-op after the open settles does not swallow other listeners.
+    const serverPath = this.manager.scrcpyServerPath;
+    const nodeStream = createReadStream(serverPath);
+    let opened = false;
+    const openedOrFailed = new Promise<void>((resolve, reject) => {
+      nodeStream.on("error", (err: Error) => {
+        if (opened) return;
+        opened = true;
+        reject(err);
+      });
+      nodeStream.once("open", () => {
+        if (opened) return;
+        opened = true;
+        resolve();
+      });
+    });
+    try {
+      await openedOrFailed;
+    } catch (err) {
+      nodeStream.destroy();
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(`DEVICE_SCRCPY_SERVER_PATH could not be opened (${serverPath}): ${detail}`, {
+        cause: err,
+      });
+    }
     // Node's own web-streams ReadableStream and @yume-chan/stream-extra's
     // (a structurally-identical, DOM-independent redeclaration — see that
     // package's own types.d.ts) are not nominally the same type, hence
@@ -818,7 +850,7 @@ export class Device {
     // directly (MaybeConsumable<T> = T | Consumable<T>), so no chunk
     // wrapping is needed.
     const scrcpyServerStream = NodeWebReadableStream.from(
-      createReadStream(this.manager.scrcpyServerPath),
+      nodeStream,
     ) as unknown as YumeReadableStream<MaybeConsumable<Uint8Array>>;
     await AdbScrcpyClient.pushServer(adb, scrcpyServerStream);
 
