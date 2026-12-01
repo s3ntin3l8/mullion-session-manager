@@ -362,6 +362,49 @@ describe("a task's host choice (hostOverride)", () => {
       }
     });
 
+    it("a failed task with a branch answers the host its retry resumes on", async () => {
+      const { app, mac, task, project } = await setup("ov-prev-retry", "Build it.");
+      try {
+        // The worker ran on the busy Mac; auto placement would now pick the
+        // idle Linux box, so a fresh claim's answer would name the wrong host.
+        const [worker] = app.db
+          .insert(sessions)
+          .values({
+            projectId: project.id,
+            hostId: mac,
+            command: "claude",
+            cwd: MAC_CWD,
+            name: `Task #${task.id} · worker`,
+          })
+          .returning()
+          .all();
+        app.db
+          .update(tasks)
+          .set({ status: "failed", branchName: "mullion/task-1-x", sessionId: worker.id })
+          .where(eq(tasks.id, task.id))
+          .run();
+
+        const res = await app.inject({ url: `/api/tasks/${task.id}/placement-preview` });
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json()).toMatchObject({ hostId: mac, source: "retry" });
+        expect(res.json().reason).toContain(`resumes the task's branch on ${mac}`);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it("a failed task with no branch still answers a fresh-claim placement", async () => {
+      const { app, linux, task } = await setup("ov-prev-failed-nobranch", "Build it.");
+      try {
+        app.db.update(tasks).set({ status: "failed" }).where(eq(tasks.id, task.id)).run();
+        const res = await app.inject({ url: `/api/tasks/${task.id}/placement-preview` });
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json()).toMatchObject({ hostId: linux, source: "project", requirement: null });
+      } finally {
+        await app.close();
+      }
+    });
+
     it("a parked chosen host means the claim would wait, with no host", async () => {
       const { app, mac, task } = await setup("ov-prev-parked", "Build it.", {
         hostOverride: (m) => m,

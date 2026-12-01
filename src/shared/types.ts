@@ -413,8 +413,12 @@ export interface TaskPlacementPreview {
   hostId: string | null;
   /** Why — the placement's own reason, or the refusal's. */
   reason: string;
-  /** What decided it: the operator's host choice, the issue body, or the project. */
-  source: "override" | "issue" | "project";
+  /**
+   * What decided it: the operator's host choice, the issue body, the project,
+   * or the retry's own rule (a failed task that still has a branch resumes it
+   * on the host the worker ran on — see services/task-retry-host.ts).
+   */
+  source: "override" | "issue" | "project" | "retry";
   /** The project's placement mode (the answer for `source: "project"`). */
   placement: "pinned" | "auto";
   /** The requirement the claim would place with (services/placement.ts's PlacementTarget). */

@@ -1246,7 +1246,9 @@ Host: 3f2a9c1e-…
   been claimed yet (backlog, ready, failed — the same rule as its agents)
   offers a **Host** picker. A failed task that still has a branch is the
   exception: its Retry resumes that branch on the host it ran on, so it offers
-  no picker (start it fresh to place it anew). A chosen host (`hostOverride`
+  no picker (start it fresh to place it anew). The placement preview says the
+  same: for that task it names the host the retry resumes on, not a fresh
+  claim's host. A chosen host (`hostOverride`
   on the task, `PATCH /api/tasks/:id`) takes the place of the issue's `Host:`
   line; its
   `Platform:` and `Capability:` lines still apply, so a choice that cannot meet

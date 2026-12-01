@@ -10,6 +10,14 @@
 // and announces nothing, and it does not refresh remote host protocols (a
 // network call): it is a reading of the fleet as the backend sees it NOW, so
 // load can move it before the claim happens.
+//
+// One task is NOT a fresh claim: a `failed` task that still has a branch is
+// retried by RESUMING that branch on the host its worker ran on
+// (task-retry-host.ts), so a fresh placement's host would be the wrong answer.
+// For that task this reports WHERE THE RETRY RESUMES — the worker's host — not
+// a full prediction: whether that host is online, or whether the branch is on
+// origin, is `decideRetryHost`'s own call at retry time and needs network
+// reads this read deliberately does not make.
 
 import type { FastifyInstance } from "fastify";
 import type { PlacementMode } from "../shared/constants.js";
@@ -18,13 +26,20 @@ import { describeTarget, previewPlacement, resolveTargetHost } from "./placement
 import { commandAgentBin } from "./hook-adapters/index.js";
 import { resolveAgentCommand, resolveReviewAgentCommand } from "./task-agent-resolve.js";
 import { TASK_LAUNCH_NEEDS } from "./task-claim.js";
+import { hostChoiceApplies } from "./task-config-edit.js";
 import { effectivePlacementRequirement } from "./task-placement-resolve.js";
+import { resolveTaskWorkerHost } from "./session-live-info.js";
 
 export type { TaskPlacementPreview };
 
 export function previewTaskPlacement(
   app: FastifyInstance,
   task: {
+    id: number;
+    projectId: number;
+    status: string;
+    branchName: string | null;
+    sessionId: number | null;
     agent: string | null;
     reviewAgent: string | null;
     body: string | null;
@@ -40,6 +55,22 @@ export function previewTaskPlacement(
     defaultReviewAgent: string | null;
   },
 ): TaskPlacementPreview {
+  // A failed task that still has a branch is retried by resuming it on the
+  // host the worker ran on (task-retry-host.ts), so a fresh placement — which
+  // can pick a different host — is not where that retry runs.
+  if (!hostChoiceApplies(task)) {
+    const hostId = resolveTaskWorkerHost(app, task, project);
+    return {
+      hostId,
+      reason: `the retry resumes the task's branch on ${hostId}`,
+      source: "retry",
+      placement: project.placement,
+      // Still the task's requirement: decideRetryHost checks it before it
+      // resumes the branch on the original host.
+      requirement: effectivePlacementRequirement(task),
+    };
+  }
+
   const command = resolveAgentCommand(app, {
     taskAgent: task.agent,
     issueBody: task.body,
