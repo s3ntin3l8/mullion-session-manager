@@ -35,14 +35,26 @@ export async function gitOut(cwd, ...args) {
 // renders of the same demo differ.
 // The clock is per repository (each starts two hours back), so seeding many
 // repos in one process cannot run a later one's dates into the future.
+const COMMIT_CLOCK_STEP_MS = 60_000;
+const COMMIT_CLOCK_ORIGIN_MS = 2 * 60 * 60_000;
 const commitClocks = new Map();
+
+/**
+ * Next fixture-commit instant for `key`: one minute after that key's previous
+ * instant, starting two hours before `now`. A key is one repository. One
+ * shared key advanced 60s per commit across many repos walks into the future
+ * (#3637) — the pure check in the fixture test pins that.
+ */
+export function advanceCommitClock(clocks, key, now = Date.now()) {
+  const clock = (clocks.get(key) ?? now - COMMIT_CLOCK_ORIGIN_MS) + COMMIT_CLOCK_STEP_MS;
+  clocks.set(key, clock);
+  return clock;
+}
 
 /** A commit on `parents` that reuses `tree`, so no work tree is touched. */
 async function commit(repo, tree, parents, message) {
   const parentArgs = parents.flatMap((p) => ["-p", p]);
-  const clock = (commitClocks.get(repo) ?? Date.now() - 2 * 60 * 60_000) + 60_000;
-  commitClocks.set(repo, clock);
-  const date = new Date(clock).toISOString();
+  const date = new Date(advanceCommitClock(commitClocks, repo)).toISOString();
   const { stdout } = await execFileAsync(
     "git",
     [...GIT_NO_AUTO_GC, "commit-tree", tree, ...parentArgs, "-m", message],
