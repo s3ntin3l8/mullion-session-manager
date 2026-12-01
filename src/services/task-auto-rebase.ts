@@ -313,9 +313,14 @@ async function holdRateLimitedRebase(
   const floor = task.rebaseStartedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS;
   let reset: Date | null;
   let message: string;
+  let expired = false;
   if (info === null) {
     const read = readRateLimitReset(app, session.id);
-    if (read.reset === null || read.failure === null || read.failure.at < floor) return false;
+    if (read.failure === null || read.failure.at < floor) return false;
+    // A stated reset that has already passed (the merge sweep's backoff outlived
+    // it): the quota is back, so the attempt is refunded and retried at once.
+    if (read.reset === null && !read.expired) return false;
+    expired = read.expired;
     reset = read.reset;
     message = read.failure.message ?? "rate limited";
   } else {
@@ -336,21 +341,25 @@ async function holdRateLimitedRebase(
   const now = Date.now();
   const maxHoldMs = resolveTaskMasterConfig(app).rateLimitMaxParkHours * 3_600_000;
   const aborted = task.rebaseAbortedAttempts + 1;
-  const retryAt = reset ?? new Date(now + RATE_LIMIT_UNKNOWN_RESET_BACKOFF_MS);
-  const hold = aborted < MAX_RAPID_REBASE_ABORTS && retryAt.getTime() - now <= maxHoldMs;
+  const retryAt = expired
+    ? new Date(now)
+    : (reset ?? new Date(now + RATE_LIMIT_UNKNOWN_RESET_BACKOFF_MS));
+  const refund = aborted < MAX_RAPID_REBASE_ABORTS && retryAt.getTime() - now <= maxHoldMs;
+  // An expired reset has nothing to wait for: refund, and the next tick retries.
+  const hold = refund && !expired;
   const patch: Partial<typeof tasks.$inferSelect> = {
     rebaseSpawnHeadSha: null,
     rebaseStartedAt: null,
     rebaseAbortedAttempts: aborted,
-    rateLimitMessage: message,
+    rateLimitMessage: refund && expired ? null : message,
     rapidExitRetryAfter: hold ? retryAt : null,
-    rebaseAttempts: hold ? Math.max(0, task.rebaseAttempts - 1) : MAX_REBASE_ATTEMPTS,
+    rebaseAttempts: refund ? Math.max(0, task.rebaseAttempts - 1) : MAX_REBASE_ATTEMPTS,
   };
   app.db.update(tasks).set(patch).where(eq(tasks.id, task.id)).run();
   Object.assign(task, patch);
   app.log.info(
-    { taskId: task.id, sessionId: session.id, retryAt: retryAt.toISOString(), hold },
-    hold
+    { taskId: task.id, sessionId: session.id, retryAt: retryAt.toISOString(), hold, expired },
+    refund
       ? "task auto-rebase: the worker hit the provider's rate limit — refunding the attempt and retrying after the reset"
       : "task auto-rebase: the worker hit the provider's rate limit beyond what the rebase may wait for — giving up",
   );

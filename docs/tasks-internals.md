@@ -2222,7 +2222,9 @@ the task's branch to fix the conflict instead of just backing off:
   ever judge it. That is how two quota-stopped workers spent a task's whole
   rebase budget. A live `rate_limit` `api_error` that states no reset waits
   `RATE_LIMIT_UNKNOWN_RESET_BACKOFF_MS` (30 min). A worker that already moved
-  the PR head is not held (the outrun refund judges it). Every hold counts in
+  the PR head is not held (the outrun refund judges it). A stated reset that
+  has already passed by the first check (the merge sweep's backoff outlived it)
+  is refunded with no wait, and the next tick retries. Every hold counts in
   `rebaseAbortedAttempts`, shared with rapid exits. The hold is not taken, and
   the rebase budget is spent at once, when that count reaches
   `MAX_RAPID_REBASE_ABORTS` or when the reset is beyond

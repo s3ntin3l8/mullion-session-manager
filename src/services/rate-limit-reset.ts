@@ -49,7 +49,12 @@ export function formatResetUtc(reset: Date): string {
 export function readRateLimitReset(
   app: FastifyInstance,
   sessionId: number,
-): { reset: Date | null; failure: { message: string | null; at: number } | null } {
+): {
+  reset: Date | null;
+  /** A reset was stated and has already passed: rate-limited, but the quota is back. */
+  expired: boolean;
+  failure: { message: string | null; at: number } | null;
+} {
   const failure = readStopFailure(app, sessionId);
   const at = failure ? new Date(failure.at) : null;
   const reset =
@@ -57,7 +62,8 @@ export function readRateLimitReset(
       ? (parseCodexResetTime(failure!.message, at) ??
         parseRelativeResetDuration(failure!.message, at))
       : null) ?? readRolloutReset(app, sessionId);
-  return { reset: reset !== null && reset.getTime() > Date.now() ? reset : null, failure };
+  const ahead = reset !== null && reset.getTime() > Date.now();
+  return { reset: ahead ? reset : null, expired: reset !== null && !ahead, failure };
 }
 
 function readRolloutReset(app: FastifyInstance, sessionId: number): Date | null {

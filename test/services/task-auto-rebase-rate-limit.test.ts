@@ -395,4 +395,33 @@ describe("a rebase worker its provider rate-limited", () => {
     expect(row.rebaseAbortedAttempts).toBe(0);
     expect(terminate).not.toHaveBeenCalled();
   });
+  it("refunds at once when the stated reset passed before the first tick", async () => {
+    const { app, task, spawnedAt, terminate, stopFailure } = await rebaseTask("p-rl-expired");
+    // The attempt spawned 5 min ago; the provider said "Resets in 1m" 4 min ago.
+    stopFailure("Quota exhausted. Resets in 1m.", spawnedAt.getTime() + 60_000);
+    const [respawned] = app.db
+      .insert(sessions)
+      .values({ projectId: task.projectId, command: "codex", cwd: "/tmp", status: "active" })
+      .returning()
+      .all();
+    const create = vi.spyOn(lifecycle, "createSessionRecord").mockResolvedValue({
+      ok: true,
+      row: { id: respawned.id },
+      initialPromptApplied: true,
+    } as never);
+
+    await reconcileTasks(app);
+
+    // Refunded (1 -> 0 counted attempts past the budget), then the same tick
+    // spawned the retry: back to the budget, with the abort recorded.
+    const row = getTask(app, task.id);
+    expect(terminate).toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(row.sessionId).toBe(respawned.id);
+    expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
+    expect(row.rebaseAbortedAttempts).toBe(1);
+    expect(row.rapidExitRetryAfter).toBeNull();
+    expect(row.rateLimitMessage).toBeNull();
+    expect(row.mergeError).toContain("an auto-rebase attempt is in progress");
+  });
 });
