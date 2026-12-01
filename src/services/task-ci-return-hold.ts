@@ -5,7 +5,7 @@ import type { projects } from "../db/schema.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { rerunFailedJobs } from "./github-write.js";
-import { actionsRunIdFromCheckUrl } from "./github.js";
+import { actionsRunIdFromCheckUrl, isPassingCheckConclusion } from "./github.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { redactSecrets } from "./scaffold-failure.js";
 import { resolveBackend } from "./session-backend.js";
@@ -401,7 +401,6 @@ export async function holdCancelledCi(
 
 /** The red-CI parks a later green run of the same head answers. */
 const RED_CI_PARK_REASONS = ["ci-unfixable", "ci-still-red"] as const;
-const GREEN_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
 
 /**
  * A `ci-unfixable` / `ci-still-red` park whose head has since gone green (a
@@ -416,6 +415,18 @@ const GREEN_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
  * re-run still in flight would otherwise lift the park, go red again and
  * re-park with a second PR comment. CAS'd on the reason and the head, so a
  * newer park or push wins.
+ *
+ * The lift also resets `ciRerunCount`: the green head disproves the "re-runs did
+ * not clear it" premise that budget encodes, so a fresh red on the same head gets
+ * its re-runs again instead of parking at once.
+ *
+ * Decided, not overlooked: "green" means the Actions aggregate and the check
+ * runs. Legacy commit statuses are invisible here, as they are to the whole
+ * red-CI path and the approve gate (`readPrCheckRuns` reads check runs only;
+ * `mergeableState` cannot stand in, since a reviewing task's PR is a draft). A
+ * red legacy status therefore lifts the park and then lands where it always
+ * did: the merge sweep holds on GitHub's `unstable`/`blocked` with "Merge
+ * anyway" available, not in a state with no way out.
  */
 export async function releaseGreenRedCiPark(
   app: FastifyInstance,
@@ -431,18 +442,16 @@ export async function releaseGreenRedCiPark(
   if (current.status !== "success") return false;
   const token = await resolveGitHubToken(app, current.repoRef, "read");
   if (!token) return false;
-  const read = await readPrCheckRuns(app, task, token, current.repoRef, headSha, "approval-gate");
+  const read = await readPrCheckRuns(app, task, token, current.repoRef, headSha, "park-release");
   if (!read.ok) return false;
   const checkRuns = read.runs;
   if (checkRuns.length === 0) return false;
-  // Finished and passing only: a pending (null) or cancelled run is not an
-  // answer yet, and a red one is still red.
-  if (!checkRuns.every((c) => c.conclusion !== null && GREEN_CONCLUSIONS.has(c.conclusion))) {
-    return false;
-  }
+  // Finished and passing only (the merge gate's own definition): a pending
+  // (null) or cancelled run is not an answer yet, and a red one is still red.
+  if (!checkRuns.every((c) => isPassingCheckConclusion(c.conclusion))) return false;
   const released = app.db
     .update(tasks)
-    .set({ autoReturnCapAnnouncedAt: null, ...CLEARED_NEEDS_HUMAN })
+    .set({ autoReturnCapAnnouncedAt: null, ciRerunCount: 0, ...CLEARED_NEEDS_HUMAN })
     .where(
       and(
         eq(tasks.id, task.id),
@@ -455,6 +464,7 @@ export async function releaseGreenRedCiPark(
   if (released.changes === 0) return false;
   ciRerunRequestedAt.delete(task.id);
   task.autoReturnCapAnnouncedAt = null;
+  task.ciRerunCount = 0;
   Object.assign(task, CLEARED_NEEDS_HUMAN);
   app.log.info(
     { taskId: task.id, headSha, reason },
