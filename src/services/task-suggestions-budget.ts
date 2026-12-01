@@ -19,6 +19,7 @@ import { commitWipChanges } from "./git-worktree.js";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 import { resolveGitIdentity } from "./git-identity.js";
 import { killSession } from "./session-lifecycle.js";
+import { resolveBackend } from "./session-backend.js";
 import { getStoredSettings } from "./settings.js";
 import type { SessionBackend } from "./session-backend.js";
 import { killDiags } from "./task-gate-failure.js";
@@ -55,13 +56,31 @@ export async function returnSuggestionsRoundOnBudget(
   if (!isSuggestionsBudgetFallback(task, hostId)) return false;
 
   // Same order as the failure path: the scrollback dies with the PTY.
-  await killDiags(app, task, session, backend, now);
+  // Kept on the transition: this path does not write failureDiagnostics
+  // (the task is not failing), and dropping the string would make the
+  // read a pure delay.
+  const diagnostics = await killDiags(app, task, session, backend, now);
   await killSession(app, session.id).catch((err) => {
     app.log.warn(
       { err, taskId: task.id, sessionId: session.id },
       "task reconcile: failed to kill the suggestions-round session on budget",
     );
   });
+  // killSession marks the row killed even when terminate() fails, and the
+  // agent may still be writing this worktree. A reset under that process
+  // is the one outcome this path must not produce (same bar as
+  // session-worktree-reclaim). Anything but a confirmed-dead process falls
+  // through so the caller fails the task without touching git.
+  const liveness = (await resolveBackend(app, hostId).liveness([String(session.id)]))[
+    String(session.id)
+  ];
+  if (liveness !== "dead") {
+    app.log.warn(
+      { taskId: task.id, sessionId: session.id, liveness: liveness ?? null },
+      "task reconcile: suggestions-round session not confirmed dead — failing the task",
+    );
+    return false;
+  }
 
   const saved = await preserveAndReset(app, task, project);
   if (!saved.ok) {
@@ -74,12 +93,25 @@ export async function returnSuggestionsRoundOnBudget(
 
   const updated = app.db
     .update(tasks)
-    .set({ status: "reviewing", reviewingAt: now })
+    .set({
+      status: "reviewing",
+      reviewingAt: now,
+      // Every other in_progress → reviewing write nulls these. A leftover
+      // rapidExitRetryAfter denies the next auto-rebase for its backoff,
+      // and the seed prompt must not be replayed into a later round.
+      rapidExitRetryAfter: null,
+      suggestionsSeedPrompt: null,
+    })
     .where(and(eq(tasks.id, task.id), inArray(tasks.status, ["claimed", "in_progress"])))
     .run();
   if (updated.changes === 0) return true;
 
-  const context = { sessionId: session.id, budgetMinutes, wipBranch: saved.wipBranch };
+  const context = {
+    sessionId: session.id,
+    budgetMinutes,
+    wipBranch: saved.wipBranch,
+    ...(diagnostics !== null ? { diagnostics } : {}),
+  };
   recordTaskTransition(app, {
     taskId: task.id,
     projectId: project.id,
@@ -155,6 +187,14 @@ async function preserveAndReset(
       }
     }
     wipBranch = `${branch}-suggestions-wip`;
+    const free = await freeWipBranch(cwd, wipBranch);
+    if (free === null) {
+      return {
+        ok: false,
+        detail: "could not find a free suggestions-wip ref without overwriting an earlier one",
+      };
+    }
+    wipBranch = free;
     const pointed = await git(cwd, ["update-ref", `refs/heads/${wipBranch}`, "HEAD"]);
     if (pointed.code !== 0)
       return { ok: false, detail: pointed.stderr || "could not point the wip branch" };
@@ -163,6 +203,21 @@ async function preserveAndReset(
   const reset = await git(cwd, ["reset", "--hard", origin]);
   if (reset.code !== 0) return { ok: false, detail: reset.stderr || "git reset failed" };
   return { ok: true, wipBranch };
+}
+
+/** The first `<base>` or `<base>-N` ref that does not already exist. An earlier
+ * overrun's branch is the only copy of that round's unpushed work, so a later
+ * one must not overwrite it. Null when git cannot answer or every suffix is taken. */
+async function freeWipBranch(cwd: string, base: string): Promise<string | null> {
+  for (let n = 1; n <= 20; n++) {
+    const name = n === 1 ? base : `${base}-${n}`;
+    const ref = await git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`]);
+    if (ref.code === 0) continue;
+    // 1 is "no such ref". Anything else (git missing, a bad name) is a failure.
+    if (ref.code !== 1) return null;
+    return name;
+  }
+  return null;
 }
 
 async function git(

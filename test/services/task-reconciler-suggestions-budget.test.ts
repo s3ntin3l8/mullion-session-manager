@@ -142,6 +142,11 @@ describe("suggestions-round budget overrun (#3552)", () => {
       .returning()
       .all();
     vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+    vi.spyOn(app.pty, "isMasterAliveStateBatch").mockImplementation(async (ids: string[]) => {
+      const out: Record<string, "dead"> = {};
+      for (const id of ids) out[id] = "dead";
+      return out;
+    });
     vi.spyOn(app.pty, "get").mockReturnValue({
       toInfo: workingInfo,
       getRenderableScrollback: () => Buffer.from("raw"),
@@ -236,6 +241,101 @@ describe("suggestions-round budget overrun (#3552)", () => {
     const row = getTask(app, taskId);
     expect(row.status).toBe("failed");
     expect(row.failureReason).toContain("budget exceeded");
+    await app.close();
+  });
+
+  it("still fails a findings return that is past its deadline", async () => {
+    const { work, branch } = initRepo();
+    const { app, taskId } = await setup({
+      branchName: branch,
+      worktreePath: work,
+      lastAutoReturnReason: "findings",
+      lastReviewVerdict: "changes-requested",
+    });
+
+    await reconcileTasks(app);
+
+    const row = getTask(app, taskId);
+    expect(row.status).toBe("failed");
+    expect(row.failureReason).toContain("budget exceeded");
+    await app.close();
+  });
+
+  it("still fails a suggestions round whose host is not local", async () => {
+    const { RemoteBackend } = await import("../../src/services/session-backend.js");
+    const { hosts } = await import("../../src/db/schema.js");
+    vi.spyOn(RemoteBackend.prototype, "liveStatus").mockResolvedValue({});
+    vi.spyOn(RemoteBackend.prototype, "getRenderedScrollback").mockResolvedValue("");
+    vi.spyOn(RemoteBackend.prototype, "terminate").mockResolvedValue(undefined);
+    vi.spyOn(RemoteBackend.prototype, "liveness").mockResolvedValue({});
+    vi.spyOn(RemoteBackend.prototype, "removeWorktreeIfClean").mockResolvedValue({
+      removed: false,
+      reason: "not-a-repo",
+    });
+    const { work, branch } = initRepo();
+    fs.writeFileSync(path.join(work, "nit.txt"), "optional\n");
+    const { app, taskId, sessionId } = await setup({
+      branchName: branch,
+      worktreePath: work,
+      lastAutoReturnReason: "suggestions",
+      lastReviewVerdict: "approved-with-suggestions",
+    });
+    const hostId = "remote-suggestions-host";
+    app.db.insert(hosts).values({ id: hostId, name: hostId, approvedAt: new Date() }).run();
+    app.db.update(sessions).set({ hostId }).where(eq(sessions.id, sessionId)).run();
+
+    await reconcileTasks(app);
+
+    const row = getTask(app, taskId);
+    expect(row.status).toBe("failed");
+    expect(row.failureReason).toContain("budget exceeded");
+    expect(fs.readFileSync(path.join(work, "nit.txt"), "utf8")).toBe("optional\n");
+    await app.close();
+  });
+
+  it("does not reset the worktree when the session is not confirmed dead", async () => {
+    const { work, branch } = initRepo();
+    fs.writeFileSync(path.join(work, "nit.txt"), "optional\n");
+    const { app, taskId, sessionId } = await setup({
+      branchName: branch,
+      worktreePath: work,
+      lastAutoReturnReason: "suggestions",
+      lastReviewVerdict: "approved-with-suggestions",
+    });
+    vi.mocked(app.pty.isMasterAliveStateBatch).mockResolvedValue({ [String(sessionId)]: "alive" });
+
+    await reconcileTasks(app);
+
+    const row = getTask(app, taskId);
+    expect(row.status).toBe("failed");
+    expect(fs.readFileSync(path.join(work, "nit.txt"), "utf8")).toBe("optional\n");
+    const side = spawnSync(
+      "git",
+      ["show-ref", "--verify", "--quiet", `refs/heads/${branch}-suggestions-wip`],
+      { cwd: work, stdio: "pipe" },
+    );
+    expect(side.status).not.toBe(0);
+    await app.close();
+  });
+
+  it("keeps an earlier suggestions-wip ref and parks the new edits on the next suffix", async () => {
+    const { work, branch } = initRepo();
+    const kept = `${branch}-suggestions-wip`;
+    git(work, ["branch", kept]);
+    const keptTip = git(work, ["rev-parse", kept]);
+    fs.writeFileSync(path.join(work, "nit.txt"), "later\n");
+    const { app, taskId } = await setup({
+      branchName: branch,
+      worktreePath: work,
+      lastAutoReturnReason: "suggestions",
+      lastReviewVerdict: "approved-with-suggestions",
+    });
+
+    await reconcileTasks(app);
+
+    expect(getTask(app, taskId).status).toBe("reviewing");
+    expect(git(work, ["rev-parse", kept])).toBe(keptTip);
+    expect(git(work, ["show", `${kept}-2:nit.txt`])).toBe("later");
     await app.close();
   });
 });
