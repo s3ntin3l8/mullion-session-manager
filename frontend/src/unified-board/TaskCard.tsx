@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { CSSProperties, DragEvent, MouseEvent } from "react";
 import { useDashboardStore } from "../store/index.js";
 import type { ResolvedTheme } from "../store/index.js";
-import type { Session, Task } from "../api/index.js";
+import type { PlacementMode, Session, Task } from "../api/index.js";
 import type { TaskBlocker } from "../api/index.js";
 import { commandToBinary } from "../cliLogos.js";
 import { matchSessionPr } from "../github/matchSessionPr.js";
@@ -69,7 +69,14 @@ export function TaskCard({
 }: {
   task: Task;
   project:
-    { id: number; name: string; hostId?: string; mergeOnApprove?: boolean | null } | undefined;
+    | {
+        id: number;
+        name: string;
+        hostId?: string;
+        placement?: PlacementMode;
+        mergeOnApprove?: boolean | null;
+      }
+    | undefined;
   // null = task.sessionId/reviewSessionId is null (no session was ever
   // linked); undefined = a session WAS linked but is no longer in
   // store.sessions (killed/reaped) — TaskSessionSlot renders differently
@@ -103,13 +110,7 @@ export function TaskCard({
   const startFreshTask = useDashboardStore((s) => s.startFreshTask);
   const approveProposal = useDashboardStore((s) => s.approveProposal);
   const dismissProposal = useDashboardStore((s) => s.dismissProposal);
-  const hostChip = describeTaskHost(
-    task,
-    workerSession,
-    project?.hostId,
-    hosts ?? [],
-    sessionsLoaded,
-  );
+  const hostChip = describeTaskHost(task, workerSession, project, hosts ?? [], sessionsLoaded);
   const agentName = task.agentCommand ? commandToBinary(task.agentCommand) : null;
   // #3229 — a "Start fresh" abandoned a branch on a host: it stays there,
   // with the worker's commits, and the operator has to be able to find it.

@@ -1,7 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import crypto from "node:crypto";
 import { eq, and, desc, gte, inArray, isNotNull, isNull, ne, notInArray, or } from "drizzle-orm";
-import { hostIdentityEvents, hostPairings, hosts, projects, sessions } from "../db/schema.js";
+import {
+  hostIdentityEvents,
+  hostPairings,
+  hosts,
+  projects,
+  sessions,
+  tasks,
+} from "../db/schema.js";
 import { forgetHostWarnings } from "./host-warn-throttle.js";
 import { timingSafeTokenMatch } from "./crypto-utils.js";
 import { parseHostCwds, serializeHostCwds } from "./host-cwds.js";
@@ -408,6 +415,10 @@ export function deleteHost(app: FastifyInstance, id: string, opts: { cascade?: b
         .where(eq(projects.id, project.id))
         .run();
     }
+    // A task's host choice (Task Details → Host) names the host by id too. A
+    // stale one would make the task's claim refuse "no such host" forever;
+    // clearing it returns the task to the usual placement.
+    tx.update(tasks).set({ hostOverride: null }).where(eq(tasks.hostOverride, id)).run();
   });
   // The unreachable-host log throttle keys by host id; a removed host never
   // recovers, so nothing else would ever clear its entries.

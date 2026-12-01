@@ -1,7 +1,7 @@
 // Task Master CRUD + lifecycle transitions. Split out of the former flat
 // frontend/src/api.ts (PR 22 of the refactoring roadmap).
 import { request } from "./client.js";
-import type { Task, ClearDoneResult } from "./types.js";
+import type { Task, ClearDoneResult, TaskPlacementPreview } from "./types.js";
 import type {
   BlockingAlertDismissReason,
   BlockingAlertsResponse,
@@ -56,12 +56,19 @@ export const tasksApi = {
       boardOrder?: number;
       agent?: string | null;
       reviewAgent?: string | null;
+      // The host the worker must run on; null clears the choice.
+      hostOverride?: string | null;
       // #2491 — task-level model choices; null clears one.
       model?: string | null;
       smallModel?: string | null;
       reviewerModel?: string | null;
     },
   ) => request<Task>(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+
+  // Where the worker would run if the task were claimed right now (the Task
+  // Details Host row). A NOW reading: load can move it before the claim.
+  taskPlacementPreview: (id: number) =>
+    request<TaskPlacementPreview>(`/api/tasks/${id}/placement-preview`),
 
   // #1014 (Abandon) — `force` bypasses the server's preserved-branch and
   // still-tracked-issue guards, mirroring the Hosts cascade-delete pattern

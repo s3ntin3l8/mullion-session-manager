@@ -1484,6 +1484,13 @@ export const tasks = sqliteTable(
     // was refused for) can be read back, even after the issue body changes.
     // `null` = the task asked for nothing: placement is the usual policy.
     placementRequirement: text("placement_requirement"),
+    // The operator's per-task host choice (Task Details → Host), editable while
+    // the task is not yet claimed, like `agent` / `modelOverride`. A host id;
+    // `null` = no choice, placement follows the issue body and the project.
+    // At claim it REPLACES the issue body's `Host:` line (its `Platform:` /
+    // `Capability:` lines still apply) — task-placement-resolve.ts's
+    // `effectivePlacementRequirement`. Cleared when the host is deleted.
+    hostOverride: text("host_override"),
     // 6.7 — the durable "linked PR" field from the roadmap's Tier-1
     // (durable/shareable) list. Set once Task -> PR promotion succeeds.
     prUrl: text("pr_url"),

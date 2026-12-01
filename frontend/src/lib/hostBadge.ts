@@ -2,7 +2,7 @@
 // this module is imported by PaneTab.tsx, whose own test mocks that module
 // wholesale (only `api` is provided), and TerminalPane.tsx already imports
 // shared constants the same way.
-import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
+import { LOCAL_HOST_ID, type PlacementMode } from "../../../src/shared/constants.js";
 import type { Host } from "../api/index.js";
 
 /**
@@ -140,20 +140,30 @@ export interface TaskHostChip {
 
 /**
  * Where a task will run, from data already on the task, its worker session and
- * its project — never the placement-preview endpoint (per-card calls, and it
- * ignores the task's `Platform:`/`Host:` requirement). #2236.
+ * its project — never the placement-preview endpoint (that is one request per
+ * call; the Details panel asks it, the board cards do not). #2236.
+ *
+ * Before a claim it reads, in the claim's own order: the host chosen for the
+ * task (`hostOverride`), the issue body's `Platform:`/`Host:`/`Capability:`
+ * requirement, then the project's placement mode — pinned to its host, or
+ * auto (scored at claim time).
  *
  * Null on an install with no remote hosts.
  */
 export function describeTaskHost(
-  task: { placementRequirement: string | null; sessionId: number | null },
+  task: {
+    placementRequirement: string | null;
+    sessionId: number | null;
+    hostOverride?: string | null;
+    issuePlacementRequirement?: string | null;
+  },
   workerSession: { resolvedHostId: string; placementReason: string | null } | null | undefined,
-  projectHostId: string | null | undefined,
+  project: { hostId?: string; placement?: PlacementMode } | null | undefined,
   hosts: readonly Host[],
   sessionsLoaded: boolean,
 ): TaskHostChip | null {
   if (!hasRemoteHosts(hosts)) return null;
-  const nameOf = (id: string) => hosts.find((h) => h.id === id)?.name ?? id;
+  const nameOf = (id: string) => hostDisplayName(id, hosts);
 
   // A session that already exists is the truth, whatever was planned.
   if (workerSession) {
@@ -171,7 +181,18 @@ export function describeTaskHost(
     return { label: "unknown (session ended)", title: "The worker session is no longer known" };
   }
 
-  const req = parseRequirement(task.placementRequirement);
+  if (task.hostOverride) {
+    const name = nameOf(task.hostOverride);
+    return {
+      label: `chosen · ${name}`,
+      detailsLabel: name,
+      title: `Chosen for this task: runs on ${name}`,
+    };
+  }
+
+  // The live issue body first: the recorded requirement is the LAST claim's,
+  // and the body may have changed since.
+  const req = parseRequirement(task.issuePlacementRequirement ?? task.placementRequirement);
   if (req) {
     const parts: string[] = [];
     if (req.platform) parts.push(req.platform);
@@ -183,13 +204,17 @@ export function describeTaskHost(
     };
   }
 
-  if (projectHostId && projectHostId !== LOCAL_HOST_ID) {
+  if (project?.hostId && project.placement !== "auto") {
+    const name = nameOf(project.hostId);
     return {
-      label: `pinned · ${nameOf(projectHostId)}`,
-      title: `Runs on the project's host, ${nameOf(projectHostId)}`,
+      label: `pinned · ${name}`,
+      title: `Runs on the project's host, ${name} (the project is pinned)`,
     };
   }
-  return { label: "auto", title: "Placed automatically when the task is claimed" };
+  return {
+    label: "auto",
+    title: "The project places tasks automatically: a host is chosen when the task is claimed",
+  };
 }
 
 function parseRequirement(

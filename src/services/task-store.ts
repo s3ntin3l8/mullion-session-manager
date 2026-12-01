@@ -112,6 +112,9 @@ const TASK_ROW_COLUMNS = {
   // would be written but never reach GET /api/tasks or GET /api/tasks/:id —
   // the TASK_ROW_COLUMNS silent-drop this constant's other comments record.
   placementRequirement: tasks.placementRequirement,
+  // The operator's per-task host choice (Task Details → Host). Same
+  // TASK_ROW_COLUMNS silent drop as above without this entry.
+  hostOverride: tasks.hostOverride,
   // Issue #3194 — the host a QUEUED RETRY waits for (its original worker's
   // host, whose preserved branch the retry resumes). Without this entry it
   // would be written but never reach GET /api/tasks or GET /api/tasks/:id —

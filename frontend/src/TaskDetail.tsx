@@ -248,7 +248,7 @@ export function TaskDetail({
   const hostChip = describeTaskHost(
     task,
     task.sessionId !== null ? sessions.find((x) => x.id === task.sessionId) : null,
-    projects?.find((p) => p.id === task.projectId)?.hostId,
+    projects?.find((p) => p.id === task.projectId),
     hosts ?? [],
     sessionsLoaded,
   );

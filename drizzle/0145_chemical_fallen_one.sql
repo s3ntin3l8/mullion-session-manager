@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `host_override` text;

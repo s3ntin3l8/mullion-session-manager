@@ -451,6 +451,8 @@ export interface TasksSlice {
       boardOrder?: number;
       agent?: string | null;
       reviewAgent?: string | null;
+      // The host the worker must run on; null clears the choice.
+      hostOverride?: string | null;
       // #2491 — task-level model choices; null clears one.
       model?: string | null;
       smallModel?: string | null;

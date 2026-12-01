@@ -1235,6 +1235,8 @@ export function resolveTargetHost(
      * is always applied (issue #2306).
      */
     checkProjectFlags?: boolean;
+    /** False for a preview (nothing was placed): skip the "chose a host" log line. */
+    announce?: boolean;
   } & LaunchNeeds,
 ): TargetPlacementResult {
   const refusal = (
@@ -1361,10 +1363,12 @@ export function resolveTargetHost(
     ...decision,
     reason: `placed on ${describeTarget(opts.target)} at ${opts.requestedBy ?? "the caller's request"} — ${decision.reason}`,
   };
-  app.log.info(
-    { hostId: decorated.hostId, target: opts.target, reason: decorated.reason },
-    "placement: chose a host for a targeted spawn",
-  );
+  if (opts.announce !== false) {
+    app.log.info(
+      { hostId: decorated.hostId, target: opts.target, reason: decorated.reason },
+      "placement: chose a host for a targeted spawn",
+    );
+  }
   return { ok: true, decision: decorated };
 }
 
