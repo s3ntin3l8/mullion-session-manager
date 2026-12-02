@@ -90,7 +90,8 @@ something** — not size for its own sake.
 
 **There is no P0 in the frontend's production code**, and no P1 in it either
 — the one P0 this audit found is a backend one (F7, in the
-[backend report](2026-12-backend-code-health.md)). Every finding below is either a test-side cost or cross-cutting.
+[backend report](2026-12-backend-code-health.md)), and it was fixed by #3720
+the same day. Every finding below is either a test-side cost or cross-cutting.
 
 ---
 

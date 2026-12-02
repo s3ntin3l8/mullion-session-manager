@@ -18,6 +18,12 @@ script is committed with the repo, so the numbers reproduce by running it.
 (Reports are Markdown and are not counted, so a later commit that only touches
 them does not move any figure.)
 
+One finding changed state between that commit and this report landing: **F7,
+the one P0, was fixed by [#3720](https://github.com/s3ntin3l8/mullion-session-manager/pull/3720)
+the same day**, so the config invariant it documented as broken now holds on
+`main`. It is marked as fixed wherever it appears, and the rest of the report
+describes the tree at `ccbb4aaf`.
+
 This is a **re-audit**. The [2026-10 backend code-health audit](2026-10-backend-code-health.md)
 filed thirteen findings as #2399–#2418; every one of them but #2403 has since
 been closed, and the work landed. What follows re-checks the 2026-10 checklist
@@ -77,9 +83,10 @@ Checked and left alone. A fix in any of these would be a regression.
   three keys that **were removed from `src/plugins/env.ts` in #3535** — the
   function's own comment says it mirrors env.ts's merged view because `.env` is
   not written into `process.env`, and it exists to warn about them. The three
-  reads themselves are filed as F7, which is a P0 — see
-  [On F7](#on-f7) for why the consequence is a divergence between what the app
-  does and what its own configuration says.
+  reads themselves were F7, this audit's one P0 — see
+  [On F7](#on-f7) for why the consequence was a divergence between what the app
+  did and what its own configuration said. **F7 was fixed by #3720 the same
+  day**, so the config invariant now holds on `main`.
 - **The extraction pattern is real and it is working.** Since the 2026-10
   audit, `src/routes/projects.ts` has gone from 3,900 code lines to 1,365,
   `src/routes/internal.ts` from 2,210 to 259, `src/plugins/control-socket.ts`
@@ -109,10 +116,12 @@ an annoyance; a large file that changed 167 times in a year is a hazard.
   change behaviour.
 - **P3** — documentation drift and consistency nits.
 
-**This audit has one P0.** Every invariant the 2026-10 audit checked still
+**This audit found one P0.** Every invariant the 2026-10 audit checked still
 holds. The config invariant is one this audit checked on its own account — it
-appears in the 2026-10 report only inside its P0 definition — and it is broken
-in three places, one of them with a runtime consequence (F7).
+appears in the 2026-10 report only inside its P0 definition — and it was
+broken in three places, one of them with a runtime consequence (F7). **F7 was
+fixed by #3720 the same day**, so it is no longer open; it is the one finding
+here that did not stay in the backlog.
 
 ---
 
@@ -206,7 +215,7 @@ larger half.
 | F4  | **A path-traversal guard is written out nine times, byte for byte.** `isSafeAbsolutePath` appears in `git-log.ts:49`, `opencode-session-transfer.ts:62`, `git-ignore.ts:19`, `dock-config.ts:94`, `git-branch-delete.ts:26`, `git-fetch.ts:14`, `git-refs.ts:42`, `git-worktree.ts:138` and `git-init.ts:9` — every copy identical after normalising whitespace and the parameter name. It is a security control, not a utility: a fix has to land nine times, and one copy drifting is a traversal hole                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `src/services/git-log.ts:49` and eight others                                                                                                                                                                                                          | `src/services/`                            | Deferred → #3691                                                                    |
 | F5  | **Twelve files spawn git through their own helper, with nine distinct names and divergent contracts** — `runGit` returning `string \| null` in two files and `GitResult` in three, plus `runGitDoctor`, `runGitFetch`, `runGitInit`, `runGitPull`, `runGitWithLockRetry`, `runGitDiffNumstat`, `runGitStatus` and `runGitCommand`, each with its own timeout, environment and output-cap handling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `git-log.ts:54`, `git-refs.ts:48`, `git-branch-delete.ts:39`, `git-worktree.ts:73`, `git-branch-ops.ts:36`, `git-doctor.ts:700`, `git-fetch.ts:18`, `git-init.ts:20`, `git-pull.ts:28,101,177`, `git-diff.ts:43`, `git-status.ts:117`, `git-run.ts:26` | `src/services/`                            | Deferred → #3692                                                                    |
 | F6  | **Three small helpers are each written out several times**, and one of them carries a semantic difference that a naive consolidation would break: `sleep` has six copies, two of which **unref** their timer so a long poll cannot hold the event loop open, while `update-apply.ts` explicitly must not. `isPlainObject` has six (one already exported from `frontend/src/settingsMerge.ts`); `toSummary` has seven                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `device-manager.ts:350` vs `update-apply.ts:479`; `agent-enrollment.ts:66`                                                                                                                                                                             | `src/`, `frontend/src/`                    | Deferred → #3693                                                                    |
-| F7  | **Three reads of declared config keys sit outside the config module.** `AGENTS.md` says to read config from `app.config` (`src/plugins/env.ts`), never `process.env` directly, and three reads of keys the module _does_ declare break that: the Fastify logger level (`src/app.ts:116`, read before the plugin registers), the database URL fallback (`src/db/client.ts:14`), and the manual CPU-quota override (`src/services/launch-plan.ts:582`). Because `src/plugins/env.ts` sets `dotenv: false` and deliberately never writes `.env` into `process.env`, while env-schema merges the parsed `.env` **last**, a key set in `.env` reaches `app.config` but never `process.env`. **Nothing anywhere reads `app.config.MULLION_SESSION_CPU_QUOTA`** — the only occurrence outside `env.ts` is that `process.env` read — so a quota set in `.env` is dropped and sessions get no quota the app's own config says they have. The logger level is the milder case: `src/plugins/logging.ts:5` sets `app.log.level = app.config.LOG_LEVEL` at boot, so only the lines logged _during construction_ run at the `process.env` level. The third read is inside a pure function with no config access (its value must be threaded in from the caller), and the second is the one exception `env.ts`'s own comment names | `src/app.ts:116`; `src/db/client.ts:14`; `src/services/launch-plan.ts:582`                                                                                                                                                                             | `src/`, `src/plugins/env.ts`               | Deferred → #3708                                                                    |
+| F7  | **Three reads of declared config keys sat outside the config module.** `AGENTS.md` says to read config from `app.config` (`src/plugins/env.ts`), never `process.env` directly, and three reads of keys the module _does_ declare break that: the Fastify logger level (`src/app.ts:116`, read before the plugin registers), the database URL fallback (`src/db/client.ts:14`), and the manual CPU-quota override (`src/services/launch-plan.ts:582`). Because `src/plugins/env.ts` sets `dotenv: false` and deliberately never writes `.env` into `process.env`, while env-schema merges the parsed `.env` **last**, a key set in `.env` reaches `app.config` but never `process.env`. **Nothing anywhere reads `app.config.MULLION_SESSION_CPU_QUOTA`** — the only occurrence outside `env.ts` is that `process.env` read — so a quota set in `.env` is dropped and sessions get no quota the app's own config says they have. The logger level is the milder case: `src/plugins/logging.ts:5` sets `app.log.level = app.config.LOG_LEVEL` at boot, so only the lines logged _during construction_ run at the `process.env` level. The third read is inside a pure function with no config access (its value must be threaded in from the caller), and the second is the one exception `env.ts`'s own comment names | `src/app.ts:116`; `src/db/client.ts:14`; `src/services/launch-plan.ts:582`                                                                                                                                                                             | `src/`, `src/plugins/env.ts`               | Deferred → #3708                                                                    |
 
 ### On F2
 
@@ -258,9 +267,15 @@ down is sitting at its first step.
 
 ### On F7
 
-This is the audit's one P0, and it is worth being exact about why, because the
+This was the audit's one P0, and it is worth being exact about why, because the
 rule it breaks is the one `AGENTS.md` states most plainly: read config from
 `app.config`, never `process.env` directly.
+
+**It was fixed by [#3720](https://github.com/s3ntin3l8/mullion-session-manager/pull/3720),
+merged the same day** — the quota and the log level now come from the config,
+and the three reads are gone (one of them, `src/db/client.ts`, is the
+sanctioned exception `env.ts` names and was left alone). What follows is why it
+was a P0.
 
 The consequence is a **divergence between what the app does and what its own
 configuration says**. `src/plugins/env.ts` sets `dotenv: false` and loads `.env`
@@ -444,23 +459,23 @@ Every finding above is a tracked issue, attached as a sub-issue to
 `refactor(sessions): code health — the 2026-12 audit's splits` — the epic this
 audit's backlog lives under. None of them is a footnote.
 
-| Finding                                              | Severity | Issue                                                                     | Epic  |
-| ---------------------------------------------------- | -------- | ------------------------------------------------------------------------- | ----- |
-| F1 — the reconciler's sweep modules                  | P1       | [#3686](https://github.com/s3ntin3l8/mullion-session-manager/issues/3686) | #3713 |
-| F1 — the CLI's per-command modules                   | P1       | [#3688](https://github.com/s3ntin3l8/mullion-session-manager/issues/3688) | #3713 |
-| F1 — the MCP tool modules                            | P1       | [#3689](https://github.com/s3ntin3l8/mullion-session-manager/issues/3689) | #3713 |
-| F1 — the remaining route blocks out of `projects.ts` | P1       | [#3690](https://github.com/s3ntin3l8/mullion-session-manager/issues/3690) | #3713 |
-| F2 — the CLI's test file                             | P1       | [#3700](https://github.com/s3ntin3l8/mullion-session-manager/issues/3700) | #3713 |
-| F2 — the projects route test file                    | P1       | [#3701](https://github.com/s3ntin3l8/mullion-session-manager/issues/3701) | #3713 |
-| F2 — the task test files                             | P1       | [#3702](https://github.com/s3ntin3l8/mullion-session-manager/issues/3702) | #3713 |
-| F2 — the GitHub test files                           | P1       | [#3703](https://github.com/s3ntin3l8/mullion-session-manager/issues/3703) | #3713 |
-| F2 — the hook test files                             | P1       | [#3704](https://github.com/s3ntin3l8/mullion-session-manager/issues/3704) | #3713 |
-| F2 — the remaining backend test files                | P1       | [#3705](https://github.com/s3ntin3l8/mullion-session-manager/issues/3705) | #3713 |
-| F3 — the stale baseline ceilings                     | P1       | [#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) | #3713 |
-| F4 — the path-safety guard                           | P2       | [#3691](https://github.com/s3ntin3l8/mullion-session-manager/issues/3691) | #3713 |
-| F5 — the git-invocation contract                     | P2       | [#3692](https://github.com/s3ntin3l8/mullion-session-manager/issues/3692) | #3713 |
-| F6 — the duplicated cross-cutting helpers            | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #3713 |
-| F7 — the config reads outside the config module      | P0       | [#3708](https://github.com/s3ntin3l8/mullion-session-manager/issues/3708) | #3713 |
+| Finding                                              | Severity | Issue                                                                     | Epic                                                                            |
+| ---------------------------------------------------- | -------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| F1 — the reconciler's sweep modules                  | P1       | [#3686](https://github.com/s3ntin3l8/mullion-session-manager/issues/3686) | #3713                                                                           |
+| F1 — the CLI's per-command modules                   | P1       | [#3688](https://github.com/s3ntin3l8/mullion-session-manager/issues/3688) | #3713                                                                           |
+| F1 — the MCP tool modules                            | P1       | [#3689](https://github.com/s3ntin3l8/mullion-session-manager/issues/3689) | #3713                                                                           |
+| F1 — the remaining route blocks out of `projects.ts` | P1       | [#3690](https://github.com/s3ntin3l8/mullion-session-manager/issues/3690) | #3713                                                                           |
+| F2 — the CLI's test file                             | P1       | [#3700](https://github.com/s3ntin3l8/mullion-session-manager/issues/3700) | #3713                                                                           |
+| F2 — the projects route test file                    | P1       | [#3701](https://github.com/s3ntin3l8/mullion-session-manager/issues/3701) | #3713                                                                           |
+| F2 — the task test files                             | P1       | [#3702](https://github.com/s3ntin3l8/mullion-session-manager/issues/3702) | #3713                                                                           |
+| F2 — the GitHub test files                           | P1       | [#3703](https://github.com/s3ntin3l8/mullion-session-manager/issues/3703) | #3713                                                                           |
+| F2 — the hook test files                             | P1       | [#3704](https://github.com/s3ntin3l8/mullion-session-manager/issues/3704) | #3713                                                                           |
+| F2 — the remaining backend test files                | P1       | [#3705](https://github.com/s3ntin3l8/mullion-session-manager/issues/3705) | #3713                                                                           |
+| F3 — the stale baseline ceilings                     | P1       | [#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) | #3713                                                                           |
+| F4 — the path-safety guard                           | P2       | [#3691](https://github.com/s3ntin3l8/mullion-session-manager/issues/3691) | #3713                                                                           |
+| F5 — the git-invocation contract                     | P2       | [#3692](https://github.com/s3ntin3l8/mullion-session-manager/issues/3692) | #3713                                                                           |
+| F6 — the duplicated cross-cutting helpers            | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #3713                                                                           |
+| F7 — the config reads outside the config module      | P0       | [#3708](https://github.com/s3ntin3l8/mullion-session-manager/issues/3708) | fixed → [#3720](https://github.com/s3ntin3l8/mullion-session-manager/pull/3720) |
 
 [#3700](https://github.com/s3ntin3l8/mullion-session-manager/issues/3700) is
 blocked by [#3688](https://github.com/s3ntin3l8/mullion-session-manager/issues/3688),
