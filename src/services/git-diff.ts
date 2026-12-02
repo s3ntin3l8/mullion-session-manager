@@ -1,6 +1,6 @@
 import { spawn as spawnChild, spawnSync } from "node:child_process";
 import path from "node:path";
-import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
 import { isGitRepo } from "./git-status.js";
 // GitDiffStats now physically lives in src/shared/types.ts (hand-mirrored
 // 1:1 on the frontend — see frontend/src/api.ts's own re-export).
@@ -44,6 +44,10 @@ function runGitDiffNumstat(
   cwd: string,
   baseRef?: string,
   flags: string[] = ["--numstat"],
+  // `fresh` callers gate a push on this listing: also ignore the
+  // commit-graph file, which can steer the merge-base of `base...HEAD`.
+  // Not for the sidebar poll, where the graph is a real speed-up.
+  strict = false,
 ): Promise<string | null> {
   return new Promise((resolve) => {
     let stdout = "";
@@ -55,10 +59,14 @@ function runGitDiffNumstat(
     // so the diff would describe content the push does not send — and the
     // workflow-change gate (task-workflow-gate.ts) reads its "no workflow
     // edits" verdict from this listing.
-    const child = spawnChild("git", [...GIT_NO_AUTO_GC, ...args], {
-      stdio: ["ignore", "pipe", "ignore"],
-      env: { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" },
-    });
+    const child = spawnChild(
+      "git",
+      [...GIT_NO_AUTO_GC, ...(strict ? GIT_STRICT_HISTORY : []), ...args],
+      {
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...gitEnv(), ...GIT_STRICT_HISTORY_ENV },
+      },
+    );
 
     const onStdoutData = (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
@@ -258,13 +266,19 @@ export async function getDiffStats(
   // Sequential, not parallel: stats are polled for every session, so a second
   // concurrent git process per poll is real load, and when numstat already
   // failed there is nothing to attach paths to.
-  const promise = runGitDiffNumstat(cwd, baseRef)
+  const strict = opts.fresh === true;
+  const promise = runGitDiffNumstat(cwd, baseRef, undefined, strict)
     .then(async (output) => {
       if (output === null) return null;
       const result = parseNumstat(output);
       // Left absent, not [], when the name listing fails: absent means
       // "unknown" to the workflow-change gate, [] means "none".
-      const names = await runGitDiffNumstat(cwd, baseRef, ["--name-only", "-z", "--no-renames"]);
+      const names = await runGitDiffNumstat(
+        cwd,
+        baseRef,
+        ["--name-only", "-z", "--no-renames"],
+        strict,
+      );
       if (names !== null) result.workflowFiles = parseWorkflowFiles(names);
       cache.set(cacheKey, { ts: Date.now(), result });
       return result;

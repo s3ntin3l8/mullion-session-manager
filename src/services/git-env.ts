@@ -91,6 +91,25 @@ export const GIT_CONFIG_COUNT_KEY = "GIT_CONFIG_COUNT";
 export const GIT_NO_AUTO_GC = ["-c", "gc.auto=0"] as const;
 
 /**
+ * For a git read whose answer gates a push (the workflow-change gate): ignore
+ * the commit-graph file, which a local `.git` can rewrite to give a commit
+ * different parents than its object says. Pair with GIT_STRICT_HISTORY_ENV,
+ * which turns off replace refs and grafts.
+ */
+export const GIT_STRICT_HISTORY = [
+  "-c",
+  "core.commitGraph=false",
+  "-c",
+  "advice.graftFileDeprecated=false",
+] as const;
+
+/** Environment half of GIT_STRICT_HISTORY: replace refs and grafts off. */
+export const GIT_STRICT_HISTORY_ENV = {
+  GIT_NO_REPLACE_OBJECTS: "1",
+  GIT_GRAFT_FILE: "/dev/null",
+} as const;
+
+/**
  * The git identity Mullion stamps on commits it or its sessions make
  * (`settings.sessions.gitIdentity`, overridable per project). Both fields
  * are always set together: git refuses to guess half an identity.

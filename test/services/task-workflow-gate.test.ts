@@ -242,6 +242,17 @@ describe("task-workflow-gate", () => {
       });
     });
 
+    it("does not carry an approval forward in a shallow repository", async () => {
+      const approved = commitFile(".github/workflows/ci.yml", "name: ci\n");
+      const task = { ...insertTask(), workflowApprovedSha: approved };
+      commitFile("src/more.ts", "more\n");
+      // A `.git/shallow` list hides parents from merge-base; refuse to rely on it.
+      // Boundary at the base commit, so the branch diff itself still reads.
+      const baseSha = git(worktree, ["rev-parse", "origin/main"]);
+      fs.writeFileSync(path.join(worktree, ".git", "shallow"), `${baseSha}\n`);
+      expect((await evaluateWorkflowGate(app, task, "local")).kind).toBe("held");
+    });
+
     it("holds when the approved commit is unknown to the repo (e.g. rewritten away)", async () => {
       commitFile(".github/workflows/ci.yml", "name: ci\n");
       const task = { ...insertTask(), workflowApprovedSha: "f".repeat(40) };
