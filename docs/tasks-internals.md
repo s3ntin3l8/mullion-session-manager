@@ -1560,17 +1560,21 @@ above, which are unchanged.
   repo's `planningStatuses` and the issue's current status; ids differ per
   repo) plus a `setIssueStatus` mutation when the status differs.
 - **GitHub → Mullion** is poll-only (the REST issue list carries `status`)
-  and narrow: moving an unclaimed issue between Backlog and Todo moves the
-  task between `backlog` and `ready`, like a board drag (`via:
-"github-issue-status"`). An untrusted author's issue never moves this way.
-  A change to any other status is written back over: Mullion owns the later
-  states.
+  and narrow: moving an issue between Backlog and Todo moves its task between
+  `backlog` and `ready`, like a board drag (`via: "github-issue-status"`),
+  but only while no session has touched it and only for a trusted author's
+  issue. Any other change made on GitHub is left standing and only
+  remembered; the task's next transition writes Mullion's status again.
 - **`tasks.githubStatusSeen`** is the echo guard: the status Mullion last
   wrote or saw. Only a status that differs from it counts as a human's move,
   so GitHub's default Backlog on a freshly imported issue never demotes its
-  `ready` task, and Mullion's own write is not read back as a move. Null
-  (never synced) means the observed status is GitHub's default, and Mullion
-  writes its own.
+  `ready` task, and Mullion's own write is not read back as a move. When it
+  is null (never synced), or the issue has no status at all (GitHub doesn't
+  give every issue one), Mullion writes its own.
+- **A stale snapshot is not a move.** The poll passes when it fetched the
+  issue list; a status Mullion wrote after that, or a write still in flight,
+  makes the snapshot older than Mullion's own state, so a board drag isn't
+  undone by the list fetched just before it.
 - Best effort: a failure is logged, never recorded in `githubSyncError`. A
   repo whose lookup fails or has no statuses is skipped for an hour.
 

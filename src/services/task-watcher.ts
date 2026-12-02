@@ -847,6 +847,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     try {
       let openIssueNumbers: Set<number>;
       if (isOwner) {
+        const fetchedAt = Date.now();
         const issues = await listLabeledIssues(token, repoRef.owner, repoRef.repo, label);
         // Phase 6 (6.9/#233) — a first sighting of an issue is inserted
         // "ready" (auto-claim eligible) unless its body opts out via
@@ -857,10 +858,11 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
           upsertIssueTask(app, projectId, issue, ownBotLogin);
           // GitHub's issue status, both ways (task-issue-status.ts). Poll-only:
           // a status change made on GitHub lands on the next tick.
-          if (issue.planningStatus) {
+          if (issue.planningStatus !== undefined) {
             reconcileIssueStatus(
               app,
               projectId,
+              repoRef,
               issue.number,
               issue.planningStatus,
               isTrustedAuthor(
@@ -868,6 +870,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
                 issue.authorLogin,
                 resolveTrustedLogins(app),
               ),
+              fetchedAt,
             );
           }
         }

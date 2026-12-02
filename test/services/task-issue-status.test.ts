@@ -23,7 +23,7 @@ vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { tasks } = await import("../../src/db/schema.js");
+const { tasks, sessions } = await import("../../src/db/schema.js");
 const { recordTaskTransition } = await import("../../src/services/task-state.js");
 const {
   issueStatusKeyOf,
@@ -236,72 +236,132 @@ describe("task-issue-status: task sync", () => {
   });
 
   describe("reconcileIssueStatus (GitHub → Mullion)", () => {
+    const repo = { owner: "o", repo: "r" };
     const backlog = { category: "backlog", name: "Backlog" };
     const todo = { category: "planned", name: "Todo" };
     const inProgress = { category: "started", name: "In progress" };
+    type Status = { category: string; name: string } | null;
+    const see = (issueNumber: number, status: Status, trusted = true, at = Date.now()) =>
+      reconcileIssueStatus(app, projectId, repo, issueNumber, status, trusted, at);
 
     it("never demotes a freshly imported ready task over GitHub's default Backlog", async () => {
       githubAt("S_backlog");
       const task = insertTask("ready");
-      reconcileIssueStatus(app, projectId, task.issueNumber!, backlog, true);
+      see(task.issueNumber!, backlog);
       expect(row(task.id).status).toBe("ready");
+      await queueIssueStatusSync(app, task.id);
+      expect(mutationTargets()).toEqual(["S_todo"]);
+      expect(row(task.id).githubStatusSeen).toBe("todo");
+    });
+
+    it("writes Mullion's status to an issue with none, even if it believes it wrote it", async () => {
+      githubAt(null);
+      const task = insertTask("ready", "todo");
+      see(task.issueNumber!, null);
       await queueIssueStatusSync(app, task.id);
       expect(mutationTargets()).toEqual(["S_todo"]);
     });
 
+    it("only remembers a first-seen status that already matches", () => {
+      const task = insertTask("in_progress");
+      see(task.issueNumber!, inProgress);
+      expect(row(task.id).githubStatusSeen).toBe("in_progress");
+      expect(mockGraphQL).not.toHaveBeenCalled();
+    });
+
     it("promotes a backlog task a human moved to Todo", () => {
       const task = insertTask("backlog", "backlog");
-      reconcileIssueStatus(app, projectId, task.issueNumber!, todo, true);
+      see(task.issueNumber!, todo);
       expect(row(task.id)).toMatchObject({ status: "ready", githubStatusSeen: "todo" });
     });
 
     it("demotes a ready task a human moved to Backlog", () => {
       const task = insertTask("ready", "todo");
-      reconcileIssueStatus(app, projectId, task.issueNumber!, backlog, true);
+      see(task.issueNumber!, backlog);
       expect(row(task.id)).toMatchObject({ status: "backlog", githubStatusSeen: "backlog" });
     });
 
     it("ignores an echo of Mullion's own write", () => {
       const task = insertTask("backlog", "backlog");
-      reconcileIssueStatus(app, projectId, task.issueNumber!, backlog, true);
+      see(task.issueNumber!, backlog);
       expect(row(task.id).status).toBe("backlog");
       expect(mockGraphQL).not.toHaveBeenCalled();
     });
 
-    it("does not let an untrusted author's issue move", async () => {
-      githubAt("S_todo");
-      const task = insertTask("backlog", "backlog");
-      reconcileIssueStatus(app, projectId, task.issueNumber!, todo, false);
-      expect(row(task.id).status).toBe("backlog");
-      await queueIssueStatusSync(app, task.id);
-      expect(mutationTargets()).toEqual(["S_backlog"]);
-    });
+    it("leaves a change it doesn't act on standing, and only remembers it", () => {
+      const untrusted = insertTask("backlog", "backlog");
+      see(untrusted.issueNumber!, todo, false);
+      expect(row(untrusted.id)).toMatchObject({ status: "backlog", githubStatusSeen: "todo" });
 
-    it("writes Mullion's status back over a change to a claimed task", async () => {
-      githubAt("S_todo");
-      const task = insertTask("in_progress", "in_progress");
-      reconcileIssueStatus(app, projectId, task.issueNumber!, todo, true);
-      expect(row(task.id).status).toBe("in_progress");
-      await queueIssueStatusSync(app, task.id);
-      expect(mutationTargets()).toEqual(["S_prog"]);
-    });
+      const claimed = insertTask("in_progress", "in_progress");
+      see(claimed.issueNumber!, todo);
+      expect(row(claimed.id)).toMatchObject({ status: "in_progress", githubStatusSeen: "todo" });
 
-    it("only remembers a status that already matches, or one on a done task", () => {
-      const matching = insertTask("in_progress");
-      reconcileIssueStatus(app, projectId, matching.issueNumber!, inProgress, true);
-      expect(row(matching.id).githubStatusSeen).toBe("in_progress");
-
-      const done = insertTask("done", "in_review");
-      reconcileIssueStatus(app, projectId, done.issueNumber!, todo, true);
-      expect(row(done.id)).toMatchObject({ status: "done", githubStatusSeen: "todo" });
+      const manualInProgress = insertTask("backlog", "backlog");
+      see(manualInProgress.issueNumber!, inProgress);
+      expect(row(manualInProgress.id)).toMatchObject({
+        status: "backlog",
+        githubStatusSeen: "in_progress",
+      });
       expect(mockGraphQL).not.toHaveBeenCalled();
     });
 
-    it("ignores an unknown category and an unknown issue", () => {
-      const task = insertTask("backlog", "backlog");
-      reconcileIssueStatus(app, projectId, task.issueNumber!, { category: "new", name: "?" }, true);
-      reconcileIssueStatus(app, projectId, 99999, todo, true);
+    it("does not move a task that has had a session", () => {
+      const task = insertTask("ready", "todo");
+      const session = app.db
+        .insert(sessions)
+        .values({ projectId, command: "bash", status: "active" })
+        .returning()
+        .get();
+      app.db.update(tasks).set({ sessionId: session.id }).where(eq(tasks.id, task.id)).run();
+      see(task.issueNumber!, backlog);
+      expect(row(task.id)).toMatchObject({ status: "ready", githubStatusSeen: "backlog" });
+    });
+
+    it("ignores a snapshot fetched before Mullion's latest write", async () => {
+      githubAt("S_todo");
+      const task = insertTask("backlog", "todo");
+      const fetchedAt = Date.now() - 1_000;
+      await queueIssueStatusSync(app, task.id); // e.g. a board drag to backlog
+      expect(row(task.id).githubStatusSeen).toBe("backlog");
+      see(task.issueNumber!, todo, true, fetchedAt);
+      expect(row(task.id)).toMatchObject({ status: "backlog", githubStatusSeen: "backlog" });
+    });
+
+    it("ignores a snapshot while a write is in flight", async () => {
+      let release!: () => void;
+      mockGraphQL.mockImplementation(
+        () => new Promise((resolve) => (release = () => resolve({ repository: null }))),
+      );
+      const task = insertTask("backlog", "todo");
+      const pending = queueIssueStatusSync(app, task.id);
+      see(task.issueNumber!, todo);
       expect(row(task.id).status).toBe("backlog");
+      await vi.waitFor(() => expect(mockGraphQL).toHaveBeenCalled());
+      release();
+      await pending;
+    });
+
+    it("skips a repo known to have no issue statuses", async () => {
+      githubAt(null, []);
+      const first = insertTask("ready");
+      await queueIssueStatusSync(app, first.id); // learns the repo has none
+      mockGraphQL.mockClear();
+      const task = insertTask("backlog", "backlog");
+      see(task.issueNumber!, todo);
+      expect(row(task.id).status).toBe("backlog");
+    });
+
+    it("ignores an unknown category, an unknown issue and an archived task", () => {
+      const task = insertTask("backlog", "backlog");
+      see(task.issueNumber!, { category: "new", name: "?" });
+      see(99999, todo);
+      expect(row(task.id).status).toBe("backlog");
+
+      const archived = insertTask("backlog", "backlog");
+      app.db.update(tasks).set({ archivedAt: new Date() }).where(eq(tasks.id, archived.id)).run();
+      see(archived.issueNumber!, todo);
+      expect(row(archived.id).status).toBe("backlog");
     });
   });
 });

@@ -11,8 +11,8 @@
 //   last status.
 // - GitHub → Mullion, only Backlog ↔ Todo, and only for a task no worker has
 //   picked up yet: it acts like dragging the card on the Mullion board.
-//   Every later state belongs to Mullion, so a human's change there is
-//   written back over.
+//   Any other change made on GitHub is left standing until the task's next
+//   transition writes Mullion's status again.
 //
 // `tasks.githubStatusSeen` is the echo guard: the status Mullion last wrote
 // or saw. A poll only treats a status as a human's move when it differs from
@@ -24,7 +24,7 @@
 // statuses (the preview is off, or a GHES without it) is remembered for an
 // hour so it costs one GraphQL call per hour, not one per transition.
 import type { FastifyInstance } from "fastify";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { githubGraphQL } from "./github-write.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -108,6 +108,7 @@ const unavailableRepos = new Map<string, number>();
 export function resetIssueStatusStateForTests(): void {
   unavailableRepos.clear();
   chains.clear();
+  lastWriteAt.clear();
 }
 
 function repoAvailable(repoKey: string): boolean {
@@ -187,13 +188,24 @@ export async function setIssueStatus(
 // rather than the transition that queued it: a claim followed at once by
 // in_progress would otherwise race two writes, and the older could land last.
 const chains = new Map<number, Promise<void>>();
+// When each task's status was last written or recorded, for
+// reconcileIssueStatus's stale-snapshot check.
+const lastWriteAt = new Map<number, number>();
 
-/** Brings the issue's status in line with the task's current status. Never
- * throws; the returned promise is for tests. */
-export function queueIssueStatusSync(app: FastifyInstance, taskId: number): Promise<void> {
+/**
+ * Brings the issue's status in line with the task's current status. Skipped
+ * when `githubStatusSeen` already says the issue shows it, unless `force`
+ * (the poll saw it showing something else). Never throws; the returned
+ * promise is for tests.
+ */
+export function queueIssueStatusSync(
+  app: FastifyInstance,
+  taskId: number,
+  force = false,
+): Promise<void> {
   const prev = chains.get(taskId) ?? Promise.resolve();
   const next = prev
-    .then(() => syncIssueStatusNow(app, taskId))
+    .then(() => syncIssueStatusNow(app, taskId, force))
     .catch((err: unknown) => {
       app.log.warn(
         { taskId, err },
@@ -207,7 +219,11 @@ export function queueIssueStatusSync(app: FastifyInstance, taskId: number): Prom
   return next;
 }
 
-async function syncIssueStatusNow(app: FastifyInstance, taskId: number): Promise<void> {
+async function syncIssueStatusNow(
+  app: FastifyInstance,
+  taskId: number,
+  force: boolean,
+): Promise<void> {
   const task = app.db
     .select({
       status: tasks.status,
@@ -222,7 +238,7 @@ async function syncIssueStatusNow(app: FastifyInstance, taskId: number): Promise
     .get();
   if (!task || task.issueNumber === null) return;
   const desired = desiredIssueStatusKey(task.status as TaskStatus);
-  if (desired === null || desired === task.githubStatusSeen) return;
+  if (desired === null || (!force && desired === task.githubStatusSeen)) return;
   const repoRef = await resolveRepoRef(app, {
     cwd: task.cwd,
     hostId: task.hostId || LOCAL_HOST_ID,
@@ -239,6 +255,7 @@ async function syncIssueStatusNow(app: FastifyInstance, taskId: number): Promise
     .set({ githubStatusSeen: shown })
     .where(and(eq(tasks.id, taskId), eq(tasks.status, task.status)))
     .run();
+  lastWriteAt.set(taskId, Date.now());
 }
 
 registerTaskTransitionListener((app, { taskId, to }) => {
@@ -246,63 +263,86 @@ registerTaskTransitionListener((app, { taskId, to }) => {
 });
 
 /**
- * The GitHub → Mullion half, for one issue a poll (or webhook) just saw:
- * call after `upsertIssueTask`. `trusted` is the issue author's standing
- * (task-trust.ts): an untrusted author's task never moves this way, the same
- * as its import.
+ * The GitHub → Mullion half, for one issue a poll just saw; call after
+ * `upsertIssueTask`.
+ * - `status` is the issue's status, null when it has none yet (common: GitHub
+ *   gives one to some new issues, not all).
+ * - `trusted` is the issue author's standing (task-trust.ts): an untrusted
+ *   author's task never moves this way, the same as its import.
+ * - `observedAt` is when the issue list was fetched. A write since then makes
+ *   the snapshot stale: its status predates Mullion's own write, so it must
+ *   not read as a human's move (a board drag would otherwise be undone).
  */
 export function reconcileIssueStatus(
   app: FastifyInstance,
   projectId: number,
+  repoRef: { owner: string; repo: string },
   issueNumber: number,
-  status: IssueStatus,
+  status: IssueStatus | null,
   trusted: boolean,
+  observedAt: number,
 ): void {
-  const observed = issueStatusKeyOf(status);
-  if (observed === null) return;
+  // No GraphQL lookup (and, for a remote host, no repo resolution) per task
+  // per tick for a repo already known to lack issue statuses.
+  if (!repoAvailable(`${repoRef.owner}/${repoRef.repo}`.toLowerCase())) return;
+  const observed = status ? issueStatusKeyOf(status) : null;
+  if (status && observed === null) return; // a category this code doesn't know
   const row = app.db
-    .select({ id: tasks.id, status: tasks.status, githubStatusSeen: tasks.githubStatusSeen })
+    .select({
+      id: tasks.id,
+      status: tasks.status,
+      githubStatusSeen: tasks.githubStatusSeen,
+      sessionId: tasks.sessionId,
+      archivedAt: tasks.archivedAt,
+    })
     .from(tasks)
     .where(and(eq(tasks.projectId, projectId), eq(tasks.issueNumber, issueNumber)))
     .get();
-  if (!row) return;
+  if (!row || row.archivedAt !== null) return;
+  const desired = desiredIssueStatusKey(row.status as TaskStatus);
 
-  // A human's move: the status changed since Mullion last wrote or saw it.
-  // Null means never synced, so the status is GitHub's default, not a choice.
-  const humanMove = row.githubStatusSeen !== null && observed !== row.githubStatusSeen;
-  if (humanMove && trusted && (row.status === "backlog" || row.status === "ready")) {
-    const to: TaskStatus | null =
-      observed === "todo" ? "ready" : observed === "backlog" ? "backlog" : null;
-    if (to !== null && to !== row.status) {
-      const moved = app.db
-        .update(tasks)
-        .set({ status: to, githubStatusSeen: observed })
-        .where(and(eq(tasks.id, row.id), eq(tasks.status, row.status)))
-        .run();
-      if (moved.changes > 0) {
-        recordTaskTransition(app, {
-          taskId: row.id,
-          projectId,
-          from: row.status as TaskStatus,
-          to,
-          via: "github-issue-status",
-          context: { issueNumber },
-        });
-      }
+  // First sight (an import, a task from before this sync) or an issue with no
+  // status at all: what GitHub shows is its default, not anyone's choice.
+  if (observed === null || row.githubStatusSeen === null) {
+    if (desired !== null && observed !== desired) void queueIssueStatusSync(app, row.id, true);
+    else if (observed !== null) recordSeen(app, row.id, observed);
+    return;
+  }
+  if (observed === row.githubStatusSeen) return;
+
+  // Changed on GitHub since Mullion last wrote or saw it: a human's move.
+  if (chains.has(row.id) || (lastWriteAt.get(row.id) ?? 0) >= observedAt) return;
+  const to: TaskStatus | null =
+    observed === "todo" ? "ready" : observed === "backlog" ? "backlog" : null;
+  if (
+    trusted &&
+    to !== null &&
+    to !== row.status &&
+    (row.status === "backlog" || row.status === "ready") &&
+    row.sessionId === null
+  ) {
+    const moved = app.db
+      .update(tasks)
+      .set({ status: to, githubStatusSeen: observed })
+      .where(and(eq(tasks.id, row.id), eq(tasks.status, row.status), isNull(tasks.sessionId)))
+      .run();
+    if (moved.changes > 0) {
+      recordTaskTransition(app, {
+        taskId: row.id,
+        projectId,
+        from: row.status as TaskStatus,
+        to,
+        via: "github-issue-status",
+        context: { issueNumber },
+      });
       return;
     }
   }
+  // Any other change is left standing and only remembered; the task's next
+  // transition writes Mullion's status again.
+  recordSeen(app, row.id, observed);
+}
 
-  const desired = desiredIssueStatusKey(row.status as TaskStatus);
-  if (desired !== null && observed !== desired) {
-    // First sight (import, or a task from before this sync) or a status
-    // Mullion owns: write Mullion's. Clearing the memo makes the queued
-    // write go through even if it believes it already wrote this.
-    if (row.githubStatusSeen !== null) {
-      app.db.update(tasks).set({ githubStatusSeen: null }).where(eq(tasks.id, row.id)).run();
-    }
-    void queueIssueStatusSync(app, row.id);
-  } else if (observed !== row.githubStatusSeen) {
-    app.db.update(tasks).set({ githubStatusSeen: observed }).where(eq(tasks.id, row.id)).run();
-  }
+function recordSeen(app: FastifyInstance, taskId: number, key: IssueStatusKey): void {
+  app.db.update(tasks).set({ githubStatusSeen: key }).where(eq(tasks.id, taskId)).run();
 }
