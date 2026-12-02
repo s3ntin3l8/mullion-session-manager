@@ -339,13 +339,43 @@ directory. The unit and subprocess tests also drive the server with the
 SDK's own client (a devDependency), but a green SDK client is not a green
 opencode, so the real CLIs were run too.
 
-| CLI (version)       | Observed against the new server                                                                                                                                                                                                                                                                                                                                      |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code 2.1.331 | `server/discover` answered, then `tools/list` with the 2026-07-28 claim; `claude mcp list` reports Connected. **Modern.**                                                                                                                                                                                                                                            |
-| agy 1.5.22          | `server/discover` answered, `notifications/roots/list_changed` ignored, `tools/list` with the claim returned the full tool list. **Modern.**                                                                                                                                                                                                                         |
-| Codex 0.172.0       | `initialize` with `2025-06-18` is now answered `2025-06-18` (it was forced to `2025-11-25`), then `tools/list`. **Legacy.**                                                                                                                                                                                                                                          |
-| opencode 2.4.1      | **Not re-probed.** `opencode mcp list` goes to the background service by default, which must not be pointed at a probe config, and `--standalone` did not pick up the throwaway MCP config. The strict-validation requirement the spike recorded is met (`resultType`, `ttlMs`, `cacheScope` on `tools/list`), but that is the spike's observation, not a fresh one. |
-| mcode 0.7.6         | Not launched (AGENTS.md isolation rule). Legacy-only, so unaffected.                                                                                                                                                                                                                                                                                                 |
+| CLI (version)       | Observed against the new server                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code 2.1.331 | `server/discover` answered, then `tools/list` with the 2026-07-28 claim; `claude mcp list` reports Connected. **Modern.**                                                                                                                                                                                                                                                                                                                           |
+| agy 1.5.22          | `server/discover` answered, `notifications/roots/list_changed` ignored, `tools/list` with the claim returned the full tool list. **Modern.**                                                                                                                                                                                                                                                                                                        |
+| Codex 0.172.0       | `initialize` with `2025-06-18` is now answered `2025-06-18` (it was forced to `2025-11-25`), then `tools/list`. **Legacy.**                                                                                                                                                                                                                                                                                                                         |
+| opencode 2.4.1      | `server/discover` answered (with the tasks extension advertised), then `tools/list` with the 2026-07-28 claim; opencode accepted the stamped list and its server reports `mullion` `connected` with 52 tools. **Modern.** Run later than the others, on `main` at `79d108a8` (with #3716's tasks extension), in isolation, never against the background service ([#3709](https://github.com/s3ntin3l8/mullion-session-manager/issues/3709), below). |
+| mcode 0.7.6         | Not launched (AGENTS.md isolation rule). Legacy-only, so unaffected.                                                                                                                                                                                                                                                                                                                                                                                |
+
+**opencode, isolated (#3709).** `opencode mcp list` talks to the user's
+background opencode service by default, and `--standalone` answered "No MCP
+servers configured". What worked: a **private** `opencode serve` under a
+throwaway environment, and the CLI pointed at it.
+
+```sh
+T=$(mktemp -d) && mkdir -p $T/home $T/xdg/config/opencode $T/run $T/tmp
+iso() { env -i PATH="$PATH" HOME=$T/home XDG_CONFIG_HOME=$T/xdg/config \
+  XDG_DATA_HOME=$T/xdg/data XDG_STATE_HOME=$T/xdg/state XDG_CACHE_HOME=$T/xdg/cache \
+  XDG_RUNTIME_DIR=$T/run TMPDIR=$T/tmp "$@"; }
+# $T/xdg/config/opencode/opencode.json: {"mcp": {"mullion": {"type": "local",
+#   "command": ["node", "<wire logger>"], "environment": {...}, "enabled": true}}}
+iso opencode serve --hostname 127.0.0.1 --port 47123 --print-logs   # prints its password
+iso env OPENCODE_PASSWORD=<password> opencode mcp list --server http://127.0.0.1:47123
+iso env OPENCODE_PASSWORD=<password> opencode api --server http://127.0.0.1:47123 mcp.list
+```
+
+`opencode debug paths` under `iso` confirms every data, config, state, cache
+and log path is inside `$T`. The `mcp list` call starts the connection:
+the wire log shows `server/discover`, then `tools/list` with the claim, and
+the private server logs `mcp connected server=mullion tools=52`. Its API
+(`mcp.list`) then reports `{"name": "mullion", "status": {"status":
+"connected"}}`. The `opencode mcp list` CLI itself still printed "No MCP
+servers configured": in 2.4.1 that command does not show a server the
+`mcp.list` API reports connected (`opencode debug config` shows the entry
+resolved as `mcp.servers.mullion`), so read the API, not the CLI. No
+`tools/call` was made: opencode only calls a tool for a model, and the
+throwaway environment has no login. A call result is stamped by the same
+`respondResult` path as `tools/list`, which the subprocess tests cover.
 
 **Claude Code still backgrounds a long call on the new era.** An
 authenticated, interactive Claude Code 2.1.331 (Haiku 5.5, Claude Max, run in
@@ -478,10 +508,10 @@ control socket holding `sessions.wait`):
   is lost by that, because the child session and the review run on, and
   the task's result is only a status read.
 
-opencode and agy also negotiate the modern era, but neither was seen to
-declare the extension, so they keep the blocking wait. opencode against the
-dual-era server is still unverified
-([#3709](https://github.com/s3ntin3l8/mullion-session-manager/issues/3709)).
+opencode and agy also negotiate the modern era, but neither declares the
+extension (opencode 2.4.1 declares `elicitation {form, url}`, `roots` and its
+own `io.modelcontextprotocol/events` extension), so they keep the blocking
+wait.
 
 ## Decision: hand-rolled, dual-era, tasks gated per request
 
