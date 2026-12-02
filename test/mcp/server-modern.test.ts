@@ -312,6 +312,20 @@ describe("mcp/server.mjs, MCP 2026-07-28 (issue #3640)", () => {
       });
     });
 
+    it("does not let a replayed retry kill again without asking", async () => {
+      await withControlSocket(async (server, ops) => {
+        const first = await server.call("tools/call", killParams());
+        const answered = killParams({
+          inputResponses: { confirm: yes },
+          requestState: first.result?.requestState,
+        });
+        expect((await server.call("tools/call", answered)).result?.isError).toBe(false);
+        const replay = await server.call("tools/call", answered);
+        expect(replay.result).toMatchObject({ resultType: "input_required" });
+        expect(ops.filter((op) => op === "sessions.kill")).toHaveLength(1);
+      });
+    });
+
     it("does not let an answer to one call kill a different child", async () => {
       await withControlSocket(async (server, ops) => {
         const first = await server.call("tools/call", killParams());

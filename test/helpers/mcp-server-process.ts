@@ -72,6 +72,11 @@ export function serverEnv(env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   delete base.MULLION_HOOK_SOCKET;
   delete base.MULLION_HOOK_TOKEN;
   delete base.MULLION_SOCKET_PATH;
+  // ...and the server's own switches, which the tests set explicitly: one
+  // exported in a dev shell would flip the era or the confirm under them.
+  delete base.MULLION_MCP_PROTOCOL;
+  delete base.MULLION_MCP_CONFIRM;
+  delete base.MULLION_MCP_HOST;
   // Fail fast: the default 30 s connect retry (#2271) would outlast the test.
   return { ...base, MULLION_CONNECT_RETRY_MS: "0", ...env };
 }

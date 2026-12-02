@@ -261,12 +261,29 @@ function canonicalJson(value) {
 // with it is enough: nothing here has to survive a restart.
 const PROCESS_KEY = crypto.randomBytes(32);
 
+// Every requestState that has already carried an answer, with when it stops
+// verifying anyway. One "yes" is good for one call: replaying the same retry
+// (same arguments, state and answer) asks again instead of running the op a
+// second time. Entries are dropped once their state would have expired.
+/** @type {Map<string, number>} */
+const usedStates = new Map();
+
+/** @param {string} state @param {number} issuedAt @param {number} at */
+function consumeState(state, issuedAt, at) {
+  for (const [used, expiresAt] of usedStates) {
+    if (expiresAt < at) usedStates.delete(used);
+  }
+  if (usedStates.has(state)) return false;
+  usedStates.set(state, issuedAt + INPUT_STATE_TTL_MS);
+  return true;
+}
+
 /** @param {string} tool @param {unknown} args @param {unknown} question
- * @param {number} issuedAt */
-function stateMac(tool, args, question, issuedAt) {
+ * @param {number} issuedAt @param {string} nonce */
+function stateMac(tool, args, question, issuedAt, nonce) {
   return crypto
     .createHmac("sha256", PROCESS_KEY)
-    .update(`${tool}\n${canonicalJson(args)}\n${canonicalJson(question)}\n${issuedAt}`)
+    .update(`${tool}\n${canonicalJson(args)}\n${canonicalJson(question)}\n${issuedAt}\n${nonce}`)
     .digest("base64url");
 }
 
@@ -275,7 +292,8 @@ function stateMac(tool, args, question, issuedAt) {
  * more. A question is bound to this tool, these arguments and this exact
  * wording by an HMAC the client echoes back as `requestState` (the spec
  * treats that string as attacker-controlled): an answer only counts when the
- * state verifies, so a response cannot be moved onto a different call. A
+ * state verifies, so a response cannot be moved onto a different call, and a
+ * state is good for one answer, so a replayed retry asks again. A
  * missing, forged, stale or mismatched state is not an error: the question
  * is simply asked again.
  *
@@ -283,17 +301,20 @@ function stateMac(tool, args, question, issuedAt) {
  *   requestState?: unknown, now?: () => number }} options
  */
 export function createInputRound({ tool, args, inputResponses, requestState, now = Date.now }) {
-  /** @param {unknown} question */
-  function stateVerifies(question) {
-    if (typeof requestState !== "string") return false;
-    const [issued, mac] = requestState.split(".");
+  /** When the state was issued, if it verifies for this exact question, and
+   * undefined otherwise.
+   * @param {unknown} question */
+  function verifiedIssueTime(question) {
+    if (typeof requestState !== "string") return undefined;
+    const [issued, nonce, mac] = requestState.split(".");
     const issuedAt = Number(issued);
-    if (!Number.isFinite(issuedAt) || typeof mac !== "string") return false;
+    if (!Number.isFinite(issuedAt) || !nonce || typeof mac !== "string") return undefined;
     const age = now() - issuedAt;
-    if (age < 0 || age > INPUT_STATE_TTL_MS) return false;
-    const expected = Buffer.from(stateMac(tool, args, question, issuedAt));
+    if (age < 0 || age > INPUT_STATE_TTL_MS) return undefined;
+    const expected = Buffer.from(stateMac(tool, args, question, issuedAt, nonce));
     const given = Buffer.from(mac);
-    return expected.length === given.length && crypto.timingSafeEqual(expected, given);
+    const ok = expected.length === given.length && crypto.timingSafeEqual(expected, given);
+    return ok ? issuedAt : undefined;
   }
 
   return {
@@ -303,16 +324,26 @@ export function createInputRound({ tool, args, inputResponses, requestState, now
     answer(id, question) {
       const responses = /** @type {Record<string, unknown> | undefined} */ (inputResponses);
       if (responses === null || typeof responses !== "object") return undefined;
-      return stateVerifies(question) ? responses[id] : undefined;
+      const answer = responses[id];
+      if (answer === undefined) return undefined;
+      const issuedAt = verifiedIssueTime(question);
+      if (issuedAt === undefined) return undefined;
+      // A state that already carried an answer is spent: the caller asks again.
+      return consumeState(/** @type {string} */ (requestState), issuedAt, now())
+        ? answer
+        : undefined;
     },
     /** Ends the call with the question. Never returns.
      * @param {string} id @param {{ mode: string, message: string }} question
      * @returns {never} */
     ask(id, question) {
       const issuedAt = now();
+      // Each question gets its own state, even the same one asked twice in
+      // the same millisecond, so spending one never spends another.
+      const nonce = crypto.randomBytes(12).toString("base64url");
       throw new InputRequired(
         { [id]: { method: "elicitation/create", params: question } },
-        `${issuedAt}.${stateMac(tool, args, question, issuedAt)}`,
+        `${issuedAt}.${nonce}.${stateMac(tool, args, question, issuedAt, nonce)}`,
       );
     },
   };

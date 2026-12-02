@@ -313,6 +313,7 @@ describe("createInputRound: asking the human on the modern era", () => {
     expect(retry({}, undefined).answer("confirm", question)).toBeUndefined();
     expect(retry({}, "garbage").answer("confirm", question)).toBeUndefined();
     expect(retry({}, "1000000.AAAA").answer("confirm", question)).toBeUndefined();
+    expect(retry({}, "1000000.nonce.AAAA").answer("confirm", question)).toBeUndefined();
     expect(retry({}, `${requestState}x`).answer("confirm", question)).toBeUndefined();
     expect(retry({}, ".").answer("confirm", question)).toBeUndefined();
   });
@@ -339,6 +340,21 @@ describe("createInputRound: asking the human on the modern era", () => {
       retry({}, requestState, 1_000_000 + INPUT_STATE_TTL_MS).answer("confirm", question),
     ).toBeDefined();
     expect(retry({}, requestState, 999_999).answer("confirm", question)).toBeUndefined();
+  });
+
+  it("spends a state on its first answer, so a replayed retry asks again", () => {
+    const { requestState } = ask();
+    expect(retry({}, requestState).answer("confirm", question)).toBeDefined();
+    expect(retry({}, requestState).answer("confirm", question)).toBeUndefined();
+    // A fresh question gets a fresh state, which works once again.
+    const next = ask(() => 1_000_100);
+    expect(retry({}, next.requestState).answer("confirm", question)).toBeDefined();
+  });
+
+  it("does not spend a state on a retry that carries no answer", () => {
+    const { requestState } = ask();
+    expect(retry({ inputResponses: {} }, requestState).answer("confirm", question)).toBe(undefined);
+    expect(retry({}, requestState).answer("confirm", question)).toBeDefined();
   });
 
   it("has no answer when inputResponses is missing or not an object", () => {

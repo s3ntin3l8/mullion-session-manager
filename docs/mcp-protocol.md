@@ -47,7 +47,8 @@ The era is chosen per process, from the opening exchange:
 | Opening                                         | Era                                                                   |
 | ----------------------------------------------- | --------------------------------------------------------------------- |
 | `initialize`                                    | legacy for the whole process                                          |
-| any request with no 2026-07-28 claim            | legacy (a client that skips `initialize`, as before)                  |
+| any first request with no 2026-07-28 claim      | legacy (a client that skips `initialize`, as before)                  |
+| a request with no claim after a modern pin      | `-32602` (every modern request must carry it)                         |
 | a request with a valid 2026-07-28 `_meta` claim | modern                                                                |
 | `server/discover`, then `initialize`            | legacy: a probe is a state, not a pin, so the client's fallback works |
 | `initialize` after a modern pin                 | `-32022` `{supported: ["2026-07-28"], requested}`                     |
@@ -94,12 +95,13 @@ requestState}`. The client shows the dialog and retries the same
 The spec treats `requestState` as attacker-controlled. It is an HMAC, keyed
 by a per-process random key (a stdio retry reaches the same process, so no
 durable key is needed), over the tool name, the arguments, the exact
-question and the time it was issued, valid for ten minutes. An answer only
+question, the time it was issued and a random nonce, valid for ten minutes. An answer only
 counts when the state verifies, so a "yes" cannot be moved onto a different
-call or a different child. A missing, forged, stale or mismatched state is
-not an error: the question is asked again, and nothing runs.
+call or a different child, and each state carries one answer: replaying a
+retry asks again. A missing, forged, stale, spent or mismatched state is not
+an error: the question is asked again, and nothing runs.
 
-It is plain JavaScript with no dependencies beyond `client.mjs`/`tools.mjs`.
+It is plain JavaScript with no dependencies beyond `client.mjs`, `tools.mjs` and `protocol.mjs`.
 The build copies `src/mcp/*.mjs` verbatim into `dist/mcp/`. Every adapter
 launches it as `node $MULLION_HOME/current/dist/mcp/server.mjs`
 (`resolveMcpServerPath()`, `src/services/hook-adapters/shared.ts`), on the
