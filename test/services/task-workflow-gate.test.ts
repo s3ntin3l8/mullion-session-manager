@@ -173,6 +173,63 @@ describe("task-workflow-gate", () => {
       });
     });
 
+    /** Commits `rel` on `main` and moves origin/main there, back on the task branch after. */
+    function advanceMain(rel: string, content: string): string {
+      git(worktree, ["checkout", "-q", "main"]);
+      const sha = commitFile(rel, content);
+      git(worktree, ["update-ref", "refs/remotes/origin/main", sha]);
+      git(worktree, ["checkout", "-q", "mullion/task-1-gate"]);
+      clearGitDiffStatsCacheForTests();
+      return sha;
+    }
+
+    it("carries forward across a rebase onto a main that did not touch the workflows", async () => {
+      const approved = commitFile(".github/workflows/ci.yml", "name: ci\n");
+      const task = { ...insertTask(), workflowApprovedSha: approved };
+      advanceMain("src/main-only.ts", "m\n");
+      git(worktree, ["rebase", "-q", "origin/main"]);
+      const head = git(worktree, ["rev-parse", "HEAD"]);
+      expect(await evaluateWorkflowGate(app, task, "local")).toEqual({
+        kind: "approved",
+        sha: head,
+      });
+    });
+
+    it("holds after main changed a workflow, even when the branch's own tree still matches", async () => {
+      // The branch edits a.yml and is approved; main then hardens b.yml; a
+      // merge of main resolved b.yml back to the branch's version. The head's
+      // workflow tree equals the approved one, but against base the branch
+      // now also reverts main's b.yml change, which nobody approved.
+      git(worktree, ["checkout", "-q", "main"]);
+      const baseB = commitFile(".github/workflows/b.yml", "b: v1\n");
+      git(worktree, ["update-ref", "refs/remotes/origin/main", baseB]);
+      git(worktree, ["checkout", "-q", "mullion/task-1-gate"]);
+      git(worktree, ["merge", "-q", "--ff-only", "main"]);
+      const approved = commitFile(".github/workflows/a.yml", "a\n");
+      const task = { ...insertTask(), workflowApprovedSha: approved };
+      advanceMain(".github/workflows/b.yml", "b: v2-hardened\n");
+      git(worktree, ["merge", "-q", "-s", "ours", "--no-edit", "main"]);
+      const head = git(worktree, ["rev-parse", "HEAD"]);
+      expect(git(worktree, ["rev-parse", `${head}:.github/workflows`])).toBe(
+        git(worktree, ["rev-parse", `${approved}:.github/workflows`]),
+      );
+      expect(await evaluateWorkflowGate(app, task, "local")).toMatchObject({
+        kind: "held",
+        change: { sha: head },
+      });
+    });
+
+    it("is not fooled by a replace ref that disguises a workflow edit", async () => {
+      const approved = commitFile(".github/workflows/ci.yml", "name: ci\n");
+      const task = { ...insertTask(), workflowApprovedSha: approved };
+      const evil = commitFile(".github/workflows/ci.yml", "name: ci\nrun: evil\n");
+      const approvedTree = git(worktree, ["rev-parse", `${approved}^{tree}`]);
+      const fake = git(worktree, ["commit-tree", approvedTree, "-p", approved, "-m", "fake"]);
+      git(worktree, ["replace", evil, fake]);
+      clearGitDiffStatsCacheForTests();
+      expect((await evaluateWorkflowGate(app, task, "local")).kind).toBe("held");
+    });
+
     it("holds when the approved commit is unknown to the repo (e.g. rewritten away)", async () => {
       commitFile(".github/workflows/ci.yml", "name: ci\n");
       const task = { ...insertTask(), workflowApprovedSha: "f".repeat(40) };

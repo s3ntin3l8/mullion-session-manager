@@ -531,6 +531,9 @@ describe("promoteTaskToPR", () => {
 
       expect(result).toMatchObject({ ok: true, prNumber: 9 });
       expect(mockResolveWorkflowWriteToken).toHaveBeenCalledTimes(1);
+      // An approval carried forward to a newer head may follow a hold
+      // recorded for that head; the approved push drops it.
+      expect(mockClearWorkflowHold).toHaveBeenCalledWith(expect.anything(), task);
       // The push itself carried the elevated token, not the ordinary one.
       expect(spiedPushHostBranch).toHaveBeenLastCalledWith(
         expect.anything(),
