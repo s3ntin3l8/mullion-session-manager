@@ -136,12 +136,18 @@ describe("a leftover MULLION_AGENT_TOKEN on an agent (issue #3618)", () => {
   // said.
   it("logs at the LOG_LEVEL set in .env, not the one in the process environment", async () => {
     const envPath = path.join(dir, ".env");
-    fs.writeFileSync(envPath, "MULLION_AGENT_TOKEN=leftover-static-token\nLOG_LEVEL=error\n"); // pragma: allowlist secret
-    setDotenvPathForTests(envPath);
     const prior = process.env.LOG_LEVEL;
     delete process.env.LOG_LEVEL;
     try {
-      // "error" suppresses the warn the notice emits.
+      // The positive control: the same .env WITHOUT LOG_LEVEL logs the notice.
+      fs.writeFileSync(envPath, "MULLION_AGENT_TOKEN=leftover-static-token\n"); // pragma: allowlist secret
+      setDotenvPathForTests(envPath);
+      expect(await bootAndCountNotices()).toBe(1);
+
+      // The same file plus LOG_LEVEL=error suppresses the warn the notice
+      // emits — the boot's logger level came from .env this time.
+      resetLegacyHostDeprecationNotices();
+      fs.writeFileSync(envPath, "MULLION_AGENT_TOKEN=leftover-static-token\nLOG_LEVEL=error\n"); // pragma: allowlist secret
       expect(await bootAndCountNotices()).toBe(0);
     } finally {
       if (prior !== undefined) {

@@ -61,7 +61,11 @@ let hostCpuQuota: string | undefined;
  * owns it and each host resolves its own quota.
  */
 export function setHostCpuQuota(value: string | undefined): void {
-  hostCpuQuota = value;
+  // The config schema defaults MULLION_SESSION_CPU_QUOTA to "" (empty = no
+  // override), so normalise that to undefined here: the getter's contract is
+  // "undefined for none", and a caller that ever tests `!== undefined`
+  // must not see "" and read it as a configured-but-empty quota.
+  hostCpuQuota = value || undefined;
 }
 
 /** The host's manual-session CPU quota, or undefined for none. */
