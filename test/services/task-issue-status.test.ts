@@ -54,7 +54,7 @@ function githubAt(currentId: string | null, statuses = STATUSES) {
     return {
       repository: {
         planningStatuses: { nodes: statuses },
-        issue: { id: "I_1", status: currentId ? { id: currentId } : null },
+        issue: { id: "I_1", state: "OPEN", status: currentId ? { id: currentId } : null },
       },
     };
   });
@@ -134,6 +134,26 @@ describe("task-issue-status: setIssueStatus", () => {
     await expect(setIssueStatus("t", "o", "r", 1, "todo")).rejects.toThrow("502");
     githubAt("S_backlog");
     await expect(setIssueStatus("t", "o", "r", 1, "todo")).resolves.toBe("todo");
+  });
+
+  it("remembers a repo whose statuses come back null", async () => {
+    mockGraphQL.mockResolvedValue({
+      repository: { planningStatuses: null, issue: { id: "I_1", state: "OPEN", status: null } },
+    });
+    await expect(setIssueStatus("t", "o", "r", 1, "todo")).resolves.toBeNull();
+    await expect(setIssueStatus("t", "o", "r", 1, "todo")).resolves.toBeNull();
+    expect(mockGraphQL).toHaveBeenCalledTimes(1);
+  });
+
+  it("never sets a closed issue's status, which would reopen it", async () => {
+    mockGraphQL.mockResolvedValue({
+      repository: {
+        planningStatuses: { nodes: STATUSES },
+        issue: { id: "I_1", state: "CLOSED", status: { id: "S_done" } },
+      },
+    });
+    await expect(setIssueStatus("t", "o", "r", 1, "in_review")).resolves.toBeNull();
+    expect(mutationTargets()).toEqual([]);
   });
 
   it("does nothing for an issue that isn't there", async () => {

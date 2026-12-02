@@ -122,16 +122,21 @@ function repoAvailable(repoKey: string): boolean {
 
 interface IssueStatusLookup {
   repository: {
-    planningStatuses: { nodes: Array<{ id: string; name: string; category: { key: string } }> };
-    issue: { id: string; status: { id: string } | null } | null;
+    // Null when the repo has no issue statuses, or this token can't see them.
+    planningStatuses: {
+      nodes: Array<{ id: string; name: string; category: { key: string } }>;
+    } | null;
+    issue: { id: string; state: "OPEN" | "CLOSED"; status: { id: string } | null } | null;
   } | null;
 }
 
 /**
  * Sets the issue's status to the repo's status for `key`. Returns what the
  * issue shows afterwards (the key, also when it already showed it), or null
- * when nothing could be set: a repo without issue statuses, or an issue that
- * isn't there. Throws on a GitHub error.
+ * when nothing could be set: a repo without issue statuses, an issue that
+ * isn't there, or a closed one (an open-category status would reopen it, and a
+ * task whose issue a human closed mid-work is left alone). Throws on a GitHub
+ * error.
  */
 export async function setIssueStatus(
   token: string,
@@ -149,7 +154,7 @@ export async function setIssueStatus(
       `query($owner: String!, $repo: String!, $number: Int!) {
         repository(owner: $owner, name: $repo) {
           planningStatuses(first: 50) { nodes { id name category { key } } }
-          issue(number: $number) { id status { id } }
+          issue(number: $number) { id state status { id } }
         }
       }`,
       { owner, repo, number: issueNumber },
@@ -164,7 +169,7 @@ export async function setIssueStatus(
     }
     throw err;
   }
-  const statuses = (lookup.repository?.planningStatuses.nodes ?? []).map((s) => ({
+  const statuses = (lookup.repository?.planningStatuses?.nodes ?? []).map((s) => ({
     id: s.id,
     name: s.name,
     category: s.category.key,
@@ -175,7 +180,7 @@ export async function setIssueStatus(
   }
   const issue = lookup.repository?.issue;
   const target = pickIssueStatus(statuses, key);
-  if (!issue || !target) return null;
+  if (!issue || issue.state === "CLOSED" || !target) return null;
   if (issue.status?.id !== target.id) {
     await githubGraphQL(
       token,
@@ -332,6 +337,11 @@ async function olderProjectTracksIssue(
 
 registerTaskTransitionListener((app, { taskId, to }) => {
   if (desiredIssueStatusKey(to) !== null) void queueIssueStatusSync(app, taskId);
+  else if (to === "done") {
+    // Terminal: nothing reads these for the task again.
+    lastWriteAt.delete(taskId);
+    lastFailureAt.delete(taskId);
+  }
 });
 
 /**

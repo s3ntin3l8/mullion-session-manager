@@ -1558,7 +1558,9 @@ above, which are unchanged.
   for one task run one at a time and use the task's status when they run, not
   the transition that queued them. Each write is one GraphQL lookup (the
   repo's `planningStatuses` and the issue's current status; ids differ per
-  repo) plus a `setIssueStatus` mutation when the status differs.
+  repo) plus a `setIssueStatus` mutation when the status differs. A closed
+  issue is never written: GitHub would reopen it, and a task whose issue a
+  human closed mid-work is left alone, the same as the close read-back.
 - **GitHub → Mullion** is poll-only (the REST issue list carries `status`)
   and narrow: moving an issue between Backlog and Todo moves its task between
   `backlog` and `ready`, like a board drag (`via: "github-issue-status"`),

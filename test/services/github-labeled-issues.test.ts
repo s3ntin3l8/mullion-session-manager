@@ -122,6 +122,29 @@ describe("listLabeledIssues", () => {
     });
   });
 
+  // GitHub's issue status, the GitHub → Mullion half of task-issue-status.ts.
+  describe("issue status", () => {
+    it("maps a status object to {category, name}, dropping its id", async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(200, [{ ...ISSUE, status: { category: "planned", id: 3, name: "Todo" } }]),
+      );
+      const [result] = await listLabeledIssues("tok", "owner", "repo", "mullion-task");
+      expect(result.planningStatus).toEqual({ category: "planned", name: "Todo" });
+    });
+
+    it("keeps null for an issue with no status yet", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, [{ ...ISSUE, status: null }]));
+      const [result] = await listLabeledIssues("tok", "owner", "repo", "mullion-task");
+      expect(result.planningStatus).toBeNull();
+    });
+
+    it("leaves it undefined when the response has no status field", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, [ISSUE]));
+      const [result] = await listLabeledIssues("tok", "owner", "repo", "mullion-task");
+      expect(result.planningStatus).toBeUndefined();
+    });
+  });
+
   it("defaults a missing body to null", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, [{ ...ISSUE, body: undefined }]));
     const [result] = await listLabeledIssues("tok", "owner", "repo", "mullion-task");
