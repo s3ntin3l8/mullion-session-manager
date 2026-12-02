@@ -40,10 +40,12 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 // #2416 — the three-state "did the worker commit past the base" verdict.
 // "unknown" (the worktree could not be read) is a state of its own here, not
 // a synonym for "no commits"; see the module's header.
-import { resolveCommitsPastBase } from "./commits-past-base.js";
+import { evaluateBudgetSalvage } from "./task-budget-salvage.js";
+import { decideInProgressRateLimit } from "./task-in-progress-grace.js";
+import { handoffInProgressWorker } from "./task-in-progress-handoff.js";
 // #2416 — one throttle policy for the reconciler's "this state is stuck"
 // warnings, instead of a copy per lookup.
-import { killDiags, gateFailOrNudge, removeFailedTaskWorktree } from "./task-gate-failure.js";
+import { killDiags, removeFailedTaskWorktree } from "./task-gate-failure.js";
 import { nudgeStalledWorker } from "./task-nudge.js";
 import { createThrottledWarn } from "./throttled-warn.js";
 // #2416 — the PR's check runs, and whether GitHub answered the lookup. The
@@ -61,11 +63,7 @@ import { canSpawnReviewer, deriveApprovalState } from "./task-approval-state.js"
 // this file (draft PR, merge, release, auto-approve) — see the module's
 // own header for what it does and does not decide.
 import { createRetryBackoff } from "./task-retry-backoff.js";
-import {
-  CLEARED_REVIEW_RUN,
-  hasIngestedCurrentReview,
-  hasReviewHandle,
-} from "./task-review-handle.js";
+import { CLEARED_REVIEW_RUN, hasIngestedCurrentReview } from "./task-review-handle.js";
 import { notifyTaskNeedsAttention } from "./push-delivery.js";
 import {
   dispatchTaskReview,
@@ -87,7 +85,6 @@ import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
 import { parseBlockedBy } from "./task-dependencies.js";
 import {
   syncTaskTransition,
-  computeTaskDiffStat,
   postReviewFindingsComment,
   type PendingReviewPost,
 } from "./task-github-sync.js";
@@ -98,7 +95,6 @@ import {
 } from "./task-review-post.js";
 import { recordTaskTransition } from "./task-state.js";
 import { endIfRebaseEmptied, endReviewingOnPrState } from "./task-review-end.js";
-import { isHostTransientError } from "./remote-host-errors.js";
 import { spawnReviewAgentNow, unlinkFindingsFileIfPresent } from "./task-review-spawn.js";
 import { pruneLateFindingsCaches } from "./task-late-findings-cache.js";
 import {
@@ -118,7 +114,6 @@ import {
   taskRereviewRequestPath,
   isApprovingVerdict,
   parseReviewFindings,
-  parseCommitTitle,
   renderReviewFindingsMarkdown,
   type PrReviewCommentInfo,
 } from "./task-prompt.js";
@@ -146,12 +141,6 @@ import {
   rebaseWorkerFinished,
   settleRapidRebaseExit,
 } from "./task-auto-rebase.js";
-import {
-  MAX_RAPID_SUGGESTION_EXITS,
-  RAPID_EXIT_BACKOFF_MS,
-  workerExitedRapidly,
-  sessionEndedAt,
-} from "./worker-rapid-exit.js";
 import { resolveHostGitStatus, resolveRepoRef } from "./host-git.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import type { GitHubRepoRef } from "./git-remote.js";
@@ -181,7 +170,6 @@ import {
   isTaskInRateLimitGrace,
   recordRateLimitEvent,
 } from "./task-rate-limit-grace.js";
-import { PARKABLE_RATE_LIMIT_STATUSES, parkRateLimitedTask } from "./task-rate-limit-park.js";
 import { holdRedCiWithoutProgress, releaseGreenRedCiPark } from "./task-ci-return-hold.js";
 import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
@@ -4510,34 +4498,19 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
             if (now > deadline && task.status === "in_progress") {
               const liveInfo = liveMap[String(session.id)];
               if (liveInfo) {
-                const liveDerived = deriveSessionStatus({
+                // Shell-tail / finished salvage, including the commits read.
+                // Computed before the failure write below.
+                const decision = await evaluateBudgetSalvage({
+                  app,
+                  task,
+                  hostId,
+                  liveInfo,
                   dbStatus: session.status,
-                  info: defaultDeriveStatusInfo(liveInfo),
+                  taskMasterEnabled: resolvedTaskMaster.enabled,
+                  nowMs: now.getTime(),
                 });
-                // The handoff below only fires with Task Master enabled —
-                // salvaging without it would skip the budget failure and
-                // then never hand off, looping the task past its budget.
-                //
-                // #2416 — the verdict is three-state. "unknown" (the worktree
-                // could not be read) is NOT "ahead", so a task whose commits
-                // cannot be verified is not salvaged — the same outcome as
-                // before this change, except that the module now logs the
-                // unreadable worktree instead of reporting it as "no
-                // commits". Failing it here would throw away completed work;
-                // keeping it alive instead needs a bounded-retry policy and
-                // is tracked separately.
-                const tail = isShellTailHandoff(liveDerived.status, liveInfo, task, now.getTime());
-                if (
-                  tail ||
-                  (resolvedTaskMaster.enabled &&
-                    liveDerived.status === "finished" &&
-                    turnFinishedSinceClaim(liveInfo, task))
-                ) {
-                  const verdict = (await resolveCommitsPastBase(app, task, hostId)).state;
-                  salvage = resolvedTaskMaster.enabled && verdict === "ahead";
-                  // #3111 — say so when the budget ends a worker #3105 kept waiting.
-                  heldNoCommits = tail && verdict === "none";
-                }
+                salvage = decision.salvage;
+                heldNoCommits = decision.heldNoCommits;
               }
             }
             const failureReason = `budget exceeded after ${budgetMinutes} minutes${
@@ -4687,397 +4660,37 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
                 ? info.errorAt !== null
                 : true)
           ) {
-            // #1015 follow-up — rate-limit grace window. Detects the
-            // "rate_limit: subscription quota exhausted" stop_failure
-            // pattern: the agent's turn ended on a rate limit and might
-            // recover if we wait. Skip this tick (leave the task in_progress
-            // with its session and worktree intact) while grace is active;
-            // once it expires (or the errorDetail isn't a recognizable
-            // rate_limit), fall through to the normal no-commits gate.
-            //
-            // Hermes review (PR #1027) — gate hasCommitsPastBase behind
-            // the api_error / in-grace branches only. A `finished` task
-            // is a real success signal — `isRateLimitGraceActive`
-            // short-circuits on `errorState !== "api_error"` and discards
-            // the result, so the work would be a doubled git-status
-            // round-trip on every "happy" finished task per reconcile
-            // tick. The other two branches are the only ones that
-            // actually consult the value.
-            //
-            // Capture first (Hermes review, round 2) — the rate_limit
-            // classification lives on the task row (`lastRateLimitAt`)
-            // so it survives `PtyManager.clearStaleErrorIfOlderThan`
-            // clearing the session's in-memory `errorState`. Without
-            // capture, a long grace would silently truncate the moment
-            // the session's error state TTLs. The function returns the
-            // timestamp it just wrote (or null if no write) so the
-            // grace check below can use it without re-reading the task
-            // row — `task` is a snapshot from the start-of-tick SELECT.
-            const capturedAt = await recordRateLimitEvent(app, task.id, info);
-            if (capturedAt !== null) {
-              task.lastRateLimitAt = capturedAt;
-            }
-            // Hermes review (PR #1027) — gate hasCommitsPastBase behind
-            // the api_error / in-grace branches only. A `finished` task
-            // is a real success signal — short-circuits on
-            // `errorState !== "api_error"` and discards the result, so
-            // the work would be a doubled git-status round-trip on every
-            // "happy" finished task per reconcile tick. The other two
-            // branches are the only ones that actually consult the
-            // value.
-            if (derived.status !== "finished" && !shellTail) {
-              // In-grace (round 2): the durable lastRateLimitAt is
-              // recent. Two sub-cases — the session's `errorState` may
-              // still be `api_error` (live) or have been TTL-cleared
-              // (post-30min). The live (api_error) grace check has its
-              // own pre-checks (errorState, errorDetail); a
-              // non-rate_limit api_error short-circuits to false and
-              // falls through to the checkReviewingGate below. An
-              // overloaded/auth/etc. error therefore fails via the
-              // no-commits gate, as before.
-              const liveGrace = isRateLimitGraceActive(
-                {
-                  errorState: info.errorState,
-                  errorDetail: info.errorDetail,
-                },
-                { lastRateLimitAt: task.lastRateLimitAt },
-                {
-                  graceMinutes: resolvedTaskMaster.rateLimitGraceMinutes,
-                  hasCommitsPastBase: false,
-                },
-              );
-              if (liveGrace) {
-                await parkRateLimitedTask(app, task, session.id, project.id);
-                continue;
-              }
-              // Hermes review (PR #1027, round 3) — only durable-continue
-              // when there's NO live `api_error` on the session. A
-              // session that captured a `rate_limit` (`lastRateLimitAt`
-              // is recent) and then within the window hit a DIFFERENT
-              // `api_error` (`overloaded`, `authentication_failed`, ...)
-              // must fall through to the gate and fail — gracing a
-              // non-rate_limit error contradicts the documented scope
-              // ("graceful survival is scoped EXCLUSIVELY to
-              // `rate_limit`"). The TTL-cleared case (session
-              // `errorState` is `idle`/`null`) is the one that needs
-              // the durable signal — the live api_error case is
-              // handled by `liveGrace` above.
-              if (derived.status !== "api_error") {
-                const inGrace = isTaskInRateLimitGrace(
-                  task,
-                  resolvedTaskMaster.rateLimitGraceMinutes,
-                );
-                if (inGrace) {
-                  // #2416 — "none" (resolved: no commits) and "unknown" (the
-                  // worktree could not be read) keep the task inside the
-                  // grace window alike: "failing the task is worse than
-                  // keeping it alive" is the same fail-safe regardless of
-                  // why there are no commits. What changed is that the
-                  // unreadable case is logged instead of being folded into
-                  // "no commits".
-                  const commits = await resolveCommitsPastBase(app, task, hostId);
-                  if (commits.state !== "ahead") {
-                    // No commits yet. Park until a parsed reset (#2940)
-                    // only when the turn is over. `working` is not the
-                    // only in-flight status: `compacting`, `subagent` and
-                    // `background` outrank it, and so do the awaiting_*
-                    // prompts. The allowlist is the statuses where the
-                    // turn has ended (`idle` / `needs_input`; `api_error`
-                    // and `finished` are named too, though this arm is
-                    // already past those). Anything else stays in grace.
-                    if (PARKABLE_RATE_LIMIT_STATUSES.has(derived.status)) {
-                      await parkRateLimitedTask(app, task, session.id, project.id);
-                    }
-                    continue;
-                  }
-                  // hasCommits: the agent DID make progress between
-                  // rate_limits — advance to reviewing rather than
-                  // staying in grace. Fall through to the gate below.
-                }
-              }
-            }
-
-            // See the matching gate/comment on the claimed -> reviewing
-            // branch above — same "don't strand it in reviewing" reasoning.
-            const gate = await checkReviewingGate(app, task, project, info, hostId);
-            if (!gate.ok) {
-              // #3553 — nudged, or waiting on a nudge already sent. Stay put.
-              if ("held" in gate) continue;
-              // Shell tail + no commits: mid-work behind a long job (pocket #1264); keep
-              // waiting, nudging past SHELL_TAIL_NUDGE_MS so a stuck wait loop can be
-              // killed while the budget deadline stays the backstop.
-              await gateFailOrNudge(
+            // Capture lastRateLimitAt before the grace check; a park
+            // returns before the reviewing-gate handoff.
+            if (
+              (await decideInProgressRateLimit({
                 app,
                 task,
-                session,
-                project,
-                backend,
-                gate.failureReason,
-                now,
                 info,
+                sessionId: session.id,
+                projectId: project.id,
+                hostId,
+                derivedStatus: derived.status,
                 shellTail,
-                derived.status,
-              );
+                graceMinutes: resolvedTaskMaster.rateLimitGraceMinutes,
+              })) === "continue"
+            ) {
               continue;
             }
-            // #761 — read BEFORE the transition write below so the same
-            // write that flips this task to "reviewing" also carries its
-            // title, and task-promote.ts's createOrRecoverPR (called via
-            // maybeOpenDraftPR just below) sees it on its very first PR
-            // create. #778 — routed through SessionBackend so a
-            // remote-hosted task's worker's title file (written on its own
-            // host) is actually reachable, not just this process's local
-            // filesystem. Absent, unreadable, or malformed all fall back
-            // identically: `prTitle` stays `null`, and task-promote.ts
-            // falls back to the raw task title — never blocking the
-            // transition, so a `readTaskCommitTitle` throw (host
-            // unreachable, version skew) gets the same graceful fallback as
-            // a local read failure, not a "wait and retry" like the
-            // stricter review-findings ingest above.
-            let prTitle: string | null = null;
-            if (project.conventionalCommitTitles) {
-              try {
-                const content = await backend.readTaskCommitTitle(task.id);
-                prTitle = content === null ? null : parseCommitTitle(content);
-                if (content !== null && prTitle === null) {
-                  app.log.warn(
-                    { taskId: task.id },
-                    "task reconcile: worker's PR title file didn't parse as a Conventional Commits title — falling back to the raw task title",
-                  );
-                }
-              } catch (err) {
-                app.log.warn(
-                  { err, taskId: task.id },
-                  "task reconcile: failed to read the worker's PR title file — falling back to the raw task title",
-                );
-              }
-            }
-            // A suggestions round (an APPROVED review's leftover nits) comes
-            // back here with its approval carried: the review keeps its
-            // session pointer, so nothing respawns, and the auto-approve
-            // gate sees the same ingested verdict it already trusted. The
-            // worker can ask for a real review instead by writing the
-            // re-review request file; an unreadable one (host down, old
-            // peer build) is read as "no request" — small nit fixes are
-            // exactly what the approval was granted for.
-            // An escape-hatch re-review spends a round like any other review
-            // fix-up, so a worker that asks every time still ends at the cap
-            // (and the findings file index moves on with it).
-            let rereviewRequested = false;
-            let carryApproval =
-              task.approvalCarriedAt !== null &&
-              hasReviewHandle(task) &&
-              task.lastReviewVerdictAt !== null &&
-              isApprovingVerdict(task.lastReviewVerdict);
-            if (carryApproval) {
-              try {
-                const request = await backend.readTaskRereviewRequest(
-                  task.id,
-                  rereviewRequestKey(task.lastReviewVerdictAt!),
-                );
-                if (request !== null) {
-                  carryApproval = false;
-                  rereviewRequested = true;
-                  app.log.info(
-                    { taskId: task.id, reason: request },
-                    "task reconcile: suggestions-round worker asked for a re-review — not carrying the approval",
-                  );
-                }
-              } catch (err) {
-                // A host that is merely unreachable or busy right now may well hold a
-                // request the worker wrote: wait a tick rather than skip a
-                // review it asked for. Anything else (a peer build with no
-                // such route, a 5xx) will not heal by waiting, so carry.
-                if (isHostTransientError(err)) {
-                  app.log.warn(
-                    { err, taskId: task.id },
-                    "task reconcile: host unreachable or busy reading the worker's re-review request — retrying next tick",
-                  );
-                  // `continue`, not `return`: this is one row of a host's loop,
-                  // and the rest of the host's tasks must still transition.
-                  continue;
-                }
-                app.log.warn(
-                  { err, taskId: task.id },
-                  "task reconcile: failed to read the worker's re-review request — carrying the approval",
-                );
-              }
-            }
-            // A suggestions round whose worker's agent died at once (a quota
-            // error exits in seconds and reads as "done") applied nothing, so it
-            // must not complete the round: wait out a backoff and re-seed once;
-            // a second rapid exit hands the task to a human with the approval
-            // still carried.
-            let rapidExitNeedsHuman = false;
-            if (carryApproval && task.lastAutoReturnReason === "suggestions") {
-              if (task.rapidExitRetryAfter !== null) {
-                if (now.getTime() < task.rapidExitRetryAfter.getTime()) continue;
-                if (task.suggestionsSeedPrompt !== null) {
-                  const reseeded = await reseedTaskIfSessionExited(
-                    app,
-                    task,
-                    project,
-                    task.suggestionsSeedPrompt,
-                    "task suggestions round (rapid-exit re-seed)",
-                    { force: true },
-                  );
-                  app.db
-                    .update(tasks)
-                    .set(
-                      reseeded
-                        ? { claimedAt: new Date(), rapidExitRetryAfter: null }
-                        : { rapidExitRetryAfter: new Date(now.getTime() + RAPID_EXIT_BACKOFF_MS) },
-                    )
-                    .where(eq(tasks.id, task.id))
-                    .run();
-                  continue;
-                }
-              } else if (
-                await workerExitedRapidly(app, task, project, {
-                  sessionId: session.id,
-                  spawnedAt: task.claimedAt,
-                  // The rate-limit-grace admission (neither finished, shell
-                  // tail nor api_error) is excluded on purpose: it only falls
-                  // through here when the worker has commits past base, i.e.
-                  // it made progress, and it carries no end-of-session signal.
-                  // Judging it rapid would discard that work.
-                  endedAt:
-                    derived.status === "finished" || shellTail || derived.status === "api_error"
-                      ? sessionEndedAt(info)
-                      : null,
-                  headAtSpawn: task.lastReviewedHeadSha,
-                })
-              ) {
-                const exits = task.suggestionsRapidExits + 1;
-                if (exits < MAX_RAPID_SUGGESTION_EXITS && task.suggestionsSeedPrompt !== null) {
-                  app.db
-                    .update(tasks)
-                    .set({
-                      suggestionsRapidExits: exits,
-                      rapidExitRetryAfter: new Date(now.getTime() + RAPID_EXIT_BACKOFF_MS),
-                    })
-                    .where(eq(tasks.id, task.id))
-                    .run();
-                  continue;
-                }
-                rapidExitNeedsHuman = true;
-              }
-            }
-            const updated = app.db
-              .update(tasks)
-              .set({
-                status: "reviewing",
-                reviewingAt: now,
-                ...(rereviewRequested ? { autoReturnRounds: task.autoReturnRounds + 1 } : {}),
-                // See the matching claimed -> reviewing branch above for why
-                // these are nulled here rather than left alone.
-                ...(carryApproval
-                  ? {}
-                  : {
-                      reviewSessionId: null,
-                      reviewSeedDelivered: null,
-                      reviewSpawnClaimedAt: null,
-                      // An external reviewer's run (#2369) is cleared whole,
-                      // marker included: unlike a session id, a run has no
-                      // fresh number to make the old marker stop matching.
-                      ...CLEARED_REVIEW_RUN,
-                      approvalCarriedAt: null,
-                      // Task 409707 — a fresh review round earns its own
-                      // automatic inconclusive-rearm attempt, same reasoning
-                      // as autoReturnCapAnnouncedAt's own reset just below.
-                      inconclusiveReviewRearmCount: 0,
-                    }),
-                // Issue #1038 — a fresh review is about to spawn off this
-                // write (processPendingReviewSpawns has no cap check, by
-                // design), so any prior announcement is stale the instant
-                // this lands, same as the sibling session-id fields above.
-                autoReturnCapAnnouncedAt: null,
-                ...CLEARED_NEEDS_HUMAN,
-                // The round is over either way: its stored seed prompt must not
-                // outlive it and be replayed into an unrelated round.
-                suggestionsSeedPrompt: null,
-                // The backoff stamp is shared with the rebase consumer: a round that
-                // ends (or any other in_progress -> reviewing exit) must not leave it
-                // to delay a later auto-rebase.
-                rapidExitRetryAfter: null,
-                // …nor the auto-rebase's rate-limit marker beside it.
-                rateLimitMessage: null,
-                // Both rapid exits of a suggestions round: the nits were never
-                // applied. The approval stays carried; "no-progress" (the worker
-                // came back having changed nothing) is the nearest visible reason.
-                ...(rapidExitNeedsHuman
-                  ? {
-                      autoReturnCapAnnouncedAt: new Date(),
-                      needsHumanReason: "no-progress" as const,
-                      suggestionsRapidExits: task.suggestionsRapidExits + 1,
-                    }
-                  : {}),
-                // #3553 — wins over the rapid-exit reason: the uncommitted
-                // files are what a human has to deal with.
-                ...(gate.needsHumanReason ? { needsHumanReason: gate.needsHumanReason } : {}),
-                // #761 — `?? task.prTitle`, not a bare overwrite: a later
-                // round that doesn't rewrite the title file (see
-                // `taskCommitTitlePath`'s own doc comment on why that's
-                // the expected common case, not an error) must not erase
-                // an earlier round's good title.
-                prTitle: prTitle ?? task.prTitle,
-              })
-              .where(and(eq(tasks.id, task.id), eq(tasks.status, "in_progress")))
-              .run();
-            if (updated.changes > 0) {
-              // The write above just nulled reviewSessionId — on a
-              // reject-and-re-review cycle, `task.reviewSessionId` (captured
-              // before that write, still the OLD value in memory) is the
-              // now-unreachable prior round's review session. Kill it here:
-              // nothing else in this codebase ever terminates a review
-              // session on this path, so without this it's left "active"
-              // forever, no longer pointed to by any task row — exactly the
-              // orphan this PR exists to stop creating (see #772).
-              // Best-effort, fire-and-forget — deliberately NOT awaited,
-              // unlike failReviewingGate's own kill call
-              // (task-gate-failure.ts): that one runs at the END
-              // of its function, with nothing left to do afterward, so
-              // awaiting costs nothing. This one sits in the MIDDLE of the
-              // "-> reviewing" transition, with `recordTaskTransition` and
-              // `syncTaskTransition` still to come — a kill failure must
-              // not block or delay either of those, so it fires and moves
-              // on rather than adding a network round-trip to this task's
-              // own transition. Both postures are correct for where they
-              // sit; this is not an inconsistency to "harmonize" later.
-              if (task.reviewSessionId !== null && !carryApproval) {
-                void killSession(app, task.reviewSessionId).catch((err) => {
-                  app.log.warn(
-                    { err, taskId: task.id, reviewSessionId: task.reviewSessionId },
-                    "task reconcile: failed to kill the superseded review session",
-                  );
-                });
-              }
-              // A Hermes review run is superseded the same way (the write above
-              // nulled its columns unless the approval was carried).
-              if (!carryApproval) stopHermesRunQuietly(app, task.reviewRunId);
-              recordTaskTransition(app, {
-                taskId: task.id,
-                projectId: project.id,
-                from: "in_progress",
-                to: "reviewing",
-                via: "reconcile",
-              });
-              // #761 — carries the freshly-ingested `prTitle` (the DB write
-              // above may have set it; `task` itself is still the
-              // pre-transition in-memory snapshot) so `maybeOpenDraftPR`'s
-              // very first PR-create call already has it, not just a later
-              // reconcile tick's re-read.
-              const transitionedTask = {
-                ...task,
-                status: "reviewing" as const,
-                reviewingAt: now,
-                prTitle: prTitle ?? task.prTitle,
-              };
-              await syncTaskTransition(app, transitionedTask, project, "reviewing", {
-                diffStat: await computeTaskDiffStat(app, task, project),
-              });
-              await maybeOpenDraftPR(app, transitionedTask, project);
-            }
+            await handoffInProgressWorker({
+              app,
+              task,
+              session,
+              project,
+              backend,
+              info,
+              hostId,
+              now,
+              shellTail,
+              derivedStatus: derived.status,
+              checkReviewingGate,
+              openDraftPr: maybeOpenDraftPR,
+            });
           }
         }
       }),
