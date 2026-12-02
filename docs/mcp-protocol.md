@@ -439,6 +439,18 @@ createdAt, lastUpdatedAt, ttlMs: null, pollIntervalMs: 10000}`.
   and the next `tasks/get` says `cancelled`; a late outcome does not revive
   it. Cancelling a completed task leaves it completed. **`tasks/update`**
   acks: these tasks never ask for input.
+- **Bounds and races.** A `notifications/cancelled` for the `tools/call`
+  during the grace period stops the wait, and the call gets no answer. A
+  rebuild past the 16-task cap answers `failed` ("call the tool again")
+  instead of opening another backend wait. A `tasks/get` that a
+  `tasks/cancel` overtook answers `cancelled`, not the abort's error. The
+  held wait passes `task: true` to the tool's handler, so its own
+  normalisation keeps the task's timeout and skips a client per-call cap
+  (`MCP_TOOL_TIMEOUT`).
+- **A pruned outcome is not remembered.** Polling an `mt1.` id again after
+  its outcome was dropped (an hour, or 64 newer ones) rebuilds a wait whose
+  deadline has passed: one short read, which may say something different
+  from the original result. A client does not poll a completed task again.
 - **A restarted rebuild of a review wait without `run_id`** re-resolves "the
   latest review of the PR", so it could attach to a newer run than the
   original. It only happens when a new process polls an old id.

@@ -131,7 +131,16 @@ async function handleToolsCall(id, params, claim) {
   // held open. The wait is the task's, not this request's (no inflight entry:
   // a late `notifications/cancelled` for this id must not end it).
   if (claim && tasks.accepts(tool, claim)) {
-    done(await tasks.call(tool, params?.arguments ?? {}));
+    // In flight only for the grace period: a cancel then stops the wait, and
+    // the request gets no answer.
+    const grace = new AbortController();
+    inflight.set(id, grace);
+    try {
+      const result = await tasks.call(tool, params?.arguments ?? {}, { signal: grace.signal });
+      if (result) done(result);
+    } finally {
+      inflight.delete(id);
+    }
     return;
   }
   const controller = new AbortController();

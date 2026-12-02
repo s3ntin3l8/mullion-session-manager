@@ -66,7 +66,7 @@ export function createWaitForReviewTool({ normalizeWaitArgs, waitDefaultNote, wa
     task: {
       timeoutMs: (args, ctx) => {
         validateRunId(args);
-        return normalizeWaitArgs(args, { ...ctx, longCalls: true }, {}, REVIEW_WAIT_DEFAULTS)
+        return normalizeWaitArgs(args, { ...ctx, task: true }, process.env, REVIEW_WAIT_DEFAULTS)
           .timeoutMs;
       },
     },

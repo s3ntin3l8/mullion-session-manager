@@ -231,15 +231,16 @@ export function createTaskRunner({
     const entry = { id, tool, args, createdAt, deadline, controller, outcome: undefined };
     entry.promise = Promise.resolve()
       .then(() =>
+        // `task: true`: the handler's own normalisation keeps this timeout,
+        // with no per-call cap (normalizeWaitArgs).
         tool.handler({ ...args, timeoutSeconds: remaining / 1000 }, client, {
           host,
           signal: controller.signal,
+          task: true,
         }),
       )
-      .then(
-        (value) => callToolResult(value, tool.name),
-        (err) => errorResult(err),
-      )
+      .then((value) => callToolResult(value, tool.name))
+      .catch((err) => errorResult(err))
       .then((result) => {
         entry.outcome = { result, settledAt: now() };
         // A cancelled task's late outcome is not kept: it stays cancelled.
@@ -289,8 +290,11 @@ export function createTaskRunner({
     },
 
     /** Runs a task-eligible tool call: the plain CallToolResult when it
-     * settles within the grace period, otherwise a CreateTaskResult. */
-    async call(tool, args) {
+     * settles within the grace period, otherwise a CreateTaskResult. When
+     * `signal` aborts during the grace period (the client cancelled the
+     * `tools/call`), the wait is stopped and undefined is returned: a
+     * cancelled request gets no answer. */
+    async call(tool, args, { signal } = {}) {
       let timeoutMs;
       try {
         timeoutMs = tool.task.timeoutMs(args, { host });
@@ -308,7 +312,17 @@ export function createTaskRunner({
           nonce,
         }) ?? heldTaskId(crypto.randomBytes(12).toString("base64url"));
       const entry = start(id, tool, args, createdAt, createdAt + timeoutMs);
+      const onAbort = () => {
+        live.delete(id);
+        entry.controller.abort();
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
       await within(entry.promise, graceMs);
+      signal?.removeEventListener("abort", onAbort);
+      if (signal?.aborted) {
+        settled.delete(id);
+        return undefined;
+      }
       if (entry.outcome) {
         // Answered directly: there is no task to poll, so none is kept.
         settled.delete(id);
@@ -321,11 +335,14 @@ export function createTaskRunner({
     async get(taskId) {
       const decoded = decodeTaskId(taskId);
       const id = /** @type {string} */ (taskId);
-      const cancelledAt = cancelled.get(id);
-      if (cancelledAt !== undefined) {
-        const at = iso(cancelledAt);
-        return { ...view({ id, createdAt: cancelledAt }, "cancelled"), lastUpdatedAt: at };
-      }
+      const cancelledView = () => {
+        const at = cancelled.get(id);
+        if (at === undefined) return undefined;
+        const createdAt = decoded.held ? at : decoded.createdAt;
+        return { ...view({ id, createdAt }, "cancelled"), lastUpdatedAt: iso(at) };
+      };
+      const early = cancelledView();
+      if (early) return early;
       let entry = settled.get(id) ?? live.get(id);
       if (!entry) {
         if (decoded.held) {
@@ -335,6 +352,14 @@ export function createTaskRunner({
               code: -32603,
               message:
                 "This wait was lost when the Mullion MCP server restarted. Call the tool again.",
+            },
+          });
+        }
+        if (live.size >= maxLive) {
+          return view({ id, createdAt: decoded.createdAt }, "failed", {
+            error: {
+              code: -32603,
+              message: "Too many waits are running in this MCP server. Call the tool again later.",
             },
           });
         }
@@ -348,6 +373,10 @@ export function createTaskRunner({
         );
       }
       if (!entry.outcome) await within(entry.promise, windowMs);
+      // Cancelled while this poll waited: the cancel is the answer, not the
+      // abort error it caused.
+      const late = cancelledView();
+      if (late) return late;
       return entry.outcome ? completed(entry) : view(entry, "working");
     },
 

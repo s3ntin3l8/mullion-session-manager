@@ -329,12 +329,95 @@ describe("mcp/tasks.mjs (issue #3641)", () => {
       expect(GetTaskResultV2Schema.safeParse(stamp("tasks/get", lost)).success).toBe(true);
     });
 
+    it("runs the real handler with the task's whole timeout, past a per-call cap", async () => {
+      vi.stubEnv("MCP_TOOL_TIMEOUT", "60000");
+      try {
+        const tool = TOOLS.find((t) => t.name === "wait_for_session")!;
+        const seen: number[] = [];
+        const client = {
+          waitForSession: ({ timeoutMs }: { timeoutMs: number }) => {
+            seen.push(timeoutMs);
+            return new Promise(() => {});
+          },
+        };
+        const runner = createTaskRunner({ tools: TOOLS, client, host: "claude-code" });
+        const call = runner.call(tool, { sessionId: "5" });
+        await vi.advanceTimersByTimeAsync(TASK_GRACE_MS);
+        await call;
+        // Not MCP_TOOL_TIMEOUT - 5 s: a task holds no call open.
+        expect(seen).toEqual([900_000]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it.each([
+      ["inside the grace period", 0],
+      ["after it, with nobody polling", TASK_GRACE_MS + 10],
+    ])("settles a handler that returns nothing usable %s as an error", async (_l, after) => {
+      const tool = {
+        name: "wait_for_session",
+        task: { timeoutMs: () => 60_000 },
+        handler: () => new Promise((resolve) => setTimeout(() => resolve(undefined), after)),
+      };
+      const runner = createTaskRunner({ tools: [tool], client: {} });
+      const call = runner.call(tool, { sessionId: "5" });
+      await vi.advanceTimersByTimeAsync(TASK_GRACE_MS + 20);
+      const first = (await call) as { taskId?: string; isError?: boolean };
+      const result = first.taskId
+        ? ((await runner.get(first.taskId)) as unknown as { result: unknown }).result
+        : first;
+      expect(result).toMatchObject({ isError: true });
+      expect(runner.liveCount).toBe(0);
+    });
+
+    it("stops the wait, and answers nothing, when the call is cancelled in its grace period", async () => {
+      const { tool, calls } = heldTool();
+      const runner = createTaskRunner({ tools: [tool], client: {} });
+      const controller = new AbortController();
+      const call = runner.call(tool, { sessionId: "5" }, { signal: controller.signal });
+      await vi.advanceTimersByTimeAsync(10);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(TASK_GRACE_MS);
+      await expect(call).resolves.toBeUndefined();
+      expect(calls[0].signal.aborted).toBe(true);
+      expect(runner.liveCount).toBe(0);
+    });
+
+    it("answers a poll that a cancel overtook as cancelled, not as the abort's error", async () => {
+      const { tool } = heldTool();
+      const runner = createTaskRunner({ tools: [tool], client: {} });
+      const call = runner.call(tool, { sessionId: "5" });
+      await vi.advanceTimersByTimeAsync(TASK_GRACE_MS);
+      const { taskId } = (await call) as { taskId: string };
+      const polling = runner.get(taskId);
+      runner.cancel(taskId);
+      await expect(polling).resolves.toMatchObject({ status: "cancelled" });
+    });
+
+    it("does not rebuild past its live cap", async () => {
+      const { tool } = heldTool();
+      const runner = createTaskRunner({ tools: [tool], client: {}, maxLive: 1 });
+      const call = runner.call(tool, { sessionId: "5" });
+      await vi.advanceTimersByTimeAsync(TASK_GRACE_MS);
+      await call;
+      const other = encodeTaskId({
+        tool: "wait_for_session",
+        args: { sessionId: "6" },
+        createdAt: Date.now(),
+        deadline: Date.now() + 60_000,
+        nonce: "o",
+      })!;
+      await expect(runner.get(other)).resolves.toMatchObject({ status: "failed" });
+    });
+
     it("cancels the waiting, not the work, and stays cancelled", async () => {
       const { tool, calls, pending } = heldTool();
       const runner = createTaskRunner({ tools: [tool], client: {} });
       const call = runner.call(tool, { sessionId: "5" });
       await vi.advanceTimersByTimeAsync(TASK_GRACE_MS);
-      const { taskId } = (await call) as { taskId: string };
+      const created = (await call) as { taskId: string; createdAt: string };
+      const { taskId } = created;
 
       const cancelled = runner.cancel(taskId);
       expect(CancelTaskResultV2Schema.safeParse(stamp("tasks/cancel", cancelled)).success).toBe(
@@ -345,6 +428,7 @@ describe("mcp/tasks.mjs (issue #3641)", () => {
       expect(runner.liveCount).toBe(0);
       const after = await runner.get(taskId);
       expect(after).toMatchObject({ status: "cancelled", taskId });
+      expect((after as { createdAt: string }).createdAt).toBe(created.createdAt);
       expect(GetTaskResultV2Schema.safeParse(stamp("tasks/get", after)).success).toBe(true);
       // A late outcome does not resurrect it.
       pending[0].resolve("late");

@@ -443,14 +443,15 @@ export function normalizeWaitArgs(
   env = process.env,
   { longSeconds = LONG_WAIT_DEFAULT_SECONDS, shortSeconds = WAIT_DEFAULT_SECONDS } = {},
 ) {
-  // A task (tasks.mjs) holds no call open, so it gets the long default too.
-  const fallback = ctx?.longCalls || backgroundsLongCalls(ctx?.host) ? longSeconds : shortSeconds;
+  // A task (tasks.mjs, `ctx.task`) holds no call open: it gets the long
+  // default too, and no client per-call cap applies to it.
+  const fallback = ctx?.task || backgroundsLongCalls(ctx?.host) ? longSeconds : shortSeconds;
   const seconds = typeof args?.timeoutSeconds === "number" ? args.timeoutSeconds : fallback;
   if (!Number.isFinite(seconds) || seconds <= 0) {
     throw new Error("timeoutSeconds must be a positive number");
   }
   let timeoutMs = Math.min(Math.round(seconds * 1000), WAIT_MAX_TIMEOUT_MS);
-  const cap = toolTimeoutCapMs(env);
+  const cap = ctx?.task ? undefined : toolTimeoutCapMs(env);
   if (cap !== undefined) timeoutMs = Math.min(timeoutMs, cap);
   return { until: args?.until, timeoutMs };
 }
@@ -513,7 +514,7 @@ const waitForSession = {
   task: {
     timeoutMs: (args, ctx) => {
       validateWaitForSessionArgs(args);
-      return normalizeWaitArgs(args, { ...ctx, longCalls: true }, {}).timeoutMs;
+      return normalizeWaitArgs(args, { ...ctx, task: true }).timeoutMs;
     },
   },
   async handler(args, client, ctx) {
