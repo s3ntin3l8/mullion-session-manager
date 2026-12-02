@@ -136,6 +136,7 @@ describe("McodeRateLimitDetector", () => {
     expect(detector.observe(QUOTA_SCREEN, FAILED)).toBeNull();
     // The next turn's failure is reported as usual.
     expect(detector.observe("", WORKING)).toBeNull();
+    expect(detector.observe("\u280b Loading", WORKING)).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).toBe(
       "Usage limit reached. (mcode error code 42212)",
     );
@@ -166,6 +167,7 @@ describe("McodeRateLimitDetector", () => {
     const detector = started();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
     expect(detector.observe("working on it", WORKING)).toBeNull();
+    expect(detector.observe("\u280b Loading", WORKING)).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
   });
 
@@ -184,6 +186,55 @@ describe("McodeRateLimitDetector", () => {
     const detector = started();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
     // The next turn starts, then fails on something else.
+    expect(detector.observe("", WORKING)).toBeNull();
+    expect(detector.observe("\u280b Loading", WORKING)).toBeNull();
+    expect(detector.observe(OTHER_FAILURE_SCREEN, FAILED)).toBeNull();
+  });
+});
+
+describe("McodeRateLimitDetector, mcode 0.7.6's live failed-turn sequence (#3267)", () => {
+  // Captured from a real exhausted Token Plan on 2026-12-02 (mcode 0.7.6,
+  // MiniMax-M3.1-Flash): the notice is painted under Failed WITHOUT its code,
+  // the title then blips Failed -> Working -> Failed with nothing painted in
+  // between, and the notice is repainted with its `Code:` line.
+  const FIRST_PAINT =
+    "\x1b[3A\x1b[2K   \r\n\x1b[2K    \x1b[38;2;255;94;108m\u00d7 Error  Usage limit reached.\x1b[39m\r\n" +
+    "\x1b[2K    \x1b[38;2;255;94;108mCheck /usage or switch provider, then resend the message. Your prompt is  \r\n" +
+    "\x1b[2K    \x1b[38;2;255;94;108mpreserved.\x1b[39m\r\n";
+  // A repaint that starts at the sentence (session 4800's layout) — the one
+  // that used to be reported a second time.
+  const REPAINT =
+    "\x1b[6A\x1b[2K    \x1b[38;2;255;94;108m\u00d7 Error  Usage limit reached.\x1b[39m\r\n" +
+    "\x1b[2K    \x1b[38;2;255;94;108mCode: 42212\x1b[39m\r\n" +
+    "\x1b[2K    \x1b[38;2;255;94;108mCheck /usage or switch provider, then resend the message. Your prompt is  \r\n" +
+    "\x1b[2K    \x1b[38;2;255;94;108mpreserved.\x1b[39m\r\n";
+
+  it("reports the quota once across the Failed -> Working -> Failed blip", () => {
+    const detector = started();
+    expect(detector.observe("\u2807 Loading", WORKING)).toBeNull();
+    expect(detector.observe(FIRST_PAINT, FAILED)).toBe("Usage limit reached.");
+    // The PTY read split between the two retitles.
+    expect(detector.observe("\x1b[?2026l", WORKING)).toBeNull();
+    expect(detector.observe(REPAINT, FAILED)).toBeNull();
+  });
+
+  it("still reports the next turn's quota once Working held for a second read", () => {
+    const detector = started();
+    expect(detector.observe(FIRST_PAINT, FAILED)).not.toBeNull();
+    expect(detector.observe("\x1b[?2026l", WORKING)).toBeNull();
+    expect(detector.observe(REPAINT, FAILED)).toBeNull();
+    // The user resends: prompt echo, then the spinner, all under Working.
+    expect(detector.observe("\u203a reply with the single word ok", WORKING)).toBeNull();
+    expect(detector.observe("\u280b Loading", WORKING)).toBeNull();
+    expect(detector.observe(FIRST_PAINT, FAILED)).toBe("Usage limit reached.");
+  });
+
+  it("cancels a pending reset when Working gives way to another status", () => {
+    const detector = started();
+    expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
+    expect(detector.observe("", WORKING)).toBeNull();
+    expect(detector.observe("", READY)).toBeNull();
+    // Ready -> Working is a new turn and resets at once, as before.
     expect(detector.observe("", WORKING)).toBeNull();
     expect(detector.observe(OTHER_FAILURE_SCREEN, FAILED)).toBeNull();
   });

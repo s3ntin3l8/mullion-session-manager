@@ -131,6 +131,15 @@ function mcodeTitleIsWorking(title: string | null): boolean {
  * still reads `Working` is kept, because mcode can paint the error a moment
  * before it retitles the window.
  *
+ * Leaving `Failed` for `Working` is the exception: it forgets nothing until
+ * the title still reads `Working` on the NEXT read. Right after painting a
+ * failed turn's notice, mcode 0.7.6 retitles `Failed` -> `Working` ->
+ * `Failed` back to back, then repaints the notice with its `Code:` line
+ * (captured live on 2026-12-02, #3267). Read as a new turn, that blip
+ * re-reported the same failure half a second later (session 4800: two
+ * `stop_failure`s per quota hit). A real new turn holds `Working` across
+ * many reads (its prompt echo, the Loading spinner), so it still resets.
+ *
  * A failure already showing in the first title this detector sees is not
  * reported: that is a turn that failed before this Session existed, repainted
  * when a restarted server reattaches, and its rate limit was already reported.
@@ -140,21 +149,31 @@ export class McodeRateLimitDetector {
   private reported = false;
   private title: string | null = null;
   private seenTitle = false;
+  /** The title went Failed -> Working and has not yet held Working for a
+   * second read (see observe's comment on the blip). */
+  private workingAfterFailure = false;
 
   observe(chunk: string, title: string | null): string | null {
     if (!this.seenTitle && title !== null) {
       this.seenTitle = true;
       if (mcodeTitleIsFailed(title)) this.reported = true;
     }
+    const isWorking = mcodeTitleIsWorking(title);
     if (title !== this.title) {
       const wasFailed = mcodeTitleIsFailed(this.title);
       const wasWorking = mcodeTitleIsWorking(this.title);
-      const isWorking = mcodeTitleIsWorking(title);
-      if ((wasFailed && !mcodeTitleIsFailed(title)) || (isWorking && !wasWorking)) {
-        this.tail = "";
-        this.reported = false;
+      if (wasFailed && isWorking) {
+        // Maybe a new turn, maybe the blip: decided by the next read.
+        this.workingAfterFailure = true;
+      } else if ((wasFailed && !mcodeTitleIsFailed(title)) || (isWorking && !wasWorking)) {
+        this.forgetEpisode();
+      } else {
+        this.workingAfterFailure = false;
       }
       this.title = title;
+    } else if (this.workingAfterFailure && isWorking) {
+      // Working held for a second read: a real new turn.
+      this.forgetEpisode();
     }
     this.append(chunk);
     if (!mcodeTitleIsFailed(title) || this.reported) return null;
@@ -174,6 +193,12 @@ export class McodeRateLimitDetector {
     return error === null
       ? null
       : { kind: "stop_failure", error, errorType: MCODE_RATE_LIMIT_ERROR_TYPE };
+  }
+
+  private forgetEpisode(): void {
+    this.tail = "";
+    this.reported = false;
+    this.workingAfterFailure = false;
   }
 
   private append(chunk: string): void {
