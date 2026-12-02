@@ -79,4 +79,18 @@ describe("evaluateWorkflowGate on a remote host", () => {
     const gate = await evaluateWorkflowGate({} as never, task, "remote-1");
     expect((gate as { detail: string }).detail).toContain("update the host agent");
   });
+
+  it("keeps the per-commit rule on a remote host: an approval for an earlier head holds", async () => {
+    mockResolveGitDiffStats.mockResolvedValue({
+      isRepo: true,
+      stats: { workflowFiles: [".github/workflows/ci.yml"] },
+      baseResolved: true,
+    });
+    const approvedTask = {
+      id: 1,
+      worktreePath: "/remote/wt",
+      workflowApprovedSha: "b".repeat(40),
+    } as never;
+    expect((await evaluateWorkflowGate({} as never, approvedTask, "remote-1")).kind).toBe("held");
+  });
 });

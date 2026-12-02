@@ -5,8 +5,9 @@
 // token (which never carries `workflows: write` — github-app.ts's
 // WRITE_PERMISSIONS). Instead the push is HELD until an operator approves
 // the specific head commit, and only then is a one-off elevated token minted
-// (github-integration.ts's resolveWorkflowWriteToken). Any commit after the
-// approval changes the head and voids it.
+// (github-integration.ts's resolveWorkflowWriteToken). A later head keeps the
+// approval only while its workflow change against base is verifiably the one
+// approved (approvalStillCovers); any other change voids it.
 //
 // This module is the enforcement, not GitHub. Only an App installation token
 // is refused by GitHub for lacking `workflows`; the shared PAT/OAuth fallback
@@ -17,6 +18,9 @@ import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
 import { getDiffStats, getDefaultBaseRef } from "./git-diff.js";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
 import { resolveCommitSha } from "./git-refs.js";
 import { resolveHostGitLog } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -26,6 +30,8 @@ export type { WorkflowChange } from "../shared/types.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 
+const execFileAsync = promisify(execFile);
+
 export type WorkflowGate =
   /** Verified: nothing under `.github/workflows/` changed. */
   | { kind: "clear" }
@@ -33,7 +39,8 @@ export type WorkflowGate =
    * unreachable host, an agent build that predates the gate). Never treated
    * as clear: the push waits and is retried, with no operator action. */
   | { kind: "unverified"; detail: string }
-  /** The operator approved exactly this head commit. */
+  /** The operator approved this head commit, or an earlier one whose
+   * workflow change against base is identical. */
   | { kind: "approved"; sha: string }
   /** Workflow files changed and no approval covers the current head. */
   | { kind: "held"; change: WorkflowChange };
@@ -108,6 +115,99 @@ async function resolveHeadSha(
   return result.value.value?.[0]?.sha ?? null;
 }
 
+const WORKFLOW_DIR = ".github/workflows";
+const CARRY_FORWARD_GIT_TIMEOUT_MS = 10_000;
+
+/** A read-only git call for the carry-forward check, or null on any failure.
+ * Replace refs, grafts and the commit-graph file are switched off: each lets
+ * a local `.git` change which objects or parents git sees, which would make
+ * the comparison below describe history the push does not send. */
+async function gitStrict(cwd: string, args: string[]): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      [...GIT_NO_AUTO_GC, ...GIT_STRICT_HISTORY, "-C", cwd, ...args],
+      {
+        env: { ...gitEnv(), ...GIT_STRICT_HISTORY_ENV },
+        timeout: CARRY_FORWARD_GIT_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+      },
+    );
+    return stdout;
+  } catch {
+    return null;
+  }
+}
+
+/** The `.github/workflows` tree entry at `rev` ("" when the directory is
+ * absent there), or null when it could not be read. */
+async function workflowTreeAt(cwd: string, rev: string): Promise<string | null> {
+  const commit = (await gitStrict(cwd, ["rev-parse", "--verify", "-q", `${rev}^{commit}`]))?.trim();
+  if (!commit) return null;
+  const entry = await gitStrict(cwd, ["ls-tree", "-d", commit, "--", WORKFLOW_DIR]);
+  return entry === null ? null : entry.trim();
+}
+
+/** The single merge-base of `a` and `b`, or null when there is none, more
+ * than one (a criss-cross history: which one git picks is arbitrary, so the
+ * comparison would not be exact), or it could not be read. */
+async function soleMergeBase(cwd: string, a: string, b: string): Promise<string | null> {
+  const out = await gitStrict(cwd, ["merge-base", "--all", a, b]);
+  const bases = out?.trim().split("\n").filter(Boolean) ?? [];
+  return bases.length === 1 ? bases[0]! : null;
+}
+
+/**
+ * Whether an approval given for `approvedSha` still covers `headSha`: true
+ * only when BOTH are verified identical —
+ *  - the workflow files themselves: `.github/workflows` at the head is the
+ *    very tree the operator approved, and
+ *  - what the branch changes them against: the base's workflow tree at the
+ *    head's merge-base equals the one at the approved commit's. Without this,
+ *    merging main into the branch could revert a workflow change main made
+ *    while the head's own tree still matched the approval.
+ * Together these make the branch's workflow diff against base exactly the
+ * approved one, whatever commits, merges or rebases happened in between.
+ * Local hosts only: a remote host keeps the per-commit rule (held), since the
+ * host agent has no strict tree read.
+ */
+async function approvalStillCovers(
+  cwd: string,
+  hostId: string,
+  approvedSha: string,
+  headSha: string,
+): Promise<boolean> {
+  if (hostId !== LOCAL_HOST_ID) return false;
+  // A `.git/shallow` list hides parents from merge-base, so the base-side
+  // comparison below could be steered; carry forward only in a full history.
+  if ((await gitStrict(cwd, ["rev-parse", "--is-shallow-repository"]))?.trim() !== "false") {
+    return false;
+  }
+  const baseRef = getDefaultBaseRef(cwd, { fresh: true });
+  if (baseRef === null) return false;
+  // One resolution of the base for both merge-bases: a fetch in between must
+  // not compare two different base commits.
+  const base = (
+    await gitStrict(cwd, ["rev-parse", "--verify", "-q", `${baseRef}^{commit}`])
+  )?.trim();
+  if (!base) return false;
+  const [approvedTree, headTree] = await Promise.all([
+    workflowTreeAt(cwd, approvedSha),
+    workflowTreeAt(cwd, headSha),
+  ]);
+  if (approvedTree === null || headTree === null || approvedTree !== headTree) return false;
+  const [approvedBase, headBase] = await Promise.all([
+    soleMergeBase(cwd, base, approvedSha),
+    soleMergeBase(cwd, base, headSha),
+  ]);
+  if (approvedBase === null || headBase === null) return false;
+  const [approvedBaseTree, headBaseTree] = await Promise.all([
+    workflowTreeAt(cwd, approvedBase),
+    workflowTreeAt(cwd, headBase),
+  ]);
+  return approvedBaseTree !== null && approvedBaseTree === headBaseTree;
+}
+
 /**
  * Decides whether this task's branch may be pushed with the ordinary token.
  * An undeterminable head SHA with workflow changes present is `held` with an
@@ -135,7 +235,16 @@ export async function evaluateWorkflowGate(
   }
   if (files.length === 0) return { kind: "clear" };
   const sha = (await resolveHeadSha(app, task.worktreePath, hostId)) ?? "";
-  if (sha !== "" && sha === task.workflowApprovedSha) return { kind: "approved", sha };
+  const approved = task.workflowApprovedSha;
+  if (sha !== "" && approved) {
+    if (sha === approved) return { kind: "approved", sha };
+    // The head moved on since the approval (a review fix, say). The approval
+    // still covers it when the branch's workflow change is verifiably the
+    // one the operator approved; anything unverifiable stays held.
+    if (await approvalStillCovers(task.worktreePath, hostId, approved, sha)) {
+      return { kind: "approved", sha };
+    }
+  }
   return { kind: "held", change: { sha, files } };
 }
 
