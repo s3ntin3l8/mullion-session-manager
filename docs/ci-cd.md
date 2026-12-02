@@ -165,9 +165,12 @@ gate). This repo's own `.secrets.baseline` is verified clean, so
   (#2129). The install tests brand a scheduled-task executable with `rcedit`
   when the binary is there. The job caches `rcedit-x64.exe` (the pin in
   `deploy/windows/mullion-install.ps1`) and passes it as `MULLION_TEST_RCEDIT`.
-  A cache miss downloads it once; a failed download skips that one test
-  instead of failing the job (#2768). The test checks the file's SHA-256
-  against the same pin and never downloads rcedit itself.
+  The job reads the pin first (a script change that stops matching fails that
+  step), then uses the cached exe when its SHA-256 still matches. A cache
+  miss downloads it with a 60s cap. A failed download deletes the partial
+  file so nothing is cached, skips that one test, and the next run tries
+  again (#2768). The test checks the file's SHA-256 against the same pin
+  and never downloads rcedit itself.
 - **Test sharding**:
   - Node tests shard into 4×`test-shard` → `test-merge`. Frontend tests
     shard into 2×`test-shard` → `test-merge`.
