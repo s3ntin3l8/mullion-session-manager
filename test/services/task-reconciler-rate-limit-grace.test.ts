@@ -37,7 +37,7 @@ vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { tasks } = await import("../../src/db/schema.js");
+const { tasks, sessionEvents, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 const {
@@ -310,6 +310,85 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // failed (not stuck in grace) despite the durable column.
       expect(row.status).toBe("failed");
       expect(row.failureReason).toContain("no commits");
+
+      await app.close();
+    });
+  });
+
+  // #3310 — #3234's park/fail lives in parkRateLimitedTask and already has
+  // direct unit tests. These go through reconcileTasks: an idle worker
+  // still inside the durable grace window (TTL-cleared session, no live
+  // rate_limit detail) with an agy stop_failure is parked or failed by
+  // the sweep, not by calling the park function itself.
+  describe("agy entry point (#3310)", () => {
+    const AGY = (dur: string) =>
+      `generating and executing: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ${dur}.`;
+
+    async function idleInGraceWorker(error: string, errorAt = Date.now()) {
+      const app = await buildApp();
+      await app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
+      });
+      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+      const { taskId, sessionId } = await createSessionAndTaskWithBase(app, "in_progress");
+      // Pre-seed the durable column. A live errorDetail of "rate_limit"
+      // would make recordRateLimitEvent restart the window; the idle
+      // session is what a TTL-cleared stop_failure looks like, and the
+      // event text is what supplies the reset.
+      app.db.update(tasks).set({ lastRateLimitAt: new Date() }).where(eq(tasks.id, taskId)).run();
+      app.db
+        .insert(sessionEvents)
+        .values({
+          sessionId,
+          seq: 1,
+          kind: "stop_failure",
+          ts: errorAt,
+          payload: JSON.stringify({ error }),
+        })
+        .run();
+      vi.spyOn(app.pty, "get").mockReturnValue({
+        toInfo: () => fakeInfo(),
+      } as never);
+      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+      return { app, taskId, sessionId };
+    }
+
+    function sessionStatus(app: Awaited<ReturnType<typeof buildApp>>, sessionId: number) {
+      return app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get()?.status;
+    }
+
+    it("parks an idle in-grace worker ready until an agy reset of 5h", async () => {
+      const errorAt = Date.now();
+      const { app, taskId, sessionId } = await idleInGraceWorker(AGY("5h"), errorAt);
+
+      await reconcileTasks(app);
+
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("ready");
+      expect(row.rateLimitUntil).not.toBeNull();
+      expect(row.rateLimitUntil?.getTime()).toBe(
+        Math.floor((errorAt + 5 * 3_600_000) / 1000) * 1000,
+      );
+      expect(row.rateLimitMessage).toBe(AGY("5h"));
+      expect(sessionStatus(app, sessionId)).toBe("killed");
+
+      await app.close();
+    });
+
+    it("fails an idle in-grace worker when the agy reset is 102h16m12s", async () => {
+      const { app, taskId, sessionId } = await idleInGraceWorker(AGY("102h16m12s"));
+
+      await reconcileTasks(app);
+
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("failed");
+      expect(row.needsHumanReason).toBe("rate-limited");
+      expect(row.rateLimitUntil!.getTime()).toBeGreaterThan(Date.now() + 100 * 3_600_000);
+      expect(row.failureReason).toContain("Individual quota reached");
+      expect(row.failureReason).toContain("24h park limit");
+      expect(sessionStatus(app, sessionId)).toBe("killed");
 
       await app.close();
     });
