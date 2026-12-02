@@ -97,20 +97,20 @@ code. Every finding below is either a test-side cost or cross-cutting.
 **Frontend production: 85,474 code lines across 593 files.** Frontend tests:
 123,175 code lines across 491 files — **1.44× the production code**.
 
-| Size bucket (code lines) | Files in `frontend/src/` |
-| ------------------------ | -----------------------: |
-| 0–249                    |                      839 |
-| 250–499                  |                      150 |
-| 500–749                  |                       40 |
-| 750–999                  |                       27 |
-| 1,000–1,249              |                       16 |
-| 1,250–1,499              |                        7 |
-| 1,500+                   |                        4 |
+| Size bucket (code lines) | Production files in `frontend/src/` |
+| ------------------------ | ----------------------------------: |
+| 0–249                    |                                 490 |
+| 250–499                  |                                  67 |
+| 500–749                  |                                  18 |
+| 750–999                  |                                  12 |
+| 1,000–1,249              |                                   6 |
+| 1,250+                   |                                   0 |
 
-**Sixteen frontend production files sit in the 1,000–1,249 band** — the band
-just under the ceiling. That is the ratchet working as designed: it stops a
-file at the ceiling rather than at some comfortable distance below it, and the
-frontend's largest files are now parked there.
+**Six frontend production files sit in the 1,000–1,249 band** — the band just
+under the ceiling, and the largest production file in the tree is 1,198 code
+lines. That is the ratchet working as designed: it stops a file at the ceiling
+rather than at some comfortable distance below it, and the frontend's largest
+files are now parked there.
 
 ### The largest frontend production files
 
@@ -145,7 +145,8 @@ component's own size.
 component, 3,096 code lines of test** — 8.04×. Its siblings were split off
 (`DockMonitor.a11y.test.tsx`, `DockMonitor.branchPicker.test.tsx`,
 `DockHeaderAndRow.test.tsx`), which is why the ratio is spread over three
-files rather than one — but the total is the point, and the total grew.
+files rather than one — but the ratio is what measures the pair, and a
+per-file ceiling cannot see it.
 
 The same shape appears on the other side of the year. The 2026-10 audit's
 ratios for these pairs were `TerminalPane` 3.07×, `CommandPalette` 2.25×,
@@ -219,12 +220,11 @@ merge-base ceiling. Four test files are pinned today.
   code behind a component — the `Test ÷ prod` column, measured as a sum over
   the suite rather than a single file — would notice what the per-file rule
   cannot.
-- **The frontend is the argument for the pins map, not against it.** Sixteen
-  production files now sit in the 1,000–1,249 band, and the largest is 1,198 —
-  two lines under the ceiling. That is the ratchet working: it stops a file at
-  the ceiling rather than at a comfortable distance below it. A component that
-  needs one more feature will be unable to take it, which is a louder signal
-  than a slow decay.
+- **The ratchet parks files just under the ceiling, and that is the point.**
+  Six production files now sit in the 1,000–1,249 band, and the largest is
+  1,198 — two lines under the ceiling. A file stopped at the ceiling rather
+  than at a comfortable distance below it will say so the moment it needs one
+  more feature, which is a louder signal than a slow decay.
 
 ---
 
