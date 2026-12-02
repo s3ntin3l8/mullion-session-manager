@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import path from "node:path";
 import {
   PathEscapeError,
+  isSafeAbsolutePath,
   resolveSymlinkTargetWithin,
   resolveWithin,
 } from "../../src/services/safe-path.js";
@@ -62,5 +63,43 @@ describe("resolveSymlinkTargetWithin", () => {
   it("allows an absolute target that happens to already be inside root", () => {
     const resolved = resolveSymlinkTargetWithin(root, "a/b/link", path.join(root, "c"));
     expect(resolved).toBe(path.join(root, "c"));
+  });
+});
+
+// Issue #3691 — the absolute-path guard was written out nine times, byte for
+// byte, across the git services and the dock config; it now lives here once.
+// These tests pin the behaviour those nine copies had, so the extraction is
+// provably behaviour-preserving.
+//
+// The last one surprises people, so it is spelled out: the ".." clause is
+// UNREACHABLE for an absolute path. `normalize` resolves every ".." against
+// the root before the scan runs, and POSIX cannot escape the root, so an
+// absolute path never has a ".." segment left to find. That is the behaviour
+// the nine copies had and the shared guard still has; changing it is tracked
+// separately rather than smuggled into this move.
+describe("isSafeAbsolutePath", () => {
+  it("accepts an absolute path", () => {
+    expect(isSafeAbsolutePath("/tmp/project")).toBe(true);
+  });
+
+  it("accepts the filesystem root", () => {
+    expect(isSafeAbsolutePath("/")).toBe(true);
+  });
+
+  it("rejects a relative path", () => {
+    expect(isSafeAbsolutePath("relative/path")).toBe(false);
+  });
+
+  it("rejects an empty path", () => {
+    expect(isSafeAbsolutePath("")).toBe(false);
+  });
+
+  it("rejects a relative path with a '..' segment", () => {
+    expect(isSafeAbsolutePath("../escape")).toBe(false);
+  });
+
+  it("accepts an absolute path whose '..' segments normalize away", () => {
+    expect(isSafeAbsolutePath("/tmp/../etc/passwd")).toBe(true);
+    expect(isSafeAbsolutePath("/a/../../b")).toBe(true);
   });
 });

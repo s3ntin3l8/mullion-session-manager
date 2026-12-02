@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isSafeAbsolutePath } from "./safe-path.js";
 
 // Issue #271 follow-up — promote-to-worktree full-context carryover for
 // opencode. A `--session <id> --fork` resume was rejected: `--fork` pins the
@@ -58,10 +59,6 @@ const MAX_TRANSFER_STDOUT_BYTES = 20 * 1024 * 1024;
 // timestamp encoding itself.
 const ID_PREFIX_KEEP_CHARS = 12;
 const ID_SUFFIX_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-
-function isSafeAbsolutePath(cwd: string): boolean {
-  return path.isAbsolute(cwd) && !path.normalize(cwd).split(path.sep).includes("..");
-}
 
 // Hermes review, PR #696 — flagged that rewriteSessionIds below only knows
 // how to rewrite the specific id fields opencode's export format has today

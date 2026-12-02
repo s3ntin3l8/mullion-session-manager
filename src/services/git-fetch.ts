@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import path from "node:path";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 import { runGitCommand } from "./git-run.js";
+import { isSafeAbsolutePath } from "./safe-path.js";
 
 const FETCH_TIMEOUT_MS = 30_000;
 
@@ -9,12 +9,10 @@ const FETCH_TIMEOUT_MS = 30_000;
 // git-refs.ts, git-worktree.ts, git-branch-delete.ts, git-ignore.ts,
 // git-remote.ts) checks this before ever reaching a `git -C <cwd>` spawn;
 // this file was the one exception, so a relative `cwd` would silently
-// resolve against this process's own cwd and fetch the wrong repo. Same
-// absolute-path + no-".."-segment guard as those siblings.
-function isSafeAbsolutePath(cwd: string): boolean {
-  return path.isAbsolute(cwd) && !path.normalize(cwd).split(path.sep).includes("..");
-}
-
+// resolve against this process's own cwd and fetch the wrong repo. It
+// applies the same absolute-path + no-".."-segment guard as those siblings —
+// the shared isSafeAbsolutePath from safe-path.ts, which is where that guard
+// now lives for every caller.
 export async function runGitFetch(
   cwd: string,
   token?: string,

@@ -4,6 +4,7 @@ import path from "node:path";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 import { isPlainBranchName, listWorktrees } from "./git-refs.js";
 import type { DeleteBranchResult } from "../shared/types.js";
+import { isSafeAbsolutePath } from "./safe-path.js";
 export type { DeleteBranchReason, DeleteBranchResult } from "../shared/types.js";
 
 // Branch *deletion* (issue #442) — the mutating counterpart to git-refs.ts's
@@ -22,10 +23,6 @@ const GIT_TIMEOUT_MS = 10_000;
 // B9 — see git-status.ts's identical constant for the full rationale
 // (shared across every runGit-shaped helper in this sibling group).
 const KILL_ESCALATION_MS = 2_000;
-
-function isSafeAbsolutePath(cwd: string): boolean {
-  return path.isAbsolute(cwd) && !path.normalize(cwd).split(path.sep).includes("..");
-}
 
 interface GitResult {
   code: number | null;

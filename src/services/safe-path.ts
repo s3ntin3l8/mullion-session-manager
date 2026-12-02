@@ -18,6 +18,32 @@ export class PathEscapeError extends Error {
   }
 }
 
+/**
+ * Whether `p` is an absolute path with no ".." segment — the guard the git
+ * services and the dock config apply to a caller-supplied cwd before they
+ * act on it.
+ *
+ * Issue #3691 — this was written out NINE times, byte for byte, in
+ * `git-log.ts`, `git-refs.ts`, `git-worktree.ts`, `git-init.ts`,
+ * `git-fetch.ts`, `git-branch-delete.ts`, `git-ignore.ts`,
+ * `opencode-session-transfer.ts` and `dock-config.ts`. A path guard is not
+ * something to keep nine copies of: a fix to it has to land nine times, and
+ * one copy drifting is a hole in the rest. The body below is the copy those
+ * nine had, unchanged.
+ *
+ * The behaviour is exactly what those copies had, including the order of the
+ * two checks — `normalize` first, then the segment scan. Note that the scan
+ * is unreachable for an absolute path, because `normalize` resolves every
+ * ".." against the root and POSIX cannot escape it: `normalize("/tmp/../etc")`
+ * is `"/etc"`, so the segment scan never sees a "..". In practice this
+ * function behaves as `path.isAbsolute(p)`. That is a property of the
+ * original copies, not of this move — it is tracked separately, and this
+ * extraction deliberately does not change it.
+ */
+export function isSafeAbsolutePath(p: string): boolean {
+  return path.isAbsolute(p) && !path.normalize(p).split(path.sep).includes("..");
+}
+
 /** Joins `root` and `relPath`, then verifies the result is still inside
  * `root` before returning it — CodeQL (js/path-injection), PR #896: every
  * caller of this function validates its own inputs upstream (project-

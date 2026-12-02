@@ -19,6 +19,7 @@ import {
 import { getGitStatus } from "./git-status.js";
 import { listWorktrees } from "./git-refs.js";
 import { copyWorktreeIncludeFromMain } from "./worktree-include.js";
+import { isSafeAbsolutePath } from "./safe-path.js";
 
 // Worktree *creation* (issue #271) — the missing half of git-refs.ts's
 // read-only listWorktrees()/listBranches(). Mullion shipped and removed
@@ -55,6 +56,14 @@ import { copyWorktreeIncludeFromMain } from "./worktree-include.js";
 // primary checkout survives, but the next commit there silently reverts
 // whatever the preview's reset just brought in. `--detach` is what makes a
 // preview's reset touch only its own HEAD, never a ref anything else reads.
+//
+// The absolute-path + no-".."-segment guard this module applies is the shared
+// isSafeAbsolutePath from safe-path.ts (issue #3691 — it used to be a private
+// copy here, one of nine). Every cwd/baseDir/worktreePath this module touches
+// is always an already-resolved project cwd (session-lifecycle.ts, same trust
+// tier as project.cwd itself) or an agent-side value already passed through
+// resolveWithinRoots (routes/internal.ts), never a raw, unauthenticated
+// request value.
 
 const GIT_TIMEOUT_MS = 15_000;
 // B9 — see git-status.ts's identical constant for the full rationale
@@ -135,10 +144,6 @@ function runGit(cwd: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}): 
 // project.cwd itself) or an agent-side value already passed through
 // resolveWithinRoots (routes/internal.ts), never a raw, unauthenticated
 // request value.
-function isSafeAbsolutePath(p: string): boolean {
-  return path.isAbsolute(p) && !path.normalize(p).split(path.sep).includes("..");
-}
-
 // A branch/dir component only ever needs to be human-recognizable, not a
 // full copy of an arbitrarily long input. Truncating up front bounds the
 // regex passes below to a fixed-size input regardless of what the caller
