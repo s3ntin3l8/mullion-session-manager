@@ -64,11 +64,13 @@ connection, which ends the server-side wait.
 `HookAdapterContext.mcpConfirm` on: the `sessions.confirmDestructiveMcpTools`
 setting is on and the session is neither a Task Master session nor an
 agent-spawned child. Then `src/mcp/confirm.mjs` asks the human through MCP
-elicitation (a legacy server-to-client `elicitation/create` form with one
-`confirm` boolean) before `kill_child_session`, a `remove` or whole-list
+elicitation (a form with one `confirm` boolean: a server-to-client
+`elicitation/create` request on the 2025 protocol, an `input_required` result
+the client answers on a retry on 2026-07-28; see
+[`mcp-protocol.md`](mcp-protocol.md)) before `kill_child_session`, a `remove` or whole-list
 `set_dock_config`, and, on a full-scope connection (the `connection.info` op),
 `close_task` and `delete_device`. It asks only when the client declared form
-elicitation in `initialize`; anything but an accepted, ticked confirm (decline,
+elicitation (in `initialize`, or in the request's `_meta` on 2026-07-28); anything but an accepted, ticked confirm (decline,
 cancel, a 10-minute timeout, an error) fails the tool call and the op never
 runs. A skip-permissions Codex or opencode session gets no
 `MULLION_MCP_CONFIRM`: Codex auto-rejects MCP elicitations whenever its approval

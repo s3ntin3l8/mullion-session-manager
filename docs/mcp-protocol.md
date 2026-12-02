@@ -16,15 +16,20 @@ The evidence is below, and trimmed wire transcripts are in the
   17 MB to every production install, including remote and Windows agents
   (Q4). By the spike's decision rule (adopt the SDK only if Q1, Q2 and Q3
   hold), that means hand-roll.
-- **Dual-era: go.** Three of the five CLIs Mullion launches already probe for
-  2026-07-28: Claude Code 2.1.331, opencode 2.4.1 and agy 1.5.20. Codex and
-  mcode stay on the legacy handshake, so the server must keep answering
-  `initialize`. Follow-up: [#3640](https://github.com/s3ntin3l8/mullion-session-manager/issues/3640).
+- **Dual-era: go, and shipped.** Three of the five CLIs Mullion launches
+  already probe for 2026-07-28: Claude Code 2.1.331, opencode 2.4.1 and agy
+  1.5.20. Codex and mcode stay on the legacy handshake, so the server keeps
+  answering `initialize`. Delivered by
+  [#3640](https://github.com/s3ntin3l8/mullion-session-manager/issues/3640);
+  [what the server speaks](#what-the-server-speaks-today-and-why) and
+  [what was observed against the real CLIs](#dual-era-verified-against-the-real-clis)
+  are below.
 - **Tasks: conditional go.** The server-side surface is small and was proven
-  against the extension's own schemas, with stateless task ids. No client
-  probed in the spike declared the tasks extension, though. So the tasks
-  path is gated per request on the client's declared capability, and the
-  blocking wait stays as the fallback. Follow-up: [#3641](https://github.com/s3ntin3l8/mullion-session-manager/issues/3641),
+  against the extension's own schemas, with stateless task ids. The spike's
+  unauthenticated probes declared no tasks extension, but an authenticated,
+  interactive Claude Code 2.1.331 does (see the verification section). The
+  tasks path is still gated per request on the client's declared
+  capability, and the blocking wait stays as the fallback. Follow-up: [#3641](https://github.com/s3ntin3l8/mullion-session-manager/issues/3641),
   blocked by the dual-era issue.
 - **Skills over MCP: not now.** The reasons and the conditions for revisiting
   are [below](#skills-over-mcp-not-now).
@@ -32,12 +37,67 @@ The evidence is below, and trimmed wire transcripts are in the
 ## What the server speaks today, and why
 
 `src/mcp/server.mjs` is a hand-rolled, newline-delimited JSON-RPC 2.0 server
-over stdio. It handles `initialize`, `notifications/initialized`,
-`tools/list` and `tools/call`, and declares `capabilities: { tools: {} }`.
-It always answers `initialize` with `protocolVersion: "2025-11-25"`,
-whatever version the client asked for. Any other method gets `-32601`. That
-includes `server/discover`, which is why every modern-capable client falls
-back to the legacy handshake today (see Q5).
+over stdio. Since [#3640](https://github.com/s3ntin3l8/mullion-session-manager/issues/3640)
+it speaks **both eras from one process**, and `src/mcp/protocol.mjs` holds the
+rules that pick between them. Nothing in `protocol.mjs` does I/O, so it is
+unit-tested directly; `server.mjs` only wires it to stdio.
+
+The era is chosen per process, from the opening exchange:
+
+| Opening                                         | Era                                                                   |
+| ----------------------------------------------- | --------------------------------------------------------------------- |
+| `initialize`                                    | legacy for the whole process                                          |
+| any request with no 2026-07-28 claim            | legacy (a client that skips `initialize`, as before)                  |
+| a request with a valid 2026-07-28 `_meta` claim | modern                                                                |
+| `server/discover`, then `initialize`            | legacy: a probe is a state, not a pin, so the client's fallback works |
+| `initialize` after a modern pin                 | `-32022` `{supported: ["2026-07-28"], requested}`                     |
+| a claim for any other version                   | `-32022`, and nothing is pinned                                       |
+
+Notifications never pin an era. Unknown and removed ones (agy sends
+`notifications/roots/list_changed` on a modern connection) are ignored.
+
+- **Legacy** (`initialize`): echoes the requested version when it is
+  `2025-11-25` or `2025-06-18` (Codex asks for the latter), and answers
+  `2025-11-25` otherwise. Handlers share what `initialize` kept.
+- **Modern**: `server/discover` returns `supportedVersions`, `capabilities`
+  and `instructions`. Every result carries `resultType` and the server's
+  identity in `_meta`; `tools/list` and `server/discover` also carry
+  `ttlMs: 0` and `cacheScope: "private"` (opencode rejects a list without
+  them). Each request's own `_meta` supplies the client's details to the
+  per-call context, in place of what `initialize` kept.
+- **No server-to-client requests on the modern era.** `ctx.request()`
+  refuses there. A tool that needs the human ends the call with an
+  `input_required` result and reads the answer when the client retries (next
+  section).
+- `MULLION_MCP_PROTOCOL=legacy` in the server's own environment turns the
+  modern era off: `server/discover` is then an unknown method (as before
+  #3640), and any other request that claims 2026-07-28 before `initialize`
+  gets `-32022` rather than an unstamped result. **No adapter sets it**, so
+  it is a hand-edit or test lever today. `modernEnabled(env)` in
+  `protocol.mjs` is also the one place a per-host gate would go.
+
+### Asking the human, in both eras
+
+`confirmWithHuman` (`src/mcp/confirm.mjs`) is the one function every
+destructive tool calls, and it picks the path from the call's context:
+
+- **Legacy:** sends `elicitation/create` on the open connection and waits.
+- **Modern:** throws `InputRequired`, which `server.mjs` turns into
+  `{resultType: "input_required", inputRequests: {confirm: <the question>},
+requestState}`. The client shows the dialog and retries the same
+  `tools/call` with `inputResponses` and the `requestState` it was given. The
+  handler runs again **from the top**, finds the answer and goes on, so a
+  tool that asks must ask before it does anything with a side effect (all
+  four do: `kill_child_session`, `delete_device`, `close_task`,
+  `set_dock_config`).
+
+The spec treats `requestState` as attacker-controlled. It is an HMAC, keyed
+by a per-process random key (a stdio retry reaches the same process, so no
+durable key is needed), over the tool name, the arguments, the exact
+question and the time it was issued, valid for ten minutes. An answer only
+counts when the state verifies, so a "yes" cannot be moved onto a different
+call or a different child. A missing, forged, stale or mismatched state is
+not an error: the question is asked again, and nothing runs.
 
 It is plain JavaScript with no dependencies beyond `client.mjs`/`tools.mjs`.
 The build copies `src/mcp/*.mjs` verbatim into `dist/mcp/`. Every adapter
@@ -253,7 +313,9 @@ What this means for Mullion:
   tasks"). The probe was an unauthenticated health check, so this is
   **inconclusive**, not negative. The tasks follow-up therefore gates on the
   per-request `clientCapabilities.extensions["io.modelcontextprotocol/tasks"]`
-  and opens with a check in a real, logged-in interactive session. Its
+  and opens with a check in a real, logged-in interactive session. **That
+  check is now done, and it is positive: see
+  [Dual-era, verified against the real CLIs](#dual-era-verified-against-the-real-clis).** Its
   `pollIntervalMs` of 10000 is inside Claude Code's documented clamp
   (250 to 30000 ms). Claude Code sends `tasks/cancel` when Claude or the
   person stops a task, but not on exit.
@@ -266,8 +328,58 @@ What this means for Mullion:
   cancel that stops only the waiting, and the poll is driven by the server's
   `pollIntervalMs`. The spike did not establish whether Claude Code's
   two-minute backgrounding still applies on a 2026-07-28 connection. #3640
-  should check that once the server speaks 2026-07-28, before #3641 builds
-  on it.
+  checked it, and it does.
+
+## Dual-era, verified against the real CLIs
+
+Run when #3640 landed, against the real `server.mjs` (through a thin wrapper
+that logs every wire line), each CLI under a throwaway `HOME` and config
+directory. The unit and subprocess tests also drive the server with the
+SDK's own client (a devDependency), but a green SDK client is not a green
+opencode, so the real CLIs were run too.
+
+| CLI (version)       | Observed against the new server                                                                                                                                                                                                                                                                                                                                      |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code 2.1.331 | `server/discover` answered, then `tools/list` with the 2026-07-28 claim; `claude mcp list` reports Connected. **Modern.**                                                                                                                                                                                                                                            |
+| agy 1.5.22          | `server/discover` answered, `notifications/roots/list_changed` ignored, `tools/list` with the claim returned the full tool list. **Modern.**                                                                                                                                                                                                                         |
+| Codex 0.172.0       | `initialize` with `2025-06-18` is now answered `2025-06-18` (it was forced to `2025-11-25`), then `tools/list`. **Legacy.**                                                                                                                                                                                                                                          |
+| opencode 2.4.1      | **Not re-probed.** `opencode mcp list` goes to the background service by default, which must not be pointed at a probe config, and `--standalone` did not pick up the throwaway MCP config. The strict-validation requirement the spike recorded is met (`resultType`, `ttlMs`, `cacheScope` on `tools/list`), but that is the spike's observation, not a fresh one. |
+| mcode 0.7.6         | Not launched (AGENTS.md isolation rule). Legacy-only, so unaffected.                                                                                                                                                                                                                                                                                                 |
+
+**Claude Code still backgrounds a long call on the new era.** An
+authenticated, interactive Claude Code 2.1.331 (Haiku 5.5, Claude Max, run in
+tmux, `--strict-mcp-config`, the real server with `MULLION_MCP_HOST=claude-code`
+and a fake control socket that held a `sessions.wait` for 200 s) called
+`wait_for_session`. The connection had negotiated 2026-07-28 (the log shows
+`server/discover`, then every request carrying the claim). At 2 min 4 s the
+UI read "The wait on session 5 is still running in the background" with "1
+MCP task still running"; when the socket answered, Claude Code reported
+"MCP task … (mullion/wait_for_session) completed" and the agent went on to its
+final reply. So #3643's design, one long wait that Claude Code backgrounds,
+holds on the new era.
+
+**That same interactive session declares the tasks extension.** Its
+`tools/call` carried
+`clientCapabilities: {roots, elicitation: {form, url}, extensions: {"io.modelcontextprotocol/tasks": {}}}`.
+The spike's unauthenticated `claude mcp list` did not, which is why the
+result was inconclusive. This answers the first item of
+[#3641](https://github.com/s3ntin3l8/mullion-session-manager/issues/3641)
+for Claude Code. It is one interactive session on one account, so the tasks
+path keeps its per-request capability gate.
+
+**`MCP_PROTOCOL_NEGOTIATION`: Mullion does not set it.** It is Claude Code's
+own client setting, read by the CLI, not by the MCP server, so the adapter's
+server `env` block is the wrong place for it. Setting it would mean putting
+it in the launched CLI's environment, which nothing does for any other
+Claude Code variable. And it was not needed to get the new era here: with it
+unset, the first `claude mcp list` against the new server negotiated
+2026-07-28. (The Claude Code binary also appears to gate stdio negotiation
+behind its own feature flag, judging by the strings in it; that was not
+tested.) Claude Code's docs say it "can skip asking a stdio server for 7
+days" after seeing a legacy-only answer, so a host that upgraded Mullion
+within the last week may stay on the legacy handshake until that lapses. That
+is harmless, since both eras work, and this was not observed either way.
+Revisit if a host is seen staying on legacy for good.
 
 ## Decision: hand-rolled, dual-era, tasks gated per request
 
@@ -343,7 +455,7 @@ where its modern elicitation branch goes); #3641 needs #3649 and #3650 (the
 `reviews.wait` read its `tasks/get` reuses).
 
 1. **[#3640](https://github.com/s3ntin3l8/mullion-session-manager/issues/3640): feat(hooks): serve MCP 2026-07-28 next to 2025-11-25 from
-   the hand-rolled stdio server.**
+   the hand-rolled stdio server. Delivered; the scope below is what it did.**
    - Opening classification per the spec. `initialize` pins legacy. A
      message with a valid `_meta` claim pins modern. `server/discover`
      followed by `initialize` falls back to legacy. A later `initialize`

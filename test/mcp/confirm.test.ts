@@ -9,6 +9,7 @@ import {
   wantsConfirm,
 } from "../../src/mcp/confirm.mjs";
 import { createRequestContext, resolveConfirm } from "../../src/mcp/request-context.mjs";
+import { InputRequired, createInputRound } from "../../src/mcp/protocol.mjs";
 
 const FORM = { elicitation: { form: {} } };
 
@@ -41,6 +42,13 @@ describe("wantsConfirm", () => {
     expect(wantsConfirm({ ...ok, request: undefined })).toBe(false);
   });
 
+  it("asks on the modern era through ctx.input, which has no request to send", () => {
+    const modern = { confirm: true, clientCapabilities: FORM, input: {} };
+    expect(wantsConfirm(modern)).toBe(true);
+    expect(wantsConfirm({ ...modern, clientCapabilities: {} })).toBe(false);
+    expect(wantsConfirm({ ...modern, confirm: false })).toBe(false);
+  });
+
   it("ctx.confirm comes from MULLION_MCP_CONFIRM=1 exactly", () => {
     expect(resolveConfirm({ MULLION_MCP_CONFIRM: "1" })).toBe(true);
     expect(resolveConfirm({ MULLION_MCP_CONFIRM: "true" })).toBe(false);
@@ -50,6 +58,96 @@ describe("wantsConfirm", () => {
       createRequestContext({ send, env: { MULLION_MCP_CONFIRM: "1" } }).forCall().confirm,
     ).toBe(true);
     expect(createRequestContext({ send, env: {} }).forCall().confirm).toBe(false);
+  });
+});
+
+describe("confirmWithHuman (modern input_required)", () => {
+  const options = { message: "Kill it?", action: "killing it" };
+
+  /** What the server does: a first call that asks, then the retry that
+   * carries the answer the client collected. */
+  function modernCtx(
+    answer?: unknown,
+    over: Partial<{ requestState: unknown; args: unknown; tool: string }> = {},
+  ) {
+    const tool = over.tool ?? "kill_child_session";
+    const args = over.args ?? { sessionId: "5" };
+    const first = { input: createInputRound({ tool, args }) };
+    let signal: InputRequired | undefined;
+    return confirmWithHuman(first, options)
+      .catch((err) => {
+        signal = err as InputRequired;
+      })
+      .then(() => {
+        if (answer === undefined) return { first: signal };
+        const input = createInputRound({
+          tool,
+          args,
+          inputResponses: { confirm: answer },
+          requestState: "requestState" in over ? over.requestState : signal?.requestState,
+        });
+        return { first: signal, retry: { input } };
+      });
+  }
+
+  it("ends the first call with a yes/no question, not a refusal", async () => {
+    const { first } = await modernCtx();
+    expect(first).toBeInstanceOf(InputRequired);
+    expect(first?.inputRequests.confirm).toEqual({
+      method: "elicitation/create",
+      params: {
+        mode: "form",
+        message: "Kill it?",
+        requestedSchema: {
+          type: "object",
+          properties: { confirm: { type: "boolean", title: "Yes, killing it" } },
+          required: ["confirm"],
+        },
+      },
+    });
+    expect(typeof first?.requestState).toBe("string");
+  });
+
+  it("resolves on the retry once the human said yes", async () => {
+    const { retry } = await modernCtx({ action: "accept", content: { confirm: true } });
+    await expect(confirmWithHuman(retry!, options)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ["a decline", { action: "decline" }],
+    ["a cancel", { action: "cancel" }],
+    ["an accept without the box ticked", { action: "accept", content: { confirm: false } }],
+  ])("rejects the retry after %s", async (_label, answer) => {
+    const { retry } = await modernCtx(answer);
+    await expect(confirmWithHuman(retry!, options)).rejects.toThrow(
+      "The human declined killing it; do not retry it or work around it — ask them.",
+    );
+  });
+
+  it("asks again when the answer's state is missing or does not belong to this call", async () => {
+    const yes = { action: "accept", content: { confirm: true } };
+    for (const over of [{ requestState: undefined }, { requestState: "forged" }]) {
+      const { retry } = await modernCtx(yes, over);
+      await expect(confirmWithHuman(retry!, options)).rejects.toBeInstanceOf(InputRequired);
+    }
+    // A state minted for one call does not unlock another.
+    const { first } = await modernCtx(yes);
+    const other = {
+      input: createInputRound({
+        tool: "kill_child_session",
+        args: { sessionId: "6" },
+        inputResponses: { confirm: yes },
+        requestState: first?.requestState,
+      }),
+    };
+    await expect(confirmWithHuman(other, options)).rejects.toBeInstanceOf(InputRequired);
+  });
+
+  it("never calls ctx.request on the modern era", async () => {
+    const request = vi.fn();
+    const ctx = { request, input: createInputRound({ tool: "t", args: {} }) };
+    await expect(confirmWithHuman(ctx, options)).rejects.toBeInstanceOf(InputRequired);
+    expect(request).not.toHaveBeenCalled();
   });
 });
 

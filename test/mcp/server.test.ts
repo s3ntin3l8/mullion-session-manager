@@ -1,10 +1,10 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ResponseReader, send, spawnServer } from "../helpers/mcp-server-process.js";
 
 // Issue #271 — integration test for the real server.mjs subprocess entry
 // point (the thin JSON-RPC/stdio shim that tools.test.ts/client.test.ts
@@ -16,87 +16,6 @@ import path from "node:path";
 // why this matters: a real listener that doesn't understand
 // `promote_request` would hang the tools/call response until this client's
 // own timeout, not a fast, deterministic test).
-
-const SERVER_PATH = fileURLToPath(new URL("../../src/mcp/server.mjs", import.meta.url));
-
-function send(child: ChildProcessWithoutNullStreams, message: unknown) {
-  child.stdin.write(`${JSON.stringify(message)}\n`);
-}
-
-/** Reads newline-delimited JSON-RPC responses off stdout, resolving each
- * `waitForId` promise as its id arrives. */
-class ResponseReader {
-  private buffer = "";
-  private byId = new Map<number, unknown>();
-  private waiters = new Map<number, (value: unknown) => void>();
-
-  constructor(child: ChildProcessWithoutNullStreams) {
-    child.stdout.on("data", (chunk: Buffer) => {
-      this.buffer += chunk.toString("utf8");
-      let idx = this.buffer.indexOf("\n");
-      while (idx !== -1) {
-        const line = this.buffer.slice(0, idx);
-        this.buffer = this.buffer.slice(idx + 1);
-        idx = this.buffer.indexOf("\n");
-        if (line.trim() === "") continue;
-        const parsed = JSON.parse(line);
-        if (typeof parsed.id === "number") {
-          const waiter = this.waiters.get(parsed.id);
-          if (waiter) {
-            waiter(parsed);
-            this.waiters.delete(parsed.id);
-          } else {
-            this.byId.set(parsed.id, parsed);
-          }
-        }
-      }
-    });
-  }
-
-  /** Whether a response for `id` has arrived and not been taken yet. */
-  has(id: number): boolean {
-    return this.byId.has(id);
-  }
-
-  waitForId(id: number): Promise<{
-    jsonrpc: string;
-    id: number;
-    result?: unknown;
-    error?: { code: number; message: string };
-  }> {
-    if (this.byId.has(id)) {
-      const value = this.byId.get(id);
-      this.byId.delete(id);
-      return Promise.resolve(value as never);
-    }
-    return new Promise((resolve) => this.waiters.set(id, resolve as never));
-  }
-}
-
-/**
- * Spawns the real server.mjs. Always strips MULLION_HOOK_SOCKET/
- * MULLION_HOOK_TOKEN from the inherited environment first — this test
- * process itself may be running inside a real Mullion session (with its
- * own real hook socket set), and an empty-string override (rather than a
- * true deletion) still satisfies MullionClient.isConfigured()'s
- * `typeof === "string"` check, causing a real `net.createConnection("")`
- * attempt instead of the clean "not configured" no-op path these tests
- * need. `env` supplies genuine overrides on top of that clean base.
- */
-function spawnServer(env: NodeJS.ProcessEnv = {}): ChildProcessWithoutNullStreams {
-  const base = { ...process.env };
-  // No session credentials: the server must still start and serve, and report
-  // that it cannot reach a Mullion session (issue #1783 — the user's own
-  // personal mcode loads Mullion's plugin, so this IS the state it runs in).
-  delete base.MULLION_HOOK_SOCKET;
-  delete base.MULLION_HOOK_TOKEN;
-  delete base.MULLION_SOCKET_PATH;
-  return spawn(process.execPath, [SERVER_PATH], {
-    // Fail fast: the default 30 s connect retry (#2271) would outlast the test.
-    env: { ...base, MULLION_CONNECT_RETRY_MS: "0", ...env },
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-}
 
 describe("mcp/server.mjs (issue #271)", () => {
   let child: ChildProcessWithoutNullStreams | null = null;

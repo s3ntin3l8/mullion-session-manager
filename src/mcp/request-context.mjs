@@ -115,8 +115,13 @@ export function createRequestContext({ send, env = {}, heartbeatMs = PROGRESS_HE
   /** The context one tools/call handler gets. `dispose()` (server.mjs calls
    * it when the call ends) stops the heartbeat.
    * @param {{ session?: { clientInfo?: unknown, clientCapabilities?: unknown },
-   *   signal?: AbortSignal, progressToken?: string | number }} [options] */
-  function forCall({ session = {}, signal, progressToken } = {}) {
+   *   signal?: AbortSignal, progressToken?: string | number,
+   *   era?: "legacy" | "modern", input?: object }} [options]
+   *   `era: "modern"` (MCP 2026-07-28, protocol.mjs) makes `request` refuse,
+   *   because that era forbids a server to write a request to stdout, and
+   *   hands the tool `input`, the way to ask the human through an
+   *   `input_required` result instead. */
+  function forCall({ session = {}, signal, progressToken, era = "legacy", input } = {}) {
     let progress = 0;
     let disposed = false;
     const reportProgress = (message) => {
@@ -135,17 +140,27 @@ export function createRequestContext({ send, env = {}, heartbeatMs = PROGRESS_HE
         ? setInterval(() => reportProgress("still waiting"), heartbeatMs)
         : undefined;
     heartbeat?.unref?.();
+    const modern = era === "modern";
     return {
       host,
+      era,
       confirm,
+      input: modern ? input : undefined,
       clientInfo: session.clientInfo,
       clientCapabilities: session.clientCapabilities,
       signal,
       progress: reportProgress,
       /** @type {(method: string, params?: object,
        *   options?: { timeoutMs?: number, signal?: AbortSignal }) => Promise<unknown>} */
-      request: (method, params, options = {}) =>
-        request(method, params, { ...options, signal: options.signal ?? signal }),
+      request: modern
+        ? () =>
+            Promise.reject(
+              new Error(
+                "a server-to-client request is not allowed on MCP 2026-07-28; ask through ctx.input",
+              ),
+            )
+        : (method, params, options = {}) =>
+            request(method, params, { ...options, signal: options.signal ?? signal }),
       dispose() {
         disposed = true;
         if (heartbeat) clearInterval(heartbeat);
