@@ -373,6 +373,40 @@ jobs:
           }
       - name: Native module smoke check
         run: node scripts/smoke-native.mjs
+      # rcedit is a ~1 MB exe pinned in deploy/windows/mullion-install.ps1.
+      # Downloading it from the GitHub release CDN inside the test made
+      # test-windows red on a 504 that had nothing to do with the change
+      # (#2768). Cache it here, keyed on that script so a pin change misses.
+      # A miss that fails to download does not fail the job: the branding
+      # test skips when MULLION_TEST_RCEDIT is absent.
+      - name: Cache rcedit
+        id: rcedit-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/rcedit
+          key: rcedit-${{ runner.os }}-${{ hashFiles('deploy/windows/mullion-install.ps1') }}
+      - name: Download rcedit on a cache miss
+        if: steps.rcedit-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ps1 = Get-Content -Raw deploy/windows/mullion-install.ps1
+          if ($ps1 -notmatch '\$PinRceditUrl = ''([^'']+)''') { throw 'mullion-install.ps1 has no PinRceditUrl' }
+          $url = $Matches[1]
+          if ($ps1 -notmatch '\$PinRceditSha256 = ''([0-9a-fA-F]{64})''') { throw 'mullion-install.ps1 has no PinRceditSha256' }
+          $pin = $Matches[1].ToLower()
+          $dir = Join-Path $env:RUNNER_TEMP 'rcedit'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $file = Join-Path $dir 'rcedit-x64.exe'
+          try {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file
+            $got = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
+            if ($got -ne $pin) { throw "rcedit checksum $got does not match the pin $pin" }
+          } catch {
+            if (Test-Path $file) { Remove-Item $file -Force }
+            Write-Warning "rcedit unavailable; the branding test will skip: $_"
+            exit 1
+          }
       - name: Windows host tests
         run: >-
           npx vitest run
@@ -392,6 +426,8 @@ jobs:
       # test passed). The install tests spawn PowerShell, Git Bash and node
       # children of their own, so they get their own process pool (#2160).
       - name: Windows install tests
+        env:
+          MULLION_TEST_RCEDIT: ${{ runner.temp }}/rcedit/rcedit-x64.exe
         run: >-
           npx vitest run
           test/scripts/portable-links.test.ts

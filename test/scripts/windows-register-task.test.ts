@@ -217,10 +217,12 @@ describeOnWindows("deploy/windows/register-task.ps1", () => {
       );
     }, 90_000);
 
-    // The resource editing needs rcedit. Set MULLION_TEST_RCEDIT to an
-    // rcedit-x64.exe to run it locally; in CI it is fetched from the bootstrap's
-    // own pin and checked against its SHA-256, so a wrong rcedit flag cannot hide
-    // behind the fallback to an unbranded copy.
+    // The resource editing needs rcedit. A local run sets MULLION_TEST_RCEDIT
+    // to an rcedit-x64.exe. CI caches that binary (keyed on
+    // deploy/windows/mullion-install.ps1) and passes the same variable; the
+    // test never downloads it. A missing file skips the branding test. A file
+    // that is there is checked against the bootstrap's SHA-256, so a wrong
+    // rcedit cannot hide behind the unbranded fallback.
     // The bootstrap's pin (mullion-install.ps1), repeated here; the test below
     // keeps the two in step.
     const RCEDIT_URL = "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe";
@@ -233,46 +235,18 @@ describeOnWindows("deploy/windows/register-task.ps1", () => {
       expect(ps1).toContain(`$PinRceditUrl = '${RCEDIT_URL}'`);
       expect(ps1).toContain(`$PinRceditSha256 = '${RCEDIT_SHA256}'`);
     });
-    async function rceditPath(): Promise<string | null> {
+    function rceditPath(): string | null {
       const given = process.env.MULLION_TEST_RCEDIT;
-      if (given && fs.existsSync(given)) return given;
-      if (!process.env.CI) return null;
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rcedit-"));
-      dirs.push(dir);
-      const file = path.join(dir, "rcedit-x64.exe");
-      // Downloaded by PowerShell (as the bootstrap does), not by this process.
-      // GitHub's release CDN occasionally stalls on a runner, so a stalled
-      // attempt is cut short and retried rather than eating the whole test
-      // budget; a checksum mismatch below still fails outright.
-      let lastError: unknown;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          await run(
-            "powershell.exe",
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-Command",
-              `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '${RCEDIT_URL}' -OutFile '${file}'`,
-            ],
-            { env: windowsPowerShellEnv(process.env), windowsHide: true, timeout: 30_000 },
-          );
-          lastError = undefined;
-          break;
-        } catch (err) {
-          lastError = err;
-        }
-      }
-      if (lastError) throw lastError;
-      const got = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+      if (!given || !fs.existsSync(given)) return null;
+      const got = createHash("sha256").update(fs.readFileSync(given)).digest("hex");
       if (got !== RCEDIT_SHA256) {
         throw new Error(`rcedit checksum ${got} does not match the pin ${RCEDIT_SHA256}`);
       }
-      return file;
+      return given;
     }
     it("carries the Mullion name and icon when rcedit is there", async (ctx) => {
-      const rcedit = await rceditPath();
-      if (!rcedit) return ctx.skip(); // not CI, and no MULLION_TEST_RCEDIT
+      const rcedit = rceditPath();
+      if (!rcedit) return ctx.skip(); // no MULLION_TEST_RCEDIT, or the CI download failed
       const f = fixture();
       fs.mkdirSync(path.join(f.home, "runtime"));
       fs.copyFileSync(rcedit, path.join(f.home, "runtime", "rcedit.exe"));
