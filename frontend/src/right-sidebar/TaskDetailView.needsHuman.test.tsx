@@ -6,7 +6,11 @@ import type { Task } from "../api/types.js";
 import { useDashboardStore } from "../store/index.js";
 import { TaskDetailView } from "./TaskDetailView.js";
 
-vi.mock("../SessionTimeline.js", () => ({ SessionTimeline: () => <div data-testid="timeline" /> }));
+vi.mock("../SessionTimeline.js", () => ({
+  SessionTimeline: ({ params }: { params: { sessionIds: number[] } }) => (
+    <div data-testid="timeline">{params.sessionIds.join(",")}</div>
+  ),
+}));
 
 let seq = 100;
 const task = (o: Partial<Task>): Task => {
@@ -291,6 +295,27 @@ describe("TaskDetailView failure and sync", () => {
     setTasks([held]);
     renderDetail(held.id);
     expect(screen.queryByText(/GitHub sync:/)).toBeNull();
+  });
+});
+
+describe("TaskDetailView worker history", () => {
+  it("keeps the parked worker sessions once the live session id is cleared", () => {
+    const t = task({
+      status: "in_progress",
+      sessionId: null,
+      workerSessionIds: [11, 12],
+      needsHumanReason: "worker-not-started",
+    });
+    setTasks([t]);
+    renderDetail(t.id);
+    expect(screen.getByTestId("timeline")).toHaveTextContent("11,12");
+  });
+
+  it("shows the live session instead of the parked history", () => {
+    const t = task({ sessionId: 4, workerSessionIds: [11, 12] });
+    setTasks([t]);
+    renderDetail(t.id);
+    expect(screen.getByTestId("timeline")).toHaveTextContent("4");
   });
 });
 

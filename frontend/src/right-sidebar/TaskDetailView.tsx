@@ -597,7 +597,10 @@ export function TaskDetailView({
       <SidebarSection title="Timeline" persistKey="task-detail-timeline">
         <SessionTimeline
           surface="task"
-          params={{ sessionIds: task.sessionId !== null ? [task.sessionId] : [] }}
+          params={{
+            // A park or return clears sessionId; the last worker sessions keep the history visible.
+            sessionIds: task.sessionId !== null ? [task.sessionId] : (task.workerSessionIds ?? []),
+          }}
         />
       </SidebarSection>
     </div>
