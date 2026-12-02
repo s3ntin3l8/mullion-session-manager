@@ -272,6 +272,12 @@ waiting for a free concurrency slot. It never holds a session; see the
   back to `ready` either — a human still drags it there. See
   [`tasks-internals.md`](tasks-internals.md#task-hierarchy-sub-issues-701)
   for exactly how "open sub-issues" is computed.
+- **GitHub's issue status mirrors the task** (Backlog, Todo, In progress,
+  In review, Done), and moving an issue that no worker has picked up between
+  **Backlog and Todo** on GitHub moves the task between `backlog` and `ready`
+  on the next poll, like a board drag. That's a third control next to
+  `Manual: true` and the board. Details:
+  [`tasks-internals.md`](tasks-internals.md#github-issue-status).
 - **`claimed` is the queue, not a reconciler-observed transient state**
   (task-claim queueing, rate-limit-storm fix — see the Safety envelope
   below for the full design). A manual claim or an auto-claim candidate

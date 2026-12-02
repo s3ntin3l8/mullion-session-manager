@@ -26,6 +26,7 @@ import {
 } from "./task-state.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { isTrustedAuthor, resolveTrustedLogins } from "./task-trust.js";
+import { reconcileIssueStatus } from "./task-issue-status.js";
 import { proposalContentSha, type ProposalState } from "./task-proposal.js";
 import { stripFencedCode } from "./issue-body-directives.js";
 import {
@@ -846,6 +847,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     try {
       let openIssueNumbers: Set<number>;
       if (isOwner) {
+        const fetchedAt = Date.now();
         const issues = await listLabeledIssues(token, repoRef.owner, repoRef.repo, label);
         // Phase 6 (6.9/#233) — a first sighting of an issue is inserted
         // "ready" (auto-claim eligible) unless its body opts out via
@@ -854,6 +856,23 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         const ownBotLogin = await resolveOwnBotLogin(app);
         for (const issue of issues) {
           upsertIssueTask(app, projectId, issue, ownBotLogin);
+          // GitHub's issue status, both ways (task-issue-status.ts). Poll-only:
+          // a status change made on GitHub lands on the next tick.
+          if (issue.planningStatus !== undefined) {
+            reconcileIssueStatus(
+              app,
+              projectId,
+              repoRef,
+              issue.number,
+              issue.planningStatus,
+              isTrustedAuthor(
+                issue.authorAssociation,
+                issue.authorLogin,
+                resolveTrustedLogins(app),
+              ),
+              fetchedAt,
+            );
+          }
         }
         openIssueNumbers = new Set(issues.map((i) => i.number));
         ownerIssueSets.set(key, openIssueNumbers);

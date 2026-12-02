@@ -1758,6 +1758,14 @@ export const tasks = sqliteTable(
     // a server log line, invisible even during promotion despite docs
     // claiming otherwise).
     githubSyncError: text("github_sync_error"),
+    // The GitHub issue status (Backlog/Todo/In progress/In review, as an
+    // `IssueStatusKey`) Mullion last wrote or last saw on the issue
+    // (task-issue-status.ts). It's the echo guard for the GitHub → Mullion
+    // direction: only a status that differs from this one is a human's move.
+    // Without it, GitHub's default Backlog on a fresh issue would demote every
+    // newly imported `ready` task. Null: never synced (a task from before this
+    // column, or a repo without issue statuses).
+    githubStatusSeen: text("github_status_seen"),
     // #1015 follow-up (PR #1027, Hermes review) — durable record of the
     // most recent `rate_limit` stop_failure observed for this task. Lives
     // on the task row so it survives `PtyManager.clearStaleErrorIfOlderThan`

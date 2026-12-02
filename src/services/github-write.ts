@@ -1227,7 +1227,7 @@ export async function rerunFailedJobs(
  * (`GitHubWriteScopeError` on 403/404, `GitHubApiError` otherwise) as every
  * REST helper in this file so a caller can handle both uniformly.
  */
-async function githubGraphQL<T>(
+export async function githubGraphQL<T>(
   token: string,
   query: string,
   variables: Record<string, unknown>,

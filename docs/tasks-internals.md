@@ -1536,6 +1536,60 @@ write, so a transient read hiccup recorded there would linger on the
 banner until some unrelated write happened to fire, long after the
 read-back problem itself resolved.
 
+### GitHub issue status
+
+GitHub's issue statuses (a preview: Backlog, Todo, In progress, In review,
+then Done / Not planned / Duplicate once closed) are kept in step with the
+task by `src/services/task-issue-status.ts`, next to the labels and comments
+above, which are unchanged.
+
+| Task                      | Issue status                   |
+| ------------------------- | ------------------------------ |
+| `backlog`                 | Backlog                        |
+| `ready`                   | Todo                           |
+| `claimed`, `in_progress`  | In progress                    |
+| `reviewing`               | In review                      |
+| `done`, PR awaiting merge | In review (left as it was)     |
+| `done`, issue closed      | Done (GitHub sets it on close) |
+| `failed`                  | left as it was                 |
+
+- **Mullion → GitHub** is a `registerTaskTransitionListener` listener, so
+  every path that moves a task is covered, with no call per call site. Writes
+  for one task run one at a time and use the task's status when they run, not
+  the transition that queued them. Each write is one GraphQL lookup (the
+  repo's `planningStatuses` and the issue's current status; ids differ per
+  repo) plus a `setIssueStatus` mutation when the status differs. A closed
+  issue is never written: GitHub would reopen it, and a task whose issue a
+  human closed mid-work is left alone, the same as the close read-back.
+- **GitHub → Mullion** is poll-only (the REST issue list carries `status`)
+  and narrow: moving an issue between Backlog and Todo moves its task between
+  `backlog` and `ready`, like a board drag (`via: "github-issue-status"`),
+  but only while no session has touched it, only for a trusted author's
+  issue, and never for a proposal still waiting for Approve. Any other change made on GitHub is left standing and only
+  remembered; the task's next transition writes Mullion's status again.
+- **`tasks.githubStatusSeen`** is the echo guard: the status Mullion last
+  wrote or saw. Only a status that differs from it counts as a human's move,
+  so GitHub's default Backlog on a freshly imported issue never demotes its
+  `ready` task, and Mullion's own write is not read back as a move. When it
+  is null (never synced), or the issue has no status at all (GitHub doesn't
+  give every issue one), Mullion writes its own.
+- **A stale snapshot is not a move.** The poll passes when it fetched the
+  issue list; a status Mullion wrote after that, or a write still in flight,
+  makes the snapshot older than Mullion's own state, so a board drag isn't
+  undone by the list fetched just before it. The check allows two minutes for
+  GitHub's REST list to catch up with a GraphQL write; a human's move inside
+  that window lands on a later poll.
+- **Projects sharing a repo (#2233):** only the oldest project's task writes
+  an issue's status, the same project that imports the repo's issues; a
+  younger project's leftover task for the same issue stays silent.
+- **Cost and failures.** Each write is up to two GraphQL calls from the shared
+  budget. Right after this shipped, every open task starts unsynced, so the
+  first poll writes once per task. Best effort: a failure is logged, never
+  recorded in `githubSyncError`, and the poll leaves that task alone for 15
+  minutes (a transition still tries at once). A repo whose schema has no
+  issue statuses is skipped for an hour; any other error doesn't switch the
+  repo off. Queued writes stop when their app closes.
+
 A third, narrower read-back exists purely for dependency freshness
 (`#667`): closing a labeled issue that has dependents (`issues`/`closed`,
 webhook or poll-driven) re-checks each dependent's blockers immediately via
