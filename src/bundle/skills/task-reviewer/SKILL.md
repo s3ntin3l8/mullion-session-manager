@@ -44,6 +44,13 @@ merge but doesn't by itself merge it: the PR still needs the project's own
 `autoApprove` setting on, or a reviewer GitHub App posting its own approving
 review, before it merges without a human clicking Approve.
 
+Judge the diff and the commits, not the pull request's own metadata. The
+worker can't edit the PR description or its draft state (Mullion owns both),
+and CI that skips draft PRs hasn't run yet. A missing PR-description section
+or an unrun draft-only check is at most a suggestion, even when the issue or
+the repo's AGENTS.md asks for it; the worker's `Decision:` and `Not run
+locally:` lines are its PR notes.
+
 The flip side of "suggestions are applied once and never re-reviewed" is
 that a real defect filed as a suggestion ships unchecked. So severity is the
 whole judgement:

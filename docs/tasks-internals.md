@@ -952,6 +952,10 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   with no producer or no consumer, and a change meant to apply to "every place
   that does X" with matches the diff left untouched. Both ride the existing
   `suggestion` severity, so neither blocks by itself.
+  It also tells the reviewer to judge the diff and commits, not the PR's own
+  metadata: the worker cannot edit the PR description or its draft state, so a
+  missing PR-description section or an unrun draft-only check is at most a
+  suggestion, even when the issue or the repo's AGENTS.md asks for it.
 
   The "Prompt repository" and "Prompt path" settings (Settings → Review relay)
   configure the GitHub-side relay's prompt only. Task Master reviews, including

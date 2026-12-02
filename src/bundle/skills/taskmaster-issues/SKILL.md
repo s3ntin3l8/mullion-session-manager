@@ -149,6 +149,17 @@ conclusion instead.
 checkable by reading the changed code; "improve error handling" is not —
 and your body is literally what the review agent judges the diff against.
 
+**Only write criteria the worker can deliver from its worktree.** Never
+make the pull request itself a criterion: its description or a section in
+it, draft/ready state, labels, or a CI job that only runs on a non-draft PR.
+Mullion owns all of that, and the worker can't change it (its token gets a
+403 on the PR body), so such a criterion can never pass and the task burns
+its review rounds on it. Turn a repo's PR convention into something the
+worktree can hold instead: not "Visual check section in the PR" but "add a
+scene for the new state to `visual/scenes.json`, run `make visual-check
+ROUTES=…` and record the routes, what changed and the axe delta on a
+`Decision:` line" — Mullion copies those lines into the PR description.
+
 **Name the producer and the consumer of anything new.** A new field, flag,
 option, capability or exported helper in Scope says who sets it and who reads
 it ("`Target.endpoint` is set by `resolveTarget` from the session's preview
@@ -325,6 +336,9 @@ Review relay → Review policy → Model setting).
 - Scope items telling the worker to open the PR, request a review, merge,
   or clean up the branch/worktree — Mullion owns all of that, and the
   worker is told not to touch it.
+- An acceptance criterion about the PR (a section in its description, its
+  draft state, a CI job that skips drafts) — the worker can't change any of
+  it, so the criterion can't pass. Ask for the worktree deliverable instead.
 - Adding `Manual: true` to an issue that is simply deferred work, and
   watching it sit in `backlog` forever — `Manual: true` means "a human
   must weigh in before this starts", not "this is a follow-up". See

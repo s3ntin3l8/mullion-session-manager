@@ -352,3 +352,13 @@ describe("taskmaster-issues skill — the wiring rules for writing a spec body",
     expect(flat).toMatch(/pure resolver or parser is its own entry point/);
   });
 });
+
+// The issue-writing skill's PR-metadata rule mirrors what the worker prompt and
+// the review prompt enforce: a criterion about the PR itself can never pass.
+describe("taskmaster-issues skill — PR-level acceptance criteria", () => {
+  it("tells authors not to write criteria about the PR itself", () => {
+    const flat = skillBody.replace(/\s+/g, " ");
+    expect(flat).toContain("Only write criteria the worker can deliver from its worktree");
+    expect(flat).toContain("Never make the pull request itself a criterion");
+  });
+});

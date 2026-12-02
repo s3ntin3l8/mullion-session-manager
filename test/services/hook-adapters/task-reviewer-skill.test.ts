@@ -115,6 +115,14 @@ describe("task-reviewer skill — elaborates buildReviewPrompt, does not restate
     expect(REVIEW_PROMPT).toContain("applies them once and nobody reviews that again");
   });
 
+  // The skill and the prompt both carry the PR-metadata rule; if one is reworded
+  // away the other silently keeps claiming it.
+  it("the skill and the review prompt both say PR-metadata items are at most a suggestion", () => {
+    const flat = (t: string): string => t.replace(/\s+/g, " ");
+    expect(flat(skillBody)).toContain("is at most a suggestion");
+    expect(flat(REVIEW_PROMPT)).toContain("is at most a suggestion");
+  });
+
   it("the review prompt still has a verified field for what was actually checked", () => {
     expect(REVIEW_PROMPT).toContain('"verified"');
     expect(REVIEW_PROMPT).toContain("what you actually ran/checked");
