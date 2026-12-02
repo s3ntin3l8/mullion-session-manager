@@ -88,8 +88,9 @@ something** — not size for its own sake.
   change behaviour.
 - **P3** — documentation drift and consistency nits.
 
-**There is no P0 in this audit**, and no P1 in the frontend's _production_
-code. Every finding below is either a test-side cost or cross-cutting.
+**There is no P0 in the frontend's production code**, and no P1 in it either
+— the one P0 this audit found is a backend one (F7, in the
+[backend report](2026-12-backend-code-health.md)). Every finding below is either a test-side cost or cross-cutting.
 
 ---
 
