@@ -236,6 +236,7 @@ describe("McodeRateLimitDetector, mcode 0.7.6's live failed-turn sequence (#3267
     expect(detector.observe("", WORKING)).toBeNull();
     expect(detector.observe("\x1b[?2026l", WORKING)).toBeNull();
     expect(detector.observe("\x1b[?25l\x1b[6G", WORKING)).toBeNull();
+    expect(detector.observe("\x07\x00", WORKING)).toBeNull();
     expect(detector.observe(REPAINT, FAILED)).toBeNull();
   });
 
@@ -257,6 +258,10 @@ describe("McodeRateLimitDetector, mcode 0.7.6's live failed-turn sequence (#3267
     expect(detector.observe(REPAINT, FAILED)).toBeNull();
   });
 
+  // A real retry is told from the blip ONLY by what it paints under Working
+  // (its prompt echo, the spinner). A retry that failed before painting
+  // anything there would stay suppressed; mcode 0.7.6 always paints the echo
+  // first, so do not tighten paintsText into ignoring it.
   it("reports a fast retry whose spinner and failure land in one read", () => {
     const detector = started();
     expect(detector.observe(FIRST_PAINT, FAILED)).not.toBeNull();

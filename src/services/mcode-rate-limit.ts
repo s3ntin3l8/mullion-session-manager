@@ -123,11 +123,13 @@ const TITLE_OSC_RE = /\x1b\][02];[^\x07\x1b]*(?:\x07|\x1b\\)?/g;
 /** Whether a read paints visible text under the title it ends with: only what
  * follows its last title OSC counts, since a read that retitles can still
  * carry the tail of the previous screen before it. Escape sequences alone
- * (a sync-output end, a cursor move) paint nothing. */
+ * (a sync-output end, a cursor move) and bare control bytes paint nothing. */
 function paintsText(chunk: string): boolean {
   let start = 0;
   for (const match of chunk.matchAll(TITLE_OSC_RE)) start = match.index + match[0].length;
-  return /\S/.test(stripVTControlCharacters(chunk.slice(start)));
+  // stripVTControlCharacters leaves bare control bytes (a BEL, NUL padding).
+  // eslint-disable-next-line no-control-regex -- control bytes paint nothing
+  return /[^\s\x00-\x1f\x7f]/.test(stripVTControlCharacters(chunk.slice(start)));
 }
 
 /** mcode's title while a turn runs (its title map: `run: "Working"`). */
