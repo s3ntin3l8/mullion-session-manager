@@ -683,35 +683,72 @@ describe("KanbanBoardOverlay", () => {
   });
 });
 
-// A saved layout can still hold a `task-detail-<id>` dockview panel. Deleting
-// the task from inside it must close that panel rather than leave it on
-// "Task not found." — TaskDetail's real delete flow is covered in
-// TaskDetail.test.tsx; here a stand-in fires `onDeleted` to prove the wrapper
-// wires it to dockview's own `api.close()`.
-vi.mock("../TaskDetail.js", () => ({
-  TaskDetail: ({ onDeleted }: { onDeleted?: () => void }) => (
-    <button onClick={onDeleted}>delete task</button>
+// A saved layout can still name `task-detail`. That key is a redirect into
+// the sidebar (#2963). The live pop-out is `task-popout` and renders the
+// sidebar task detail, docked, so Back closes the panel.
+vi.mock("../right-sidebar/TaskDetailView.js", () => ({
+  TaskDetailView: ({
+    taskId,
+    onBack,
+    docked,
+  }: {
+    taskId: number;
+    onBack: () => void;
+    docked?: boolean;
+  }) => (
+    <div>
+      <span>{`task ${taskId}${docked ? " docked" : ""}`}</span>
+      <button type="button" onClick={onBack}>
+        Back
+      </button>
+    </div>
   ),
 }));
 
-describe("components['task-detail'] — close on delete", () => {
-  it("registers the pop-out on its own key, the same wrapper", () => {
-    expect(components["task-popout"]).toBe(components["task-detail"]);
-  });
-
-  it("closes its own dockview panel once the task is deleted", async () => {
-    const TaskDetailWrapper = components["task-detail"];
+describe("retired task-detail panel and the task pop-out", () => {
+  function panelProps(id: string, taskId?: number) {
     const close = vi.fn();
     const props = {
-      params: { taskId: 1 },
-      api: { close },
-      containerApi: {},
-    } as unknown as IDockviewPanelProps<{ taskId: number }>;
+      params: taskId === undefined ? {} : { taskId },
+      api: { id },
+      containerApi: {
+        getPanel: (panelId: string) => (panelId === id ? { api: { close } } : undefined),
+      },
+    } as unknown as IDockviewPanelProps<{ taskId?: number }>;
+    return { props, close };
+  }
 
-    render(<TaskDetailWrapper {...props} />);
-    expect(close).not.toHaveBeenCalled();
+  it("keeps the pop-out on its own component", () => {
+    expect(components["task-popout"]).not.toBe(components["task-detail"]);
+  });
 
-    await userEvent.click(screen.getByRole("button", { name: "delete task" }));
+  it("opens the restored task in the sidebar and closes the panel", async () => {
+    resetStore();
+    const Redirect = components["task-detail"];
+    const { props, close } = panelProps("task-detail-4", 4);
+    render(<Redirect {...props} />);
+    await userEvent.click(screen.getByRole("button", { name: "Open the task" }));
+    expect(useDashboardStore.getState().selectedTaskId).toBe(4);
+    expect(useDashboardStore.getState().rightSidebarView).toBe("tasks");
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes a restored panel that names no task without opening one", async () => {
+    resetStore();
+    const Redirect = components["task-detail"];
+    const { props, close } = panelProps("task-detail-junk");
+    render(<Redirect {...props} />);
+    await userEvent.click(screen.getByRole("button", { name: "Open the task" }));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(useDashboardStore.getState().selectedTaskId).toBeNull();
+  });
+
+  it("renders the docked task detail, and Back closes the pop-out", async () => {
+    const Popout = components["task-popout"];
+    const { props, close } = panelProps("task-popout-4", 4);
+    render(<Popout {...props} />);
+    expect(screen.getByText("task 4 docked")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(close).toHaveBeenCalledTimes(1);
   });
 });

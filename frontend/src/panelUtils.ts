@@ -1104,7 +1104,8 @@ export function openDevicePanel(api: DockviewApi, device: Device, layout: Layout
 
 // Desktop pop-out (#3011). Its own component key (`task-popout`) so a
 // workspace switch does not sweep it: closeLegacyPanels only retires the
-// legacy `task-detail` kind (#2963). A saved `task-detail-<id>` is closed
+// legacy `task-detail` kind (#2963). The pop-out renders the sidebar's
+// TaskDetailView; a saved `task-detail-<id>` is a redirect stub, closed
 // before it is ever painted, and that task opens in the sidebar.
 export function openTaskDetailPanel(api: DockviewApi, task: Task, layout: LayoutContext): void {
   openOrFocusPanel(

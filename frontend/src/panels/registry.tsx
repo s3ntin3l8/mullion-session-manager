@@ -13,8 +13,8 @@ import type { DevicePaneParams } from "../DevicePane.js";
 import { SessionTimeline } from "../SessionTimeline.js";
 import type { SessionTimelineParams } from "../SessionTimeline.js";
 import { TasksPanelRedirect } from "../TasksPanelRedirect.js";
-import { TaskDetail } from "../TaskDetail.js";
-import type { TaskDetailParams } from "../TaskDetail.js";
+import { TaskDetailPanelRedirect } from "../TaskDetailPanelRedirect.js";
+import { TaskDetailView } from "../right-sidebar/TaskDetailView.js";
 import { ErrorBoundary } from "../ErrorBoundary.js";
 import { PaneTab } from "../PaneTab.js";
 import { Spinner } from "../ui/Spinner.js";
@@ -22,7 +22,6 @@ import { useDashboardStore } from "../store/index.js";
 import type { Session } from "../api/index.js";
 import { paneTabTitle } from "../paneTitle.js";
 import { selectSessionTitleContexts } from "../lib/sessionDisplay.js";
-import { openSessionPanel } from "../panelUtils.js";
 import { openTerminalPath } from "../lib/openTerminalPath.js";
 import { useLayoutContext } from "../lib/layoutTier.js";
 import { useRetriableLazy } from "../lib/retriableLazy.js";
@@ -558,8 +557,8 @@ export function KanbanBoardOverlay(props: {
 // own `import { api } from "./api/index.js"`, which a prop named `api` would
 // shadow) so SessionTimeline can observe onDidActiveChange and mark its own
 // sessions read while the panel is active, the same way PaneTab.tsx's
-// terminal tab already does. TaskDetail.tsx renders SessionTimeline directly
-// with no `api` at all, so `panelApi` stays optional end-to-end.
+// terminal tab already does. The task detail (sidebar and pop-out) renders
+// SessionTimeline directly with no `api` at all, so `panelApi` stays optional end-to-end.
 const SessionTimelineWrapper = makePanelWrapper<
   SessionTimelineParams,
   { panelApi: DockviewPanelApi }
@@ -588,25 +587,43 @@ function TasksPanelRedirectWrapper(props: IDockviewPanelProps<Record<string, nev
   );
 }
 
-// Renders TaskDetail for both keys. `task-popout` is the desktop pop-out
-// (usePanelOpener's onOpenTask, #3011). `task-detail` stays registered so a
-// saved layout can still name it: closeLegacyPanels closes those before they
-// are ever painted and opens the task in the sidebar (#2963). An unregistered
-// key would make fromJSON drop the whole layout.
-function TaskDetailWrapper(props: IDockviewPanelProps<TaskDetailParams>) {
+// `task-detail` is only a saved-layout key now (#2963). Restore closes it
+// before it is painted and opens the task in the sidebar; if one mounts
+// anyway, this stub does the same. The key stays registered so fromJSON
+// does not drop the whole layout.
+function TaskDetailRedirectWrapper(props: IDockviewPanelProps<{ taskId?: number }>) {
   const [resetKey, resetPanel] = useResetKey();
-  const projects = useDashboardStore((s) => s.projects);
-  const layout = useLayoutContext();
+  const openRightSidebarTask = useDashboardStore((s) => s.openRightSidebarTask);
+  const taskId = props.params?.taskId;
+  const { api, containerApi } = props;
+  const onOpen = useCallback(() => {
+    if (typeof taskId === "number") openRightSidebarTask(taskId);
+    containerApi.getPanel(api.id)?.api.close();
+  }, [openRightSidebarTask, taskId, api, containerApi]);
   return (
     <ErrorBoundary onReset={resetPanel}>
-      <TaskDetail
-        key={resetKey}
-        params={props.params}
-        onOpenSession={(session) => {
-          openSessionPanel(props.containerApi, session, layout, projects);
-        }}
-        onDeleted={() => props.api.close()}
-      />
+      <TaskDetailPanelRedirect key={resetKey} onOpen={onOpen} />
+    </ErrorBoundary>
+  );
+}
+
+// The desktop pop-out (#3011). Its own key so a workspace switch does not
+// sweep it with the legacy `task-detail` panels. It renders the sidebar's
+// task detail, not the retired TaskDetail panel.
+function TaskPopoutWrapper(props: IDockviewPanelProps<{ taskId?: number }>) {
+  const [resetKey, resetPanel] = useResetKey();
+  const taskId = props.params?.taskId;
+  const { api, containerApi } = props;
+  const onBack = useCallback(() => {
+    containerApi.getPanel(api.id)?.api.close();
+  }, [api, containerApi]);
+  return (
+    <ErrorBoundary onReset={resetPanel}>
+      {typeof taskId === "number" ? (
+        <TaskDetailView key={resetKey} taskId={taskId} onBack={onBack} docked />
+      ) : (
+        <TaskDetailPanelRedirect key={resetKey} onOpen={onBack} />
+      )}
     </ErrorBoundary>
   );
 }
@@ -645,10 +662,10 @@ export const components = {
   device: DevicePaneWrapper,
   timeline: SessionTimelineWrapper,
   tasks: TasksPanelRedirectWrapper,
-  "task-detail": TaskDetailWrapper,
+  "task-detail": TaskDetailRedirectWrapper,
   // Not a rename of task-detail: new panels only. A saved task-detail id
   // must keep resolving (#2963).
-  "task-popout": TaskDetailWrapper,
+  "task-popout": TaskPopoutWrapper,
 };
 
 // The custom tab component (PaneTab) carries the redesign's most important

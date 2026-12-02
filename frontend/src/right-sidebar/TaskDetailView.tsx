@@ -3,6 +3,9 @@ import { SessionTimeline } from "../SessionTimeline.js";
 import { TaskActions } from "../TaskActions.js";
 import { useCanPopOutTask } from "../hooks/useOpenTask.js";
 import { DeleteTaskAction } from "../DeleteTaskAction.js";
+import { BlockingAlertDetail } from "../BlockingAlertDetail.js";
+import { FailureDiagnostics } from "../FailureDiagnostics.js";
+import { MergeBlockedThreadsDetail } from "../MergeBlockedThreadsDetail.js";
 import { canDeleteTask } from "../lib/canDeleteTask.js";
 import { describeAbandonedBranches } from "../lib/abandonedBranches.js";
 import { WorkflowChangeApproval } from "../WorkflowChangeApproval.js";
@@ -12,7 +15,14 @@ import type { Session, Task, TaskBlocker } from "../api/types.js";
 import { matchSessionPr } from "../github/matchSessionPr.js";
 import { prStatuses, prTriadItems, type PrStatusInput } from "../github/prPhase.js";
 import { parseReviewRounds } from "../lib/reviewRounds.js";
-import { needsHumanText, reviewPhaseText } from "../needsHuman.js";
+import {
+  ciHoldHint,
+  isCiHoldReason,
+  isMergeNeedsHumanReason,
+  needsHumanText,
+  reviewPhaseText,
+} from "../needsHuman.js";
+import { visibleTaskSyncError } from "../workflowChange.js";
 import { STATUS_PRESENTATION, formatStatusLabel } from "../sessionStatus.js";
 import { useDashboardStore } from "../store/index.js";
 import {
@@ -145,7 +155,24 @@ function RelatedList({ title, tasks }: { title: string; tasks: Task[] }) {
   );
 }
 
-export function TaskDetailView({ taskId, onBack }: { taskId: number; onBack: () => void }) {
+function HumanCallout({ testId, children }: { testId?: string; children: ReactNode }) {
+  return (
+    <div className="sc-callout sc-callout--warn" role="status" data-testid={testId}>
+      {children}
+    </div>
+  );
+}
+
+export function TaskDetailView({
+  taskId,
+  onBack,
+  docked = false,
+}: {
+  taskId: number;
+  onBack: () => void;
+  /** Pop-out panel (#3011). Back and delete close that panel; there is no second pop-out. */
+  docked?: boolean;
+}) {
   const task = useDashboardStore((s) => s.tasks.find((t) => t.id === taskId));
   const allTasks = useDashboardStore((s) => s.tasks);
   const sessions = useDashboardStore((s) => s.sessions);
@@ -180,12 +207,17 @@ export function TaskDetailView({ taskId, onBack }: { taskId: number; onBack: () 
 
   if (!task) {
     return (
-      <div className="tasks-sidebar-view" ref={rootRef}>
+      <div className={`tasks-sidebar-view${docked ? " task-popout-view" : ""}`} ref={rootRef}>
         <DetailHeader title="Task" onBack={onBack} />
         <EmptyStateNote>This task no longer exists.</EmptyStateNote>
       </div>
     );
   }
+
+  const leave = () =>
+    docked ? onBack() : goSidebarBack({ kind: "task", taskId: task.id }, onBack);
+  const syncError = visibleTaskSyncError(task);
+  const capAnnounced = typeof task.autoReturnCapAnnouncedAt === "string";
 
   const projectName = projects.find((p) => p.id === task.projectId)?.name ?? task.projectName;
   const worker =
@@ -247,7 +279,7 @@ export function TaskDetailView({ taskId, onBack }: { taskId: number; onBack: () 
 
   return (
     <div
-      className="tasks-sidebar-view tasks-detail sb-detail"
+      className={`tasks-sidebar-view tasks-detail sb-detail${docked ? " task-popout-view" : ""}`}
       data-testid="task-detail-view"
       ref={rootRef}
       role="region"
@@ -255,11 +287,11 @@ export function TaskDetailView({ taskId, onBack }: { taskId: number; onBack: () 
     >
       <DetailHeader
         title={`${taskRowLabel(task)} ${task.title}`}
-        onBack={() => goSidebarBack({ kind: "task", taskId: task.id }, onBack)}
+        onBack={leave}
         externalUrl={task.htmlUrl}
         externalLabel="Open the issue on GitHub"
         actions={
-          canPopOut ? (
+          !docked && canPopOut ? (
             <IconButton label="Pop out to a docked panel" onClick={() => requestOpenTask(task.id)}>
               <ExternalLinkIcon size={13} />
             </IconButton>
@@ -284,11 +316,48 @@ export function TaskDetailView({ taskId, onBack }: { taskId: number; onBack: () 
         }}
       />
 
-      {task.status === "in_progress" && task.needsHumanReason === "worker-not-started" && (
-        <div className="sc-callout sc-callout--warn" role="status">
-          {`Needs a human: ${needsHumanText(task.needsHumanReason)}`}
-        </div>
+      {task.status === "reviewing" && capAnnounced && isCiHoldReason(task.needsHumanReason) && (
+        <HumanCallout testId="ci-hold-needs-human">
+          {`Needs a human: ${needsHumanText(task.needsHumanReason, task.ciHoldNote)}`}
+          <div>{ciHoldHint(task.needsHumanReason)}</div>
+        </HumanCallout>
       )}
+
+      {task.status === "in_progress" && task.needsHumanReason === "worker-not-started" && (
+        <HumanCallout>{`Needs a human: ${needsHumanText(task.needsHumanReason)}`}</HumanCallout>
+      )}
+
+      {isMergeNeedsHumanReason(task.needsHumanReason) && !task.mergedAt && (
+        <HumanCallout testId="merge-needs-human">
+          {`Needs a human: ${needsHumanText(task.needsHumanReason)}`}
+          {task.needsHumanReason === "blocked-threads" && (
+            <MergeBlockedThreadsDetail raw={task.mergeBlockedThreads} />
+          )}
+          {task.needsHumanReason === "blocked-threads" && (
+            <BlockingAlertDetail taskId={task.id} raw={task.mergeBlockedThreads} />
+          )}
+        </HumanCallout>
+      )}
+
+      {(task.needsHumanReason === "review-post-failed" || task.reviewPostFailed) &&
+        !task.mergedAt && (
+          <HumanCallout>
+            {needsHumanText("review-post-failed")}, needs a human
+            {task.githubSyncError ? ` — ${task.githubSyncError}` : ""}
+          </HumanCallout>
+        )}
+
+      {task.needsHumanReason === "review-inconclusive" && (
+        <HumanCallout testId="review-inconclusive-needs-human">
+          {needsHumanText(task.needsHumanReason)}, needs a human to take it from here
+        </HumanCallout>
+      )}
+
+      {task.status === "failed" && task.failureDiagnostics && (
+        <FailureDiagnostics text={task.failureDiagnostics} />
+      )}
+
+      {syncError && <HumanCallout>GitHub sync: {syncError}</HumanCallout>}
 
       {showReview && (
         <SidebarSection title="Review" persistKey="task-detail-review" variant="card">
@@ -353,6 +422,23 @@ export function TaskDetailView({ taskId, onBack }: { taskId: number; onBack: () 
               )}
             </dd>
           </dl>
+          {rounds ? (
+            <>
+              <Markdown text={rounds.latest.text} className="task-detail-review-findings" />
+              {rounds.earlier.length > 0 && (
+                <details>
+                  <summary>Earlier rounds ({rounds.earlier.length})</summary>
+                  {rounds.earlier.map((block) => (
+                    <Markdown key={block} text={block} className="task-detail-review-findings" />
+                  ))}
+                </details>
+              )}
+            </>
+          ) : (
+            task.reviewFindings && (
+              <Markdown text={task.reviewFindings} className="task-detail-review-findings" />
+            )
+          )}
         </SidebarSection>
       )}
 
@@ -392,7 +478,7 @@ export function TaskDetailView({ taskId, onBack }: { taskId: number; onBack: () 
             isGithubLinked={task.issueNumber !== null}
             branchName={task.branchName}
             worktreePath={task.worktreePath}
-            onDeleted={() => goSidebarBack({ kind: "task", taskId: task.id }, onBack)}
+            onDeleted={leave}
           />
         )}
       </div>
