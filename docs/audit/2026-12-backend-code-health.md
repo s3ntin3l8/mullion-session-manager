@@ -301,8 +301,14 @@ explicitly so that nobody "fixes" it.
 The other two are not exempt, and the fix is not exotic for either:
 `buildLaunchPlan` is a pure function, so its quota has to be threaded in from
 its caller; and the logger level is read before `envPlugin` registers, so it has
-to come from the same place the rest of the config does — `loadDotenvOverrides()`
-is already exported from `env.ts` for exactly this kind of read.
+to come from the same place the rest of the config does.
+
+For the logger, the merged view is what matters, not one half of it: env-schema
+merges `process.env` **first** and the parsed `.env` **last**, so the value
+`app.config` holds is `{...process.env, ...loadDotenvOverrides()}`. Reading
+only `loadDotenvOverrides()` would drop a shell-set `LOG_LEVEL` — the opposite
+of the divergence this fixes. `loadDotenvOverrides()` is already exported from
+`env.ts`, which is what makes the merged read cheap to write.
 
 ### On F6
 
