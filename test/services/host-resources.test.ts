@@ -105,6 +105,15 @@ describe("host-resources", () => {
 
     it("is cleared by resolving an empty quota", () => {
       setHostCpuQuota("350%");
+      // "" is what the pty plugin actually passes for an unset key — the
+      // config schema's default — so that is the call the setter has to
+      // treat as "no quota".
+      setHostCpuQuota("");
+      expect(getHostCpuQuota()).toBeUndefined();
+    });
+
+    it("is cleared by resolving no quota at all", () => {
+      setHostCpuQuota("350%");
       setHostCpuQuota(undefined);
       expect(getHostCpuQuota()).toBeUndefined();
     });
