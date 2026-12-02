@@ -872,6 +872,25 @@ function sessionsOnDeletedHost<T>(ids: string[], value: T): Record<string, T> {
   return result;
 }
 
+/**
+ * Issue #3721 — the host's client, or null when its row is gone. Only
+ * `UnknownHostError` (a deleted host) is swallowed; every other failure to
+ * build a client propagates exactly as `RemoteBackend`'s `client` getter
+ * would. A module function, not a method: RemoteBackend's methods are each
+ * classified mutating or read-only (session-backend-unknown-outcome.test.ts).
+ */
+function clientUnlessHostDeleted(
+  app: FastifyInstance,
+  hostId: string,
+): ReturnType<typeof getRemoteHostClient> | null {
+  try {
+    return getRemoteHostClient(app, hostId);
+  } catch (err) {
+    if (err instanceof UnknownHostError) return null;
+    throw err;
+  }
+}
+
 export class RemoteBackend implements SessionBackend {
   constructor(
     private readonly app: FastifyInstance,
@@ -932,14 +951,8 @@ export class RemoteBackend implements SessionBackend {
     sessionProjectIds?: Record<string, number>,
     opts?: { fresh?: boolean },
   ): Promise<Record<string, SessionInfo | null>> {
-    let client;
-    try {
-      client = this.client;
-    } catch (err) {
-      // Issue #3721 — see sessionsOnDeletedHost.
-      if (err instanceof UnknownHostError) return Promise.resolve(sessionsOnDeletedHost(ids, null));
-      throw err;
-    }
+    const client = clientUnlessHostDeleted(this.app, this.hostId);
+    if (!client) return Promise.resolve(sessionsOnDeletedHost(ids, null));
     return client.sessions.liveStatus(ids, idleThresholdMs, sessionProjectIds, opts);
   }
 
@@ -957,14 +970,8 @@ export class RemoteBackend implements SessionBackend {
   // folded into "dead"; see livenessFromWire below, this file's only place
   // that interprets the wire's omission convention.
   async liveness(ids: string[]): Promise<Record<string, SessionLiveness>> {
-    let client;
-    try {
-      client = this.client;
-    } catch (err) {
-      // Issue #3721 — see sessionsOnDeletedHost.
-      if (err instanceof UnknownHostError) return sessionsOnDeletedHost(ids, "dead");
-      throw err;
-    }
+    const client = clientUnlessHostDeleted(this.app, this.hostId);
+    if (!client) return sessionsOnDeletedHost(ids, "dead");
     const wire = await client.sessions.liveness(ids);
     const result: Record<string, SessionLiveness> = Object.create(null);
     for (const id of ids) result[id] = livenessFromWire(wire, id);

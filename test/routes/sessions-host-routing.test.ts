@@ -205,6 +205,19 @@ describe("sessions route: which host owns a session operation", () => {
           })
           .returning()
           .get();
+        // An ACTIVE row too: the host is gone, not unreachable, so it is not
+        // "suspended" either (it reads as not live until the reconciler
+        // settles it).
+        const activeRow = app.db
+          .insert(sessions)
+          .values({
+            projectId,
+            command: "bash",
+            status: "active",
+            hostId: "d4a91365-0000-4000-8000-000000000000",
+          })
+          .returning()
+          .get();
         const warn = vi.spyOn(app.log, "warn");
 
         const list = await app.inject({
@@ -216,6 +229,9 @@ describe("sessions route: which host owns a session operation", () => {
         expect(session).toBeDefined();
         expect(session.sessionStatus).not.toBe("suspended");
         expect(session.resolvedHostId).toBe("d4a91365-0000-4000-8000-000000000000");
+        const active = list.json().find((s: { id: number }) => s.id === activeRow.id);
+        expect(active).toBeDefined();
+        expect(active.sessionStatus).not.toBe("suspended");
         const messages = warn.mock.calls.map((call) => String(call.at(-1)));
         expect(messages.some((m) => m.includes("host unreachable"))).toBe(false);
       } finally {
