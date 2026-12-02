@@ -112,9 +112,23 @@ import {
 import { identityStatePath, loadAgentIdentity } from "./services/agent-identity.js";
 
 export async function buildApp() {
+  // The config module's merged view of this process's environment:
+  // process.env first, the parsed .env LAST — env-schema's own merge order
+  // (see src/plugins/env.ts), which is what makes .env authoritative over an
+  // inherited shell value.
+  //
+  // The logger's level has to be read HERE, before envPlugin registers (the
+  // logger is configured at construction, so app.config does not exist yet).
+  // Reading process.env alone would ignore a LOG_LEVEL set in .env, because
+  // env.ts loads .env itself (dotenv: false) and deliberately never writes it
+  // into process.env — so the value the logger ran at could differ from the
+  // one app.config held.
+  const dotenvOverrides = loadDotenvOverrides();
+  const mergedEnv = { ...process.env, ...dotenvOverrides };
+
   const app = Fastify({
     logger: {
-      level: process.env.LOG_LEVEL || "info",
+      level: mergedEnv.LOG_LEVEL || "info",
     },
   });
 
@@ -127,7 +141,6 @@ export async function buildApp() {
   // removed; warn once at startup if MULLION_ENROLLMENT_SECRET is still set in
   // the environment so the operator knows why it is ignored and what replaces
   // it.
-  const dotenvOverrides = loadDotenvOverrides();
   warnLegacyEnrollmentSecretAtBoot(app, dotenvOverrides);
   // Issue #3618 — the static agent token is gone; a leftover line is ignored.
   warnLegacyAgentTokenAtBoot(app, dotenvOverrides);

@@ -1,9 +1,11 @@
 import type os from "node:os";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import {
   getAvailableHostCores,
   computeTaskMasterCpuQuota,
   computeAdaptiveWorkers,
+  setHostCpuQuota,
+  getHostCpuQuota,
 } from "../../src/services/host-resources.js";
 
 describe("host-resources", () => {
@@ -79,6 +81,41 @@ describe("host-resources", () => {
       expect(computeAdaptiveWorkers(14, 25.0)).toBe(3);
       expect(computeAdaptiveWorkers(8, 7.0)).toBe(2);
       expect(computeAdaptiveWorkers(4, 3.5)).toBe(2); // min 2
+    });
+  });
+
+  // The manual-session CPU quota is a HOST-level boot constant: every manual
+  // session on this host gets the same override, the same way every task
+  // session gets the same task-master quota computed above. So it is
+  // resolved once at boot (by the pty plugin, where app.config lives) and
+  // read here — not carried per session.
+  describe("the resolved host CPU quota", () => {
+    afterEach(() => {
+      setHostCpuQuota(undefined);
+    });
+
+    it("is undefined until a host resolves one", () => {
+      expect(getHostCpuQuota()).toBeUndefined();
+    });
+
+    it("reads back what the host resolved", () => {
+      setHostCpuQuota("350%");
+      expect(getHostCpuQuota()).toBe("350%");
+    });
+
+    it("is cleared by resolving an empty quota", () => {
+      setHostCpuQuota("350%");
+      // "" is what the pty plugin actually passes for an unset key — the
+      // config schema's default — so that is the call the setter has to
+      // treat as "no quota".
+      setHostCpuQuota("");
+      expect(getHostCpuQuota()).toBeUndefined();
+    });
+
+    it("is cleared by resolving no quota at all", () => {
+      setHostCpuQuota("350%");
+      setHostCpuQuota(undefined);
+      expect(getHostCpuQuota()).toBeUndefined();
     });
   });
 });

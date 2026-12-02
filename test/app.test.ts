@@ -127,6 +127,35 @@ describe("a leftover MULLION_AGENT_TOKEN on an agent (issue #3618)", () => {
     expect(await bootAndCountNotices()).toBe(0);
   });
 
+  // The logger's level is read at construction — before loggingPlugin
+  // registers at src/app.ts:362 — so the deprecation notice above, logged in
+  // that window, is what shows which level the boot actually started at. A
+  // LOG_LEVEL set in .env must govern it: env.ts loads .env itself
+  // (dotenv: false) and never writes it into process.env, so reading
+  // process.env alone would have started the boot at "info" whatever .env
+  // said.
+  it("logs at the LOG_LEVEL set in .env, not the one in the process environment", async () => {
+    const envPath = path.join(dir, ".env");
+    const prior = process.env.LOG_LEVEL;
+    delete process.env.LOG_LEVEL;
+    try {
+      // The positive control: the same .env WITHOUT LOG_LEVEL logs the notice.
+      fs.writeFileSync(envPath, "MULLION_AGENT_TOKEN=leftover-static-token\n"); // pragma: allowlist secret
+      setDotenvPathForTests(envPath);
+      expect(await bootAndCountNotices()).toBe(1);
+
+      // The same file plus LOG_LEVEL=error suppresses the warn the notice
+      // emits — the boot's logger level came from .env this time.
+      resetLegacyHostDeprecationNotices();
+      fs.writeFileSync(envPath, "MULLION_AGENT_TOKEN=leftover-static-token\nLOG_LEVEL=error\n"); // pragma: allowlist secret
+      expect(await bootAndCountNotices()).toBe(0);
+    } finally {
+      if (prior !== undefined) {
+        process.env.LOG_LEVEL = prior;
+      }
+    }
+  });
+
   it("also notices a leftover in the process environment", async () => {
     process.env.MULLION_AGENT_TOKEN = "leftover-from-env";
     expect(await bootAndCountNotices()).toBe(1);
