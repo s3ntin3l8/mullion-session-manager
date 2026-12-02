@@ -711,11 +711,13 @@ per [Authentication and scope](#authentication-and-scope) below: writing the
 full-scope `MULLION_AUTH_TOKEN` into a per-session config file would let any
 agent read its own operator credential straight off disk. So from inside a
 normal agent session **when authentication is enabled**,
-`start_dock_session`/`stop_dock_session`/`list_projects`/`create_preview`/
+`list_projects`/`create_preview`/
 `delete_preview`/`list_previews`/`set_project_tooling` reply with a scope
 error (same message as the CLI's own, above) rather than succeeding —
 they're for a client that sets `MULLION_AUTH_TOKEN` itself (e.g.
-`mullion mcp` run directly by an operator). `get_scrollback` (defaults to
+`mullion mcp` run directly by an operator). `start_dock_session` /
+`stop_dock_session` are session-reachable for the caller's own project
+(another project's dock stays full scope). `get_scrollback` (defaults to
 the caller's own session; returns the rendered screen text by default, `mode: "raw"` for the byte stream), `list_actions` (defaults to the caller's own
 project), and `get_project_tooling` (same default, and full-scope-only only
 for its write counterpart `set_project_tooling`) are reachable at session
@@ -753,9 +755,11 @@ ops — `session create`, `session kill` of anything but your own child,
 `project list/dock`, `preview *` and `mcp`-adjacent listing — because
 `MULLION_AUTH_TOKEN` is deliberately stripped from every spawned session's
 environment (`src/services/session-env.ts`) so a session can never mint itself
-operator credentials. (`session list`, `task list` and `task get` are the one
-exception: they work at session scope, read-only, for your own project and, for
-a coordinator, for targets that accept it.)
+operator credentials. (`session list`, `task list` and `task get` work at
+session scope, read-only, for your own project and, for a coordinator, for
+targets that accept it. So do your own project's `dock list`/`start`/`stop`,
+`session spawn-child`, and most of `device`; another project's dock stays
+full scope.)
 
 Running a full-scope-only command from inside a session fails with a message
 naming which token was used and what to do about it:

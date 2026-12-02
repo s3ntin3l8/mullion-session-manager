@@ -100,15 +100,18 @@ export function serverInstructions(env = process.env) {
 // socket (MullionClient.controlRequest, client.mjs) rather than the hook
 // socket use_browser/promote_to_worktree speak. See client.mjs's own header
 // comment for the scope caveat (list_sessions, like list_tasks/get_task, is
-// also session-reachable as a read-only, opt-in-respecting view): start_dock_session,
-// stop_dock_session, list_projects, create_preview, delete_preview and
-// list_previews call full-scope-only control-socket ops, so they return a
-// clear "not permitted for this connection's scope" error (not a crash) when
-// this MCP server is the one auto-injected into a normal Claude Code session
-// — MULLION_AUTH_TOKEN is deliberately never written into that per-session
+// also session-reachable as a read-only, opt-in-respecting view):
+// list_projects, create_preview, delete_preview and list_previews call
+// full-scope-only control-socket ops, so they return a clear "not permitted
+// for this connection's scope" error (not a crash) when this MCP server is
+// the one auto-injected into a normal Claude Code session —
+// MULLION_AUTH_TOKEN is deliberately never written into that per-session
 // config (that would leak the operator's own credential onto disk for any
 // agent to read). They work when `mullion mcp` is run directly with
-// MULLION_AUTH_TOKEN set. get_scrollback (defaults to the caller's own
+// MULLION_AUTH_TOKEN set. start_dock_session / stop_dock_session are
+// session-reachable for the caller's own project (another project's dock, a
+// Docker-discovered control, and stop by raw sessionId stay full scope).
+// get_scrollback (defaults to the caller's own
 // session), list_actions (defaults to the caller's own project) and
 // request_review / review_status / wait_for_review / stop_review (always the caller's own
 // session's PR and runs) are reachable at session scope too.
@@ -142,9 +145,9 @@ const spawnChildSession = {
   description:
     "Spawn a real child session (its own terminal, own PTY) of the calling session, in the " +
     "same project by default — or in another project with 'project', when the calling " +
-    "session's project is a coordinator (list_spawn_targets). Unlike " +
-    "start_dock_session/stop_dock_session, this works from inside a " +
-    "normal agent session (session scope) — it does not require full scope. A hard cap on " +
+    "session's project is a coordinator (list_spawn_targets). It works from inside a " +
+    "normal agent session (session scope) — it does not require full scope. Your own " +
+    "project's dock (start_dock_session/stop_dock_session) is session-reachable too. A hard cap on " +
     "live children per parent applies (settings.sessions.maxChildSessionsPerParent).",
   inputSchema: {
     type: "object",

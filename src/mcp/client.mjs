@@ -31,29 +31,31 @@ import {
 // long-lived connection open for the MCP server's whole lifetime.
 //
 // Scope note (see docs/socket-api.md's per-scope op allowlist): most of the
-// tools built on controlRequest below (start_dock_session,
-// stop_dock_session, list_projects, create_preview, delete_preview,
-// list_previews) call full-scope-only ops. A Claude Code session's
-// auto-injected MCP config (buildClaudeMcpConfig, claude-code.ts) only ever
-// carries the SESSION-scoped MULLION_HOOK_TOKEN as a control-socket
-// credential too (resolveToken's fallback) — deliberately: injecting the
-// full-scope MULLION_AUTH_TOKEN into a per-session config file would let any
-// agent read its own full-scope credential straight off disk. So those tools
-// 403 for a normal in-session agent by design, WHEN authentication is
-// enabled; they're for a client that sets MULLION_AUTH_TOKEN itself (e.g.
-// `mullion mcp` run directly by an operator, already supported since PR6).
-// When auth is disabled entirely, every handshake resolves to full scope
-// regardless (control-socket.ts's resolveHandshake) — not new to these
-// tools, the existing socket-wide posture. get_scrollback (self only) and
-// list_actions (own project) are the two tools that remain fully usable
-// from inside a session. spawn_child_session (Phase 5, issue #193 5.3b)
-// joins that short list, and is the first of the two that CREATES a
-// session rather than just reading one — sessions.spawn_child is
-// deliberately session-scope-reachable (see control-socket.ts's own
-// comment), unlike sessions.create above it. Staying "fully usable" on an
-// auth-disabled host specifically relies on ownSessionId's env fallback
-// below (issue #1291): full scope has no connection-level pin to resolve
-// "self" from, so without that fallback all three would 400 on the exact
+// tools built on controlRequest below (list_projects, create_preview,
+// delete_preview, list_previews) call full-scope-only ops.
+// start_dock_session / stop_dock_session are session-reachable for the
+// caller's own project (another project's dock, a Docker-discovered
+// control, and stop by raw sessionId stay full scope). A Claude Code
+// session's auto-injected MCP config (buildClaudeMcpConfig, claude-code.ts)
+// only ever carries the SESSION-scoped MULLION_HOOK_TOKEN as a
+// control-socket credential too (resolveToken's fallback) — deliberately:
+// injecting the full-scope MULLION_AUTH_TOKEN into a per-session config
+// file would let any agent read its own full-scope credential straight off
+// disk. So the full-scope-only tools 403 for a normal in-session agent by
+// design, WHEN authentication is enabled; they're for a client that sets
+// MULLION_AUTH_TOKEN itself (e.g. `mullion mcp` run directly by an
+// operator, already supported since PR6). When auth is disabled entirely,
+// every handshake resolves to full scope regardless (control-socket.ts's
+// resolveHandshake) — not new to these tools, the existing socket-wide
+// posture. get_scrollback (self only) and list_actions (own project) are
+// fully usable from inside a session. spawn_child_session (Phase 5, issue
+// #193 5.3b) is too, and is the first of these that CREATES a session
+// rather than just reading one — sessions.spawn_child is deliberately
+// session-scope-reachable (see control-socket.ts's own comment), unlike
+// sessions.create above it. Staying "fully usable" on an auth-disabled
+// host specifically relies on ownSessionId's env fallback below (issue
+// #1291): full scope has no connection-level pin to resolve "self" from,
+// so without that fallback all three would 400 on the exact
 // omit-it-to-target-yourself usage this paragraph describes.
 
 const PROMOTE_TIMEOUT_MS = 295_000;

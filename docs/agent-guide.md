@@ -207,8 +207,10 @@ mcp_servers.mullion.*` overrides for Codex, its own `mcp.<name>` config
   keys for opencode, and `~/.gemini/config/mcp_config.json` for agy). Prefer
   this for `get_scrollback`, `list_actions`, `browser_action`, `use_browser`,
   `promote_to_worktree`, `report_status`, `spawn_child_session`, `list_devices`,
-  `start_device`/`stop_device`, and `use_device`/`device_action` — the ops
-  actually reachable at session scope. `use_device` `screenshot` comes back as
+  `start_device`/`stop_device`, and `use_device`/`device_action` — examples of
+  ops reachable at session scope, not a complete list (own-project dock,
+  `list_sessions`/`list_tasks`/`get_task`, and the review/triage tools are too;
+  the full-scope-only set is the paragraph below). `use_device` `screenshot` comes back as
   an image block, downscaled to 720 px wide by default (`maxWidth`, 0 = native)
   with a text line giving the scale; `tap`/`swipe` take native pixels, so
   multiply coordinates read off the image by that factor. `use_browser` /
@@ -221,11 +223,13 @@ session exec`), or for `device create`/`device pair`/`device
 pair-and-connect`, the three ops above with no MCP tool at all.
 
 **From inside a session, the full-scope-only MCP tools
-(`start_dock_session`/`stop_dock_session`/`list_projects`/
+(`list_projects`/
 `create_preview`/`delete_preview`/`list_previews`/`set_project_tooling`/
 `delete_device`/`retry_task`/`start_task`/`close_task`/`archive_task`) reply with a scope error, same as the CLI's own** — they're
 there for an operator running `mullion mcp` directly with `MULLION_AUTH_TOKEN`
-set, not for you. The read-only `list_sessions`, `list_tasks` and `get_task`
+set, not for you. `start_dock_session` / `stop_dock_session` are not in that
+list: your own project's dock is session-reachable (another project's is a 403).
+The read-only `list_sessions`, `list_tasks` and `get_task`
 (CLI `session list`, `task list`, `task get`) DO work at session scope: your own
 project's rows always, and another project's only when your project is a coordinator
 ("This project coordinates") that reaches it and that project accepts it — anything
