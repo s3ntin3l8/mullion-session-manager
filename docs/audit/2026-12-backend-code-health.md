@@ -76,8 +76,9 @@ Checked and left alone. A fix in any of these would be a regression.
   no config access). `src/services/legacy-host-deprecation.ts:59,81,103` read
   three keys that **were removed from `src/plugins/env.ts` in #3535** — the
   function's own comment says it mirrors env.ts's merged view because `.env` is
-  not written into `process.env`, and it exists to warn about them. The two
-  that are not structurally forced are filed as F7.
+  not written into `process.env`, and it exists to warn about them. All three
+  reads are filed as F7, which moves two of them onto the config and scopes out
+  the third — the bootstrap read, which cannot reach the config module.
 - **The extraction pattern is real and it is working.** Since the 2026-10
   audit, `src/routes/projects.ts` has gone from 3,900 code lines to 1,365,
   `src/routes/internal.ts` from 2,210 to 259, `src/plugins/control-socket.ts`
@@ -397,6 +398,7 @@ open epic. None of them is a footnote.
 | F4 — the path-safety guard                           | P2       | [#3691](https://github.com/s3ntin3l8/mullion-session-manager/issues/3691) | #2188 |
 | F5 — the git-invocation contract                     | P2       | [#3692](https://github.com/s3ntin3l8/mullion-session-manager/issues/3692) | #2188 |
 | F6 — the duplicated cross-cutting helpers            | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #2193 |
+| F7 — the config reads outside the config module      | P3       | [#3708](https://github.com/s3ntin3l8/mullion-session-manager/issues/3708) | #2193 |
 
 [#3700](https://github.com/s3ntin3l8/mullion-session-manager/issues/3700) is
 blocked by [#3688](https://github.com/s3ntin3l8/mullion-session-manager/issues/3688),
