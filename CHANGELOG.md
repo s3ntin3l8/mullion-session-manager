@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.3.72](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.71...v0.3.72) (2026-12-02)
+
+
+### Features
+
+* **browser:** upload files and keep downloads in the session's temp dir ([#3645](https://github.com/s3ntin3l8/mullion-session-manager/issues/3645)) ([b47d7a0](https://github.com/s3ntin3l8/mullion-session-manager/commit/b47d7a08cfaefdbb7049b0872e2331d22f1abc1b))
+* **hooks:** confirm destructive MCP tools via elicitation ([#3647](https://github.com/s3ntin3l8/mullion-session-manager/issues/3647)) ([661eea8](https://github.com/s3ntin3l8/mullion-session-manager/commit/661eea8e22977e8872f9c283f43d3cff11c147a0))
+* **hooks:** MCP request context, cancellation and long waits on Claude Code ([#3643](https://github.com/s3ntin3l8/mullion-session-manager/issues/3643)) ([0907c29](https://github.com/s3ntin3l8/mullion-session-manager/commit/0907c298b21ca9282ab9a71aa5eee27c1a5f28cb))
+* **hosts:** an agent accepts /internal requests only from its outbound channel ([f71179d](https://github.com/s3ntin3l8/mullion-session-manager/commit/f71179d37ce99bab19f117d59c9fa3acfe86079c))
+* **hosts:** drop the host address and token columns and keep only a needs re-pair flag ([40326ff](https://github.com/s3ntin3l8/mullion-session-manager/commit/40326ff864e0e0040f727e4ce808552e1fcc0e8d))
+* **hosts:** remove the per-host token claim, rotate-token and the token UI ([56955d7](https://github.com/s3ntin3l8/mullion-session-manager/commit/56955d7e1fde635cbf5d9746b0f300b1dd92e66f))
+* **hosts:** the primary reaches agent hosts only over the outbound channel ([3d207d3](https://github.com/s3ntin3l8/mullion-session-manager/commit/3d207d34114933e0d63f4d00601bc1f9b3ad2547))
+* **review-relay:** wait_for_review — a server-side wait for a landed review ([#3649](https://github.com/s3ntin3l8/mullion-session-manager/issues/3649)) ([27ed94a](https://github.com/s3ntin3l8/mullion-session-manager/commit/27ed94a62600d2daee2f5e544ccec00505b5c1fd))
+* **review-relay:** wait_for_review waits on a review the repository's own workflow started ([#3650](https://github.com/s3ntin3l8/mullion-session-manager/issues/3650)) ([97a4a9e](https://github.com/s3ntin3l8/mullion-session-manager/commit/97a4a9eca03e9eb29a8f3e8f0bcb53752ed034ea))
+* **tasks:** choose a task's host in Details, and show where it would run before it starts ([#3653](https://github.com/s3ntin3l8/mullion-session-manager/issues/3653)) ([30d8ea3](https://github.com/s3ntin3l8/mullion-session-manager/commit/30d8ea309d167a1934bfa1da1fdbed7f4a60bc12))
+
+
+### Bug Fixes
+
+* **ci:** cache rcedit for test-windows instead of downloading it per run ([#3681](https://github.com/s3ntin3l8/mullion-session-manager/issues/3681)) ([63d23b6](https://github.com/s3ntin3l8/mullion-session-manager/commit/63d23b638872ad6b471e63c33498d9fdb581ea7e))
+* **deploy:** read MULLION_SKIP_SYSTEMD through truthy_flag ([#3680](https://github.com/s3ntin3l8/mullion-session-manager/issues/3680)) ([cf33d78](https://github.com/s3ntin3l8/mullion-session-manager/commit/cf33d782092fb7e8ea4acb5f8ad979a1264c077a))
+* **devices:** reject a spawn whose scrcpy server file is missing ([#3667](https://github.com/s3ntin3l8/mullion-session-manager/issues/3667)) ([47ead4d](https://github.com/s3ntin3l8/mullion-session-manager/commit/47ead4d184f9457264dfbfa0976dcd2c41a901d7)), closes [#3547](https://github.com/s3ntin3l8/mullion-session-manager/issues/3547)
+* **dock:** stamp nested lockfiles on another host's checkout ([#3659](https://github.com/s3ntin3l8/mullion-session-manager/issues/3659)) ([af6446f](https://github.com/s3ntin3l8/mullion-session-manager/commit/af6446f7bbad96993d7ea8e6d347738a64753644)), closes [#3594](https://github.com/s3ntin3l8/mullion-session-manager/issues/3594)
+* **dock:** stop dock and device rows nesting their own controls ([#3679](https://github.com/s3ntin3l8/mullion-session-manager/issues/3679)) ([661ee7b](https://github.com/s3ntin3l8/mullion-session-manager/commit/661ee7b81d0423899a723cea582981c8b4d7db95))
+* **github:** write a PR detail's live runs back to the list cache ([#3658](https://github.com/s3ntin3l8/mullion-session-manager/issues/3658)) ([61a2a7d](https://github.com/s3ntin3l8/mullion-session-manager/commit/61a2a7d196efb23a53da60d9f0696dab57b65116))
+* **hooks:** an mcode turn that fails on its quota reads as a rate limit ([#3615](https://github.com/s3ntin3l8/mullion-session-manager/issues/3615)) ([5900a54](https://github.com/s3ntin3l8/mullion-session-manager/commit/5900a54470d01fefbd5f99bf123e8726fee8a778))
+* **tasks:** a dirty follow-up round asks the worker to commit, then a human ([#3669](https://github.com/s3ntin3l8/mullion-session-manager/issues/3669)) ([f557472](https://github.com/s3ntin3l8/mullion-session-manager/commit/f55747296a4b3fbff556ec96bd84e0df24043ad3)), closes [#3553](https://github.com/s3ntin3l8/mullion-session-manager/issues/3553)
+* **tasks:** a flaky CI check re-runs instead of parking, and a green re-run lifts the park ([#3636](https://github.com/s3ntin3l8/mullion-session-manager/issues/3636)) ([bfef67e](https://github.com/s3ntin3l8/mullion-session-manager/commit/bfef67ebdf1dc18e7f4d05704264dfdf6ae4b9b7))
+* **tasks:** a non-required check that first goes red after approve sends the task back to review ([#3638](https://github.com/s3ntin3l8/mullion-session-manager/issues/3638)) ([895e41c](https://github.com/s3ntin3l8/mullion-session-manager/commit/895e41ced6ba72bd532feb35d5e249322faec32b))
+* **tasks:** a rate-limited auto-rebase worker waits for the provider reset instead of spending the rebase budget ([#3666](https://github.com/s3ntin3l8/mullion-session-manager/issues/3666)) ([bc275ad](https://github.com/s3ntin3l8/mullion-session-manager/commit/bc275ad11142c58d47fd28dab95ed0d13da1e5ac))
+* **tasks:** a suggestions-round budget overrun keeps the approved head ([#3668](https://github.com/s3ntin3l8/mullion-session-manager/issues/3668)) ([77231ec](https://github.com/s3ntin3l8/mullion-session-manager/commit/77231ec158666f4d0b4366220a9726ef52a9e65f))
+* **tasks:** budget-failure diagnostics collect git status before saying it is unreachable ([#3670](https://github.com/s3ntin3l8/mullion-session-manager/issues/3670)) ([5bd1619](https://github.com/s3ntin3l8/mullion-session-manager/commit/5bd161948ef64f340525579a4f3577f8f8a4dd38))
+* **tasks:** hold a review until the worktree head is on the pull request ([#3654](https://github.com/s3ntin3l8/mullion-session-manager/issues/3654)) ([123b59e](https://github.com/s3ntin3l8/mullion-session-manager/commit/123b59e4db123425f7aaf2c50f2d5cd17fae05c1))
+* **tasks:** keep an unfinished approving review out of auto-approve ([#3664](https://github.com/s3ntin3l8/mullion-session-manager/issues/3664)) ([cd2d9c6](https://github.com/s3ntin3l8/mullion-session-manager/commit/cd2d9c67b47410cb79986bd9c2fb9f6ad2fc1475))
+* **tasks:** keep the provider's rate-limit text off the task card ([#3652](https://github.com/s3ntin3l8/mullion-session-manager/issues/3652)) ([8160c07](https://github.com/s3ntin3l8/mullion-session-manager/commit/8160c07269bd32fc812b231c2905f40bcad06459))
+* **tasks:** push an approved head onto a reviewing task's existing PR ([#3665](https://github.com/s3ntin3l8/mullion-session-manager/issues/3665)) ([075ca4d](https://github.com/s3ntin3l8/mullion-session-manager/commit/075ca4dc892ab735f4af48416cbea288b062b9c8))
+* **tasks:** recover a head whose only workflow runs were cancelled ([#3655](https://github.com/s3ntin3l8/mullion-session-manager/issues/3655)) ([8a3f58e](https://github.com/s3ntin3l8/mullion-session-manager/commit/8a3f58e93d91e976ebba25c951d0fafee1522cac)), closes [#3609](https://github.com/s3ntin3l8/mullion-session-manager/issues/3609)
+* **tasks:** stop issues and reviews from requiring PR-description items a worker can't deliver ([#3675](https://github.com/s3ntin3l8/mullion-session-manager/issues/3675)) ([16bdbb1](https://github.com/s3ntin3l8/mullion-session-manager/commit/16bdbb1a844c11e336eb819ffc3a598b26a778d4))
+* **tasks:** the placement preview names the retry's host for a failed task that resumes its branch ([e13c15c](https://github.com/s3ntin3l8/mullion-session-manager/commit/e13c15c5acdbba7f9df45626b9bf7486108b7d5d))
+* **worktrees:** a remote dock start lists the host's own branches and reports git's error ([#3626](https://github.com/s3ntin3l8/mullion-session-manager/issues/3626)) ([4265504](https://github.com/s3ntin3l8/mullion-session-manager/commit/4265504e3b5cbe2943a513653f31ebb7e6b1f655))
+
 ## [0.3.71](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.70...v0.3.71) (2026-11-29)
 
 
