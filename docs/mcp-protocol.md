@@ -24,13 +24,12 @@ The evidence is below, and trimmed wire transcripts are in the
   [what the server speaks](#what-the-server-speaks-today-and-why) and
   [what was observed against the real CLIs](#dual-era-verified-against-the-real-clis)
   are below.
-- **Tasks: conditional go.** The server-side surface is small and was proven
-  against the extension's own schemas, with stateless task ids. The spike's
-  unauthenticated probes declared no tasks extension, but an authenticated,
-  interactive Claude Code 2.1.331 does (see the verification section). The
-  tasks path is still gated per request on the client's declared
-  capability, and the blocking wait stays as the fallback. Follow-up: [#3641](https://github.com/s3ntin3l8/mullion-session-manager/issues/3641),
-  blocked by the dual-era issue.
+- **Tasks: go, and shipped** for `wait_for_session` and `wait_for_review`
+  ([#3641](https://github.com/s3ntin3l8/mullion-session-manager/issues/3641)).
+  The path is gated per request on the client's declared capability, and the
+  blocking wait stays the fallback. An interactive, logged-in Claude Code
+  2.1.331 declares the extension and was run against it; see
+  [Tasks, as shipped](#tasks-as-shipped).
 - **Skills over MCP: not now.** The reasons and the conditions for revisiting
   are [below](#skills-over-mcp-not-now).
 
@@ -383,6 +382,107 @@ within the last week may stay on the legacy handshake until that lapses. That
 is harmless, since both eras work, and this was not observed either way.
 Revisit if a host is seen staying on legacy for good.
 
+## Tasks, as shipped
+
+`src/mcp/tasks.mjs` (pure, unit-tested) and the `tasks/*` cases in
+`server.mjs`. Only `wait_for_session` and `wait_for_review` are
+task-eligible.
+
+- **When.** A modern request whose `clientCapabilities.extensions` carries
+  `io.modelcontextprotocol/tasks`, for an eligible tool, while the process
+  holds fewer than 16 live tasks. Otherwise the call blocks, as before. The
+  legacy era answers `tasks/*` with `-32601`. `server/discover` advertises
+  `extensions: {"io.modelcontextprotocol/tasks": {}}`.
+- **Grace first.** `tools/call` starts the wait and gives it 1.5 s. A bad
+  argument, a refusal (403) or an answer that is already there (a landed
+  review, a child already done) comes back as the plain result. Anything
+  still waiting becomes `{resultType: "task", taskId, status: "working",
+createdAt, lastUpdatedAt, ttlMs: null, pollIntervalMs: 10000}`.
+- **The wait is held, not re-issued.** The task's tool call runs **once**,
+  with the task's whole timeout (the long default, 900 s or 1500 s, on any
+  host: a task holds no JSON-RPC call open, so a client's per-call cap does
+  not apply). `tasks/get` waits at most 5 s on that call's outcome, then
+  answers `working`. This departs from #3641's first sketch (a short
+  `reviews.wait` per poll) on purpose: every `reviews.wait` starts by
+  resolving its target, which is a GitHub/Hermes read unless the caller names
+  a run this Mullion dispatched, and a run adopted from the repository's own
+  workflow lives only while something waits on it. One held wait reads
+  GitHub once, at the start, and its ticks are in memory, exactly as the
+  blocking tool's are.
+- **Stateless ids, the held wait as a cache.** `taskId` is
+  `mt1.<base64url JSON>`: a tool code, the creation time and deadline (to
+  the second), a nonce, and the wait's arguments positionally. A `tasks/get`
+  for an id the process does not hold (the CLI restarted the server) rebuilds
+  the wait from the id, with what is left of the deadline, and at least one
+  second to read the status once. The id is **not signed**: the stdio
+  process only ever acts with its own session's token, and the backend
+  scope-checks every op (session scope waits only on its own children and on
+  review runs it may ask about), so a forged id buys nothing a direct tool
+  call would not. An id the server cannot read is `-32602`.
+- **128 characters.** Claude Code refuses a longer `taskId`: it rejects the
+  whole handle as malformed and cancels the task (observed: zod
+  `too_big, maximum 128` in its MCP log). A call whose arguments would not
+  fit (a `wait_for_review` naming a long repository and branch) gets a short
+  `mt1h.<nonce>` id that only this process can answer; after a restart its
+  poll answers `failed` with "call the tool again".
+- **Outcomes.** A settled wait is `completed`, and its `result` is the
+  `CallToolResult` the blocking call would have returned (with
+  `resultType: "complete"`), including a tool error (`isError: true`) and a
+  timeout (`timedOut: true`). `failed` is kept for the lost held id. Settled
+  outcomes and cancelled ids are kept for an hour (at most 64), so a repeated
+  `tasks/get` gets the same answer; after that a self-describing id rebuilds.
+  A held wait's rejection is caught when the wait starts, never left
+  unhandled.
+- **`tasks/cancel`** aborts the held call, which closes its one-shot
+  control-socket connection and ends the backend wait. It never stops the
+  child session or the review. The answer is `{resultType: "complete"}`,
+  and the next `tasks/get` says `cancelled`; a late outcome does not revive
+  it. Cancelling a completed task leaves it completed. **`tasks/update`**
+  acks: these tasks never ask for input.
+- **Bounds and races.** A `notifications/cancelled` for the `tools/call`
+  during the grace period stops the wait, and the call gets no answer. A
+  rebuild past the 16-task cap answers `failed` ("call the tool again")
+  instead of opening another backend wait. A `tasks/get` that a
+  `tasks/cancel` overtook answers `cancelled`, not the abort's error. The
+  held wait passes `task: true` to the tool's handler, so its own
+  normalisation keeps the task's timeout and skips a client per-call cap
+  (`MCP_TOOL_TIMEOUT`).
+- **A pruned outcome is not remembered.** Polling an `mt1.` id again after
+  its outcome was dropped (an hour, or 64 newer ones) rebuilds a wait whose
+  deadline has passed: one short read, which may say something different
+  from the original result. A client does not poll a completed task again.
+- **A restarted rebuild of a review wait without `run_id`** re-resolves "the
+  latest review of the PR", so it could attach to a newer run than the
+  original. It only happens when a new process polls an old id.
+
+**Against the real Claude Code** (2.1.331, interactive, logged in, Haiku 5.5,
+`--strict-mcp-config`, the real server behind a wire-logging wrapper, a fake
+control socket holding `sessions.wait`):
+
+- The first run failed: the id was ~150 characters, and Claude Code reported
+  "returned a malformed task handle" and sent `tasks/cancel` at once. Hence
+  the compact id and the 128 limit above. The schema tests had passed:
+  `ext-tasks`' schemas do not bound the id.
+- With the compact id (64 characters), `tools/call` answered a task after
+  the 1.5 s grace. Claude Code showed it as a background "MCP task" at once,
+  polled `tasks/get` every 10 s, and the backend saw one `sessions.wait`
+  (`timeoutMs: 900000`) for the whole run. When the socket answered, Claude
+  Code printed "MCP task … (mullion/wait_for_session) completed" and the
+  model replied with the marker from the result.
+- Stopping the task from Claude Code's task view (`x`) sent `tasks/cancel`;
+  the held control-socket connection closed, and no other op ran.
+- A refusal inside the grace period (the control socket unreachable) came
+  back as a plain tool error, not a task.
+- Claude Code's task view says the task "keeps running after you exit this
+  session". Here it does not: the wait dies with the stdio process. Nothing
+  is lost by that, because the child session and the review run on, and
+  the task's result is only a status read.
+
+opencode and agy also negotiate the modern era, but neither was seen to
+declare the extension, so they keep the blocking wait. opencode against the
+dual-era server is still unverified
+([#3709](https://github.com/s3ntin3l8/mullion-session-manager/issues/3709)).
+
 ## Decision: hand-rolled, dual-era, tasks gated per request
 
 **Hand-roll** under the spike's rule: Q2 fails, because the SDK provides
@@ -487,7 +587,9 @@ where its modern elicitation branch goes); #3641 needs #3649 and #3650 (the
    - Tests use `@modelcontextprotocol/client` (devDependency) in both eras,
      plus transcript fixtures for opencode's strict validation.
 2. **[#3641](https://github.com/s3ntin3l8/mullion-session-manager/issues/3641): feat(hooks): MCP tasks for wait_for_session and a new
-   wait_for_review, with stateless task ids.** The `wait_for_review` tool
+   wait_for_review, with stateless task ids.** Delivered; what shipped, and
+   where it departs from the sketch below, is
+   [Tasks, as shipped](#tasks-as-shipped). The `wait_for_review` tool
    itself is now #3649 (the `reviews.wait` control-socket op, with a wait
    tick that reads only the relay's in-memory run index), plus #3650 (it also
    waits on a review the repository's own workflow started). What remains

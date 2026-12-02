@@ -87,7 +87,9 @@ previous result's `eventSeq` as `--after-seq`/`afterSeq` to ignore a status
 you've already seen. In Claude Code, prefer one long wait (the MCP tool's
 default there is 15 minutes): a tool call still running after two minutes
 moves to the background and you are told when it settles, so you can keep
-working meanwhile. The other CLIs block on the call, so their default stays
+working meanwhile. Where Claude Code runs the wait as an MCP task, it moves to
+the background at once, and stopping that task stops only the waiting, never
+the child. The other CLIs block on the call, so their default stays
 short (50 s) and you call again on a timeout.
 
 To block until a child _prints_ something (a test summary, a marker you asked

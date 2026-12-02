@@ -23,6 +23,12 @@ function description(host, waitDefaultNote) {
   );
 }
 
+function validateRunId(args) {
+  if (args?.run_id !== undefined && (typeof args.run_id !== "string" || args.run_id === "")) {
+    throw new Error("run_id must be a non-empty string");
+  }
+}
+
 export function createWaitForReviewTool({ normalizeWaitArgs, waitDefaultNote, waitTimeoutProp }) {
   function waitForReviewDescription(host) {
     return description(host, waitDefaultNote);
@@ -55,10 +61,17 @@ export function createWaitForReviewTool({ normalizeWaitArgs, waitDefaultNote, wa
         timeoutSeconds: waitTimeoutProp,
       },
     },
+    // Answered as an MCP task where the client declares the extension
+    // (tasks.mjs): the task's whole timeout, without the per-call cap.
+    task: {
+      timeoutMs: (args, ctx) => {
+        validateRunId(args);
+        return normalizeWaitArgs(args, { ...ctx, task: true }, process.env, REVIEW_WAIT_DEFAULTS)
+          .timeoutMs;
+      },
+    },
     async handler(args, client, ctx) {
-      if (args?.run_id !== undefined && (typeof args.run_id !== "string" || args.run_id === "")) {
-        throw new Error("run_id must be a non-empty string");
-      }
+      validateRunId(args);
       const { timeoutMs } = normalizeWaitArgs(args, ctx, process.env, REVIEW_WAIT_DEFAULTS);
       const result = await client.waitForReview({
         runId: args?.run_id,

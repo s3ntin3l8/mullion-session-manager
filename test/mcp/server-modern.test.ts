@@ -3,6 +3,11 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { Client, type VersionNegotiationOptions } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
+  CancelTaskResultV2Schema,
+  CreateTaskResultV2Schema,
+  GetTaskResultV2Schema,
+} from "@modelcontextprotocol/ext-tasks/core/v2";
+import {
   ResponseReader,
   SERVER_PATH,
   fakeControlSocket,
@@ -78,7 +83,7 @@ describe("mcp/server.mjs, MCP 2026-07-28 (issue #3640)", () => {
       expect(reply.result).toMatchObject({
         resultType: "complete",
         supportedVersions: [MODERN],
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, extensions: { [`${META_KEY}/tasks`]: {} } },
         ttlMs: 0,
         cacheScope: "private",
         _meta: { [`${META_KEY}/serverInfo`]: { name: "mullion" } },
@@ -354,6 +359,132 @@ describe("mcp/server.mjs, MCP 2026-07-28 (issue #3640)", () => {
 
 // The SDK's own client as a second, independent implementation of the wire
 // protocol (docs/mcp-protocol.md: a devDependency only, never shipped).
+describe("mcp/server.mjs, the tasks extension (issue #3641)", () => {
+  let child: ChildProcessWithoutNullStreams | null = null;
+  let control: Awaited<ReturnType<typeof fakeControlSocket>> | null = null;
+  afterEach(() => {
+    child?.kill();
+    child = null;
+    control?.close();
+    control = null;
+  });
+
+  type TaskReply = {
+    id: number;
+    result?: {
+      resultType?: string;
+      taskId: string;
+      status?: string;
+      isError?: boolean;
+      content: Array<{ text: string }>;
+      result?: { resultType?: string; isError?: boolean; content: Array<{ text: string }> };
+    };
+    error?: { code: number; message: string };
+  };
+
+  const TASKS = { extensions: { [`${META_KEY}/tasks`]: {} } };
+
+  async function open(hold: string[] = ["sessions.wait"]) {
+    control = await fakeControlSocket(hold);
+    child = spawnServer({
+      MULLION_SOCKET_PATH: control.sock,
+      MULLION_HOOK_TOKEN: "t",
+      MULLION_MCP_HOST: "claude-code",
+    });
+    const reader = new ResponseReader(child);
+    const proc = child;
+    let nextId = 1;
+    return {
+      async call(method: string, params?: unknown): Promise<TaskReply> {
+        const id = nextId++;
+        send(proc, { jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
+        return (await reader.waitForId(id)) as TaskReply;
+      },
+    };
+  }
+
+  const waitCall = (capabilities: object = TASKS) => ({
+    name: "wait_for_session",
+    arguments: { sessionId: "5", afterSeq: 7 },
+    _meta: meta(capabilities),
+  });
+
+  it("hands out a task for a long wait, and completes it from the one held wait", async () => {
+    const server = await open();
+    const created = await server.call("tools/call", waitCall());
+    expect(created.result).toMatchObject({
+      resultType: "task",
+      status: "working",
+      pollIntervalMs: 10_000,
+      ttlMs: null,
+    });
+    expect(CreateTaskResultV2Schema.safeParse(created.result).success).toBe(true);
+    const taskId = created.result!.taskId;
+    // Claude Code refuses a longer id as a malformed handle.
+    expect(taskId.length).toBeLessThanOrEqual(128);
+    const wait = await control!.nextHeld();
+    // The task's whole default (Claude Code's 900 s), not a per-poll slice.
+    expect(wait.body).toMatchObject({ sessionId: "5", afterSeq: 7, timeoutMs: 900_000 });
+
+    const working = await server.call("tasks/get", { taskId, _meta: meta(TASKS) });
+    expect(working.result).toMatchObject({ resultType: "complete", status: "working", taskId });
+    expect(GetTaskResultV2Schema.safeParse(working.result).success).toBe(true);
+
+    wait.answer({ status: "finished", severity: "done", timedOut: false });
+    const done = await server.call("tasks/get", { taskId, _meta: meta(TASKS) });
+    expect(done.result).toMatchObject({
+      status: "completed",
+      result: { resultType: "complete", isError: false },
+    });
+    expect(JSON.parse(done.result!.result!.content[0].text)).toMatchObject({ status: "finished" });
+    expect(GetTaskResultV2Schema.safeParse(done.result).success).toBe(true);
+    // Polling never started another backend wait.
+    expect(control!.ops.filter((op) => op === "sessions.wait")).toHaveLength(1);
+  }, 20_000);
+
+  it("cancels the waiting only: the held connection closes, nothing is killed", async () => {
+    const server = await open();
+    const created = await server.call("tools/call", waitCall());
+    const taskId = created.result!.taskId;
+    const wait = await control!.nextHeld();
+    const cancelled = await server.call("tasks/cancel", { taskId, _meta: meta(TASKS) });
+    expect(cancelled.result).toMatchObject({ resultType: "complete" });
+    expect(CancelTaskResultV2Schema.safeParse(cancelled.result).success).toBe(true);
+    await wait.closed;
+    expect(control!.ops).toEqual(["sessions.wait"]);
+    const after = await server.call("tasks/get", { taskId, _meta: meta(TASKS) });
+    expect(after.result).toMatchObject({ status: "cancelled" });
+  });
+
+  it("answers directly, with no task, when the wait settles at once", async () => {
+    const server = await open([]);
+    const reply = await server.call("tools/call", waitCall());
+    expect(reply.result).toMatchObject({ resultType: "complete", isError: false });
+    expect(reply.result).not.toHaveProperty("taskId");
+  });
+
+  it("keeps the blocking wait for a client that does not declare tasks", async () => {
+    const server = await open();
+    const reply = server.call("tools/call", waitCall({}));
+    const wait = await control!.nextHeld();
+    wait.answer({ status: "finished", timedOut: false });
+    expect((await reply).result).toMatchObject({ resultType: "complete", isError: false });
+  });
+
+  it("refuses a task id it cannot read with -32602", async () => {
+    const server = await open();
+    const reply = await server.call("tasks/get", { taskId: "mt1.garbled", _meta: meta(TASKS) });
+    expect(reply.error).toMatchObject({ code: -32602 });
+  });
+
+  it("does not know tasks/* on the legacy era", async () => {
+    const server = await open();
+    await server.call("initialize", { protocolVersion: "2025-11-25", capabilities: {} });
+    const reply = await server.call("tasks/get", { taskId: "mt1.x" });
+    expect(reply.error).toMatchObject({ code: -32601 });
+  });
+});
+
 describe("mcp/server.mjs against the SDK client (issue #3640)", () => {
   async function connect(
     versionNegotiation: VersionNegotiationOptions | undefined,

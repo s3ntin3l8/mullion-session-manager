@@ -54,7 +54,10 @@ that launched it. `src/mcp/request-context.mjs` hands it to every tool call:
 Claude Code moves a main-conversation MCP call that is still running after two
 minutes to a background task and tells the agent when it settles, so there the
 wait tools default to one long wait (15 minutes) instead of a 50-second poll
-loop, and their descriptions say so. The server also honours
+loop, and their descriptions say so. Where the client declares the MCP tasks
+extension (an interactive, logged-in Claude Code does), `wait_for_session` and
+`wait_for_review` answer with a task handle the client polls instead
+(`src/mcp/tasks.mjs`, [`mcp-protocol.md`](mcp-protocol.md)). The server also honours
 `notifications/cancelled`: a cancelled wait closes its control-socket
 connection, which ends the server-side wait.
 

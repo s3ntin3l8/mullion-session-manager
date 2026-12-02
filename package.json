@@ -93,6 +93,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/ext-tasks": "^0.2.3",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.10",
     "@types/web-push": "^3.6.4",
