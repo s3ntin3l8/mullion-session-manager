@@ -225,7 +225,7 @@ describe("stampResult / discoverResult", () => {
   it("answers server/discover with the version, capabilities and instructions", () => {
     expect(discoverResult({ serverInfo, instructions: "use me" })).toEqual({
       supportedVersions: [MODERN_VERSION],
-      capabilities: { tools: {} },
+      capabilities: { tools: {}, extensions: { "io.modelcontextprotocol/tasks": {} } },
       instructions: "use me",
       resultType: "complete",
       ttlMs: 0,

@@ -98,18 +98,36 @@ export function spawnServer(env: NodeJS.ProcessEnv = {}): ChildProcessWithoutNul
   });
 }
 
+/** An op the fake control socket holds open until the test answers it. */
+export interface HeldOp {
+  op: string;
+  body: Record<string, unknown>;
+  answer: (result: unknown) => void;
+  /** Resolves when the peer closed the connection (e.g. a cancelled wait). */
+  closed: Promise<void>;
+}
+
 /** A fake Mullion control socket: answers every op and records which ones
- * ran, so a test can tell whether a destructive op actually happened. */
-export async function fakeControlSocket(): Promise<{
+ * ran, so a test can tell whether a destructive op actually happened. An op
+ * named in `hold` is not answered until the test calls its `answer`. */
+export async function fakeControlSocket(hold: string[] = []): Promise<{
   sock: string;
   ops: string[];
+  held: HeldOp[];
+  /** Resolves with the next held op (or one already held, not yet taken). */
+  nextHeld: () => Promise<HeldOp>;
   close: () => void;
 }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-control-"));
   const sock = path.join(dir, "c.sock");
   const ops: string[] = [];
+  const held: HeldOp[] = [];
+  let taken = 0;
+  const heldWaiters: Array<(h: HeldOp) => void> = [];
   const srv = net.createServer((c) => {
     let buf = "";
+    const closed = new Promise<void>((r) => c.on("close", () => r()));
+    c.on("error", () => {});
     c.on("data", (d) => {
       buf += d.toString();
       let nl;
@@ -118,9 +136,21 @@ export async function fakeControlSocket(): Promise<{
         buf = buf.slice(nl + 1);
         if (typeof msg.op !== "string") continue; // the handshake line
         ops.push(msg.op);
-        const result =
-          msg.op === "sessions.get" ? { id: 5, name: "worker", status: "active" } : { ok: true };
-        c.write(`${JSON.stringify({ id: msg.id, ok: true, status: 200, result })}\n`);
+        const write = (result: unknown) =>
+          c.write(`${JSON.stringify({ id: msg.id, ok: true, status: 200, result })}\n`);
+        if (hold.includes(msg.op)) {
+          const entry: HeldOp = { op: msg.op, body: msg.body ?? {}, answer: write, closed };
+          held.push(entry);
+          const waiter = heldWaiters.shift();
+          if (waiter) {
+            taken += 1;
+            waiter(entry);
+          }
+          continue;
+        }
+        write(
+          msg.op === "sessions.get" ? { id: 5, name: "worker", status: "active" } : { ok: true },
+        );
       }
     });
   });
@@ -128,6 +158,11 @@ export async function fakeControlSocket(): Promise<{
   return {
     sock,
     ops,
+    held,
+    nextHeld() {
+      if (taken < held.length) return Promise.resolve(held[taken++]);
+      return new Promise((r) => heldWaiters.push(r));
+    },
     close() {
       srv.close();
       fs.rmSync(dir, { recursive: true, force: true });

@@ -52,6 +52,10 @@
 //   `cacheScope`. The server never writes a request to stdout: a question for
 //   the human ends the tool call with an `input_required` result, and the
 //   client retries the same `tools/call` with `inputResponses` (confirm.mjs).
+// - Modern era, tasks extension (tasks.mjs): a long wait called by a client
+//   that declares `io.modelcontextprotocol/tasks` answers `resultType: "task"`,
+//   and `tasks/get` / `tasks/cancel` / `tasks/update` serve the handle. On the
+//   legacy era those methods stay unknown (-32601).
 
 import { MullionClient } from "./client.mjs";
 import { TOOLS, serverInstructions, toolDescription } from "./tools.mjs";
@@ -65,6 +69,7 @@ import {
   negotiateLegacyVersion,
   stampResult,
 } from "./protocol.mjs";
+import { TaskIdError, callToolResult, createTaskRunner, errorResult } from "./tasks.mjs";
 
 const SERVER_INFO = { name: "mullion", version: "0.1.0" };
 
@@ -110,6 +115,7 @@ const session = {
 // progress notifications and server-initiated requests such as elicitation).
 const inflight = new Map();
 const context = createRequestContext({ send, env: process.env });
+const tasks = createTaskRunner({ tools: TOOLS, client, host: context.host });
 
 async function handleToolsCall(id, params, claim) {
   const done = (result) => respondResult(id, "tools/call", result, claim);
@@ -119,6 +125,13 @@ async function handleToolsCall(id, params, claim) {
       content: [{ type: "text", text: `Unknown tool: ${params?.name}` }],
       isError: true,
     });
+    return;
+  }
+  // A long wait for a client that takes tasks: a handle to poll, not a call
+  // held open. The wait is the task's, not this request's (no inflight entry:
+  // a late `notifications/cancelled` for this id must not end it).
+  if (claim && tasks.accepts(tool, claim)) {
+    done(await tasks.call(tool, params?.arguments ?? {}));
     return;
   }
   const controller = new AbortController();
@@ -147,13 +160,7 @@ async function handleToolsCall(id, params, claim) {
     // receiver SHOULD NOT reply), whether the handler noticed the abort or
     // finished anyway.
     if (controller.signal.aborted) return;
-    if (result && typeof result === "object" && Array.isArray(result.content)) {
-      done({ content: result.content, isError: false });
-    } else if (typeof result === "string") {
-      done({ content: [{ type: "text", text: result }], isError: false });
-    } else {
-      throw new Error(`tool ${tool.name} returned neither a string nor { content: [...] }`);
-    }
+    done(callToolResult(result, tool.name));
   } catch (err) {
     if (controller.signal.aborted) return;
     if (err instanceof InputRequired) {
@@ -165,13 +172,30 @@ async function handleToolsCall(id, params, claim) {
       });
       return;
     }
-    done({
-      content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
-      isError: true,
-    });
+    done(errorResult(err));
   } finally {
     ctx.dispose();
     inflight.delete(id);
+  }
+}
+
+/** `tasks/*`, the tasks extension's methods: modern era only. */
+async function handleTasks(id, method, params, claim) {
+  if (!claim) {
+    respondError(id, -32601, `Method not found: ${method}`);
+    return;
+  }
+  try {
+    const result =
+      method === "tasks/get"
+        ? await tasks.get(params?.taskId)
+        : method === "tasks/cancel"
+          ? tasks.cancel(params?.taskId)
+          : tasks.update(params?.taskId);
+    respondResult(id, method, result, claim);
+  } catch (err) {
+    if (err instanceof TaskIdError) respondError(id, -32602, err.message);
+    else respondError(id, -32603, err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -249,6 +273,11 @@ async function handleMessage(message) {
       return;
     case "tools/call":
       if (!isNotification) await handleToolsCall(id, params, claim);
+      return;
+    case "tasks/get":
+    case "tasks/cancel":
+    case "tasks/update":
+      if (!isNotification) await handleTasks(id, method, params, claim);
       return;
     default:
       // Unsupported methods (resources/*, prompts/*, ...) — this server

@@ -510,6 +510,9 @@ blocks until the review lands and returns its verdict and text, so you do not
 have to guess when to look. On Claude Code its default timeout is 1500 s: a
 call still running after two minutes moves to the background and you are told
 when it settles, so call it once right after `request_review` and keep working.
+Where Claude Code runs it as an MCP task (it does in an interactive, logged-in
+session), it moves to the background at once; stopping that task stops only
+the waiting, never the review.
 Elsewhere the default is 50 s (the CLI's 600 s); on `timedOut: true` call it
 again, unless it says Mullion cannot see the review land — then check
 `review_status` once instead. It ends early with `failed` (the run finished

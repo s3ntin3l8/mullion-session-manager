@@ -27,6 +27,7 @@
 // cannot see), so everything with a branch in it lives here.
 
 import crypto from "node:crypto";
+import { TASKS_EXTENSION } from "./tasks.mjs";
 
 export const MODERN_VERSION = "2026-07-28";
 /** Versions answered through `initialize`, newest first. Codex asks for the
@@ -187,7 +188,9 @@ export function discoverResult({ serverInfo, instructions }) {
     "server/discover",
     {
       supportedVersions: [MODERN_VERSION],
-      capabilities: { tools: {} },
+      // The tasks extension (tasks.mjs): the long waits answer a client that
+      // declares it with a task to poll instead of a call held open.
+      capabilities: { tools: {}, extensions: { [TASKS_EXTENSION]: {} } },
       ...(instructions ? { instructions } : {}),
     },
     { serverInfo },

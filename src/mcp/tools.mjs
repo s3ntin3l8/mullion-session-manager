@@ -401,7 +401,8 @@ export function waitDefaultNote(
   return backgroundsLongCalls(host)
     ? `The default timeout is ${limit(longSeconds)}s (max ${max}): prefer one long ` +
         "call to repeated short ones — in the main conversation a call still running after two " +
-        "minutes moves to the background and you are told when it settles, so keep working " +
+        "minutes (or at once, where it runs as an MCP task) moves to the background and you are " +
+        "told when it settles, so keep working " +
         `meanwhile. On timedOut:true ${again}.${capNote}`
     : `The default timeout is ${limit(shortSeconds)}s so it fits an MCP tool-call budget: ` +
         `on timedOut:true ${again === "call it again" ? "just call it again" : again}.${capNote}`;
@@ -442,7 +443,8 @@ export function normalizeWaitArgs(
   env = process.env,
   { longSeconds = LONG_WAIT_DEFAULT_SECONDS, shortSeconds = WAIT_DEFAULT_SECONDS } = {},
 ) {
-  const fallback = backgroundsLongCalls(ctx?.host) ? longSeconds : shortSeconds;
+  // A task (tasks.mjs) holds no call open, so it gets the long default too.
+  const fallback = ctx?.longCalls || backgroundsLongCalls(ctx?.host) ? longSeconds : shortSeconds;
   const seconds = typeof args?.timeoutSeconds === "number" ? args.timeoutSeconds : fallback;
   if (!Number.isFinite(seconds) || seconds <= 0) {
     throw new Error("timeoutSeconds must be a positive number");
@@ -466,6 +468,20 @@ function waitForSessionDescription(host) {
     `list_child_sessions. ${waitDefaultNote(host)} Pass the previous result's eventSeq as afterSeq ` +
     "to ignore a status you've already seen. Session scope may only wait on its own children."
   );
+}
+
+function validateWaitForSessionArgs(args) {
+  if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
+    throw new Error("sessionId is required");
+  }
+  // Same local check as the CLI's --after-seq (saves a round trip and the
+  // server's raw 400).
+  if (
+    args.afterSeq !== undefined &&
+    (typeof args.afterSeq !== "number" || !Number.isInteger(args.afterSeq) || args.afterSeq < 0)
+  ) {
+    throw new Error("afterSeq must be a non-negative integer");
+  }
 }
 
 const waitForSession = {
@@ -492,19 +508,17 @@ const waitForSession = {
       },
     },
   },
+  // Answered as an MCP task where the client declares the extension
+  // (tasks.mjs): the task's whole timeout, without the per-call cap.
+  task: {
+    timeoutMs: (args, ctx) => {
+      validateWaitForSessionArgs(args);
+      return normalizeWaitArgs(args, { ...ctx, longCalls: true }, {}).timeoutMs;
+    },
+  },
   async handler(args, client, ctx) {
-    if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
-      throw new Error("sessionId is required");
-    }
+    validateWaitForSessionArgs(args);
     const { until, timeoutMs } = normalizeWaitArgs(args, ctx);
-    // Same local check as the CLI's --after-seq (saves a round trip and the
-    // server's raw 400).
-    if (
-      args.afterSeq !== undefined &&
-      (typeof args.afterSeq !== "number" || !Number.isInteger(args.afterSeq) || args.afterSeq < 0)
-    ) {
-      throw new Error("afterSeq must be a non-negative integer");
-    }
     const result = await client.waitForSession({
       sessionId: args.sessionId,
       until,
