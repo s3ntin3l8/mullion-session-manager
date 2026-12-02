@@ -1103,15 +1103,13 @@ export function openDevicePanel(api: DockviewApi, device: Device, layout: Layout
 }
 
 // Phase 6 (6.5/#218) — opens (or focuses) a task's detail panel
-// (TaskDetail.tsx) as a dockview panel. Since the Kanban/TaskPanel merge,
-// task detail normally opens as an inline drawer inside UnifiedBoard.tsx
-// instead (TaskDetail.tsx renders standalone there, with no panel involved)
-// — this function's only current callers are its own tests, and the
-// "task-detail" dockview component it targets stays registered so an
-// already-saved workspace layout referencing a `task-detail-<id>` panel id
-// still restores correctly (same "opaque blob" concern as
-// TasksPanelRedirect.tsx's own header comment). Kept exported as a ready
-// building block for a future "pop this drawer out to a panel" action.
+// (TaskDetail.tsx) as a dockview panel. The normal surface is the right
+// sidebar (TaskDetailView). This remains the desktop "pop out to a docked
+// panel" opener (usePanelOpener's onOpenTask, #3011). A *restored* panel of
+// this kind is not left on screen: closeLegacyPanels closes it before it
+// mounts and the restore opens that task in the sidebar instead (#2963).
+// The component key stays registered either way — an unregistered kind makes
+// fromJSON drop the whole layout, not just this panel.
 export function openTaskDetailPanel(api: DockviewApi, task: Task, layout: LayoutContext): void {
   openOrFocusPanel(
     api,
@@ -1404,6 +1402,10 @@ const LEGACY_PANEL_IDS = ["tasks"] as const;
 //  - `project-hub` and the five setup panels it once replaced: the retired
 //    Project panel (#3406), whose editors are the Project settings dialog now
 //    and Skills a drill-in of the sidebar's Project view (ProjectPanelRedirect.tsx).
+// `task-detail` is swept too (#2963) but not listed here: its params carry a
+// task id, not a project id, and the component is still the real TaskDetail
+// for an explicit pop-out. A restored one is closed before it mounts; the
+// third callback tells the restore which task to open in the sidebar.
 const LEGACY_PANEL_KINDS = [
   "git",
   "github",
@@ -1414,6 +1416,20 @@ const LEGACY_PANEL_KINDS = [
   "dock-config",
   "skills",
 ] as const;
+
+const TASK_DETAIL_ID_RE = /^task-detail-(\d+)$/;
+
+// The task a restored `task-detail` panel was showing. Params win (that is
+// what the panel renders); the id is the fallback for a blob that named the
+// panel but dropped params. Anything else is closed and not opened.
+function restoredTaskDetailId(panel: { id: string; params?: object }): number | null {
+  const raw = (panel.params as { taskId?: unknown } | undefined)?.taskId;
+  if (typeof raw === "number" && Number.isInteger(raw) && raw > 0) return raw;
+  const match = TASK_DETAIL_ID_RE.exec(panel.id);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return parsed > 0 ? parsed : null;
+}
 
 const PROJECT_PANEL_ID_RE =
   /^(?:project-hub|file-editor|agent-rules|project-briefing|project-setup|dock-config|skills)-(\d+)$/;
@@ -1445,13 +1461,27 @@ export function staleProjectPanelIds(
 // closes the panel before its redirect stub could ever mount — this callback
 // is how the restore still lands the user where the panel went (the caller
 // decides which kinds open anything).
+//
+// `onRetiredTaskDetail` is the same for a restored `task-detail-<id>` panel
+// (#2963): `taskId` when one can be read, and whether that panel was the
+// active one (several of them share a single sidebar slot; the caller opens
+// one). The panel is still closed when the id cannot be read.
 export function closeLegacyPanels(
   api: DockviewApi,
   onRetiredPanel?: (kind: string, projectId: number | undefined) => void,
+  onRetiredTaskDetail?: (taskId: number, active: boolean) => void,
 ): boolean {
   let closed = false;
   for (const panel of [...api.panels]) {
     const kind = panel.api.component;
+    if (kind === "task-detail") {
+      const taskId = restoredTaskDetailId(panel);
+      const active = panel.api.isActive === true;
+      panel.api.close();
+      closed = true;
+      if (taskId !== null) onRetiredTaskDetail?.(taskId, active);
+      continue;
+    }
     if ((LEGACY_PANEL_KINDS as readonly string[]).includes(kind)) {
       const projectId = (panel.params as { projectId?: number } | undefined)?.projectId;
       panel.api.close();

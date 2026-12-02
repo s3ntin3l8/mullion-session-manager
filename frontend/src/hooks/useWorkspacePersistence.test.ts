@@ -10,6 +10,7 @@ import type { Workspace } from "../api/index.js";
 // directly, no selector).
 const saveWorkspaceLayout = vi.fn().mockResolvedValue(undefined);
 const openRightSidebarView = vi.fn();
+const openRightSidebarTask = vi.fn();
 let sessions: Array<{
   id: number;
   status: string;
@@ -52,6 +53,7 @@ function storeState() {
     devicesLoaded,
     saveWorkspaceLayout,
     openRightSidebarView,
+    openRightSidebarTask,
     settings: { layoutMode },
   };
 }
@@ -546,6 +548,90 @@ describe("useWorkspacePersistence", () => {
 
     expect(stale.api.close).toHaveBeenCalledTimes(1);
     expect(openRightSidebarView).not.toHaveBeenCalled();
+  });
+
+  // #2963 — a restored task-detail panel is the old dock screen. Close every
+  // one and open a single sidebar task: the active panel, otherwise the first.
+  it("sweeps restored task-detail panels and opens the active task in the sidebar", () => {
+    vi.useFakeTimers();
+    openRightSidebarTask.mockClear();
+    openRightSidebarView.mockClear();
+    const { api, addPanel } = makeMockApi();
+    const first = addPanel("task-detail-3", { taskId: 3 });
+    const active = addPanel("task-detail-8", { taskId: 8 });
+    (first.api as unknown as { component: string }).component = "task-detail";
+    (active.api as unknown as { component: string; isActive: boolean }).component = "task-detail";
+    (active.api as unknown as { isActive: boolean }).isActive = true;
+
+    renderHook(() =>
+      useWorkspacePersistence({
+        dockviewApi: api,
+        activeWorkspaceId: 1,
+        workspaces: [makeWorkspace()],
+        layoutTier: "desktop",
+        setPanelsVersion: makeSetPanelsVersion(),
+      }),
+    );
+
+    expect(first.api.close).toHaveBeenCalledTimes(1);
+    expect(active.api.close).toHaveBeenCalledTimes(1);
+    expect(openRightSidebarTask).toHaveBeenCalledTimes(1);
+    expect(openRightSidebarTask).toHaveBeenCalledWith(8);
+    expect(openRightSidebarView).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(0);
+    vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+    expect(saveWorkspaceLayout).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the first restored task-detail when none of them is active", () => {
+    vi.useFakeTimers();
+    openRightSidebarTask.mockClear();
+    const { api, addPanel } = makeMockApi();
+    const first = addPanel("task-detail-3", { taskId: 3 });
+    const second = addPanel("task-detail-8");
+    (first.api as unknown as { component: string }).component = "task-detail";
+    (second.api as unknown as { component: string }).component = "task-detail";
+
+    renderHook(() =>
+      useWorkspacePersistence({
+        dockviewApi: api,
+        activeWorkspaceId: 1,
+        workspaces: [makeWorkspace()],
+        layoutTier: "desktop",
+        setPanelsVersion: makeSetPanelsVersion(),
+      }),
+    );
+
+    expect(first.api.close).toHaveBeenCalledTimes(1);
+    expect(second.api.close).toHaveBeenCalledTimes(1);
+    expect(openRightSidebarTask).toHaveBeenCalledTimes(1);
+    expect(openRightSidebarTask).toHaveBeenCalledWith(3);
+  });
+
+  it("opens the restored task even when a retired git panel is swept in the same layout", () => {
+    vi.useFakeTimers();
+    openRightSidebarTask.mockClear();
+    openRightSidebarView.mockClear();
+    const { api, addPanel } = makeMockApi();
+    const git = addPanel("git-3", { projectId: 3 });
+    const task = addPanel("task-detail-8", { taskId: 8 });
+    (git.api as unknown as { component: string }).component = "git";
+    (task.api as unknown as { component: string }).component = "task-detail";
+
+    renderHook(() =>
+      useWorkspacePersistence({
+        dockviewApi: api,
+        activeWorkspaceId: 1,
+        workspaces: [makeWorkspace()],
+        layoutTier: "desktop",
+        setPanelsVersion: makeSetPanelsVersion(),
+      }),
+    );
+
+    expect(git.api.close).toHaveBeenCalledTimes(1);
+    expect(task.api.close).toHaveBeenCalledTimes(1);
+    expect(openRightSidebarView).toHaveBeenCalledWith("git", 3);
+    expect(openRightSidebarTask).toHaveBeenCalledWith(8);
   });
 
   it("does not touch the layout or schedule a save when no legacy project panel is restored", () => {

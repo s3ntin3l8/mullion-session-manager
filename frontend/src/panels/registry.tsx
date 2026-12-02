@@ -590,10 +590,11 @@ function TasksPanelRedirectWrapper(props: IDockviewPanelProps<Record<string, nev
 
 // Same reasoning as GitHubPanelWrapper above. Resolves onOpenSession via
 // props.containerApi rather than needing App()'s own onOpenSession closure
-// threaded down. Kept registered (see TasksPanelRedirectWrapper above) even
-// though task detail now normally opens as an inline drawer inside
-// UnifiedBoard.tsx — a saved workspace layout can still contain a
-// `task-detail-<id>` panel id.
+// threaded down. Still renders TaskDetail: the desktop pop-out
+// (usePanelOpener's onOpenTask) opens a fresh panel of this kind on purpose.
+// A *restored* `task-detail-<id>` never gets here — closeLegacyPanels closes
+// it during restore and opens the task in the sidebar (#2963). The key stays
+// registered so fromJSON does not throw the whole layout away.
 function TaskDetailWrapper(props: IDockviewPanelProps<TaskDetailParams>) {
   const [resetKey, resetPanel] = useResetKey();
   const projects = useDashboardStore((s) => s.projects);
