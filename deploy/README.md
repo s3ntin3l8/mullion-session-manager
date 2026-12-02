@@ -20,7 +20,7 @@ applied by anything in this repo or its CI. `install.sh` and
   `current`, so later updates need no changes there). Run once per host;
   updates after that go through the in-app "Update now" button instead (see
   below). Accepts `--role primary` (default) or `--role agent`, and `--no-systemd`
-  (or `MULLION_SKIP_SYSTEMD=1`) to skip installing/reloading the systemd unit.
+  (or `MULLION_SKIP_SYSTEMD`, same truthy rules as the other flags) to skip installing/reloading the systemd unit.
 - `mullion.service` — `systemd --user` unit template that `install.sh`
   (`--role primary`) fills in and installs; runs `node dist/server.js` with
   `WorkingDirectory` set to the `current` symlink below.
@@ -650,11 +650,13 @@ checkout — the checkout was only ever needed to get `install.sh` and
 
 ### Skipping systemd unit installation
 
-If you run inside containers, test scratchpads, or manage the systemd service independently (e.g. via Ansible), pass `--no-systemd` or set `MULLION_SKIP_SYSTEMD=1`:
+If you run inside containers, test scratchpads, or manage the systemd service independently (e.g. via Ansible), pass `--no-systemd` or set `MULLION_SKIP_SYSTEMD`:
 
 ```sh
 ./deploy/install.sh --no-systemd ~/opt/mullion
 ```
+
+`MULLION_SKIP_SYSTEMD` follows the same truthy rules as the other install flags: the value is trimmed and case-folded, and `1`/`true`/`yes`/`on` skip the service (a YAML boolean templated by Ansible/Jinja arrives as `True`, not `true`). An unrecognised value is treated as off and warns, so the unit is still installed. An explicit `0`/`false`/`no`/`off` also still installs, without a warning.
 
 This installs the release package, node_modules, and `.env`, but skips writing `~/.config/systemd/user/` and invoking `systemctl`. On macOS the same flag skips writing `~/Library/LaunchAgents/` and invoking `launchctl`.
 

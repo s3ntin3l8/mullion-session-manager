@@ -30,7 +30,8 @@
 #   --no-systemd  skip installing/reloading the systemd --user service unit
 #                 (useful for sandboxes, tests, containers, or when systemd
 #                 is managed externally). Can also be enabled via
-#                 MULLION_SKIP_SYSTEMD=1 or MULLION_SKIP_SYSTEMD=true.
+#                 MULLION_SKIP_SYSTEMD (1, true, yes or on — any case,
+#                 trimmed). An unrecognised value warns and still installs.
 #   mullion-home  absolute (or relative, resolved to absolute) path to the
 #                 install root — parent of releases/, current, data/, .env.
 #                 e.g. ~/opt/mullion
@@ -57,6 +58,63 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../scripts/portable.sh
 . "$SCRIPT_DIR/../scripts/portable.sh"
 
+# trim_value VALUE — VALUE without its surrounding whitespace.
+#
+# Hermes review, PR #529 (fifth round): src/app.ts checks `.trim() !== ""`,
+# not just non-empty — a whitespace-only value (e.g. a stray space from a
+# templating bug) would pass a plain `[ -n ]` check but still fail app.ts's
+# own check at boot. Hoisted above the role branches below (was previously
+# defined only inside the agent branch) — issue #1458 needs the same check
+# for the primary branch's own auth-completeness warning.
+trim_value() {
+  local v="${1:-}"
+  while [[ "$v" == [[:space:]]* ]]; do v="${v#[[:space:]]}"; done
+  while [[ "$v" == *[[:space:]] ]]; do v="${v%[[:space:]]}"; done
+  printf '%s' "$v"
+}
+
+# is_blank VALUE — true when VALUE is empty or only whitespace (the check
+# src/app.ts's own `.trim() !== ""` makes).
+is_blank() {
+  [ -z "$(trim_value "${1:-}")" ]
+}
+
+# truthy_flag FLAG VALUE [CONSEQUENCE] — true when VALUE is a recognised
+# truthy spelling of FLAG, false when it is a recognised "off" spelling (or
+# is unset). An unrecognised value warns and counts as off.
+#
+# The caller is not always a shell: Ansible/Jinja renders a YAML boolean as
+# `True` (not `true`), an operator may write `TRUE`, `yes` or `on`, and a
+# templating bug can leave a stray space around the value. Before this
+# helper each of these flags compared ONE exact string, so every other
+# spelling silently took the "off" branch — a role that templated
+# `mullion_pairing_force: true` looked like it had worked while the flag
+# stayed off, and a role that templated `mullion_pairing_code_stdin: true`
+# never read the code it piped in.
+truthy_flag() {
+  local flag="${1:-}" raw="${2:-}" consequence="${3:-}" value
+  # Trim the surrounding whitespace (a stray space from a templating bug
+  # must not decide the flag), then fold the case so `True` and `TRUE` mean
+  # what `true` means.
+  value="$(printf '%s' "$(trim_value "$raw")" | tr '[:upper:]' '[:lower:]')"
+  case "$value" in
+    # Truthy: the spellings Ansible/Jinja and YAML 1.1 accept for a boolean
+    # true (a YAML `true` reaches a shell as "True", not "true").
+    1 | true | yes | on) return 0 ;;
+    # An explicit "off" (and the unset default) — recognised, so it is not
+    # worth a warning.
+    "" | 0 | false | no | off) return 1 ;;
+  esac
+  # Unrecognised: say so instead of silently ignoring what the caller
+  # asked for.
+  if [ -n "$consequence" ]; then
+    echo "WARNING: $flag='$raw' is not a recognised value (use 1, true, yes or on) — it is treated as off, so $consequence." >&2
+  else
+    echo "WARNING: $flag='$raw' is not a recognised value (use 1, true, yes or on) — it is treated as off." >&2
+  fi
+  return 1
+}
+
 usage() {
   echo "usage: deploy/install.sh [--role primary|agent] [--no-systemd] <mullion-home> [owner/repo]" >&2
 }
@@ -66,7 +124,10 @@ ROLE="primary"
 # what it skips is now "the service": the systemd --user unit on Linux, the
 # launchd agent job on macOS (issue #1718).
 SKIP_SERVICE=false
-if [ "${MULLION_SKIP_SYSTEMD:-}" = "1" ] || [ "${MULLION_SKIP_SYSTEMD:-}" = "true" ]; then
+# Issue #3505 — the same truthy rules as the other install flags. The helper
+# is defined above this read: it used to live further down, so only the exact
+# strings "1" and "true" were recognised and a YAML `True` still installed.
+if truthy_flag MULLION_SKIP_SYSTEMD "${MULLION_SKIP_SYSTEMD:-}" "the systemd unit is still installed"; then
   SKIP_SERVICE=true
 fi
 POSITIONAL=()
@@ -226,63 +287,6 @@ fi
 
 # Matches self-update.sh's own NPM_CI_TIMEOUT_SECONDS.
 NPM_CI_TIMEOUT_SECONDS=600
-
-# trim_value VALUE — VALUE without its surrounding whitespace.
-#
-# Hermes review, PR #529 (fifth round): src/app.ts checks `.trim() !== ""`,
-# not just non-empty — a whitespace-only value (e.g. a stray space from a
-# templating bug) would pass a plain `[ -n ]` check but still fail app.ts's
-# own check at boot. Hoisted above the role branches below (was previously
-# defined only inside the agent branch) — issue #1458 needs the same check
-# for the primary branch's own auth-completeness warning.
-trim_value() {
-  local v="${1:-}"
-  while [[ "$v" == [[:space:]]* ]]; do v="${v#[[:space:]]}"; done
-  while [[ "$v" == *[[:space:]] ]]; do v="${v%[[:space:]]}"; done
-  printf '%s' "$v"
-}
-
-# is_blank VALUE — true when VALUE is empty or only whitespace (the check
-# src/app.ts's own `.trim() !== ""` makes).
-is_blank() {
-  [ -z "$(trim_value "${1:-}")" ]
-}
-
-# truthy_flag FLAG VALUE [CONSEQUENCE] — true when VALUE is a recognised
-# truthy spelling of FLAG, false when it is a recognised "off" spelling (or
-# is unset). An unrecognised value warns and counts as off.
-#
-# The caller is not always a shell: Ansible/Jinja renders a YAML boolean as
-# `True` (not `true`), an operator may write `TRUE`, `yes` or `on`, and a
-# templating bug can leave a stray space around the value. Before this
-# helper each of these flags compared ONE exact string, so every other
-# spelling silently took the "off" branch — a role that templated
-# `mullion_pairing_force: true` looked like it had worked while the flag
-# stayed off, and a role that templated `mullion_pairing_code_stdin: true`
-# never read the code it piped in.
-truthy_flag() {
-  local flag="${1:-}" raw="${2:-}" consequence="${3:-}" value
-  # Trim the surrounding whitespace (a stray space from a templating bug
-  # must not decide the flag), then fold the case so `True` and `TRUE` mean
-  # what `true` means.
-  value="$(printf '%s' "$(trim_value "$raw")" | tr '[:upper:]' '[:lower:]')"
-  case "$value" in
-    # Truthy: the spellings Ansible/Jinja and YAML 1.1 accept for a boolean
-    # true (a YAML `true` reaches a shell as "True", not "true").
-    1 | true | yes | on) return 0 ;;
-    # An explicit "off" (and the unset default) — recognised, so it is not
-    # worth a warning.
-    "" | 0 | false | no | off) return 1 ;;
-  esac
-  # Unrecognised: say so instead of silently ignoring what the caller
-  # asked for.
-  if [ -n "$consequence" ]; then
-    echo "WARNING: $flag='$raw' is not a recognised value (use 1, true, yes or on) — it is treated as off, so $consequence." >&2
-  else
-    echo "WARNING: $flag='$raw' is not a recognised value (use 1, true, yes or on) — it is treated as off." >&2
-  fi
-  return 1
-}
 
 # Issue #3577 — the agent-side enrollment-token bootstrap is gone. An old
 # Ansible role (or a caller) that still sets either variable must not break a
