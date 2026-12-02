@@ -153,6 +153,9 @@ interface GitHubIssueApiItem {
   // the real issues-list response, but typed optional defensively).
   parent_issue_url?: string | null;
   sub_issues_summary?: { total?: number; completed?: number };
+  // GitHub's issue status (a preview: Backlog, Todo, In progress, ...), on
+  // the same free ride. Absent where the repo doesn't have it.
+  status?: { category: string; name: string } | null;
 }
 
 interface GitHubRepoApiResponse {
@@ -595,6 +598,10 @@ export interface TaskIssue {
   // when the poll sourced this TaskIssue; a webhook-built one omits it,
   // same as dependencyCount.
   subIssues?: { total: number; completed: number };
+  // GitHub's issue status (task-issue-status.ts). `undefined` when the
+  // response didn't carry one: the repo has no issue statuses, or an older
+  // webhook payload.
+  planningStatus?: { category: string; name: string };
 }
 
 /**
@@ -675,6 +682,9 @@ export async function listLabeledIssues(
         item.sub_issues_summary.completed !== undefined
           ? { total: item.sub_issues_summary.total, completed: item.sub_issues_summary.completed }
           : undefined,
+      planningStatus: item.status
+        ? { category: item.status.category, name: item.status.name }
+        : undefined,
     }));
 }
 

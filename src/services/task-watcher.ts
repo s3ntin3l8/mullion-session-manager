@@ -26,6 +26,7 @@ import {
 } from "./task-state.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { isTrustedAuthor, resolveTrustedLogins } from "./task-trust.js";
+import { reconcileIssueStatus } from "./task-issue-status.js";
 import { proposalContentSha, type ProposalState } from "./task-proposal.js";
 import { stripFencedCode } from "./issue-body-directives.js";
 import {
@@ -854,6 +855,21 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         const ownBotLogin = await resolveOwnBotLogin(app);
         for (const issue of issues) {
           upsertIssueTask(app, projectId, issue, ownBotLogin);
+          // GitHub's issue status, both ways (task-issue-status.ts). Poll-only:
+          // a status change made on GitHub lands on the next tick.
+          if (issue.planningStatus) {
+            reconcileIssueStatus(
+              app,
+              projectId,
+              issue.number,
+              issue.planningStatus,
+              isTrustedAuthor(
+                issue.authorAssociation,
+                issue.authorLogin,
+                resolveTrustedLogins(app),
+              ),
+            );
+          }
         }
         openIssueNumbers = new Set(issues.map((i) => i.number));
         ownerIssueSets.set(key, openIssueNumbers);

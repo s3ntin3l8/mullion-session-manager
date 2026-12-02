@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `github_status_seen` text;

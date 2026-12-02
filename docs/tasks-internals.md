@@ -1536,6 +1536,44 @@ write, so a transient read hiccup recorded there would linger on the
 banner until some unrelated write happened to fire, long after the
 read-back problem itself resolved.
 
+### GitHub issue status
+
+GitHub's issue statuses (a preview: Backlog, Todo, In progress, In review,
+then Done / Not planned / Duplicate once closed) are kept in step with the
+task by `src/services/task-issue-status.ts`, next to the labels and comments
+above, which are unchanged.
+
+| Task                      | Issue status                   |
+| ------------------------- | ------------------------------ |
+| `backlog`                 | Backlog                        |
+| `ready`                   | Todo                           |
+| `claimed`, `in_progress`  | In progress                    |
+| `reviewing`               | In review                      |
+| `done`, PR awaiting merge | In review (left as it was)     |
+| `done`, issue closed      | Done (GitHub sets it on close) |
+| `failed`                  | left as it was                 |
+
+- **Mullion → GitHub** is a `registerTaskTransitionListener` listener, so
+  every path that moves a task is covered, with no call per call site. Writes
+  for one task run one at a time and use the task's status when they run, not
+  the transition that queued them. Each write is one GraphQL lookup (the
+  repo's `planningStatuses` and the issue's current status; ids differ per
+  repo) plus a `setIssueStatus` mutation when the status differs.
+- **GitHub → Mullion** is poll-only (the REST issue list carries `status`)
+  and narrow: moving an unclaimed issue between Backlog and Todo moves the
+  task between `backlog` and `ready`, like a board drag (`via:
+"github-issue-status"`). An untrusted author's issue never moves this way.
+  A change to any other status is written back over: Mullion owns the later
+  states.
+- **`tasks.githubStatusSeen`** is the echo guard: the status Mullion last
+  wrote or saw. Only a status that differs from it counts as a human's move,
+  so GitHub's default Backlog on a freshly imported issue never demotes its
+  `ready` task, and Mullion's own write is not read back as a move. Null
+  (never synced) means the observed status is GitHub's default, and Mullion
+  writes its own.
+- Best effort: a failure is logged, never recorded in `githubSyncError`. A
+  repo whose lookup fails or has no statuses is skipped for an hour.
+
 A third, narrower read-back exists purely for dependency freshness
 (`#667`): closing a labeled issue that has dependents (`issues`/`closed`,
 webhook or poll-driven) re-checks each dependent's blockers immediately via
