@@ -576,7 +576,7 @@ describe("useWorkspacePersistence", () => {
     expect(first.api.close).toHaveBeenCalledTimes(1);
     expect(active.api.close).toHaveBeenCalledTimes(1);
     expect(openRightSidebarTask).toHaveBeenCalledTimes(1);
-    expect(openRightSidebarTask).toHaveBeenCalledWith(8);
+    expect(openRightSidebarTask).toHaveBeenCalledWith(8, undefined, { persist: false });
     expect(openRightSidebarView).not.toHaveBeenCalled();
     vi.advanceTimersByTime(0);
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
@@ -605,7 +605,7 @@ describe("useWorkspacePersistence", () => {
     expect(first.api.close).toHaveBeenCalledTimes(1);
     expect(second.api.close).toHaveBeenCalledTimes(1);
     expect(openRightSidebarTask).toHaveBeenCalledTimes(1);
-    expect(openRightSidebarTask).toHaveBeenCalledWith(3);
+    expect(openRightSidebarTask).toHaveBeenCalledWith(3, undefined, { persist: false });
   });
 
   it("opens the restored task even when a retired git panel is swept in the same layout", () => {
@@ -631,7 +631,7 @@ describe("useWorkspacePersistence", () => {
     expect(git.api.close).toHaveBeenCalledTimes(1);
     expect(task.api.close).toHaveBeenCalledTimes(1);
     expect(openRightSidebarView).toHaveBeenCalledWith("git", 3);
-    expect(openRightSidebarTask).toHaveBeenCalledWith(8);
+    expect(openRightSidebarTask).toHaveBeenCalledWith(8, undefined, { persist: false });
   });
 
   it("does not touch the layout or schedule a save when no legacy project panel is restored", () => {

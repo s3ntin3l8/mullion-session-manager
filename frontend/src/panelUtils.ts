@@ -1102,20 +1102,16 @@ export function openDevicePanel(api: DockviewApi, device: Device, layout: Layout
   );
 }
 
-// Phase 6 (6.5/#218) — opens (or focuses) a task's detail panel
-// (TaskDetail.tsx) as a dockview panel. The normal surface is the right
-// sidebar (TaskDetailView). This remains the desktop "pop out to a docked
-// panel" opener (usePanelOpener's onOpenTask, #3011). A *restored* panel of
-// this kind is not left on screen: closeLegacyPanels closes it before it
-// mounts and the restore opens that task in the sidebar instead (#2963).
-// The component key stays registered either way — an unregistered kind makes
-// fromJSON drop the whole layout, not just this panel.
+// Desktop pop-out (#3011). Its own component key (`task-popout`) so a
+// workspace switch does not sweep it: closeLegacyPanels only retires the
+// legacy `task-detail` kind (#2963). A saved `task-detail-<id>` is closed
+// before it is ever painted, and that task opens in the sidebar.
 export function openTaskDetailPanel(api: DockviewApi, task: Task, layout: LayoutContext): void {
   openOrFocusPanel(
     api,
-    `task-detail-${task.id}`,
+    `task-popout-${task.id}`,
     {
-      component: "task-detail",
+      component: "task-popout",
       title: `Task: ${task.title}`,
       params: { taskId: task.id },
     },
@@ -1403,9 +1399,13 @@ const LEGACY_PANEL_IDS = ["tasks"] as const;
 //    Project panel (#3406), whose editors are the Project settings dialog now
 //    and Skills a drill-in of the sidebar's Project view (ProjectPanelRedirect.tsx).
 // `task-detail` is swept too (#2963) but not listed here: its params carry a
-// task id, not a project id, and the component is still the real TaskDetail
-// for an explicit pop-out. A restored one is closed before it mounts; the
-// third callback tells the restore which task to open in the sidebar.
+// task id, not a project id. The live pop-out is a different kind
+// (`task-popout`, openTaskDetailPanel) and is not swept — matching on
+// `task-detail` would close a panel the user just popped out the next time
+// this workspace is restored. A restored `task-detail` is closed before it
+// is ever painted; the third callback tells the restore which task to open
+// in the sidebar. The callback is optional: omitting it still closes the
+// panels and opens nothing.
 const LEGACY_PANEL_KINDS = [
   "git",
   "github",
@@ -1462,10 +1462,12 @@ export function staleProjectPanelIds(
 // is how the restore still lands the user where the panel went (the caller
 // decides which kinds open anything).
 //
-// `onRetiredTaskDetail` is the same for a restored `task-detail-<id>` panel
-// (#2963): `taskId` when one can be read, and whether that panel was the
-// active one (several of them share a single sidebar slot; the caller opens
-// one). The panel is still closed when the id cannot be read.
+// `onRetiredTaskDetail` is the same for a restored legacy `task-detail-<id>`
+// panel (#2963): `taskId` when one can be read, and whether that panel was
+// the active one (several of them share a single sidebar slot; the caller
+// opens one). The panel is still closed when the id cannot be read. Omitting
+// the callback still closes the panels; it just does not open a sidebar task.
+// `task-popout` is not this kind.
 export function closeLegacyPanels(
   api: DockviewApi,
   onRetiredPanel?: (kind: string, projectId: number | undefined) => void,

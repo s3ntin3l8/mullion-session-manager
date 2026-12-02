@@ -772,11 +772,12 @@ describe("usePanelOpener — onOpenTasks", () => {
 
 // Issue #1891 — the sidebar's blocked-task row opens that task. This is
 // openTaskDetailPanel (focus if the panel is already there, otherwise add
-// it), not a new panel kind, and not the board's blocked toggle.
+// it) on the `task-popout` kind, so a later restore does not sweep it as a
+// legacy `task-detail` panel (#2963).
 describe("usePanelOpener — onOpenTask", () => {
   const task = makeTask({ id: 9, title: "Wait on the API" });
 
-  it("opens a task-detail panel and leaves the Tasks overlay", () => {
+  it("opens a task-popout panel and leaves the Tasks overlay", () => {
     const api = mockDockviewApi();
     const { result } = setup({ dockviewApi: api });
 
@@ -784,18 +785,18 @@ describe("usePanelOpener — onOpenTask", () => {
 
     expect(setViewMode).toHaveBeenCalledWith("list");
     expect(api.addPanel).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "task-detail-9", component: "task-detail" }),
+      expect.objectContaining({ id: "task-popout-9", component: "task-popout" }),
     );
   });
 
   it("focuses the existing panel instead of opening a second one", () => {
     const api = mockDockviewApi();
-    api.addPanel({ id: "task-detail-9", component: "task-detail", params: { taskId: 9 } });
+    api.addPanel({ id: "task-popout-9", component: "task-popout", params: { taskId: 9 } });
     const { result } = setup({ dockviewApi: api });
 
     result.current.onOpenTask(task);
 
-    expect(api.getPanel("task-detail-9")!.api.setActive).toHaveBeenCalled();
+    expect(api.getPanel("task-popout-9")!.api.setActive).toHaveBeenCalled();
     expect(api.addPanel).toHaveBeenCalledTimes(1);
   });
 

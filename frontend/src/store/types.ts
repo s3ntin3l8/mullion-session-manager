@@ -1030,7 +1030,14 @@ export interface UiSlice {
   // same task selected again" from "the selection that was already there".
   taskSelectionSeq: number;
   selectTask: (taskId: number | null) => void;
-  openRightSidebarTask: (taskId: number, back?: SidebarBack | null) => void;
+  openRightSidebarTask: (
+    taskId: number,
+    back?: SidebarBack | null,
+    // `persist: false` updates the open drawer without writing the saved
+    // sidebar view. Restore uses that so a legacy task panel does not
+    // overwrite the preference (#2963).
+    options?: { persist?: boolean },
+  ) => void;
   // The destination a cross-link opened and where its Back returns; every
   // other navigation clears it, so a stale entry never reroutes a Back.
   sidebarHistory: SidebarHistoryEntry[];

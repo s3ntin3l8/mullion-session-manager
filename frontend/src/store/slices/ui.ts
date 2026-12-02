@@ -744,9 +744,11 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
       return entry.back;
     },
 
-    openRightSidebarTask: (taskId, back) => {
-      writeString(STORAGE_KEYS.rightSidebarView, "tasks");
-      writeBool(STORAGE_KEYS.rightSidebarOpen, true);
+    openRightSidebarTask: (taskId, back, options) => {
+      if (options?.persist !== false) {
+        writeString(STORAGE_KEYS.rightSidebarView, "tasks");
+        writeBool(STORAGE_KEYS.rightSidebarOpen, true);
+      }
       set((s) => ({
         selectedTaskId: taskId,
         taskSelectionSeq: s.taskSelectionSeq + 1,

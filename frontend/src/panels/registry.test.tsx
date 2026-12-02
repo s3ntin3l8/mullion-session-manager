@@ -695,6 +695,10 @@ vi.mock("../TaskDetail.js", () => ({
 }));
 
 describe("components['task-detail'] — close on delete", () => {
+  it("registers the pop-out on its own key, the same wrapper", () => {
+    expect(components["task-popout"]).toBe(components["task-detail"]);
+  });
+
   it("closes its own dockview panel once the task is deleted", async () => {
     const TaskDetailWrapper = components["task-detail"];
     const close = vi.fn();
