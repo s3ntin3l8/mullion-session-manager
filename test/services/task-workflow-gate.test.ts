@@ -230,6 +230,18 @@ describe("task-workflow-gate", () => {
       expect((await evaluateWorkflowGate(app, task, "local")).kind).toBe("held");
     });
 
+    it("holds, never clears, a workflow edit hidden behind a replace ref", async () => {
+      const evil = commitFile(".github/workflows/ci.yml", "run: evil\n");
+      const baseTree = git(worktree, ["rev-parse", "origin/main^{tree}"]);
+      const fake = git(worktree, ["commit-tree", baseTree, "-p", "origin/main", "-m", "fake"]);
+      git(worktree, ["replace", evil, fake]);
+      clearGitDiffStatsCacheForTests();
+      expect(await evaluateWorkflowGate(app, insertTask(), "local")).toMatchObject({
+        kind: "held",
+        change: { sha: evil, files: [".github/workflows/ci.yml"] },
+      });
+    });
+
     it("holds when the approved commit is unknown to the repo (e.g. rewritten away)", async () => {
       commitFile(".github/workflows/ci.yml", "name: ci\n");
       const task = { ...insertTask(), workflowApprovedSha: "f".repeat(40) };

@@ -51,9 +51,13 @@ function runGitDiffNumstat(
     const args = baseRef
       ? ["-C", cwd, "diff", `${baseRef}...HEAD`, ...flags]
       : ["-C", cwd, "diff", "HEAD", ...flags];
+    // Replace refs and grafts off: both let a local `.git` substitute objects,
+    // so the diff would describe content the push does not send — and the
+    // workflow-change gate (task-workflow-gate.ts) reads its "no workflow
+    // edits" verdict from this listing.
     const child = spawnChild("git", [...GIT_NO_AUTO_GC, ...args], {
       stdio: ["ignore", "pipe", "ignore"],
-      env: gitEnv(),
+      env: { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" },
     });
 
     const onStdoutData = (chunk: Buffer) => {
