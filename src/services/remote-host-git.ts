@@ -395,13 +395,32 @@ export function createGitClient({ request }: GitClientDeps) {
       cwd: string,
       baseRef?: string,
       opts: { fresh?: boolean } = {},
-    ): Promise<{ isRepo: boolean; stats: GitDiffStats | null; baseResolved?: boolean }> {
+    ): Promise<{
+      isRepo: boolean;
+      stats: GitDiffStats | null;
+      baseResolved?: boolean;
+      strictHistory?: boolean;
+    }> {
       return sharedGitRead(`diff\0${cwd}\0${baseRef ?? ""}`, opts.fresh === true, () => {
         let url = `/internal/git-diff${q(cwd)}`;
         if (baseRef) url += `&base=${encodeURIComponent(baseRef)}`;
         if (opts.fresh) url += "&fresh=1";
         return request(url);
       });
+    },
+
+    /** Workflow-approval carry-forward (#3717): whether the branch's
+     * `.github/workflows` change at `headSha` is verifiably the one approved
+     * at `approvedSha`, read strictly on the host. Never cached: the gate
+     * asks right before an elevated push. An older agent 404s (throws). */
+    workflowApprovalCovers(
+      cwd: string,
+      approvedSha: string,
+      headSha: string,
+    ): Promise<{ covers: boolean }> {
+      return request(
+        `/internal/git-workflow-covers${q(cwd)}&approved=${encodeURIComponent(approvedSha)}&head=${encodeURIComponent(headSha)}`,
+      );
     },
 
     /** Per-file unified diff (issue #262) for a remote-hosted session's cwd —

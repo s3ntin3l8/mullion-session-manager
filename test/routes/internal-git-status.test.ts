@@ -344,9 +344,77 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     expect((await get("&base=AUTO&fresh=1")).json().baseResolved).toBe(true);
     // An explicit base carries no flag: there was nothing to resolve.
     expect((await get("&base=main&fresh=1")).json()).not.toHaveProperty("baseResolved");
+    // #3717: only a fresh (strict) read claims strictHistory.
+    expect((await get("&base=AUTO&fresh=1")).json().strictHistory).toBe(true);
+    expect((await get("&base=AUTO")).json()).not.toHaveProperty("strictHistory");
 
     process.env.PROJECTS_ROOTS = previousRoots;
     fs.rmSync(repoRoot, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it("git-workflow-covers answers whether an approval still covers a later head (#3717)", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-covers-root-"));
+    const cwd = path.join(repoRoot, "real-repo");
+    fs.mkdirSync(cwd, { recursive: true });
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() }).toString().trim();
+    const commit = (file: string, body: string) => {
+      fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+      fs.writeFileSync(path.join(cwd, file), body);
+      git("add", "-A");
+      git("commit", "-m", file, "--no-verify");
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "-b", "main");
+    commit("a.txt", "one\n");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    const approved = commit(".github/workflows/ci.yml", "name: ci\n");
+    const fix = commit("a.txt", "two\n");
+    const edit = commit(".github/workflows/ci.yml", "name: changed\n");
+
+    const previousRoots = process.env.PROJECTS_ROOTS;
+    process.env.PROJECTS_ROOTS = repoRoot;
+    const app = await buildApp();
+    const get = (qs: string) =>
+      app.inject({
+        method: "GET",
+        url: `/internal/git-workflow-covers?cwd=${encodeURIComponent(cwd)}${qs}`,
+        headers: agentAuth(app),
+      });
+
+    expect((await get(`&approved=${approved}&head=${fix}`)).json()).toEqual({ covers: true });
+    expect((await get(`&approved=${approved}&head=${edit}`)).json()).toEqual({ covers: false });
+    expect((await get(`&approved=${approved}&head=--all`)).statusCode).toBe(400);
+    expect((await get(`&head=${fix}`)).statusCode).toBe(400);
+
+    process.env.PROJECTS_ROOTS = previousRoots;
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it("git-workflow-covers needs a cwd, and answers false outside a git repo (#3717)", async () => {
+    const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-covers-not-a-repo-"));
+    const previousRoots = process.env.PROJECTS_ROOTS;
+    process.env.PROJECTS_ROOTS = notARepo;
+    const app = await buildApp();
+    const sha = "a".repeat(40);
+    const missing = await app.inject({
+      method: "GET",
+      url: `/internal/git-workflow-covers?approved=${sha}&head=${sha}`,
+      headers: agentAuth(app),
+    });
+    expect(missing.statusCode).toBe(400);
+    const res = await app.inject({
+      method: "GET",
+      url: `/internal/git-workflow-covers?cwd=${encodeURIComponent(notARepo)}&approved=${sha}&head=${sha}`,
+      headers: agentAuth(app),
+    });
+    expect(res.json()).toEqual({ covers: false });
+
+    process.env.PROJECTS_ROOTS = previousRoots;
+    fs.rmSync(notARepo, { recursive: true, force: true });
     await app.close();
   });
 
