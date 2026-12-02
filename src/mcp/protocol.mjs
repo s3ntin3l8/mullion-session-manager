@@ -216,7 +216,7 @@ export function stampResult(method, result, { serverInfo }) {
       ? { ttlMs: 0, cacheScope: "private" }
       : {}),
     _meta: {
-      ...(/** @type {object | undefined} */ (result._meta) ?? {}),
+      .../** @type {object | undefined} */ ((result._meta) ?? {}),
       [META_SERVER_INFO]: serverInfo,
     },
   };
@@ -281,13 +281,7 @@ function stateMac(tool, args, question, issuedAt) {
  * @param {{ tool: string, args: unknown, inputResponses?: unknown,
  *   requestState?: unknown, now?: () => number }} options
  */
-export function createInputRound({
-  tool,
-  args,
-  inputResponses,
-  requestState,
-  now = Date.now,
-}) {
+export function createInputRound({ tool, args, inputResponses, requestState, now = Date.now }) {
   /** @param {unknown} question */
   function stateVerifies(question) {
     if (typeof requestState !== "string") return false;
