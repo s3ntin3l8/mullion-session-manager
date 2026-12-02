@@ -1061,17 +1061,9 @@
       gap: 8px 12px;
     }
     .task-detail-workflow-change,
-    .task-detail-failure,
     .task-detail-failure-diagnostics,
-    .task-detail-dispatch,
-    .task-detail-sync-error,
-    .task-detail-blocked,
-    .task-detail-session-attention,
     .task-detail-hint,
     .task-detail-error,
-    .task-detail-review-hint,
-    .task-detail-review-round,
-    .task-detail-review-summary,
     .task-detail-review-findings {
       font-size: 0.8125rem;
     }

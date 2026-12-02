@@ -23,7 +23,6 @@
     "frontend/src/settings/sections/StorageSection.test.tsx": 1296,
     "frontend/src/Sidebar.test.tsx": 1415,
     "frontend/src/Sidebar.tsx": 796,
-    "frontend/src/TaskDetail.test.tsx": 1975,
     "frontend/src/TerminalPane.tsx": 996,
     "frontend/src/UnifiedBoard.test.tsx": 1226,
     "src/cli/core.mjs": 1599,
