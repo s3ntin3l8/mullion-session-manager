@@ -863,8 +863,8 @@ scrcpy session attached (issue #1476).
 
 `list_devices`, `start_device`, `stop_device` and `use_device`/`device_action`
 mirror the CLI 1:1 — see `src/mcp/tools.mjs` (and `src/mcp/device-use.mjs` for
-`use_device`/`device_action`). Unlike most control-socket-backed
-tools (`list_sessions`, `list_projects`, ...), these are reachable at **session
+`use_device`/`device_action`). Unlike control-socket tools that stay full-scope
+only (`list_projects`, `create_preview`, ...), these are reachable at **session
 scope**, not just full scope: a device has no "belongs to this session"
 relationship to pin a session-scoped connection to the way a browser pane's
 project does, so `deviceId` is always explicit, at either scope, and a

@@ -221,11 +221,13 @@ session exec`), or for `device create`/`device pair`/`device
 pair-and-connect`, the three ops above with no MCP tool at all.
 
 **From inside a session, the full-scope-only MCP tools
-(`start_dock_session`/`stop_dock_session`/`list_projects`/
+(`list_projects`/
 `create_preview`/`delete_preview`/`list_previews`/`set_project_tooling`/
 `delete_device`/`retry_task`/`start_task`/`close_task`/`archive_task`) reply with a scope error, same as the CLI's own** — they're
 there for an operator running `mullion mcp` directly with `MULLION_AUTH_TOKEN`
-set, not for you. The read-only `list_sessions`, `list_tasks` and `get_task`
+set, not for you. `start_dock_session` / `stop_dock_session` are not in that
+list: your own project's dock is session-reachable (another project's is a 403).
+The read-only `list_sessions`, `list_tasks` and `get_task`
 (CLI `session list`, `task list`, `task get`) DO work at session scope: your own
 project's rows always, and another project's only when your project is a coordinator
 ("This project coordinates") that reaches it and that project accepts it — anything
