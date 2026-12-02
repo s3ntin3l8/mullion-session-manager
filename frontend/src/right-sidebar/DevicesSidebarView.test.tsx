@@ -83,7 +83,11 @@ describe("DevicesSidebarView (#3012)", () => {
     failStart = true;
     renderView();
     await userEvent.click(await screen.findByTestId("device-start-2"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("adb refused the connection");
+    const row = await screen.findByTestId("device-row-2");
+    expect(row).toHaveTextContent("adb refused the connection");
+    // The note is visible text, not a live region. The toast announces it,
+    // and this view does not mount ToastHost (#3357).
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows an empty state, not a blank view, with no devices", async () => {

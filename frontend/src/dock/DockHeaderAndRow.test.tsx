@@ -221,7 +221,7 @@ describe("Dock header and rows (#3589)", () => {
   });
 
   describe("a row running on another host", () => {
-    const worktreeField = () => screen.getByRole("button", { name: "Dev server worktree" });
+    const worktreeField = () => screen.getByRole("button", { name: /Dev server worktree/ });
 
     it("shows that host's path, never this host's", async () => {
       seed({

@@ -84,7 +84,7 @@ describe("DockProjectGroup — branch selector persistence (#3230)", () => {
       <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
     );
 
-    const picker = await screen.findByRole("button", { name: "Dev server worktree" });
+    const picker = await screen.findByRole("button", { name: /Dev server worktree/ });
     expect(picker.textContent).toContain("feat/ahead (preview)");
 
     // Wait for the running session's resolved value to be persisted to the store/localStorage.
@@ -96,7 +96,7 @@ describe("DockProjectGroup — branch selector persistence (#3230)", () => {
     act(() => {
       useDashboardStore.setState({ sessions: [] });
     });
-    expect(screen.getByRole("button", { name: "Dev server worktree" }).textContent).toContain(
+    expect(screen.getByRole("button", { name: /Dev server worktree/ }).textContent).toContain(
       "feat/ahead (preview)",
     );
 
@@ -104,7 +104,7 @@ describe("DockProjectGroup — branch selector persistence (#3230)", () => {
     unmount();
     render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
 
-    const remountedPicker = await screen.findByRole("button", { name: "Dev server worktree" });
+    const remountedPicker = await screen.findByRole("button", { name: /Dev server worktree/ });
     expect(remountedPicker.textContent).toContain("feat/ahead (preview)");
   });
 
@@ -114,13 +114,13 @@ describe("DockProjectGroup — branch selector persistence (#3230)", () => {
       <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
     );
 
-    const picker = await screen.findByRole("button", { name: "Dev server worktree" });
+    const picker = await screen.findByRole("button", { name: /Dev server worktree/ });
     expect(picker.textContent).toContain("main");
 
     await user.click(picker);
     await user.click(await screen.findByRole("option", { name: "topic-0 (preview)" }));
 
-    expect(screen.getByRole("button", { name: "Dev server worktree" }).textContent).toContain(
+    expect(screen.getByRole("button", { name: /Dev server worktree/ }).textContent).toContain(
       "topic-0 (preview)",
     );
     expect(readStoredDockControlWorktrees()).toEqual({ "1": { dev: "branch:topic-0" } });
@@ -137,7 +137,7 @@ describe("DockProjectGroup — branch selector persistence (#3230)", () => {
     });
 
     render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
-    const reloadedPicker = await screen.findByRole("button", { name: "Dev server worktree" });
+    const reloadedPicker = await screen.findByRole("button", { name: /Dev server worktree/ });
     expect(reloadedPicker.textContent).toContain("topic-0 (preview)");
   });
 
@@ -167,7 +167,7 @@ describe("DockProjectGroup — branch selector persistence (#3230)", () => {
     });
 
     render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
-    const picker = await screen.findByRole("button", { name: "Dev server worktree" });
+    const picker = await screen.findByRole("button", { name: /Dev server worktree/ });
     await waitFor(() => {
       expect(readStoredDockControlWorktrees()).toEqual({ "1": { dev: "branch:feat/ahead" } });
     });
@@ -211,7 +211,7 @@ describe("DockProjectGroup — branch selector persistence (#3230)", () => {
     render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
 
     const startButton = await screen.findByRole("button", {
-      name: "Dev server — click to start log streaming",
+      name: "Dev server, log streaming off",
     });
     await user.click(startButton);
 
@@ -239,7 +239,7 @@ describe("DockProjectGroup — branch selector persistence (#3230)", () => {
     render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
 
     const startButton = await screen.findByRole("button", {
-      name: "Dev server — click to start log streaming",
+      name: "Dev server, log streaming off",
     });
     await user.click(startButton);
 

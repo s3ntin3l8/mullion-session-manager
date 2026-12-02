@@ -1379,9 +1379,7 @@ async function runDockKillCheck({ browser, demo, project }) {
   await pinProjectInDock(page, project.name);
   await page.waitForTimeout(2000);
 
-  const toggle = page.locator(
-    `[aria-label^="${DOCK_CONTROL.title} — click to stop log streaming"]`,
-  );
+  const toggle = page.locator(`[aria-label^="${DOCK_CONTROL.title}, log streaming on"]`);
   const toggleVisible = await toggle.count();
   if (!toggleVisible) {
     const dockText = await page

@@ -9,6 +9,7 @@ import { useDashboardStore } from "./store/index.js";
 import { jsonResponse } from "./test/jsonResponse.js";
 import { mockFetch } from "./test/mockFetch.js";
 import { resetStore } from "./test/resetStore.js";
+import { expectNameHasVisibleText, expectNoNestedInteractive } from "./test/a11y.js";
 
 // Issue #1326 — drives the real `devices` store slice against a fake
 // GET/POST /api/devices backend, same shape Settings.devices.test.tsx uses
@@ -161,7 +162,7 @@ describe("SidebarDevices (issue #1326)", () => {
     render(<SidebarDevices onOpenDevice={vi.fn()} />);
 
     const row = await screen.findByTestId("device-row-1");
-    expect(row).toHaveAttribute("aria-label", "Open device device");
+    expect(within(row).getByRole("button", { name: "Open device device" })).toBeInTheDocument();
   });
 
   it("says the warn dot while a device is booting", async () => {
@@ -377,7 +378,7 @@ describe("SidebarDevices (issue #1326)", () => {
     expect(within(stopped).getByTestId("device-unreachable-1")).toHaveTextContent(
       "unavailable — host unreachable",
     );
-    expect(stopped).toHaveAttribute(
+    expect(within(stopped).getByRole("button", { name: /^Open device/ })).toHaveAttribute(
       "aria-label",
       expect.stringMatching(/ on mac-mini — host unreachable$/),
     );
@@ -496,8 +497,8 @@ describe("SidebarDevices (issue #1326)", () => {
     });
     expect(within(healthyRow).queryByText("adb refused the connection")).toBeNull();
     expect(healthyRow).not.toHaveTextContent("adb refused the connection");
-    // One error, one row: the section renders a single alert.
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    // One error, one row: the section renders a single inline note.
+    expect(document.querySelectorAll(".sidebar-device-error")).toHaveLength(1);
   });
 
   // A row's error is its own: it goes away when THAT row succeeds, not
@@ -541,11 +542,10 @@ describe("SidebarDevices (issue #1326)", () => {
   });
 
   // The failure has to reach assistive technology, not just a `title`
-  // attribute: it is an alert in the accessibility tree, the row's own
-  // accessible name stays the row's (so the message is not swallowed into
-  // the button's name), and the app's permanent live region announces it
-  // too — a button's descendants are presentational, so the nested alert
-  // alone is not reliably announced.
+  // attribute. The row shows the text; it is not itself a live region
+  // (that would announce it twice, now that the row is not a button). The
+  // toast is the announcement. The open button's name stays the device's,
+  // so the message is not swallowed into it.
   it("exposes a failed start to assistive technology, not only through the title tooltip", async () => {
     devicesDb = [
       {
@@ -569,12 +569,12 @@ describe("SidebarDevices (issue #1326)", () => {
     const row = await screen.findByTestId("device-row-1");
     await user.click(within(row).getByTestId("device-start-1"));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("adb refused the connection");
-    expect(alert).toBeInTheDocument();
+    const alert = screen.queryByRole("alert");
+    expect(alert).toBeNull();
+    expect(within(row).getByText("adb refused the connection")).toBeInTheDocument();
     // The row's accessible name is the row's own — the failure never
     // becomes part of it.
-    expect(row).toHaveAccessibleName("Open device My Pixel");
+    expect(within(row).getByRole("button", { name: "Open device My Pixel" })).toBeInTheDocument();
     // The app-wide announcement channel (the toast slice's live region)
     // carries the failure as well.
     const toasts = useDashboardStore.getState().toasts;
@@ -583,12 +583,10 @@ describe("SidebarDevices (issue #1326)", () => {
     expect(toasts[0].message).toContain("adb refused the connection");
   });
 
-  // Keyboard parity for the div-row conversion (role="button" + tabIndex +
-  // Enter/Space), including the `e.target !== e.currentTarget` guard: a
-  // nested action button's own keydown bubbles to the row, and without the
-  // guard tabbing to Stop and pressing Enter would BOTH stop the device and
-  // open its panel.
-  it("Enter on the row opens it, but Enter on the nested action button only runs the action", async () => {
+  // #3357 — the row is a container. Its one keyboard control is the hidden
+  // open button, first in tab order; Enter there opens the device. Enter on
+  // the Start/Stop button only runs that action (its click does not bubble).
+  it("Tab reaches the open button first; Enter there opens, Enter on Stop does not", async () => {
     devicesDb = [
       {
         id: 1,
@@ -609,7 +607,13 @@ describe("SidebarDevices (issue #1326)", () => {
     render(<SidebarDevices onOpenDevice={onOpenDevice} />);
 
     const row = await screen.findByTestId("device-row-1");
-    row.focus();
+    expect(row).not.toHaveAttribute("role");
+    expectNoNestedInteractive(row);
+    const open = within(row).getByRole("button", { name: "Open device My Pixel" });
+    expect(open).toHaveClass("device-row-open");
+    expectNameHasVisibleText(open, row);
+    await user.tab();
+    expect(open).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(onOpenDevice).toHaveBeenCalledTimes(1);
 
@@ -686,12 +690,16 @@ describe("SidebarDevices (issue #1326)", () => {
     const row1 = await screen.findByTestId("device-row-1");
     expect(row1).toHaveTextContent("iPhone 17");
     expect(within(row1).getByTestId("device-platform-1")).toHaveTextContent("iOS");
-    expect(row1).toHaveAttribute("aria-label", "Open device iPhone 17 (iOS)");
+    expect(
+      within(row1).getByRole("button", { name: "Open device iPhone 17 (iOS)" }),
+    ).toBeInTheDocument();
 
     const row2 = screen.getByTestId("device-row-2");
     expect(row2).toHaveTextContent("iPhone 16 Pro");
     expect(within(row2).getByTestId("device-platform-2")).toHaveTextContent("iOS");
-    expect(row2).toHaveAttribute("aria-label", "Open device iPhone 16 Pro (iOS)");
+    expect(
+      within(row2).getByRole("button", { name: "Open device iPhone 16 Pro (iOS)" }),
+    ).toBeInTheDocument();
 
     const row3 = screen.getByTestId("device-row-3");
     expect(row3).toHaveTextContent("00008110-001234563C888020");

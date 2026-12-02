@@ -171,79 +171,69 @@ export function DockMonitor({
   //   reason — and if a real orphaned session of the same name existed
   //   too, both rows would even share a React `key`.
   const orphaned = control.source === "docker" && control.id.startsWith("docker-logs:");
+  // The trailing tag's own words. The accessible name has to contain them
+  // (#3357): "click to start log streaming" does not contain "off".
+  const streamLabel = armed
+    ? "confirm?"
+    : control.docker
+      ? running
+        ? "logs on"
+        : "logs off"
+      : running
+        ? "on"
+        : "off";
+  const worktreeLabel =
+    worktreeOptions.find((option) => option.value === selectedValue)?.label ?? "";
+  const worktreeName = worktreeLabel
+    ? `${control.title} worktree: ${worktreeLabel}`
+    : `${control.title} worktree`;
+  // Same order as the header's visible text, so the hidden open button's
+  // name contains what the row shows (#3106 / #3357). Phrases that are not
+  // on screen (why a held or orphaned row is inert, "selected") go last,
+  // where they cannot split that run.
+  const openLabel = [
+    held ? "recreating…" : (dockerStatus?.label ?? null),
+    control.title,
+    runHostLabel ? `on ${runHostLabel}` : null,
+    showSelector && worktreeLabel ? worktreeLabel : null,
+    control.docker ? imagePillLabel(control.docker) : null,
+    portConflict?.message ?? null,
+    portConflict && portConflict.holderSessionId !== undefined && onOpenHolder
+      ? "Open holder"
+      : null,
+    portConflict && portConflict.holderSessionId !== undefined && onStopHolderAndStart
+      ? "Stop holder and start"
+      : null,
+    installing ? INSTALLING_LABEL : null,
+    checkStatus?.message ?? null,
+    streamLabel,
+    !selected && !held ? (pinned ? "pinned" : "pin") : null,
+    held ? "actions unavailable" : null,
+    orphaned ? "orphaned, no matching service" : null,
+    selected ? "selected" : null,
+  ]
+    .filter((part) => part !== null && part !== "")
+    .join(", ");
   return (
     <Fragment>
       <div
         className={`dock-monitor${selected ? " dock-monitor--selected" : ""}${orphaned ? " dock-monitor--orphaned" : ""}`}
-        // P10 — U8's own finding flagged the OLD single-click-does-
-        // everything header as "one unconfirmed click kills a running dev
-        // server"; splitting select from stream-toggle (see this file's
-        // own header comment) is what retires that finding, not this
-        // role/keyboard handling, which is unchanged in SHAPE from before:
-        // same role/tabIndex/Enter-Space pattern as Sidebar.tsx's
-        // SessionRow/ProjectHeader, including the
-        // `e.target !== e.currentTarget` guard — this row nests a
-        // CustomSelect (worktree picker), a "open preview" button, a
-        // KebabMenu, and the stream-toggle tag, and without the guard
-        // tabbing to any of those and pressing Enter/Space would ALSO
-        // select this row (harmless on its own, but still not what the
-        // guard is for elsewhere in this file).
-        //
-        // Stayed `role="button"` rather than `role="option"` — this row
-        // sits inside `.dock-stack-group`/`.dock-stack-monitors` for a
-        // Docker-grouped control, several levels below `.dock-rail`, and a
-        // valid ARIA listbox needs `option` as a DIRECT child of `listbox`
-        // (or of a `role="group"` wrapper this markup doesn't have); an
-        // `option` this deeply nested would be an invalid tree, and worse
-        // for assistive tech than the working `role="button"` pattern this
-        // whole guard already matches (Sidebar.tsx's SessionRow/
-        // ProjectHeader). `role="option"`/a real `listbox` ancestor with
-        // roving-tabindex/arrow-key navigation is filed as a fast-follow
-        // rather than shipped half-correct here. Selection is instead
-        // conveyed as plain text in `aria-label` below.
-        role="button"
-        tabIndex={0}
-        // `aria-disabled` (not the native `disabled` attribute, which would
-        // also drop this out of tab order) carries the inert STATE to
-        // assistive tech — same convention as PaneActionsMenu.tsx's own
-        // disabled menu items — on top of the aria-label wording below,
-        // which only explains WHY.
-        aria-disabled={held}
-        aria-label={
-          held
-            ? `${control.title} — recreating, actions unavailable`
-            : orphaned
-              ? `${control.title} — orphaned, no matching service${selected ? " — selected" : ""}`
-              : `${control.title}${selected ? " — selected" : ""}`
-        }
-        onKeyDown={(e) => {
-          if (held) return;
-          if (e.target !== e.currentTarget) return;
-          if (e.key !== "Enter" && e.key !== " ") return;
-          e.preventDefault();
-          onSelect();
-        }}
-        // `held` freezes control.docker to a pre-vanish snapshot the
-        // backend can no longer resolve against live discovery — a click
-        // here would 404 into a failure toast for the ~1 poll interval
-        // this control is held, so the row (and the kebab/tag below) go
-        // inert rather than offer an action guaranteed to fail.
-        //
-        // Deliberately NO `e.target !== e.currentTarget` guard here, unlike
-        // the onKeyDown handler above — a plain click bubbles from whatever
-        // child was actually clicked (the name span, the status dot, ...),
-        // and that target is essentially never `e.currentTarget` itself,
-        // so that guard would silently break "click anywhere on the row
-        // selects it" for all of this row's ordinary, non-interactive
-        // content. keydown's guard exists for a different reason (a
-        // FOCUSED nested control's own Enter/Space bubbling up), which
-        // doesn't apply to a mouse click at all. The real fix for a
-        // genuinely interactive child (Hermes review — the worktree
-        // CustomSelect below was the one such child left unguarded) is the
-        // same `stopPropagation()` wrapper devServerUrl/kebab/the
-        // stream-toggle tag already use, not this guard.
+        // #3357 — a plain container, not a role="button". The row holds a
+        // worktree picker, a preview button, a kebab and the log/pin tags,
+        // and a control inside a control is axe's nested-interactive.
+        // Pointers still select by clicking anywhere (onClick below; each
+        // nested control stops its own click). Keyboard users get the one
+        // real button below, first in tab order. A held row stays in tab
+        // order but inert: the button is aria-disabled and onClick is unset,
+        // so Enter/Space does not select a container discovery no longer knows.
         onClick={held ? undefined : onSelect}
       >
+        <button
+          type="button"
+          className="visually-hidden row-open-btn dock-monitor-open"
+          aria-disabled={held || undefined}
+          aria-label={openLabel}
+        />
         <div
           className="dock-monitor-header"
           style={{ cursor: held ? "default" : "pointer" }}
@@ -332,7 +322,7 @@ export function DockMonitor({
                 className="dock-monitor-worktree-select"
                 value={selectedValue}
                 options={worktreeOptions}
-                label={`${control.title} worktree`}
+                label={worktreeName}
                 menuPlacement="top"
                 menuAlign="right"
                 // Issue #2495 — a project can have dozens of branches, and
@@ -495,17 +485,8 @@ export function DockMonitor({
             // held, same as the kebab above: a click here would 404
             // against a container the backend's discovery no longer knows
             // about.
-            const label = armed
-              ? "confirm?"
-              : control.docker
-                ? running
-                  ? "logs on"
-                  : "logs off"
-                : running
-                  ? "on"
-                  : "off";
             if (held) {
-              return <span className="dock-monitor-tag">{label}</span>;
+              return <span className="dock-monitor-tag">{streamLabel}</span>;
             }
             return (
               <span
@@ -524,7 +505,7 @@ export function DockMonitor({
                       ? "Click to stop this stream"
                       : undefined
                 }
-                aria-label={`${control.title} — ${running ? "click to stop" : "click to start"} log streaming`}
+                aria-label={`${control.title}, log streaming ${streamLabel}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onToggleStream();
@@ -536,7 +517,7 @@ export function DockMonitor({
                   onToggleStream();
                 }}
               >
-                {label}
+                {streamLabel}
               </span>
             );
           })()}
@@ -573,7 +554,7 @@ export function DockMonitor({
                     ? "Pinned — hidden until this column is wider"
                     : undefined
                 }
-                aria-label={`${control.title} — ${pinned ? "unpin second log pane" : "pin as second log pane"}`}
+                aria-label={`${control.title}, ${pinned ? "pinned" : "pin"} second log pane`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onTogglePin();

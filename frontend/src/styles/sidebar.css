@@ -858,7 +858,8 @@
    button (SessionRow.tsx): show its focus on the row, not on a 1px clipped
    box. The project header's hidden disclosure button does the same. */
 .session-item:has(.session-item-open:focus-visible),
-.project-row-header:has(.project-row-toggle:focus-visible) {
+.project-row-header:has(.project-row-toggle:focus-visible),
+.sidebar-device-row:has(.device-row-open:focus-visible) {
   outline: 2px solid var(--accent-solid);
   outline-offset: -2px;
 }
