@@ -18,9 +18,7 @@ import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
 import { getDiffStats, getDefaultBaseRef } from "./git-diff.js";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
+import { workflowChangeStillMatches } from "./git-workflow-approval.js";
 import { resolveCommitSha } from "./git-refs.js";
 import { resolveHostGitLog } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -29,8 +27,6 @@ import type { WorkflowChange } from "../shared/types.js";
 export type { WorkflowChange } from "../shared/types.js";
 
 type TaskRow = typeof tasks.$inferSelect;
-
-const execFileAsync = promisify(execFile);
 
 export type WorkflowGate =
   /** Verified: nothing under `.github/workflows/` changed. */
@@ -83,17 +79,24 @@ async function listWorkflowFiles(
     return stats?.workflowFiles ?? "host";
   }
   try {
-    const { stats, baseResolved } = await getRemoteHostClient(app, hostId).git.diffStats(
-      cwd,
-      "AUTO",
-      { fresh: true },
-    );
+    const { stats, baseResolved, strictHistory } = await getRemoteHostClient(
+      app,
+      hostId,
+    ).git.diffStats(cwd, "AUTO", { fresh: true });
+    // `strictHistory` is the agent's capability advertisement (#3717), not a
+    // change in enforcement: a build from before #3718 honors replace refs,
+    // grafts and the commit-graph, so a forged `.git` there can hide or
+    // understate a workflow edit, and the primary cannot tell such a build
+    // from a #3718-era one (which reads strictly but predates the flag). An
+    // unflagged listing therefore proves nothing either way — not "clear", and
+    // not a file list an approval could rest on — and reads as unknown
+    // (retried, with "update the host agent").
+    if (strictHistory !== true) return "host";
     // Same rule as the local branch: an unresolvable base made the host diff
     // `HEAD`, whose EMPTY result must not read as "no workflow changes". A
     // non-empty list is a real workflow edit whatever the base, so it still
     // holds (and shows the Approve panel). The flag must be positively `true`
-    // for an empty list to count: a host agent that predates it omits the key,
-    // and that skew reads as unknown (retried, with "update the host agent").
+    // for an empty list to count.
     if (baseResolved !== true && !stats?.workflowFiles?.length) {
       return baseResolved === false ? "no-base" : "host";
     }
@@ -115,97 +118,32 @@ async function resolveHeadSha(
   return result.value.value?.[0]?.sha ?? null;
 }
 
-const WORKFLOW_DIR = ".github/workflows";
-const CARRY_FORWARD_GIT_TIMEOUT_MS = 10_000;
-
-/** A read-only git call for the carry-forward check, or null on any failure.
- * Replace refs, grafts and the commit-graph file are switched off: each lets
- * a local `.git` change which objects or parents git sees, which would make
- * the comparison below describe history the push does not send. */
-async function gitStrict(cwd: string, args: string[]): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync(
-      "git",
-      [...GIT_NO_AUTO_GC, ...GIT_STRICT_HISTORY, "-C", cwd, ...args],
-      {
-        env: { ...gitEnv(), ...GIT_STRICT_HISTORY_ENV },
-        timeout: CARRY_FORWARD_GIT_TIMEOUT_MS,
-        maxBuffer: 1024 * 1024,
-      },
-    );
-    return stdout;
-  } catch {
-    return null;
-  }
-}
-
-/** The `.github/workflows` tree entry at `rev` ("" when the directory is
- * absent there), or null when it could not be read. */
-async function workflowTreeAt(cwd: string, rev: string): Promise<string | null> {
-  const commit = (await gitStrict(cwd, ["rev-parse", "--verify", "-q", `${rev}^{commit}`]))?.trim();
-  if (!commit) return null;
-  const entry = await gitStrict(cwd, ["ls-tree", "-d", commit, "--", WORKFLOW_DIR]);
-  return entry === null ? null : entry.trim();
-}
-
-/** The single merge-base of `a` and `b`, or null when there is none, more
- * than one (a criss-cross history: which one git picks is arbitrary, so the
- * comparison would not be exact), or it could not be read. */
-async function soleMergeBase(cwd: string, a: string, b: string): Promise<string | null> {
-  const out = await gitStrict(cwd, ["merge-base", "--all", a, b]);
-  const bases = out?.trim().split("\n").filter(Boolean) ?? [];
-  return bases.length === 1 ? bases[0]! : null;
-}
-
 /**
- * Whether an approval given for `approvedSha` still covers `headSha`: true
- * only when BOTH are verified identical —
- *  - the workflow files themselves: `.github/workflows` at the head is the
- *    very tree the operator approved, and
- *  - what the branch changes them against: the base's workflow tree at the
- *    head's merge-base equals the one at the approved commit's. Without this,
- *    merging main into the branch could revert a workflow change main made
- *    while the head's own tree still matched the approval.
- * Together these make the branch's workflow diff against base exactly the
- * approved one, whatever commits, merges or rebases happened in between.
- * Local hosts only: a remote host keeps the per-commit rule (held), since the
- * host agent has no strict tree read.
+ * Whether an approval given for `approvedSha` still covers `headSha`: the
+ * branch's workflow change against base is verifiably the one approved
+ * (git-workflow-approval.ts's workflowChangeStillMatches, run on the host
+ * that owns the worktree). A remote host answers only from an agent build
+ * with the strict route; an older agent (404), an unreachable host or any
+ * answer but a literal `true` keeps the per-commit rule (held).
  */
 async function approvalStillCovers(
+  app: FastifyInstance,
   cwd: string,
   hostId: string,
   approvedSha: string,
   headSha: string,
 ): Promise<boolean> {
-  if (hostId !== LOCAL_HOST_ID) return false;
-  // A `.git/shallow` list hides parents from merge-base, so the base-side
-  // comparison below could be steered; carry forward only in a full history.
-  if ((await gitStrict(cwd, ["rev-parse", "--is-shallow-repository"]))?.trim() !== "false") {
+  if (hostId === LOCAL_HOST_ID) return workflowChangeStillMatches(cwd, approvedSha, headSha);
+  try {
+    const res = await getRemoteHostClient(app, hostId).git.workflowApprovalCovers(
+      cwd,
+      approvedSha,
+      headSha,
+    );
+    return res?.covers === true;
+  } catch {
     return false;
   }
-  const baseRef = getDefaultBaseRef(cwd, { fresh: true });
-  if (baseRef === null) return false;
-  // One resolution of the base for both merge-bases: a fetch in between must
-  // not compare two different base commits.
-  const base = (
-    await gitStrict(cwd, ["rev-parse", "--verify", "-q", `${baseRef}^{commit}`])
-  )?.trim();
-  if (!base) return false;
-  const [approvedTree, headTree] = await Promise.all([
-    workflowTreeAt(cwd, approvedSha),
-    workflowTreeAt(cwd, headSha),
-  ]);
-  if (approvedTree === null || headTree === null || approvedTree !== headTree) return false;
-  const [approvedBase, headBase] = await Promise.all([
-    soleMergeBase(cwd, base, approvedSha),
-    soleMergeBase(cwd, base, headSha),
-  ]);
-  if (approvedBase === null || headBase === null) return false;
-  const [approvedBaseTree, headBaseTree] = await Promise.all([
-    workflowTreeAt(cwd, approvedBase),
-    workflowTreeAt(cwd, headBase),
-  ]);
-  return approvedBaseTree !== null && approvedBaseTree === headBaseTree;
 }
 
 /**
@@ -241,7 +179,7 @@ export async function evaluateWorkflowGate(
     // The head moved on since the approval (a review fix, say). The approval
     // still covers it when the branch's workflow change is verifiably the
     // one the operator approved; anything unverifiable stays held.
-    if (await approvalStillCovers(task.worktreePath, hostId, approved, sha)) {
+    if (await approvalStillCovers(app, task.worktreePath, hostId, approved, sha)) {
       return { kind: "approved", sha };
     }
   }

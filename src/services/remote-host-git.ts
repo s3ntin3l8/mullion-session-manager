@@ -104,6 +104,11 @@ const GIT_WORKTREE_REQUEST_TIMEOUT_MS = 45_000;
 // fetch` from origin (git-worktree.ts's runGit allows 15 s each): a slow
 // remote needs more than the default, so the same budget as a branch op.
 const GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS = 60_000;
+// Issue #3717 — git-workflow-approval.ts's workflowChangeStillMatches runs up
+// to ~8 sequential strict git calls (10 s cap each). The 5 s client default
+// would silently degrade a slow host to "held" and cost the operator another
+// approval round, so it gets a branch-op-sized budget.
+const GIT_WORKFLOW_COVERS_REQUEST_TIMEOUT_MS = 60_000;
 // tracked-lockfiles.ts's LOCKFILE_LIST_TIMEOUT_MS is 15s (one `git ls-files`).
 // The request budget sits above it so a slow listing is not reported as the
 // host being down while git is still reading.
@@ -395,13 +400,34 @@ export function createGitClient({ request }: GitClientDeps) {
       cwd: string,
       baseRef?: string,
       opts: { fresh?: boolean } = {},
-    ): Promise<{ isRepo: boolean; stats: GitDiffStats | null; baseResolved?: boolean }> {
+    ): Promise<{
+      isRepo: boolean;
+      stats: GitDiffStats | null;
+      baseResolved?: boolean;
+      strictHistory?: boolean;
+    }> {
       return sharedGitRead(`diff\0${cwd}\0${baseRef ?? ""}`, opts.fresh === true, () => {
         let url = `/internal/git-diff${q(cwd)}`;
         if (baseRef) url += `&base=${encodeURIComponent(baseRef)}`;
         if (opts.fresh) url += "&fresh=1";
         return request(url);
       });
+    },
+
+    /** Workflow-approval carry-forward (#3717): whether the branch's
+     * `.github/workflows` change at `headSha` is verifiably the one approved
+     * at `approvedSha`, read strictly on the host. Never cached: the gate
+     * asks right before an elevated push. An older agent 404s (throws). */
+    workflowApprovalCovers(
+      cwd: string,
+      approvedSha: string,
+      headSha: string,
+    ): Promise<{ covers: boolean }> {
+      return request(
+        `/internal/git-workflow-covers${q(cwd)}&approved=${encodeURIComponent(approvedSha)}&head=${encodeURIComponent(headSha)}`,
+        undefined,
+        GIT_WORKFLOW_COVERS_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /** Per-file unified diff (issue #262) for a remote-hosted session's cwd —

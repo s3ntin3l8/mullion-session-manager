@@ -4,6 +4,7 @@ import { parseGitRemote } from "../services/git-remote.js";
 import { readGitBranch } from "../services/git-branch.js";
 import { getGitStatus, getGitStatusFailure, isGitRepo } from "../services/git-status.js";
 import { getDiffStats, getDefaultBaseRef, getFileDiff } from "../services/git-diff.js";
+import { workflowChangeStillMatches } from "../services/git-workflow-approval.js";
 import {
   getCommitDetail,
   getCommitFileDiff,
@@ -172,9 +173,35 @@ export function registerGitRoutes(app: FastifyInstance): void {
       // `AUTO` that resolves to nothing falls back to `git diff HEAD`, which is
       // empty on a clean tree whatever the branch holds. `baseResolved` lets a
       // caller (the workflow gate) tell that apart from a verified-empty diff.
+      // `strictHistory` (#3717): a `fresh` read ignored replace refs, grafts
+      // and the commit-graph (getDiffStats's strict mode), so the workflow
+      // gate may trust its file list. Derived from the same condition as that
+      // mode, never sent for a cached read; an older agent omits it.
+      const strict = fresh === "1" ? { strictHistory: true as const } : {};
       return base === "AUTO"
-        ? { isRepo: true, stats, baseResolved: autoBase !== null }
-        : { isRepo: true, stats };
+        ? { isRepo: true, stats, baseResolved: autoBase !== null, ...strict }
+        : { isRepo: true, stats, ...strict };
+    },
+  );
+
+  // Workflow-approval carry-forward (#3717) for a worktree on this host:
+  // whether the branch's `.github/workflows` change against base at `head`
+  // is verifiably the one at `approved` (git-workflow-approval.ts, strict
+  // history reads). The primary resolves and passes both SHAs; this route
+  // never resolves HEAD itself. Any failure answers `covers: false`.
+  app.get<{ Querystring: { cwd?: string; approved?: string; head?: string } }>(
+    "/internal/git-workflow-covers",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, approved, head } = request.query;
+      if (!cwd) return reply.badRequest("cwd query param is required");
+      if (!approved || !isValidSha(approved) || !head || !isValidSha(head)) {
+        return reply.badRequest("approved and head must be commit SHAs");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      if (!isGitRepo(resolvedCwd)) return { covers: false };
+      return { covers: await workflowChangeStillMatches(resolvedCwd, approved, head) };
     },
   );
 

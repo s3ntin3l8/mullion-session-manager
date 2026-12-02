@@ -4,8 +4,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // separate from task-workflow-gate.test.ts, which drives a real local repo,
 // because this one needs getRemoteHostClient mocked.
 const mockResolveGitDiffStats = vi.fn();
+const mockWorkflowApprovalCovers = vi.fn();
 vi.mock("../../src/services/remote-host-client.js", () => ({
-  getRemoteHostClient: () => ({ git: { diffStats: mockResolveGitDiffStats } }),
+  getRemoteHostClient: () => ({
+    git: { diffStats: mockResolveGitDiffStats, workflowApprovalCovers: mockWorkflowApprovalCovers },
+  }),
 }));
 vi.mock("../../src/services/host-git.js", () => ({
   resolveHostGitLog: vi
@@ -16,16 +19,33 @@ vi.mock("../../src/services/host-git.js", () => ({
 const { evaluateWorkflowGate } = await import("../../src/services/task-workflow-gate.js");
 
 const task = { id: 1, worktreePath: "/remote/wt", workflowApprovedSha: null } as never;
+const approvedTask = {
+  id: 1,
+  worktreePath: "/remote/wt",
+  workflowApprovedSha: "b".repeat(40),
+} as never;
+
+/** A capable agent reporting a workflow edit at head `a…a`. */
+function heldOnStrictAgent(): void {
+  mockResolveGitDiffStats.mockResolvedValue({
+    isRepo: true,
+    strictHistory: true,
+    stats: { workflowFiles: [".github/workflows/ci.yml"] },
+    baseResolved: true,
+  });
+}
 
 describe("evaluateWorkflowGate on a remote host", () => {
   beforeEach(() => {
     mockResolveGitDiffStats.mockReset();
+    mockWorkflowApprovalCovers.mockReset();
   });
 
   it("is unverified when the host could not resolve a default base ref", async () => {
     // The host fell back to `git diff HEAD`, whose empty result must not read as clear.
     mockResolveGitDiffStats.mockResolvedValue({
       isRepo: true,
+      strictHistory: true,
       stats: { workflowFiles: [] },
       baseResolved: false,
     });
@@ -36,15 +56,20 @@ describe("evaluateWorkflowGate on a remote host", () => {
 
   it("reads a host agent that predates baseResolved as unknown, never clear", async () => {
     // An old agent omits the key; its unresolved AUTO diffs `HEAD` and reports [].
-    mockResolveGitDiffStats.mockResolvedValue({ isRepo: true, stats: { workflowFiles: [] } });
+    mockResolveGitDiffStats.mockResolvedValue({
+      isRepo: true,
+      strictHistory: true,
+      stats: { workflowFiles: [] },
+    });
     const gate = await evaluateWorkflowGate({} as never, task, "remote-1");
     expect(gate.kind).toBe("unverified");
     expect((gate as { detail: string }).detail).toContain("update the host agent");
   });
 
-  it("still holds an agent's non-empty workflow list when the flag is missing", async () => {
+  it("still holds an agent's non-empty workflow list when baseResolved is missing", async () => {
     mockResolveGitDiffStats.mockResolvedValue({
       isRepo: true,
+      strictHistory: true,
       stats: { workflowFiles: [".github/workflows/ci.yml"] },
     });
     expect(await evaluateWorkflowGate({} as never, task, "remote-1")).toMatchObject({
@@ -56,6 +81,7 @@ describe("evaluateWorkflowGate on a remote host", () => {
   it("is clear when the base resolved and no workflow file changed", async () => {
     mockResolveGitDiffStats.mockResolvedValue({
       isRepo: true,
+      strictHistory: true,
       stats: { workflowFiles: [] },
       baseResolved: true,
     });
@@ -65,6 +91,7 @@ describe("evaluateWorkflowGate on a remote host", () => {
   it("is held when the base resolved and a workflow file changed", async () => {
     mockResolveGitDiffStats.mockResolvedValue({
       isRepo: true,
+      strictHistory: true,
       stats: { workflowFiles: [".github/workflows/ci.yml"] },
       baseResolved: true,
     });
@@ -80,17 +107,58 @@ describe("evaluateWorkflowGate on a remote host", () => {
     expect((gate as { detail: string }).detail).toContain("update the host agent");
   });
 
-  it("keeps the per-commit rule on a remote host: an approval for an earlier head holds", async () => {
-    mockResolveGitDiffStats.mockResolvedValue({
-      isRepo: true,
-      stats: { workflowFiles: [".github/workflows/ci.yml"] },
-      baseResolved: true,
+  it.each([
+    ["an empty", []],
+    ["a non-empty", [".github/workflows/ci.yml"]],
+  ])(
+    "reads %s listing from an agent without strict history reads as unverified (#3717)",
+    async (_label, workflowFiles) => {
+      // An older agent honors replace refs/grafts/commit-graph: a forged .git
+      // could hide or understate the edit, so neither clear nor held.
+      mockResolveGitDiffStats.mockResolvedValue({
+        isRepo: true,
+        stats: { workflowFiles },
+        baseResolved: true,
+      });
+      const gate = await evaluateWorkflowGate({} as never, approvedTask, "remote-1");
+      expect(gate.kind).toBe("unverified");
+      expect((gate as { detail: string }).detail).toContain("update the host agent");
+      // Never even asks for a carry-forward from such an agent.
+      expect(mockWorkflowApprovalCovers).not.toHaveBeenCalled();
+    },
+  );
+
+  it("carries an approval forward when the capable agent verifies the change is unchanged", async () => {
+    heldOnStrictAgent();
+    mockWorkflowApprovalCovers.mockResolvedValue({ covers: true });
+    expect(await evaluateWorkflowGate({} as never, approvedTask, "remote-1")).toEqual({
+      kind: "approved",
+      sha: "a".repeat(40),
     });
-    const approvedTask = {
-      id: 1,
-      worktreePath: "/remote/wt",
-      workflowApprovedSha: "b".repeat(40),
-    } as never;
+    expect(mockWorkflowApprovalCovers).toHaveBeenCalledWith(
+      "/remote/wt",
+      "b".repeat(40),
+      "a".repeat(40),
+    );
+  });
+
+  it.each([
+    [
+      "the agent says it does not cover",
+      () => mockWorkflowApprovalCovers.mockResolvedValue({ covers: false }),
+    ],
+    [
+      "an older agent 404s the route",
+      () => mockWorkflowApprovalCovers.mockRejectedValue(new Error("404")),
+    ],
+    ["the answer has no covers key", () => mockWorkflowApprovalCovers.mockResolvedValue({})],
+    [
+      "covers is not literally true",
+      () => mockWorkflowApprovalCovers.mockResolvedValue({ covers: "true" }),
+    ],
+  ])("holds an earlier head's approval when %s", async (_label, arrange) => {
+    heldOnStrictAgent();
+    arrange();
     expect((await evaluateWorkflowGate({} as never, approvedTask, "remote-1")).kind).toBe("held");
   });
 });

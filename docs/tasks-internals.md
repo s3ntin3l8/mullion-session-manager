@@ -2190,6 +2190,15 @@ the task's branch to fix the conflict instead of just backing off:
   failure (a stale lease, a held workflow change, refused credentials) comes
   back to the agent in the same turn. A task session's plain `git push` is
   refused (its `remote.origin.pushurl` is overridden in its environment).
+  The gate holds a push whose branch changes `.github/workflows/` until an
+  operator approves its head. A later head keeps the approval while the
+  branch's workflow change against base is verifiably the approved one
+  (`git-workflow-approval.ts`, strict history reads: no replace refs, grafts,
+  commit-graph or shallow history). On a remote host the agent runs that
+  check behind `/internal/git-workflow-covers` (#3717), and the gate trusts a
+  host's workflow listing only when `/internal/git-diff` reports
+  `strictHistory: true`; an agent build without it leaves every workflow
+  check `unverified` ("update the host agent") — never clear, never approved.
 - The task's status never changes as a _direct_ result of this function —
   a `done` task stays `done` throughout its own call site; a `reviewing`
   task stays `reviewing` throughout its own (the rebase worker's eventual
