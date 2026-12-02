@@ -439,26 +439,28 @@ node scripts/audit-loc.mjs /path/to/tree --top 10
 
 ## Deferred backlog
 
-Every finding above is a tracked issue, attached as a sub-issue to the matching
-open epic. None of them is a footnote.
+Every finding above is a tracked issue, attached as a sub-issue to
+[#3713](https://github.com/s3ntin3l8/mullion-session-manager/issues/3713) —
+`refactor(sessions): code health — the 2026-12 audit's splits` — the epic this
+audit's backlog lives under. None of them is a footnote.
 
 | Finding                                              | Severity | Issue                                                                     | Epic  |
 | ---------------------------------------------------- | -------- | ------------------------------------------------------------------------- | ----- |
-| F1 — the reconciler's sweep modules                  | P1       | [#3686](https://github.com/s3ntin3l8/mullion-session-manager/issues/3686) | #3102 |
-| F1 — the CLI's per-command modules                   | P1       | [#3688](https://github.com/s3ntin3l8/mullion-session-manager/issues/3688) | #2182 |
-| F1 — the MCP tool modules                            | P1       | [#3689](https://github.com/s3ntin3l8/mullion-session-manager/issues/3689) | #2182 |
-| F1 — the remaining route blocks out of `projects.ts` | P1       | [#3690](https://github.com/s3ntin3l8/mullion-session-manager/issues/3690) | #2188 |
-| F2 — the CLI's test file                             | P1       | [#3700](https://github.com/s3ntin3l8/mullion-session-manager/issues/3700) | #2182 |
-| F2 — the projects route test file                    | P1       | [#3701](https://github.com/s3ntin3l8/mullion-session-manager/issues/3701) | #2188 |
-| F2 — the task test files                             | P1       | [#3702](https://github.com/s3ntin3l8/mullion-session-manager/issues/3702) | #3102 |
-| F2 — the GitHub test files                           | P1       | [#3703](https://github.com/s3ntin3l8/mullion-session-manager/issues/3703) | #2185 |
-| F2 — the hook test files                             | P1       | [#3704](https://github.com/s3ntin3l8/mullion-session-manager/issues/3704) | #2184 |
-| F2 — the remaining backend test files                | P1       | [#3705](https://github.com/s3ntin3l8/mullion-session-manager/issues/3705) | #2193 |
-| F3 — the stale baseline ceilings                     | P1       | [#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) | #2193 |
-| F4 — the path-safety guard                           | P2       | [#3691](https://github.com/s3ntin3l8/mullion-session-manager/issues/3691) | #2188 |
-| F5 — the git-invocation contract                     | P2       | [#3692](https://github.com/s3ntin3l8/mullion-session-manager/issues/3692) | #2188 |
-| F6 — the duplicated cross-cutting helpers            | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #2193 |
-| F7 — the config reads outside the config module      | P0       | [#3708](https://github.com/s3ntin3l8/mullion-session-manager/issues/3708) | #2193 |
+| F1 — the reconciler's sweep modules                  | P1       | [#3686](https://github.com/s3ntin3l8/mullion-session-manager/issues/3686) | #3713 |
+| F1 — the CLI's per-command modules                   | P1       | [#3688](https://github.com/s3ntin3l8/mullion-session-manager/issues/3688) | #3713 |
+| F1 — the MCP tool modules                            | P1       | [#3689](https://github.com/s3ntin3l8/mullion-session-manager/issues/3689) | #3713 |
+| F1 — the remaining route blocks out of `projects.ts` | P1       | [#3690](https://github.com/s3ntin3l8/mullion-session-manager/issues/3690) | #3713 |
+| F2 — the CLI's test file                             | P1       | [#3700](https://github.com/s3ntin3l8/mullion-session-manager/issues/3700) | #3713 |
+| F2 — the projects route test file                    | P1       | [#3701](https://github.com/s3ntin3l8/mullion-session-manager/issues/3701) | #3713 |
+| F2 — the task test files                             | P1       | [#3702](https://github.com/s3ntin3l8/mullion-session-manager/issues/3702) | #3713 |
+| F2 — the GitHub test files                           | P1       | [#3703](https://github.com/s3ntin3l8/mullion-session-manager/issues/3703) | #3713 |
+| F2 — the hook test files                             | P1       | [#3704](https://github.com/s3ntin3l8/mullion-session-manager/issues/3704) | #3713 |
+| F2 — the remaining backend test files                | P1       | [#3705](https://github.com/s3ntin3l8/mullion-session-manager/issues/3705) | #3713 |
+| F3 — the stale baseline ceilings                     | P1       | [#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) | #3713 |
+| F4 — the path-safety guard                           | P2       | [#3691](https://github.com/s3ntin3l8/mullion-session-manager/issues/3691) | #3713 |
+| F5 — the git-invocation contract                     | P2       | [#3692](https://github.com/s3ntin3l8/mullion-session-manager/issues/3692) | #3713 |
+| F6 — the duplicated cross-cutting helpers            | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #3713 |
+| F7 — the config reads outside the config module      | P0       | [#3708](https://github.com/s3ntin3l8/mullion-session-manager/issues/3708) | #3713 |
 
 [#3700](https://github.com/s3ntin3l8/mullion-session-manager/issues/3700) is
 blocked by [#3688](https://github.com/s3ntin3l8/mullion-session-manager/issues/3688),

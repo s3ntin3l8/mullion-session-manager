@@ -262,14 +262,16 @@ node scripts/audit-loc.mjs /path/to/tree --top 10
 
 ## Deferred backlog
 
-Every finding above is a tracked issue, attached as a sub-issue to the matching
-open epic. None of them is a footnote.
+Every finding above is a tracked issue, attached as a sub-issue to
+[#3713](https://github.com/s3ntin3l8/mullion-session-manager/issues/3713) —
+`refactor(sessions): code health — the 2026-12 audit's splits` — the epic this
+audit's backlog lives under. None of them is a footnote.
 
 | Finding                                   | Severity | Issue                                                                     | Epic  |
 | ----------------------------------------- | -------- | ------------------------------------------------------------------------- | ----- |
-| F1 — the oversized frontend test files    | P1       | [#3699](https://github.com/s3ntin3l8/mullion-session-manager/issues/3699) | #2186 |
-| F2 — the duplicated cross-cutting helpers | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #2193 |
-| F3 — the stale baseline ceilings          | P1       | [#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) | #2193 |
+| F1 — the oversized frontend test files    | P1       | [#3699](https://github.com/s3ntin3l8/mullion-session-manager/issues/3699) | #3713 |
+| F2 — the duplicated cross-cutting helpers | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #3713 |
+| F3 — the stale baseline ceilings          | P1       | [#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) | #3713 |
 
 The backend report files the other side of F1: the twenty-three backend test
 files over the ceiling, in
