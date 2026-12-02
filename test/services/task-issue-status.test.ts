@@ -262,6 +262,26 @@ describe("task-issue-status: task sync", () => {
     expect(mutationTargets()).toEqual(["S_prog"]);
   });
 
+  it("forgets a done task's last write, so a later snapshot is read again", async () => {
+    githubAt("S_todo");
+    const task = insertTask("ready");
+    await queueIssueStatusSync(app, task.id); // records the write's time
+    expect(row(task.id).githubStatusSeen).toBe("todo");
+    app.db.update(tasks).set({ status: "done" }).where(eq(tasks.id, task.id)).run();
+    recordTaskTransition(app, { taskId: task.id, projectId, from: "ready", to: "done", via: "t" });
+    app.db.update(tasks).set({ status: "ready" }).where(eq(tasks.id, task.id)).run();
+    reconcileIssueStatus(
+      app,
+      projectId,
+      { owner: "o", repo: "r" },
+      task.issueNumber!,
+      { category: "backlog", name: "Backlog" },
+      true,
+      Date.now(),
+    );
+    expect(row(task.id).status).toBe("backlog");
+  });
+
   it("lets only the oldest project sharing the repo write an issue's status", async () => {
     githubAt("S_backlog");
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "task-issue-status-younger-"));

@@ -338,7 +338,9 @@ async function olderProjectTracksIssue(
 registerTaskTransitionListener((app, { taskId, to }) => {
   if (desiredIssueStatusKey(to) !== null) void queueIssueStatusSync(app, taskId);
   else if (to === "done") {
-    // Terminal: nothing reads these for the task again.
+    // Usually the last move, but done -> reviewing is legal (a red check after
+    // approve). Dropping these is still safe: the next write re-seeds them, and
+    // `chains` covers a write in flight.
     lastWriteAt.delete(taskId);
     lastFailureAt.delete(taskId);
   }
