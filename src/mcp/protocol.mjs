@@ -209,6 +209,7 @@ const CACHEABLE = new Set(["server/discover", "tools/list"]);
  * @param {{ serverInfo: object }} options */
 export function stampResult(method, result, { serverInfo }) {
   const resultType = result.resultType ?? "complete";
+  const ownMeta = result._meta !== null && typeof result._meta === "object" ? result._meta : {};
   return {
     ...result,
     resultType,
@@ -216,7 +217,7 @@ export function stampResult(method, result, { serverInfo }) {
       ? { ttlMs: 0, cacheScope: "private" }
       : {}),
     _meta: {
-      .../** @type {object | undefined} */ ((result._meta) ?? {}),
+      ...ownMeta,
       [META_SERVER_INFO]: serverInfo,
     },
   };
