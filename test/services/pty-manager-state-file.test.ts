@@ -151,6 +151,29 @@ describe("Session state file persistence (issue #323)", () => {
     expect(session.toInfo().workFinishedAt).not.toBeNull();
   });
 
+  it("restores errorState, errorAt and errorDetail from a .state.json written before they were one latch (#3274)", () => {
+    // The on-disk shape is three sibling keys. A file from before the latch
+    // was grouped must still restore every one of them, not just the ones a
+    // newer writer would bother to emit.
+    fs.writeFileSync(
+      stateFilePath("1"),
+      JSON.stringify({
+        v: 1,
+        launchedAtVersion: "0.0.0",
+        state: {
+          errorState: "tool_failure",
+          errorAt: 1_700_000_000_000,
+          errorDetail: "Bash",
+        },
+      }),
+    );
+
+    const info = makeSession("1").toInfo();
+    expect(info.errorState).toBe("tool_failure");
+    expect(info.errorAt).toBe(1_700_000_000_000);
+    expect(info.errorDetail).toBe("Bash");
+  });
+
   it("restores a persisted subagent registry from state file, keyed correctly on reconstruction", () => {
     const state = {
       v: 1,

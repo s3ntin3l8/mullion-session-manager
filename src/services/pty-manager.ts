@@ -27,6 +27,7 @@ import {
   type StoredStateFields,
   type StoredStateHost,
 } from "./session-state-persistence.js";
+import { SessionErrorState, defineErrorHookAccessors } from "./session-error-state.js";
 import { sweepStaleLatches, isLatchStale, type StaleLatch } from "./stale-latch-sweep.js";
 import { TerminalModeTracker } from "./terminal-mode-tracker.js";
 import { buildSessionEnv } from "./session-env.js";
@@ -780,8 +781,12 @@ export class Session {
   private pendingPermissionTool: string | null = null;
   private planState: "idle" | "pending" = "idle";
   private planAt: number | null = null;
-  private errorState: "idle" | "api_error" | "tool_failure" = "idle";
-  private errorAt: number | null = null;
+  // Issue #3274 — errorState/errorAt/errorDetail are one latch. Public names
+  // and the .state.json keys stay the three fields on SessionErrorState.
+  private error = new SessionErrorState();
+  private clearError(): void {
+    this.error.clear();
+  }
   private endedReason: string | null = null;
   // Issue #2069 — "port N in use", derived once from the output of a session
   // whose process has ended without a hook-reported reason. undefined = not
@@ -799,7 +804,6 @@ export class Session {
   // field's own doc comment on SessionInfo above for what it means; toInfo()
   // reads these straight through (or, for attentionKind, off attentionState
   // directly — see that field's own doc comment for why).
-  private errorDetail: string | null = null;
   private lastAssistantMessage: string | null = null;
   private currentTodo: { content: string; status: string } | null = null;
   private compactState: "idle" | "compacting" = "idle";
@@ -1136,15 +1140,7 @@ export class Session {
         planState: (v) => {
           this.planState = v;
         },
-        errorState: (v) => {
-          this.errorState = v;
-        },
-        errorAt: (v) => {
-          this.errorAt = v;
-        },
-        errorDetail: (v) => {
-          this.errorDetail = v;
-        },
+        ...this.error.setters(),
         promoteState: (v) => {
           this.promoteState = v;
         },
@@ -1251,9 +1247,7 @@ export class Session {
     return {
       permissionState: this.permissionState,
       planState: this.planState,
-      errorState: this.errorState,
-      errorAt: this.errorAt,
-      errorDetail: this.errorDetail,
+      ...this.error.snapshot(),
       gateState: this.gates.state,
       gatePrompt: this.gates.prompt,
       promoteState: this.promoteState,
@@ -1400,8 +1394,7 @@ export class Session {
     this.promoteAt = null;
     this.promoteSummary = null;
     this.promoteSuggestedBaseRef = null;
-    this.errorState = "idle";
-    this.errorAt = null;
+    this.clearError();
     this.endedReason = null;
     this.exitCode = null;
     this._liveBranch = null;
@@ -1410,8 +1403,7 @@ export class Session {
     // its own with its first hook.
     this._agentTranscriptPath = null;
     // Rich statuses — same "fresh session identity" reset as the fields
-    // just above.
-    this.errorDetail = null;
+    // just above. The error latch was cleared with them, above.
     this.lastAssistantMessage = null;
     this.currentTodo = null;
     this.compactState = "idle";
@@ -2138,7 +2130,11 @@ export class Session {
     // instance from inside them, hence capturing it under a plain name here.
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
-    return {
+    // errorState/errorAt/errorDetail are defined onto this object (they live
+    // on this.error). A spread would copy values and drop the setters. The
+    // base is built first so its type is not contextually forced to
+    // SessionHookContext before those three accessors exist.
+    const base: Omit<SessionHookContext, "errorState" | "errorAt" | "errorDetail"> = {
       get id() {
         return self.id;
       },
@@ -2289,24 +2285,6 @@ export class Session {
       set elicitationAt(v) {
         self.elicitationAt = v;
       },
-      get errorState() {
-        return self.errorState;
-      },
-      set errorState(v) {
-        self.errorState = v;
-      },
-      get errorAt() {
-        return self.errorAt;
-      },
-      set errorAt(v) {
-        self.errorAt = v;
-      },
-      get errorDetail() {
-        return self.errorDetail;
-      },
-      set errorDetail(v) {
-        self.errorDetail = v;
-      },
       get lastAssistantMessage() {
         return self.lastAssistantMessage;
       },
@@ -2414,6 +2392,7 @@ export class Session {
       resolveGate: (gateId, decision, reason) => self.resolveGate(gateId, decision, reason),
       pendingGateIds: () => self.pendingGateIds(),
     };
+    return defineErrorHookAccessors(base, self.error);
   }
 
   // `now` defaults to Date.now() (identical production behavior) — a
@@ -3346,10 +3325,8 @@ export class Session {
     // is the replacement unblocking signal. Without this, a hookless or
     // crashed agent would leave errorState clearable only by the TTL sweep
     // (clearStaleErrorIfOlderThan).
-    if (this.errorState !== "idle") {
-      this.errorState = "idle";
-      this.errorAt = null;
-      this.errorDetail = null;
+    if (this.error.errorState !== "idle") {
+      this.clearError();
       changed = true;
     }
     return changed;
@@ -3369,11 +3346,9 @@ export class Session {
    * caller can log only real transitions.
    */
   clearStaleErrorIfOlderThan(maxAgeMs: number, now: number): boolean {
-    if (this.errorState === "idle" || this.errorAt === null) return false;
-    if (now - this.errorAt < maxAgeMs) return false;
-    this.errorState = "idle";
-    this.errorAt = null;
-    this.errorDetail = null;
+    if (this.error.errorState === "idle" || this.error.errorAt === null) return false;
+    if (now - this.error.errorAt < maxAgeMs) return false;
+    this.clearError();
     this.emitEvent("status_change", { reason: "stale_error_cleared" });
     return true;
   }
@@ -3793,8 +3768,8 @@ export class Session {
       permissionAt: this.permissionAt,
       planState: this.planState,
       planAt: this.planAt,
-      errorState: this.errorState,
-      errorAt: this.errorAt,
+      errorState: this.error.errorState,
+      errorAt: this.error.errorAt,
       endedReason: this.endedReason ?? this.derivePortInUseEndedReason(),
       exitCode: this.exitCode,
       liveBranch: this.liveBranch,
@@ -3803,7 +3778,7 @@ export class Session {
       // directly (see its own SessionInfo doc comment for why), same
       // posture as attention/attentionAt just above.
       attentionKind: this.attention.state.confirmedKind,
-      errorDetail: this.errorDetail,
+      errorDetail: this.error.errorDetail,
       lastAssistantMessage: this.lastAssistantMessage,
       currentTodo: this.currentTodo,
       compactState: this.compactState,
