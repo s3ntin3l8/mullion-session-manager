@@ -755,9 +755,11 @@ ops — `session create`, `session kill` of anything but your own child,
 `project list/dock`, `preview *` and `mcp`-adjacent listing — because
 `MULLION_AUTH_TOKEN` is deliberately stripped from every spawned session's
 environment (`src/services/session-env.ts`) so a session can never mint itself
-operator credentials. (`session list`, `task list` and `task get` are the one
-exception: they work at session scope, read-only, for your own project and, for
-a coordinator, for targets that accept it.)
+operator credentials. (`session list`, `task list` and `task get` work at
+session scope, read-only, for your own project and, for a coordinator, for
+targets that accept it. So do your own project's `dock list`/`start`/`stop`,
+`session spawn-child`, and most of `device`; another project's dock stays
+full scope.)
 
 Running a full-scope-only command from inside a session fails with a message
 naming which token was used and what to do about it:

@@ -207,8 +207,10 @@ mcp_servers.mullion.*` overrides for Codex, its own `mcp.<name>` config
   keys for opencode, and `~/.gemini/config/mcp_config.json` for agy). Prefer
   this for `get_scrollback`, `list_actions`, `browser_action`, `use_browser`,
   `promote_to_worktree`, `report_status`, `spawn_child_session`, `list_devices`,
-  `start_device`/`stop_device`, and `use_device`/`device_action` — the ops
-  actually reachable at session scope. `use_device` `screenshot` comes back as
+  `start_device`/`stop_device`, and `use_device`/`device_action` — examples of
+  ops reachable at session scope, not a complete list (own-project dock,
+  `list_sessions`/`list_tasks`/`get_task`, and the review/triage tools are too;
+  the full-scope-only set is the paragraph below). `use_device` `screenshot` comes back as
   an image block, downscaled to 720 px wide by default (`maxWidth`, 0 = native)
   with a text line giving the scale; `tap`/`swipe` take native pixels, so
   multiply coordinates read off the image by that factor. `use_browser` /
