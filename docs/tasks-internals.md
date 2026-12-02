@@ -2209,6 +2209,32 @@ the task's branch to fix the conflict instead of just backing off:
   `in_progress` → `reviewing` write, and cannot delay a later rebase. Each
   rapid exit logs one `warn` with the task id, session id, agent and elapsed
   seconds.
+- **A rebase worker its provider rate-limited is not an attempt either.** It is
+  held until the quota's reset, like the worker stage's park (#2940).
+  `settleRapidRebaseExit` first reads the session's latest `stop_failure`
+  event (`readRateLimitReset`, `src/services/rate-limit-reset.ts`). If
+  that event was raised after `rebaseStartedAt` and states a reset still
+  ahead, the attempt is refunded from `rebaseAttempts` without waiting for
+  the worker to look finished, and its session is stopped. The reset is
+  Codex's "try again at …", anchored to the event's own time, or agy's
+  "Resets in …". The next attempt waits for the reset in
+  `rapidExitRetryAfter`, with the provider's text in `rateLimitMessage`. The
+  card reads "the auto-rebase worker hit its provider's rate limit, retrying
+  after <UTC>". The read is durable on purpose. Once `staleErrorSeconds`
+  clears the in-memory `api_error`, a Codex worker stuck at its limit reads
+  as `working` again (its last phase was `generating`), so nothing else would
+  ever judge it. That is how two quota-stopped workers spent a task's whole
+  rebase budget. A live `rate_limit` `api_error` that states no reset waits
+  `RATE_LIMIT_UNKNOWN_RESET_BACKOFF_MS` (30 min). A worker that already moved
+  the PR head is not held (the outrun refund judges it). A stated reset that
+  has already passed by the first check (the merge sweep's backoff outlived it)
+  is refunded with no wait, and the next tick retries. Every hold counts in
+  `rebaseAbortedAttempts`, shared with rapid exits. The hold is not taken, and
+  the rebase budget is spent at once, when that count reaches
+  `MAX_RAPID_REBASE_ABORTS` or when the reset is beyond
+  `rateLimitMaxParkHours`; both reviewer gates honour `rapidExitRetryAfter`, so
+  a days-long hold would starve them. The give-up then names the provider's
+  rate limit.
 - **A rebase that landed a mergeable head is refunded when main outruns it.**
   On a busy repo each rebase can make the PR mergeable only for the next merge
   to `main` to re-conflict it, and two such attempts would otherwise exhaust

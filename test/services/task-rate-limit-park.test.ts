@@ -181,12 +181,17 @@ describe("parkRateLimitedTask (#2940)", () => {
     await app.close();
   });
 
-  it("does not park a time-only phrase or a clean completion", async () => {
+  it("parks a time-only phrase until its next occurrence, and not a clean completion", async () => {
+    vi.spyOn(githubSync, "syncTaskTransition").mockResolvedValue(undefined);
     const timed = await setup("try again at 8:00 PM");
     expect(
       await parkRateLimitedTask(timed.app, timed.task, timed.session.id, timed.projectId),
-    ).toBe(false);
-    expect(timed.sessionStatus()).toBe("active");
+    ).toBe(true);
+    const until = timed.load().rateLimitUntil!;
+    expect(until.getHours()).toBe(20);
+    expect(until.getMinutes()).toBe(1);
+    expect(until.getTime()).toBeGreaterThan(Date.now());
+    expect(until.getTime() - Date.now()).toBeLessThanOrEqual(24 * 3_600_000);
     await timed.app.close();
 
     const clean = await setup("done", null);

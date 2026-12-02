@@ -1,10 +1,8 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { readCodexRateLimitSignal } from "../hooks/codex-rollout.mjs";
-import { sessionEvents, sessions, tasks } from "../db/schema.js";
+import { sessions, tasks } from "../db/schema.js";
 import { killSession } from "./session-lifecycle.js";
-import { parseCodexResetTime } from "./codex-reset-time.js";
-import { parseRelativeResetDuration } from "./relative-reset-duration.js";
+import { formatResetUtc, readRateLimitReset } from "./rate-limit-reset.js";
 import { failReviewingGate } from "./task-gate-failure.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveSessionHostId } from "./session-host.js";
@@ -27,34 +25,6 @@ export const PARKABLE_RATE_LIMIT_STATUSES: ReadonlySet<string> = new Set([
 ]);
 
 type ParkTask = typeof tasks.$inferSelect;
-
-/** The session's latest persisted `stop_failure` event: the hook's own `error`
- * text and when it fired. agy states its reset there ("Resets in 102h16m12s",
- * relative to `at`); every CLI's text is what the card quotes. Read from
- * `session_events`, which outlives the session's in-memory error state. */
-function readStopFailure(
-  app: FastifyInstance,
-  sessionId: number,
-): { message: string | null; at: number } | null {
-  const event = app.db
-    .select()
-    .from(sessionEvents)
-    .where(and(eq(sessionEvents.sessionId, sessionId), eq(sessionEvents.kind, "stop_failure")))
-    .orderBy(desc(sessionEvents.id))
-    .limit(1)
-    .get();
-  if (!event) return null;
-  try {
-    const error = (JSON.parse(event.payload ?? "{}") as { error?: unknown }).error;
-    return { message: typeof error === "string" && error ? error : null, at: event.ts };
-  } catch {
-    return { message: null, at: event.ts };
-  }
-}
-
-function formatResetUtc(reset: Date): string {
-  return reset.toISOString().replace(/\.\d{3}Z$/, "Z");
-}
 
 /**
  * #2940 — kill a rate-limited in_progress worker and park the task `ready`
@@ -91,12 +61,9 @@ export async function parkRateLimitedTask(
   if (!isTaskInRateLimitGrace(task, resolveTaskMasterConfig(app).rateLimitGraceMinutes))
     return false;
 
-  const failure = readStopFailure(app, sessionId);
+  const { reset, failure } = readRateLimitReset(app, sessionId);
   const message = failure?.message ?? task.rateLimitMessage;
-  const reset =
-    readReset(app, sessionId) ??
-    (failure ? parseRelativeResetDuration(failure.message, new Date(failure.at)) : null);
-  if (reset === null || reset.getTime() <= Date.now()) return false;
+  if (reset === null) return false;
 
   const row = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
   if (!row) return false;
@@ -210,23 +177,4 @@ async function failBeyondCap(
   );
   const after = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
   return after?.status === "failed" && after.needsHumanReason === "rate-limited";
-}
-
-function readReset(app: FastifyInstance, sessionId: number): Date | null {
-  let transcriptSessions: Array<{ id: string; transcriptPath: string; codexHome: string }>;
-  try {
-    transcriptSessions = app.pty.codexTranscriptPathSessions();
-  } catch {
-    return null;
-  }
-  const found = transcriptSessions.find((session) => session.id === String(sessionId));
-  if (!found) return null;
-  let signal;
-  try {
-    signal = readCodexRateLimitSignal(found.transcriptPath, { codexHome: found.codexHome });
-  } catch {
-    return null;
-  }
-  if (!signal?.rateLimited || signal.message === null) return null;
-  return parseCodexResetTime(signal.message);
 }

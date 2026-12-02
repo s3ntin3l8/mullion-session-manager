@@ -40,6 +40,7 @@ import {
   workerExitedRapidly,
 } from "./worker-rapid-exit.js";
 import { recordMergeError } from "./task-merge-human.js";
+import { formatResetUtc, readRateLimitReset } from "./rate-limit-reset.js";
 import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 
 export const CLOCK_SKEW_TOLERANCE_MS = 5_000;
@@ -63,6 +64,12 @@ export const MAX_REBASE_ATTEMPTS = 2;
 // orphan sweep can use the SAME window to decide a `done` task's rebase
 // worktree is still active — see that file's own use of this constant.
 export const REBASE_ATTEMPT_STALE_MS = 30 * 60_000;
+
+// A rebase worker stopped by a provider rate limit whose reset it did not
+// state: how long before the next attempt. Counted against
+// MAX_RAPID_REBASE_ABORTS, so a quota that never says when it returns cannot
+// spawn (and force-remove a worktree) forever.
+export const RATE_LIMIT_UNKNOWN_RESET_BACKOFF_MS = 30 * 60_000;
 
 // How long a rebase may be held back by findRebaseBlocker before it proceeds
 // anyway. In memory (a restart restarts the clock — it only ever delays by one
@@ -153,6 +160,13 @@ export async function settleRapidRebaseExit(
   const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
   if (session === undefined) return "settled";
   const hostId = resolveSessionHostId(app, session);
+  // Not on the auto-approve tick's post-push read, which judges only an outrun.
+  if (
+    opts.outrunOnly !== true &&
+    (await holdRateLimitedRebase(app, task, project, session, null))
+  ) {
+    return "settled";
+  }
   const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
   let info: SessionInfo | null | undefined;
   try {
@@ -162,6 +176,12 @@ export async function settleRapidRebaseExit(
     );
     info = liveMap[String(session.id)];
   } catch {
+    return "settled";
+  }
+  if (
+    opts.outrunOnly !== true &&
+    (await holdRateLimitedRebase(app, task, project, session, info ?? null))
+  ) {
     return "settled";
   }
   // Still running (or no signal yet): judge it on a later tick.
@@ -226,25 +246,130 @@ export async function settleRapidRebaseExit(
     // Exhausted: the task needs a human, so no backoff hold (it would only
     // delay a reviewer for a task that is not going to retry).
     rapidExitRetryAfter: exhausted ? null : new Date(Date.now() + RAPID_EXIT_BACKOFF_MS),
+    // Its backoff is not a rate-limit hold: attemptAutoRebase words it by this.
+    rateLimitMessage: null,
     rebaseAttempts: exhausted ? MAX_REBASE_ATTEMPTS : Math.max(0, task.rebaseAttempts - 1),
   };
   app.db.update(tasks).set(patch).where(eq(tasks.id, task.id)).run();
   Object.assign(task, patch);
-  // The dead agent's session still holds the worktree the next attempt
-  // recreates; best effort, a failure only leaves the next attempt to report it.
-  if (session.status === "active") {
-    try {
-      await resolveBackend(app, hostId).terminate(String(session.id));
-      app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, session.id)).run();
-      closeSessionBrowserBindings(app, session.id);
-    } catch (err) {
-      app.log.warn(
-        { err, taskId: task.id, sessionId: session.id },
-        "task auto-rebase: could not stop the rapid-exit worker's session",
-      );
-    }
-  }
+  await stopRebaseWorkerSession(app, task.id, session, "rapid-exit");
   return "settled";
+}
+
+/** The dead agent's session still holds the worktree the next attempt
+ * recreates; best effort, a failure only leaves the next attempt to report it. */
+async function stopRebaseWorkerSession(
+  app: FastifyInstance,
+  taskId: number,
+  session: typeof sessions.$inferSelect,
+  why: "rapid-exit" | "rate-limited",
+): Promise<void> {
+  if (session.status !== "active") return;
+  try {
+    await resolveBackend(app, resolveSessionHostId(app, session)).terminate(String(session.id));
+    app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, session.id)).run();
+    closeSessionBrowserBindings(app, session.id);
+  } catch (err) {
+    app.log.warn(
+      { err, taskId, sessionId: session.id },
+      `task auto-rebase: could not stop the ${why} worker's session`,
+    );
+  }
+}
+
+/**
+ * A rebase worker its provider rate-limited did not fail the rebase: its
+ * attempt is refunded and the next one waits for the quota's reset (held in
+ * `rapidExitRetryAfter`, with the provider's text in `rateLimitMessage` so
+ * attemptAutoRebase can say so), the way the worker stage parks a
+ * rate-limited task (task-rate-limit-park.ts).
+ *
+ * `info === null` is the durable read, run before the live one: a stop_failure
+ * this session raised that states a reset still ahead. It does not look at the
+ * session's status: once the in-memory error state is cleared
+ * (`staleErrorSeconds`), an unattended Codex worker stuck at the limit reads as
+ * `working` again (its last phase was `generating`), yet the provider refuses
+ * every turn until the reset, so there is nothing to wait for. With `info`,
+ * the live read: a current `rate_limit` api_error with no stated reset waits
+ * RATE_LIMIT_UNKNOWN_RESET_BACKOFF_MS.
+ *
+ * Bounded both ways. Every hold counts in `rebaseAbortedAttempts` against
+ * MAX_RAPID_REBASE_ABORTS (shared with rapid exits), and a reset beyond
+ * `rateLimitMaxParkHours` is not waited for: the reviewer gates honour
+ * `rapidExitRetryAfter` too, and a days-long hold would starve them. Either way
+ * the worker is stopped and the budget is spent at once, so the card says the
+ * quota (not a vague give-up) is why a human is needed. A worker that already
+ * moved the PR head is not held: it pushed, and the outrun judge owns that.
+ * Returns true when it acted.
+ */
+async function holdRateLimitedRebase(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  session: typeof sessions.$inferSelect,
+  info: SessionInfo | null,
+): Promise<boolean> {
+  if (task.rebaseStartedAt === null) return false;
+  const floor = task.rebaseStartedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS;
+  let reset: Date | null;
+  let message: string;
+  let expired = false;
+  if (info === null) {
+    const read = readRateLimitReset(app, session.id);
+    if (read.failure === null || read.failure.at < floor) return false;
+    // A stated reset that has already passed (the merge sweep's backoff outlived
+    // it): the quota is back, so the attempt is refunded and retried at once.
+    if (read.reset === null && !read.expired) return false;
+    expired = read.expired;
+    reset = read.reset;
+    message = read.failure.message ?? "rate limited";
+  } else {
+    const live =
+      info.errorState === "api_error" &&
+      info.errorDetail === "rate_limit" &&
+      info.errorAt != null &&
+      info.errorAt >= floor;
+    if (!live) return false;
+    reset = null;
+    message = "rate limited";
+  }
+  if (task.rebaseSpawnHeadSha !== null) {
+    const head = await readPrHeadSha(app, task, project);
+    if (head !== null && head !== task.rebaseSpawnHeadSha) return false;
+  }
+
+  const now = Date.now();
+  const maxHoldMs = resolveTaskMasterConfig(app).rateLimitMaxParkHours * 3_600_000;
+  const aborted = task.rebaseAbortedAttempts + 1;
+  const retryAt = expired
+    ? new Date(now)
+    : (reset ?? new Date(now + RATE_LIMIT_UNKNOWN_RESET_BACKOFF_MS));
+  const refund = aborted < MAX_RAPID_REBASE_ABORTS && retryAt.getTime() - now <= maxHoldMs;
+  // An expired reset has nothing to wait for: refund, and the next tick retries.
+  const hold = refund && !expired;
+  const patch: Partial<typeof tasks.$inferSelect> = {
+    rebaseSpawnHeadSha: null,
+    rebaseStartedAt: null,
+    rebaseAbortedAttempts: aborted,
+    // An expired reset names no live rate limit: nothing to say on the card.
+    rateLimitMessage: expired ? null : message,
+    rapidExitRetryAfter: hold ? retryAt : null,
+    rebaseAttempts: refund ? Math.max(0, task.rebaseAttempts - 1) : MAX_REBASE_ATTEMPTS,
+  };
+  app.db.update(tasks).set(patch).where(eq(tasks.id, task.id)).run();
+  Object.assign(task, patch);
+  app.log.info(
+    { taskId: task.id, sessionId: session.id, retryAt: retryAt.toISOString(), hold, expired },
+    expired
+      ? refund
+        ? "task auto-rebase: the worker hit a rate limit whose reset has passed — refunding the attempt and retrying now"
+        : "task auto-rebase: the worker hit a rate limit (reset passed) but the abort budget is spent — giving up"
+      : refund
+        ? "task auto-rebase: the worker hit the provider's rate limit — refunding the attempt and retrying after the reset"
+        : "task auto-rebase: the worker hit the provider's rate limit beyond what the rebase may wait for — giving up",
+  );
+  await stopRebaseWorkerSession(app, task.id, session, "rate-limited");
+  return true;
 }
 
 /**
@@ -334,19 +459,24 @@ export async function attemptAutoRebase(
     recordMergeError(
       app,
       task.id,
-      `Conflicts with main — auto-rebase gave up after ${MAX_REBASE_ATTEMPTS} attempt(s), needs manual resolution`,
+      task.rateLimitMessage !== null
+        ? `Conflicts with main — auto-rebase gave up: its worker's provider is rate-limited (${task.rateLimitMessage}), needs manual resolution`
+        : `Conflicts with main — auto-rebase gave up after ${MAX_REBASE_ATTEMPTS} attempt(s), needs manual resolution`,
       "rebase-exhausted",
     );
     return "declined";
   }
 
-  // The previous worker's agent died at once: wait out the backoff before
-  // spending a worktree and a session on another try.
+  // The previous worker's agent died at once, or its provider rate-limited it
+  // (holdRateLimitedRebase): wait out the backoff or the reset before spending
+  // a worktree and a session on another try.
   if (task.rapidExitRetryAfter !== null && now < task.rapidExitRetryAfter.getTime()) {
     recordMergeError(
       app,
       task.id,
-      "Conflicts with main — the last auto-rebase worker exited at once, retrying shortly",
+      task.rateLimitMessage !== null
+        ? `Conflicts with main — the auto-rebase worker hit its provider's rate limit, retrying after ${formatResetUtc(task.rapidExitRetryAfter)}`
+        : "Conflicts with main — the last auto-rebase worker exited at once, retrying shortly",
     );
     return "waiting";
   }
@@ -608,6 +738,7 @@ export async function attemptAutoRebase(
       rebaseStartedAt: new Date(now),
       rebaseSpawnHeadSha: spawnHeadSha,
       rapidExitRetryAfter: null,
+      rateLimitMessage: null,
       mergeError: "Conflicts with main — an auto-rebase attempt is in progress",
     })
     .where(and(eq(tasks.id, task.id), inArray(tasks.status, ["done", "reviewing"])))

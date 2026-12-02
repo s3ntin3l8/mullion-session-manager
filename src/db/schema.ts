@@ -1786,7 +1786,11 @@ export const tasks = sqliteTable(
     // #3234 — the provider's own message for the latest rate_limit stop_failure
     // (agy: "... Resets in 102h16m12s."), kept beside lastRateLimitAt because the
     // session's in-memory copy is TTL-cleared. Written by parkRateLimitedTask (the
-    // park and the beyond-cap give-up) and shown on the card. Cleared on (re)claim.
+    // park and the beyond-cap give-up) and shown on the card, and by
+    // holdRateLimitedRebase (task-auto-rebase.ts), where its presence is what words
+    // an auto-rebase hold as a rate limit. Cleared on (re)claim, on an auto-rebase
+    // spawn, and wherever `rapidExitRetryAfter` is cleared (a suggestions round
+    // seeded, an in_progress -> reviewing write).
     rateLimitMessage: text("rate_limit_message"),
     // #667 — dependency-aware auto-claim. Snapshot of GitHub's
     // `issue_dependencies_summary.total_blocked_by`, written on every

@@ -33,8 +33,28 @@ describe("parseCodexResetTime", () => {
     expect(parseCodexResetTime("try again at Jan 2nd, 2026 12:00 PM", before)!.getHours()).toBe(12);
   });
 
-  it("rejects a time-only phrase, a missing phrase, and a non-date", () => {
-    expect(parseCodexResetTime("try again at 8:00 PM", before)).toBeNull();
+  it("reads a time-only phrase as the end of its next stated minute after `now`", () => {
+    const evening = new Date(2026, 11, 1, 18, 16, 0, 0);
+    expect(parseCodexResetTime("try again at 7:56 PM.", evening)).toEqual(
+      new Date(2026, 11, 1, 19, 57, 0, 0),
+    );
+    expect(parseCodexResetTime("try again at 12:05 AM", evening)).toEqual(
+      new Date(2026, 11, 2, 0, 6, 0, 0),
+    );
+    // Refused within the stated minute itself (Codex truncates to minutes):
+    // still today, not tomorrow.
+    const withinMinute = new Date(2026, 11, 1, 19, 56, 12, 0);
+    expect(parseCodexResetTime("try again at 7:56 PM", withinMinute)).toEqual(
+      new Date(2026, 11, 1, 19, 57, 0, 0),
+    );
+    // A minute already over rolls to tomorrow.
+    expect(parseCodexResetTime("try again at 6:15 PM", evening)).toEqual(
+      new Date(2026, 11, 2, 18, 16, 0, 0),
+    );
+    expect(parseCodexResetTime("try again at 13:00 PM", evening)).toBeNull();
+  });
+
+  it("rejects a missing phrase and a non-date", () => {
     expect(parseCodexResetTime("exceeded retry limit, last status: 429", before)).toBeNull();
     expect(parseCodexResetTime(null, before)).toBeNull();
   });

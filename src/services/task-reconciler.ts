@@ -3289,6 +3289,7 @@ export async function autoReturnTask(
             suggestionsSeedPrompt: opts.seedPrompt,
             suggestionsRapidExits: 0,
             rapidExitRetryAfter: null,
+            rateLimitMessage: null,
           }
         : {}),
     })
@@ -4999,6 +5000,8 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
                 // ends (or any other in_progress -> reviewing exit) must not leave it
                 // to delay a later auto-rebase.
                 rapidExitRetryAfter: null,
+                // …nor the auto-rebase's rate-limit marker beside it.
+                rateLimitMessage: null,
                 // Both rapid exits of a suggestions round: the nits were never
                 // applied. The approval stays carried; "no-progress" (the worker
                 // came back having changed nothing) is the nearest visible reason.
