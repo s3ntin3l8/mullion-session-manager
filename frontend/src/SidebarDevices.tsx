@@ -165,16 +165,8 @@ export function SidebarDevices({
     } catch (err) {
       const message = describeError(err);
       setLifecycleError({ id: device.id, message });
-      // Two surfaces, two jobs. The inline error below is the ROW-scoped
-      // one: it stays on the row that failed until that row succeeds
-      // again. This is the app-wide ANNOUNCEMENT channel — the toast
-      // slice's live region (store/slices/toasts.ts, rendered by
-      // ui/ToastHost.tsx), the same pattern PaneTab.tsx and
-      // WorkspaceSwitcher.tsx use. It has to be a separate surface
-      // because this row is a role="button", and a button's descendants
-      // are presentational (ARIA): the nested alert below is exposed in
-      // the accessibility tree but is not reliably announced on its own,
-      // while a live region outside the button is.
+      // The toast is the app-wide announcement channel (the toast slice's
+      // live region). The inline error below stays on the row that failed.
       useDashboardStore
         .getState()
         .reportError(`Could not ${kind} ${deviceSpokenName(device)}.`, message);
@@ -203,8 +195,9 @@ export function SidebarDevices({
         const platformSuffix = isIos ? " (iOS)" : "";
         const hostSuffix =
           device.hostId !== LOCAL_HOST_ID ? ` on ${hostDisplayName(device.hostId, hosts)}` : "";
-        // The visible note is inside a role="button" row, so its text is
-        // presentational to AT: the reason has to be part of the spoken name.
+        // The visible note is spoken as part of the open button's name: a
+        // tooltip is not reliably available, and two same-named devices must
+        // not read as identical rows.
         const spokenState = unreachable ? " — host unreachable" : "";
         const title =
           rowError ??
@@ -213,41 +206,32 @@ export function SidebarDevices({
             : stopped
               ? "Stopped — click to start"
               : (device.live?.error ?? undefined));
+        const openLabel = `Open device ${deviceSpokenName(device)}${platformSuffix}${hostSuffix}${spokenState}`;
         return (
-          // role/tabIndex/Enter-Space + `e.target !== e.currentTarget`, same
-          // P10 pattern Sidebar.tsx's SessionRow/project-row-header had until
-          // #3106 moved them to a hidden inner button: this row nests a
-          // real <button> below, whose keydown would otherwise bubble here
-          // and open the panel when the user meant to start/stop it.
+          // #3357 — a plain container, not a role="button": the row holds a
+          // real Start/Stop button, and a control inside a control is axe's
+          // nested-interactive. Pointers still open the device by clicking
+          // the row; the hidden button is the one keyboard control, first
+          // in tab order, and Enter/Space on it bubbles a click here.
           <div
             key={device.id}
             // `sidebar-device-row-wrap` rides along whenever this row has a
             // second line to show (a lifecycle error or the unreachable
             // note) — any other row keeps the exact layout it always had
-            // (see styles/sidebar.css).
-            className={`sidebar-tasks-entry${stopped ? " stopped" : ""}${
+            // (see styles/sidebar.css). `sidebar-device-row` is what
+            // motion.css presses.
+            className={`sidebar-tasks-entry sidebar-device-row${stopped ? " stopped" : ""}${
               rowError || unreachable ? " sidebar-device-row-wrap" : ""
             }`}
             data-testid={`device-row-${device.id}`}
-            role="button"
-            tabIndex={0}
-            // An explicit name, so the inline error below is never swallowed
-            // into the button's accessible name (name-from-content would
-            // otherwise read "My Pixel Stop My Pixel adb refused the
-            // connection" as one string). Same convention as Sidebar.tsx's
-            // SessionRow (`Open session …`) and NotificationBell's
-            // EventRow — the row names itself, its content does not.
-            aria-label={`Open device ${deviceSpokenName(device)}${platformSuffix}${hostSuffix}${spokenState}`}
             title={title}
             onClick={() => onOpenDevice(device)}
-            onKeyDown={(e) => {
-              if (e.target !== e.currentTarget) return;
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onOpenDevice(device);
-              }
-            }}
           >
+            <button
+              type="button"
+              className="visually-hidden row-open-btn device-row-open"
+              aria-label={openLabel}
+            />
             <DeviceIcon size={14} />
             <span className="sidebar-tasks-entry-label">{label}</span>
             {isIos && (

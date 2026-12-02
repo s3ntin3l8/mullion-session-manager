@@ -1404,7 +1404,7 @@ describe("Dock", () => {
 
         await screen.findByText("web");
         expect(document.querySelector(".dock-monitor .kebab-trigger-btn")).not.toBeNull();
-        expect(document.querySelector(".dock-monitor")).not.toHaveAttribute(
+        expect(document.querySelector(".dock-monitor-open")).not.toHaveAttribute(
           "aria-disabled",
           "true",
         );
@@ -1418,7 +1418,7 @@ describe("Dock", () => {
 
         // The kebab is gone entirely rather than merely disabled.
         expect(document.querySelector(".dock-monitor .kebab-trigger-btn")).toBeNull();
-        const row = document.querySelector(".dock-monitor") as HTMLElement;
+        const row = document.querySelector(".dock-monitor-open") as HTMLElement;
         expect(row).toHaveAttribute("aria-disabled", "true");
         // The tag renders as a plain, non-interactive span while held — no
         // role/onClick, so clicking it can't 404 against a container
@@ -2342,7 +2342,7 @@ describe("Dock", () => {
         const nameEl = await screen.findByText("ghost-web-1");
         const row = nameEl.closest(".dock-monitor") as HTMLElement;
         expect(row).toHaveClass("dock-monitor--orphaned");
-        expect(row).toHaveAttribute(
+        expect(row.querySelector(".dock-monitor-open")).toHaveAttribute(
           "aria-label",
           expect.stringContaining("orphaned, no matching service"),
         );
@@ -3652,10 +3652,10 @@ describe("Dock", () => {
       // direct child; this settled on plain `role="button"` instead, but
       // kept the relocation).
       const row = container.querySelector(".dock-monitor") as HTMLElement;
-      expect(row).toHaveAttribute("role", "button");
-      expect(row).toHaveAttribute("tabIndex", "0");
+      expect(row.querySelector(".dock-monitor-open")?.tagName).toBe("BUTTON");
+      expect(row).not.toHaveAttribute("role");
 
-      row.focus();
+      (row.querySelector(".dock-monitor-open") as HTMLElement).focus();
       await user.keyboard("{Enter}");
 
       expect(createSession).toHaveBeenCalledWith(1, "npm run dev", {
@@ -3683,7 +3683,7 @@ describe("Dock", () => {
         <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
       );
       await screen.findByText("Dev server");
-      const row = container.querySelector(".dock-monitor") as HTMLElement;
+      const row = container.querySelector(".dock-monitor-open") as HTMLElement;
 
       row.focus();
       await user.keyboard(" ");

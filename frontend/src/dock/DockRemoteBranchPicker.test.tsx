@@ -97,7 +97,7 @@ describe("Dock: the branch picker for another host (#3620)", () => {
 
   const renderDock = () =>
     render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
-  const picker = () => screen.getByRole("button", { name: "Dev server worktree" });
+  const picker = () => screen.getByRole("button", { name: /Dev server worktree/ });
   const optionNames = () => screen.getAllByRole("option").map((o) => o.textContent);
 
   it("marks a branch whose upstream is gone on the project's own host", async () => {
@@ -117,7 +117,7 @@ describe("Dock: the branch picker for another host (#3620)", () => {
     );
     await waitFor(() => expect(branchRequests).toHaveLength(1));
     expect(branchRequests[0]!.query.get("hostId")).toBe("mac");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Dev server worktree" })));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Dev server worktree/ })));
     await userEvent.click(picker());
     await screen.findByRole("option", { name: "mac-only (preview)" });
     const names = optionNames();
@@ -150,7 +150,7 @@ describe("Dock: the branch picker for another host (#3620)", () => {
       "mac",
     );
     await waitFor(() => expect(branchRequests).toHaveLength(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Dev server worktree" })));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Dev server worktree/ })));
     await userEvent.click(picker());
     await userEvent.click(await screen.findByRole("option", { name: "pushed (from origin)" }));
     // Picking a branch on a stopped row selects it; Start launches it.

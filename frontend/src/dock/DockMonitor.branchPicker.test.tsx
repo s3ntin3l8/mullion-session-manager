@@ -66,7 +66,7 @@ function renderMonitor(onWorktreeChange = vi.fn()) {
 async function openPicker() {
   const user = userEvent.setup();
   renderMonitor();
-  await user.click(screen.getByRole("button", { name: "Dev server worktree" }));
+  await user.click(screen.getByRole("button", { name: /Dev server worktree/ }));
   return user;
 }
 
@@ -105,7 +105,7 @@ describe("dock branch picker (issue #2495)", () => {
     const user = userEvent.setup();
     const onWorktreeChange = vi.fn();
     renderMonitor(onWorktreeChange);
-    await user.click(screen.getByRole("button", { name: "Dev server worktree" }));
+    await user.click(screen.getByRole("button", { name: /Dev server worktree/ }));
     await user.type(screen.getByRole("combobox"), "feature");
 
     const option = screen.getByRole("option");

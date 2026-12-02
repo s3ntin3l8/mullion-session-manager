@@ -1393,6 +1393,13 @@
   overflow: hidden;
   min-width: 216px;
 }
+/* #3357 — the row's one keyboard control is a visually hidden button
+   (DockMonitor.tsx). Draw its focus on the row, not on the clipped box.
+   Same treatment as .session-item:has(.session-item-open:focus-visible). */
+.dock-monitor:has(.dock-monitor-open:focus-visible) {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: -2px;
+}
 /* Dock master-detail rework — the row whose identity matches DockColumn's
    selection (dockRowKey, dockHelpers.ts), i.e. the row DockLogPane is
    currently showing. Border tint rather than a background fill: a fill
