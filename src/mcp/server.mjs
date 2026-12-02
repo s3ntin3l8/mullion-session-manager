@@ -18,6 +18,14 @@
 // SDK then — TOOLS' registry shape (tools.mjs) was chosen to make that
 // migration a transport swap, not a tool-by-tool rewrite.
 //
+// Two protocol eras are served from this one process (issue #3640, decision
+// in docs/mcp-protocol.md): 2025-11-25 and 2025-06-18 through the
+// `initialize` handshake, and 2026-07-28, which has none and carries the
+// protocol version in every request's `_meta`. protocol.mjs owns the rules
+// that pick the era, per process, from the opening exchange, and how a
+// modern result is dressed; this file only wires them to stdio. The notes
+// below describe the legacy era unless they say otherwise.
+//
 // Protocol notes (verified against modelcontextprotocol.io/specification):
 // - Transport: newline-delimited JSON-RPC 2.0, one message per line.
 //   stdout carries ONLY protocol messages — all logging goes to stderr.
@@ -38,12 +46,26 @@
 //   request this server sent; it settles that request and is never answered.
 // - `notifications/progress` is only sent against a `_meta.progressToken`
 //   the client put on the call.
+// - Modern era: `server/discover` answers what `initialize` does (versions,
+//   capabilities, instructions); every result carries `resultType` and the
+//   server's identity in `_meta`; `tools/list` also carries `ttlMs` and
+//   `cacheScope`. The server never writes a request to stdout: a question for
+//   the human ends the tool call with an `input_required` result, and the
+//   client retries the same `tools/call` with `inputResponses` (confirm.mjs).
 
 import { MullionClient } from "./client.mjs";
 import { TOOLS, serverInstructions, toolDescription } from "./tools.mjs";
 import { createRequestContext } from "./request-context.mjs";
+import {
+  InputRequired,
+  createEraTracker,
+  createInputRound,
+  discoverResult,
+  modernEnabled,
+  negotiateLegacyVersion,
+  stampResult,
+} from "./protocol.mjs";
 
-const PROTOCOL_VERSION = "2025-11-25";
 const SERVER_INFO = { name: "mullion", version: "0.1.0" };
 
 const client = new MullionClient();
@@ -56,8 +78,21 @@ function respond(id, result) {
   send({ jsonrpc: "2.0", id, result });
 }
 
-function respondError(id, code, message) {
-  send({ jsonrpc: "2.0", id, error: { code, message } });
+function respondError(id, code, message, data) {
+  send({ jsonrpc: "2.0", id, error: { code, message, ...(data !== undefined ? { data } : {}) } });
+}
+
+// Which era each request is served in, and the one the first request pinned.
+const eras = createEraTracker({ modernEnabled: modernEnabled(process.env) });
+
+/** Answers a request with a result: dressed for the modern era when the
+ * request made a 2026-07-28 claim, as is otherwise. Every result goes through
+ * here, because one unstamped modern result fails the whole server in a
+ * strict client (opencode).
+ * @param {string | number} id @param {string} method
+ * @param {Record<string, unknown>} result @param {object | undefined} claim */
+function respondResult(id, method, result, claim) {
+  respond(id, claim ? stampResult(method, result, { serverInfo: SERVER_INFO }) : result);
 }
 
 // What the client told us in `initialize` (its name/version, and which
@@ -76,10 +111,11 @@ const session = {
 const inflight = new Map();
 const context = createRequestContext({ send, env: process.env });
 
-async function handleToolsCall(id, params) {
+async function handleToolsCall(id, params, claim) {
+  const done = (result) => respondResult(id, "tools/call", result, claim);
   const tool = TOOLS.find((t) => t.name === params?.name);
   if (!tool) {
-    respond(id, {
+    done({
       content: [{ type: "text", text: `Unknown tool: ${params?.name}` }],
       isError: true,
     });
@@ -88,9 +124,22 @@ async function handleToolsCall(id, params) {
   const controller = new AbortController();
   inflight.set(id, controller);
   const ctx = context.forCall({
-    session,
+    // A modern request carries its own client details; a legacy one shares
+    // what `initialize` kept.
+    session: claim
+      ? { clientInfo: claim.clientInfo, clientCapabilities: claim.clientCapabilities }
+      : session,
     signal: controller.signal,
     progressToken: params?._meta?.progressToken,
+    era: claim ? "modern" : "legacy",
+    input: claim
+      ? createInputRound({
+          tool: tool.name,
+          args: params?.arguments ?? {},
+          inputResponses: params?.inputResponses,
+          requestState: params?.requestState,
+        })
+      : undefined,
   });
   try {
     const result = await tool.handler(params?.arguments ?? {}, client, ctx);
@@ -99,15 +148,24 @@ async function handleToolsCall(id, params) {
     // finished anyway.
     if (controller.signal.aborted) return;
     if (result && typeof result === "object" && Array.isArray(result.content)) {
-      respond(id, { content: result.content, isError: false });
+      done({ content: result.content, isError: false });
     } else if (typeof result === "string") {
-      respond(id, { content: [{ type: "text", text: result }], isError: false });
+      done({ content: [{ type: "text", text: result }], isError: false });
     } else {
       throw new Error(`tool ${tool.name} returned neither a string nor { content: [...] }`);
     }
   } catch (err) {
     if (controller.signal.aborted) return;
-    respond(id, {
+    if (err instanceof InputRequired) {
+      // The tool needs the human (modern era): not a failure, a question.
+      done({
+        resultType: "input_required",
+        inputRequests: err.inputRequests,
+        requestState: err.requestState,
+      });
+      return;
+    }
+    done({
       content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
       isError: true,
     });
@@ -131,6 +189,22 @@ async function handleMessage(message) {
   // regardless of method (per the JSON-RPC 2.0 spec this transport follows).
   const isNotification = id === undefined;
 
+  // A request chooses an era (a notification never does: agy sends a removed
+  // one on a modern connection, and a stray `cancelled` must not pin anything).
+  let claim;
+  if (!isNotification) {
+    const verdict = eras.classify(message);
+    if (verdict.kind === "reject") {
+      respondError(id, verdict.error.code, verdict.error.message, verdict.error.data);
+      return;
+    }
+    if (verdict.kind === "discover") {
+      respond(id, discoverResult({ serverInfo: SERVER_INFO, instructions: serverInstructions() }));
+      return;
+    }
+    claim = verdict.kind === "modern" ? verdict.claim : undefined;
+  }
+
   switch (method) {
     case "initialize":
       if (!isNotification) {
@@ -139,7 +213,7 @@ async function handleMessage(message) {
         session.protocolVersion = params?.protocolVersion;
         const instructions = serverInstructions();
         respond(id, {
-          protocolVersion: PROTOCOL_VERSION,
+          protocolVersion: negotiateLegacyVersion(params?.protocolVersion),
           capabilities: { tools: {} },
           serverInfo: SERVER_INFO,
           ...(instructions ? { instructions } : {}),
@@ -159,17 +233,22 @@ async function handleMessage(message) {
     case "tools/list":
       if (!isNotification) {
         const host = context.host;
-        respond(id, {
-          tools: TOOLS.map((t) => ({
-            name: t.name,
-            description: toolDescription(t, host),
-            inputSchema: t.inputSchema,
-          })),
-        });
+        respondResult(
+          id,
+          "tools/list",
+          {
+            tools: TOOLS.map((t) => ({
+              name: t.name,
+              description: toolDescription(t, host),
+              inputSchema: t.inputSchema,
+            })),
+          },
+          claim,
+        );
       }
       return;
     case "tools/call":
-      if (!isNotification) await handleToolsCall(id, params);
+      if (!isNotification) await handleToolsCall(id, params, claim);
       return;
     default:
       // Unsupported methods (resources/*, prompts/*, ...) — this server

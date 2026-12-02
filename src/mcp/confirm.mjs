@@ -36,7 +36,7 @@ export function supportsFormElicitation(clientCapabilities) {
 export function wantsConfirm(ctx) {
   return (
     ctx?.confirm === true &&
-    typeof ctx.request === "function" &&
+    (ctx.input !== undefined || typeof ctx.request === "function") &&
     supportsFormElicitation(ctx.clientCapabilities)
   );
 }
@@ -50,40 +50,11 @@ export function declinedError(action, reason) {
   );
 }
 
-/**
- * Asks the human to confirm `action`, and resolves only on an explicit yes.
- * A decline, a cancel, a timeout or a client error all reject with
- * declinedError, so the caller's op never runs.
- *
- * LEGACY ERA ONLY: this sends a server->client `elicitation/create` request
- * (protocol 2025-11-25 and earlier, what this server speaks today). The
- * 2026-07-28 revision forbids server->client requests; there a tool returns
- * an `InputRequiredResult` with `inputRequests` and the client retries the
- * call with `inputResponses` (the protocol spike's docs/mcp-protocol.md, PR
- * #3642, Q3). Issue #3640
- * (dual-era) adds that path here, so every tool that asks keeps calling
- * this one function.
- *
- * @param {{ request: Function }} ctx the per-call context (request-context.mjs)
- * @param {{ message: string, action: string }} options
- */
-export async function confirmWithHuman(ctx, { message, action }) {
-  let result;
-  try {
-    result = await ctx.request("elicitation/create", {
-      mode: "form",
-      message: stripControlChars(message),
-      requestedSchema: {
-        type: "object",
-        properties: {
-          confirm: { type: "boolean", title: stripControlChars(`Yes, ${action}`) },
-        },
-        required: ["confirm"],
-      },
-    });
-  } catch (err) {
-    throw declinedError(action, err instanceof Error ? err.message : String(err));
-  }
+/** The id the one yes/no question goes by in an `input_required` round. */
+const CONFIRM_INPUT_ID = "confirm";
+
+/** Only an explicit yes goes on; everything else is a decision not to. */
+function judgeAnswer(result, action) {
   if (result?.action === "accept" && result?.content?.confirm === true) return;
   const how =
     result?.action === "cancel"
@@ -92,6 +63,54 @@ export async function confirmWithHuman(ctx, { message, action }) {
         ? "confirm was not ticked"
         : undefined;
   throw declinedError(action, how);
+}
+
+/**
+ * Asks the human to confirm `action`, and resolves only on an explicit yes.
+ * A decline, a cancel, a timeout or a client error all reject with
+ * declinedError, so the caller's op never runs.
+ *
+ * Two eras, one function (docs/mcp-protocol.md):
+ *   - legacy (2025-11-25 and earlier): a server->client `elicitation/create`
+ *     request on the open connection, awaited here.
+ *   - modern (2026-07-28 forbids a server to send requests): the question
+ *     ends the tool call as an `input_required` result, and the client
+ *     retries the same `tools/call` with the answer in `inputResponses`.
+ *     This function then runs again from the top of the handler, finds the
+ *     answer (protocol.mjs binds it to this tool, these arguments and this
+ *     wording) and returns. Every tool that asks must therefore ask before
+ *     it does anything with a side effect.
+ *
+ * @param {object} ctx the per-call context (request-context.mjs)
+ * @param {{ message: string, action: string }} options
+ */
+export async function confirmWithHuman(ctx, { message, action }) {
+  const question = {
+    mode: "form",
+    message: stripControlChars(message),
+    requestedSchema: {
+      type: "object",
+      properties: {
+        confirm: { type: "boolean", title: stripControlChars(`Yes, ${action}`) },
+      },
+      required: ["confirm"],
+    },
+  };
+  if (ctx.input) {
+    // Outside the try below: the signal that ends the call must reach the
+    // server, not be turned into a refusal.
+    const answer = ctx.input.answer(CONFIRM_INPUT_ID, question);
+    if (answer === undefined) ctx.input.ask(CONFIRM_INPUT_ID, question);
+    judgeAnswer(answer, action);
+    return;
+  }
+  let result;
+  try {
+    result = await ctx.request("elicitation/create", question);
+  } catch (err) {
+    throw declinedError(action, err instanceof Error ? err.message : String(err));
+  }
+  judgeAnswer(result, action);
 }
 
 /** The question carries agent- and user-authored text (a session name, a

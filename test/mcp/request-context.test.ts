@@ -124,6 +124,29 @@ describe("forCall", () => {
     call.dispose();
   });
 
+  it("is legacy by default, with no input round", () => {
+    const { ctx } = harness();
+    const call = ctx.forCall({});
+    expect(call.era).toBe("legacy");
+    expect(call.input).toBeUndefined();
+    call.dispose();
+  });
+
+  it("on the modern era hands the tool its input round and refuses to send a request", async () => {
+    const { sent, ctx } = harness();
+    const input = { ask: () => undefined };
+    const call = ctx.forCall({ era: "modern", input });
+    expect(call.era).toBe("modern");
+    expect(call.input).toBe(input);
+    await expect(call.request("elicitation/create", {})).rejects.toThrow(
+      /not allowed on MCP 2026-07-28/,
+    );
+    // Nothing was written to stdout, and nothing is left waiting for an answer.
+    expect(sent).toHaveLength(0);
+    expect(ctx.pendingRequests).toBe(0);
+    call.dispose();
+  });
+
   it("sends progress only against a client-supplied token, with a rising count", () => {
     const { sent, ctx } = harness();
     const without = ctx.forCall({});
