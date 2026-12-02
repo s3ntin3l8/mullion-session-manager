@@ -102,6 +102,7 @@ import { taskBlockingAlertDismissRoute } from "./routes/task-blocking-alert-dism
 import { demoFixturesRoute } from "./routes/demo-fixtures.js";
 import { closePinnedConnectors } from "./services/pinned-connect.js";
 import { registerDispatchCleanup } from "./services/task-dispatch.js";
+import { registerIssueStatusCleanup } from "./services/task-issue-status.js";
 import {
   warnHostsNeedingRepairAtBoot,
   warnLegacyAgentTokenAtBoot,
@@ -515,6 +516,7 @@ export async function buildApp() {
   // plugin itself, just the eager `onClose` registration task-dispatch.ts's
   // opportunistic sweep needs to track and cancel its own pending timers.
   registerDispatchCleanup(app);
+  registerIssueStatusCleanup(app);
   await app.register(webhookReconcilerPlugin);
   await app.register(gitFetcherPlugin);
   await app.register(sessionGithubRefresherPlugin);

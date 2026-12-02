@@ -33,6 +33,7 @@ const {
   queueIssueStatusSync,
   reconcileIssueStatus,
   resetIssueStatusStateForTests,
+  registerIssueStatusCleanup,
 } = await import("../../src/services/task-issue-status.js");
 const { eq } = await import("drizzle-orm");
 
@@ -121,11 +122,18 @@ describe("task-issue-status: setIssueStatus", () => {
     expect(mockGraphQL).toHaveBeenCalledTimes(1);
   });
 
-  it("pauses a repo whose lookup fails, and rethrows", async () => {
+  it("pauses a repo whose schema lacks issue statuses, and rethrows", async () => {
     mockGraphQL.mockRejectedValue(new Error("Field 'planningStatuses' doesn't exist"));
     await expect(setIssueStatus("t", "o", "r", 1, "todo")).rejects.toThrow("planningStatuses");
     await expect(setIssueStatus("t", "o", "r", 1, "todo")).resolves.toBeNull();
     expect(mockGraphQL).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not pause a repo over any other failure", async () => {
+    mockGraphQL.mockRejectedValueOnce(new Error("HTTP 502"));
+    await expect(setIssueStatus("t", "o", "r", 1, "todo")).rejects.toThrow("502");
+    githubAt("S_backlog");
+    await expect(setIssueStatus("t", "o", "r", 1, "todo")).resolves.toBe("todo");
   });
 
   it("does nothing for an issue that isn't there", async () => {
@@ -230,9 +238,45 @@ describe("task-issue-status: task sync", () => {
       to: "claimed",
       via: "t",
     });
-    await queueIssueStatusSync(app, task.id); // joins the listener's chain
+    await vi.waitFor(() => expect(row(task.id).githubStatusSeen).toBe("in_progress"));
     expect(mutationTargets()).toEqual(["S_prog"]);
-    expect(row(task.id).githubStatusSeen).toBe("in_progress");
+  });
+
+  it("lets only the oldest project sharing the repo write an issue's status", async () => {
+    githubAt("S_backlog");
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "task-issue-status-younger-"));
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { allowDuplicate: true, createDir: true, name: "younger", cwd },
+    });
+    const younger = res.json().id as number;
+    const owned = insertTask("backlog", "backlog");
+    const dup = app.db
+      .insert(tasks)
+      .values({
+        projectId: younger,
+        issueNumber: owned.issueNumber,
+        title: "t",
+        body: null,
+        htmlUrl: "https://x",
+        status: "ready",
+      })
+      .returning()
+      .get();
+    await queueIssueStatusSync(app, dup.id);
+    expect(mockGraphQL).not.toHaveBeenCalled();
+
+    app.db.update(tasks).set({ status: "ready" }).where(eq(tasks.id, owned.id)).run();
+    await queueIssueStatusSync(app, owned.id);
+    expect(mutationTargets()).toEqual(["S_todo"]);
+  });
+
+  it("does nothing once its app has closed", async () => {
+    const closing = { addHook: (_: string, hook: () => void) => hook() };
+    registerIssueStatusCleanup(closing as never);
+    await queueIssueStatusSync(closing as never, 1);
+    expect(mockGraphQL).not.toHaveBeenCalled();
   });
 
   describe("reconcileIssueStatus (GitHub → Mullion)", () => {
@@ -303,6 +347,24 @@ describe("task-issue-status: task sync", () => {
         status: "backlog",
         githubStatusSeen: "in_progress",
       });
+      expect(mockGraphQL).not.toHaveBeenCalled();
+    });
+
+    it("does not promote a proposal waiting for Approve", () => {
+      const task = insertTask("backlog", "backlog");
+      app.db.update(tasks).set({ proposalState: "proposed" }).where(eq(tasks.id, task.id)).run();
+      see(task.issueNumber!, todo);
+      expect(row(task.id).status).toBe("backlog");
+    });
+
+    it("backs off a task whose write failed instead of retrying every poll", async () => {
+      mockGraphQL.mockRejectedValue(new Error("HTTP 502"));
+      const task = insertTask("ready");
+      await queueIssueStatusSync(app, task.id); // fails: the backoff starts
+      mockGraphQL.mockClear();
+      see(task.issueNumber!, backlog);
+      // Every mocked step resolves as a microtask; a macrotask runs after all.
+      await new Promise((resolve) => setImmediate(resolve));
       expect(mockGraphQL).not.toHaveBeenCalled();
     });
 

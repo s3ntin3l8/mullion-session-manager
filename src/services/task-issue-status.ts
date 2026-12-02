@@ -24,7 +24,7 @@
 // statuses (the preview is off, or a GHES without it) is remembered for an
 // hour so it costs one GraphQL call per hour, not one per transition.
 import type { FastifyInstance } from "fastify";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { githubGraphQL } from "./github-write.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -109,6 +109,7 @@ export function resetIssueStatusStateForTests(): void {
   unavailableRepos.clear();
   chains.clear();
   lastWriteAt.clear();
+  lastFailureAt.clear();
 }
 
 function repoAvailable(repoKey: string): boolean {
@@ -154,10 +155,13 @@ export async function setIssueStatus(
       { owner, repo, number: issueNumber },
     );
   } catch (err) {
-    // A schema without `planningStatuses` fails the whole query. That can't be
-    // told apart from a passing error without matching message text, so any
-    // failure here pauses the repo; the hour bounds what a passing one costs.
-    unavailableRepos.set(repoKey, Date.now() + UNAVAILABLE_TTL_MS);
+    // A schema without issue statuses fails the whole query ("Field
+    // 'planningStatuses' doesn't exist"): pause the repo. Anything else (a
+    // rate limit, a 502, a transferred issue) is one task's failure, backed
+    // off per task by the caller rather than switching the repo off.
+    if (err instanceof Error && /planningStatus/i.test(err.message)) {
+      unavailableRepos.set(repoKey, Date.now() + UNAVAILABLE_TTL_MS);
+    }
     throw err;
   }
   const statuses = (lookup.repository?.planningStatuses.nodes ?? []).map((s) => ({
@@ -191,6 +195,26 @@ const chains = new Map<number, Promise<void>>();
 // When each task's status was last written or recorded, for
 // reconcileIssueStatus's stale-snapshot check.
 const lastWriteAt = new Map<number, number>();
+// When each task's last write failed, so the poll doesn't retry it every tick
+// (a token that can read but not set status would otherwise cost two calls
+// per task per minute). A transition still tries at once.
+const lastFailureAt = new Map<number, number>();
+const FAILURE_BACKOFF_MS = 15 * 60_000;
+// GitHub's issue list can lag a GraphQL write by a little; a status older
+// than this past Mullion's write could still be the pre-write one.
+const REST_LAG_GRACE_MS = 2 * 60_000;
+
+// Test files build many short-lived apps against one database, so a write
+// queued by one must not run after it closes and touch a later app's rows.
+const closedApps = new WeakSet<FastifyInstance>();
+
+/** Call once per app from buildApp, before it starts (`addHook` throws after),
+ * like registerDispatchCleanup. */
+export function registerIssueStatusCleanup(app: FastifyInstance): void {
+  app.addHook("onClose", () => {
+    closedApps.add(app);
+  });
+}
 
 /**
  * Brings the issue's status in line with the task's current status. Skipped
@@ -203,10 +227,12 @@ export function queueIssueStatusSync(
   taskId: number,
   force = false,
 ): Promise<void> {
+  if (closedApps.has(app)) return Promise.resolve();
   const prev = chains.get(taskId) ?? Promise.resolve();
   const next = prev
     .then(() => syncIssueStatusNow(app, taskId, force))
     .catch((err: unknown) => {
+      lastFailureAt.set(taskId, Date.now());
       app.log.warn(
         { taskId, err },
         "[task-issue-status] could not set the GitHub issue status; the task is unaffected",
@@ -224,13 +250,16 @@ async function syncIssueStatusNow(
   taskId: number,
   force: boolean,
 ): Promise<void> {
+  if (closedApps.has(app)) return;
   const task = app.db
     .select({
+      projectId: tasks.projectId,
       status: tasks.status,
       issueNumber: tasks.issueNumber,
       githubStatusSeen: tasks.githubStatusSeen,
       cwd: projects.cwd,
       hostId: projects.hostId,
+      projectCreatedAt: projects.createdAt,
     })
     .from(tasks)
     .innerJoin(projects, eq(projects.id, tasks.projectId))
@@ -244,10 +273,11 @@ async function syncIssueStatusNow(
     hostId: task.hostId || LOCAL_HOST_ID,
   });
   if (!repoRef) return;
+  if (await olderProjectTracksIssue(app, taskId, task, repoRef)) return;
   const token = await resolveGitHubToken(app, repoRef);
   if (!token) return;
   const shown = await setIssueStatus(token, repoRef.owner, repoRef.repo, task.issueNumber, desired);
-  if (shown === null) return;
+  if (shown === null || closedApps.has(app)) return;
   // Recorded only while the task still wants it; a transition that landed
   // meanwhile queued its own write behind this one.
   app.db
@@ -256,6 +286,48 @@ async function syncIssueStatusNow(
     .where(and(eq(tasks.id, taskId), eq(tasks.status, task.status)))
     .run();
   lastWriteAt.set(taskId, Date.now());
+}
+
+/**
+ * #2233: when several projects share a repo, the oldest imports its issues,
+ * but a younger one can still hold a task for the same issue from before.
+ * Only the oldest project's task speaks for the issue's status; otherwise
+ * the two would overwrite each other, and the owner's poll would read the
+ * other's write as a human's move. Only duplicates cost a repo resolution.
+ */
+async function olderProjectTracksIssue(
+  app: FastifyInstance,
+  taskId: number,
+  task: { projectId: number; issueNumber: number | null; projectCreatedAt: Date },
+  repoRef: { owner: string; repo: string },
+): Promise<boolean> {
+  const others = app.db
+    .select({
+      projectId: projects.id,
+      cwd: projects.cwd,
+      hostId: projects.hostId,
+      createdAt: projects.createdAt,
+    })
+    .from(tasks)
+    .innerJoin(projects, eq(projects.id, tasks.projectId))
+    .where(and(eq(tasks.issueNumber, task.issueNumber!), ne(tasks.id, taskId)))
+    .all()
+    .filter(
+      (o) =>
+        o.projectId !== task.projectId &&
+        (o.createdAt < task.projectCreatedAt ||
+          (o.createdAt.getTime() === task.projectCreatedAt.getTime() &&
+            o.projectId < task.projectId)),
+    );
+  const mine = `${repoRef.owner}/${repoRef.repo}`.toLowerCase();
+  for (const other of others) {
+    const ref = await resolveRepoRef(app, {
+      cwd: other.cwd,
+      hostId: other.hostId || LOCAL_HOST_ID,
+    });
+    if (ref && `${ref.owner}/${ref.repo}`.toLowerCase() === mine) return true;
+  }
+  return false;
 }
 
 registerTaskTransitionListener((app, { taskId, to }) => {
@@ -294,6 +366,7 @@ export function reconcileIssueStatus(
       githubStatusSeen: tasks.githubStatusSeen,
       sessionId: tasks.sessionId,
       archivedAt: tasks.archivedAt,
+      proposalState: tasks.proposalState,
     })
     .from(tasks)
     .where(and(eq(tasks.projectId, projectId), eq(tasks.issueNumber, issueNumber)))
@@ -304,14 +377,20 @@ export function reconcileIssueStatus(
   // First sight (an import, a task from before this sync) or an issue with no
   // status at all: what GitHub shows is its default, not anyone's choice.
   if (observed === null || row.githubStatusSeen === null) {
-    if (desired !== null && observed !== desired) void queueIssueStatusSync(app, row.id, true);
-    else if (observed !== null) recordSeen(app, row.id, observed);
+    if (desired !== null && observed !== desired) {
+      const failedAt = lastFailureAt.get(row.id);
+      if (failedAt === undefined || Date.now() - failedAt >= FAILURE_BACKOFF_MS) {
+        void queueIssueStatusSync(app, row.id, true);
+      }
+    } else if (observed !== null) recordSeen(app, row.id, observed);
     return;
   }
   if (observed === row.githubStatusSeen) return;
 
   // Changed on GitHub since Mullion last wrote or saw it: a human's move.
-  if (chains.has(row.id) || (lastWriteAt.get(row.id) ?? 0) >= observedAt) return;
+  if (chains.has(row.id) || (lastWriteAt.get(row.id) ?? 0) >= observedAt - REST_LAG_GRACE_MS) {
+    return;
+  }
   const to: TaskStatus | null =
     observed === "todo" ? "ready" : observed === "backlog" ? "backlog" : null;
   if (
@@ -319,7 +398,9 @@ export function reconcileIssueStatus(
     to !== null &&
     to !== row.status &&
     (row.status === "backlog" || row.status === "ready") &&
-    row.sessionId === null
+    row.sessionId === null &&
+    // A proposal waits for a human Approve, like the board drag's 409.
+    row.proposalState !== "proposed"
   ) {
     const moved = app.db
       .update(tasks)

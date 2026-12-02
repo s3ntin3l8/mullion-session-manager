@@ -1562,8 +1562,8 @@ above, which are unchanged.
 - **GitHub → Mullion** is poll-only (the REST issue list carries `status`)
   and narrow: moving an issue between Backlog and Todo moves its task between
   `backlog` and `ready`, like a board drag (`via: "github-issue-status"`),
-  but only while no session has touched it and only for a trusted author's
-  issue. Any other change made on GitHub is left standing and only
+  but only while no session has touched it, only for a trusted author's
+  issue, and never for a proposal still waiting for Approve. Any other change made on GitHub is left standing and only
   remembered; the task's next transition writes Mullion's status again.
 - **`tasks.githubStatusSeen`** is the echo guard: the status Mullion last
   wrote or saw. Only a status that differs from it counts as a human's move,
@@ -1574,9 +1574,19 @@ above, which are unchanged.
 - **A stale snapshot is not a move.** The poll passes when it fetched the
   issue list; a status Mullion wrote after that, or a write still in flight,
   makes the snapshot older than Mullion's own state, so a board drag isn't
-  undone by the list fetched just before it.
-- Best effort: a failure is logged, never recorded in `githubSyncError`. A
-  repo whose lookup fails or has no statuses is skipped for an hour.
+  undone by the list fetched just before it. The check allows two minutes for
+  GitHub's REST list to catch up with a GraphQL write; a human's move inside
+  that window lands on a later poll.
+- **Projects sharing a repo (#2233):** only the oldest project's task writes
+  an issue's status, the same project that imports the repo's issues; a
+  younger project's leftover task for the same issue stays silent.
+- **Cost and failures.** Each write is up to two GraphQL calls from the shared
+  budget. Right after this shipped, every open task starts unsynced, so the
+  first poll writes once per task. Best effort: a failure is logged, never
+  recorded in `githubSyncError`, and the poll leaves that task alone for 15
+  minutes (a transition still tries at once). A repo whose schema has no
+  issue statuses is skipped for an hour; any other error doesn't switch the
+  repo off. Queued writes stop when their app closes.
 
 A third, narrower read-back exists purely for dependency freshness
 (`#667`): closing a labeled issue that has dependents (`issues`/`closed`,
