@@ -55,6 +55,19 @@ describe("right sidebar actions", () => {
     expect(useDashboardStore.getState().selectedTaskId).toBeNull();
   });
 
+  it("openRightSidebarTask can skip the saved sidebar preference", () => {
+    localStorage.setItem("crs.rightSidebarView", "git");
+    localStorage.setItem("crs.rightSidebarOpen", "0");
+    useDashboardStore.getState().openRightSidebarTask(42, undefined, { persist: false });
+
+    const s = useDashboardStore.getState();
+    expect(s.selectedTaskId).toBe(42);
+    expect(s.rightSidebarOpen).toBe(true);
+    expect(s.rightSidebarView).toBe("tasks");
+    expect(localStorage.getItem("crs.rightSidebarView")).toBe("git");
+    expect(localStorage.getItem("crs.rightSidebarOpen")).toBe("0");
+  });
+
   describe("sidebarBack (Tasks ↔ GitHub cross-links, epic #2847)", () => {
     const task5 = { kind: "task", taskId: 5 } as const;
     const pr12 = { kind: "pr", projectId: 3, number: 12 } as const;

@@ -811,8 +811,8 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 describe("openTaskDetailPanel", () => {
   it("focuses an existing task detail panel without creating a new one", () => {
     const api = mockDockviewApi();
-    api.addPanel({ id: "task-detail-1", component: "task-detail", params: {} });
-    const existing = api.getPanel("task-detail-1")!;
+    api.addPanel({ id: "task-popout-1", component: "task-popout", params: {} });
+    const existing = api.getPanel("task-popout-1")!;
     existing.api.setActive = vi.fn();
 
     openTaskDetailPanel(api, makeTask({ id: 1 }), DESKTOP_LAYOUT);
@@ -828,8 +828,8 @@ describe("openTaskDetailPanel", () => {
 
     expect(api.addPanel).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: "task-detail-2",
-        component: "task-detail",
+        id: "task-popout-2",
+        component: "task-popout",
         params: { taskId: 2 },
         title: "Task: Add widget",
         position: { direction: "right" },
@@ -1076,6 +1076,40 @@ describe("closeLegacyPanels", () => {
 
     expect(closed).toBe(false);
     expect(api.getPanel).toHaveBeenCalledWith("tasks");
+  });
+
+  // #2963 — a saved `task-detail-<id>` is not a project panel. Close it and
+  // report the task (params, else the id) plus whether it was active, so the
+  // restore can open one of them in the sidebar. Pop-out still uses this
+  // kind; the sweep only runs on restore.
+  it("sweeps restored task-detail panels and reports each task id", () => {
+    const api = mockDockviewApi();
+    api.addPanel({ id: "task-detail-4", component: "task-detail", params: { taskId: 4 } });
+    api.addPanel({ id: "task-detail-9", component: "task-detail", params: {} });
+    api.addPanel({ id: "task-detail-nope", component: "task-detail", params: {} });
+    api.addPanel({ id: "task-popout-4", component: "task-popout", params: { taskId: 4 } });
+    api.addPanel({ id: "session-1", component: "terminal", params: { sessionId: 1 } });
+    for (const p of api.panels) {
+      const src = p as unknown as { component: string };
+      (p.api as unknown as { component: string }).component = src.component;
+    }
+    (api.getPanel("task-detail-4")!.api as unknown as { isActive: boolean }).isActive = true;
+    const swept: unknown[] = [];
+
+    const closed = closeLegacyPanels(api, undefined, (taskId, active) =>
+      swept.push([taskId, active]),
+    );
+
+    expect(closed).toBe(true);
+    expect(swept).toEqual([
+      [4, true],
+      [9, false],
+    ]);
+    expect(api.getPanel("task-detail-4")!.api.close).toHaveBeenCalledTimes(1);
+    expect(api.getPanel("task-detail-9")!.api.close).toHaveBeenCalledTimes(1);
+    expect(api.getPanel("task-detail-nope")!.api.close).toHaveBeenCalledTimes(1);
+    expect(api.getPanel("task-popout-4")!.api.close).not.toHaveBeenCalled();
+    expect(api.getPanel("session-1")!.api.close).not.toHaveBeenCalled();
   });
 });
 

@@ -588,12 +588,11 @@ function TasksPanelRedirectWrapper(props: IDockviewPanelProps<Record<string, nev
   );
 }
 
-// Same reasoning as GitHubPanelWrapper above. Resolves onOpenSession via
-// props.containerApi rather than needing App()'s own onOpenSession closure
-// threaded down. Kept registered (see TasksPanelRedirectWrapper above) even
-// though task detail now normally opens as an inline drawer inside
-// UnifiedBoard.tsx — a saved workspace layout can still contain a
-// `task-detail-<id>` panel id.
+// Renders TaskDetail for both keys. `task-popout` is the desktop pop-out
+// (usePanelOpener's onOpenTask, #3011). `task-detail` stays registered so a
+// saved layout can still name it: closeLegacyPanels closes those before they
+// are ever painted and opens the task in the sidebar (#2963). An unregistered
+// key would make fromJSON drop the whole layout.
 function TaskDetailWrapper(props: IDockviewPanelProps<TaskDetailParams>) {
   const [resetKey, resetPanel] = useResetKey();
   const projects = useDashboardStore((s) => s.projects);
@@ -647,6 +646,9 @@ export const components = {
   timeline: SessionTimelineWrapper,
   tasks: TasksPanelRedirectWrapper,
   "task-detail": TaskDetailWrapper,
+  // Not a rename of task-detail: new panels only. A saved task-detail id
+  // must keep resolving (#2963).
+  "task-popout": TaskDetailWrapper,
 };
 
 // The custom tab component (PaneTab) carries the redesign's most important

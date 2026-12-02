@@ -360,13 +360,39 @@ export function useWorkspacePersistence({
       // The retired `github` grid panel does the same for the GitHub view.
       // The retired Project panel kinds open nothing: a dialog popping up on a
       // workspace switch would be a surprise (#3406).
+      // A restored legacy `task-detail-<id>` opens that task in the sidebar
+      // (#2963). Several share one slot: the active panel wins, otherwise
+      // the first. Opened after the kind callback so it still wins when a
+      // retired git or github panel was swept in the same layout. Not
+      // persisted: this must not overwrite the saved sidebar view. A
+      // `task-popout` panel is a live pop-out and is not swept.
+      // No liveness check against the task list: tasks are not loaded at
+      // restore (same reason useOpenTaskRequest has no tasksLoaded gate),
+      // so a missing row here would skip a task that exists. A deleted one
+      // lands on the sidebar's own "no longer exists" state.
       const openedViews = new Set<string>();
-      closedLegacyPanels = closeLegacyPanels(dockviewApi, (kind, projectId) => {
-        if ((kind !== "git" && kind !== "github") || projectId == null) return;
-        if (openedViews.has(kind)) return;
-        openedViews.add(kind);
-        useDashboardStore.getState().openRightSidebarView(kind, projectId);
-      });
+      let restoredTaskId: number | null = null;
+      let restoredTaskActive = false;
+      closedLegacyPanels = closeLegacyPanels(
+        dockviewApi,
+        (kind, projectId) => {
+          if ((kind !== "git" && kind !== "github") || projectId == null) return;
+          if (openedViews.has(kind)) return;
+          openedViews.add(kind);
+          useDashboardStore.getState().openRightSidebarView(kind, projectId);
+        },
+        (taskId, active) => {
+          if (restoredTaskId === null || (active && !restoredTaskActive)) {
+            restoredTaskId = taskId;
+            restoredTaskActive = active;
+          }
+        },
+      );
+      if (restoredTaskId !== null) {
+        useDashboardStore.getState().openRightSidebarTask(restoredTaskId, undefined, {
+          persist: false,
+        });
+      }
       // Terminal panel titles are deliberately excluded from the persisted
       // blob (panelUtils.ts's stripSessionPanelTitles, part of the
       // workspace-autosave rate-limit-storm fix) — re-derive them here the
