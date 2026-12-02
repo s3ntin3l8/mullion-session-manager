@@ -46,12 +46,13 @@ Checked and left alone. A fix in any of these would be a regression.
   found seven frontend files over 1,000 code lines and named the frontend's
   largest at 1,693. There are now **zero** over 1,200, and the largest
   production file in the tree is `CreateProjectModal.tsx` at 1,198.
-- **Every one of the ten files the 2026-10 audit listed came down.** `Sidebar.tsx`
-  1,693 → 972; `api/types.ts` 1,507 → 903; `CommandPalette.tsx` 1,255 → 1,053;
+- **Seven of the ten files the 2026-10 audit listed came down; three grew, and
+  all three are still under the ceiling.** `Sidebar.tsx` 1,693 → 972;
+  `api/types.ts` 1,507 → 903; `CommandPalette.tsx` 1,255 → 1,053;
   `TerminalPane.tsx` 1,227 → 1,012; `App.tsx` 1,177 → 1,092;
-  `CreateProjectModal.tsx` 1,120 → 1,198; `DevicesSection.tsx` 1,022 → 548;
-  `FileEditorPanel.tsx` 933 → 944; `panelUtils.ts` 930 → 1,002;
-  `NotificationBell.tsx` 859 → 610.
+  `DevicesSection.tsx` 1,022 → 548; `NotificationBell.tsx` 859 → 610.
+  `CreateProjectModal.tsx` went 1,120 → 1,198, `FileEditorPanel.tsx` 933 → 944
+  and `panelUtils.ts` 930 → 1,002.
 - **The hand-mirrored API types are gone, and a check keeps them gone.** The
   types moved to `src/shared/api-types/` — nine domain modules — and
   `node scripts/check-shared-type-twins.mjs` now fails the build when a
@@ -158,11 +159,11 @@ to 2,906 across five files, while the component it covers shrank from 1,693 to 9
 
 ## Findings
 
-| #   | Finding                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Evidence                                                                                                                                               | Where                   | What changed     |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- | ---------------- |
-| F1  | **Eleven frontend test files are over the ceiling, and the test code behind the components grew while the components shrank.** `DockMonitor.test.tsx` is 2,875 code lines for a 385-line component (8.04× across three files); `CommandPalette.test.tsx` is 2,802 for a 1,053-line component; `panelUtils.test.ts` is 2,440 for 1,002; `TaskDetail.test.tsx` is 2,043 for 752. The `Sidebar` ratio went from 0.84× to 2.99× over the year, `TerminalPane` from 3.07× to 4.00× | `frontend/src/dock/DockMonitor*.test.tsx`; `frontend/src/CommandPalette.test.tsx`; `frontend/src/panelUtils.test.ts`; `frontend/src/Sidebar*.test.tsx` | `frontend/src/`         | Deferred → #3699 |
-| F2  | **A small helper is written out six times across the two workspaces** — `isPlainObject`, with one copy already exported from `frontend/src/settingsMerge.ts` and five in the backend. It is one of three helper families the 2026-10 audit did not report                                                                                                                                                                                                                     | `frontend/src/settingsMerge.ts:16`; `src/services/settings.ts:335` and four others                                                                     | `frontend/src/`, `src/` | Deferred → #3693 |
-| F3  | **The size ratchet's own baseline was never turned over** — 28 of its entries record a ceiling for a file that has since shrunk, and seven are for files that are now under the global ceiling entirely, so their recorded ceilings no longer bite (`api/types.ts` 1,467 → 903, `CommandPalette.tsx` 1,242 → 1,053, `UnifiedBoard.test.tsx` 1,226 → 751). The guardrail prints the list itself and says to lower them                                                         | `node scripts/check-max-file-lines.mjs`; `scripts/max-file-lines.baseline.json`                                                                        | `scripts/`              | Deferred → #3697 |
+| #   | Finding                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Evidence                                                                                                                                               | Where                   | What changed     |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- | ---------------- |
+| F1  | **Eleven frontend test files are over the ceiling, and the test code behind the components grew while the components shrank.** `DockMonitor.test.tsx` is 2,875 code lines for a 385-line component (8.04× across three files); `CommandPalette.test.tsx` is 2,802 for a 1,053-line component; `panelUtils.test.ts` is 2,440 for 1,002; `TaskDetail.test.tsx` is 2,043 for 752. The `Sidebar` ratio went from 0.84× to 2.99× over the year, `TerminalPane` from 3.07× to 4.00×                     | `frontend/src/dock/DockMonitor*.test.tsx`; `frontend/src/CommandPalette.test.tsx`; `frontend/src/panelUtils.test.ts`; `frontend/src/Sidebar*.test.tsx` | `frontend/src/`         | Deferred → #3699 |
+| F2  | **A small helper is written out six times across the two workspaces** — `isPlainObject`, with one copy already exported from `frontend/src/settingsMerge.ts` and five in the backend. It is one of three helper families the 2026-10 audit did not report                                                                                                                                                                                                                                         | `frontend/src/settingsMerge.ts:16`; `src/services/settings.ts:330` and four others                                                                     | `frontend/src/`, `src/` | Deferred → #3693 |
+| F3  | **The size ratchet's own baseline was never turned over** — 28 of its entries record a ceiling for a file that has since shrunk, and four of those had a recorded ceiling of 1,200 or more and are now under the global ceiling entirely, so their recorded ceilings no longer bite (`api/types.ts` 1,467 → 903, `CommandPalette.tsx` 1,242 → 1,053, `UnifiedBoard.test.tsx` 1,226 → 751, `test/routes/hosts.test.ts` 1,366 → 1,144). The guardrail prints the list itself and says to lower them | `node scripts/check-max-file-lines.mjs`; `scripts/max-file-lines.baseline.json`                                                                        | `scripts/`              | Deferred → #3697 |
 
 ### On F1
 
@@ -192,8 +193,8 @@ the 2026-10 pair stated its cross-cutting findings in both reports.
 - **F2** — `isPlainObject` has six copies: five in `src/services/` and one in
   `frontend/src/settingsMerge.ts`. `src/shared/` already exists and is
   imported by both workspaces, so the shared home is already there.
-- **F3** — the baseline's `files` map holds 47 entries (7 production, 40 test)
-  and its `pins` map 4. Twenty-eight entries record a ceiling for a file that
+- **F3** — the baseline's `files` map holds 47 entries — the guardrail's own
+  split of them is 11 production and 36 test — and its `pins` map 4. Twenty-eight entries record a ceiling for a file that
   has since shrunk; the guardrail prints all 28 itself. Lowering them is the
   ratchet turning over, and it is a change to one committed file.
 
