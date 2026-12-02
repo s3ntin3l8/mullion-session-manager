@@ -424,4 +424,18 @@ describe("a rebase worker its provider rate-limited", () => {
     expect(row.rateLimitMessage).toBeNull();
     expect(row.mergeError).toContain("an auto-rebase attempt is in progress");
   });
+  it("gives up without blaming a rate limit when the reset passed and the abort budget is spent", async () => {
+    const { app, task, spawnedAt, stopFailure } = await rebaseTask("p-rl-expired-spent", {
+      aborted: MAX_RAPID_REBASE_ABORTS - 1,
+    });
+    stopFailure("Quota exhausted. Resets in 1m.", spawnedAt.getTime() + 60_000);
+
+    await reconcileTasks(app);
+
+    const row = getTask(app, task.id);
+    expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
+    expect(row.rateLimitMessage).toBeNull();
+    expect(row.mergeError).toContain("auto-rebase gave up after");
+    expect(row.mergeError).not.toContain("rate-limited");
+  });
 });

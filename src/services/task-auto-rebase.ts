@@ -351,7 +351,8 @@ async function holdRateLimitedRebase(
     rebaseSpawnHeadSha: null,
     rebaseStartedAt: null,
     rebaseAbortedAttempts: aborted,
-    rateLimitMessage: refund && expired ? null : message,
+    // An expired reset names no live rate limit: nothing to say on the card.
+    rateLimitMessage: expired ? null : message,
     rapidExitRetryAfter: hold ? retryAt : null,
     rebaseAttempts: refund ? Math.max(0, task.rebaseAttempts - 1) : MAX_REBASE_ATTEMPTS,
   };
@@ -359,9 +360,13 @@ async function holdRateLimitedRebase(
   Object.assign(task, patch);
   app.log.info(
     { taskId: task.id, sessionId: session.id, retryAt: retryAt.toISOString(), hold, expired },
-    refund
-      ? "task auto-rebase: the worker hit the provider's rate limit — refunding the attempt and retrying after the reset"
-      : "task auto-rebase: the worker hit the provider's rate limit beyond what the rebase may wait for — giving up",
+    expired
+      ? refund
+        ? "task auto-rebase: the worker hit a rate limit whose reset has passed — refunding the attempt and retrying now"
+        : "task auto-rebase: the worker hit a rate limit (reset passed) but the abort budget is spent — giving up"
+      : refund
+        ? "task auto-rebase: the worker hit the provider's rate limit — refunding the attempt and retrying after the reset"
+        : "task auto-rebase: the worker hit the provider's rate limit beyond what the rebase may wait for — giving up",
   );
   await stopRebaseWorkerSession(app, task.id, session, "rate-limited");
   return true;
