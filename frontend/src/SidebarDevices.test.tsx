@@ -497,8 +497,8 @@ describe("SidebarDevices (issue #1326)", () => {
     });
     expect(within(healthyRow).queryByText("adb refused the connection")).toBeNull();
     expect(healthyRow).not.toHaveTextContent("adb refused the connection");
-    // One error, one row: the section renders a single alert.
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    // One error, one row: the section renders a single inline note.
+    expect(document.querySelectorAll(".sidebar-device-error")).toHaveLength(1);
   });
 
   // A row's error is its own: it goes away when THAT row succeeds, not
@@ -542,11 +542,10 @@ describe("SidebarDevices (issue #1326)", () => {
   });
 
   // The failure has to reach assistive technology, not just a `title`
-  // attribute: it is an alert in the accessibility tree, the row's own
-  // accessible name stays the row's (so the message is not swallowed into
-  // the button's name), and the app's permanent live region announces it
-  // too — a button's descendants are presentational, so the nested alert
-  // alone is not reliably announced.
+  // attribute. The row shows the text; it is not itself a live region
+  // (that would announce it twice, now that the row is not a button). The
+  // toast is the announcement. The open button's name stays the device's,
+  // so the message is not swallowed into it.
   it("exposes a failed start to assistive technology, not only through the title tooltip", async () => {
     devicesDb = [
       {
@@ -570,9 +569,9 @@ describe("SidebarDevices (issue #1326)", () => {
     const row = await screen.findByTestId("device-row-1");
     await user.click(within(row).getByTestId("device-start-1"));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("adb refused the connection");
-    expect(alert).toBeInTheDocument();
+    const alert = screen.queryByRole("alert");
+    expect(alert).toBeNull();
+    expect(within(row).getByText("adb refused the connection")).toBeInTheDocument();
     // The row's accessible name is the row's own — the failure never
     // becomes part of it.
     expect(within(row).getByRole("button", { name: "Open device My Pixel" })).toBeInTheDocument();

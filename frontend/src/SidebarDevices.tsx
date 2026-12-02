@@ -7,7 +7,6 @@ import { deviceDotClass } from "./deviceStatus.js";
 import { usePolling } from "./hooks/usePolling.js";
 import { describeError } from "./lib/describeError.js";
 import { hostDisplayName } from "./lib/hostBadge.js";
-import { ErrorText } from "./ui/ErrorText.js";
 import { DeviceIcon, PlayIcon, StopIcon } from "./ui/icons.js";
 
 // The device list (issue #1326). Two homes share this one implementation: the
@@ -276,16 +275,23 @@ export function SidebarDevices({
                 </button>
               )}
             </span>
-            {/* The failure, inline and IN the row — the same presentation
-                Settings -> Devices gives its own errors under its table
-                (ErrorText: role="alert", so assistive tech announces it
-                and it does not rely on colour alone). */}
+            {/* Visible on the row, not a live region. The row is no longer a
+                button, so role="alert" here would announce the failure a
+                second time beside the toast (#3357). Colour is not the only
+                signal: the text is in the row and the toast speaks it. */}
             {unreachable && !rowError && (
               <span className="sidebar-device-note" data-testid={`device-unreachable-${device.id}`}>
                 unavailable — host unreachable
               </span>
             )}
-            {rowError && <ErrorText className="sidebar-device-error">{rowError}</ErrorText>}
+            {rowError && (
+              <div
+                className="sidebar-device-error"
+                style={{ fontSize: "0.75rem", color: "var(--r)" }}
+              >
+                {rowError}
+              </div>
+            )}
           </div>
         );
       })}

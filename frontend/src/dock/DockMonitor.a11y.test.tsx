@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { DockMonitor } from "./DockMonitor.js";
 import type { DockControl } from "../api/index.js";
 import type { CustomSelectOption } from "../ui/CustomSelect.js";
+import type { Session } from "../api/index.js";
 import { expectNameHasVisibleText, expectNoNestedInteractive } from "../test/a11y.js";
 
 const CONTROL: DockControl = { id: "dev", title: "Dev server", command: "npm run dev" };
@@ -76,5 +77,56 @@ describe("DockMonitor accessibility (#3357)", () => {
     await user.tab();
     expect(worktree).toHaveFocus();
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a docker row with the status, image pill and logs tag it shows", () => {
+    const control: DockControl = {
+      id: "docker:sanctuary:web",
+      title: "web",
+      command: "docker compose logs web",
+      source: "docker",
+      docker: {
+        composeProject: "sanctuary",
+        service: "web",
+        containerName: "sanctuary-web",
+        state: "running",
+        status: "Up",
+        imageRef: "ghcr.io/s3ntin3l8/sanctuary:edge",
+        imageId: "sha256:current",
+        buildable: false,
+        pullable: true,
+      },
+    };
+    const { container } = render(
+      <DockMonitor
+        control={control}
+        running={{ id: 1 } as Session}
+        selected={false}
+        showSelector={false}
+        selectedValue=""
+        worktreeOptions={[]}
+        onWorktreeChange={vi.fn()}
+        updateAvailable={false}
+        dockerStatus={{ label: "running", colorToken: "--g" }}
+        checkStatus={undefined}
+        armed={false}
+        confirmBeforeKill={false}
+        onSelect={vi.fn()}
+        onToggleStream={vi.fn()}
+        pinned={false}
+        canShowSecondPane
+        onTogglePin={vi.fn()}
+        onCheckUpdate={vi.fn()}
+        onServiceRestart={vi.fn()}
+        onServiceStop={vi.fn()}
+        onServiceStart={vi.fn()}
+      />,
+    );
+    const row = container.querySelector(".dock-monitor") as HTMLElement;
+    expectNoNestedInteractive(row);
+    const open = row.querySelector(".dock-monitor-open") as HTMLElement;
+    expect(open).toHaveAccessibleName("running, web, edge, logs on, pin");
+    expectNameHasVisibleText(open, row.querySelector(".dock-monitor-name")!);
+    expectNameHasVisibleText(screen.getByRole("button", { name: "web, log streaming logs on" }));
   });
 });
