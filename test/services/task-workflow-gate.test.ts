@@ -161,6 +161,18 @@ describe("task-workflow-gate", () => {
       });
     });
 
+    it("holds a head reset below the approved commit, whose workflows were never approved", async () => {
+      const w1 = commitFile(".github/workflows/ci.yml", "name: ci\n");
+      const approved = commitFile(".github/workflows/ci.yml", "name: ci\non: push\n");
+      const task = { ...insertTask(), workflowApprovedSha: approved };
+      git(worktree, ["reset", "--hard", w1]);
+      const head = commitFile("src/more.ts", "more\n");
+      expect(await evaluateWorkflowGate(app, task, "local")).toMatchObject({
+        kind: "held",
+        change: { sha: head },
+      });
+    });
+
     it("holds when the approved commit is unknown to the repo (e.g. rewritten away)", async () => {
       commitFile(".github/workflows/ci.yml", "name: ci\n");
       const task = { ...insertTask(), workflowApprovedSha: "f".repeat(40) };

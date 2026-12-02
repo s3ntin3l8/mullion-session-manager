@@ -7,10 +7,10 @@ const mockResolveGitDiffStats = vi.fn();
 vi.mock("../../src/services/remote-host-client.js", () => ({
   getRemoteHostClient: () => ({ git: { diffStats: mockResolveGitDiffStats } }),
 }));
+const headLog = (shas: string[]) => ({ ok: true, value: { value: shas.map((sha) => ({ sha })) } });
+const mockResolveHostGitLog = vi.fn();
 vi.mock("../../src/services/host-git.js", () => ({
-  resolveHostGitLog: vi
-    .fn()
-    .mockResolvedValue({ ok: true, value: { value: [{ sha: "a".repeat(40) }] } }),
+  resolveHostGitLog: mockResolveHostGitLog,
 }));
 
 const { evaluateWorkflowGate } = await import("../../src/services/task-workflow-gate.js");
@@ -20,6 +20,8 @@ const task = { id: 1, worktreePath: "/remote/wt", workflowApprovedSha: null } as
 describe("evaluateWorkflowGate on a remote host", () => {
   beforeEach(() => {
     mockResolveGitDiffStats.mockReset();
+    mockResolveHostGitLog.mockReset();
+    mockResolveHostGitLog.mockResolvedValue(headLog(["a".repeat(40)]));
   });
 
   it("is unverified when the host could not resolve a default base ref", async () => {
@@ -93,6 +95,9 @@ describe("evaluateWorkflowGate on a remote host", () => {
     };
 
     it("carries forward when the host verifies no workflow change since it", async () => {
+      mockResolveHostGitLog.mockResolvedValue(
+        headLog(["a".repeat(40), "c".repeat(40), "b".repeat(40)]),
+      );
       mockResolveGitDiffStats
         .mockResolvedValueOnce(branchDiff)
         .mockResolvedValueOnce({ isRepo: true, stats: { workflowFiles: [] } });
@@ -105,7 +110,14 @@ describe("evaluateWorkflowGate on a remote host", () => {
       });
     });
 
+    it("holds a head that does not descend from the approved commit, without diffing", async () => {
+      mockResolveGitDiffStats.mockResolvedValueOnce(branchDiff);
+      expect((await evaluateWorkflowGate({} as never, approvedTask, "remote-1")).kind).toBe("held");
+      expect(mockResolveGitDiffStats).toHaveBeenCalledTimes(1);
+    });
+
     it("holds when the host cannot list the workflow files since it", async () => {
+      mockResolveHostGitLog.mockResolvedValue(headLog(["a".repeat(40), "b".repeat(40)]));
       mockResolveGitDiffStats
         .mockResolvedValueOnce(branchDiff)
         .mockResolvedValueOnce({ isRepo: true, stats: { files: 1 } });
@@ -113,6 +125,7 @@ describe("evaluateWorkflowGate on a remote host", () => {
     });
 
     it("holds when the host cannot answer", async () => {
+      mockResolveHostGitLog.mockResolvedValue(headLog(["a".repeat(40), "b".repeat(40)]));
       mockResolveGitDiffStats
         .mockResolvedValueOnce(branchDiff)
         .mockRejectedValueOnce(new Error("unreachable"));

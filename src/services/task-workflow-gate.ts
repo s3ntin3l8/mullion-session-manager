@@ -18,7 +18,7 @@ import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
 import { getDiffStats, getDefaultBaseRef } from "./git-diff.js";
-import { resolveCommitSha } from "./git-refs.js";
+import { isAncestorOf, resolveCommitSha } from "./git-refs.js";
 import { resolveHostGitLog } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
@@ -110,18 +110,47 @@ async function resolveHeadSha(
   return result.value.value?.[0]?.sha ?? null;
 }
 
-/** True only when `<approvedSha>...HEAD` is positively verified to change
- * nothing under `.github/workflows/`. The three-dot diff runs from the
- * merge-base, so a head that no longer descends from the approved commit
- * (a rebase) compares from an older point and is held whenever workflow
- * files differ — conservative, never a false "unchanged". */
+/** How far back a remote worktree's history is searched for the approved
+ * commit. A head further ahead than this is held (re-approval, the old rule). */
+const REMOTE_APPROVAL_WINDOW = 200;
+
+/** Whether `approvedSha` is an ancestor of `headSha`, on the owning host.
+ * Anything unreadable is false. */
+async function descendsFrom(
+  app: FastifyInstance,
+  cwd: string,
+  hostId: string,
+  approvedSha: string,
+  headSha: string,
+): Promise<boolean> {
+  if (hostId === LOCAL_HOST_ID) return isAncestorOf(cwd, approvedSha, headSha);
+  const result = await resolveHostGitLog(app, hostId, cwd, {
+    skip: 0,
+    limit: REMOTE_APPROVAL_WINDOW,
+    scope: "head",
+  });
+  if (!result.ok || result.value.forbidden) return false;
+  const shas = (result.value.value ?? []).map((c) => c.sha);
+  // The log must still lead with the head the gate is deciding on: a commit
+  // landing between the two reads is decided on its own next evaluation.
+  return shas[0] === headSha && shas.includes(approvedSha);
+}
+
+/** True only when the head descends from the approved commit AND
+ * `<approvedSha>...HEAD` is positively verified to change nothing under
+ * `.github/workflows/`. The ancestry check matters: the three-dot diff runs
+ * from the merge-base, so for a head that does NOT descend from the approved
+ * commit (a reset below it, a rebase) an empty diff would say nothing about
+ * whether its workflow files match what the operator approved. */
 async function workflowsUnchangedSince(
   app: FastifyInstance,
   cwd: string,
   hostId: string,
   approvedSha: string,
+  headSha: string,
 ): Promise<boolean> {
   try {
+    if (!(await descendsFrom(app, cwd, hostId, approvedSha, headSha))) return false;
     const stats =
       hostId === LOCAL_HOST_ID
         ? await getDiffStats(cwd, approvedSha, { fresh: true })
@@ -166,9 +195,9 @@ export async function evaluateWorkflowGate(
     // The head moved on since the approval (a review fix, say). The approval
     // still covers it when no commit since touched `.github/workflows/`: the
     // workflow files are then exactly what the operator approved. Anything
-    // that cannot be verified (the approved commit is gone after a rebase,
-    // a host error) keeps today's rule — held, never carried forward.
-    if (await workflowsUnchangedSince(app, task.worktreePath, hostId, approved)) {
+    // that cannot be verified (a head that no longer descends from it after a
+    // reset or rebase, a host error) keeps the old rule: held.
+    if (await workflowsUnchangedSince(app, task.worktreePath, hostId, approved, sha)) {
       return { kind: "approved", sha };
     }
   }
