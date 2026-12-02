@@ -7,8 +7,10 @@ import { parseWorkflowChange } from "./workflowChange.js";
 // A branch that edits `.github/workflows/` is held, not pushed, until the
 // operator approves its head commit (backend task-workflow-gate.ts); later
 // commits that leave `.github/workflows/` untouched keep that approval.
-// Shows the files so the approval is informed; the sha rides along so the
-// server can refuse if the branch moved after this was rendered.
+// Shows the files so the approval is informed. The sha rides along: if the
+// branch moved after this was rendered, the server accepts only when the
+// approved workflow change still covers the new head (same workflows tree),
+// and otherwise refuses as stale with the fresh change to show.
 export function WorkflowChangeApproval({ task }: { task: Task }) {
   const { taskMasterEnabled, approveWorkflowChange, refreshTasks } = useDashboardStore();
   const [submitting, setSubmitting] = useState(false);

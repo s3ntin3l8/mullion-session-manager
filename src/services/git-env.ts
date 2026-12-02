@@ -95,6 +95,13 @@ export const GIT_NO_AUTO_GC = ["-c", "gc.auto=0"] as const;
  * the commit-graph file, which a local `.git` can rewrite to give a commit
  * different parents than its object says. Pair with GIT_STRICT_HISTORY_ENV,
  * which turns off replace refs and grafts.
+ *
+ * Not redundant, though no unit test pins it (forging the binary
+ * commit-graph file in a test is disproportionate): verified by hand in
+ * PR #3718's review, where a patched graph moved `merge-base` and hid a
+ * `.github/workflows/` edit from `git diff base...HEAD` until this flag was
+ * set. The replace-ref and shallow halves are pinned by
+ * test/services/task-workflow-gate.test.ts.
  */
 export const GIT_STRICT_HISTORY = [
   "-c",
