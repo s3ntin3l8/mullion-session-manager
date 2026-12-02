@@ -391,7 +391,60 @@ jobs:
       # failed this job once the install tests ran alongside them, though every
       # test passed). The install tests spawn PowerShell, Git Bash and node
       # children of their own, so they get their own process pool (#2160).
+      # rcedit is a ~1 MB exe pinned in deploy/windows/mullion-install.ps1.
+      # Downloading it from the GitHub release CDN inside the test made
+      # test-windows red on a 504 that had nothing to do with the change
+      # (#2768). Cache the file itself (not its parent directory): a failed
+      # download must leave nothing for the post-job save, or one 504 is
+      # cached and every later run skips the branding test until the pin
+      # changes. The pin parse is its own step so a script change that stops
+      # matching fails here, instead of looking like a CDN outage.
+      - name: Read the rcedit pin
+        id: rcedit-pin
+        shell: pwsh
+        run: |
+          $ps1 = Get-Content -Raw deploy/windows/mullion-install.ps1
+          if ($ps1 -notmatch '\$PinRceditUrl = ''([^'']+)''') { throw 'mullion-install.ps1 has no PinRceditUrl' }
+          $url = $Matches[1]
+          if ($ps1 -notmatch '\$PinRceditSha256 = ''([0-9a-fA-F]{64})''') { throw 'mullion-install.ps1 has no PinRceditSha256' }
+          "url=$url" >> $env:GITHUB_OUTPUT
+          "sha=$($Matches[1].ToLower())" >> $env:GITHUB_OUTPUT
+      - name: Cache rcedit
+        id: rcedit-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/rcedit/rcedit-x64.exe
+          key: rcedit-${{ runner.os }}-${{ steps.rcedit-pin.outputs.sha }}
+      - name: Download rcedit unless the cached file matches the pin
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        env:
+          RCEDIT_URL: ${{ steps.rcedit-pin.outputs.url }}
+          RCEDIT_SHA: ${{ steps.rcedit-pin.outputs.sha }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'rcedit'
+          $file = Join-Path $dir 'rcedit-x64.exe'
+          $pin = $env:RCEDIT_SHA.ToLower()
+          if (Test-Path $file) {
+            $got = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
+            if ($got -eq $pin) { Write-Host 'cached rcedit matches the pin'; exit 0 }
+            Write-Warning "cached rcedit checksum $got does not match $pin; downloading again"
+            Remove-Item $file -Force
+          }
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          try {
+            Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 -Uri $env:RCEDIT_URL -OutFile $file
+            $got = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
+            if ($got -ne $pin) { throw "rcedit checksum $got does not match the pin $pin" }
+          } catch {
+            if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+            Write-Warning "rcedit unavailable; the branding test will skip: $_"
+            exit 1
+          }
       - name: Windows install tests
+        env:
+          MULLION_TEST_RCEDIT: ${{ runner.temp }}/rcedit/rcedit-x64.exe
         run: >-
           npx vitest run
           test/scripts/portable-links.test.ts
