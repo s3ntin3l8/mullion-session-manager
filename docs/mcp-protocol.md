@@ -587,9 +587,9 @@ where its modern elicitation branch goes); #3641 needs #3649 and #3650 (the
    - Tests use `@modelcontextprotocol/client` (devDependency) in both eras,
      plus transcript fixtures for opencode's strict validation.
 2. **[#3641](https://github.com/s3ntin3l8/mullion-session-manager/issues/3641): feat(hooks): MCP tasks for wait_for_session and a new
-   wait_for_review, with stateless task ids. Delivered; what shipped, and
+   wait_for_review, with stateless task ids.** Delivered; what shipped, and
    where it departs from the sketch below, is
-   [Tasks, as shipped](#tasks-as-shipped).** The `wait_for_review` tool
+   [Tasks, as shipped](#tasks-as-shipped). The `wait_for_review` tool
    itself is now #3649 (the `reviews.wait` control-socket op, with a wait
    tick that reads only the relay's in-memory run index), plus #3650 (it also
    waits on a review the repository's own workflow started). What remains

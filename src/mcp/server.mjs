@@ -138,6 +138,9 @@ async function handleToolsCall(id, params, claim) {
     try {
       const result = await tasks.call(tool, params?.arguments ?? {}, { signal: grace.signal });
       if (result) done(result);
+    } catch (err) {
+      // As the blocking path: a failure is a tool error, never no answer.
+      if (!grace.signal.aborted) done(errorResult(err));
     } finally {
       inflight.delete(id);
     }
