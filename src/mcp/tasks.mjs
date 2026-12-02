@@ -224,14 +224,15 @@ export function createTaskRunner({
 
   /** Starts the held call for a task. Its promise never rejects: a handler
    * error is the task's (error) result, and an unhandled rejection here would
-   * take the whole server down. A new task passes its whole `budgetMs`; a
-   * rebuilt one waits for what is left of its deadline.
+   * take the whole server down. A new task passes its whole timeout as
+   * `{ budgetMs }`; a rebuilt one passes none and waits for what is left of
+   * its deadline.
    *
    * The handler's context is deliberately reduced to `{host, signal, task}`:
    * no `input`/`request`/`confirm`, so a task cannot ask the human. That fits
    * the two waits (they read only `ctx.signal`); a task-eligible tool that
    * needs a confirmation would have to ask before it becomes a task. */
-  function start(id, tool, args, createdAt, deadline, budgetMs) {
+  function start(id, tool, args, createdAt, deadline, { budgetMs } = {}) {
     const controller = new AbortController();
     const remaining = budgetMs ?? Math.max(deadline - now(), MIN_WAIT_MS);
     const entry = { id, tool, args, createdAt, deadline, controller, outcome: undefined };
@@ -317,7 +318,9 @@ export function createTaskRunner({
           deadline: createdAt + timeoutMs,
           nonce,
         }) ?? heldTaskId(crypto.randomBytes(12).toString("base64url"));
-      const entry = start(id, tool, args, createdAt, createdAt + timeoutMs, timeoutMs);
+      const entry = start(id, tool, args, createdAt, createdAt + timeoutMs, {
+        budgetMs: timeoutMs,
+      });
       const onAbort = () => {
         live.delete(id);
         entry.controller.abort();
