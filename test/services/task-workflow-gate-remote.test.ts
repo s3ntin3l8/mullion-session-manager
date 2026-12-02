@@ -79,4 +79,44 @@ describe("evaluateWorkflowGate on a remote host", () => {
     const gate = await evaluateWorkflowGate({} as never, task, "remote-1");
     expect((gate as { detail: string }).detail).toContain("update the host agent");
   });
+
+  describe("an approval for an earlier head", () => {
+    const approvedTask = {
+      id: 1,
+      worktreePath: "/remote/wt",
+      workflowApprovedSha: "b".repeat(40),
+    } as never;
+    const branchDiff = {
+      isRepo: true,
+      stats: { workflowFiles: [".github/workflows/ci.yml"] },
+      baseResolved: true,
+    };
+
+    it("carries forward when the host verifies no workflow change since it", async () => {
+      mockResolveGitDiffStats
+        .mockResolvedValueOnce(branchDiff)
+        .mockResolvedValueOnce({ isRepo: true, stats: { workflowFiles: [] } });
+      expect(await evaluateWorkflowGate({} as never, approvedTask, "remote-1")).toEqual({
+        kind: "approved",
+        sha: "a".repeat(40),
+      });
+      expect(mockResolveGitDiffStats).toHaveBeenLastCalledWith("/remote/wt", "b".repeat(40), {
+        fresh: true,
+      });
+    });
+
+    it("holds when the host cannot list the workflow files since it", async () => {
+      mockResolveGitDiffStats
+        .mockResolvedValueOnce(branchDiff)
+        .mockResolvedValueOnce({ isRepo: true, stats: { files: 1 } });
+      expect((await evaluateWorkflowGate({} as never, approvedTask, "remote-1")).kind).toBe("held");
+    });
+
+    it("holds when the host cannot answer", async () => {
+      mockResolveGitDiffStats
+        .mockResolvedValueOnce(branchDiff)
+        .mockRejectedValueOnce(new Error("unreachable"));
+      expect((await evaluateWorkflowGate({} as never, approvedTask, "remote-1")).kind).toBe("held");
+    });
+  });
 });

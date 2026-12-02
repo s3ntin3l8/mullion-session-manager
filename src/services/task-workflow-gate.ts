@@ -5,8 +5,9 @@
 // token (which never carries `workflows: write` — github-app.ts's
 // WRITE_PERMISSIONS). Instead the push is HELD until an operator approves
 // the specific head commit, and only then is a one-off elevated token minted
-// (github-integration.ts's resolveWorkflowWriteToken). Any commit after the
-// approval changes the head and voids it.
+// (github-integration.ts's resolveWorkflowWriteToken). A later commit keeps
+// the approval only while it leaves `.github/workflows/` untouched (verified
+// by diffing from the approved commit); one that edits a workflow voids it.
 //
 // This module is the enforcement, not GitHub. Only an App installation token
 // is refused by GitHub for lacking `workflows`; the shared PAT/OAuth fallback
@@ -33,7 +34,8 @@ export type WorkflowGate =
    * unreachable host, an agent build that predates the gate). Never treated
    * as clear: the push waits and is retried, with no operator action. */
   | { kind: "unverified"; detail: string }
-  /** The operator approved exactly this head commit. */
+  /** The operator approved this head commit, or an ancestor of it with
+   * identical `.github/workflows/` content. */
   | { kind: "approved"; sha: string }
   /** Workflow files changed and no approval covers the current head. */
   | { kind: "held"; change: WorkflowChange };
@@ -108,6 +110,29 @@ async function resolveHeadSha(
   return result.value.value?.[0]?.sha ?? null;
 }
 
+/** True only when `<approvedSha>...HEAD` is positively verified to change
+ * nothing under `.github/workflows/`. The three-dot diff runs from the
+ * merge-base, so a head that no longer descends from the approved commit
+ * (a rebase) compares from an older point and is held whenever workflow
+ * files differ — conservative, never a false "unchanged". */
+async function workflowsUnchangedSince(
+  app: FastifyInstance,
+  cwd: string,
+  hostId: string,
+  approvedSha: string,
+): Promise<boolean> {
+  try {
+    const stats =
+      hostId === LOCAL_HOST_ID
+        ? await getDiffStats(cwd, approvedSha, { fresh: true })
+        : (await getRemoteHostClient(app, hostId).git.diffStats(cwd, approvedSha, { fresh: true }))
+            .stats;
+    return Array.isArray(stats?.workflowFiles) && stats.workflowFiles.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Decides whether this task's branch may be pushed with the ordinary token.
  * An undeterminable head SHA with workflow changes present is `held` with an
@@ -135,7 +160,18 @@ export async function evaluateWorkflowGate(
   }
   if (files.length === 0) return { kind: "clear" };
   const sha = (await resolveHeadSha(app, task.worktreePath, hostId)) ?? "";
-  if (sha !== "" && sha === task.workflowApprovedSha) return { kind: "approved", sha };
+  const approved = task.workflowApprovedSha;
+  if (sha !== "" && approved) {
+    if (sha === approved) return { kind: "approved", sha };
+    // The head moved on since the approval (a review fix, say). The approval
+    // still covers it when no commit since touched `.github/workflows/`: the
+    // workflow files are then exactly what the operator approved. Anything
+    // that cannot be verified (the approved commit is gone after a rebase,
+    // a host error) keeps today's rule — held, never carried forward.
+    if (await workflowsUnchangedSince(app, task.worktreePath, hostId, approved)) {
+      return { kind: "approved", sha };
+    }
+  }
   return { kind: "held", change: { sha, files } };
 }
 

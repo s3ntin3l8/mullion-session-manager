@@ -5,7 +5,8 @@ import { useDashboardStore } from "./store/index.js";
 import { parseWorkflowChange } from "./workflowChange.js";
 
 // A branch that edits `.github/workflows/` is held, not pushed, until the
-// operator approves this exact head commit (backend task-workflow-gate.ts).
+// operator approves its head commit (backend task-workflow-gate.ts); later
+// commits that leave `.github/workflows/` untouched keep that approval.
 // Shows the files so the approval is informed; the sha rides along so the
 // server can refuse if the branch moved after this was rendered.
 export function WorkflowChangeApproval({ task }: { task: Task }) {

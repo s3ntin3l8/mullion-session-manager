@@ -415,8 +415,10 @@ async function preparePromotion(
     if (reblocked) return { ok: false, outcome: reblocked };
     // `held` here means a new commit voided the approval; `clear`, that the
     // workflow edit was removed meanwhile — an ordinary push then.
+    // Either way any recorded hold is stale: an approval carried forward to a
+    // newer head (task-workflow-gate.ts) may follow a hold recorded for it.
     if (recheck.kind === "approved") pushToken = elevated.token;
-    else clearWorkflowHold(app, task);
+    clearWorkflowHold(app, task);
   } else {
     clearWorkflowHold(app, task);
   }

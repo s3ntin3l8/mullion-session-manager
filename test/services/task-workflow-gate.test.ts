@@ -138,14 +138,33 @@ describe("task-workflow-gate", () => {
       });
     });
 
-    it("treats an approval for an older head as void once a new commit lands", async () => {
+    it("carries an approval forward to a later commit that leaves the workflows untouched", async () => {
       const first = commitFile(".github/workflows/ci.yml", "name: ci\n");
       const task = { ...insertTask(), workflowApprovedSha: first };
       expect((await evaluateWorkflowGate(app, task, "local")).kind).toBe("approved");
 
       const second = commitFile("src/more.ts", "more\n");
-      const gate = await evaluateWorkflowGate(app, task, "local");
-      expect(gate).toMatchObject({ kind: "held", change: { sha: second } });
+      expect(await evaluateWorkflowGate(app, task, "local")).toEqual({
+        kind: "approved",
+        sha: second,
+      });
+    });
+
+    it("voids the approval once a later commit edits a workflow file", async () => {
+      const first = commitFile(".github/workflows/ci.yml", "name: ci\n");
+      const task = { ...insertTask(), workflowApprovedSha: first };
+      commitFile("src/more.ts", "more\n");
+      const third = commitFile(".github/workflows/ci.yml", "name: ci\non: push\n");
+      expect(await evaluateWorkflowGate(app, task, "local")).toMatchObject({
+        kind: "held",
+        change: { sha: third, files: [".github/workflows/ci.yml"] },
+      });
+    });
+
+    it("holds when the approved commit is unknown to the repo (e.g. rewritten away)", async () => {
+      commitFile(".github/workflows/ci.yml", "name: ci\n");
+      const task = { ...insertTask(), workflowApprovedSha: "f".repeat(40) };
+      expect((await evaluateWorkflowGate(app, task, "local")).kind).toBe("held");
     });
   });
 
