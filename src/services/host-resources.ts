@@ -36,6 +36,40 @@ export function computeTaskMasterCpuQuota(totalCores: number): number {
 }
 
 /**
+ * The host's resolved manual-session CPU quota — MULLION_SESSION_CPU_QUOTA
+ * (src/plugins/env.ts), the cgroup v2 `CPUQuota` override for MANUAL session
+ * scopes, e.g. "400%".
+ *
+ * It is a HOST-level boot constant, not a per-session one: every manual
+ * session on this host gets the same override, exactly like the task-master
+ * quota computed above. So it is resolved once at boot by the pty plugin
+ * (where app.config lives) and read here, rather than copied into every
+ * Session.
+ *
+ * It used to be read straight out of `process.env` by buildLaunchPlan, and
+ * that never worked for a quota set in `.env`: env.ts loads `.env` itself
+ * (`dotenv: false`) and deliberately never writes it into `process.env`, so
+ * the value `.env.example` tells operators to set never reached the plan — and
+ * the session ran at 100% burst capacity instead.
+ */
+let hostCpuQuota: string | undefined;
+
+/**
+ * Records the host's resolved manual-session CPU quota. Called once, by the
+ * pty plugin, at boot — on every role that spawns sessions (the primary and
+ * an agent host both), because a session's scope belongs to the host that
+ * owns it and each host resolves its own quota.
+ */
+export function setHostCpuQuota(value: string | undefined): void {
+  hostCpuQuota = value;
+}
+
+/** The host's manual-session CPU quota, or undefined for none. */
+export function getHostCpuQuota(): string | undefined {
+  return hostCpuQuota;
+}
+
+/**
  * Computes the recommended worker concurrency for greedy test/build tools
  * based on the host's core count and instantaneous 1-minute load average.
  *

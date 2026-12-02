@@ -41,7 +41,11 @@ import {
 // this module composes the PROGRAM to run and the constraints to apply to it,
 // and the backend decides how to supervise it. See LaunchPlan below.
 import type { ScopeConstraints } from "./scope/types.js";
-import { getAvailableHostCores, computeTaskMasterCpuQuota } from "./host-resources.js";
+import {
+  getAvailableHostCores,
+  computeTaskMasterCpuQuota,
+  getHostCpuQuota,
+} from "./host-resources.js";
 import { sessionShell } from "./session-shell.js";
 
 // Per-agent skip-permissions flag lookup. Anchored at the start of the
@@ -579,7 +583,11 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   const isTaskSession = session.taskId !== undefined;
   const totalCores = getAvailableHostCores();
   const taskQuotaPercent = computeTaskMasterCpuQuota(totalCores);
-  const manualQuota = process.env.MULLION_SESSION_CPU_QUOTA;
+  // The host's resolved MULLION_SESSION_CPU_QUOTA — not process.env: env.ts
+  // loads .env itself (dotenv: false) and never writes it into process.env,
+  // so a quota set in .env — which is where .env.example tells operators to
+  // put it — used to be silently ignored. See host-resources.ts.
+  const manualQuota = getHostCpuQuota();
   const validManualQuota = manualQuota && /^[1-9]\d*%$/.test(manualQuota) ? manualQuota : undefined;
   const quotaPercent = isTaskSession
     ? taskQuotaPercent

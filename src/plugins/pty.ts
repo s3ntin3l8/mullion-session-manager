@@ -13,6 +13,7 @@ import { readAgentBundleDisabled } from "../services/agent-bundle-state.js";
 import { isAuthEnabled } from "../services/auth.js";
 import { controlRelaySocketPath } from "../services/control-relay.js";
 import { startKeepAwake } from "../services/keep-awake.js";
+import { setHostCpuQuota } from "../services/host-resources.js";
 import { PtyManager } from "../services/pty-manager.js";
 import {
   resolveSshAuthSock,
@@ -757,6 +758,16 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   }
 
   setProtocolTraceEnabled(app.config.MULLION_PROTOCOL_TRACE);
+  // MULLION_SESSION_CPU_QUOTA — the cgroup v2 CPUQuota override for manual
+  // session scopes. Resolved from the config HERE, where app.config lives,
+  // and read by buildLaunchPlan: env.ts loads .env itself (dotenv: false)
+  // and never writes it into process.env, so a quota set in .env — which is
+  // where .env.example tells operators to put it — reached nothing and the
+  // session ran at 100% burst capacity instead. It is a host-level boot
+  // constant (every manual session here gets the same one), so it is
+  // resolved once per host rather than copied into every Session.
+  setHostCpuQuota(app.config.MULLION_SESSION_CPU_QUOTA);
+
   const manager = new PtyManager({
     sessionsDir,
     // Issue #1770 — every dir this instance may own scopes in, not just the

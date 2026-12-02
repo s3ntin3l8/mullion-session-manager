@@ -24,6 +24,7 @@ import path from "node:path";
 import type { HookAdapterContext } from "../../src/services/hook-adapters/types.js";
 import type { AppliedHooks } from "../../src/services/hook-adapters/index.js";
 import { baseSession } from "./launch-plan-fixture.js";
+import { setHostCpuQuota } from "../../src/services/host-resources.js";
 
 const callOrder: string[] = [];
 
@@ -676,21 +677,6 @@ describe("buildLaunchPlan — initial-prompt composition", () => {
 });
 
 describe("buildLaunchPlan — shell/argv/constraints shape", () => {
-  let ambientQuota: string | undefined;
-
-  beforeEach(() => {
-    ambientQuota = process.env.MULLION_SESSION_CPU_QUOTA;
-    delete process.env.MULLION_SESSION_CPU_QUOTA;
-  });
-
-  afterEach(() => {
-    if (ambientQuota === undefined) {
-      delete process.env.MULLION_SESSION_CPU_QUOTA;
-    } else {
-      process.env.MULLION_SESSION_CPU_QUOTA = ambientQuota;
-    }
-  });
-
   it("resolves shell from process.env.SHELL, falling back to /bin/bash", () => {
     process.env.SHELL = "/usr/bin/zsh";
     expect(buildLaunchPlan(baseSession()).shell).toBe("/usr/bin/zsh");
@@ -851,29 +837,39 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
     expect(plan.constraints?.cpuQuotaPercent).toBeGreaterThan(0);
   });
 
-  it("applies MULLION_SESSION_CPU_QUOTA override to manual sessions when configured", () => {
-    const prior = process.env.MULLION_SESSION_CPU_QUOTA;
-    process.env.MULLION_SESSION_CPU_QUOTA = "350%";
+  it("applies the manual CPU quota override to manual sessions when configured", () => {
+    setHostCpuQuota("350%");
     try {
       const plan = buildLaunchPlan(baseSession({ taskId: undefined }));
       expect(plan.constraints?.cpuQuotaPercent).toBe(350);
     } finally {
-      if (prior === undefined) {
-        delete process.env.MULLION_SESSION_CPU_QUOTA;
-      } else {
-        process.env.MULLION_SESSION_CPU_QUOTA = prior;
+      setHostCpuQuota(undefined);
+    }
+  });
+
+  it("ignores invalid manual CPU quota formats", () => {
+    for (const invalid of ["0%", "00%", "350", "400cores", "invalid", "%", " 350% "]) {
+      setHostCpuQuota(invalid);
+      try {
+        const plan = buildLaunchPlan(baseSession({ taskId: undefined }));
+        expect(plan.constraints?.cpuQuotaPercent).toBeUndefined();
+      } finally {
+        setHostCpuQuota(undefined);
       }
     }
   });
 
-  it("ignores invalid MULLION_SESSION_CPU_QUOTA formats", () => {
+  // The P0 this fixes: env.ts loads .env itself (dotenv: false) and never
+  // writes it into process.env, so a quota set in .env — where .env.example
+  // tells operators to put it — never reached the plan when the plan read
+  // process.env directly. The value must come from the config, threaded in by
+  // the caller, so the environment must NOT be a source.
+  it("does not read the CPU quota from the process environment", () => {
     const prior = process.env.MULLION_SESSION_CPU_QUOTA;
+    process.env.MULLION_SESSION_CPU_QUOTA = "350%";
     try {
-      for (const invalid of ["0%", "00%", "350", "400cores", "invalid", "%", " 350% "]) {
-        process.env.MULLION_SESSION_CPU_QUOTA = invalid;
-        const plan = buildLaunchPlan(baseSession({ taskId: undefined }));
-        expect(plan.constraints?.cpuQuotaPercent).toBeUndefined();
-      }
+      const plan = buildLaunchPlan(baseSession({ taskId: undefined }));
+      expect(plan.constraints?.cpuQuotaPercent).toBeUndefined();
     } finally {
       if (prior === undefined) {
         delete process.env.MULLION_SESSION_CPU_QUOTA;
