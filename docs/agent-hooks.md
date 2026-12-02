@@ -1068,11 +1068,13 @@ re-reported: a browser attach's `requestRedraw()` repaint is skipped (the
 nudge does not suppress, gives a fresh detector whose first title is already
 `Failed`, which it treats as reported. It reports once per failed turn and
 forgets a quota line when the title leaves `Failed` or changes to `Working`, so
-the line cannot classify a later failure. One exception: `Failed` → `Working`
-forgets nothing until `Working` holds for a second PTY read. Right after
-painting the notice, mcode retitles `Failed` → `Working` → `Failed` back to
-back and repaints the notice with its `Code:` line, and that blip used to
-report the same quota twice, half a second apart (#3267). Words split by a wrap still match. Any
+the line cannot classify a later failure. One exception: `Failed` → `Working` forgets nothing until text is painted under
+`Working`. Right after painting the notice, mcode retitles `Failed` →
+`Working` → `Failed` back to back, with nothing painted in between, and
+repaints the notice with its `Code:` line; that blip used to report the same
+quota twice, half a second apart (#3267). A real new turn paints its prompt
+echo and spinner under `Working`, so it resets however the PTY reads split,
+and leaving that `Working` for any status but `Failed` resets too. Words split by a wrap still match. Any
 other failure is still not reported. mcode's runtime-state SQLite holds the same
 error, but it is the live runtime's lease-guarded state and is deliberately not
 read.

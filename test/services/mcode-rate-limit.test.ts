@@ -135,6 +135,7 @@ describe("McodeRateLimitDetector", () => {
     expect(detector.observe(QUOTA_SCREEN, FAILED)).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).toBeNull();
     // The next turn's failure is reported as usual.
+    // A new turn paints under Working (its prompt echo, the spinner).
     expect(detector.observe("", WORKING)).toBeNull();
     expect(detector.observe("\u280b Loading", WORKING)).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).toBe(
@@ -167,7 +168,6 @@ describe("McodeRateLimitDetector", () => {
     const detector = started();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
     expect(detector.observe("working on it", WORKING)).toBeNull();
-    expect(detector.observe("\u280b Loading", WORKING)).toBeNull();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
   });
 
@@ -229,14 +229,66 @@ describe("McodeRateLimitDetector, mcode 0.7.6's live failed-turn sequence (#3267
     expect(detector.observe(FIRST_PAINT, FAILED)).toBe("Usage limit reached.");
   });
 
-  it("cancels a pending reset when Working gives way to another status", () => {
+  it("ignores reads that paint nothing inside the blip, however they split", () => {
+    const detector = started();
+    expect(detector.observe(FIRST_PAINT, FAILED)).toBe("Usage limit reached.");
+    // An empty read (startup-query swallow) and a sync-output end alone.
+    expect(detector.observe("", WORKING)).toBeNull();
+    expect(detector.observe("\x1b[?2026l", WORKING)).toBeNull();
+    expect(detector.observe("\x1b[?25l\x1b[6G", WORKING)).toBeNull();
+    expect(detector.observe(REPAINT, FAILED)).toBeNull();
+  });
+
+  it("keeps the blip pending when the read that retitles Working carries the old screen", () => {
+    const detector = started();
+    expect(detector.observe("\u2807 Loading", WORKING)).toBeNull();
+    // The notice's first line under Failed...
+    expect(
+      detector.observe("\x1b]0;" + FAILED + "\x07\u00d7 Error  Usage limit reached.\r\n", FAILED),
+    ).toBe("Usage limit reached.");
+    // ...then its last lines and the Working retitle in one read: that text
+    // was painted under Failed, so it is not a new turn.
+    const read =
+      "Check /usage or switch provider, then resend the message. Your prompt is preserved.\r\n" +
+      "\x1b]7501;state=working:app=mcode\x07\x1b]0;" +
+      WORKING +
+      "\x07";
+    expect(detector.observe(read, WORKING)).toBeNull();
+    expect(detector.observe(REPAINT, FAILED)).toBeNull();
+  });
+
+  it("reports a fast retry whose spinner and failure land in one read", () => {
+    const detector = started();
+    expect(detector.observe(FIRST_PAINT, FAILED)).not.toBeNull();
+    expect(detector.observe("\u203a reply with the single word ok", WORKING)).toBeNull();
+    expect(detector.observe("\u280b Loading" + FIRST_PAINT, FAILED)).toBe("Usage limit reached.");
+  });
+
+  it("reports a retry whose prompt echo shares the Working retitle's read", () => {
+    const detector = started();
+    expect(detector.observe(FIRST_PAINT, FAILED)).not.toBeNull();
+    const read = "\x1b]0;" + WORKING + "\x07\u203a reply with the single word ok";
+    expect(detector.observe(read, WORKING)).toBeNull();
+    expect(detector.observe(FIRST_PAINT, FAILED)).toBe("Usage limit reached.");
+  });
+
+  it("ends the episode when a quick Working gives way to another status", () => {
     const detector = started();
     expect(detector.observe(QUOTA_SCREEN, FAILED)).not.toBeNull();
     expect(detector.observe("", WORKING)).toBeNull();
-    expect(detector.observe("", READY)).toBeNull();
-    // Ready -> Working is a new turn and resets at once, as before.
+    expect(detector.observe("", DONE)).toBeNull();
+    // The next failure's own Working retitle was lost inside a read.
+    expect(detector.observe(QUOTA_SCREEN, FAILED)).toBe(
+      "Usage limit reached. (mcode error code 42212)",
+    );
+  });
+
+  it("keeps the blip pending across a rename that stays Working", () => {
+    const detector = started();
+    expect(detector.observe(FIRST_PAINT, FAILED)).not.toBeNull();
     expect(detector.observe("", WORKING)).toBeNull();
-    expect(detector.observe(OTHER_FAILURE_SCREEN, FAILED)).toBeNull();
+    expect(detector.observe("", "Working | renamed | MCode")).toBeNull();
+    expect(detector.observe(REPAINT, FAILED)).toBeNull();
   });
 });
 
