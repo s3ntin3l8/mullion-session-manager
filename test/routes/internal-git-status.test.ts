@@ -412,6 +412,15 @@ describe("internal routes: git status, diff, branch, and repo", () => {
       headers: agentAuth(app),
     });
     expect(res.json()).toEqual({ covers: false });
+    // The cwd guard: a path outside PROJECTS_ROOTS is refused, not answered.
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-covers-outside-"));
+    const refused = await app.inject({
+      method: "GET",
+      url: `/internal/git-workflow-covers?cwd=${encodeURIComponent(outside)}&approved=${sha}&head=${sha}`,
+      headers: agentAuth(app),
+    });
+    expect(refused.statusCode).toBe(400);
+    fs.rmSync(outside, { recursive: true, force: true });
 
     process.env.PROJECTS_ROOTS = previousRoots;
     fs.rmSync(notARepo, { recursive: true, force: true });

@@ -83,11 +83,14 @@ async function listWorkflowFiles(
       app,
       hostId,
     ).git.diffStats(cwd, "AUTO", { fresh: true });
-    // An agent build that predates strict history reads (#3717) still honors
-    // replace refs, grafts and the commit-graph, so a forged `.git` there can
-    // hide or understate a workflow edit. Its listing proves nothing either
-    // way — not "clear", and not a file list an approval could rest on — so
-    // it reads as unknown (retried, with "update the host agent").
+    // `strictHistory` is the agent's capability advertisement (#3717), not a
+    // change in enforcement: a build from before #3718 honors replace refs,
+    // grafts and the commit-graph, so a forged `.git` there can hide or
+    // understate a workflow edit, and the primary cannot tell such a build
+    // from a #3718-era one (which reads strictly but predates the flag). An
+    // unflagged listing therefore proves nothing either way — not "clear", and
+    // not a file list an approval could rest on — and reads as unknown
+    // (retried, with "update the host agent").
     if (strictHistory !== true) return "host";
     // Same rule as the local branch: an unresolvable base made the host diff
     // `HEAD`, whose EMPTY result must not read as "no workflow changes". A
