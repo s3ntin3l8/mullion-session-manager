@@ -11,7 +11,7 @@ import type { Device } from "../../../src/services/device-manager.js";
 // test/routes/device.test.ts.
 
 function fakeDevice(over: Record<string, unknown> = {}): Device {
-  return {
+  const device: Record<string, unknown> = {
     id: "7",
     isAlive: true,
     controller: undefined,
@@ -25,7 +25,10 @@ function fakeDevice(over: Record<string, unknown> = {}): Device {
     onExit: vi.fn(),
     onClipboard: vi.fn(),
     ...over,
-  } as unknown as Device;
+  };
+  // Device.withAdb's happy path: run on the live connection as is.
+  device.withAdb ??= vi.fn((fn: (adb: unknown) => Promise<unknown>) => fn(device.adbConnection));
+  return device as unknown as Device;
 }
 
 describe("AndroidDriver", () => {

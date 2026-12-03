@@ -22,7 +22,8 @@ import type * as ChildProcess from "node:child_process";
 // failure, the config-packet replay, the port allocator) rather than
 // re-testing the vetted Tango ADB library's own internals.
 
-let mockDeviceList: Array<{ serial: string }> = [];
+// `state` defaults to "device" (an online transport) when a test leaves it out.
+let mockDeviceList: Array<{ serial: string; state?: string }> = [];
 let mockCreateAdbShouldFail = false;
 const mockAdbClose = vi.fn(async () => {});
 
@@ -55,7 +56,7 @@ let mockCreateAdbHook: (() => void) | null = null;
 let mockPushServerHook: (() => void) | null = null;
 
 const mockServerClient = {
-  getDevices: vi.fn(async () => mockDeviceList),
+  getDevices: vi.fn(async () => mockDeviceList.map((d) => ({ state: "device", ...d }))),
   createAdb: vi.fn(async () => {
     mockCreateAdbHook?.();
     if (mockCreateAdbShouldFail) throw new Error("createAdb failed");

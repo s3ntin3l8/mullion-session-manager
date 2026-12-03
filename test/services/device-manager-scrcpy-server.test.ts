@@ -54,7 +54,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const mockGetDevices = vi.fn(async () => [{ serial: "emulator-5554" }]);
+const mockGetDevices = vi.fn(async () => [{ serial: "emulator-5554", state: "device" }]);
 const mockCreateAdb = vi.fn(async () => ({
   close: vi.fn(async () => {}),
   subprocess: { noneProtocol: { spawnWaitText: vi.fn(async () => "1\n") } },

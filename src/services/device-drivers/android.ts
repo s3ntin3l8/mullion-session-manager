@@ -84,6 +84,9 @@ export interface AndroidDeviceHandle {
   readonly isAlive: boolean;
   readonly controller: ScrcpyControlMessageWriter | undefined;
   readonly adbConnection: Adb | undefined;
+  /** Runs `fn` on the live adb connection, recreating it once when adb has
+   * replaced the transport it was bound to (Device.withAdb, #3737). */
+  withAdb<T>(fn: (adb: Adb) => Promise<T>): Promise<T>;
   readonly lastClipboard: string | null;
   toInfo(): DeviceInfo;
   kill(): Promise<void>;
@@ -277,6 +280,15 @@ export class AndroidDriver implements DeviceDriver {
     return adb.subprocess.noneProtocol;
   }
 
+  /** Runs a one-shot shell command: the 400 above when there is no adb
+   * connection, then `fn` through Device.withAdb, so a transport id adb
+   * replaced since the connection was made is recovered once instead of
+   * failing every action with `no device with transport id` (#3737). */
+  private runShell<T>(fn: (shell: ReturnType<AndroidDriver["shell"]>) => Promise<T>): Promise<T> {
+    this.shell();
+    return this.device.withAdb((adb) => fn(adb.subprocess.noneProtocol));
+  }
+
   /** The scrcpy control channel, or a 400. Requires scrcpy specifically (not
    * just adb), which can lag adbConnection briefly during boot (Device.spawn
    * establishes adb, then pushes+starts scrcpy) — a clear 400 in that narrow
@@ -294,7 +306,7 @@ export class AndroidDriver implements DeviceDriver {
   }
 
   async screenshot(): Promise<Uint8Array> {
-    const png = await this.shell().spawnWait(shellExecArgv(["screencap", "-p"]));
+    const png = await this.runShell((shell) => shell.spawnWait(shellExecArgv(["screencap", "-p"])));
     const image = extractPng(png);
     if (!image) {
       const head = Buffer.from(png.subarray(0, 200))
@@ -310,13 +322,15 @@ export class AndroidDriver implements DeviceDriver {
   }
 
   async tap(x: number, y: number): Promise<void> {
-    await this.shell().spawnWaitText(shellExecArgv(["input", "tap", String(x), String(y)]));
+    await this.runShell((shell) =>
+      shell.spawnWaitText(shellExecArgv(["input", "tap", String(x), String(y)])),
+    );
   }
 
   async swipe(x1: number, y1: number, x2: number, y2: number, durationMs?: number): Promise<void> {
     const args = ["input", "swipe", String(x1), String(y1), String(x2), String(y2)];
     if (durationMs !== undefined) args.push(String(durationMs));
-    await this.shell().spawnWaitText(shellExecArgv(args));
+    await this.runShell((shell) => shell.spawnWaitText(shellExecArgv(args)));
   }
 
   async text(text: string): Promise<void> {
@@ -328,7 +342,9 @@ export class AndroidDriver implements DeviceDriver {
   }
 
   async key(androidKeyCode: number): Promise<void> {
-    await this.shell().spawnWaitText(shellExecArgv(["input", "keyevent", String(androidKeyCode)]));
+    await this.runShell((shell) =>
+      shell.spawnWaitText(shellExecArgv(["input", "keyevent", String(androidKeyCode)])),
+    );
   }
 
   async button(_button: DeviceButton): Promise<void> {
@@ -338,7 +354,7 @@ export class AndroidDriver implements DeviceDriver {
   async logs(options: { lines?: number; filter?: string }): Promise<string> {
     const args = ["logcat", "-d", "-t", String(options.lines ?? 200)];
     if (options.filter) args.push(options.filter);
-    return this.shell().spawnWaitText(shellExecArgv(args));
+    return this.runShell((shell) => shell.spawnWaitText(shellExecArgv(args)));
   }
 
   /** Opens an http(s) URL in the device's default browser with a VIEW
@@ -353,7 +369,7 @@ export class AndroidDriver implements DeviceDriver {
     if (!isOpenableUrl(url)) {
       throw new DeviceActionError(400, "openurl takes an http(s) URL");
     }
-    const shell = this.shell();
+    this.shell();
     const u = new URL(url);
     if (isLoopbackHostname(u.hostname)) {
       const port = Number(u.port || (u.protocol === "https:" ? 443 : 80));
@@ -366,8 +382,10 @@ export class AndroidDriver implements DeviceDriver {
         );
       }
     }
-    const out = await shell.spawnWaitText(
-      shellExecArgv(["am", "start", "-a", "android.intent.action.VIEW", "-d", u.href]),
+    const out = await this.runShell((shell) =>
+      shell.spawnWaitText(
+        shellExecArgv(["am", "start", "-a", "android.intent.action.VIEW", "-d", u.href]),
+      ),
     );
     // `am start` exits 0 even when no activity takes the intent; it says so
     // on a line starting with "Error".
