@@ -264,8 +264,18 @@ describe("ProjectHeader keyboard accessibility (P10, #3106)", () => {
     const dialog = await screen.findByRole("dialog", { name: "Edit project" });
     expect(dialog.closest(".project-row-header")).toBeNull();
     expect(container.contains(dialog)).toBe(false);
+    // Out of `.cmux-root` it would lose the theme's custom properties:
+    // ThemedPortal re-applies them, a bare createPortal would not.
+    expect(dialog.closest(".cmux-root")).not.toBeNull();
 
     await user.click(dialog);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    // The portal wrapper stops keydown; Escape typed in a field must still
+    // close this dialog
+    // (its exit starts; jsdom never ends the animation, so it stays mounted).
+    await user.click(screen.getByLabelText("Display name", { exact: false }));
+    await user.keyboard("{Escape}");
+    expect(dialog.closest(".create-modal-backdrop")).toHaveAttribute("data-presence", "leaving");
   });
 });
