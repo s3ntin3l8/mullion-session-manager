@@ -1,13 +1,14 @@
-import { Fragment, useCallback, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
 import { useDashboardStore } from "../../store/index.js";
 import { useShallow } from "zustand/react/shallow";
 import { api, ApiError } from "../../api/index.js";
-import type { Device, DeviceHostEntry, DiscoveredDevice, IosSimulator } from "../../api/index.js";
+import type { Device, DiscoveredDevice, IosSimulator } from "../../api/index.js";
 import { LOCAL_HOST_ID } from "../../../../src/shared/constants.js";
 import { hostDisplayName } from "../../lib/hostBadge.js";
 import { deviceDotClass } from "../../deviceStatus.js";
 import { usePolling } from "../../hooks/usePolling.js";
 import { useAsyncData } from "../../hooks/useAsyncData.js";
+import { useDeviceHosts } from "../../hooks/useDeviceHosts.js";
 import { useSystemImageInstall } from "../../hooks/useSystemImageInstall.js";
 import { useSdkLicenses } from "../../hooks/useSdkLicenses.js";
 import { DEVICES_POLL_MS } from "../../SidebarDevices.js";
@@ -25,8 +26,6 @@ import { ErrorText } from "../../ui/ErrorText.js";
 import { PlusIcon, TrashIcon } from "../../ui/icons.js";
 import { DeviceCreateForm } from "./DeviceCreateForm.js";
 import { SdkSystemImages } from "./SdkSystemImages.js";
-import { PairDeviceDialog } from "./PairDeviceDialog.js";
-import { Presence } from "../../ui/Presence.js";
 import { findReconnectSuggestions } from "./deviceReconnect.js";
 import { useServerInfo } from "../useServerInfo.js";
 import {
@@ -36,7 +35,8 @@ import {
 } from "../RuntimeSettings.js";
 
 // Settings -> Devices (issue #1326) — the full-lifecycle management surface
-// (create / pair / edit address / start / stop / delete) for the Android
+// (create / edit address / start / stop / delete; pairing hands over to the
+// right sidebar's Devices view, #3744) for the Android
 // device panel. Deliberately NOT where a device is opened from day to day —
 // that's SidebarDevices.tsx, which explains why in its own header comment
 // (the sidebar does Start/Stop and open; everything irreversible or
@@ -73,9 +73,6 @@ function describeDevice(device: Device): string {
       return "not running";
   }
 }
-
-// The device hosts are re-read every this many device polls (~32 s at 4 s).
-export const HOSTS_REFRESH_TICKS = 8;
 
 // Reconnect-prompt scan cadence (issue #1380).
 const DISCOVERY_RECONNECT_POLL_MS = 5000;
@@ -127,7 +124,13 @@ const IOS_HINTS_STYLE = {
   gap: 4,
 } as const;
 
-export function DevicesSection() {
+export function DevicesSection({
+  onPairPhone,
+}: {
+  /** "Pair a phone": closes Settings and opens the pairing flow in the right
+   * sidebar's Devices view (#3744). This section renders no pairing UI. */
+  onPairPhone?: () => void;
+} = {}) {
   const serverInfo = useServerInfo();
   const devices = useDashboardStore(useShallow((s) => s.devices));
   const refreshDevices = useDashboardStore((s) => s.refreshDevices);
@@ -152,12 +155,7 @@ export function DevicesSection() {
   const hosts = useDashboardStore(useShallow((s) => s.hosts));
   const [createOpen, setCreateOpen] = useState<"android" | "ios" | null>(null);
   // Which hosts run which platform: decides which platform sections exist.
-  const [deviceHosts, setDeviceHosts] = useState<DeviceHostEntry[] | null>(null);
-  const hostsInFlight = useRef(false);
-  const hostsTicks = useRef(0);
-  // Physical phones are paired from their own dialog (issue #1379) — see
-  // PairDeviceDialog.tsx. This section only owns whether it's open.
-  const [pairOpen, setPairOpen] = useState(false);
+  const deviceHosts = useDeviceHosts();
   const [simulatorsByHost, setSimulatorsByHost] = useState<
     Record<string, Record<string, IosSimulator>>
   >({});
@@ -181,25 +179,8 @@ export function DevicesSection() {
   const [editError, setEditError] = useState<string | null>(null);
 
   const refresh = () => {
-    // The hosts are re-read with the list: a Mac that was asleep, or updated to
-    // report simulators, when Settings opened must show up without reopening it.
-    // A failed read keeps what was known (null stays "not loaded", then empty).
-    // One read at a time: the endpoint probes every host, so a slow answer must
-    // not be overtaken by (or pile up behind) the next tick's. And not every
-    // tick: what a host can run changes over minutes, the device list over
-    // seconds, so the hosts are re-read every HOSTS_REFRESH_TICKS-th poll (and on
-    // the first).
-    const hostsTick = hostsTicks.current++;
-    if (hostsTick % HOSTS_REFRESH_TICKS === 0 && !hostsInFlight.current) {
-      hostsInFlight.current = true;
-      api
-        .listDeviceHosts()
-        .then(setDeviceHosts)
-        .catch(() => setDeviceHosts((prev) => prev ?? []))
-        .finally(() => {
-          hostsInFlight.current = false;
-        });
-    }
+    // The device hosts are re-read on their own, slower cadence
+    // (useDeviceHosts), shared with the sidebar's pairing flow.
     refreshDevices()
       .then(() => {
         setLoadError(false);
@@ -573,10 +554,12 @@ export function DevicesSection() {
           {emulatorOn && <EmulatorGpuSetting />}
           {renderList("android", androidDevices)}
           <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <AddButton onClick={() => setPairOpen(true)}>
-              <PlusIcon size={13} />
-              Pair a phone or tablet
-            </AddButton>
+            {onPairPhone && (
+              <AddButton onClick={onPairPhone}>
+                <PlusIcon size={13} />
+                Pair a phone
+              </AddButton>
+            )}
             {emulatorOn && (
               <AddButton onClick={() => toggleCreate("android")}>
                 <PlusIcon size={13} />
@@ -643,13 +626,6 @@ export function DevicesSection() {
 
       {deleteError && <ErrorText style={{ marginTop: 8 }}>{deleteError}</ErrorText>}
       {toggleError && <ErrorText style={{ marginTop: 8 }}>{toggleError}</ErrorText>}
-      <Presence when={pairOpen}>
-        <PairDeviceDialog
-          deviceHosts={deviceHosts}
-          onClose={() => setPairOpen(false)}
-          onPaired={() => setPairOpen(false)}
-        />
-      </Presence>
     </>
   );
 }

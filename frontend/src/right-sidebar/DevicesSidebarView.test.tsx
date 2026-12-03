@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DevicesSidebarView } from "./DevicesSidebarView.js";
 import type { RightSidebarActions } from "./views.js";
@@ -8,6 +8,8 @@ import type { Device } from "../api/index.js";
 import { jsonResponse } from "../test/jsonResponse.js";
 import { mockFetch } from "../test/mockFetch.js";
 import { resetStore } from "../test/resetStore.js";
+import { useDashboardStore } from "../store/index.js";
+import { OWN_PHONE_HINT } from "./PairDeviceFlow.js";
 
 const device = (over: Partial<Device>): Device =>
   ({
@@ -24,10 +26,13 @@ describe("DevicesSidebarView (#3012)", () => {
   let db: Device[];
   let failStart = false;
   const onOpenDevice = vi.fn();
-  const actions = { onOpenDevice } as unknown as RightSidebarActions;
+  const onOpenSettings = vi.fn();
+  const actions = { onOpenDevice, onOpenSettings } as unknown as RightSidebarActions;
+  const paired = device({ id: 7, name: "Pixel 7a", serial: "192.168.1.23:37251" });
 
   beforeEach(() => {
     onOpenDevice.mockClear();
+    onOpenSettings.mockClear();
     failStart = false;
     db = [
       device({ id: 1, name: "Pixel" }),
@@ -35,6 +40,22 @@ describe("DevicesSidebarView (#3012)", () => {
     ];
     const { fetchMock } = mockFetch({
       "GET /api/devices": () => jsonResponse(200, db),
+      "GET /api/devices/hosts": () => jsonResponse(200, []),
+      "GET /api/devices/discovered": () =>
+        jsonResponse(200, [
+          {
+            id: "192.168.1.23",
+            name: "Pixel 7a",
+            host: "192.168.1.23",
+            pairingAddress: "192.168.1.23:41234",
+            connectAddress: "192.168.1.23:37251",
+            discoveredAt: "2026-01-01T00:00:00.000Z",
+          },
+        ]),
+      "POST /api/devices/pair-and-connect": () => {
+        db = [...db, paired];
+        return jsonResponse(201, paired);
+      },
       "POST /api/devices/:id/stop": ({ params }) => {
         db = db.map((d) =>
           d.id === Number(params.id) ? { ...d, status: "killed", live: null } : d,
@@ -53,7 +74,10 @@ describe("DevicesSidebarView (#3012)", () => {
     vi.stubGlobal("fetch", fetchMock);
     resetStore({ devices: db });
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   const renderView = () => render(<DevicesSidebarView actions={actions} />);
 
@@ -94,7 +118,109 @@ describe("DevicesSidebarView (#3012)", () => {
     db = [];
     resetStore({ devices: [] });
     renderView();
-    expect(await screen.findByText(/No devices yet/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "No devices yet. Pair your phone or create an emulator to see its screen here.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  describe("adding a device (#3744)", () => {
+    const flow = () => screen.queryByRole("region", { name: "Pair a phone" });
+    const openAddMenu = async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Add a device" }));
+      return screen.findByRole("menu");
+    };
+    const pairThroughFlow = async () => {
+      await screen.findByRole("radio", { name: /Pixel 7a/ });
+      fireEvent.change(screen.getByPlaceholderText("123456"), { target: { value: "123456" } });
+      await userEvent.click(screen.getByRole("button", { name: "Pair & Connect" }));
+    };
+
+    it("the ＋ menu's Pair a phone switches to the flow, and ← returns to the list", async () => {
+      renderView();
+      const menu = await openAddMenu();
+      await userEvent.click(within(menu).getByRole("menuitem", { name: "Pair a phone" }));
+      expect(flow()).toBeInTheDocument();
+      expect(useDashboardStore.getState().devicesView).toEqual({ mode: "pair" });
+      expect(screen.queryByTestId("device-row-1")).toBeNull();
+      // No ＋ while pairing: the flow is the add.
+      expect(screen.queryByRole("button", { name: "Add a device" })).toBeNull();
+
+      await userEvent.click(screen.getByRole("button", { name: "Back" }));
+      expect(flow()).toBeNull();
+      expect(await screen.findByTestId("device-row-1")).toBeInTheDocument();
+    });
+
+    it("Cancel in the flow returns to the list", async () => {
+      useDashboardStore.getState().setDevicesView({ mode: "pair" });
+      renderView();
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
+    });
+
+    it("the empty state's Pair a phone switches to the flow", async () => {
+      db = [];
+      resetStore({ devices: [] });
+      renderView();
+      await userEvent.click(await screen.findByRole("button", { name: "Pair a phone" }));
+      expect(flow()).toBeInTheDocument();
+    });
+
+    it("the empty state's Create an emulator opens Settings → Devices", async () => {
+      db = [];
+      resetStore({ devices: [] });
+      renderView();
+      await userEvent.click(await screen.findByRole("button", { name: "Create an emulator" }));
+      expect(onOpenSettings).toHaveBeenCalledWith("devices");
+    });
+
+    it("the ＋ menu's emulator and iOS entries open Settings → Devices", async () => {
+      renderView();
+      await userEvent.click(
+        within(await openAddMenu()).getByRole("menuitem", { name: "Create an emulator" }),
+      );
+      await userEvent.click(
+        within(await openAddMenu()).getByRole("menuitem", { name: "Add an iOS simulator" }),
+      );
+      expect(onOpenSettings).toHaveBeenCalledTimes(2);
+      expect(onOpenSettings).toHaveBeenNthCalledWith(2, "devices");
+    });
+
+    it("Manage devices… opens Settings → Devices", async () => {
+      renderView();
+      await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Manage devices…" }));
+      expect(onOpenSettings).toHaveBeenCalledWith("devices");
+    });
+
+    it("a successful pair returns to the list, highlights the row and opens the new device", async () => {
+      useDashboardStore.getState().setDevicesView({ mode: "pair" });
+      renderView();
+      expect(screen.queryByText(OWN_PHONE_HINT)).toBeNull();
+      await pairThroughFlow();
+      await waitFor(() =>
+        expect(onOpenDevice).toHaveBeenCalledWith(expect.objectContaining({ id: 7 })),
+      );
+      expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
+      expect(await screen.findByTestId("device-row-7")).toHaveClass("is-new");
+    });
+
+    it("does not open the screen of the phone that shows the dashboard", async () => {
+      vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+        "Mozilla/5.0 (Linux; Android 15; Pixel 7a) AppleWebKit/537.36 Mobile",
+      );
+      useDashboardStore.setState((s) => ({ settings: { ...s.settings, layoutMode: "phone" } }));
+      useDashboardStore.getState().setDevicesView({ mode: "pair" });
+      renderView();
+      expect(screen.getByText(OWN_PHONE_HINT)).toBeInTheDocument();
+      await pairThroughFlow();
+      await waitFor(() =>
+        expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" }),
+      );
+      expect(await screen.findByTestId("device-row-7")).toBeInTheDocument();
+      expect(onOpenDevice).not.toHaveBeenCalled();
+    });
   });
 
   it("does not claim there are no devices before the first fetch lands", () => {

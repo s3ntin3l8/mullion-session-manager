@@ -271,6 +271,8 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     rightSidebarView: storedRightSidebarView,
     rightSidebarProjectRequest: null,
     railBrowser: { mode: "agent", preview: null, rev: 0 },
+    // In memory only: a reload lands on the list, not on a half-done pairing.
+    devicesView: { mode: "list" },
     rightSidebarHistoryRequest: null,
     rightSidebarBranchRequest: null,
     rightSidebarPruneRequest: null,
@@ -497,6 +499,8 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
         }),
       }));
     },
+
+    setDevicesView: (devicesView) => set({ devicesView }),
 
     setRailBrowserMode: (mode) =>
       set((s) => (s.railBrowser.mode === mode ? {} : { railBrowser: { ...s.railBrowser, mode } })),

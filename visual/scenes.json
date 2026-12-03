@@ -949,6 +949,57 @@
       }
     },
     {
+      "name": "devices-view",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": ".right-rail-btn[aria-label=\"Devices\"], .right-rail-btn[aria-label^=\"Devices, \"]"
+        },
+        {
+          "waitFor": "text=\"Pixel 8 emulator\" >> nth=0"
+        },
+        {
+          "click": "role=button[name=\"Add a device\"]"
+        },
+        {
+          "waitFor": "role=menuitem[name=\"Pair a phone\"]"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
+      "name": "devices-pair",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": ".right-rail-btn[aria-label=\"Devices\"], .right-rail-btn[aria-label^=\"Devices, \"]"
+        },
+        {
+          "click": "role=button[name=\"Add a device\"]"
+        },
+        {
+          "click": "role=menuitem[name=\"Pair a phone\"]"
+        },
+        {
+          "waitFor": "text=\"Set up your phone\""
+        },
+        {
+          "waitFor": "role=button[name=\"Hide manual pairing\"]"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "fold-two-halves",
       "path": "/",
       "tags": ["check", "audit"],

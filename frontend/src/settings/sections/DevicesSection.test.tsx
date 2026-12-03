@@ -381,4 +381,17 @@ describe("DevicesSection — the useAsyncData loads (issue #2411)", () => {
       expect(await screen.findByText("Find phones on the network")).toBeInTheDocument();
     });
   });
+
+  describe("Pair a phone (#3744)", () => {
+    it("calls the open-in-sidebar callback and renders no pairing UI of its own", async () => {
+      installBackend();
+      const onPairPhone = vi.fn();
+      const user = userEvent.setup();
+      render(<DevicesSection onPairPhone={onPairPhone} />);
+      await user.click(await screen.findByRole("button", { name: "Pair a phone" }));
+      expect(onPairPhone).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByPlaceholderText("123456")).toBeNull();
+    });
+  });
 });

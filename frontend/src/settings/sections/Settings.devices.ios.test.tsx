@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { SERVER_INFO_FIXTURE } from "../../test/serverInfoFixture.js";
 import { Settings } from "../../Settings.js";
 import { DEVICES_POLL_MS } from "../../SidebarDevices.js";
-import { HOSTS_REFRESH_TICKS } from "./DevicesSection.js";
+import { HOSTS_REFRESH_TICKS } from "../../hooks/useDeviceHosts.js";
 import type { Device, DeviceHostEntry, IosSimulator } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { mockFetch } from "../../test/mockFetch.js";
@@ -786,7 +786,7 @@ describe("Settings -> Devices iOS Simulator", () => {
         dev({ id: 1, avdName: "pixel_7" }),
         dev({ id: 2, platform: "ios", udid: "SIM-UDID-2" }),
       ];
-      render(<Settings onClose={vi.fn()} initialSection="devices" />);
+      render(<Settings onClose={vi.fn()} initialSection="devices" onPairPhone={vi.fn()} />);
       const android = await screen.findByRole("region", { name: "Android" });
       const ios = await screen.findByRole("region", { name: "iOS Simulator" });
 
@@ -796,7 +796,7 @@ describe("Settings -> Devices iOS Simulator", () => {
       expect(within(ios).queryByTestId("device-row-1")).toBeNull();
 
       expect(within(android).getByText("Create an emulator")).toBeInTheDocument();
-      expect(within(android).getByText("Pair a phone or tablet")).toBeInTheDocument();
+      expect(within(android).getByText("Pair a phone")).toBeInTheDocument();
       expect(within(android).getByText("SDK system images")).toBeInTheDocument();
       expect(within(ios).getByText("Add a simulator")).toBeInTheDocument();
       expect(within(ios).queryByText("SDK system images")).toBeNull();

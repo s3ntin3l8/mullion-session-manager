@@ -9,6 +9,7 @@ import type { ComponentType, SVGProps } from "react";
 import type { Device, Session } from "../api/index.js";
 import type { CheckoutChoice } from "../hooks/useCheckoutTarget.js";
 import type { LayoutBand } from "../lib/layoutTierTypes.js";
+import type { SettingsSection } from "../settings/settingsSections.js";
 
 type ViewIconProps = SVGProps<SVGSVGElement> & { size?: number };
 
@@ -35,6 +36,8 @@ export interface RightSidebarActions {
    * else open `session`'s (null: no session, or the browser feature is off),
    * else the project's preview. */
   onOpenRailBrowser: (projectId: number, session: Session | null) => void;
+  /** Open Settings at `section` (the Devices view's "Manage devices…"). */
+  onOpenSettings: (section: SettingsSection) => void;
 }
 
 export interface RightSidebarViewProps {

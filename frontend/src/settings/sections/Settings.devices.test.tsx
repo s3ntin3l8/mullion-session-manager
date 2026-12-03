@@ -313,12 +313,12 @@ describe("Settings -> Devices (issue #1326)", () => {
       ...SERVER_INFO_FIXTURE,
       features: { ...SERVER_INFO_FIXTURE.features, deviceKinds: ["physical"] },
     });
-    render(<Settings onClose={vi.fn()} initialSection="devices" />);
+    render(<Settings onClose={vi.fn()} initialSection="devices" onPairPhone={vi.fn()} />);
     expect(
       await screen.findByText(/Emulators are not supported on this server/),
     ).toBeInTheDocument();
     expect(screen.queryByText("Create an emulator")).not.toBeInTheDocument();
-    expect(screen.getByText("Pair a phone or tablet")).toBeInTheDocument();
+    expect(screen.getByText("Pair a phone")).toBeInTheDocument();
   });
 
   it("keeps the emulator controls when the server lists the emulator kind (#1854)", async () => {
@@ -551,8 +551,8 @@ describe("Settings -> Devices (issue #1326)", () => {
     );
   });
 
-  // Issue #1379 — physical phones are paired from PairDeviceDialog, not an
-  // inline Physical mode of the emulator form.
+  // Issue #1379 — physical phones are paired from their own flow (now the
+  // sidebar's, #3744), not an inline Physical mode of the emulator form.
   it("the emulator form no longer offers a Physical mode", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
@@ -563,66 +563,16 @@ describe("Settings -> Devices (issue #1326)", () => {
     expect(screen.queryByPlaceholderText("192.168.1.23:41234")).not.toBeInTheDocument();
   });
 
-  it("pairing a discovered phone adds its row to the shared store and closes the dialog", async () => {
-    discoveredDb = [
-      {
-        id: "192.168.1.23",
-        name: "Pixel 7",
-        host: "192.168.1.23",
-        pairingAddress: "192.168.1.23:41234",
-        connectAddress: "192.168.1.23:37251",
-        discoveredAt: "2026-01-01T00:00:00.000Z",
-      },
-    ];
+  // #3744 — pairing happens in the right sidebar's Devices view: Settings only
+  // hands over, through the callback App.tsx passes down.
+  it("Pair a phone hands over to the sidebar through onPairPhone", async () => {
+    const onPairPhone = vi.fn();
     const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="devices" />);
+    render(<Settings onClose={vi.fn()} initialSection="devices" onPairPhone={onPairPhone} />);
 
-    await user.click(await screen.findByText("Pair a phone or tablet"));
-    const dialog = await screen.findByRole("dialog", { name: "Pair a phone or tablet" });
-    await within(dialog).findByRole("radio", { name: /Pixel 7 · 192\.168\.1\.23/ });
-    await user.type(within(dialog).getByPlaceholderText("123456"), "123456");
-    await user.type(within(dialog).getByPlaceholderText("My Pixel"), "My Pixel");
-    await user.click(within(dialog).getByRole("button", { name: "Pair & Connect" }));
-
-    await screen.findByTestId("device-row-1");
-    expect(
-      screen.queryByRole("dialog", { name: "Pair a phone or tablet" }),
-    ).not.toBeInTheDocument();
-    expect(pairAndConnectCalls).toEqual([
-      { discoveryId: "192.168.1.23", pairingCode: "123456", name: "My Pixel" },
-    ]);
-    expect(useDashboardStore.getState().devices).toEqual([
-      expect.objectContaining({
-        id: 1,
-        kind: "physical",
-        serial: "192.168.1.23:37251",
-        avdName: null,
-        name: "My Pixel",
-        status: "active",
-      }),
-    ]);
-  });
-
-  it("the pair dialog surfaces the server's DEVICE_ENABLED=false message verbatim", async () => {
-    deviceEnabled = false;
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="devices" />);
-
-    await user.click(await screen.findByText("Pair a phone or tablet"));
-    const dialog = await screen.findByRole("dialog", { name: "Pair a phone or tablet" });
-    await user.click(within(dialog).getByRole("button", { name: "Pair manually" }));
-    await user.type(within(dialog).getByPlaceholderText("192.168.1.23:41234"), "10.0.0.5:41234");
-    await user.type(within(dialog).getByPlaceholderText("192.168.1.23:37251"), "10.0.0.5:37251");
-    await user.type(within(dialog).getByPlaceholderText("123456"), "123456");
-    await user.click(within(dialog).getByRole("button", { name: "Pair & Connect" }));
-
-    expect(
-      await within(dialog).findByText("Device panel is disabled — set DEVICE_ENABLED=true."),
-    ).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(
-      screen.queryByRole("dialog", { name: "Pair a phone or tablet" }),
-    ).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Pair a phone" }));
+    expect(onPairPhone).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "Pair a phone" })).not.toBeInTheDocument();
   });
 
   it("AVD picker lists the host's installed AVDs", async () => {
