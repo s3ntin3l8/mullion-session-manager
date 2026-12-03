@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import path from "node:path";
 import {
   PathEscapeError,
+  __testing,
   isSafeAbsolutePath,
   resolveSymlinkTargetWithin,
   resolveWithin,
@@ -123,12 +124,12 @@ describe("isSafeAbsolutePath", () => {
   // thing that matters: a path may spell its separators either way, and
   // "C:/tmp/../etc" carries a ".." exactly as "C:\tmp\..\etc" does.
   it("rejects a Windows path with a '..' segment, on any host", () => {
-    expect(isSafeAbsolutePath("C:\\tmp\\..\\etc", path.win32)).toBe(false);
-    expect(isSafeAbsolutePath("C:/tmp/../etc", path.win32)).toBe(false);
+    expect(__testing.isSafeAbsolutePathWith("C:\\tmp\\..\\etc", path.win32)).toBe(false);
+    expect(__testing.isSafeAbsolutePathWith("C:/tmp/../etc", path.win32)).toBe(false);
   });
 
   it("accepts a Windows path without a '..' segment, on any host", () => {
-    expect(isSafeAbsolutePath("C:\\tmp\\project", path.win32)).toBe(true);
-    expect(isSafeAbsolutePath("C:/tmp/project", path.win32)).toBe(true);
+    expect(__testing.isSafeAbsolutePathWith("C:\\tmp\\project", path.win32)).toBe(true);
+    expect(__testing.isSafeAbsolutePathWith("C:/tmp/project", path.win32)).toBe(true);
   });
 });

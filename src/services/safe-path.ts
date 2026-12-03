@@ -52,15 +52,28 @@ export class PathEscapeError extends Error {
  * "not a repo".
  *
  * @param p the path to check
- * @param pathApi the path implementation to check against — the platform's
- *   by default. It is a seam, not a caller-facing option: `path.win32` lets a
- *   test on any host prove what the guard does with a Windows path, which
- *   nothing else could (the Windows arm of the separator split is otherwise
- *   only reachable on win32, and this file's tests do not run there).
  */
-export function isSafeAbsolutePath(
+export function isSafeAbsolutePath(p: string): boolean {
+  return isSafeAbsolutePathWith(p, path);
+}
+
+/**
+ * The guard, with the path implementation as a parameter — a seam, so a test
+ * on any host can prove what the guard does with a Windows path, which
+ * nothing else could: the Windows arm of the separator split is otherwise
+ * only reachable on win32, and this module's tests do not run there.
+ *
+ * It is deliberately NOT part of the exported guard's signature. A second
+ * parameter on a security guard is a parameter a future caller could pass a
+ * permissive object to; here the only way in is `__testing`, which is named
+ * for what it is.
+ *
+ * @param p the path to check
+ * @param pathApi the path implementation to check against
+ */
+function isSafeAbsolutePathWith(
   p: string,
-  pathApi: Pick<typeof path, "isAbsolute" | "sep"> = path,
+  pathApi: Pick<typeof path, "isAbsolute" | "sep">,
 ): boolean {
   if (!pathApi.isAbsolute(p)) return false;
   return !pathSegments(p, pathApi.sep).includes("..");
@@ -74,13 +87,20 @@ export function isSafeAbsolutePath(
  * The split is on the RAW path, which is the whole point: `path.normalize`
  * folds every ".." away before a scan could ever see it (see above).
  *
- * @param p
+ * @param p the path to split
  * @param sep the platform's path separator
  * @returns the path's segments
  */
 function pathSegments(p: string, sep: string): string[] {
   return p.split(sep === "\\" ? /[\\/]/ : sep);
 }
+
+// Exposes the guard's path-implementation seam so a test can prove what the
+// guard does with a WINDOWS path on any host — same "GitHub Advanced
+// Security" test-exposure precedent as project-setup.ts's own
+// `__testing.resolveWithin` and dock-config.ts's `__testing =
+// { resolveDockConfigPath }`.
+export const __testing = { isSafeAbsolutePathWith };
 
 /** Joins `root` and `relPath`, then verifies the result is still inside
  * `root` before returning it — CodeQL (js/path-injection), PR #896: every
