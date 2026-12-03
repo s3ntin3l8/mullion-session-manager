@@ -160,6 +160,26 @@ scene for the new state to `visual/scenes.json`, run `make visual-check
 ROUTES=…` and record the routes, what changed and the axe delta on a
 `Decision:` line" — Mullion copies those lines into the PR description.
 
+**Say which screens should change, in a repo with a visual check** (it has
+`visual/scenes.json`; skip this everywhere else). Give a UI issue a
+`## Visual expectations` section: the scenes (names from `visual/scenes.json`)
+the change should move and what should be visible there, with the list as a
+marker on its own line outside any code fence:
+
+```markdown
+## Visual expectations
+
+<!-- visual-expect: storage-health, storage-health-edit -->
+
+The watcher card shows the backlog, dropped events and restart count; every other scene stays identical.
+```
+
+Write `none` for a change that should move no screen. The shared visual check
+reads that marker from the issue the PR closes and splits its PR comment into
+changed as expected, changed but not expected, and expected but unchanged; the
+worker checks its renders against the same list. A new scene the issue asks
+for goes in the list too.
+
 **Name the producer and the consumer of anything new.** A new field, flag,
 option, capability or exported helper in Scope says who sets it and who reads
 it ("`Target.endpoint` is set by `resolveTarget` from the session's preview
