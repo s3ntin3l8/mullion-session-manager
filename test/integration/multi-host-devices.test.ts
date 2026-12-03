@@ -866,6 +866,25 @@ describe("devices on an agent host (issue #3200)", () => {
       });
       expect(badCode.statusCode).toBe(400);
 
+      // A QR pairing session's password (#3745) is accepted too: 10 letters
+      // and digits, never a `:` (it is framed into adb's service string).
+      spies.pair.mockResolvedValueOnce(undefined);
+      const qrPassword = await agent.app.inject({
+        method: "POST",
+        url: "/internal/devices/pair",
+        headers: agentAuth(agent.app),
+        payload: { pairingAddress: "192.168.1.23:41234", pairingCode: "Ab3dEf7hJk" },
+      });
+      expect(qrPassword.statusCode).toBe(200);
+      expect(spies.pair).toHaveBeenCalledWith("192.168.1.23:41234", "Ab3dEf7hJk");
+      const badQrPassword = await agent.app.inject({
+        method: "POST",
+        url: "/internal/devices/pair",
+        headers: agentAuth(agent.app),
+        payload: { pairingAddress: "192.168.1.23:41234", pairingCode: "Ab3d:f7hJk" },
+      });
+      expect(badQrPassword.statusCode).toBe(400);
+
       const badPhysicalSpawn = await agent.app.inject({
         method: "POST",
         url: "/internal/devices",

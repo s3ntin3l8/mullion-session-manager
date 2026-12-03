@@ -84,6 +84,7 @@
     "openid-client": "^6.9.1",
     "pino": "^10.4.0",
     "playwright": "^1.65.1",
+    "qrcode-generator": "^2.0.4",
     "safe-regex2": "^5.1.2",
     "smol-toml": "1.9.1",
     "undici": "^8.13.1",

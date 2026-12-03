@@ -45,6 +45,10 @@ export interface DiscoveredDevice {
   pairingAddress?: string;
   /** `host:port` for the connect listener, if seen. Same UX caveat. */
   connectAddress?: string;
+  /** The pairing service's mDNS instance name, when the pairing record was
+   * seen. A phone that scanned a QR code advertises the service name that code
+   * carries here (#3745), which is how a QR pairing session finds its phone. */
+  pairingServiceName?: string;
   /** Android device-serial from TXT, used as a fingerprint to match against
    * existing physical `devices` rows when prompting reconnect (issue #1380).
    * Best-effort — older Android versions omit it. */
@@ -136,4 +140,40 @@ export interface CreateDeviceBody {
   platform?: DevicePlatform;
   /** An iOS Simulator's UDID; only for `platform: "ios"`. */
   udid?: string;
+}
+
+/** Where a QR pairing session stands (#3745). `waiting`: the code is shown and
+ * no phone has scanned it; `pairing`: the phone that scanned it is being
+ * paired and connected; the other three are final. */
+export type QrPairingState = "waiting" | "pairing" | "connected" | "failed" | "expired";
+
+/** POST /api/devices/qr-pairing's answer. `qrPayload` is the text the code
+ * encodes (`WIFI:T:ADB;S:<service>;P:<password>;;`, a credential), and
+ * `qrMatrix` the code itself, one string of `1` (dark) and `0` per row,
+ * without a quiet zone: encoded here so neither the dashboard nor the CLI
+ * needs an encoder, and nothing ever sends the payload to a QR service. */
+export interface QrPairingStartResponse {
+  sessionId: string;
+  qrPayload: string;
+  qrMatrix: string[];
+  expiresAt: string;
+}
+
+/** GET /api/devices/qr-pairing/:sessionId's answer. `deviceName` is the
+ * scanning phone's name once it is known; `device` is the row a `connected`
+ * session created; `error` says why a `failed` one failed. Never carries the
+ * password. */
+export interface QrPairingStatusResponse<TDevice = unknown> {
+  sessionId: string;
+  state: QrPairingState;
+  expiresAt: string;
+  deviceName?: string;
+  device?: TDevice;
+  error?: string;
+}
+
+/** POST /api/devices/qr-pairing's body: the host whose adb server pairs the
+ * phone; omitted = the primary. */
+export interface QrPairingStartBody {
+  hostId?: string;
 }

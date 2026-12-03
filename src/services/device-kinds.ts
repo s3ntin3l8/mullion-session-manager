@@ -109,6 +109,21 @@ export interface LocalDeviceSupport {
   deviceKinds: DeviceKind[];
   platforms: DevicePlatform[];
   unavailable?: DeviceUnavailable;
+  /** This host can pair a phone by QR code (#3745): it pairs physical phones
+   * and its mDNS scanner runs. Absent otherwise, and from an agent that
+   * predates QR pairing, which a primary reads as "cannot". */
+  qrPairing?: true;
+}
+
+/** Whether this host can run a QR pairing session (#3745): the device panel is
+ * on, it pairs physical phones, and the mDNS scanner that sees the scanning
+ * phone was started at boot. */
+export function localQrPairingAvailable(app: FastifyInstance): boolean {
+  return (
+    app.devicePanelEnabled &&
+    app.bootDeviceDiscoveryEnabled &&
+    localDeviceKinds(app).includes("physical")
+  );
 }
 
 export async function localDeviceSupport(app: FastifyInstance): Promise<LocalDeviceSupport> {
@@ -130,5 +145,6 @@ export async function localDeviceSupport(app: FastifyInstance): Promise<LocalDev
     deviceKinds,
     platforms,
     ...(typeof reason === "string" ? { unavailable: { ios: reason } } : {}),
+    ...(localQrPairingAvailable(app) ? { qrPairing: true as const } : {}),
   };
 }

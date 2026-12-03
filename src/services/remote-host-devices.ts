@@ -39,6 +39,9 @@ export interface HostDeviceSupport {
   platforms: DevicePlatform[];
   /** Absent when the host reports no reason (or predates the field, #3510). */
   unavailable?: DeviceUnavailable;
+  /** The host can pair a phone by QR code (#3745); absent when it cannot or
+   * predates QR pairing. */
+  qrPairing?: true;
 }
 
 /** The client's `request`, bound. An omitted timeout means the client default. */
@@ -98,6 +101,7 @@ export function createDevicesClient({ request, openChannel }: DevicesClientDeps)
           platforms: res.platforms ?? (res.deviceKinds.length > 0 ? ["android"] : []),
           // Only a string is passed on: an agent's answer is not trusted to be well formed.
           ...(typeof ios === "string" && ios !== "" ? { unavailable: { ios } } : {}),
+          ...(res.qrPairing === true ? { qrPairing: true as const } : {}),
         };
       } catch (err) {
         if (err instanceof HostRequestError && err.statusCode === 404) return null;

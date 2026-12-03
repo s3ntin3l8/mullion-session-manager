@@ -35,6 +35,7 @@ import { HostRequestError } from "../services/remote-host-client.js";
 import { forwardHostRequestError, replyHostUnreachable } from "../services/host-error-reply.js";
 import { isValidDeviceAddress, isValidPairingCode } from "../services/device-address.js";
 import type { DiscoveredDevice } from "../services/device-discovery.js";
+import { claimPhysicalRow, toListItem } from "./device-list-item.js";
 import type { FastifyReply } from "fastify";
 import type { DeviceHostEntry, CreateDeviceBody } from "../shared/types.js";
 export type { DeviceHostEntry, CreateDeviceBody } from "../shared/types.js";
@@ -56,25 +57,6 @@ export type { DeviceHostEntry, CreateDeviceBody } from "../shared/types.js";
 // Same "DB row is intent, DeviceManager is live truth" merge every other
 // route in this app applies to sessions/previews — see AGENTS.md's own
 // "non-obvious session model" note.
-
-interface DeviceListItem {
-  id: number;
-  hostId: string;
-  projectId: number | null;
-  name: string | null;
-  platform: DevicePlatform;
-  kind: DeviceKind;
-  avdName: string | null;
-  serial: string | null;
-  /** The iOS Simulator's UDID; null for an Android device. */
-  udid: string | null;
-  status: "active" | "killed";
-  createdAt: string;
-  live: DeviceInfo | null;
-  /** True when the device's host is an agent that did not answer, so `live`
-   * is unknown rather than "not running" (#3200). Absent otherwise. */
-  hostUnreachable?: true;
-}
 
 /** How long one host's kinds answer is reused by `GET /api/devices/hosts`, so a
  * Settings page that polls does not hit every agent each time. */
@@ -160,28 +142,6 @@ async function listDeviceHosts(app: FastifyInstance): Promise<DeviceHostEntry[]>
     },
     ...remoteEntries,
   ];
-}
-
-function toListItem(
-  row: DeviceRow,
-  live: DeviceInfo | undefined,
-  hostUnreachable = false,
-): DeviceListItem {
-  return {
-    id: row.id,
-    hostId: row.hostId,
-    projectId: row.projectId,
-    name: row.name,
-    platform: row.platform,
-    kind: row.kind,
-    avdName: row.avdName,
-    serial: row.serial,
-    udid: row.udid,
-    status: row.status,
-    createdAt: row.createdAt.toISOString(),
-    live: live ?? null,
-    ...(hostUnreachable ? { hostUnreachable: true as const } : {}),
-  };
 }
 
 /** Answers a failed device-host call: a local failure is the 400 it always was;
@@ -639,21 +599,9 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
     // no-rollback posture as POST /api/devices), and the collision guard
     // remains airtight because there's still no `await` between check and
     // insert.
-    const existingActive = findActivePhysicalOwner(app, resolvedConnect, hostId);
-    if (existingActive) {
-      return reply.conflict(
-        `device ${existingActive.id} is already active for address ${resolvedConnect}`,
-      );
-    }
-
-    const row = insertDevice(app, {
-      kind: "physical",
-      serial: resolvedConnect,
-      avdName: null,
-      projectId: null,
-      name: name ?? null,
-      hostId,
-    });
+    const claim = claimPhysicalRow(app, resolvedConnect, hostId, name ?? null);
+    if ("conflict" in claim) return reply.conflict(claim.conflict);
+    const { row } = claim;
 
     // Pairing is attempted UNLESS we have evidence the phone is NOT in
     // pairing mode: the discovery cache saw the connect service for this

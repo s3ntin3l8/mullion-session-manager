@@ -375,7 +375,10 @@ export class DeviceDiscoveryService {
         discoveredAt: primary.lastSeen,
       };
 
-      if (pairing) device.pairingAddress = `${host}:${pairing.port}`;
+      if (pairing) {
+        device.pairingAddress = `${host}:${pairing.port}`;
+        device.pairingServiceName = pairing.instanceName;
+      }
       if (connect) device.connectAddress = `${host}:${connect.port}`;
 
       // TXT-derived fields. Check pairing's TXT first, then connect's;
