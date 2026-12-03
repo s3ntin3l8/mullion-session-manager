@@ -25,17 +25,17 @@ export function useDeviceHosts(): DeviceHostEntry[] | null {
   const [deviceHosts, setDeviceHosts] = useState<DeviceHostEntry[] | null>(null);
   const inFlight = useRef(false);
   usePolling(
-    (isCancelled) => {
+    () => {
       if (inFlight.current) return;
       inFlight.current = true;
+      // Applied even if the poll restarted meanwhile: a restart (StrictMode's
+      // double effect, in dev) skips its own read because this one is in
+      // flight, so dropping this answer would leave the hosts unknown until
+      // the next tick. The answer is not keyed on anything that can change.
       api
         .listDeviceHosts()
-        .then((hosts) => {
-          if (!isCancelled()) setDeviceHosts(hosts);
-        })
-        .catch(() => {
-          if (!isCancelled()) setDeviceHosts((prev) => prev ?? []);
-        })
+        .then((hosts) => setDeviceHosts(hosts))
+        .catch(() => setDeviceHosts((prev) => prev ?? []))
         .finally(() => {
           inFlight.current = false;
         });
