@@ -20,7 +20,9 @@ export const DEVICE_HOSTS_REFRESH_MS = HOSTS_REFRESH_TICKS * DEVICE_LIST_POLL_MS
 // read at a time: the endpoint probes every host, so a slow answer must not be
 // overtaken by (or pile up behind) the next tick's. A failed read keeps what
 // was known; `null` means "not loaded yet", and a first read that fails
-// settles on `[]`.
+// settles on `[]`. Each mounted caller polls on its own: the two rarely show
+// at once (Settings → Devices closes Settings to open the flow), and when they
+// do it is one extra read every 32 s.
 export function useDeviceHosts(): DeviceHostEntry[] | null {
   const [deviceHosts, setDeviceHosts] = useState<DeviceHostEntry[] | null>(null);
   const inFlight = useRef(false);

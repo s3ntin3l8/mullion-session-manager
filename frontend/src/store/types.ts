@@ -726,7 +726,8 @@ export interface DevicesSlice {
 
 // What the right sidebar's Devices view shows (#3744). App-wide, not local to
 // the view: switching rail views, or a fold crossing layout tiers, remounts
-// it, and must not drop a pairing in progress. A union so later modes (an
+// it, and must not drop a pairing in progress. Closing the sidebar does
+// (closeRightSidebar), as it does the other drill-ins. A union so later modes (an
 // emulator form, a device's screen) add a member each.
 export type DevicesViewState = { mode: "list" } | { mode: "pair" };
 

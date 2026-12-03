@@ -4,21 +4,35 @@ import { createPortal } from "react-dom";
 import { SidebarToolbarSlotContext } from "./sidebarToolbarSlot.js";
 import { KebabMenu, type KebabMenuItem } from "../ui/KebabMenu.js";
 
-export interface SidebarToolbarAction {
+type ToolbarIcon = ComponentType<SVGProps<SVGSVGElement> & { size?: number }>;
+
+export interface SidebarToolbarButtonAction {
   key: string;
   label: string;
-  icon: ComponentType<SVGProps<SVGSVGElement> & { size?: number }>;
-  /** Absent only with `menu`. */
-  onClick?: () => void;
+  icon: ToolbarIcon;
+  onClick: () => void;
   disabled?: boolean;
   /** A request is in flight: the button is `aria-busy` / `aria-disabled` (it keeps focus; clicks are ignored) and its icon spins. */
   busy?: boolean;
   /** Small status dot on the corner (e.g. clone health). */
   dot?: "success" | "warn" | "danger";
-  /** Opens a menu of these instead of calling `onClick` (the Devices view's
-   * ＋ "Add a device"). */
-  menu?: KebabMenuItem[];
+  menu?: never;
 }
+
+/** An icon button that opens a menu (the Devices view's ＋ "Add a device").
+ * It has no click, busy, disabled or dot state of its own. */
+export interface SidebarToolbarMenuAction {
+  key: string;
+  label: string;
+  icon: ToolbarIcon;
+  menu: KebabMenuItem[];
+  onClick?: never;
+  disabled?: never;
+  busy?: never;
+  dot?: never;
+}
+
+export type SidebarToolbarAction = SidebarToolbarButtonAction | SidebarToolbarMenuAction;
 
 // A row of compact icon buttons shared by every right-sidebar view, so the
 // toolbars line up and match the drawer header's own icon buttons.

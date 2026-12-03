@@ -65,9 +65,10 @@ export function usePairingOwnPhone(): boolean {
   );
 }
 
-// What a successful pairing does in the Devices view: back to the list, which
-// re-reads devices, highlights the new row and opens its screen (the same call
-// the row's own open makes), unless the device is the phone in hand.
+// What a successful pairing does in the Devices view: back to the list, with
+// the new row highlighted, and its screen opened (the same call the row's own
+// open makes) unless the device is the phone in hand. The list is already
+// re-read: the store's pairAndConnect refreshes after its mutation.
 export function usePairedDevice(actions: RightSidebarActions) {
   const ownPhone = usePairingOwnPhone();
   const [highlightId, setHighlightId] = useState<number | null>(null);
@@ -81,11 +82,7 @@ export function usePairedDevice(actions: RightSidebarActions) {
   const { onOpenDevice } = actions;
   const onDone = useCallback(
     (device: Device) => {
-      const store = useDashboardStore.getState();
-      store.setDevicesView({ mode: "list" });
-      store.refreshDevices().catch(() => {
-        // The list's own poll heals the store on its next tick.
-      });
+      useDashboardStore.getState().setDevicesView({ mode: "list" });
       setHighlightId(device.id);
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setHighlightId(null), NEW_DEVICE_HIGHLIGHT_MS);

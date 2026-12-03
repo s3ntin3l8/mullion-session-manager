@@ -150,6 +150,18 @@ describe("DevicesSidebarView (#3012)", () => {
       await userEvent.click(screen.getByRole("button", { name: "Back" }));
       expect(flow()).toBeNull();
       expect(await screen.findByTestId("device-row-1")).toBeInTheDocument();
+      // Focus goes back to the ＋ that opened the flow, not to <body>.
+      expect(screen.getByRole("button", { name: "Add a device" })).toHaveFocus();
+    });
+
+    it("closing the sidebar drops the pairing; a rail switch keeps it", () => {
+      const store = useDashboardStore.getState();
+      store.openRightSidebarView("devices");
+      store.setDevicesView({ mode: "pair" });
+      store.openRightSidebarView("files");
+      expect(useDashboardStore.getState().devicesView).toEqual({ mode: "pair" });
+      useDashboardStore.getState().closeRightSidebar();
+      expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
     });
 
     it("Cancel in the flow returns to the list", async () => {

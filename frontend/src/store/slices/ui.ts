@@ -620,6 +620,9 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
         // closing the drawer left the detail selected, so reopening Tasks
         // landed on it again and only the Back chevron led to the list.
         selectedTaskId: null,
+        // The Devices view's pairing flow (#3744) survives a rail switch or a
+        // tier crossing, but not a close: a reopen lands on the list.
+        devicesView: { mode: "list" },
         ...(leavingGithub ? { githubOpenPrByProject: {}, githubOpenIssueByProject: {} } : {}),
       });
     },

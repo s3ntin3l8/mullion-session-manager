@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { EmptyState, EmptyStateActions, EmptyStateBody, EmptyStateNote } from "../ui/EmptyState.js";
 import { PlusIcon } from "../ui/icons.js";
 import type { KebabMenuItem } from "../ui/KebabMenu.js";
@@ -22,6 +23,8 @@ import type { HostGlobalViewProps } from "./views.js";
 //
 // Opening a device's screen is `actions.onOpenDevice`: a grid pane, as it has
 // always been.
+const ADD_LABEL = "Add a device";
+
 export function DevicesSidebarView({ actions }: HostGlobalViewProps) {
   const devicesView = useDashboardStore((s) => s.devicesView);
   const setDevicesView = useDashboardStore((s) => s.setDevicesView);
@@ -34,7 +37,19 @@ export function DevicesSidebarView({ actions }: HostGlobalViewProps) {
       opensOverlay: true,
     },
   ];
-  const toList = () => setDevicesView({ mode: "list" });
+  // ← and Cancel unmount the flow, which had focus; it goes back to the ＋
+  // that opened it rather than falling to <body>. The ＋ is portaled into the
+  // drawer's header row, so it is found by its name, after the list renders.
+  const refocusAdd = useRef(false);
+  const toList = () => {
+    refocusAdd.current = true;
+    setDevicesView({ mode: "list" });
+  };
+  useEffect(() => {
+    if (devicesView.mode !== "list" || !refocusAdd.current) return;
+    refocusAdd.current = false;
+    document.querySelector<HTMLElement>(`button[aria-label="${ADD_LABEL}"]`)?.focus();
+  }, [devicesView.mode]);
 
   if (devicesView.mode === "pair") {
     return (
@@ -52,7 +67,7 @@ export function DevicesSidebarView({ actions }: HostGlobalViewProps) {
         actions={[
           {
             key: "add",
-            label: "Add a device",
+            label: ADD_LABEL,
             icon: PlusIcon,
             menu: addDeviceMenuItems(actions),
           },
