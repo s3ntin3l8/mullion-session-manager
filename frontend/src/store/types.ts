@@ -738,11 +738,11 @@ export type DeviceOrientation = "portrait" | "landscape";
 // What the right sidebar's Devices view shows (#3744). App-wide, not local to
 // the view: switching rail views, or a fold crossing layout tiers, remounts
 // it, and must not drop a pairing in progress. Closing the sidebar ends a
-// pairing (closeRightSidebar), as it does the other drill-ins, but keeps a
-// device's screen (#3748), which is also persisted so a reload comes back to
-// it. A union so later modes (an emulator form) add a member each.
+// pairing or an emulator form (closeRightSidebar), as it does the other
+// drill-ins, but keeps a device's screen (#3748), which is also persisted so a
+// reload comes back to it. A union: each mode the view can show is a member.
 export type DevicesViewState =
-  { mode: "list" } | { mode: "pair" } | { mode: "screen"; deviceId: number };
+  { mode: "list" } | { mode: "pair" } | { mode: "emulator" } | { mode: "screen"; deviceId: number };
 
 export interface UiSlice {
   // The full server-persisted preferences blob (Settings modal's "Everything

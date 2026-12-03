@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import { api } from "../../api/index.js";
+import type { Device } from "../../api/index.js";
 import type { DashboardState, DevicesSlice } from "../types.js";
 import { STORAGE_KEYS, readJSON, writeJSON } from "../../lib/persistedState.js";
 import { LIST_DEVICES_VIEW, parseDeviceOrientations } from "../../lib/deviceScreen.js";
@@ -46,6 +47,18 @@ export const createDevicesSlice: StateCreator<DashboardState, [], [], DevicesSli
       .catch(() => {});
   };
 
+  // A mutation that returns a NEW row (create, pair) also puts it in the list
+  // at once, rather than only when its follow-up refresh lands. Opening its
+  // screen right after (#3748: the Devices view's "Show its screen here",
+  // #3749, or a pairing) would otherwise find the id missing from a loaded
+  // list, and useLeaveStaleDeviceScreen would take that for a deleted device
+  // and drop back to the list for good. After refreshAfterMutation, whose
+  // floor keeps any list read before the mutation from removing it again.
+  const refreshAfterCreate = (device: Device) => {
+    refreshAfterMutation();
+    set((s) => ({ devices: [...s.devices.filter((d) => d.id !== device.id), device] }));
+  };
+
   return {
     devices: [],
     devicesLoaded: false,
@@ -74,7 +87,7 @@ export const createDevicesSlice: StateCreator<DashboardState, [], [], DevicesSli
 
     createDevice: async (avdName, name, hostId) => {
       const device = await api.createDevice({ avdName, name, ...(hostId ? { hostId } : {}) });
-      refreshAfterMutation();
+      refreshAfterCreate(device);
       return device;
     },
 
@@ -85,7 +98,7 @@ export const createDevicesSlice: StateCreator<DashboardState, [], [], DevicesSli
         ...(name ? { name } : {}),
         ...(hostId ? { hostId } : {}),
       });
-      refreshAfterMutation();
+      refreshAfterCreate(device);
       return device;
     },
 
@@ -103,7 +116,7 @@ export const createDevicesSlice: StateCreator<DashboardState, [], [], DevicesSli
       // already rolled its row back server-side — so, same as createDevice,
       // only a success has anything new for this refresh to pick up.
       const device = await api.pairAndConnectDevice(body);
-      refreshAfterMutation();
+      refreshAfterCreate(device);
       return device;
     },
 

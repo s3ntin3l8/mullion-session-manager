@@ -10,6 +10,10 @@ import { usePhoneBackStack } from "../hooks/usePhoneBackStack.js";
 import { SidebarHeader } from "./SidebarHeader.js";
 import { SidebarPhoneContext } from "./sidebarToolbarSlot.js";
 import { PairDeviceFlow } from "./PairDeviceFlow.js";
+import { DeviceCreateForm } from "../settings/sections/DeviceCreateForm.js";
+import { emulatorsOn, useServerInfo } from "../settings/useServerInfo.js";
+import { useDeviceHosts } from "../hooks/useDeviceHosts.js";
+import type { Device } from "../api/index.js";
 import { addDeviceActions, addDeviceMenuItems, usePairedDevice } from "./devicesViewActions.js";
 import { VIEW_TITLES } from "./viewTitles.js";
 import type { HostGlobalViewProps } from "./views.js";
@@ -22,11 +26,13 @@ import type { HostGlobalViewProps } from "./views.js";
 //
 // What it shows is the store's `devicesView` mode, not local state, so a rail
 // switch or a fold crossing tiers does not drop a pairing in progress or the
-// device on screen. Each mode is one branch below; a new mode (an emulator
-// form, #3749) adds one:
+// device on screen. Each mode is one branch below; a new mode adds one:
 //
 // - "list": the devices, with the ＋ menu to add one.
 // - "pair" (#3744): pairing a phone inline.
+// - "emulator" (#3749): creating an emulator inline, with Settings' own form
+//   (DeviceCreateForm, compact). Its "Show its screen here" opens the new
+//   device through `actions.onOpenDevice`, so it lands where any device does.
 // - "screen" (#3748): one device's screen, streamed by DevicePane's own code
 //   in its compact variant, with ← back to the list and a pop-out to a grid
 //   pane. `actions.onOpenDevice` decides where a device opens
@@ -42,6 +48,7 @@ export function DevicesSidebarView({ actions, paneDeviceIds }: HostGlobalViewPro
   const devicesView = useDashboardStore((s) => s.devicesView);
   const setDevicesView = useDashboardStore((s) => s.setDevicesView);
   const paired = usePairedDevice(actions);
+  const emulatorOn = emulatorsOn(useServerInfo());
   const overflow: KebabMenuItem[] = [
     {
       key: "manage",
@@ -87,6 +94,19 @@ export function DevicesSidebarView({ actions, paneDeviceIds }: HostGlobalViewPro
     paneDeviceIds !== null &&
     !paneDeviceIds?.has(screenId);
 
+  if (devicesView.mode === "emulator") {
+    return (
+      <div className="devices-sidebar-view">
+        <SidebarHeader label="Create an emulator" onBack={toList} overflow={overflow} />
+        <EmulatorCreate
+          actions={actions}
+          onCreated={(device) => paired.onDone(device, false)}
+          onCancel={toList}
+        />
+      </div>
+    );
+  }
+
   if (devicesView.mode === "pair") {
     return (
       <div className="devices-sidebar-view">
@@ -117,7 +137,7 @@ export function DevicesSidebarView({ actions, paneDeviceIds }: HostGlobalViewPro
             key: "add",
             label: ADD_LABEL,
             icon: PlusIcon,
-            menu: addDeviceMenuItems(actions),
+            menu: addDeviceMenuItems(actions, { emulatorOn }),
           },
         ]}
         overflow={overflow}
@@ -129,17 +149,55 @@ export function DevicesSidebarView({ actions, paneDeviceIds }: HostGlobalViewPro
         paneDeviceIds={paneDeviceIds ?? undefined}
         // Dragging a row into the grid pops it out there; the phone has no grid.
         draggable={!phone}
-        empty={<DevicesEmptyState actions={actions} />}
+        empty={<DevicesEmptyState actions={actions} emulatorOn={emulatorOn} />}
         loadFailed={<EmptyStateNote>Couldn't load devices.</EmptyStateNote>}
       />
     </div>
   );
 }
 
-function DevicesEmptyState({ actions }: HostGlobalViewProps) {
+// The emulator form, Settings' own in its compact layout (#3749). Its own
+// component so the host list is only polled while it shows. Creating boots the
+// emulator; the view goes back to the list with the new row highlighted, and
+// opens its screen if "Show its screen here" is ticked.
+function EmulatorCreate({
+  actions,
+  onCreated,
+  onCancel,
+}: Pick<HostGlobalViewProps, "actions"> & {
+  onCreated: (device: Device) => void;
+  onCancel: () => void;
+}) {
+  const deviceHosts = useDeviceHosts();
+  const devices = useDashboardStore((s) => s.devices);
+  return (
+    <DeviceCreateForm
+      compact
+      platform="android"
+      deviceHosts={deviceHosts}
+      devices={devices}
+      // No SDK installs here (they stay in Settings), so none ever finishes.
+      installStatus=""
+      onCreated={onCreated}
+      onSimulatorsLoaded={noop}
+      onShowScreen={actions.onOpenDevice}
+      onCancel={onCancel}
+      onOpenSettings={() => actions.onOpenSettings("devices")}
+    />
+  );
+}
+
+function noop() {}
+
+const EMULATORS_OFF_NOTE_ID = "devices-emulators-off";
+
+function DevicesEmptyState({
+  actions,
+  emulatorOn,
+}: Pick<HostGlobalViewProps, "actions"> & { emulatorOn: boolean }) {
   // The ＋ menu's first two entries, as buttons: an iOS simulator needs a Mac
   // host, so it stays in the menu.
-  const [pair, emulator] = addDeviceActions(actions);
+  const [pair, emulator] = addDeviceActions(actions, { emulatorOn });
   return (
     <EmptyState className="devices-empty">
       <EmptyStateBody>
@@ -149,10 +207,23 @@ function DevicesEmptyState({ actions }: HostGlobalViewProps) {
         <button type="button" className="ui-empty-state-btn-primary" onClick={pair.run}>
           {pair.label}
         </button>
-        <button type="button" className="ui-empty-state-btn-secondary" onClick={emulator.run}>
+        {/* aria-disabled, not disabled: it stays focusable, and the reason
+            below is its description (the ＋ menu's entry does the same). */}
+        <button
+          type="button"
+          className="ui-empty-state-btn-secondary"
+          onClick={emulator.unavailable ? undefined : emulator.run}
+          aria-disabled={emulator.unavailable ? true : undefined}
+          aria-describedby={emulator.unavailable ? EMULATORS_OFF_NOTE_ID : undefined}
+        >
           {emulator.label}
         </button>
       </EmptyStateActions>
+      {emulator.unavailable && (
+        <EmptyStateNote>
+          <span id={EMULATORS_OFF_NOTE_ID}>{emulator.unavailable}.</span>
+        </EmptyStateNote>
+      )}
     </EmptyState>
   );
 }

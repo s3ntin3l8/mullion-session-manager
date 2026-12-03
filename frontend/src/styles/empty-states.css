@@ -98,6 +98,11 @@
 .ui-empty-state-btn-secondary:hover {
   border-color: var(--muted);
 }
+.ui-empty-state-btn-secondary[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+  border-color: var(--border);
+}
 
 /* A single fixed sidebar row: icon, label and trailing controls. It was the
    sidebar's Tasks entry until Tasks became a mode on the left rail (#3072);
