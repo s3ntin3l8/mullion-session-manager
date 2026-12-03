@@ -48,7 +48,11 @@ export function DevicesSidebarView({ actions }: HostGlobalViewProps) {
   useEffect(() => {
     if (devicesView.mode !== "list" || !refocusAdd.current) return;
     refocusAdd.current = false;
-    document.querySelector<HTMLElement>(`button[aria-label="${ADD_LABEL}"]`)?.focus();
+    // Scoped to the sidebar toolbars, where the view's header actions live;
+    // ADD_LABEL is the same constant the ＋ is given below.
+    document
+      .querySelector<HTMLElement>(`.right-sidebar-toolbar button[aria-label="${ADD_LABEL}"]`)
+      ?.focus();
   }, [devicesView.mode]);
 
   if (devicesView.mode === "pair") {
