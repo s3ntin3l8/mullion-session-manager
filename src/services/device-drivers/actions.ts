@@ -113,7 +113,8 @@ export function toScreenshotResult(
 }
 
 function isMostlyBlack(rgba: Uint8Array): boolean {
-  const allowedNonBlack = (rgba.length / 4) * 0.03;
+  // Status and three-button navigation bars can stay visible over a secure window.
+  const allowedNonBlack = (rgba.length / 4) * 0.1;
   let nonBlack = 0;
   for (let i = 0; i < rgba.length; i += 4) {
     if (rgba[i] !== 0 || rgba[i + 1] !== 0 || rgba[i + 2] !== 0) {

@@ -26,6 +26,8 @@ when you'd reach for it.
   stream its screen into a dockview panel, plus the `mullion device` CLI/MCP
   surface for an agent to screenshot, tap, press buttons, and read logs to
   verify its own UI changes.
+- [`devices.md`](devices.md) — Android secure-window capture and Google sign-in
+  behaviour on emulators.
 - [`github-integration.md`](github-integration.md) — connect a repo for
   issue/PR/CI status, webhook-driven real-time updates, and the optional
   GitHub App.

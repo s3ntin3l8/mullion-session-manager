@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import { access, readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { join } from "node:path";
 import { AndroidDriver } from "../../../src/services/device-drivers/android.js";
 import { performDeviceAction } from "../../../src/services/device-drivers/actions.js";
 import { parseDeviceInput } from "../../../src/services/device-drivers/input.js";
@@ -146,10 +146,12 @@ describe("parseSecureFocus", () => {
 });
 
 describe("performDeviceAction screenshot with Android secure focus", () => {
-  // Keep the system bar represented by a lit pixel (99% black).
+  // Model visible status and three-button navigation bars covering 7% of the screen.
   const black = makeFilteredRgbPng(
-    [Array.from({ length: 100 }, (_, i) => (i === 0 ? [240, 240, 240] : [0, 0, 0]))],
-    [0],
+    Array.from({ length: 100 }, (_, row) =>
+      Array.from({ length: 20 }, () => (row < 2 || row >= 95 ? [240, 240, 240] : [0, 0, 0])),
+    ),
+    Array<number>(100).fill(0),
   );
   const framebuffer = makePng(100, 1);
 
@@ -165,30 +167,36 @@ describe("performDeviceAction screenshot with Android secure focus", () => {
     return { driver, spawnWaitText };
   }
 
-  it.each([false, true])(
-    "cleans up the emulator screenshot directory (failure: %s)",
-    async (fail) => {
+  it.each(["success", "console error", "missing PNG"])(
+    "cleans up the emulator screenshot directory (%s)",
+    async (outcome) => {
       const { driver, spawnWaitText } = liveDriver(
         "emulator",
         black,
         await windowDump("incognito"),
       );
-      let path = "";
+      let directory = "";
       execFile.mockImplementationOnce(
-        async (
+        (
           _file: string,
           args: string[],
           _options: unknown,
           callback: (err: Error | null) => void,
         ) => {
-          path = args.at(-1)!;
-          await writeFile(path, framebuffer);
-          callback(fail ? new Error("console closed") : null);
+          directory = args.at(-1)!;
+          if (outcome === "missing PNG") {
+            callback(null);
+            return;
+          }
+          void writeFile(join(directory, "Screenshot_20261203-143911.png"), framebuffer).then(
+            () => callback(outcome === "console error" ? new Error("console closed") : null),
+            callback,
+          );
         },
       );
 
       const result = performDeviceAction(driver, { action: "screenshot" });
-      if (fail) {
+      if (outcome !== "success") {
         await expect(result).rejects.toThrow("emulator framebuffer capture failed");
       } else {
         await expect(result).resolves.toMatchObject({
@@ -204,11 +212,11 @@ describe("performDeviceAction screenshot with Android secure focus", () => {
       ]);
       expect(execFile).toHaveBeenLastCalledWith(
         "/sdk/adb",
-        ["-P", "5038", "-s", "emulator-5556", "emu", "screenrecord", "screenshot", path],
+        ["-P", "5038", "-s", "emulator-5556", "emu", "screenrecord", "screenshot", directory],
         { timeout: 5000 },
         expect.any(Function),
       );
-      await expect(access(dirname(path))).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(access(directory)).rejects.toMatchObject({ code: "ENOENT" });
     },
   );
 

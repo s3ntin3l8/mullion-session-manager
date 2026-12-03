@@ -513,8 +513,7 @@ export async function proxyToRemoteDevice(
   upstream.on("message", (data, isBinary) => {
     if (deviceSocket.readyState !== deviceSocket.OPEN) return;
     if (!isBinary) {
-      // Control frames (`exited`, `clipboard`, `error`) are small and never
-      // dropped.
+      // Small control frames (`exited`, `clipboard`, `error`, `secure`) always pass through.
       deviceSocket.send(data, { binary: false });
       return;
     }

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -330,13 +330,17 @@ export class AndroidDriver implements DeviceDriver {
     const { adbPath, adbServerPort } = this.adbConsole;
     const directory = await mkdtemp(join(tmpdir(), "mullion-emulator-"));
     try {
-      const path = join(directory, "screenshot.png");
       await promisify(execFile)(
         adbPath,
-        ["-P", String(adbServerPort), "-s", serial, "emu", "screenrecord", "screenshot", path],
+        ["-P", String(adbServerPort), "-s", serial, "emu", "screenrecord", "screenshot", directory],
         { timeout: 5000 },
       );
-      return await readFile(path);
+      const files = await readdir(directory, { withFileTypes: true });
+      const screenshots = files.filter((file) => file.isFile() && file.name.endsWith(".png"));
+      if (screenshots.length !== 1) {
+        throw new Error("expected one PNG in the emulator screenshot directory");
+      }
+      return await readFile(join(directory, screenshots[0].name));
     } catch (error) {
       throw new DeviceActionError(502, "emulator framebuffer capture failed", { cause: error });
     } finally {
