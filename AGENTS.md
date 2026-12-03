@@ -188,6 +188,17 @@ How this repo applies the conventions above — facts and commands, not rules.
 - **After editing `src/db/schema.ts`**, run `npm run db:generate` and commit
   the generated migration under `drizzle/`.
 - **Tests** live in `test/`, mirror `src/`, and use `app.inject()`.
+- **A module's test code may not outgrow the module**
+  (`scripts/check-test-volume.mjs`, enforced in `make lint`; #3730). The guard
+  measures the **total** test code behind a module against that module's own
+  production code, because a per-file ceiling is satisfied by splitting — forty
+  files where there was one passes the size ratchet while the code behind them
+  grew. The families that are already out of balance are recorded in
+  `scripts/test-volume.baseline.json` and frozen at the ratio they were
+  recorded at; a family that crosses the limit and is not recorded fails.
+  Splitting a module is not a way around it: a split moves code between files
+  without moving it between families, so the ratio it is judged by does not
+  move either.
 - **Two distinct worktree concepts** — don't conflate them: `.mullion-worktrees/`
   is a product feature (`src/services/git-worktree.ts`, end-user session
   isolation, managed by the backend); `.wt/` is _your own_ developer

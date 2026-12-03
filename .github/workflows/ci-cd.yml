@@ -104,6 +104,17 @@ jobs:
       # or removes a baselined secret needs the baseline refreshed in the same
       # change; a change that leaves every baselined secret where it was does
       # not.
+      #
+      # THIS INPUT ALSO DECIDES HOW MUCH HISTORY THE LINT JOB CHECKS OUT.
+      # The shared workflow fetches with `fetch-depth: 0` only in the
+      # "changed" scope; the "all" scope fetches depth 1. The file-size
+      # ratchet (scripts/check-max-file-lines.mjs) and the test-volume
+      # guardrail (scripts/check-test-volume.mjs) both measure a change
+      # against the default branch's tip, and a depth-1 checkout has no tip
+      # to measure against -- the guardrails abstain, and the volume one runs
+      # with --strict, so every pull request in this repository would fail
+      # with an abstention instead of with a verdict. If this scope is ever
+      # changed, the fetch depth has to stay at 0.
       detect-secrets-scope: "changed"
     secrets: inherit # pragma: allowlist secret
 
