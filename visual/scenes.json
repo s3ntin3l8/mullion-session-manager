@@ -952,6 +952,7 @@
       "name": "devices-view",
       "path": "/",
       "tags": ["check", "audit"],
+      "baseline": true,
       "viewports": ["desktop"],
       "steps": [
         {
@@ -976,6 +977,7 @@
       "name": "devices-pair",
       "path": "/",
       "tags": ["check", "audit"],
+      "baseline": true,
       "viewports": ["desktop"],
       "steps": [
         {
