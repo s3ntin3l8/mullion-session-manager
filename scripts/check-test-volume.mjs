@@ -117,9 +117,20 @@
 //     itself, so the tree is measured against itself and nothing can fail.
 //     That is inherent to merge-base semantics rather than something this
 //     script can fix, but it must not be silent: the guard says so, and under
-//     `--strict` it fails the build. (It does not bite CI: the merge ref a
-//     pull request checks out resolves HEAD^2, and the reusable lint job
-//     fetches the full history.)
+//     `--strict` it fails the build.
+//
+// The coupling worth knowing about: the lint job that runs this check needs
+// the FULL history, and it gets it because `ci-cd.yml` passes
+// `detect-secrets-scope: "changed"` to the reusable workflow, which is what
+// makes that workflow check out with `fetch-depth: 0`. Tighten that input —
+// it is there to scan only the changed files, and "all" would be the obvious
+// thing to reach for — and the lint job's checkout becomes shallow, the
+// reference resolves to HEAD, and every pull request in this repository
+// fails with the abstention instead of with a verdict. The message says so,
+// but the coupling is here so it can be found.
+//
+// (The test suite's own job does NOT need the history: `--update` sums the
+// working tree, and it runs before this gate for exactly that reason.)
 //
 // Two details of the reference ratio are load-bearing, because a family is a
 // SUM and not a file:
@@ -718,21 +729,6 @@ function degradationReason(reference, root) {
   return null;
 }
 
-const degradation = degradationReason(reference, options.root);
-if (degradation !== null) {
-  warn(degradation);
-  if (options.strict) {
-    console.error(
-      "The guard could not determine what this change did, and --strict is on, " +
-        "so this fails. Run it with a default-branch ref available, or without " +
-        "--strict to accept the abstention.",
-    );
-    process.exit(1);
-  }
-  console.log("OK — abstained: see the warning above.");
-  process.exit(0);
-}
-
 /** @type {{family: Family, ratio: number}[]} */
 const measured = [];
 for (const family of families.values()) {
@@ -777,6 +773,25 @@ if (options.update) {
     `Wrote ${next.length} family/families to ${options.baseline} — ` +
       "fill in every empty note, or the check will reject them.",
   );
+  process.exit(0);
+}
+
+// `--update` is deliberately BEFORE the abstention gate: it only sums the
+// working tree, so it needs no reference commit and works in every checkout.
+// Gating it would mean a contributor following the header's own instruction
+// got a success-looking message and an empty diff.
+const degradation = degradationReason(reference, options.root);
+if (degradation !== null) {
+  warn(degradation);
+  if (options.strict) {
+    console.error(
+      "The guard could not determine what this change did, and --strict is on, " +
+        "so this fails. Run it with a default-branch ref available, or without " +
+        "--strict to accept the abstention.",
+    );
+    process.exit(1);
+  }
+  console.log("OK — abstained: see the warning above.");
   process.exit(0);
 }
 

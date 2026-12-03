@@ -710,8 +710,41 @@ describe("check-test-volume.mjs: the reference commit", () => {
 
 describe("check-test-volume.mjs: the repository's own baseline", () => {
   it("passes against the repository", async () => {
+    // CI's LINT job is where the guard's verdict is enforced: that checkout
+    // has the full history, so the reference is the default branch's tip and
+    // the run is a real measurement. This suite's own job is not that job —
+    // CI's shard job checks out shallow, so the guard abstains here and the
+    // assertion below accepts that. What the suite pins is the next test:
+    // that the committed baseline matches the tree, in every checkout.
     const { stdout } = await execFileAsync("node", [SCRIPT, REPO_ROOT]);
     expect(stdout).toContain("OK");
+  });
+
+  it("records the repository's families faithfully", async () => {
+    // `--update` sums the working tree and needs no reference commit, so
+    // this works in every checkout — including the shallow one CI's shard
+    // job has. If the committed baseline drifted from the tree, this is what
+    // says so.
+    const regenerated = path.join(os.tmpdir(), `test-volume-baseline-${process.pid}.json`);
+    try {
+      execFileSync("node", [SCRIPT, REPO_ROOT, "--update", "--baseline", regenerated], {
+        env: gitEnv(),
+        stdio: "ignore",
+      });
+      const fresh = JSON.parse(fs.readFileSync(regenerated, "utf8"));
+      const committed = JSON.parse(
+        fs.readFileSync(path.join(REPO_ROOT, "scripts", "test-volume.baseline.json"), "utf8"),
+      );
+      const pick = (
+        families: { dir: string; stem: string; prodCode: number; testCode: number }[],
+      ): string[] =>
+        families.map(
+          (family) => `${family.dir}/${family.stem} ${family.prodCode}/${family.testCode}`,
+        );
+      expect(pick(fresh.families)).toEqual(pick(committed.families));
+    } finally {
+      fs.rmSync(regenerated, { force: true });
+    }
   });
 
   it("records a note for every family it lists", async () => {
