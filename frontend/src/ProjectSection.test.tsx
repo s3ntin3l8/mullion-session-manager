@@ -272,10 +272,29 @@ describe("ProjectHeader keyboard accessibility (P10, #3106)", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
 
     // The portal wrapper stops keydown; Escape typed in a field must still
-    // close this dialog
-    // (its exit starts; jsdom never ends the animation, so it stays mounted).
+    // close this dialog (its exit starts; jsdom never ends the animation, so
+    // it stays mounted).
     await user.click(screen.getByLabelText("Display name", { exact: false }));
     await user.keyboard("{Escape}");
     expect(dialog.closest(".create-modal-backdrop")).toHaveAttribute("data-presence", "leaving");
+  });
+
+  // The backdrop's click closes the dialog and is not stopped by it, so it
+  // bubbles on through the portal to the header row: the span around the
+  // dialog is what keeps it from also toggling the project's collapse.
+  it("closes the Edit project dialog on a backdrop click without toggling the project", async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithFreshProject();
+    const toggle = toggleOf(container);
+
+    await user.click(screen.getByTitle("More…"));
+    await user.click(await screen.findByRole("menuitem", { name: /^Edit/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit project" });
+    const backdrop = dialog.closest(".create-modal-backdrop") as HTMLElement;
+
+    await user.click(backdrop);
+
+    expect(backdrop).toHaveAttribute("data-presence", "leaving");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 });
