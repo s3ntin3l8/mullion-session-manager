@@ -139,7 +139,8 @@ These scheduled and on-demand workflows keep the images current without a local 
   `bot/refresh-visuals` branch from `main`, so nothing happens to the pull request you commented on, and a fork PR's
   comment is accepted too (unlike `/update-baselines`). A commenter without write access gets a reply and a failed run.
   Each refresh also puts this command in the bot pull request's description (the shared workflow's `footer` input) so
-  it is easy to remember. If a scheduled refresh is running, the run queues behind it.
+  it is easy to remember. If a refresh is already running, the new one waits behind it, but GitHub keeps only one
+  waiting run per group: a second comment while one waits replaces it, so comment once and wait for that run.
 - **Expected changes:** put `<!-- visual-expect: scene-a, scene-b -->` (scene names from `visual/scenes.json`) in the
   pull request description or in the issue it closes. The visual-check comment then sorts the changed scenes into
   expected, unexpected and expected-but-unchanged; an unexpected change needs a reason in the pull request or a fix.
