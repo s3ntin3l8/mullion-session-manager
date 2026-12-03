@@ -586,7 +586,10 @@ options**, and one **Create** then makes the AVD and the device from it. A
 device that fails after its AVD was made is retried on its own, without a
 second AVD. Creating boots the emulator (`POST /api/devices`); the view goes
 back to the list with the new row highlighted, and opens its screen when
-**Show its screen here** (on by default) is ticked. Installing SDK system
+**Show its screen here** (on by default) is ticked. That goes through
+`actions.onOpenDevice`, like any device: a new emulator has no known
+orientation, so its screen shows in the view (#3748), and one already known
+to be landscape opens as a grid pane. Installing SDK system
 images, the emulator window and GPU settings, and iOS simulators stay in
 Settings → Devices: with no system image installed the form says so and links
 there. The demo instance (`MULLION_DEMO`) lists fixed AVD names

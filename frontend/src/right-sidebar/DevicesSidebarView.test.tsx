@@ -276,6 +276,16 @@ describe("DevicesSidebarView (#3012)", () => {
         expect(await screen.findByTestId("device-row-9")).toHaveClass("is-new");
       });
 
+      it("closing the sidebar ends the form; a rail switch keeps it", () => {
+        const store = useDashboardStore.getState();
+        store.openRightSidebarView("devices");
+        store.setDevicesView({ mode: "emulator" });
+        store.openRightSidebarView("files");
+        expect(useDashboardStore.getState().devicesView).toEqual({ mode: "emulator" });
+        useDashboardStore.getState().closeRightSidebar();
+        expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
+      });
+
       it("Cancel returns to the list, and Settings is a link away", async () => {
         useDashboardStore.getState().setDevicesView({ mode: "emulator" });
         renderView();
