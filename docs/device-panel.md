@@ -589,7 +589,10 @@ back to the list with the new row highlighted, and opens its screen when
 **Show its screen here** (on by default) is ticked. That goes through
 `actions.onOpenDevice`, like any device: a new emulator has no known
 orientation, so its screen shows in the view (#3748), and one already known
-to be landscape opens as a grid pane. Installing SDK system
+to be landscape opens as a grid pane. The store puts a created or paired device in the list as soon
+as the API returns it, ahead of its follow-up list read: opening its screen at
+once would otherwise find the id missing from a loaded list, which the
+stale-screen rule (`useLeaveStaleDeviceScreen`) takes for a deleted device. Installing SDK system
 images, the emulator window and GPU settings, and iOS simulators stay in
 Settings → Devices: with no system image installed the form says so and links
 there. The demo instance (`MULLION_DEMO`) lists fixed AVD names

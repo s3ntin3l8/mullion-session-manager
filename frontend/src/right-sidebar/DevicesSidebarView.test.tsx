@@ -10,6 +10,7 @@ import { mockFetch } from "../test/mockFetch.js";
 import { resetStore } from "../test/resetStore.js";
 import { useDashboardStore } from "../store/index.js";
 import { OWN_PHONE_HINT } from "./PairDeviceFlow.js";
+import { showDeviceScreen, useLeaveStaleDeviceScreen } from "../devicePanels.js";
 
 const device = (over: Partial<Device>): Device =>
   ({
@@ -261,6 +262,67 @@ describe("DevicesSidebarView (#3012)", () => {
         expect(form()).toBeNull();
         expect(await screen.findByTestId("device-row-1")).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Add a device" })).toHaveFocus();
+      });
+
+      // The real routing (onOpenDevice → the view's screen mode, #3748) beside
+      // the real stale-screen rule, with the follow-up list read still in
+      // flight: the new device must not look deleted and drop the view back to
+      // the list. The same holds for a pairing, which opens its device the same way.
+      it.each([
+        ["an emulator", "emulator"],
+        ["a pairing", "pair"],
+      ] as const)("%s lands on its screen before the list is re-read", async (_label, mode) => {
+        resetStore({ devices: db, devicesLoaded: true });
+        const { fetchMock } = mockFetch({
+          "GET /api/devices": () => new Promise<Response>(() => {}),
+          "GET /api/devices/hosts": () => jsonResponse(200, []),
+          "GET /api/devices/discovered": () =>
+            jsonResponse(200, [
+              {
+                id: "192.168.1.23",
+                name: "Pixel 7a",
+                host: "192.168.1.23",
+                pairingAddress: "192.168.1.23:41234",
+                connectAddress: "192.168.1.23:37251",
+                discoveredAt: "2026-01-01T00:00:00.000Z",
+              },
+            ]),
+          "GET /api/avds": () => jsonResponse(200, { avds: ["Pixel_6a_API_34"] }),
+          "POST /api/devices": () => jsonResponse(201, created),
+          "POST /api/devices/pair-and-connect": () => jsonResponse(201, paired),
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        const routed = {
+          ...actions,
+          onOpenDevice: (d: Device) => showDeviceScreen(d),
+        } as RightSidebarActions;
+        function StaleRule() {
+          useLeaveStaleDeviceScreen(new Set());
+          return null;
+        }
+        useDashboardStore.getState().setDevicesView({ mode });
+        render(
+          <>
+            <StaleRule />
+            <DevicesSidebarView actions={routed} paneDeviceIds={new Set()} />
+          </>,
+        );
+        if (mode === "emulator") {
+          await screen.findByRole("combobox", { name: "Virtual device" });
+          await userEvent.click(screen.getByRole("button", { name: "Create" }));
+        } else {
+          await pairThroughFlow();
+        }
+        const id = mode === "emulator" ? created.id : paired.id;
+        await waitFor(() =>
+          expect(useDashboardStore.getState().devicesView).toEqual({
+            mode: "screen",
+            deviceId: id,
+          }),
+        );
+        // And it stays there: nothing later takes it for a deleted device.
+        await new Promise((r) => setTimeout(r, 50));
+        expect(useDashboardStore.getState().devicesView).toEqual({ mode: "screen", deviceId: id });
       });
 
       it("creating returns to the list, highlights the row and opens its screen", async () => {
