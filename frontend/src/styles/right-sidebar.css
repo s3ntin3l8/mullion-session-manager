@@ -511,7 +511,10 @@
   margin-left: auto;
 }
 /* The dropdowns span the field, as the text inputs do (the closed field's
-   own width is its longest option otherwise, short of its chevron). */
+   own width is its longest option otherwise, short of its chevron). Both
+   flows: the pairing flow's Host picker and the emulator form's fields. */
+.pair-device-flow .settings-dropdown,
+.pair-device-flow .settings-dropdown .ui-dropdown-field,
 .emulator-create-flow .settings-dropdown,
 .emulator-create-flow .settings-dropdown .ui-dropdown-field {
   width: 100%;
