@@ -100,10 +100,26 @@
 //
 // The reference commit is the merge base with the default branch, or a merge
 // commit's second parent — which is what a pull request's CI has. See
-// `scripts/check-max-file-lines.mjs` for the same resolution, and for the
-// same documented degradations (a `--depth 1` clone resolves the reference to
-// HEAD itself, so nothing can fail; a tree that is not a git checkout has no
-// reference and the recorded baseline is the only one).
+// `scripts/check-max-file-lines.mjs` for the same resolution.
+//
+// Two states leave the guard unable to tell what this change did, and neither
+// may pass quietly:
+//
+//   - NO REFERENCE AT ALL. A git checkout with no default-branch ref and a
+//     HEAD that is not a merge commit. The guard cannot tell this change's
+//     growth from the default branch's own, so it ABSTAINS: it says so on
+//     stderr, it says so again as a CI annotation, and under `--strict` it
+//     fails the build. A tree that is not a git checkout at all has no
+//     default branch whose growth could be mistaken for this change's, so
+//     there the recorded baseline is the only reference and the check runs.
+//
+//   - A SHALLOW CHECKOUT. `git clone --depth 1` resolves the reference to HEAD
+//     itself, so the tree is measured against itself and nothing can fail.
+//     That is inherent to merge-base semantics rather than something this
+//     script can fix, but it must not be silent: the guard says so, and under
+//     `--strict` it fails the build. (It does not bite CI: the merge ref a
+//     pull request checks out resolves HEAD^2, and the reusable lint job
+//     fetches the full history.)
 //
 // Two details of the reference ratio are load-bearing, because a family is a
 // SUM and not a file:
@@ -130,6 +146,7 @@
 //
 // Usage:
 //   node scripts/check-test-volume.mjs [root] [--baseline <path>] [--update]
+//                                          [--strict]
 //
 // --update rewrites the baseline's family list from the current tree, keeping
 // the note of every family that is still listed. It is how the baseline is
@@ -138,6 +155,11 @@
 // rejects: `--update` can record that a family is out of balance, but only a
 // human can say why it is allowed, so fill the note in before the check will
 // pass.
+//
+// --strict fails when the check abstains — when it cannot tell what this
+// change did. CI passes it: there, an abstention is not "nothing to check",
+// it is "the guard stopped guarding", and that must fail the build rather
+// than pass it quietly.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -193,25 +215,56 @@ const MIRRORED_AREAS = [
 
 /**
  * @param {string[]} argv
- * @returns {{root: string, baseline: string, update: boolean}}
+ * @returns {{root: string, baseline: string, update: boolean, strict: boolean}}
  */
 function parseArgs(argv) {
-  const options = { root: DEFAULT_ROOT, baseline: DEFAULT_BASELINE, update: false };
+  const options = {
+    root: DEFAULT_ROOT,
+    baseline: DEFAULT_BASELINE,
+    update: false,
+    strict: false,
+  };
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--baseline") {
-      options.baseline = path.resolve(argv[++i] ?? DEFAULT_BASELINE);
+    if (arg === "--baseline" || arg === "--root") {
+      // The value is the NEXT argument, and a flag is not a path: taking
+      // `--update` as a baseline path would silently write the baseline
+      // somewhere absurd, or fail later with a confusing error.
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith("--")) {
+        console.error(`${arg} needs a path.`);
+        process.exit(1);
+      }
+      i += 1;
+      if (arg === "--baseline") options.baseline = path.resolve(value);
+      else options.root = path.resolve(value);
     } else if (arg === "--update") {
       options.update = true;
-    } else if (arg === "--root") {
-      options.root = path.resolve(argv[++i] ?? DEFAULT_ROOT);
+    } else if (arg === "--strict") {
+      // CI passes --strict: there, an abstention is not "nothing to check",
+      // it is "the guard stopped guarding", and that must fail the build.
+      options.strict = true;
     } else {
       positional.push(arg);
     }
   }
   if (positional.length > 0) options.root = path.resolve(positional[0]);
   return options;
+}
+
+/**
+ * Say something where a human will see it. A line on stderr is one line in a
+ * 400-line CI log; a GitHub Actions annotation shows on the pull request, next
+ * to the decision to merge.
+ *
+ * @param {string} message
+ */
+function warn(message) {
+  console.warn(`WARNING — ${message}`);
+  if (process.env.GITHUB_ACTIONS) {
+    console.warn(`::warning title=test-volume guardrail::${message}`);
+  }
 }
 
 const options = parseArgs(process.argv.slice(2));
@@ -452,6 +505,73 @@ function resolveReferenceCommit(root) {
 }
 
 /**
+ * Is this tree a git checkout at all? A tree that is not a git checkout has no
+ * default branch whose growth could be mistaken for this change's, so the
+ * recorded baseline is the only — and a perfectly good — reference there.
+ *
+ * @param {string} root
+ * @returns {boolean}
+ */
+function isGitCheckout(root) {
+  try {
+    execFileSync("git", [...GIT_NO_AUTO_GC, "rev-parse", "--git-dir"], {
+      cwd: root,
+      env: gitEnv(),
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Is this checkout shallow? A `--depth 1` clone has no history to merge
+ * against, so the reference resolves to HEAD itself and the tree ends up
+ * measured against itself.
+ *
+ * @param {string} root
+ * @returns {boolean}
+ */
+function isShallowCheckout(root) {
+  try {
+    const answer = execFileSync(
+      "git",
+      [...GIT_NO_AUTO_GC, "rev-parse", "--is-shallow-repository"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: gitEnv(),
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    ).trim();
+    return answer === "true";
+  } catch {
+    // Git older than 2.15 has no such command; assume it is not shallow.
+    return false;
+  }
+}
+
+/**
+ * The commit HEAD points at, or null.
+ *
+ * @param {string} root
+ * @returns {string | null}
+ */
+function headCommit(root) {
+  try {
+    return execFileSync("git", [...GIT_NO_AUTO_GC, "rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+      env: gitEnv(),
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A file's code-line count at the reference commit, or null when it did not
  * exist there.
  *
@@ -564,6 +684,54 @@ const counts = countSourceFiles(options.root, AUDIT_ROOTS);
 const { families, unattributed } = buildFamilies(counts);
 const baseline = readBaseline(options.baseline);
 const reference = resolveReferenceCommit(options.root);
+
+/**
+ * Why the guard cannot measure this change, or null when it can.
+ *
+ * @param {string | null} reference
+ * @param {string} root
+ * @returns {string | null}
+ */
+function degradationReason(reference, root) {
+  if (reference === null) {
+    if (!isGitCheckout(root)) {
+      // Not a git checkout at all: there is no default branch whose growth
+      // could be mistaken for this change's, so the recorded baseline is the
+      // only reference there and the check can run.
+      return null;
+    }
+    return (
+      "no reference commit could be resolved (no default-branch ref, and HEAD " +
+      "is not a merge commit), so this check ABSTAINS: it cannot tell what this " +
+      "change did, and a recorded baseline that has since gone stale would " +
+      "blame it for the default branch's own growth. " +
+      `${baseline.families.length} family/families are recorded in the baseline.`
+    );
+  }
+  if (isShallowCheckout(root) && headCommit(root) === reference) {
+    return (
+      "this checkout is shallow, so the reference commit resolved to HEAD " +
+      "itself: the tree was measured against itself and nothing here could " +
+      "fail. Fetch the full history (`git fetch --unshallow`) and run it again."
+    );
+  }
+  return null;
+}
+
+const degradation = degradationReason(reference, options.root);
+if (degradation !== null) {
+  warn(degradation);
+  if (options.strict) {
+    console.error(
+      "The guard could not determine what this change did, and --strict is on, " +
+        "so this fails. Run it with a default-branch ref available, or without " +
+        "--strict to accept the abstention.",
+    );
+    process.exit(1);
+  }
+  console.log("OK — abstained: see the warning above.");
+  process.exit(0);
+}
 
 /** @type {{family: Family, ratio: number}[]} */
 const measured = [];

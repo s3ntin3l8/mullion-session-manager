@@ -424,8 +424,11 @@ describe("check-test-volume.mjs: the reference commit", () => {
     });
   }
 
-  async function runCheck(): Promise<{ code: number; stdout: string; stderr: string }> {
-    const baselinePath = path.join(repo, "baseline.json");
+  async function runCheck(
+    rootDir: string = repo,
+    extraArgs: string[] = [],
+  ): Promise<{ code: number; stdout: string; stderr: string }> {
+    const baselinePath = path.join(rootDir, "baseline.json");
     fs.writeFileSync(
       baselinePath,
       JSON.stringify({
@@ -445,9 +448,10 @@ describe("check-test-volume.mjs: the reference commit", () => {
     try {
       const { stdout, stderr } = await execFileAsync("node", [
         SCRIPT,
-        repo,
+        rootDir,
         "--baseline",
         baselinePath,
+        ...extraArgs,
       ]);
       return { code: 0, stdout, stderr };
     } catch (err) {
@@ -495,6 +499,54 @@ describe("check-test-volume.mjs: the reference commit", () => {
 
     const result = await runCheck();
     expect(result.code).toBe(0);
+    expect(result.stdout).not.toContain("abstained");
+  });
+
+  // The audit's own failure mode, on a family that is ALREADY recorded: a new
+  // suite arrives with no new production code. The new test file did not
+  // exist at the reference, so it counts as ZERO test code there — which is
+  // what raises the current ratio against the reference and makes it fail.
+  // Count its current size at the reference instead and the family would be
+  // measured against itself, and this test would go green.
+  it("fails a NEW test file added to an already-listed family", async () => {
+    git(["init", "-q", "-b", "main"]);
+    write("src/services/widget.ts", 100);
+    write("test/services/widget.test.ts", 500);
+    commit("base");
+
+    git(["checkout", "-q", "-b", "feature"]);
+    write("test/services/widget-extra.test.ts", 300);
+    commit("a new suite, and no new module");
+
+    const result = await runCheck();
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("src/services/widget");
+    expect(result.stdout).not.toContain("abstained");
+  });
+
+  // A production file that did not exist at the reference counts as its
+  // CURRENT size there, so a change that adds production code does not buy
+  // itself a higher ceiling: the family is still judged against the ratio it
+  // was recorded at, and the reference cannot absorb the change's own test
+  // code. Count the new production file as zero at the reference instead and
+  // the denominator collapses, the reference ratio inflates, and the guard
+  // would pass a change it should have caught.
+  it("fails when a family gains production code AND test code together", async () => {
+    git(["init", "-q", "-b", "main"]);
+    write("src/services/widget.ts", 100);
+    // The default branch has already grown this suite past the recorded
+    // ratio, so the reference term is the higher of the two references.
+    write("test/services/widget.test.ts", 900);
+    commit("base");
+
+    git(["checkout", "-q", "-b", "feature"]);
+    write("src/services/widget-extra.ts", 200);
+    write("test/services/widget-extra.test.ts", 900);
+    commit("production code and test code together");
+
+    const result = await runCheck();
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("src/services/widget");
   });
 
   it("passes a family this branch did not touch at all", async () => {
@@ -543,20 +595,32 @@ describe("check-test-volume.mjs: the reference commit", () => {
   // so `origin/main` and every other default-branch name do not exist there.
   // The merge commit's second parent (the base branch's tip) is, and it is
   // the right reference: the size this change should be measured against.
+  //
+  // The discriminating shape: the BASE side grew the suite and this branch
+  // did not, so the merge commit's tree carries the base's growth and the
+  // reference has to be the base's tip for the guard to pass. With the
+  // HEAD^2 fallback gone there is no reference at all, the guard abstains,
+  // and the family is never measured — so this test asserts that it did NOT
+  // abstain, which is what tells the two paths apart.
   it("uses the merge commit's base side when no default-branch ref resolves", async () => {
     git(["init", "-q", "-b", "main"]);
     write("src/services/widget.ts", 100);
     write("test/services/widget.test.ts", 500);
     commit("base");
 
-    // The branch grows the suite, then merges the base branch in — the shape
-    // CI's merge ref has: first parent is the branch, second is the base.
+    // The branch forks here and leaves the suite alone.
     git(["checkout", "-q", "-b", "feature"]);
-    write("test/services/widget.test.ts", 600);
-    commit("the branch grew the tests");
-    git(["checkout", "-q", "main"]);
     write("src/services/other.ts", 10);
-    commit("the base branch moved on");
+    commit("unrelated");
+
+    // The base branch grows the suite AFTER the fork, so the merge is a real
+    // merge and the merge commit's second parent is the base's tip.
+    git(["checkout", "-q", "main"]);
+    write("test/services/widget.test.ts", 700);
+    commit("the base branch grew the suite");
+
+    // The branch merges the base branch in — the shape CI's merge ref has:
+    // first parent is the branch, second is the base.
     git(["checkout", "-q", "feature"]);
     git(["merge", "--no-ff", "-q", "-m", "merge main into the branch", "main"]);
 
@@ -564,8 +628,83 @@ describe("check-test-volume.mjs: the reference commit", () => {
     git(["branch", "-D", "main"]);
 
     const result = await runCheck();
+    expect(result.code).toBe(0);
+    expect(result.stdout).not.toContain("abstained");
+    // The base's growth was absorbed by the reference, so the family is
+    // measured at 7× against a ceiling of 7× — not against the recorded 5×.
+    expect(result.stdout).toContain("src/services/widget");
+  });
+
+  // The guard cannot tell what this change did when there is no reference at
+  // all, so it abstains — loudly. A guard that silently stops guarding is
+  // worse than one that says so.
+  it("abstains loudly when no reference commit can be resolved", async () => {
+    // A branch called "trunk" is not one of the names the guard looks for, and
+    // HEAD is not a merge commit — so there is nothing to measure the change
+    // against.
+    git(["init", "-q", "-b", "trunk"]);
+    write("src/services/widget.ts", 100);
+    write("test/services/widget.test.ts", 500);
+    commit("base");
+
+    const result = await runCheck();
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("abstained");
+    expect(result.stderr).toContain("WARNING");
+  });
+
+  // On a pull request, "the guard could not determine what this change did"
+  // is not "nothing to check" — it is "the guard stopped guarding", and that
+  // must fail the build rather than pass it quietly.
+  // A `--depth 1` clone has no history to merge against, so the reference
+  // resolves to HEAD itself and the tree would be measured against itself —
+  // nothing could fail. That is inherent to merge-base semantics, but it must
+  // not be silent: the guard says so, and under --strict it fails the build.
+  it("abstains loudly in a shallow checkout", async () => {
+    const source = path.join(repo, "source");
+    fs.mkdirSync(path.join(source, "src", "services"), { recursive: true });
+    fs.mkdirSync(path.join(source, "test", "services"), { recursive: true });
+    fs.writeFileSync(
+      path.join(source, "src", "services", "widget.ts"),
+      "const value = 1;\n".repeat(100),
+    );
+    fs.writeFileSync(
+      path.join(source, "test", "services", "widget.test.ts"),
+      "const value = 1;\n".repeat(500),
+    );
+    git(["init", "-q", "-b", "main"], source);
+    git(["add", "-A"], source);
+    git(["commit", "-q", "-m", "base"], source, {
+      GIT_AUTHOR_NAME: "audit",
+      GIT_AUTHOR_EMAIL: "audit@example.invalid",
+      GIT_COMMITTER_NAME: "audit",
+      GIT_COMMITTER_EMAIL: "audit@example.invalid",
+    });
+
+    const clone = path.join(repo, "clone");
+    execFileSync("git", ["clone", "-q", "--depth", "1", `file://${source}`, clone], {
+      env: gitEnv(),
+      stdio: "ignore",
+    });
+
+    const result = await runCheck(clone);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("abstained");
+    expect(result.stderr).toContain("shallow");
+
+    const strict = await runCheck(clone, ["--strict"]);
+    expect(strict.code).not.toBe(0);
+  });
+
+  it("fails the abstention under --strict", async () => {
+    git(["init", "-q", "-b", "trunk"]);
+    write("src/services/widget.ts", 100);
+    write("test/services/widget.test.ts", 500);
+    commit("base");
+
+    const result = await runCheck(repo, ["--strict"]);
     expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain("src/services/widget");
+    expect(result.stderr).toContain("WARNING");
   });
 });
 
@@ -597,5 +736,14 @@ describe("check-test-volume.mjs: the repository's own baseline", () => {
     // 7.21×, measured by the same counter the audit used.
     expect(reconciler.testCode).toBe(18541);
     expect(reconciler.prodCode).toBe(2572);
+
+    const ptyManager = baseline.families.find(
+      (family: BaselineEntry) => family.dir === "src/services" && family.stem === "pty-manager",
+    );
+    expect(ptyManager).toBeDefined();
+    // The audit's second row: 8,712 test code lines against 1,998 production
+    // ones is 4.36×.
+    expect(ptyManager.testCode).toBe(8712);
+    expect(ptyManager.prodCode).toBe(1998);
   });
 });

@@ -8,210 +8,210 @@
       "stem": "auth",
       "prodCode": 89,
       "testCode": 1073,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "1073 test code lines across 1 suite against a 89-line plugin; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "browser",
       "prodCode": 625,
       "testCode": 5176,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "#3705 splits `test/routes/browser-automation.test.ts` (1,341 code lines), the largest suite in this family; the family's other suites are the browser routes' own."
     },
     {
       "dir": "frontend/src/dock",
       "stem": "DockMonitor",
       "prodCode": 385,
       "testCode": 3096,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "#3699 splits `frontend/src/dock/DockMonitor.test.tsx` (2,875 code lines); the sibling suites already split off beside it (`.a11y`, `.branchPicker`) are part of this family too."
     },
     {
       "dir": "src/services",
       "stem": "remote-host-client",
       "prodCode": 247,
       "testCode": 1811,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "#3705 splits `test/services/remote-host-client.test.ts` (1,412 code lines). The production side of this family is the two-line façade plus the per-domain facets behind it, so the ratio reads high even before this suite is counted."
     },
     {
       "dir": "src/services",
       "stem": "task-reconciler",
       "prodCode": 2572,
       "testCode": 18541,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3686 splits the module and #3702 splits the oversized task test files, but neither reduces the total, so #3734 tracks bringing the suite down with them."
     },
     {
       "dir": "src/routes",
       "stem": "enrollment",
       "prodCode": 126,
       "testCode": 812,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "812 test code lines across 4 suites against a 126-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "sessions",
       "prodCode": 1092,
       "testCode": 6423,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "6423 test code lines across 27 suites against a 1092-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "frontend/src/hooks",
       "stem": "useLayoutPresentation",
       "prodCode": 120,
       "testCode": 701,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "701 test code lines across 1 suite against a 120-line hook; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "previews",
       "prodCode": 218,
       "testCode": 1250,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "1250 test code lines across 3 suites against a 218-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "tasks",
       "prodCode": 1188,
       "testCode": 6775,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "6775 test code lines across 25 suites against a 1188-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "bundle-sync",
       "prodCode": 87,
       "testCode": 561,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "561 test code lines across 1 suite against a 87-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "frontend/src",
       "stem": "BrowserHandoff",
       "prodCode": 28,
       "testCode": 557,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "557 test code lines across 1 suite against a 28-line component; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/services",
       "stem": "session-reconciler",
       "prodCode": 184,
       "testCode": 993,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "993 test code lines across 1 suite against a 184-line service; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "hosts",
       "prodCode": 530,
       "testCode": 2820,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "2820 test code lines across 14 suites against a 530-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/services",
       "stem": "event-history",
       "prodCode": 131,
       "testCode": 644,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "644 test code lines across 1 suite against a 131-line service; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/mcp",
       "stem": "server",
       "prodCode": 211,
       "testCode": 1013,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "1013 test code lines across 2 suites against a 211-line MCP server module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/plugins",
       "stem": "hooks",
       "prodCode": 519,
       "testCode": 2453,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "#3704 splits `test/plugins/hooks.test.ts` (1,566 code lines), the largest suite in this family."
     },
     {
       "dir": "src/routes",
       "stem": "webhooks",
       "prodCode": 435,
       "testCode": 2009,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "#3705 splits `test/routes/webhooks.test.ts` (1,807 code lines), the largest suite in this family."
     },
     {
       "dir": "src/routes",
       "stem": "avds",
       "prodCode": 254,
       "testCode": 1151,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "1151 test code lines across 2 suites against a 254-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "projects",
       "prodCode": 1365,
       "testCode": 6174,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "#3701 splits `test/routes/projects.test.ts` (2,828 code lines) and #3690 splits the module behind it; #3705 takes `test/routes/projects-docker.test.ts` (1,221 code lines)."
     },
     {
       "dir": "src/routes",
       "stem": "events",
       "prodCode": 167,
       "testCode": 747,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "747 test code lines across 4 suites against a 167-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "settings",
       "prodCode": 28,
       "testCode": 445,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "445 test code lines across 1 suite against a 28-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "frontend/src/session-row",
       "stem": "GitLine",
       "prodCode": 74,
       "testCode": 440,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "440 test code lines across 1 suite against a 74-line component; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/services",
       "stem": "pty-manager",
       "prodCode": 1998,
       "testCode": 8712,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "the audit's F2's second row: the suite went from 7,504 code lines in one file to 8,712 across 24 while the module shrank to 1,998 — 3.69× to 4.36×. #3734 tracks bringing the suite down."
     },
     {
       "dir": "frontend/src/hooks",
       "stem": "useWorkspacePersistence",
       "prodCode": 236,
       "testCode": 1014,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "1014 test code lines across 1 suite against a 236-line hook; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/pty-host",
       "stem": "pty-host",
       "prodCode": 19,
       "testCode": 425,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "425 test code lines across 1 suite against a 19-line PTY host module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "terminal",
       "prodCode": 241,
       "testCode": 1018,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "1018 test code lines across 4 suites against a 241-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "automation-tokens",
       "prodCode": 75,
       "testCode": 415,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "415 test code lines across 1 suite against a 75-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
       "stem": "skills",
       "prodCode": 125,
       "testCode": 503,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "503 test code lines across 1 suite against a 125-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "frontend/src",
       "stem": "TerminalPane",
       "prodCode": 1012,
       "testCode": 4050,
-      "note": "#3734 tracks bringing this family back into balance: its test code outgrew its production code one test at a time, and no split on the board covered it."
+      "note": "4050 test code lines across 16 suites against a 1012-line component; #3734 tracks bringing this family back into balance."
     }
   ]
 }
