@@ -2275,12 +2275,15 @@ the task's branch to fix the conflict instead of just backing off:
 - **A rebase worker its provider rate-limited is not an attempt either.** It is
   held until the quota's reset, like the worker stage's park (#2940).
   `settleRapidRebaseExit` first reads the session's latest `stop_failure`
-  event (`readRateLimitReset`, `src/services/rate-limit-reset.ts`). If
-  that event was raised after `rebaseStartedAt` and states a reset still
+  event (`readSessionRateLimitReset`, `src/services/rate-limit-reset.ts`).
+  If that event was raised after `rebaseStartedAt` and a reset is still
   ahead, the attempt is refunded from `rebaseAttempts` without waiting for
   the worker to look finished, and its session is stopped. The reset is
   Codex's "try again at …", anchored to the event's own time, or agy's
-  "Resets in …". The next attempt waits for the reset in
+  "Resets in …". For a MiniMax Token Plan quota on mcode or opencode, which
+  states none, it is the end of the plan's exhausted window, asked of MiniMax
+  (#3726, `src/services/minimax-plan-reset.ts`); a quota raised before
+  `rebaseStartedAt` is never sent there. The next attempt waits for the reset in
   `rapidExitRetryAfter`, with the provider's text in `rateLimitMessage`. The
   card reads "the auto-rebase worker hit its provider's rate limit, retrying
   after <UTC>". The read is durable on purpose. Once `staleErrorSeconds`

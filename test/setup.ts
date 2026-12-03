@@ -141,7 +141,15 @@ for (const key of SESSION_RUNTIME_ENV_KEYS) {
 // from the test's own fake HOME. CODEX_HOME is deliberately NOT included
 // here: agent-rules.test.ts already deletes/restores it per-test, and other
 // suites set it intentionally within their own scope.
-for (const key of ["XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_PLUGIN_CACHE_DIR"]) {
+// MINIMAX_DATA_DIR / MAVIS_DATA_DIR relocate mcode's data dir, and with it the
+// sign-in the MiniMax plan reader takes its token from (#3726).
+for (const key of [
+  "XDG_CONFIG_HOME",
+  "CLAUDE_CONFIG_DIR",
+  "CLAUDE_CODE_PLUGIN_CACHE_DIR",
+  "MINIMAX_DATA_DIR",
+  "MAVIS_DATA_DIR",
+]) {
   delete process.env[key];
 }
 
@@ -202,14 +210,27 @@ afterAll(() => {
 // this back. MULLION_TEST_ALLOW_GITHUB_NETWORK=1 opts a run out, for a suite
 // that genuinely talks to GitHub. Interceptions are not logged: a partially
 // mocked suite would print hundreds of lines per run.
+//
+// MiniMax's plan hosts are always offline, with no opt-out (#3726): the
+// rate-limit park asks them for a Token Plan reset with mcode's sign-in. The
+// throwaway HOME below (and the MINIMAX_DATA_DIR/MAVIS_DATA_DIR cleanup above)
+// keep the default reader off a developer's real ~/.minimax; this keeps any
+// token that does get read (MULLION_TEST_REAL_HOME, a suite's fake sign-in)
+// from leaving the machine.
 const OFFLINE_GITHUB_HOSTS = new Set(["api.github.com", "github.com", "raw.githubusercontent.com"]);
-if (!process.env.MULLION_TEST_ALLOW_GITHUB_NETWORK) {
+const OFFLINE_MINIMAX_HOSTS = new Set(["platform.minimax.io", "www.minimaxi.com"]);
+const allowGitHubNetwork = Boolean(process.env.MULLION_TEST_ALLOW_GITHUB_NETWORK);
+{
   const passThroughFetch = globalThis.fetch;
-  globalThis.fetch = function offlineGitHubFetch(input, init) {
+  globalThis.fetch = function offlineFetch(input, init) {
     // Not `instanceof Request`: a Request from the undici package is a
     // different class from Node's global one, and would slip through.
     const url = typeof input === "object" && "url" in input ? input.url : String(input);
-    if (URL.canParse(url) && OFFLINE_GITHUB_HOSTS.has(new URL(url).hostname)) {
+    const host = URL.canParse(url) ? new URL(url).hostname : null;
+    const offline =
+      host !== null &&
+      (OFFLINE_MINIMAX_HOSTS.has(host) || (!allowGitHubNetwork && OFFLINE_GITHUB_HOSTS.has(host)));
+    if (offline) {
       return Promise.resolve(
         new Response(JSON.stringify({ message: "Bad credentials", status: "401" }), {
           status: 401,

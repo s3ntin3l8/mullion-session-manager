@@ -87,6 +87,8 @@ const { reconcileTasks, resetMergeBackoff } = await import("../../src/services/t
 const { RATE_LIMIT_UNKNOWN_RESET_BACKOFF_MS, MAX_REBASE_ATTEMPTS } =
   await import("../../src/services/task-auto-rebase.js");
 const { readRateLimitReset } = await import("../../src/services/rate-limit-reset.js");
+const { MinimaxPlanResetReader, setMinimaxPlanResetReader } =
+  await import("../../src/services/minimax-plan-reset.js");
 const lifecycle = await import("../../src/services/session-lifecycle.js");
 const { tasks, sessions, sessionEvents } = await import("../../src/db/schema.js");
 const { MAX_RAPID_REBASE_ABORTS } = await import("../../src/services/worker-rapid-exit.js");
@@ -378,6 +380,68 @@ describe("a rebase worker its provider rate-limited", () => {
     expect(row.rapidExitRetryAfter).toBeNull();
     expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
     expect(row.mergeError).toContain("provider is rate-limited");
+  });
+
+  describe("a MiniMax Token Plan quota (#3726)", () => {
+    const MCODE_QUOTA = "Usage limit reached. (mcode error code 42212)";
+
+    /** An mcode rebase worker whose plan endpoint answers `planReset`. */
+    async function minimaxRebase(name: string, planReset: Date) {
+      const ctx = await rebaseTask(name);
+      ctx.app.db
+        .update(sessions)
+        .set({ command: "mcode", model: "minimax/MiniMax-M3.1-Flash" })
+        .where(eq(sessions.id, ctx.session.id))
+        .run();
+      const reader = new MinimaxPlanResetReader({ readCredential: () => null });
+      const read = vi.spyOn(reader, "read").mockResolvedValue(planReset);
+      setMinimaxPlanResetReader(ctx.app, reader);
+      return { ...ctx, read };
+    }
+
+    it("holds until the plan's exhausted window ends", async () => {
+      const planReset = new Date(Math.floor(Date.now() / 1000) * 1000 + 90 * 60_000);
+      const { app, task, spawnedAt, stopFailure, read } = await minimaxRebase(
+        "p-rl-minimax",
+        planReset,
+      );
+      stopFailure(MCODE_QUOTA, spawnedAt.getTime() + 20_000);
+
+      await reconcileTasks(app);
+
+      const row = getTask(app, task.id);
+      expect(read).toHaveBeenCalled();
+      expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS - 1);
+      expect(row.rapidExitRetryAfter?.getTime()).toBe(planReset.getTime());
+      expect(row.rateLimitMessage).toBe(MCODE_QUOTA);
+      expect(row.mergeError).toContain("hit its provider's rate limit, retrying after");
+    });
+
+    it("does not wait for a weekly reset beyond the park limit", async () => {
+      const { app, task, spawnedAt, stopFailure } = await minimaxRebase(
+        "p-rl-minimax-weekly",
+        new Date(Date.now() + 3 * 24 * 3600_000),
+      );
+      stopFailure(MCODE_QUOTA, spawnedAt.getTime() + 20_000);
+
+      await reconcileTasks(app);
+
+      const row = getTask(app, task.id);
+      expect(row.rapidExitRetryAfter).toBeNull();
+      expect(row.mergeError).toContain("provider is rate-limited");
+    });
+
+    it("does not ask MiniMax about a quota from before this attempt", async () => {
+      const { app, spawnedAt, stopFailure, read } = await minimaxRebase(
+        "p-rl-minimax-stale",
+        new Date(Date.now() + 3600_000),
+      );
+      stopFailure(MCODE_QUOTA, spawnedAt.getTime() - 10 * 60_000);
+
+      await reconcileTasks(app);
+
+      expect(read).not.toHaveBeenCalled();
+    });
   });
 
   it("does not hold a worker that already moved the PR head", async () => {

@@ -650,9 +650,9 @@ opencode 2.4.1, `minimax-coding-plan/MiniMax-M3.1-Flash`, 2026-12-02, #3266).
 The failed turn shows `Error: Token Plan usage limit reached: Upgrade your
 Token Plan or purchase Credits for more usage. (2056)`, and that text is the
 `stop_failure`'s `error`, classified `rate_limit`. It carries no reset time,
-no duration and no `retryable` flag, so the task gets the grace window, not a
-park. Where MiniMax does keep the reset is described under mcode below; the
-same plan backs both CLIs.
+no duration and no `retryable` flag. The park reads the reset from MiniMax's
+plan instead, with mcode's sign-in (described under mcode below); the same
+plan backs both CLIs on a host that runs both.
 
 **Kinds opencode cannot reach in v2** (so the frontend hides them for
 opencode sessions): `todo` (no todo tool/event), `plan_ready` (no
@@ -1095,18 +1095,58 @@ so the `stop_failure` `error` is `Usage limit reached.` or `Usage limit
 reached. (mcode error code 42212)`. No `Reason:` line is painted: the provider
 text (`Token Plan usage limit reached: Upgrade your Token Plan or purchase
 Credits for more usage. (2056)`, the same text opencode shows) carries no reset
-either. No hook fires for the failed turn. So the task gets the grace window,
-not a park until a reset; `test/services/minimax-quota-reset.test.ts` pins that
-the reset chain reads nothing from either message.
+either. No hook fires for the failed turn. `test/services/minimax-quota-reset.test.ts`
+pins that the failure-text reset chain reads nothing from either message.
 
-MiniMax does know the reset, just not in the failure: mcode's status bar shows
-the 5-hour window as `5h0%`, and its `/usage` reads the window ends from
-MiniMax's `/v1/api/openplatform/coding_plan/remains` (`end_time`,
-`weekly_end_time`), with the user's own MiniMax credentials. mcode's bundle
-also keeps a per-turn `recoverAtMs` hint from `retry-after`/`*ratelimit-reset`
-headers or a `resets_at` body field, but only in its private goal state, which
-Mullion does not read. Reading the window end is a follow-up, not part of
-the failure signal.
+**The reset comes from MiniMax's plan instead** (#3726). mcode's status bar
+shows the 5-hour window as `5h0%`, and its `/usage` reads both window ends from
+MiniMax:
+
+```
+GET https://platform.minimax.io/v1/api/openplatform/coding_plan/remains?business=Agent&device_platform=mcode
+Authorization: Bearer <mcode's OAuth access token>
+```
+
+The `cn` region uses `www.minimaxi.com`. The response's `general` entry carries
+the 5-hour window (`end_time`, `current_interval_status`,
+`current_interval_remaining_percent`) and the weekly one (`weekly_end_time`,
+`current_weekly_*`). Captured on 2026-12-03:
+
+- With quota left, a window reads status `1` and its percentage.
+- Right after the plan ran out, the 5-hour window read status `2` at `0`%, and
+  its `end_time` was the reset.
+- Status `3` is mcode's "unlimited"; the `video` entry reads it.
+
+`parseMinimaxPlanReset` (`src/services/minimax-plan-reset.ts`) returns the end
+of the exhausted window, or the later end when both are out. The park
+(`parkRateLimitedTask`) and the auto-rebase hold reach it through
+`readSessionRateLimitReset` when the failure text stated no reset. That applies
+only to a **local** session whose latest `stop_failure` is a MiniMax plan quota:
+
+- mcode's `Usage limit reached.` (code 42212 when one was painted) on a
+  `minimax/` model or the default model (a hand-launched session with no
+  model in its row counts as MiniMax; if mcode's `config.yaml` default is
+  another provider and that provider sends a 402, the plan is read anyway and
+  only acts if it is really exhausted);
+- opencode's `Token Plan usage limit reached … (2056)`.
+
+A reset beyond `rateLimitMaxParkHours` (an exhausted weekly window) fails the
+task as `rate-limited`, as for every CLI.
+
+**The credential is mcode's sign-in, read and never refreshed.**
+
+- Mullion reads the access token from
+  `<mcode data dir>/auth/prod/<region>/mcode-public/auth.json`, only while it is
+  valid, and sends it only to its own region's host.
+- mcode rotates the token pair, so Mullion never uses the refresh token: a
+  refresh would invalidate mcode's copy and sign the user out. An expired
+  token, or no mcode sign-in, means no reset, and the task stays on the grace
+  window.
+- opencode's own API key is not used. On a host that runs both CLIs the plan
+  is the same account.
+- Answers are cached for a minute, misses included, so the reconciler does not
+  ask MiniMax on every tick. Tests never reach MiniMax (`test/setup.ts`
+  answers its hosts offline).
 
 **mcode and skip-permissions.** The other four agents get their permission
 bypass from their own CLI flag (`getSkipPermissionFlag` appends e.g.
