@@ -153,6 +153,10 @@ function scopeAliveFor(id: string): void {
   listUnitsReply = [line(`crs-device-${INSTANCE_ID}-${id}.scope`, `mullion-device -m ${marker}`)];
 }
 
+function emulator(id: string, port: number | null) {
+  return { id, kind: "emulator" as const, serial: null, avdName: "dev35", label: null, port };
+}
+
 function buildManager(
   overrides: {
     // DeviceManagerOptions.onPortAssigned's own signature (id, port) — the
@@ -393,6 +397,82 @@ describe("DeviceManager.getOrCreate() — reattach path", () => {
 });
 
 describe("DeviceManager.getOrCreate() — normal spawn path is unaffected", () => {
+  it("keeps a streaming device's port reserved when a stale row names the same port", async () => {
+    mockAdbListingShouldFail = false;
+    mockAdbDevices = [{ serial: "emulator-5554" }, { serial: "emulator-5556" }];
+    const onPortAssigned = vi.fn();
+    const manager = buildManager({ onPortAssigned });
+    const first = await manager.getOrCreate(emulator("4", null));
+    await vi.waitFor(() => expect(first.toInfo().status).toBe("streaming"));
+
+    const second = await manager.getOrCreate(emulator("1", 5554));
+    await vi.waitFor(() => expect(second.toInfo().status).toBe("streaming"));
+
+    expect(onPortAssigned.mock.calls).toEqual([
+      ["4", 5554],
+      ["1", 5556],
+    ]);
+    expect(first.toInfo().serial).toBe("emulator-5554");
+    expect(second.toInfo().serial).toBe("emulator-5556");
+    expect((manager as unknown as { allocatedPorts: Set<number> }).allocatedPorts.has(5554)).toBe(
+      true,
+    );
+  });
+
+  it("skips a live device's port even when its reservation is missing", async () => {
+    mockAdbListingShouldFail = false;
+    mockAdbDevices = [{ serial: "emulator-5554" }, { serial: "emulator-5556" }];
+    const manager = buildManager();
+    const first = await manager.getOrCreate(emulator("4", null));
+    await vi.waitFor(() => expect(first.toInfo().status).toBe("streaming"));
+
+    (manager as unknown as { allocatedPorts: Set<number> }).allocatedPorts.delete(5554);
+    const second = await manager.getOrCreate(emulator("1", null));
+    await vi.waitFor(() => expect(second.toInfo().status).toBe("streaming"));
+
+    expect(second.toInfo().serial).toBe("emulator-5556");
+  });
+
+  it("rejects reattach when another device owns the persisted port", async () => {
+    mockAdbListingShouldFail = false;
+    mockAdbDevices = [{ serial: "emulator-5554" }];
+    const manager = buildManager();
+    const first = await manager.getOrCreate(emulator("4", null));
+    await vi.waitFor(() => expect(first.toInfo().status).toBe("streaming"));
+
+    scopeAliveFor("1");
+    await expect(manager.getOrCreate(emulator("1", 5554))).rejects.toThrow(
+      "port 5554 is held by device 4",
+    );
+    expect(mockCreateAdb).toHaveBeenCalledTimes(1);
+    expect(stopCalls).toHaveLength(0);
+    expect(manager.get("1")).toBeUndefined();
+  });
+
+  it("fails a fresh spawn if adb reports a serial another device now owns", async () => {
+    mockAdbListingShouldFail = false;
+    mockAdbDevices = [{ serial: "emulator-5554" }];
+    const manager = buildManager();
+    const first = await manager.getOrCreate(emulator("4", null));
+    await vi.waitFor(() => expect(first.toInfo().status).toBe("streaming"));
+
+    // Simulate conflicting ownership appearing while the new spawn waits on adb.
+    mockAdbListing.mockImplementationOnce(async () => {
+      vi.spyOn(first, "port", "get").mockReturnValue(5556);
+      return [{ serial: "emulator-5556", state: "device" }];
+    });
+    const second = await manager.getOrCreate(emulator("1", null));
+    await vi.waitFor(() => expect(second.port).toBeNull());
+
+    expect(second.toInfo()).toMatchObject({
+      status: "error",
+      error: "port 5556 is held by device 4",
+      serial: null,
+    });
+    expect(mockCreateAdb).toHaveBeenCalledTimes(1);
+    expect(first.toInfo().status).toBe("streaming");
+  });
+
   it("still allocates a fresh port and bootstraps via systemd-run when no scope survived", async () => {
     listUnitsReply = []; // no surviving scope for this id
     const onPortAssigned = vi.fn();
@@ -416,42 +496,46 @@ describe("DeviceManager.getOrCreate() — normal spawn path is unaffected", () =
     await vi.waitFor(() => expect(device.toInfo().status).toBe("error"));
   });
 
-  it("a fresh spawn never takes the port an overlapping reattach holds, even after the reserved set was replaced (#3200)", async () => {
-    // An agent host has no DB, so the primary names the ports of the host's
-    // OTHER devices in every spawn request and the manager REPLACES its
-    // reserved set each time — each request leaving out its own port.
-    scopeAliveFor("7");
-    mockAdbListingShouldFail = false;
-    mockAdbDevices = [{ serial: "emulator-5554" }];
-    const onPortAssigned = vi.fn();
-    const manager = buildManager({ onPortAssigned });
+  it.each([null, 5554])(
+    "preserves an overlapping reattach's port when the fresh row's port is %s",
+    async (port) => {
+      // An agent host has no DB, so the primary names the ports of the host's
+      // OTHER devices in every spawn request and the manager REPLACES its
+      // reserved set each time — each request leaving out its own port.
+      scopeAliveFor("7");
+      mockAdbListingShouldFail = false;
+      mockAdbDevices = [{ serial: "emulator-5554" }];
+      const onPortAssigned = vi.fn();
+      const manager = buildManager({ onPortAssigned });
 
-    // Request A (a fresh spawn) is told 5554 is taken, then awaits the scope check.
-    manager.setReservedPorts([5554]);
-    const fresh = manager.getOrCreate({
-      id: "8",
-      kind: "emulator",
-      serial: null,
-      avdName: "dev35",
-      label: null,
-      port: null,
-    });
-    // Request B (the reattach that owns 5554) replaces the set without its own port.
-    manager.setReservedPorts([]);
-    const reattach = manager.getOrCreate({
-      id: "7",
-      kind: "emulator",
-      serial: null,
-      avdName: "dev35",
-      label: null,
-      port: 5554,
-    });
-    await Promise.all([fresh, reattach]);
+      // Request A (a fresh spawn) is told 5554 is taken, then awaits the scope check.
+      manager.setReservedPorts([5554]);
+      const fresh = manager.getOrCreate({
+        id: "8",
+        kind: "emulator",
+        serial: null,
+        avdName: "dev35",
+        label: null,
+        port,
+      });
+      // Request B (the reattach that owns 5554) replaces the set without its own port.
+      manager.setReservedPorts([]);
+      mockAdbDevices.push({ serial: "emulator-5556" });
+      const reattach = manager.getOrCreate({
+        id: "7",
+        kind: "emulator",
+        serial: null,
+        avdName: "dev35",
+        label: null,
+        port: 5554,
+      });
+      const [freshDevice, reattachedDevice] = await Promise.all([fresh, reattach]);
+      await vi.waitFor(() => expect(freshDevice.toInfo().status).toBe("streaming"));
+      await vi.waitFor(() => expect(reattachedDevice.toInfo().status).toBe("streaming"));
 
-    const freshPort = onPortAssigned.mock.calls.find(([id]) => id === "8")?.[1];
-    expect(freshPort).toEqual(expect.any(Number));
-    expect(freshPort).not.toBe(5554);
-  });
+      expect(onPortAssigned).toHaveBeenCalledWith("8", 5556);
+    },
+  );
 
   it("refuses to spawn when the list-units query itself fails — 'unknown' liveness is neither 'alive' nor 'dead' (#1854)", async () => {
     listUnitsShouldError = true; // systemctl itself errors (e.g. ENOENT), not just "no matching scope"

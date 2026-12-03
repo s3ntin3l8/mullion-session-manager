@@ -520,7 +520,7 @@ export class Device {
     opts: DeviceSpawnOptions,
     private readonly manager: DeviceManagerOptions,
     private readonly serverClient: AdbServerClient,
-    private readonly releasePort: (port: number) => void,
+    private readonly releasePort: (port: number, id: string) => void,
   ) {
     this.id = opts.id;
     this.kind = opts.kind;
@@ -631,7 +631,7 @@ export class Device {
    * caller (DeviceManager.getOrCreate) is responsible for surfacing that to
    * whoever asked for this device, same as PtyManager.getOrCreate's
    * fire-and-forget `void session.spawn()` plus `spawnOutcome()` split. */
-  async spawn(port: number): Promise<void> {
+  async spawn(port: number, assertPortAvailable: () => void): Promise<void> {
     // Emulator-only — connectPhysical() is the physical-device equivalent
     // entry point and never calls this. Guarded at runtime (not just by the
     // DeviceManager.getOrCreate() branch that decides which to call) so a
@@ -736,7 +736,8 @@ export class Device {
       });
 
       this.status = "booting";
-      this.serial = `emulator-${port}`;
+      const serial = `emulator-${port}`;
+      assertPortAvailable();
       const bootDeadline = Date.now() + BOOT_TIMEOUT_MS;
       // Race the adb poll against the scope's own exit signal: if systemd-run
       // exits during boot (D-Bus error, unit collision, immediate emulator
@@ -746,10 +747,14 @@ export class Device {
       // the adb poll stops too instead of running out its 120s deadline in the
       // background.
       await Promise.race([
-        this.waitForAdbSerial(this.serial, BOOT_TIMEOUT_MS, scopeExit),
+        this.waitForAdbSerial(serial, BOOT_TIMEOUT_MS, scopeExit),
         bootstrapFailed,
       ]);
 
+      // adb can report an existing emulator on this serial even when the
+      // new emulator failed to bind. Verify ownership before connecting.
+      assertPortAvailable();
+      this.serial = serial;
       // The race can settle via adb while the scope dies during either await
       // below — bootstrapFailed's rejection is then unobservable (the race is
       // already decided). Re-check the recorded failure so the specific scope
@@ -1081,7 +1086,7 @@ export class Device {
       await stopScopeAndForget(this.manager, this.id);
     }
     if (this.allocatedPort !== null) {
-      this.releasePort(this.allocatedPort);
+      this.releasePort(this.allocatedPort, this.id);
       this.allocatedPort = null;
     }
   }
@@ -1311,6 +1316,7 @@ export class DeviceManager {
   private iosDevices = new Map<string, IosDevice>();
   private serverClient: AdbServerClient;
   private allocatedPorts = new Set<number>();
+  private pendingEmulators = new Map<string, { port: number | null; result: Promise<Device> }>();
 
   constructor(private readonly opts: DeviceManagerOptions) {
     this.serverClient = new AdbServerClient(
@@ -1408,9 +1414,25 @@ export class DeviceManager {
     this.externallyReservedPorts = new Set(ports);
   }
 
-  private allocatePort(): number {
+  private portOwner(port: number, id: string): Device | undefined {
+    for (const device of this.devices.values()) {
+      // A failed attach or incomplete teardown can still have a live scope.
+      if (device.id !== id && device.port === port) return device;
+    }
+  }
+
+  private assertPortAvailable(port: number, id: string): void {
+    const owner = this.portOwner(port, id);
+    if (owner) throw new Error(`port ${port} is held by device ${owner.id}`);
+  }
+
+  private allocatePort(id: string): number {
     for (let port = EMULATOR_PORT_BASE; port <= EMULATOR_PORT_MAX; port += 2) {
-      if (!this.allocatedPorts.has(port) && !this.externallyReservedPorts.has(port)) {
+      if (
+        !this.allocatedPorts.has(port) &&
+        !this.externallyReservedPorts.has(port) &&
+        !this.portOwner(port, id)
+      ) {
         this.allocatedPorts.add(port);
         return port;
       }
@@ -1418,7 +1440,12 @@ export class DeviceManager {
     throw new Error("no free emulator port in range");
   }
 
-  private releasePort(port: number): void {
+  private releasePort(port: number, id: string): void {
+    if (this.portOwner(port, id)) return;
+    // A concurrent reattach may still be verifying its persisted port.
+    for (const [pendingId, pending] of this.pendingEmulators) {
+      if (pendingId !== id && pending.port === port) return;
+    }
     this.allocatedPorts.delete(port);
   }
 
@@ -1530,19 +1557,6 @@ export class DeviceManager {
     const existing = this.devices.get(opts.id);
     if (existing && existing.isAlive) return existing;
 
-    // A persisted port is held from the first instant, BEFORE any await below.
-    // An agent host's `setReservedPorts` replaces its whole set on every spawn
-    // request and omits the requester's own port, so two overlapping requests
-    // (a fresh spawn and a reattach) could otherwise let the fresh one's
-    // allocatePort() take the port the reattaching emulator still holds.
-    // releasePort() below undoes this when the scope is confirmed gone. It is
-    // deliberately NOT released when the check cannot answer (an "unknown"
-    // scope state, a rejected adb call): the emulator may be alive and holding
-    // this port, and freeing it would reopen the very race this closes. A slot
-    // stranded that way is bounded to one per device id, and the next
-    // successful getOrCreate for the id settles it.
-    if (opts.kind === "emulator" && opts.port !== null) this.reservePort(opts.port);
-
     if (opts.kind === "physical") {
       if (opts.serial === null) {
         throw new Error(`physical device ${opts.id} has no persisted adb address to connect to`);
@@ -1566,6 +1580,21 @@ export class DeviceManager {
       return device;
     }
 
+    const pending = this.pendingEmulators.get(opts.id);
+    if (pending) return pending.result;
+
+    // Reserve before probing the scope. Agent spawn requests replace the
+    // external reservations and omit the requester's own port (#3200).
+    // Keep this reservation if the scope or adb probe is inconclusive.
+    if (opts.port !== null) this.reservePort(opts.port);
+    const result = this.getOrCreateEmulator(opts).finally(() => {
+      this.pendingEmulators.delete(opts.id);
+    });
+    this.pendingEmulators.set(opts.id, { port: opts.port, result });
+    return result;
+  }
+
+  private async getOrCreateEmulator(opts: DeviceSpawnOptions): Promise<Device> {
     const scopeState = await this.scopeState(opts.id);
     if (scopeState === "unknown") {
       // Issue #1854 — could not confirm either way (the supervisor didn't answer, or
@@ -1585,6 +1614,7 @@ export class DeviceManager {
       }
       const port = opts.port;
       const serial = `emulator-${port}`;
+      this.assertPortAvailable(port, opts.id);
       // Awaited (unlike attach()'s own connection work below, which is
       // fire-and-forget) so a CONFIRMED-gone emulator process rejects
       // getOrCreate() itself, synchronously, the same clear way the
@@ -1609,6 +1639,7 @@ export class DeviceManager {
       const liveStates = await adbCall(this.opts.adbServerPort, () =>
         listAdbSerialStates(this.serverClient),
       );
+      this.assertPortAvailable(port, opts.id);
       if (!liveStates.has(serial)) {
         // Confirmed gone, not just unreachable — safe, and necessary (so a
         // future spawn() for this id isn't wedged by the still-occupied
@@ -1623,7 +1654,7 @@ export class DeviceManager {
         // free; leaving it reserved would strand a pool slot for the rest of
         // this process's lifetime (releasePort() is a no-op if it was never
         // actually reserved).
-        this.releasePort(port);
+        this.releasePort(port, opts.id);
         throw new Error(
           `device ${opts.id}'s emulator (${serial}) is no longer reachable over adb — the ` +
             `emulator process itself must have exited, not just Mullion`,
@@ -1656,18 +1687,20 @@ export class DeviceManager {
     // the rest of this process's lifetime. No-op if it was never actually
     // reserved.
     if (opts.port !== null) {
-      this.releasePort(opts.port);
+      this.releasePort(opts.port, opts.id);
     }
-    const port = this.allocatePort();
+    const port = this.allocatePort(opts.id);
     const device = new Device(opts, this.opts, this.serverClient, this.releasePort.bind(this));
     this.devices.set(opts.id, device);
     // Device.spawn() rejects on failure (its own doc comment) — caught here
     // so the fire-and-forget call above doesn't produce an unhandled
     // promise rejection. See DeviceManagerOptions.onSpawnError's own
     // comment on why this isn't the source of truth for the failure.
-    device.spawn(port).catch((err) => {
-      this.opts.onSpawnError?.(opts.id, err instanceof Error ? err : new Error(String(err)));
-    });
+    device
+      .spawn(port, () => this.assertPortAvailable(port, opts.id))
+      .catch((err) => {
+        this.opts.onSpawnError?.(opts.id, err instanceof Error ? err : new Error(String(err)));
+      });
     return device;
   }
 
