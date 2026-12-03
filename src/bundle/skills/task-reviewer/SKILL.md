@@ -120,6 +120,22 @@ reason doesn't hold), file that as a finding on the line it affects. Also check
 the Out of scope list: work done there is a finding, because it is unreviewed
 surface the issue ruled out.
 
+## Visual changes, in a repo with a visual check
+
+Only when the repo has `visual/scenes.json`. Don't render anything yourself:
+the worker rendered the scenes it touched, and CI renders all of them. Hold
+what you can see against the issue's **Visual expectations**:
+
+- The worker's `Decision:` lines name the scenes it checked and what changed.
+  An expected scene it never mentions, or a change outside the list with no
+  reason, is a finding.
+- When the CI visual check has already commented on the PR, its
+  *Changed, not expected* and *Expected, but unchanged* items are the same
+  findings with evidence; an item with no reason in a `Decision:` line is a
+  warning. A *Not this change* notice about stale baselines is not.
+- No Visual expectations in a UI issue is not the worker's fault; judge the
+  changes against the Scope instead.
+
 ## Report on the issue author's review focus
 
 If the issue has a `## Review focus` section, your prompt lists its bullets

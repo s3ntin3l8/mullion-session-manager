@@ -87,6 +87,24 @@ the fix itself — not a re-audit of the entire diff from the beginning.
 Earlier rounds already got their own pass; re-running the full check every
 time you're re-seeded spends effort without finding anything new.
 
+## The visual check, in a repo that has one
+
+Only when the repo has `visual/scenes.json` (a `make visual-check` target).
+The check is the slowest thing in the pipeline, and CI renders every scene on
+each push anyway, so a local run is for the screens you changed:
+
+- Run `make visual-check ROUTES=<scenes>` with the scenes the issue's
+  **Visual expectations** names (plus the ones sharing a component you
+  changed), never a full run. `REPEAT=2` only when you changed the demo, a
+  scene or `visual/hooks.mjs`. Don't rerun after a rebase that didn't touch
+  your screens.
+- Open the head and diff PNG of every changed shot and hold them against the
+  expectations: a scene that changed but wasn't expected is a regression
+  until you can say why it's right (fix it, or a `Decision:` line with the
+  reason); an expected scene that didn't change means your change doesn't
+  show where the issue says it should.
+- Record the routes, what changed and the axe delta on a `Decision:` line.
+
 ## When you're sent suggestions after an approval
 
 If your prompt says a review **approved** your work and left only
