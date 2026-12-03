@@ -315,7 +315,7 @@ async function holdRateLimitedRebase(
   let message: string;
   let expired = false;
   if (info === null) {
-    const read = await readSessionRateLimitReset(app, session);
+    const read = await readSessionRateLimitReset(app, session, floor);
     if (read.failure === null || read.failure.at < floor) return false;
     // A stated reset that has already passed (the merge sweep's backoff outlived
     // it): the quota is back, so the attempt is refunded and retried at once.

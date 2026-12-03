@@ -347,3 +347,21 @@ describe("isMinimaxPlanQuota", () => {
     expect(isMinimaxPlanQuota({ ...MCODE, message: null, model: null })).toBe(false);
   });
 });
+
+describe("MiniMax's plan hosts in tests", () => {
+  it("are answered offline by test/setup.ts, so a real token never leaves", async () => {
+    // No fetchImpl: the reader's default goes through the global fetch.
+    const reader = new MinimaxPlanResetReader({
+      readCredential: () => ({ token: "fake-token", region: "en" }),
+      now: () => CAPTURED_AT,
+    });
+    expect(await reader.read()).toBeNull();
+    for (const host of ["https://platform.minimax.io/", "https://www.minimaxi.com/"]) {
+      expect((await fetch(host)).status).toBe(401);
+    }
+  });
+
+  it("finds no mcode sign-in under the test's throwaway HOME", () => {
+    expect(readMcodeAccessToken()).toBeNull();
+  });
+});

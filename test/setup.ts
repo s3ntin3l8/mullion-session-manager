@@ -141,7 +141,15 @@ for (const key of SESSION_RUNTIME_ENV_KEYS) {
 // from the test's own fake HOME. CODEX_HOME is deliberately NOT included
 // here: agent-rules.test.ts already deletes/restores it per-test, and other
 // suites set it intentionally within their own scope.
-for (const key of ["XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_PLUGIN_CACHE_DIR"]) {
+// MINIMAX_DATA_DIR / MAVIS_DATA_DIR relocate mcode's data dir, and with it the
+// sign-in the MiniMax plan reader takes its token from (#3726).
+for (const key of [
+  "XDG_CONFIG_HOME",
+  "CLAUDE_CONFIG_DIR",
+  "CLAUDE_CODE_PLUGIN_CACHE_DIR",
+  "MINIMAX_DATA_DIR",
+  "MAVIS_DATA_DIR",
+]) {
   delete process.env[key];
 }
 
@@ -204,9 +212,11 @@ afterAll(() => {
 // mocked suite would print hundreds of lines per run.
 //
 // MiniMax's plan hosts are always offline, with no opt-out (#3726): the
-// rate-limit park asks them for a Token Plan reset with the host's REAL mcode
-// sign-in (~/.minimax), so a test that reaches the park on an mcode or
-// opencode quota would otherwise send the developer's token over the network.
+// rate-limit park asks them for a Token Plan reset with mcode's sign-in. The
+// throwaway HOME below (and the MINIMAX_DATA_DIR/MAVIS_DATA_DIR cleanup above)
+// keep the default reader off a developer's real ~/.minimax; this keeps any
+// token that does get read (MULLION_TEST_REAL_HOME, a suite's fake sign-in)
+// from leaving the machine.
 const OFFLINE_GITHUB_HOSTS = new Set(["api.github.com", "github.com", "raw.githubusercontent.com"]);
 const OFFLINE_MINIMAX_HOSTS = new Set(["platform.minimax.io", "www.minimaxi.com"]);
 const allowGitHubNetwork = Boolean(process.env.MULLION_TEST_ALLOW_GITHUB_NETWORK);

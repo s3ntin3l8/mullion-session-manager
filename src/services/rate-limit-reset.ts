@@ -1,7 +1,9 @@
-// When a rate-limited session's provider quota returns, read from what the
-// session itself recorded. A leaf module: the worker-stage park
+// When a rate-limited session's provider quota returns: read from what the
+// session itself recorded, or for a MiniMax Token Plan quota asked of MiniMax
+// (#3726, minimax-plan-reset.ts). The worker-stage park
 // (task-rate-limit-park.ts) and the auto-rebase hold (task-auto-rebase.ts)
-// both read it, and neither may import the other (an import cycle).
+// both read it, and neither may import the other (an import cycle), so this
+// module imports neither nor anything that does.
 import { and, desc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { readCodexRateLimitSignal } from "../hooks/codex-rollout.mjs";
@@ -113,9 +115,13 @@ export async function readSessionRateLimitReset(
     command: string;
     model: string | null;
   },
+  /** A failure older than this (epoch ms) is not this attempt's: it is
+   * returned as read, and MiniMax is not asked. */
+  failureSince = 0,
 ): Promise<ReturnType<typeof readRateLimitReset>> {
   const read = readRateLimitReset(app, session.id);
   if (read.reset !== null || read.expired || read.failure === null) return read;
+  if (read.failure.at < failureSince) return read;
   const quota = isMinimaxPlanQuota({
     message: read.failure.message,
     model: session.model,

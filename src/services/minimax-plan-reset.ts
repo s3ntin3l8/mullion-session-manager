@@ -120,7 +120,10 @@ export function readMcodeAccessToken(
     let parsed: unknown;
     try {
       parsed = JSON.parse(
-        readFileSync(path.join(dataDir, "auth", "prod", region, "mcode-public", "auth.json"), "utf8"),
+        readFileSync(
+          path.join(dataDir, "auth", "prod", region, "mcode-public", "auth.json"),
+          "utf8",
+        ),
       );
     } catch {
       continue;
@@ -200,6 +203,8 @@ export class MinimaxPlanResetReader {
         method: "GET",
         headers: { Accept: "application/json", Authorization: `Bearer ${credential.token}` },
         signal: AbortSignal.timeout(this.timeoutMs),
+        // The token goes to its region's host and nowhere else, by construction.
+        redirect: "error",
       });
       if (!response.ok) return null;
       return parseMinimaxPlanReset(await response.json(), this.now());
