@@ -406,7 +406,7 @@ export class MullionClient {
     }
   }
 
-  /** Mirrors `mullion dock start`'s own two-step logic (src/cli/core.mjs):
+  /** Mirrors `mullion dock start`'s own two-step logic (src/cli/dock-commands.mjs):
    * resolve the project's dock controls, find the requested one by id, then
    * create a `kind:"dock"` session from its command/cwd. */
   async startDockSession(projectId, dockControlId, branch, host) {

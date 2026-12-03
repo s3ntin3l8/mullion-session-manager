@@ -802,7 +802,7 @@ const getScrollback = {
     if (args?.mode === "raw") {
       // sessions.scrollback's raw result is `{ b64 }` (control-socket.ts) —
       // decode it here, the same Buffer.from(result.b64, "base64") step
-      // `mullion session logs` (src/cli/core.mjs) does.
+      // `mullion session logs` (src/cli/core-session.mjs) does.
       const result = await client.getScrollback(args?.sessionId);
       const b64 = typeof result?.b64 === "string" ? result.b64 : "";
       return Buffer.from(b64, "base64").toString("utf8");

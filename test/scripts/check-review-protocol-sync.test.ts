@@ -35,7 +35,7 @@ const FIXTURE_FILES: Record<string, string> = {
   "docs/agent-guide.md": `## Asking for a review\n\n${NOTE}\n`,
   "docs/cli.md": `### review\n\n${NOTE}\n`,
   "src/mcp/tools.mjs": `import { REVIEW_PROTOCOL_NOTE } from "../cli/review-protocol.mjs";\n// ${NOTE}\n`,
-  "src/cli/core.mjs": `import { REVIEW_REQUEST_TIMEOUT_MS, REVIEW_PROTOCOL_NOTE } from "./review-protocol.mjs";\n// ${NOTE}\n`,
+  "src/cli/core-review.mjs": `import { REVIEW_REQUEST_TIMEOUT_MS, REVIEW_PROTOCOL_NOTE } from "./review-protocol.mjs";\n// ${NOTE}\n`,
   "src/mcp/client.mjs": `import { REVIEW_REQUEST_TIMEOUT_MS } from "../cli/review-protocol.mjs";\n`,
   "src/services/workflow-conventions.ts": `import { REVIEW_PROTOCOL_NOTE } from "../cli/review-protocol.mjs";\nconst F = "x " + REVIEW_PROTOCOL_NOTE;\n`,
   "src/cli/review-protocol.mjs": `export const REVIEW_PROTOCOL_NOTE = "${NOTE}";\n`,
@@ -108,7 +108,7 @@ describe("check-review-protocol-sync", () => {
 
   it("fails when a client keeps its own copy of the wording", async () => {
     const dir = makeFixture({
-      "src/cli/core.mjs": "// the review rule, copied by hand\n",
+      "src/cli/core-review.mjs": "// the review rule, copied by hand\n",
     });
     await expect(run(dir)).rejects.toThrow(/review-protocol\.mjs/);
   });

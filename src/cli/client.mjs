@@ -103,7 +103,7 @@ export class MullionSocketError extends Error {
  * resolveHandshake). Narrower than "any 400" so an unrelated failure (e.g.
  * a genuinely bad explicit id) propagates as itself instead of triggering a
  * same-shaped but unrelated retry. Shared by src/mcp/client.mjs and
- * src/cli/core.mjs — both retry an omitted-id request against
+ * src/cli/core-common.mjs — both retry an omitted-id request against
  * MULLION_SESSION_ID on exactly this error (issues #1291/#1457). */
 export function isMissingIdError(err, message) {
   return err instanceof MullionSocketError && err.status === 400 && err.message === message;
