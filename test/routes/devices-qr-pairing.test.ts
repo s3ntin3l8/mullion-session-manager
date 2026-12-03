@@ -13,7 +13,7 @@ import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import type { DeviceDiscoveryService } from "../../src/services/device-discovery.js";
 import { QR_PAIRING_TTL_MS } from "../../src/services/device-qr-pairing.js";
-import { getDeviceHost } from "../../src/services/device-host.js";
+import { getDeviceHost, type DeviceHost } from "../../src/services/device-host.js";
 import { seedHost } from "../helpers/hosts.js";
 
 vi.mock("bonjour-service", () => ({
@@ -281,13 +281,13 @@ describe("QR pairing routes (#3745)", () => {
       const a = await build();
       const host = await seedHost(a, { name: "lab", token: "t" });
       // The agent's device host class, reached through an instance.
-      const proto = Object.getPrototypeOf(getDeviceHost(a, host.id)) as Record<string, unknown>;
+      const proto = Object.getPrototypeOf(getDeviceHost(a, host.id)) as DeviceHost;
       return { a, hostId: host.id, proto };
     }
 
     it("refuses an agent that does not report QR pairing (off, or predates it)", async () => {
       const { a, hostId, proto } = await agent();
-      vi.spyOn(proto as never, "kinds" as never).mockResolvedValue({
+      vi.spyOn(proto, "kinds").mockResolvedValue({
         deviceKinds: ["physical"],
         platforms: ["android"],
       } as never);
@@ -304,14 +304,14 @@ describe("QR pairing routes (#3745)", () => {
 
     it("pairs through the agent with the session's password, from the agent's snapshot", async () => {
       const { a, hostId, proto } = await agent();
-      vi.spyOn(proto as never, "kinds" as never).mockResolvedValue({
+      vi.spyOn(proto, "kinds").mockResolvedValue({
         deviceKinds: ["physical"],
         platforms: ["android"],
         qrPairing: true,
       } as never);
       const { sessionId, qrPayload } = (await start(a, { hostId })).json();
       const { service, password } = parsePayload(qrPayload);
-      vi.spyOn(proto as never, "discovered" as never).mockResolvedValue([
+      vi.spyOn(proto, "discovered").mockResolvedValue([
         {
           id: "Android-9.local",
           name: service,
@@ -323,8 +323,8 @@ describe("QR pairing routes (#3745)", () => {
           discoveredAt: new Date().toISOString(),
         },
       ] as never);
-      const pair = vi.spyOn(proto as never, "pair" as never).mockResolvedValue(undefined as never);
-      vi.spyOn(proto as never, "getOrCreate" as never).mockResolvedValue({
+      const pair = vi.spyOn(proto, "pair").mockResolvedValue(undefined);
+      vi.spyOn(proto, "getOrCreate").mockResolvedValue({
         info: undefined,
       } as never);
       const done = await waitForState(a, sessionId, "connected");

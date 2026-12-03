@@ -30,8 +30,8 @@ export function isValidPairingCode(code: unknown): code is string {
 // digits. Never a `:` — `adb pair` frames it into `host:pair:<code>:<address>`.
 const QR_PAIRING_PASSWORD_PATTERN = /^[A-Za-z0-9]{10}$/;
 
-export function isValidQrPairingPassword(password: unknown): password is string {
-  return typeof password === "string" && QR_PAIRING_PASSWORD_PATTERN.test(password);
+export function isValidQrPairingPassword(value: unknown): value is string {
+  return typeof value === "string" && QR_PAIRING_PASSWORD_PATTERN.test(value);
 }
 
 /** What an agent's `/internal/devices/pair` accepts: the 6-digit code a person
