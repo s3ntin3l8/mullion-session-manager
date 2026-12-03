@@ -33,8 +33,13 @@ import { writeScreenshot } from "./screenshot-output.mjs";
 // test/cli/core.test.ts imports all of these from here, and so do
 // test/cli/device-pair-commands.test.ts, test/cli/review-wait.test.ts and
 // test/cli/device-pair-qr.test.ts (runCommand) — none of which may change.
+//
+// GLOBAL_FLAG_SPEC moved to core-flags.mjs with the rest of the flag
+// parsing, but it was exported from here before the split and stays
+// exported from here: the split moves where a name lives, never which
+// names this module publishes.
 export { CliUsageError, formatError };
-export { extractFlags, parseGlobalFlags } from "./core-flags.mjs";
+export { extractFlags, parseGlobalFlags, GLOBAL_FLAG_SPEC } from "./core-flags.mjs";
 export { BROWSER_ACTIONS, parseBrowserArgs } from "./core-browser.mjs";
 export { runSessionExec } from "./core-session-exec.mjs";
 export { runEventsTail } from "./core-events.mjs";
