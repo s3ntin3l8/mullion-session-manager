@@ -496,6 +496,24 @@ describe("DeviceManager.getOrCreate() — normal spawn path is unaffected", () =
     await vi.waitFor(() => expect(device.toInfo().status).toBe("error"));
   });
 
+  it("coalesces overlapping starts for the same emulator id", async () => {
+    mockAdbListingShouldFail = false;
+    mockAdbDevices = [{ serial: "emulator-5554" }];
+    const onPortAssigned = vi.fn();
+    const manager = buildManager({ onPortAssigned });
+    const opts = emulator("8", null);
+
+    const [first, second] = await Promise.all([
+      manager.getOrCreate(opts),
+      manager.getOrCreate(opts),
+    ]);
+
+    expect(second).toBe(first);
+    await vi.waitFor(() => expect(first.toInfo().status).toBe("streaming"));
+    expect(systemdRunCalls).toHaveLength(1);
+    expect(onPortAssigned.mock.calls).toEqual([["8", 5554]]);
+  });
+
   it.each([null, 5554])(
     "preserves an overlapping reattach's port when the fresh row's port is %s",
     async (port) => {
