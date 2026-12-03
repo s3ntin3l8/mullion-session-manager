@@ -1,4 +1,4 @@
-import { shapeScreenshot } from "../screenshot-image.js";
+import { decodePng, shapeScreenshot } from "../screenshot-image.js";
 import {
   DeviceActionError,
   type DeviceAction,
@@ -97,8 +97,10 @@ export function isOpenableUrl(value: string): boolean {
 export function toScreenshotResult(
   png: Uint8Array,
   maxWidth: number | undefined,
+  decoded?: ReturnType<typeof decodePng>,
+  note?: string,
 ): DeviceActionResult {
-  const shaped = shapeScreenshot(png, maxWidth);
+  const shaped = shapeScreenshot(png, maxWidth, decoded);
   return {
     screenshot: Buffer.from(shaped.data).toString("base64"),
     mimeType: shaped.mimeType,
@@ -106,7 +108,52 @@ export function toScreenshotResult(
     height: shaped.height,
     nativeWidth: shaped.nativeWidth,
     nativeHeight: shaped.nativeHeight,
+    ...(note ? { note } : {}),
   };
+}
+
+function isMostlyBlack(rgba: Uint8Array): boolean {
+  // Status and three-button navigation bars can stay visible over a secure window.
+  const allowedNonBlack = (rgba.length / 4) * 0.1;
+  let nonBlack = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i] !== 0 || rgba[i + 1] !== 0 || rgba[i + 2] !== 0) {
+      if (++nonBlack > allowedNonBlack) return false;
+    }
+  }
+  return true;
+}
+
+async function captureScreenshot(
+  driver: DeviceDriver,
+  maxWidth: number | undefined,
+): Promise<DeviceActionResult> {
+  const png = await driver.screenshot();
+  if (!driver.secureFocus) return toScreenshotResult(png, maxWidth);
+
+  const decoded = decodePng(png);
+  // Keep the original capture when dumpsys is temporarily unavailable.
+  if (
+    !decoded ||
+    !isMostlyBlack(decoded.rgba) ||
+    !(await driver.secureFocus().catch(() => false))
+  ) {
+    return toScreenshotResult(png, maxWidth, decoded);
+  }
+  if (driver.toInfo().kind === "emulator" && driver.emulatorScreenshot) {
+    return toScreenshotResult(
+      await driver.emulatorScreenshot(),
+      maxWidth,
+      undefined,
+      "captured from the emulator framebuffer: the focused window is FLAG_SECURE",
+    );
+  }
+  return toScreenshotResult(
+    png,
+    maxWidth,
+    decoded,
+    "This screen is protected from capture (FLAG_SECURE) — press Back or use the device itself",
+  );
 }
 
 /** Runs one validated action against a driver. Throws DeviceActionError for
@@ -124,7 +171,7 @@ export async function performDeviceAction(
   }
   switch (action.action) {
     case "screenshot":
-      return toScreenshotResult(await driver.screenshot(), action.maxWidth);
+      return captureScreenshot(driver, action.maxWidth);
     case "tap":
       await driver.tap(action.x, action.y);
       return { ok: true };

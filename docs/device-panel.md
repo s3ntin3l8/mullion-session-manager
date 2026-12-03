@@ -459,8 +459,10 @@ deliberately a **separate** implementation from `PtyManager`/
   server can also send out-of-band **JSON text frames** on the same socket:
   `{"type":"error","message":string}` (a `getOrCreate()` failure, socket
   closed right after), `{"type":"exited"}` (the device process died, socket
-  closed right after), and `{"type":"clipboard", text}` (the device's own
-  clipboard changed — see "Clipboard and screenshots in the panel" below).
+  closed right after), `{"type":"clipboard", text}` (the device's own
+  clipboard changed — see "Clipboard and screenshots in the panel" below),
+  and `{"type":"secure","secure":boolean}` (the focused Android window's
+  capture protection changed).
   Client→server messages are JSON text frames, a `type`-discriminated union:
   `tap`/`touchDown`/`touchMove`/`touchUp`/`scroll` (all carry `x`/`y` plus
   `videoWidth`/`videoHeight` — the device's **video-pixel space**, see §1

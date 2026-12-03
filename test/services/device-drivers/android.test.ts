@@ -1,9 +1,20 @@
 import { describe, it, expect, vi } from "vitest";
+import type * as ChildProcess from "node:child_process";
+import { access, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { AndroidDriver } from "../../../src/services/device-drivers/android.js";
 import { performDeviceAction } from "../../../src/services/device-drivers/actions.js";
 import { parseDeviceInput } from "../../../src/services/device-drivers/input.js";
+import { parseSecureFocus } from "../../../src/services/device-drivers/secure-focus.js";
 import { DeviceActionError } from "../../../src/services/device-drivers/types.js";
 import type { Device } from "../../../src/services/device-manager.js";
+import { makeFilteredRgbPng, makePng } from "../../helpers/png.js";
+
+const execFile = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof ChildProcess>()),
+  execFile,
+}));
 
 // The Android driver is a lazy adapter over a Device; these cover the seam's
 // own logic (what it reads from the Device, when it refuses). The adb/scrcpy
@@ -105,6 +116,138 @@ describe("AndroidDriver", () => {
     await expect(driver.clipboard.set("a", false)).rejects.toThrow(
       /no live scrcpy control connection yet/,
     );
+  });
+});
+
+function windowDump(name: string) {
+  // Relevant lines from Android API 35 on Emulator 37.1.11.
+  return readFile(
+    new URL(`../../fixtures/android-secure-focus/${name}.txt`, import.meta.url),
+    "utf8",
+  );
+}
+
+describe("parseSecureFocus", () => {
+  it.each([
+    ["incognito", "secure"],
+    ["settings", "not-secure"],
+    ["asleep", "no-focus"],
+  ] as const)("reads the captured %s dump", async (name, state) => {
+    expect(parseSecureFocus(await windowDump(name))).toBe(state);
+  });
+
+  it("ignores a secure window other than the focused one", () => {
+    expect(
+      parseSecureFocus(`mCurrentFocus=Window{f0c05 u0 app/.Main}
+  Window #0 Window{f0c05 u0 app/.Main}:
+    mAttrs={(0,0)(fillxfill)
+  Window #1 Window{5ec00e u0 other/.Secure}:
+    mAttrs={(0,0)(fillxfill)
+      fl=SECURE`),
+    ).toBe("not-secure");
+  });
+});
+
+describe("performDeviceAction screenshot with Android secure focus", () => {
+  // Model visible status and three-button navigation bars covering 7% of the screen.
+  const black = makeFilteredRgbPng(
+    Array.from({ length: 100 }, (_, row) =>
+      Array.from({ length: 20 }, () => (row < 2 || row >= 95 ? [240, 240, 240] : [0, 0, 0])),
+    ),
+    Array<number>(100).fill(0),
+  );
+  const framebuffer = makePng(100, 1);
+
+  function liveDriver(kind: "emulator" | "physical", png: Buffer, dump: string) {
+    const spawnWaitText = vi.fn().mockResolvedValue(dump);
+    const device = fakeDevice({
+      toInfo: () => ({ kind, serial: kind === "emulator" ? "emulator-5556" : "phone" }),
+      adbConnection: {
+        subprocess: { noneProtocol: { spawnWait: vi.fn().mockResolvedValue(png), spawnWaitText } },
+      },
+    });
+    const driver = new AndroidDriver(device, { adbPath: "/sdk/adb", adbServerPort: 5038 });
+    return { driver, spawnWaitText };
+  }
+
+  it.each(["success", "console error", "missing PNG"])(
+    "cleans up the emulator screenshot directory (%s)",
+    async (outcome) => {
+      const { driver, spawnWaitText } = liveDriver(
+        "emulator",
+        black,
+        await windowDump("incognito"),
+      );
+      let directory = "";
+      execFile.mockImplementationOnce(
+        (
+          _file: string,
+          args: string[],
+          _options: unknown,
+          callback: (err: Error | null) => void,
+        ) => {
+          directory = args.at(-1)!;
+          if (outcome === "missing PNG") {
+            callback(null);
+            return;
+          }
+          void writeFile(join(directory, "Screenshot_20261203-143911.png"), framebuffer).then(
+            () => callback(outcome === "console error" ? new Error("console closed") : null),
+            callback,
+          );
+        },
+      );
+
+      const result = performDeviceAction(driver, { action: "screenshot" });
+      if (outcome !== "success") {
+        await expect(result).rejects.toThrow("emulator framebuffer capture failed");
+      } else {
+        await expect(result).resolves.toMatchObject({
+          screenshot: framebuffer.toString("base64"),
+          note: "captured from the emulator framebuffer: the focused window is FLAG_SECURE",
+        });
+      }
+      expect(spawnWaitText).toHaveBeenCalledExactlyOnceWith([
+        "'dumpsys'",
+        "'-t'",
+        "'1'",
+        "'window'",
+      ]);
+      expect(execFile).toHaveBeenLastCalledWith(
+        "/sdk/adb",
+        ["-P", "5038", "-s", "emulator-5556", "emu", "screenrecord", "screenshot", directory],
+        { timeout: 5000 },
+        expect.any(Function),
+      );
+      await expect(access(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it("returns the black capture with a note on physical devices", async () => {
+    const { driver, spawnWaitText } = liveDriver("physical", black, await windowDump("incognito"));
+    const hostCapture = vi.spyOn(driver, "emulatorScreenshot");
+    await expect(performDeviceAction(driver, { action: "screenshot" })).resolves.toMatchObject({
+      screenshot: black.toString("base64"),
+      note: "This screen is protected from capture (FLAG_SECURE) — press Back or use the device itself",
+    });
+    expect(spawnWaitText).toHaveBeenCalledTimes(1);
+    expect(hostCapture).not.toHaveBeenCalled();
+  });
+
+  it.each(["settings", "asleep"])("returns the capture unchanged for %s", async (name) => {
+    const { driver, spawnWaitText } = liveDriver("emulator", black, await windowDump(name));
+    const result = await performDeviceAction(driver, { action: "screenshot" });
+    expect(result).toMatchObject({ screenshot: black.toString("base64") });
+    expect(result).not.toHaveProperty("note");
+    expect(spawnWaitText).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips dumpsys for a capture with visible content", async () => {
+    const { driver, spawnWaitText } = liveDriver("emulator", framebuffer, "");
+    const result = await performDeviceAction(driver, { action: "screenshot" });
+    expect(result).toMatchObject({ screenshot: framebuffer.toString("base64") });
+    expect(result).not.toHaveProperty("note");
+    expect(spawnWaitText).not.toHaveBeenCalled();
   });
 });
 

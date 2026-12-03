@@ -126,6 +126,73 @@ describe("device route (/ws/device/:deviceId)", () => {
       process.env.DEVICE_ENABLED = "true";
     });
 
+    it("shares the secure-focus poll, reports changes, and stops on last close or device exit", async () => {
+      const app = await buildTestAppOnPlatform("linux");
+      vi.useFakeTimers();
+      try {
+        const secure = [
+          "mCurrentFocus=Window{abc u0 app/.Main}",
+          "Window #0 Window{abc u0 app/.Main}:",
+          "  fl=SECURE",
+        ].join("\n");
+        const dump = vi.fn().mockResolvedValue(secure);
+        const exits = new Set<() => void>();
+        vi.spyOn(app.device, "getOrCreate").mockResolvedValue({
+          isAlive: true,
+          adbConnection: { subprocess: { noneProtocol: { spawnWaitText: dump } } },
+          onVideoPacket: () => () => {},
+          onClipboard: () => () => {},
+          onExit: (listener: () => void) => {
+            exits.add(listener);
+            return () => exits.delete(listener);
+          },
+        } as any);
+        const params: AttachDeviceParams = {
+          deviceId: 1,
+          kind: "emulator",
+          avdName: "dev35",
+          serial: null,
+          label: null,
+          port: null,
+        };
+        const first = new MockWebSocket();
+        const second = new MockWebSocket();
+        const messages = (socket: MockWebSocket) =>
+          socket.sentMessages.map(({ data }) => JSON.parse(data as string));
+        await attachSocketToDevice(app, first as any, params);
+        await vi.advanceTimersByTimeAsync(0);
+        await attachSocketToDevice(app, second as any, params);
+        expect(dump).toHaveBeenCalledTimes(1);
+        expect(messages(first)).toEqual([{ type: "secure", secure: true }]);
+        expect(messages(second)).toEqual(messages(first));
+
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(dump).toHaveBeenCalledTimes(2);
+        expect(messages(second)).toHaveLength(1);
+        first.close();
+        dump.mockResolvedValue("mCurrentFocus=null");
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(messages(first)).toHaveLength(1);
+        expect(messages(second).at(-1)).toEqual({ type: "secure", secure: false });
+        second.close();
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(dump).toHaveBeenCalledTimes(3);
+
+        const third = new MockWebSocket();
+        await attachSocketToDevice(app, third as any, params);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(messages(third)).toEqual([]);
+        for (const exit of exits) exit();
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(messages(third)).toEqual([{ type: "exited" }]);
+        expect(dump).toHaveBeenCalledTimes(4);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+        await app.close();
+      }
+    });
+
     it("sends error and closes socket when getOrCreate rejects", async () => {
       const app = await buildTestAppOnPlatform("linux");
       vi.spyOn(app.device, "getOrCreate").mockRejectedValueOnce(new Error("Scope dead"));

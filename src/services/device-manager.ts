@@ -159,9 +159,8 @@ export interface DeviceManagerOptions {
    * emulator is unsupported there for a structural reason.
    */
   capabilities?: ReadonlySet<DeviceCapability>;
-  /** Absolute path to the `adb` binary — used only for one idempotent
-   * `adb start-server` call at construction; every other operation talks to
-   * the running server directly over TCP. */
+  /** Absolute path to `adb` for starting the server and capturing the
+   * emulator's host framebuffer. Other operations use the TCP client. */
   adbPath: string;
   adbServerPort: number;
   emulatorPath: string;
@@ -1463,6 +1462,17 @@ export class DeviceManager {
     return this.devices.get(id) ?? this.iosDevices.get(id);
   }
 
+  private readonly androidDrivers = new WeakMap<Device, AndroidDriver>();
+
+  private androidDriver(device: Device): AndroidDriver {
+    let driver = this.androidDrivers.get(device);
+    if (!driver) {
+      driver = new AndroidDriver(device, this.opts);
+      this.androidDrivers.set(device, driver);
+    }
+    return driver;
+  }
+
   /** The platform-neutral handle on a live device: what routes/device.ts and
    * routes/devices.ts talk to, so neither imports adb/scrcpy types. Two engines
    * sit behind it: an Android `Device` (adb/scrcpy, wrapped in `AndroidDriver`)
@@ -1473,13 +1483,13 @@ export class DeviceManager {
     const ios = this.iosDevices.get(id);
     if (ios) return ios.driver;
     const device = this.devices.get(id);
-    return device ? new AndroidDriver(device) : undefined;
+    return device ? this.androidDriver(device) : undefined;
   }
 
   /** `getOrCreate` that returns the driver (see `getDriver`). */
   async getOrCreateDriver(opts: DeviceSpawnOptions): Promise<DeviceDriver> {
     const device = await this.getOrCreate(opts);
-    return device instanceof IosDevice ? device.driver : new AndroidDriver(device);
+    return device instanceof IosDevice ? device.driver : this.androidDriver(device);
   }
 
   list(): DeviceInfo[] {

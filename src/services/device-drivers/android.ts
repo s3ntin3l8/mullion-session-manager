@@ -1,3 +1,8 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { AndroidKeyEventAction } from "@yume-chan/scrcpy";
 import { AndroidMotionEventAction, AndroidMotionEventButton } from "@yume-chan/scrcpy";
 import type {
@@ -9,6 +14,7 @@ import type { Adb } from "@yume-chan/adb";
 import { CLIPBOARD_MAX_BYTES } from "../device-defaults.js";
 import { pngDimensions } from "../screenshot-image.js";
 import { isOpenableUrl } from "./actions.js";
+import { parseSecureFocus } from "./secure-focus.js";
 import {
   DeviceActionError,
   type DeviceActionName,
@@ -100,8 +106,7 @@ export interface AndroidDeviceHandle {
 /** The Android implementation of DeviceDriver: a thin adapter over a live
  * `Device` (adb + scrcpy, device-manager.ts). It holds no state of its own and
  * reads the Device's connections lazily, so it stays correct across the
- * Device's boot sequence (adb first, scrcpy control a little later). Cheap to
- * construct — DeviceManager.getDriver makes one per call.
+ * Device's boot sequence (adb first, scrcpy control a little later).
  *
  * Two deliberately separate paths, as before the seam existed: live input
  * (`input`) drives the scrcpy control channel for low latency while a panel
@@ -110,7 +115,10 @@ export interface AndroidDeviceHandle {
 export class AndroidDriver implements DeviceDriver {
   readonly platform: DevicePlatform = "android";
 
-  constructor(private readonly device: AndroidDeviceHandle) {}
+  constructor(
+    private readonly device: AndroidDeviceHandle,
+    private readonly adbConsole?: { adbPath: string; adbServerPort: number },
+  ) {}
 
   get id(): string {
     return this.device.id;
@@ -319,6 +327,37 @@ export class AndroidDriver implements DeviceDriver {
       throw new DeviceActionError(502, "screencap returned a PNG with no readable header");
     }
     return image;
+  }
+
+  async secureFocus(): Promise<boolean> {
+    const dump = await this.shell().spawnWaitText(shellExecArgv(["dumpsys", "-t", "1", "window"]));
+    return parseSecureFocus(dump) === "secure";
+  }
+
+  async emulatorScreenshot(): Promise<Uint8Array> {
+    const { kind, serial } = this.toInfo();
+    if (kind !== "emulator" || !serial || !this.adbConsole) {
+      throw new DeviceActionError(409, "emulator framebuffer capture is unavailable");
+    }
+    const { adbPath, adbServerPort } = this.adbConsole;
+    const directory = await mkdtemp(join(tmpdir(), "mullion-emulator-"));
+    try {
+      await promisify(execFile)(
+        adbPath,
+        ["-P", String(adbServerPort), "-s", serial, "emu", "screenrecord", "screenshot", directory],
+        { timeout: 5000 },
+      );
+      const files = await readdir(directory, { withFileTypes: true });
+      const screenshots = files.filter((file) => file.isFile() && file.name.endsWith(".png"));
+      if (screenshots.length !== 1) {
+        throw new Error("expected one PNG in the emulator screenshot directory");
+      }
+      return await readFile(join(directory, screenshots[0].name));
+    } catch (error) {
+      throw new DeviceActionError(502, "emulator framebuffer capture failed", { cause: error });
+    } finally {
+      await rm(directory, { force: true, recursive: true });
+    }
   }
 
   async tap(x: number, y: number): Promise<void> {

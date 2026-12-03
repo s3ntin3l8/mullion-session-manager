@@ -136,6 +136,7 @@ export type DeviceActionResult =
       height: number;
       nativeWidth: number;
       nativeHeight: number;
+      note?: string;
     }
   | { ok: true }
   | { logcat: string }
@@ -148,8 +149,9 @@ export class DeviceActionError extends Error {
   constructor(
     readonly statusCode: number,
     message: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = "DeviceActionError";
   }
 }
@@ -182,6 +184,10 @@ export interface DeviceDriver {
   // One-shot action primitives. Each throws DeviceActionError for a
   // condition with a clear status (no live connection, bad screenshot, …).
   screenshot(): Promise<Uint8Array>;
+  /** Android window state, shared by one-shot captures and the live panel. */
+  secureFocus?(): Promise<boolean>;
+  /** Host framebuffer capture for an Android emulator. */
+  emulatorScreenshot?(): Promise<Uint8Array>;
   tap(x: number, y: number): Promise<void>;
   swipe(x1: number, y1: number, x2: number, y2: number, durationMs?: number): Promise<void>;
   text(text: string): Promise<void>;

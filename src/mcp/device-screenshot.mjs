@@ -20,7 +20,7 @@ function screenshotResult(r) {
   return {
     content: [
       { type: "image", mimeType: r.mimeType ?? "image/png", data: r.screenshot },
-      { type: "text", text },
+      { type: "text", text: r.note ? `${text}\n${r.note}` : text },
     ],
   };
 }

@@ -158,7 +158,11 @@ export function boxDownscale(src: Pixels, width: number, height: number): Pixels
  * downscaled to `maxWidth` (aspect preserved) and JPEG-encoded. A PNG this
  * decoder does not handle (16-bit, palette, interlaced) falls back to native.
  */
-export function shapeScreenshot(png: Uint8Array, maxWidth: number | undefined): ScreenshotImage {
+export function shapeScreenshot(
+  png: Uint8Array,
+  maxWidth: number | undefined,
+  decoded?: Pixels | null,
+): ScreenshotImage {
   const dims = pngDimensions(png);
   if (!dims) throw new Error("not a PNG");
   const native: ScreenshotImage = {
@@ -170,7 +174,7 @@ export function shapeScreenshot(png: Uint8Array, maxWidth: number | undefined): 
     nativeHeight: dims.height,
   };
   if (!maxWidth || maxWidth <= 0 || maxWidth >= dims.width) return native;
-  const decoded = decodePng(png);
+  if (decoded === undefined) decoded = decodePng(png);
   if (!decoded) return native;
   const width = Math.max(1, Math.floor(maxWidth));
   const height = Math.max(1, Math.round((dims.height * width) / dims.width));
