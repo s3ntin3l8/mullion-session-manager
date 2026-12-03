@@ -93,6 +93,10 @@ export const createDevicesSlice: StateCreator<DashboardState, [], [], DevicesSli
     // read by the pairing flow (PairDeviceFlow) while it is open.
     listDiscovered: (hostId) => api.listDiscoveredDevices(hostId),
 
+    // A phone paired by QR code (#3745) was created server-side by the
+    // session, not by a mutation here: run the same refresh a mutation does.
+    notePhonePaired: () => refreshAfterMutation(),
+
     pairAndConnect: async (body) => {
       // A failed `adb connect` still comes back 201 (the row's own
       // `live.status`/`error` reports it), and every error response has

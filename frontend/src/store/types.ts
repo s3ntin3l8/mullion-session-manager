@@ -708,6 +708,9 @@ export interface DevicesSlice {
   // Atomic pair + connect + insert (issue #1378), the physical-device
   // counterpart to createDevice.
   pairAndConnect: (body: PairAndConnectBody) => Promise<Device>;
+  // A QR pairing session created a device (#3745): refresh the list as a
+  // mutation here would, so the new row shows without waiting for a poll.
+  notePhonePaired: () => void;
   // Makes sure a device is running: flips a stopped row back to "active"
   // and spawns/reconnects/reattaches behind it (POST /api/devices/:id/start).
   startDevice: (id: number) => Promise<Device>;

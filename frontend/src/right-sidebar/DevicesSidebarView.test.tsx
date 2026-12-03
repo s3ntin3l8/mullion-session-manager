@@ -41,6 +41,10 @@ describe("DevicesSidebarView (#3012)", () => {
     const { fetchMock } = mockFetch({
       "GET /api/devices": () => jsonResponse(200, db),
       "GET /api/devices/hosts": () => jsonResponse(200, []),
+      // No phone discovery here: the flow falls back from the QR tab to the
+      // pairing code (#3745), which these tests drive.
+      "POST /api/devices/qr-pairing": () =>
+        jsonResponse(400, { message: "QR pairing needs phone discovery on this host" }),
       "GET /api/devices/discovered": () =>
         jsonResponse(200, [
           {

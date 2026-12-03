@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { useDashboardStore } from "../store/index.js";
 import { ApiError } from "../api/index.js";
@@ -8,6 +8,7 @@ import { usePolling } from "../hooks/usePolling.js";
 import { useDeviceHosts } from "../hooks/useDeviceHosts.js";
 import { Dropdown, SecondaryButton } from "../ui/primitives.js";
 import { ErrorText } from "../ui/ErrorText.js";
+import { QrPairingTab } from "./QrPairingTab.js";
 
 // A UI-side cadence only: the backend's discovery cache is updated by mDNS
 // events as they arrive (src/services/device-discovery.ts), so this just
@@ -64,12 +65,16 @@ export function PairDeviceFlow({
   onDone,
   onCancel,
   ownPhone = false,
+  initialTab,
 }: {
   /** A successful pair-and-connect, with the device it created. */
   onDone: (device: Device) => void;
   onCancel: () => void;
   /** The dashboard runs on the phone being paired: show how to read the code. */
   ownPhone?: boolean;
+  /** The tab to open on. Default: QR code, or the pairing code when
+   * `ownPhone` (a phone cannot scan its own screen). */
+  initialTab?: "qr" | "code";
 }) {
   // The hosts that can run devices; a host picker appears when more than one
   // can pair a phone. The same read as Settings → Devices.
@@ -78,7 +83,12 @@ export function PairDeviceFlow({
   // focus comes here rather than falling to <body>.
   const rootRef = useRef<HTMLElement>(null);
   useEffect(() => rootRef.current?.focus({ preventScroll: true }), []);
+  // QR code first (#3745), unless the dashboard IS the phone: it cannot scan
+  // its own screen. A session that cannot start falls back to the code tab.
+  const [tab, setTab] = useState<"qr" | "code">(initialTab ?? (ownPhone ? "code" : "qr"));
+  const [qrUnavailable, setQrUnavailable] = useState<string | null>(null);
   const listDiscovered = useDashboardStore((s) => s.listDiscovered);
+  const notePhonePaired = useDashboardStore((s) => s.notePhonePaired);
   const pairAndConnect = useDashboardStore((s) => s.pairAndConnect);
 
   const [chosenHostId, setHostId] = useState(LOCAL_HOST_ID);
@@ -110,13 +120,16 @@ export function PairDeviceFlow({
   const [setupOpen, setSetupOpen] = useState(true);
   const [setupForPairable, setSetupForPairable] = useState(false);
 
+  // The code tab's scan, and its timeout, run from the first time the tab shows.
+  const codeShown = tab === "code";
   useEffect(() => {
+    if (!codeShown) return;
     const id = setTimeout(() => {
       setScanTimedOut(true);
       if (pairableCountRef.current === 0) setManualChoice((prev) => prev ?? true);
     }, DISCOVERY_TIMEOUT_MS);
     return () => clearTimeout(id);
-  }, []);
+  }, [codeShown]);
 
   // Every host stays listed so the picker is honest about the primary; one
   // that can't pair a phone is shown disabled.
@@ -182,7 +195,7 @@ export function PairDeviceFlow({
     DISCOVERY_POLL_MS,
     // Waits for the hosts, so a primary that cannot pair is never scanned
     // while the host that can is still being read. A failed read settles on [].
-    { enabled: !submitting && deviceHosts !== null, deps: [hostId] },
+    { enabled: codeShown && !submitting && deviceHosts !== null, deps: [hostId] },
   );
 
   const showHostPicker = hostOptions.length > 1;
@@ -191,6 +204,8 @@ export function PairDeviceFlow({
     setHostPicked(true);
     if (next === hostId) return;
     setHostId(next);
+    // Another host may pair by QR code where this one could not.
+    setQrUnavailable(null);
     // Nothing scanned on the old host applies to the new one.
     setDiscovered([]);
     setDiscoverError(null);
@@ -284,6 +299,35 @@ export function PairDeviceFlow({
       .finally(() => setSubmitting(false));
   };
 
+  // The setup steps sit under either tab; step 4 follows the tab.
+  const setup = (
+    <details className="pair-device-setup" open={setupOpen}>
+      <summary onClick={toggleSetup}>Set up your phone</summary>
+      <ol>
+        <li>Same Wi-Fi as {hostName}.</li>
+        <li>Settings → About phone → tap Build number 7 times (turns on Developer options).</li>
+        <li>Developer options → Wireless debugging → on.</li>
+        <li>
+          {tab === "qr"
+            ? "Pair device with QR code → scan the code above."
+            : "Pair device with pairing code → enter the 6-digit code here."}
+        </li>
+      </ol>
+    </details>
+  );
+
+  const onQrConnected = useCallback(
+    (device: Device) => {
+      notePhonePaired();
+      onDone(device);
+    },
+    [notePhonePaired, onDone],
+  );
+  const onQrStartFailed = useCallback((message: string) => {
+    setQrUnavailable(message);
+    setTab("code");
+  }, []);
+
   const onEnter = (e: KeyboardEvent) => {
     if (e.key === "Enter") submit();
   };
@@ -311,152 +355,203 @@ export function PairDeviceFlow({
             </span>
           </div>
         )}
-        <div className="create-modal-field">
-          <span className="create-modal-field-label">Nearby devices</span>
-          {discoverError !== null && <ErrorText>{discoverError}</ErrorText>}
-          {discovered.length === 0 && discoverError === null && !scanTimedOut && (
-            <div className="settings-readonly-value">Looking for nearby devices…</div>
-          )}
-          {discovered.length === 0 && discoverError === null && scanTimedOut && (
-            <span className="create-modal-field-hint">
-              No devices found yet — still looking. Make sure the phone is on the same network, or
-              pair manually below.
-            </span>
-          )}
-          {discovered.length > 0 && (
-            <div role="radiogroup" aria-label="Nearby devices" className="settings-list">
-              {discovered.map((entry) => {
-                const canPair = entry.pairingAddress !== undefined;
-                return (
-                  <label
-                    key={entry.id}
-                    className={`settings-list-row${canPair ? "" : " unavailable"}`}
-                    style={{ cursor: canPair ? "pointer" : "default" }}
+        <div className="pair-device-tabs" role="tablist" aria-label="How to pair">
+          <button
+            type="button"
+            role="tab"
+            id="pair-tab-qr"
+            aria-selected={tab === "qr"}
+            aria-controls="pair-panel"
+            className={tab === "qr" ? "active" : undefined}
+            onClick={() => setTab("qr")}
+            disabled={submitting || qrUnavailable !== null}
+            title={qrUnavailable ?? undefined}
+          >
+            QR code
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="pair-tab-code"
+            aria-selected={tab === "code"}
+            aria-controls="pair-panel"
+            className={tab === "code" ? "active" : undefined}
+            onClick={() => setTab("code")}
+          >
+            Pairing code
+          </button>
+        </div>
+        {qrUnavailable !== null && tab === "code" && (
+          <div className="settings-footer-note pair-device-qr-unavailable" role="note">
+            QR pairing isn't available here: {qrUnavailable}
+          </div>
+        )}
+        <div
+          id="pair-panel"
+          role="tabpanel"
+          aria-labelledby={tab === "qr" ? "pair-tab-qr" : "pair-tab-code"}
+          className="pair-device-panel"
+        >
+          {tab === "qr" ? (
+            <>
+              <QrPairingTab
+                hostId={hostId}
+                ready={deviceHosts !== null}
+                onConnected={onQrConnected}
+                onStartFailed={onQrStartFailed}
+                onUseCode={() => setTab("code")}
+              />
+              {setup}
+            </>
+          ) : (
+            <>
+              <div className="create-modal-field">
+                <span className="create-modal-field-label">Nearby devices</span>
+                {discoverError !== null && <ErrorText>{discoverError}</ErrorText>}
+                {discovered.length === 0 && discoverError === null && !scanTimedOut && (
+                  <div className="settings-readonly-value">Looking for nearby devices…</div>
+                )}
+                {discovered.length === 0 && discoverError === null && scanTimedOut && (
+                  <span className="create-modal-field-hint">
+                    No devices found yet — still looking. Make sure the phone is on the same
+                    network, or pair manually below.
+                  </span>
+                )}
+                {discovered.length > 0 && (
+                  <div role="radiogroup" aria-label="Nearby devices" className="settings-list">
+                    {discovered.map((entry) => {
+                      const canPair = entry.pairingAddress !== undefined;
+                      return (
+                        <label
+                          key={entry.id}
+                          className={`settings-list-row${canPair ? "" : " unavailable"}`}
+                          style={{ cursor: canPair ? "pointer" : "default" }}
+                        >
+                          <input
+                            type="radio"
+                            name="discovered-device"
+                            checked={mode === "discovery" && selected?.id === entry.id}
+                            disabled={!canPair || submitting}
+                            onChange={() => select(entry)}
+                          />
+                          <span className="settings-list-row-title">
+                            {describeDiscovered(entry)}
+                          </span>
+                          {!canPair && (
+                            <span className="settings-list-row-subtitle">
+                              Open “Pair device with pairing code” on the phone
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              {setup}
+
+              <div>
+                <SecondaryButton onClick={toggleManual} disabled={submitting}>
+                  {manualOpen ? "Hide manual pairing" : "Pair manually"}
+                </SecondaryButton>
+              </div>
+
+              {mode === "manual" && (
+                <>
+                  <Field
+                    label="Pairing address"
+                    hint="From the Pair device with pairing code dialog — host:port."
                   >
                     <input
-                      type="radio"
-                      name="discovered-device"
-                      checked={mode === "discovery" && selected?.id === entry.id}
-                      disabled={!canPair || submitting}
-                      onChange={() => select(entry)}
+                      className="mono"
+                      placeholder="192.168.1.23:41234"
+                      value={pairingAddress}
+                      onChange={(e) => setPairingAddress(e.target.value)}
+                      onKeyDown={onEnter}
                     />
-                    <span className="settings-list-row-title">{describeDiscovered(entry)}</span>
-                    {!canPair && (
-                      <span className="settings-list-row-subtitle">
-                        Open “Pair device with pairing code” on the phone
-                      </span>
-                    )}
-                  </label>
-                );
-              })}
-            </div>
+                  </Field>
+                  <Field
+                    label="Device address"
+                    hint="A DIFFERENT port than pairing — shown at the top of the Wireless debugging screen."
+                  >
+                    <input
+                      className="mono"
+                      placeholder="192.168.1.23:37251"
+                      value={connectAddress}
+                      onChange={(e) => setConnectAddress(e.target.value)}
+                      onKeyDown={onEnter}
+                    />
+                  </Field>
+                </>
+              )}
+
+              {mode === "discovery" && selected && selected.connectAddress === undefined && (
+                <Field
+                  label="Device address"
+                  hint="This phone hasn't advertised its connect port — enter the host:port shown at the top of its Wireless debugging screen."
+                >
+                  <input
+                    className="mono"
+                    placeholder="192.168.1.23:37251"
+                    value={connectAddress}
+                    onChange={(e) => setConnectAddress(e.target.value)}
+                    onKeyDown={onEnter}
+                  />
+                </Field>
+              )}
+
+              {mode !== null && (
+                <>
+                  <Field label="Pairing code" hint="The 6-digit code shown on the phone.">
+                    <input
+                      className="mono"
+                      placeholder="123456"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={pairingCode}
+                      onChange={(e) => setPairingCode(e.target.value.replace(/\D/g, ""))}
+                      onKeyDown={onEnter}
+                    />
+                  </Field>
+                  <Field label="Name" hint="Optional — falls back to the device address.">
+                    <input
+                      placeholder="My Pixel"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      onKeyDown={onEnter}
+                    />
+                  </Field>
+                </>
+              )}
+
+              {error && <ErrorText>{error}</ErrorText>}
+            </>
           )}
         </div>
-        <details className="pair-device-setup" open={setupOpen}>
-          <summary onClick={toggleSetup}>Set up your phone</summary>
-          <ol>
-            <li>Same Wi-Fi as {hostName}.</li>
-            <li>Settings → About phone → tap Build number 7 times (turns on Developer options).</li>
-            <li>Developer options → Wireless debugging → on.</li>
-            <li>Pair device with pairing code → enter the 6-digit code here.</li>
-          </ol>
-        </details>
-
-        <div>
-          <SecondaryButton onClick={toggleManual} disabled={submitting}>
-            {manualOpen ? "Hide manual pairing" : "Pair manually"}
-          </SecondaryButton>
-        </div>
-
-        {mode === "manual" && (
-          <>
-            <Field
-              label="Pairing address"
-              hint="From the Pair device with pairing code dialog — host:port."
-            >
-              <input
-                className="mono"
-                placeholder="192.168.1.23:41234"
-                value={pairingAddress}
-                onChange={(e) => setPairingAddress(e.target.value)}
-                onKeyDown={onEnter}
-              />
-            </Field>
-            <Field
-              label="Device address"
-              hint="A DIFFERENT port than pairing — shown at the top of the Wireless debugging screen."
-            >
-              <input
-                className="mono"
-                placeholder="192.168.1.23:37251"
-                value={connectAddress}
-                onChange={(e) => setConnectAddress(e.target.value)}
-                onKeyDown={onEnter}
-              />
-            </Field>
-          </>
-        )}
-
-        {mode === "discovery" && selected && selected.connectAddress === undefined && (
-          <Field
-            label="Device address"
-            hint="This phone hasn't advertised its connect port — enter the host:port shown at the top of its Wireless debugging screen."
-          >
-            <input
-              className="mono"
-              placeholder="192.168.1.23:37251"
-              value={connectAddress}
-              onChange={(e) => setConnectAddress(e.target.value)}
-              onKeyDown={onEnter}
-            />
-          </Field>
-        )}
-
-        {mode !== null && (
-          <>
-            <Field label="Pairing code" hint="The 6-digit code shown on the phone.">
-              <input
-                className="mono"
-                placeholder="123456"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                value={pairingCode}
-                onChange={(e) => setPairingCode(e.target.value.replace(/\D/g, ""))}
-                onKeyDown={onEnter}
-              />
-            </Field>
-            <Field label="Name" hint="Optional — falls back to the device address.">
-              <input
-                placeholder="My Pixel"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={onEnter}
-              />
-            </Field>
-          </>
-        )}
-
-        {error && <ErrorText>{error}</ErrorText>}
       </div>
 
       <div className="create-modal-footer">
         <span className="create-modal-footer-hint">
-          {mode === null
-            ? "Pick a device above, or pair manually."
-            : "Pairs and connects in one step."}
+          {tab === "qr"
+            ? "Pairing starts when the phone scans the code."
+            : mode === null
+              ? "Pick a device above, or pair manually."
+              : "Pairs and connects in one step."}
         </span>
         <button type="button" className="create-modal-cancel" onClick={onCancel}>
           Cancel
         </button>
-        <button
-          type="button"
-          className="create-modal-submit"
-          onClick={submit}
-          disabled={!canSubmit}
-        >
-          {submitting ? "Pairing…" : "Pair & Connect"}
-        </button>
+        {tab === "code" && (
+          <button
+            type="button"
+            className="create-modal-submit"
+            onClick={submit}
+            disabled={!canSubmit}
+          >
+            {submitting ? "Pairing…" : "Pair & Connect"}
+          </button>
+        )}
       </div>
     </section>
   );

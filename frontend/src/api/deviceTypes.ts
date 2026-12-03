@@ -14,7 +14,10 @@ export type {
   SimulatorRuntime,
   SimulatorCatalog,
   IosSimulator,
+  QrPairingState,
+  QrPairingStartResponse,
 } from "../../../src/shared/types.js";
+import type { QrPairingStatusResponse } from "../../../src/shared/types.js";
 
 export interface Device {
   id: number;
@@ -61,3 +64,7 @@ export interface CreateSimulatorBody {
   runtimeId: string;
   hostId?: string;
 }
+
+// GET /api/devices/qr-pairing/:sessionId's answer (#3745), with the device a
+// connected session created typed as the dashboard's own Device.
+export type QrPairingStatus = QrPairingStatusResponse<Device>;
