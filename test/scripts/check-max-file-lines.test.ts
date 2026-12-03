@@ -510,6 +510,50 @@ describe("check-max-file-lines.mjs: the repository's own baseline", () => {
     }
   });
 
+  // A pin is the post-split size of a file that was split, and it is what
+  // keeps that file from growing back toward its pre-split size — so a pin
+  // above the file's current size is a stale pin, and the guard says so
+  // ("Lower the pins entry ... to the file's new size").
+  it("pins every file at or below the size it is at now", () => {
+    const baseline = JSON.parse(fs.readFileSync(BASELINE, "utf8")) as {
+      pins?: Record<string, number>;
+    };
+    for (const [file, size] of Object.entries(baseline.pins ?? {})) {
+      const full = path.join(REPO_ROOT, file);
+      // A pin whose file is gone is a stale entry the guard reports as
+      // removable, not a crash — so the check names it instead of throwing a
+      // bare ENOENT.
+      expect(fs.existsSync(full), `${file} is pinned but has no file`).toBe(true);
+      const current = countFileLines(fs.readFileSync(full, "utf8"), file);
+      expect(size, `${file} is pinned above its current size`).toBeLessThanOrEqual(current.code);
+    }
+  });
+
+  // #3729's decision, recorded so it is not re-litigated by the next reader:
+  // the two split TEST files that fell under the global ceiling when their
+  // ceilings were lowered are pinned, and the two PRODUCTION files that fell
+  // under it the same way are not.
+  //
+  // Pinning a test file costs nothing, because after a split the new suite
+  // goes in a SIBLING file (`frontend/src/unified-board/`,
+  // `test/routes/hosts-*.test.ts`) — a frozen parent is the convention. A
+  // pin on a production file would refuse ANY growth, and `api/types.ts` and
+  // `CommandPalette.tsx` are live surfaces whose ordinary growth is the
+  // feature work itself, so pinning them would mean a pin raise per feature.
+  it("pins the split test files that fell under the ceiling, and not the production ones", () => {
+    const baseline = JSON.parse(fs.readFileSync(BASELINE, "utf8")) as {
+      files: Record<string, number>;
+      pins?: Record<string, number>;
+    };
+    const pins = baseline.pins ?? {};
+    expect(pins["frontend/src/UnifiedBoard.test.tsx"]).toBeDefined();
+    expect(pins["test/routes/hosts.test.ts"]).toBeDefined();
+    expect(baseline.files["frontend/src/api/types.ts"]).toBeDefined();
+    expect(baseline.files["frontend/src/CommandPalette.tsx"]).toBeDefined();
+    expect(pins["frontend/src/api/types.ts"]).toBeUndefined();
+    expect(pins["frontend/src/CommandPalette.tsx"]).toBeUndefined();
+  });
+
   // The baseline is a SNAPSHOT, so it drifts from the tree as soon as anyone
   // edits one of the files it names — and `main` edits these files all the
   // time. Asserting that the snapshot still matches the tree exactly would
