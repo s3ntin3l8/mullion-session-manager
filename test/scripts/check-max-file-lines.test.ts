@@ -519,7 +519,12 @@ describe("check-max-file-lines.mjs: the repository's own baseline", () => {
       pins?: Record<string, number>;
     };
     for (const [file, size] of Object.entries(baseline.pins ?? {})) {
-      const current = countFileLines(fs.readFileSync(path.join(REPO_ROOT, file), "utf8"), file);
+      const full = path.join(REPO_ROOT, file);
+      // A pin whose file is gone is a stale entry the guard reports as
+      // removable, not a crash — so the check names it instead of throwing a
+      // bare ENOENT.
+      expect(fs.existsSync(full), `${file} is pinned but has no file`).toBe(true);
+      const current = countFileLines(fs.readFileSync(full, "utf8"), file);
       expect(size, `${file} is pinned above its current size`).toBeLessThanOrEqual(current.code);
     }
   });
