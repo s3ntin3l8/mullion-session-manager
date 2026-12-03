@@ -509,6 +509,13 @@
 .emulator-create-flow .create-modal-cancel {
   margin-left: auto;
 }
+/* The dropdowns span the field, as the text inputs do (the closed field's
+   own width is its longest option otherwise, short of its chevron). */
+.emulator-create-flow .settings-dropdown,
+.emulator-create-flow .settings-dropdown .ui-dropdown-field {
+  width: 100%;
+  min-width: 0;
+}
 .emulator-create-more {
   border: 1px solid var(--border-soft);
   border-radius: 8px;
