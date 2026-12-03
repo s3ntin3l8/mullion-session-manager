@@ -517,23 +517,23 @@ Every finding above is a tracked issue, attached as a sub-issue to
 `refactor(sessions): code health — the 2026-12 audit's splits` — the epic this
 audit's backlog lives under. None of them is a footnote.
 
-| Finding                                              | Severity | Issue                                                                     | Epic                                                                            |
-| ---------------------------------------------------- | -------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| F1 — the reconciler's sweep modules                  | P1       | [#3686](https://github.com/s3ntin3l8/mullion-session-manager/issues/3686) | #3713                                                                           |
-| F1 — the CLI's per-command modules                   | P1       | [#3688](https://github.com/s3ntin3l8/mullion-session-manager/issues/3688) | #3713                                                                           |
-| F1 — the MCP tool modules                            | P1       | [#3689](https://github.com/s3ntin3l8/mullion-session-manager/issues/3689) | #3713                                                                           |
-| F1 — the remaining route blocks out of `projects.ts` | P1       | [#3690](https://github.com/s3ntin3l8/mullion-session-manager/issues/3690) | #3713                                                                           |
-| F2 — the CLI's test file                             | P1       | [#3700](https://github.com/s3ntin3l8/mullion-session-manager/issues/3700) | #3713                                                                           |
-| F2 — the projects route test file                    | P1       | [#3701](https://github.com/s3ntin3l8/mullion-session-manager/issues/3701) | #3713                                                                           |
-| F2 — the task test files                             | P1       | [#3702](https://github.com/s3ntin3l8/mullion-session-manager/issues/3702) | #3713                                                                           |
-| F2 — the GitHub test files                           | P1       | [#3703](https://github.com/s3ntin3l8/mullion-session-manager/issues/3703) | #3713                                                                           |
-| F2 — the hook test files                             | P1       | [#3704](https://github.com/s3ntin3l8/mullion-session-manager/issues/3704) | #3713                                                                           |
-| F2 — the remaining backend test files                | P1       | [#3705](https://github.com/s3ntin3l8/mullion-session-manager/issues/3705) | #3713                                                                           |
-| F3 — the stale baseline ceilings                     | P1       | [#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) | fixed → [#3728](https://github.com/s3ntin3l8/mullion-session-manager/pull/3728) |
-| F4 — the path-safety guard                           | P2       | [#3691](https://github.com/s3ntin3l8/mullion-session-manager/issues/3691) | fixed → #3691                                                                   |
-| F5 — the git-invocation contract                     | P2       | [#3692](https://github.com/s3ntin3l8/mullion-session-manager/issues/3692) | #3713                                                                           |
-| F6 — the duplicated cross-cutting helpers            | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #3713                                                                           |
-| F7 — the config reads outside the config module      | P0       | [#3708](https://github.com/s3ntin3l8/mullion-session-manager/issues/3708) | fixed → [#3720](https://github.com/s3ntin3l8/mullion-session-manager/pull/3720) |
+| Finding                                              | Severity | Issue                                                                     | Epic                                                                                                                                                     |
+| ---------------------------------------------------- | -------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| F1 — the reconciler's sweep modules                  | P1       | [#3686](https://github.com/s3ntin3l8/mullion-session-manager/issues/3686) | #3713                                                                                                                                                    |
+| F1 — the CLI's per-command modules                   | P1       | [#3688](https://github.com/s3ntin3l8/mullion-session-manager/issues/3688) | #3713                                                                                                                                                    |
+| F1 — the MCP tool modules                            | P1       | [#3689](https://github.com/s3ntin3l8/mullion-session-manager/issues/3689) | #3713                                                                                                                                                    |
+| F1 — the remaining route blocks out of `projects.ts` | P1       | [#3690](https://github.com/s3ntin3l8/mullion-session-manager/issues/3690) | #3713                                                                                                                                                    |
+| F2 — the CLI's test file                             | P1       | [#3700](https://github.com/s3ntin3l8/mullion-session-manager/issues/3700) | #3713                                                                                                                                                    |
+| F2 — the projects route test file                    | P1       | [#3701](https://github.com/s3ntin3l8/mullion-session-manager/issues/3701) | #3713                                                                                                                                                    |
+| F2 — the task test files                             | P1       | [#3702](https://github.com/s3ntin3l8/mullion-session-manager/issues/3702) | #3713                                                                                                                                                    |
+| F2 — the GitHub test files                           | P1       | [#3703](https://github.com/s3ntin3l8/mullion-session-manager/issues/3703) | #3713                                                                                                                                                    |
+| F2 — the hook test files                             | P1       | [#3704](https://github.com/s3ntin3l8/mullion-session-manager/issues/3704) | #3713                                                                                                                                                    |
+| F2 — the remaining backend test files                | P1       | [#3705](https://github.com/s3ntin3l8/mullion-session-manager/issues/3705) | #3713                                                                                                                                                    |
+| F3 — the stale baseline ceilings                     | P1       | [#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) | fixed → [#3728](https://github.com/s3ntin3l8/mullion-session-manager/pull/3728)                                                                          |
+| F4 — the path-safety guard                           | P2       | [#3691](https://github.com/s3ntin3l8/mullion-session-manager/issues/3691) | fixed → [#3691](https://github.com/s3ntin3l8/mullion-session-manager/pull/3691), [#3761](https://github.com/s3ntin3l8/mullion-session-manager/pull/3761) |
+| F5 — the git-invocation contract                     | P2       | [#3692](https://github.com/s3ntin3l8/mullion-session-manager/issues/3692) | #3713                                                                                                                                                    |
+| F6 — the duplicated cross-cutting helpers            | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #3713                                                                                                                                                    |
+| F7 — the config reads outside the config module      | P0       | [#3708](https://github.com/s3ntin3l8/mullion-session-manager/issues/3708) | fixed → [#3720](https://github.com/s3ntin3l8/mullion-session-manager/pull/3720)                                                                          |
 
 [#3700](https://github.com/s3ntin3l8/mullion-session-manager/issues/3700) is
 blocked by [#3688](https://github.com/s3ntin3l8/mullion-session-manager/issues/3688),
@@ -566,9 +566,11 @@ it unblocked the mechanism the 2026-10 audit installed. It landed in
 [#3728](https://github.com/s3ntin3l8/mullion-session-manager/pull/3728), so the
 ratchet is turned over and the splits below now have a ratchet to turn.
 
-[#3691](https://github.com/s3ntin3l8/mullion-session-manager/issues/3691) is the
-best value per line: nine identical copies of a security guard collapse into
-one, and the search that finds them is one `grep`.
+[#3691](https://github.com/s3ntin3l8/mullion-session-manager/issues/3691) was the
+best value per line: nine identical copies of a security guard collapsed into
+one, and the search that found them was one `grep`. It landed, and the guard's
+own \`..\` clause — which could not fire for an absolute path — now fires
+([#3761](https://github.com/s3ntin3l8/mullion-session-manager/pull/3761)).
 
 [#3686](https://github.com/s3ntin3l8/mullion-session-manager/issues/3686) is
 the largest single win — the reconciler is the most churned file in the
