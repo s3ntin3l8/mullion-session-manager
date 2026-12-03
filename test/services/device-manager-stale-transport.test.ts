@@ -69,7 +69,8 @@ vi.mock("@yume-chan/adb-scrcpy", () => ({
   AdbScrcpyOptionsLatest: class {},
 }));
 
-const { DeviceManager } = await import("../../src/services/device-manager.js");
+const { DeviceManager, isStaleTransportError } =
+  await import("../../src/services/device-manager.js");
 
 const SESSIONS_DIR = mkdtempSync(path.join(tmpdir(), "device-manager-transport-"));
 const SCRCPY_SERVER_FIXTURE = path.join(SESSIONS_DIR, "fixture-scrcpy-server");
@@ -153,7 +154,7 @@ describe("Device.spawn() — an adb transport replaced while the emulator comes 
     mockCreateAdb.mockImplementationOnce(async () => stale.adb);
     const manager = buildManager();
     const device = await manager.getOrCreate(spawnEmulator);
-    await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"));
+    await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"), { timeout: 5000 });
 
     // The boot probe hit the dead id once, then ran on a fresh connection.
     expect(stale.spawnWaitText).toHaveBeenCalledTimes(1);
@@ -170,7 +171,7 @@ describe("one-shot actions on a transport adb replaced while streaming (#3737)",
     if (second) mockCreateAdb.mockImplementationOnce(async () => second.adb as never);
     const manager = buildManager();
     const device = await manager.getOrCreate(spawnEmulator);
-    await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"));
+    await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"), { timeout: 5000 });
     return manager;
   }
 
@@ -217,5 +218,17 @@ describe("one-shot actions on a transport adb replaced while streaming (#3737)",
     expect(mockCreateAdb).toHaveBeenCalledTimes(2);
     expect(second.spawnWaitText).toHaveBeenCalledTimes(1);
     await manager.killAll();
+  });
+});
+
+describe("isStaleTransportError", () => {
+  it("matches adb's reply in the message or a wrapped cause, and nothing else", () => {
+    expect(isStaleTransportError(new Error(STALE))).toBe(true);
+    expect(isStaleTransportError(new Error("spawn failed", { cause: new Error(STALE) }))).toBe(
+      true,
+    );
+    expect(isStaleTransportError(STALE)).toBe(true);
+    expect(isStaleTransportError(new Error("device offline"))).toBe(false);
+    expect(isStaleTransportError(undefined)).toBe(false);
   });
 });

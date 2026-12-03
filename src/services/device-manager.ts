@@ -354,8 +354,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * listed `offline` early in boot, then `device` on a new id, #3737) every
  * later command on that Adb fails this way. */
 export function isStaleTransportError(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : String(err);
-  return /no device with transport id/i.test(message);
+  // The adb server's FAIL reason is the Error's message; a wrapper that keeps
+  // it only as `cause` is followed too.
+  for (let e: unknown = err, depth = 0; e !== undefined && depth < 4; depth++) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (/no device with transport id/i.test(message)) return true;
+    e = e instanceof Error ? e.cause : undefined;
+  }
+  return false;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -772,7 +778,9 @@ export class Device {
    * — see routes/device.ts's attachSocketToDevice) rather than a fire-and-
    * forget failure this WS route would never observe: unlike spawn(),
    * nothing here ever produces an onExit() firing (no scrcpyClient was ever
-   * created) to signal it another way.
+   * created) to signal it another way. What attach() itself does poll is the
+   * serial's adb STATE (waitForAdbSerial): a listed-but-`offline` emulator is
+   * alive, but not yet on the transport createAdb() should bind (#3737).
    *
    * Deliberately NOT the same full-teardown-on-any-failure posture as
    * spawn()'s own catch: spawn() owns the scope it just created, so

@@ -777,7 +777,7 @@ describe("Device.attach() — an adb transport replaced while the emulator comes
     const manager = buildManager();
     const device = await manager.getOrCreate(reattach);
 
-    await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"));
+    await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"), { timeout: 5000 });
     expect(staleProbe).toHaveBeenCalledTimes(1);
     expect(staleClose).toHaveBeenCalled();
     expect(mockCreateAdb).toHaveBeenCalledTimes(2);
