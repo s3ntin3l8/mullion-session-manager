@@ -150,6 +150,9 @@ export interface MinimaxPlanResetReaderOptions {
    * reconciler tick while a task is in grace; the plan's window does not move
    * that fast, and a MiniMax outage must not stall every tick. */
   cacheMs?: number;
+  /** Where a failed request is reported: its status or error name only,
+   * never the request, its headers or the token. */
+  logFailure?: (reason: string) => void;
 }
 
 /** Reads the plan's reset over the network, at most once per `cacheMs`, with
@@ -160,6 +163,7 @@ export class MinimaxPlanResetReader {
   private readonly now: () => number;
   private readonly timeoutMs: number;
   private readonly cacheMs: number;
+  private readonly logFailure: (reason: string) => void;
   private cache: { at: number; reset: Date | null } | null = null;
   private inFlight: Promise<Date | null> | null = null;
 
@@ -170,6 +174,7 @@ export class MinimaxPlanResetReader {
     this.now = options.now ?? Date.now;
     this.timeoutMs = options.timeoutMs ?? 5_000;
     this.cacheMs = options.cacheMs ?? 60_000;
+    this.logFailure = options.logFailure ?? (() => {});
   }
 
   async read(): Promise<Date | null> {
@@ -206,9 +211,13 @@ export class MinimaxPlanResetReader {
         // The token goes to its region's host and nowhere else, by construction.
         redirect: "error",
       });
-      if (!response.ok) return null;
+      if (!response.ok) {
+        this.logFailure(`HTTP ${response.status}`);
+        return null;
+      }
       return parseMinimaxPlanReset(await response.json(), this.now());
-    } catch {
+    } catch (err) {
+      this.logFailure(err instanceof Error ? err.name : "error");
       return null;
     }
   }
@@ -220,7 +229,10 @@ const readers = new WeakMap<FastifyInstance, MinimaxPlanResetReader>();
 export function minimaxPlanResetReader(app: FastifyInstance): MinimaxPlanResetReader {
   let reader = readers.get(app);
   if (!reader) {
-    reader = new MinimaxPlanResetReader();
+    reader = new MinimaxPlanResetReader({
+      logFailure: (reason) =>
+        app.log.debug({ reason }, "minimax plan reset: request failed, no reset"),
+    });
     readers.set(app, reader);
   }
   return reader;

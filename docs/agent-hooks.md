@@ -1124,7 +1124,10 @@ of the exhausted window, or the later end when both are out. The park
 only to a **local** session whose latest `stop_failure` is a MiniMax plan quota:
 
 - mcode's `Usage limit reached.` (code 42212 when one was painted) on a
-  `minimax/` model or the default model;
+  `minimax/` model or the default model (a hand-launched session with no
+  model in its row counts as MiniMax; if mcode's `config.yaml` default is
+  another provider and that provider sends a 402, the plan is read anyway and
+  only acts if it is really exhausted);
 - opencode's `Token Plan usage limit reached … (2056)`.
 
 A reset beyond `rateLimitMaxParkHours` (an exhausted weekly window) fails the

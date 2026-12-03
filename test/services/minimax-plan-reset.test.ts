@@ -253,6 +253,24 @@ describe("MinimaxPlanResetReader", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("reports a failed request by status or error name only", async () => {
+    const reasons: string[] = [];
+    for (const respond of [
+      () => Promise.resolve(new Response("{}", { status: 401 })),
+      () => Promise.reject(new TypeError("fetch failed")),
+    ]) {
+      const instance = new MinimaxPlanResetReader({
+        readCredential: () => ({ token: "fake-token", region: "en" }),
+        fetchImpl: respond as unknown as typeof fetch,
+        now: () => CAPTURED_AT,
+        logFailure: (reason) => reasons.push(reason),
+      });
+      expect(await instance.read()).toBeNull();
+    }
+    expect(reasons).toEqual(["HTTP 401", "TypeError"]);
+    expect(reasons.join(" ")).not.toContain("fake-token");
+  });
+
   it("reads no reset from a failed, refused or unreadable response", async () => {
     expect(await reader(() => Promise.reject(new Error("offline"))).instance.read()).toBeNull();
     expect(
