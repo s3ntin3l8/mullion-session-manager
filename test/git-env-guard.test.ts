@@ -180,22 +180,66 @@ describe("git child processes scrub the ambient git environment", () => {
   });
 
   // The override lives in three places — the TypeScript source of truth, the
-  // plain-JS twin the scripts use, and the CLI's and the worktree hook's own copies (they are copied into
-  // dist/ verbatim and cannot import the TypeScript module). They must agree.
+  // plain-JS twin the scripts use, and the CLI's and the worktree hook's own
+  // copies (they are copied into dist/ verbatim and cannot import the
+  // TypeScript module). They must agree.
+  //
+  // The copies are FOUND, not listed: they move when the CLI is split.
+  // Issue #3688 split src/cli/core.mjs and the CLI's copy went with it (into
+  // src/cli/core-relay.mjs), which broke this guard on the MOVE rather than
+  // on a real drift — and the audit's remaining split backlog will move more
+  // code. So every file that DECLARES the constant is compared against the
+  // source of truth, and each role that must carry a copy is asserted by
+  // role: a copy that disappears is still a failure, but a copy that moves
+  // is not.
   it("defines GIT_NO_AUTO_GC identically everywhere it appears", () => {
-    const sources = [
-      "src/services/git-env.ts",
-      "scripts/git-env.mjs",
-      "src/cli/core.mjs",
-      "src/hooks/worktree-hook.mjs",
-    ];
-    const values = sources.map((file) => {
-      const code = readFileSync(path.join(ROOT, file), "utf8");
-      const match = /GIT_NO_AUTO_GC\s*=\s*\[([^\]]*)\]/.exec(code);
-      expect(match, `${file} does not define GIT_NO_AUTO_GC as an array`).not.toBeNull();
-      return match![1].replace(/\s+/g, "");
-    });
-    expect(new Set(values).size).toBe(1);
+    // src/ and scripts/ only: the same scope as the scan above, and the
+    // scope the four copies live in. A TEST that declares its own expected
+    // value is not a copy of the constant.
+    const files = execFileSync("git", ["ls-files", "src", "scripts"], { cwd: ROOT })
+      .toString()
+      .split("\n")
+      .filter((f) => /\.(ts|mjs|js)$/.test(f));
+
+    // The DECLARATION, not a mention of it: a comment quoting the constant
+    // (or a line of prose that happens to contain it) is not a copy.
+    // Comment lines are dropped first, the same way the scan further down
+    // does it, so a commented-out declaration cannot masquerade as one.
+    const copies = new Map<string, string>();
+    for (const file of files) {
+      const code = readFileSync(path.join(ROOT, file), "utf8")
+        .split("\n")
+        .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+        .join("\n");
+      const match = /(?:const|let|var)\s+GIT_NO_AUTO_GC\s*=\s*\[([^\]]*)\]/.exec(code);
+      if (match) copies.set(file, match[1].replace(/\s+/g, ""));
+    }
+
+    // The source of truth every other copy must match.
+    const truth = copies.get("src/services/git-env.ts");
+    expect(
+      truth,
+      "src/services/git-env.ts does not define GIT_NO_AUTO_GC as an array",
+    ).toBeDefined();
+    for (const [file, value] of copies) {
+      expect(value, `${file}'s GIT_NO_AUTO_GC differs from the source of truth`).toBe(truth);
+    }
+
+    // Each role that must carry its own copy still carries one. The CLI's
+    // copy is asserted by DIRECTORY: which module of src/cli/ holds it is
+    // a detail of the CLI's own layout, not of this rule.
+    expect(
+      copies.has("scripts/git-env.mjs"),
+      "the scripts' plain-JS twin no longer defines GIT_NO_AUTO_GC",
+    ).toBe(true);
+    expect(
+      copies.has("src/hooks/worktree-hook.mjs"),
+      "the worktree hook no longer defines GIT_NO_AUTO_GC",
+    ).toBe(true);
+    expect(
+      [...copies.keys()].filter((f) => f.startsWith("src/cli/")),
+      "the CLI no longer defines its own copy of GIT_NO_AUTO_GC",
+    ).not.toHaveLength(0);
   });
 
   // Issue #1649: a fixture's `git config user.*` that escapes its temp repo
