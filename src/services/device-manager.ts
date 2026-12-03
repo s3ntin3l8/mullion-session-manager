@@ -347,6 +347,48 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+/** True for adb's reply to a command that addresses a transport id the adb
+ * server no longer has (`no device with transport id '1'`). `createAdb({
+ * serial })` resolves the serial to a transport id once and keeps it, so when
+ * adb drops a transport and makes a new one for the same serial (an emulator
+ * listed `offline` early in boot, then `device` on a new id, #3737) every
+ * later command on that Adb fails this way. */
+export function isStaleTransportError(err: unknown): boolean {
+  // The adb server's FAIL reason is the Error's message; a wrapper that keeps
+  // it only as `cause` is followed too.
+  for (let e: unknown = err, depth = 0; e !== undefined && depth < 4; depth++) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (/no device with transport id/i.test(message)) return true;
+    e = e instanceof Error ? e.cause : undefined;
+  }
+  return false;
+}
+
+/** Every serial `adb devices -l` lists, with its state (`device`, `offline`,
+ * `unauthorized`, ...). AdbServerClient.getDevices() drops every state but
+ * `device` and `unauthorized` before the caller sees it, so an emulator still
+ * listed `offline` early in boot looks the same as one that is not running at
+ * all; widening its `includeStates` is no way round that, as its parser
+ * throws on a line that carries no `transport_id`. This reads only the first
+ * two columns, which every state has (#3737). */
+export async function listAdbSerialStates(client: AdbServerClient): Promise<Map<string, string>> {
+  const connection = await client.createConnection("host:devices-l");
+  try {
+    const listing = await connection.readString();
+    const states = new Map<string, string>();
+    for (const line of listing.split("\n")) {
+      const [serial, state] = line.split(" ").filter(Boolean);
+      // A serial can be listed twice for a moment while adb hands it to a
+      // new transport (the old one `offline`, the new one `device`); the
+      // online entry wins whatever order they come in.
+      if (serial && state && (state === "device" || !states.has(serial))) states.set(serial, state);
+    }
+    return states;
+  } finally {
+    await connection.dispose();
+  }
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     // unref() — the boot-wait poll loop below can run for up to
@@ -524,18 +566,63 @@ export class Device {
     return this.adb ?? undefined;
   }
 
+  /** In flight while reconnectAdb() is replacing `this.adb`, so concurrent
+   * callers that all hit the same stale transport share one new connection. */
+  private adbReconnect: Promise<Adb> | null = null;
+
+  /** Runs `fn` against the live adb connection. When it fails because adb no
+   * longer has the transport id that connection was bound to (see
+   * isStaleTransportError), the connection is recreated from the serial once
+   * and `fn` runs once more; any other failure, or a second one, is thrown as
+   * is, so a device that is truly gone still reports its error. Only the Adb
+   * is replaced: this never starts (or restarts) a scrcpy session. */
+  async withAdb<T>(fn: (adb: Adb) => Promise<T>): Promise<T> {
+    const adb = this.adb;
+    if (!adb) throw new Error(`device ${this.id} has no live adb connection`);
+    try {
+      return await fn(adb);
+    } catch (err) {
+      if (!isStaleTransportError(err)) throw err;
+      return fn(await this.reconnectAdb(adb));
+    }
+  }
+
+  /** Replaces `stale` with a fresh Adb resolved from the serial, which picks
+   * up adb's current transport id. A no-op returning the current connection
+   * when another caller has already replaced it. */
+  private reconnectAdb(stale: Adb): Promise<Adb> {
+    if (this.adb && this.adb !== stale) return Promise.resolve(this.adb);
+    this.adbReconnect ??= (async () => {
+      const serial = this.serial;
+      if (!serial) throw new Error(`device ${this.id} has no adb serial to reconnect to`);
+      const fresh = await this.serverClient.createAdb({ serial });
+      // A teardown that ran meanwhile closed `stale` and must not see its
+      // connection come back behind it.
+      if (this.adb !== stale || !this.isAlive) {
+        await fresh.close().catch(() => {});
+        throw new Error(`device ${this.id}'s adb connection changed while reconnecting`);
+      }
+      this.adb = fresh;
+      // Its transport is already gone; closing only releases local state.
+      await stale.close().catch(() => {});
+      return fresh;
+    })().finally(() => {
+      this.adbReconnect = null;
+    });
+    return this.adbReconnect;
+  }
+
   /** Maps the device's own `tcp:<port>` to this host's `tcp:<port>` through
    * the adb server (`adb reverse tcp:<port> tcp:<port>`), so a loopback URL
    * opened on the device reaches a dev server on the host running adb. Works
    * the same on an emulator and a USB/wireless physical device. Re-adding an
    * existing mapping is a no-op on adbd's side. */
   async reversePort(port: number): Promise<void> {
-    const adb = this.adb;
-    if (!adb) throw new Error(`device ${this.id} has no live adb connection`);
+    if (!this.adb) throw new Error(`device ${this.id} has no live adb connection`);
     // Tracked before the request, so a teardown racing it still removes the
     // mapping (removing one that never landed is a harmless failure).
     this.reversedPorts.add(port);
-    await adb.reverse.addExternal(`tcp:${port}`, `tcp:${port}`);
+    await this.withAdb((live) => live.reverse.addExternal(`tcp:${port}`, `tcp:${port}`));
   }
 
   /** Starts the emulator's systemd scope, waits for adb to see it, then
@@ -602,7 +689,7 @@ export class Device {
       //      event and must not be recorded as a boot failure;
       //   2. waitForAdbSerial's poll loop — the loser of the race above keeps
       //      running, so once bootstrapFailed has won the loop must stop
-      //      burning a getDevices() call every BOOT_POLL_INTERVAL_MS for the
+      //      listing adb's devices (host:devices-l) every BOOT_POLL_INTERVAL_MS for the
       //      rest of BOOT_TIMEOUT_MS;
       //   3. spawn() itself after the race — if the scope dies while createAdb
       //      / startScrcpySession is still awaited, bootstrapFailed's
@@ -674,9 +761,11 @@ export class Device {
       if (scopeExit.error) throw scopeExit.error;
       // The serial shows up on adb well before Android finishes booting, and a
       // scrcpy server started that early dies mid-handshake (issue #2127).
-      await this.waitForBootCompleted(this.adb, bootDeadline - Date.now(), scopeExit);
+      // Clamped: waiting for the `device` state can spend the whole shared
+      // budget, and a negative remainder would read as a negative duration.
+      await this.waitForBootCompleted(Math.max(0, bootDeadline - Date.now()), scopeExit);
       if (scopeExit.error) throw scopeExit.error;
-      await this.startScrcpySession(this.adb);
+      await this.withAdb((adb) => this.startScrcpySession(adb));
       if (scopeExit.error) throw scopeExit.error;
 
       spawnFinished = true;
@@ -716,7 +805,10 @@ export class Device {
    * — see routes/device.ts's attachSocketToDevice) rather than a fire-and-
    * forget failure this WS route would never observe: unlike spawn(),
    * nothing here ever produces an onExit() firing (no scrcpyClient was ever
-   * created) to signal it another way.
+   * created) to signal it another way. What attach() itself does poll is the
+   * serial's adb STATE (waitForAdbSerial): a listed-but-`offline` emulator is
+   * alive, but not yet on the transport createAdb() should bind (#3737);
+   * getOrCreate()'s liveness check lets such an emulator through to here.
    *
    * Deliberately NOT the same full-teardown-on-any-failure posture as
    * spawn()'s own catch: spawn() owns the scope it just created, so
@@ -735,11 +827,15 @@ export class Device {
     this.serial = `emulator-${port}`;
     this.status = "booting";
     try {
+      // An emulator still coming up when the backend restarted can be listed
+      // `offline` on a transport adb is about to replace; binding that id
+      // would leave this Adb on a dead transport (#3737).
+      await this.waitForAdbSerial(this.serial, BOOT_TIMEOUT_MS);
       this.adb = await this.serverClient.createAdb({ serial: this.serial });
       // A no-op poll for an emulator that already booted; covers a backend
       // restarted while the emulator was still mid-boot.
-      await this.waitForBootCompleted(this.adb, BOOT_TIMEOUT_MS);
-      await this.startScrcpySession(this.adb);
+      await this.waitForBootCompleted(BOOT_TIMEOUT_MS);
+      await this.withAdb((adb) => this.startScrcpySession(adb));
       this.status = "streaming";
     } catch (err) {
       this.status = "error";
@@ -786,7 +882,7 @@ export class Device {
       }
       await this.waitForAdbSerial(address, PHYSICAL_CONNECT_TIMEOUT_MS);
       this.adb = await this.serverClient.createAdb({ serial: address });
-      await this.startScrcpySession(this.adb);
+      await this.withAdb((adb) => this.startScrcpySession(adb));
       this.status = "streaming";
     } catch (err) {
       this.status = "error";
@@ -803,7 +899,11 @@ export class Device {
   /** Pushes and starts the scrcpy server against the already-established
    * `this.adb` connection, and wires up the exit/video-pump plumbing every
    * connection path (spawn(), attach(), connectPhysical()) needs
-   * identically once it reaches this point. */
+   * identically once it reaches this point. Callers run it through
+   * withAdb(), so a stale transport id gets one retry on a fresh connection:
+   * a rejection here leaves no scrcpy session behind (a failed start never
+   * assigns one, and a failed handshake closes it), so that retry never runs
+   * a second session beside a first. */
   private async startScrcpySession(adb: Adb): Promise<void> {
     // An unset DEVICE_SCRCPY_SERVER_PATH ("" = not configured) must fail as
     // an ordinary rejected spawn — `createReadStream("")` instead surfaces
@@ -894,9 +994,10 @@ export class Device {
 
   /** Polls `sys.boot_completed` until Android reports the boot finished. A
    * failing getprop (device still offline) counts as "not yet". Mirrors
-   * waitForAdbSerial's scopeExit handling so a dead scope aborts the wait. */
+   * waitForAdbSerial's scopeExit handling so a dead scope aborts the wait.
+   * Each probe goes through withAdb(), so a transport id adb replaced after
+   * createAdb is picked up instead of failing every probe until the deadline. */
   private async waitForBootCompleted(
-    adb: Adb,
     timeoutMs: number,
     scopeExit?: { error: Error | null },
   ): Promise<void> {
@@ -906,7 +1007,9 @@ export class Device {
       if (scopeExit?.error) throw scopeExit.error;
       let out = "";
       try {
-        out = await adb.subprocess.noneProtocol.spawnWaitText(["getprop", "sys.boot_completed"]);
+        out = await this.withAdb((adb) =>
+          adb.subprocess.noneProtocol.spawnWaitText(["getprop", "sys.boot_completed"]),
+        );
         lastProbeError = undefined;
       } catch (err) {
         lastProbeError = err;
@@ -918,7 +1021,11 @@ export class Device {
           lastProbeError === undefined
             ? ""
             : `: ${lastProbeError instanceof Error ? lastProbeError.message : String(lastProbeError)}`;
-        throw new Error(`device ${this.serial} did not finish booting within ${timeoutMs}ms${why}`);
+        // Both callers' whole budget is BOOT_TIMEOUT_MS; spawn() passes what
+        // is left of it, which is not the duration the user waited.
+        throw new Error(
+          `device ${this.serial} did not finish booting within ${BOOT_TIMEOUT_MS}ms${why}`,
+        );
       }
       await sleep(BOOT_POLL_INTERVAL_MS);
     }
@@ -979,14 +1086,23 @@ export class Device {
     }
   }
 
-  /** Polls adb for `serial` until it appears or `timeoutMs` elapses.
+  /** Polls adb for `serial` until it is listed in the `device` state, or
+   * `timeoutMs` elapses. A serial listed `offline` or `unauthorized` keeps it
+   * polling: an emulator is listed `offline` early in boot on a transport
+   * adb later drops for a new one, and createAdb() binds whichever transport
+   * id the serial has at that moment (#3737).
+   *
+   * The states come from listAdbSerialStates(), not getDevices(), which never
+   * reports `offline` at all. A poll rather than AdbServerClient.waitFor():
+   * that one blocks on a single adb socket, so it would neither see
+   * `scopeExit` below nor say which state the serial was stuck in.
    *
    * `scopeExit` is spawn()'s shared failure record: Promise.race does not
    * cancel its loser, so when the sibling `bootstrapFailed` wins the race the
-   * loop here would otherwise keep calling getDevices() once per
+   * loop here would otherwise keep listing adb's devices once per
    * BOOT_POLL_INTERVAL_MS until BOOT_TIMEOUT_MS (120s) expires — bounded and
    * harmless, but pure waste. Checked at the TOP of each iteration, before
-   * getDevices(), so an aborted wait issues no further polls at all. Throwing
+   * the listing, so an aborted wait issues no further polls at all. Throwing
    * the recorded error (rather than a generic "aborted" one) keeps this loop's
    * own failure message as the specific scope failure should it ever be the
    * side that settles the race. Optional: connectPhysical() has no scope to
@@ -997,14 +1113,21 @@ export class Device {
     scopeExit?: { error: Error | null },
   ): Promise<void> {
     const deadline = Date.now() + timeoutMs;
+    let lastState: string | undefined;
     for (;;) {
       if (scopeExit?.error) throw scopeExit.error;
-      const devices = await adbCall(this.manager.adbServerPort, () =>
-        this.serverClient.getDevices(),
+      const states = await adbCall(this.manager.adbServerPort, () =>
+        listAdbSerialStates(this.serverClient),
       );
-      if (devices.some((d) => d.serial === serial)) return;
+      const state = states.get(serial);
+      if (state === "device") return;
+      lastState = state ?? lastState;
       if (Date.now() > deadline) {
-        throw new Error(`device ${serial} did not appear on adb within ${timeoutMs}ms`);
+        throw new Error(
+          lastState === undefined
+            ? `device ${serial} did not appear on adb within ${timeoutMs}ms`
+            : `device ${serial} did not come online on adb within ${timeoutMs}ms (last state: ${lastState})`,
+        );
       }
       await sleep(BOOT_POLL_INTERVAL_MS);
     }
@@ -1478,10 +1601,15 @@ export class DeviceManager {
       // never collapse to "dead" for a caller about to take a destructive
       // action, the same trust rule device-process.ts's own
       // DeviceScopeOwnershipListing documents.
-      const liveDevices = await adbCall(this.opts.adbServerPort, () =>
-        this.serverClient.getDevices(),
+      //
+      // Every adb state counts as alive here (listAdbSerialStates, not
+      // getDevices()): an emulator still coming up is listed `offline`, and
+      // getDevices() would drop it and have this kill a booting emulator.
+      // attach() then waits for it to reach `device` (#3737).
+      const liveStates = await adbCall(this.opts.adbServerPort, () =>
+        listAdbSerialStates(this.serverClient),
       );
-      if (!liveDevices.some((d) => d.serial === serial)) {
+      if (!liveStates.has(serial)) {
         // Confirmed gone, not just unreachable — safe, and necessary (so a
         // future spawn() for this id isn't wedged by the still-occupied
         // unit name), to fully tear down: nothing here is actually still

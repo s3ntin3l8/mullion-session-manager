@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { devicesListingConnection } from "../helpers/adb-devices-listing.js";
 import { EventEmitter } from "node:events";
 import { spawn as spawnChildProcess } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
@@ -80,21 +81,23 @@ vi.mock("node:child_process", async (importOriginal) => {
 // cover these). Each is the minimal surface device-manager.ts actually
 // calls; controlled per-test via the mutable state below.
 //
-// getDevices() FAILS by default (mirrors the real behavior test/routes/
+// The adb device listing (createConnection("host:devices-l"), via
+// mockAdbListing) FAILS by default (mirrors the real behavior test/routes/
 // devices.test.ts already relies on — no real adb server is listening in
-// this test env, so a real AdbServerClient.getDevices() would reject
-// quickly, not hang). This matters specifically for
-// Device.spawn()'s waitForAdbSerial poll loop: if getDevices() resolved
+// this test env, so a real adb connection would reject quickly, not hang).
+// This matters specifically for Device.spawn()'s waitForAdbSerial poll
+// loop: if the listing resolved
 // successfully-but-empty by default instead, a test that never explicitly
 // satisfies the serial would poll every second for up to BOOT_TIMEOUT_MS
 // (120s) in the background, well past the test's own completion. Tests
 // that need a controlled, successful reattach opt in explicitly.
-let mockAdbDevices: Array<{ serial: string }> = [];
-let mockGetDevicesShouldFail = true;
+// `state` defaults to "device" (an online transport) when a test leaves it out.
+let mockAdbDevices: Array<{ serial: string; state?: string }> = [];
+let mockAdbListingShouldFail = true;
 let mockCreateAdbShouldFail = false;
-const mockGetDevices = vi.fn(async () => {
-  if (mockGetDevicesShouldFail) throw new Error("adb server connection refused");
-  return mockAdbDevices;
+const mockAdbListing = vi.fn(async () => {
+  if (mockAdbListingShouldFail) throw new Error("adb server connection refused");
+  return mockAdbDevices.map((d) => ({ state: "device", ...d }));
 });
 const mockCreateAdb = vi.fn(async ({ serial }: { serial: string }) => {
   if (mockCreateAdbShouldFail) throw new Error("createAdb failed");
@@ -107,7 +110,7 @@ const mockCreateAdb = vi.fn(async ({ serial }: { serial: string }) => {
 
 vi.mock("@yume-chan/adb", () => ({
   AdbServerClient: class {
-    getDevices = mockGetDevices;
+    createConnection = vi.fn(async () => devicesListingConnection(await mockAdbListing()));
     createAdb = mockCreateAdb;
   },
 }));
@@ -135,7 +138,7 @@ vi.mock("@yume-chan/adb-scrcpy", () => ({
   },
 }));
 
-const { DeviceManager } = await import("../../src/services/device-manager.js");
+const { DeviceManager, listAdbSerialStates } = await import("../../src/services/device-manager.js");
 type DeviceManagerOptions = DeviceManagerOptionsType;
 const { deriveInstanceId, deviceMarkerPath } = await import("../../src/services/device-process.js");
 
@@ -181,10 +184,10 @@ beforeEach(() => {
   systemdRunCalls.length = 0;
   stopCalls.length = 0;
   mockAdbDevices = [];
-  mockGetDevicesShouldFail = true;
+  mockAdbListingShouldFail = true;
   mockCreateAdbShouldFail = false;
   vi.mocked(spawnChildProcess).mockClear();
-  mockGetDevices.mockClear();
+  mockAdbListing.mockClear();
   mockCreateAdb.mockClear();
   mockPushServer.mockClear();
   mockStart.mockClear();
@@ -193,7 +196,7 @@ beforeEach(() => {
 describe("DeviceManager.getOrCreate() — reattach path", () => {
   it("reattaches to a scope that survived a restart when a persisted port is present and the emulator is still live on adb", async () => {
     scopeAliveFor("7");
-    mockGetDevicesShouldFail = false;
+    mockAdbListingShouldFail = false;
     mockAdbDevices = [{ serial: "emulator-5556" }];
     const manager = buildManager();
 
@@ -220,7 +223,7 @@ describe("DeviceManager.getOrCreate() — reattach path", () => {
 
   it("rejects getOrCreate() itself, synchronously and without hanging, when the persisted port has no live adb devices entry (the emulator process itself died)", async () => {
     scopeAliveFor("7");
-    mockGetDevicesShouldFail = false;
+    mockAdbListingShouldFail = false;
     mockAdbDevices = []; // nothing live on adb — process is gone, not just Mullion
     const manager = buildManager();
 
@@ -253,7 +256,7 @@ describe("DeviceManager.getOrCreate() — reattach path", () => {
 
   it("a scrcpy video-stream failure on reattach closes only the connection and never stops the live scope (#2127)", async () => {
     scopeAliveFor("7");
-    mockGetDevicesShouldFail = false;
+    mockAdbListingShouldFail = false;
     mockAdbDevices = [{ serial: "emulator-5556" }];
     const close = vi.fn(async () => {});
     mockStart.mockResolvedValueOnce({
@@ -282,7 +285,7 @@ describe("DeviceManager.getOrCreate() — reattach path", () => {
 
   it("does NOT stop the scope when the emulator is confirmed live but the reconnect itself fails (transient adb/scrcpy error)", async () => {
     scopeAliveFor("7");
-    mockGetDevicesShouldFail = false;
+    mockAdbListingShouldFail = false;
     mockAdbDevices = [{ serial: "emulator-5556" }]; // process is confirmed alive
     mockCreateAdbShouldFail = true; // ...but establishing a NEW connection to it fails
     const manager = buildManager();
@@ -319,9 +322,9 @@ describe("DeviceManager.getOrCreate() — reattach path", () => {
     await vi.waitFor(() => expect(retried.toInfo().status).toBe("streaming"));
   });
 
-  it("rejects getOrCreate() without stopping the scope when getDevices() itself rejects (adb server unreachable — 'unknown', not 'confirmed gone')", async () => {
+  it("rejects getOrCreate() without stopping the scope when the adb device listing itself rejects (adb server unreachable — 'unknown', not 'confirmed gone')", async () => {
     scopeAliveFor("7");
-    mockGetDevicesShouldFail = true; // rejects, rather than resolving with an empty list
+    mockAdbListingShouldFail = true; // rejects, rather than resolving with an empty list
     const manager = buildManager();
 
     await expect(
@@ -370,7 +373,7 @@ describe("DeviceManager.getOrCreate() — reattach path", () => {
 
   it("does not call onPortAssigned on the reattach path — the port was already persisted", async () => {
     scopeAliveFor("7");
-    mockGetDevicesShouldFail = false;
+    mockAdbListingShouldFail = false;
     mockAdbDevices = [{ serial: "emulator-5556" }];
     const onPortAssigned = vi.fn();
     const manager = buildManager({ onPortAssigned });
@@ -407,7 +410,7 @@ describe("DeviceManager.getOrCreate() — normal spawn path is unaffected", () =
     expect(systemdRunCalls).toHaveLength(1);
     expect(onPortAssigned).toHaveBeenCalledWith("8", expect.any(Number));
 
-    // getDevices() fails fast (mocked, no real adb server) — spawn() ends
+    // The adb device listing fails fast (mocked, no real adb server) — spawn() ends
     // up in "error" quickly rather than polling waitForAdbSerial for up to
     // BOOT_TIMEOUT_MS in the background after this test completes.
     await vi.waitFor(() => expect(device.toInfo().status).toBe("error"));
@@ -418,7 +421,7 @@ describe("DeviceManager.getOrCreate() — normal spawn path is unaffected", () =
     // OTHER devices in every spawn request and the manager REPLACES its
     // reserved set each time — each request leaving out its own port.
     scopeAliveFor("7");
-    mockGetDevicesShouldFail = false;
+    mockAdbListingShouldFail = false;
     mockAdbDevices = [{ serial: "emulator-5554" }];
     const onPortAssigned = vi.fn();
     const manager = buildManager({ onPortAssigned });
@@ -670,7 +673,7 @@ describe("DeviceManager — releasing an initialPorts-seeded port once it's conf
 
   it("releases a port pre-seeded via initialPorts once it's confirmed gone (not just unreachable) — a later, unrelated fresh spawn() can reuse it", async () => {
     scopeAliveFor("7");
-    mockGetDevicesShouldFail = false;
+    mockAdbListingShouldFail = false;
     mockAdbDevices = []; // confirmed gone, not just unreachable
     const onPortAssigned = vi.fn();
     const manager = buildManager({ initialPorts: [5554], onPortAssigned });
@@ -687,11 +690,11 @@ describe("DeviceManager — releasing an initialPorts-seeded port once it's conf
     ).rejects.toThrow(/no longer reachable over adb/);
 
     // A brand-new, unrelated device with no surviving scope of its own.
-    // mockGetDevicesShouldFail resets to true here so its own spawn() fails
+    // mockAdbListingShouldFail resets to true here so its own spawn() fails
     // fast on waitForAdbSerial's first poll, rather than looping for up to
     // BOOT_TIMEOUT_MS in the background after this test completes.
     listUnitsReply = [];
-    mockGetDevicesShouldFail = true;
+    mockAdbListingShouldFail = true;
     await manager.getOrCreate({
       id: "8",
       kind: "emulator",
@@ -726,5 +729,93 @@ describe("DeviceManager — releasing an initialPorts-seeded port once it's conf
     // going to release it.
     expect(onPortAssigned).toHaveBeenCalledWith("7", 5554);
     expect(systemdRunCalls).toHaveLength(1);
+  });
+});
+
+describe("Device.attach() — an adb transport replaced while the emulator comes up (#3737)", () => {
+  const STALE = "no device with transport id '1'";
+  const reattach = {
+    id: "7",
+    kind: "emulator" as const,
+    serial: null,
+    avdName: "dev35",
+    label: null,
+    port: 5556,
+  };
+
+  it("waits for an offline serial to come online before handing it to createAdb", async () => {
+    scopeAliveFor("7");
+    mockAdbListingShouldFail = false;
+    // `adb devices -l` lists it `offline` (getDevices() would drop that
+    // line): alive, so getOrCreate() must neither tear it down nor throw,
+    // but not yet usable.
+    mockAdbDevices = [{ serial: "emulator-5556", state: "offline" }];
+    const manager = buildManager();
+    const device = await manager.getOrCreate(reattach);
+    expect(stopCalls).toHaveLength(0);
+
+    // The liveness check's listing plus two of attach()'s own polls.
+    await vi.waitFor(() => expect(mockAdbListing.mock.calls.length).toBeGreaterThanOrEqual(3), {
+      timeout: 5000,
+    });
+    expect(mockCreateAdb).not.toHaveBeenCalled();
+    expect(device.toInfo().status).toBe("booting");
+
+    mockAdbDevices = [{ serial: "emulator-5556", state: "device" }];
+    await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"), { timeout: 5000 });
+    expect(mockCreateAdb).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers once from a transport id that changed after createAdb, and starts one scrcpy session", async () => {
+    scopeAliveFor("7");
+    mockAdbListingShouldFail = false;
+    mockAdbDevices = [{ serial: "emulator-5556" }];
+    const staleClose = vi.fn(async () => {});
+    const staleProbe = vi.fn(async () => {
+      throw new Error(STALE);
+    });
+    mockCreateAdb.mockImplementationOnce(
+      async ({ serial }) =>
+        ({
+          serial,
+          close: staleClose,
+          subprocess: { noneProtocol: { spawnWaitText: staleProbe } },
+        }) as unknown as Awaited<ReturnType<typeof mockCreateAdb>>,
+    );
+    const manager = buildManager();
+    const device = await manager.getOrCreate(reattach);
+
+    await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"), { timeout: 5000 });
+    expect(staleProbe).toHaveBeenCalledTimes(1);
+    expect(staleClose).toHaveBeenCalled();
+    expect(mockCreateAdb).toHaveBeenCalledTimes(2);
+    expect(mockStart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("listAdbSerialStates() — a serial listed twice during a transport handoff (#3737)", () => {
+  const listingClient = (devices: Array<{ serial: string; state?: string }>) =>
+    ({ createConnection: async () => devicesListingConnection(devices) }) as unknown as Parameters<
+      typeof listAdbSerialStates
+    >[0];
+
+  it.each([
+    ["offline line first", ["offline", "device"]],
+    ["offline line last", ["device", "offline"]],
+  ])("reports the serial online whatever the order (%s)", async (_label, states) => {
+    const listed = await listAdbSerialStates(
+      listingClient(states.map((state) => ({ serial: "emulator-5554", state }))),
+    );
+    expect(listed.get("emulator-5554")).toBe("device");
+  });
+
+  it("keeps the first non-online state when no line is online", async () => {
+    const listed = await listAdbSerialStates(
+      listingClient([
+        { serial: "emulator-5554", state: "offline" },
+        { serial: "emulator-5554", state: "unauthorized" },
+      ]),
+    );
+    expect(listed.get("emulator-5554")).toBe("offline");
   });
 });

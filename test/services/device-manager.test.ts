@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { devicesListingConnection } from "../helpers/adb-devices-listing.js";
 // Must come before any import below that could itself trigger loading
 // "node-pty"/"node:child_process" — see test/helpers/mock-pty.ts's header
 // comment for the empirically confirmed hoisting/ordering failure mode.
@@ -22,7 +23,7 @@ import type * as ChildProcess from "node:child_process";
 // failure, the config-packet replay, the port allocator) rather than
 // re-testing the vetted Tango ADB library's own internals.
 
-let mockDeviceList: Array<{ serial: string }> = [];
+let mockDeviceList: Array<{ serial: string; state?: string }> = [];
 let mockCreateAdbShouldFail = false;
 const mockAdbClose = vi.fn(async () => {});
 
@@ -55,7 +56,7 @@ let mockCreateAdbHook: (() => void) | null = null;
 let mockPushServerHook: (() => void) | null = null;
 
 const mockServerClient = {
-  getDevices: vi.fn(async () => mockDeviceList),
+  createConnection: vi.fn(async () => devicesListingConnection(mockDeviceList)),
   createAdb: vi.fn(async () => {
     mockCreateAdbHook?.();
     if (mockCreateAdbShouldFail) throw new Error("createAdb failed");
@@ -88,9 +89,7 @@ vi.mock("@yume-chan/adb", () => {
   return { AdbServerClient: AdbServerClientCtor };
 });
 
-vi.mock("@yume-chan/adb-server-node-tcp", () => ({
-  AdbServerNodeTcpConnector: vi.fn(),
-}));
+vi.mock("@yume-chan/adb-server-node-tcp", () => ({ AdbServerNodeTcpConnector: vi.fn() }));
 
 let mockPushServerShouldFail = false;
 let mockStartShouldFail = false;
@@ -698,8 +697,8 @@ describe("DeviceManager", () => {
       );
     });
 
-    it("rewords a refused getDevices() while waiting for a device to appear", async () => {
-      mockServerClient.getDevices.mockRejectedValueOnce(
+    it("rewords a refused device listing while waiting for a device to appear", async () => {
+      mockServerClient.createConnection.mockRejectedValueOnce(
         Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:5037"), { code: "ECONNREFUSED" }),
       );
       const manager = new DeviceManager(baseOpts());
@@ -1058,15 +1057,14 @@ describe("DeviceManager", () => {
 
     // PR #1404 nit: bootstrapFailed won the race above, which leaves the
     // losing waitForAdbSerial loop alive — without the shared scopeExit flag
-    // it keeps calling getDevices() once per BOOT_POLL_INTERVAL_MS (1000ms)
-    // until BOOT_TIMEOUT_MS (120s) expires. Wait past two poll intervals and
-    // assert the count is untouched: with the flag the loop checks it before
-    // every getDevices() and stops dead, so no call can be registered after
-    // capture (the flag was set synchronously, before status flipped to
-    // "error", and the loop only ever resumes from a sleep() macrotask).
-    const pollsAfterError = mockServerClient.getDevices.mock.calls.length;
+    // it keeps listing adb's devices every BOOT_POLL_INTERVAL_MS until
+    // BOOT_TIMEOUT_MS (120s). Wait past two poll intervals and assert the
+    // count is untouched: the loop checks the flag before every listing, so
+    // no call lands after capture (the flag was set synchronously, before
+    // status flipped to "error"; the loop only resumes from a sleep()).
+    const pollsAfterError = mockServerClient.createConnection.mock.calls.length;
     await new Promise<void>((r) => setTimeout(r, 1500));
-    expect(mockServerClient.getDevices.mock.calls.length).toBe(pollsAfterError);
+    expect(mockServerClient.createConnection.mock.calls.length).toBe(pollsAfterError);
   });
 
   it.each(["createAdb", "pushServer"] as const)(
