@@ -195,10 +195,10 @@ the 2026-10 pair stated its cross-cutting findings in both reports.
 - **F2** — `isPlainObject` has six copies: five in `src/services/` and one in
   `frontend/src/settingsMerge.ts`. `src/shared/` already exists and is
   imported by both workspaces, so the shared home is already there.
-- **F3** — the baseline's `files` map holds 47 entries — the guardrail's own
-  split of them is 11 production and 36 test — and its `pins` map 4. Twenty-eight entries record a ceiling for a file that
-  has since shrunk; the guardrail prints all 28 itself. Lowering them is the
-  ratchet turning over, and it is a change to one committed file.
+- **F3** — the baseline's `files` map holds 44 entries — the guardrail's own
+  split of them is 11 production and 33 test — and its `pins` map 6. Twenty-eight entries recorded a ceiling for a file
+  that had since shrunk; the guardrail printed all 28 itself. Lowering them was
+  the ratchet turning over, and it was a change to one committed file.
 
 ---
 

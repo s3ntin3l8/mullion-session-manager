@@ -430,7 +430,7 @@ them was the ratchet turning over — the deliberate, reviewable act that lets
 the giants come down — and it was a change to one committed file
 ([#3728](https://github.com/s3ntin3l8/mullion-session-manager/pull/3728)).
 
-**And the four that fell under the ceiling altogether now sit in `pins`.** A
+**And the four that fell under the ceiling altogether were dealt with two and two.** A
 file under the global limit is never compared against its recorded entry, so
 `frontend/src/api/types.ts` (903), `frontend/src/CommandPalette.tsx` (1,053),
 `frontend/src/UnifiedBoard.test.tsx` (751) and `test/routes/hosts.test.ts`
