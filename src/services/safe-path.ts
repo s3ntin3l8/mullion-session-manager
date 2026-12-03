@@ -45,12 +45,25 @@ export class PathEscapeError extends Error {
  * never looser, and nothing this codebase constructs breaks — every path it
  * builds goes through `path.join` or `path.resolve`, and both of those
  * normalize the ".." away before the guard ever sees it. The paths that can
- * still carry a ".." are caller-supplied cwds, and rejecting those is what
- * the error message always said would happen.
+ * still carry a ".." are caller-supplied cwds, and refusing those is what
+ * the error message says would happen; the call sites that report it say so
+ * ("cwd must be an absolute path with no '..' segments" in git-fetch.ts and
+ * git-init.ts), and the ones that do not report anything fall through to
+ * "not a repo".
+ *
+ * @param p the path to check
+ * @param pathApi the path implementation to check against — the platform's
+ *   by default. It is a seam, not a caller-facing option: `path.win32` lets a
+ *   test on any host prove what the guard does with a Windows path, which
+ *   nothing else could (the Windows arm of the separator split is otherwise
+ *   only reachable on win32, and this file's tests do not run there).
  */
-export function isSafeAbsolutePath(p: string): boolean {
-  if (!path.isAbsolute(p)) return false;
-  return !pathSegments(p).includes("..");
+export function isSafeAbsolutePath(
+  p: string,
+  pathApi: Pick<typeof path, "isAbsolute" | "sep"> = path,
+): boolean {
+  if (!pathApi.isAbsolute(p)) return false;
+  return !pathSegments(p, pathApi.sep).includes("..");
 }
 
 /**
@@ -62,10 +75,11 @@ export function isSafeAbsolutePath(p: string): boolean {
  * folds every ".." away before a scan could ever see it (see above).
  *
  * @param p
+ * @param sep the platform's path separator
  * @returns the path's segments
  */
-function pathSegments(p: string): string[] {
-  return p.split(path.sep === "\\" ? /[\\/]/ : path.sep);
+function pathSegments(p: string, sep: string): string[] {
+  return p.split(sep === "\\" ? /[\\/]/ : sep);
 }
 
 /** Joins `root` and `relPath`, then verifies the result is still inside
