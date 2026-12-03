@@ -136,6 +136,15 @@ describe.each(Object.entries(themes))("%s theme tokens", (_theme, vars) => {
     }
   });
 
+  // A dropdown's selected option (.custom-select-item.active, dock.css) is
+  // --accent text on color-mix(--accent-solid 15%) over the menu's --sidebar.
+  // --accent-solid as the text was 4.43:1 in dark (#3768).
+  it("--accent text clears AA on the selected dropdown option's tint", () => {
+    const sidebar = resolve(vars, "--sidebar");
+    const selected = tint(resolve(vars, "--accent-solid"), sidebar, 15);
+    expect(contrast(resolve(vars, "--accent"), selected)).toBeGreaterThanOrEqual(4.5);
+  });
+
   // Kit rows paint on --surface-hover (hover/selected), headers on --pane-hd.
   for (const surface of ["--surface", "--surface-hover", "--pane-hd"]) {
     it(`--muted, --dim and status text clear AA on ${surface}`, () => {
