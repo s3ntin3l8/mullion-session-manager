@@ -27,6 +27,8 @@ export interface RightSidebarPanelProps {
   phone?: boolean;
   /** With `phone`: the name the header row shows. */
   title?: string;
+  /** Passed to a host-global view (Devices, #3748). */
+  paneDeviceIds?: ReadonlySet<number> | null;
 }
 
 export function RightSidebarPanel({
@@ -36,6 +38,7 @@ export function RightSidebarPanel({
   onClose,
   phone = false,
   title,
+  paneDeviceIds,
 }: RightSidebarPanelProps) {
   const projectId = followed.effectiveProjectId;
   const hostGlobal = view.hostGlobal === true;
@@ -132,7 +135,7 @@ export function RightSidebarPanel({
                 <SidebarDetailSlotContext.Provider value={detailSlot}>
                   <SidebarRepoTitleContext.Provider value={setRepoTitle}>
                     {view.hostGlobal ? (
-                      <view.Component actions={actions} />
+                      <view.Component actions={actions} paneDeviceIds={paneDeviceIds} />
                     ) : (
                       projectId != null && (
                         <view.Component

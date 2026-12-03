@@ -62,6 +62,7 @@ import { useVisualViewportInset } from "./hooks/useVisualViewportInset.js";
 import { useDragResize } from "./hooks/useDragResize.js";
 import { useReportTerminalPalette } from "./hooks/useReportTerminalPalette.js";
 import { RightSidebar } from "./right-sidebar/RightSidebar.js";
+import { openDevicePaneIds, useLeaveStaleDeviceScreen } from "./devicePanels.js";
 import { useWorkspacePersistence } from "./hooks/useWorkspacePersistence.js";
 import {
   isCompactTier,
@@ -392,6 +393,12 @@ export function App() {
   // deep-link, and push-message effects further down, which read
   // restoringRef/restoredWorkspaceIdRef and depend on a restore having
   // already run) is unchanged — see that hook's own header comment.
+  // #3748 — a state copy of "a saved layout has been applied" (the restore
+  // record itself is a ref, which a render must not read). Only ever goes
+  // true: a workspace switch is not a fresh boot. A stable setter, so the
+  // restore effect does not re-run for it.
+  const [firstLayoutRestored, setFirstLayoutRestored] = useState(false);
+  const markLayoutRestored = useCallback(() => setFirstLayoutRestored(true), []);
   const { restoringRef, restoredWorkspaceIdRef, liftPhoneTaint, isSaveSuspended } =
     useWorkspacePersistence({
       dockviewApi,
@@ -399,6 +406,7 @@ export function App() {
       workspaces,
       layoutTier,
       setPanelsVersion,
+      onLayoutRestored: markLayoutRestored,
     });
 
   // Repaints every other terminal after a panel is added (issue #107).
@@ -672,6 +680,7 @@ export function App() {
     onOpenPreviewTargets,
     onOpenPreview,
     onOpenDevice,
+    onPopOutDevice,
     onOpenRailBrowser,
   } = usePanelOpener({
     dockviewApi,
@@ -1060,6 +1069,19 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- panelsVersion, same reason as workspaceProjectIds above
     [dockviewApi, panelsVersion],
   );
+  // #3748 — the devices with a grid pane, for the Devices view: their rows
+  // say so, and the view never streams one of them a second time. null until
+  // the first workspace layout is restored: before then a restored pane is
+  // not known yet, and the view must not start a stream the pane is about to
+  // replace. Only the first restore gates it, so a workspace switch does not
+  // drop and reopen the view's stream.
+  const openDeviceIds = useMemo(
+    () => openDevicePaneIds(dockviewApi?.panels ?? []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- panelsVersion, same reason as workspaceProjectIds above
+    [dockviewApi, panelsVersion],
+  );
+  const paneDeviceIds = activeWorkspaceId !== null && !firstLayoutRestored ? null : openDeviceIds;
+  useLeaveStaleDeviceScreen(paneDeviceIds);
 
   // Mobile UI/UX overhaul, item C.2 — the key bar only makes sense while a
   // terminal session is the active mobile pane (not the timeline/Agent
@@ -1166,6 +1188,7 @@ export function App() {
       onOpenSkills,
       onOpenTasks,
       onOpenDevice,
+      onPopOutDevice,
       onOpenRailBrowser,
       onOpenSettings: openSettings,
     }),
@@ -1180,6 +1203,7 @@ export function App() {
       onOpenSkills,
       onOpenTasks,
       onOpenDevice,
+      onPopOutDevice,
       onOpenRailBrowser,
       openSettings,
     ],
@@ -1638,6 +1662,7 @@ export function App() {
           workspaceProjectIds={scopedWorkspaceProjectIds}
           halves={layoutPresentation === "halves"}
           band={layoutBand}
+          paneDeviceIds={paneDeviceIds}
           rightHalf={
             rightHalfSession && rightHalfPanelId ? (
               <RightHalfPane

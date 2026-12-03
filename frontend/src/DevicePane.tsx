@@ -6,24 +6,7 @@ import {
 } from "@yume-chan/scrcpy-decoder-webcodecs";
 import type { ScrcpyMediaStreamPacket } from "@yume-chan/scrcpy";
 import { AndroidKeyEventMeta, ScrcpyVideoCodecId } from "@yume-chan/scrcpy";
-import {
-  CheckIcon,
-  ChevronLeftIcon,
-  CopyIcon,
-  DeviceIcon,
-  DownloadIcon,
-  HomeIcon,
-  PlayIcon,
-  PowerIcon,
-  RecentsIcon,
-  RefreshIcon,
-  RotateIcon,
-  SpinnerIcon,
-  StopIcon,
-  VolumeDownIcon,
-  VolumeUpIcon,
-  WifiOffIcon,
-} from "./ui/icons.js";
+import { PlayIcon, RefreshIcon, StopIcon, WifiOffIcon } from "./ui/icons.js";
 import { useDashboardStore } from "./store/index.js";
 import { usePolling } from "./hooks/usePolling.js";
 import { DEVICES_POLL_MS } from "./SidebarDevices.js";
@@ -32,6 +15,8 @@ import { Spinner } from "./ui/Spinner.js";
 import { devicesApi } from "./api/device.js";
 import { keyboardEventToHidUsage } from "./deviceHidKeyMap.js";
 import { STORAGE_KEYS, readString, writeString } from "./lib/persistedState.js";
+import { orientationOf } from "./lib/deviceScreen.js";
+import { DeviceToolbar } from "./DeviceToolbar.js";
 import type { ExitedMessage } from "../../src/shared/ws-protocol.js";
 
 export interface DevicePaneParams {
@@ -73,10 +58,6 @@ interface ClipboardMessage {
 }
 type DeviceControlMessage =
   ExitedMessage | ErrorMessage | ClipboardMessage | { type: "secure"; secure: boolean };
-
-// One size/weight for every toolbar glyph — see ui/icons.tsx's note on why
-// the old Unicode glyphs never lined up.
-const TOOLBAR_ICON = { size: 18, strokeWidth: 1.8 } as const;
 
 // AOSP KEYCODE_COPY / KEYCODE_CUT — what Ctrl/Cmd+C / +X map to on the device
 // (the device's own selection owns the text; the host never sees it until
@@ -195,7 +176,16 @@ function createRenderer(canvas: HTMLCanvasElement) {
 export function DevicePane(props: {
   params: DevicePaneParams;
   onTitleChange?: (title: string) => void;
+  /** "compact": the right sidebar's Devices view (#3748) — the screen above a
+   *  one-row toolbar, scaled to the view's width, with a pop-out hint when the
+   *  device turns landscape. Default "pane", the grid pane. Same stream, input
+   *  and overlays either way. */
+  variant?: "pane" | "compact";
+  /** Compact only: opens the device as a grid pane instead (the landscape
+   *  hint's link). Omitted on the phone, which has no grid to pop out to. */
+  onPopOut?: () => void;
 }) {
+  const variant = props.variant ?? "pane";
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // One renderer per <canvas> for the pane's whole life (see the effect below).
   const rendererRef = useRef<WebGLVideoFrameRenderer | BitmapVideoFrameRenderer | null>(null);
@@ -213,6 +203,10 @@ export function DevicePane(props: {
   // then the canvas has nothing on it (and sits on --term, plain white in the
   // light theme), so an "open" socket alone must not read as "streaming".
   const [hasFrame, setHasFrame] = useState(false);
+  // The decoded frame's orientation on this connection; null before the first
+  // size arrives. Also recorded per device in the store, where opening a
+  // device reads it to choose between the sidebar and a grid pane.
+  const [orientation, setOrientation] = useState<"portrait" | "landscape" | null>(null);
   // This panel's own row, by status only. Primitive on purpose: the devices
   // poll replaces the whole array with fresh objects every tick, so
   // selecting the row itself would re-render (and re-measure nothing but
@@ -403,6 +397,10 @@ export function DevicePane(props: {
         if (videoWidth !== width || videoHeight !== height) releaseActivePointer();
         videoWidth = width;
         videoHeight = height;
+        if (destroyed || width <= 0 || height <= 0) return;
+        const next = orientationOf(width, height);
+        setOrientation(next);
+        useDashboardStore.getState().noteDeviceOrientation(props.params.deviceId, next);
       });
       writer = decoder.writable.getWriter();
     }
@@ -848,157 +846,45 @@ export function DevicePane(props: {
     // as BrowserPane.tsx/TerminalPane.tsx.
   }, [props.params.deviceId]);
 
-  const isIos = devicePlatform === "ios";
-  const isAndroid = devicePlatform === "android";
   const controlsDisabled = status !== "open" || stopped || removed;
+  const toolbar = (
+    <DeviceToolbar
+      variant={variant}
+      platform={devicePlatform}
+      disabled={controlsDisabled}
+      send={(message) => sendControlRef.current(message)}
+      pressKey={pressKey}
+      screenshot={{ busy: takingScreenshot, take: () => void takeScreenshot() }}
+      copy={
+        canCopyImage()
+          ? { busy: copyingScreenshot, done: screenshotCopied, run: copyScreenshot }
+          : undefined
+      }
+      frame={{ shown: showFrame, toggle: toggleFrame }}
+      focusScreen={() => canvasRef.current?.focus()}
+    />
+  );
+  // A landscape frame in the sidebar column is letterboxed to its width, and
+  // small: say so, and offer the pane it fits in.
+  const landscapeHint = variant === "compact" && orientation === "landscape" && (
+    <p className="device-landscape-hint">
+      Landscape is small at this width.
+      {props.onPopOut && (
+        <>
+          {" "}
+          <button type="button" className="device-landscape-hint-link" onClick={props.onPopOut}>
+            Pop out to a pane
+          </button>
+        </>
+      )}
+    </p>
+  );
   return (
-    <div className="browser-pane">
-      <div
-        className="device-toolbar"
-        role="toolbar"
-        aria-label={
-          isIos ? "iOS device controls" : isAndroid ? "Android device controls" : "Device controls"
-        }
-      >
-        {isIos && (
-          <div className="device-toolbar-group" aria-label="Device buttons">
-            <button
-              onPointerDown={(event) => event.preventDefault()}
-              title="Home"
-              aria-label="Home"
-              disabled={controlsDisabled}
-              onClick={() => sendControlRef.current({ type: "button", button: "home" })}
-            >
-              <HomeIcon {...TOOLBAR_ICON} />
-            </button>
-            <button
-              onPointerDown={(event) => event.preventDefault()}
-              title="Lock"
-              aria-label="Lock"
-              disabled={controlsDisabled}
-              onClick={() => sendControlRef.current({ type: "button", button: "lock" })}
-            >
-              <PowerIcon {...TOOLBAR_ICON} />
-            </button>
-          </div>
-        )}
-        {isAndroid && (
-          <>
-            <div className="device-toolbar-group" aria-label="Navigation">
-              <button
-                onPointerDown={(event) => event.preventDefault()}
-                title="Back"
-                aria-label="Back"
-                disabled={controlsDisabled}
-                onClick={() => sendControlRef.current({ type: "back" })}
-              >
-                <ChevronLeftIcon {...TOOLBAR_ICON} />
-              </button>
-              <button
-                onPointerDown={(event) => event.preventDefault()}
-                title="Home"
-                aria-label="Home"
-                disabled={controlsDisabled}
-                onClick={() => pressKey(3)}
-              >
-                <HomeIcon {...TOOLBAR_ICON} />
-              </button>
-              <button
-                onPointerDown={(event) => event.preventDefault()}
-                title="Recent apps"
-                aria-label="Recent apps"
-                disabled={controlsDisabled}
-                onClick={() => pressKey(187)}
-              >
-                <RecentsIcon {...TOOLBAR_ICON} />
-              </button>
-            </div>
-            <div className="device-toolbar-group" aria-label="Device buttons">
-              <button
-                onPointerDown={(event) => event.preventDefault()}
-                title="Power"
-                aria-label="Power"
-                disabled={controlsDisabled}
-                onClick={() => pressKey(26)}
-              >
-                <PowerIcon {...TOOLBAR_ICON} />
-              </button>
-              <button
-                onPointerDown={(event) => event.preventDefault()}
-                title="Volume down"
-                aria-label="Volume down"
-                disabled={controlsDisabled}
-                onClick={() => pressKey(25)}
-              >
-                <VolumeDownIcon {...TOOLBAR_ICON} />
-              </button>
-              <button
-                onPointerDown={(event) => event.preventDefault()}
-                title="Volume up"
-                aria-label="Volume up"
-                disabled={controlsDisabled}
-                onClick={() => pressKey(24)}
-              >
-                <VolumeUpIcon {...TOOLBAR_ICON} />
-              </button>
-            </div>
-          </>
-        )}
-        <div className="device-toolbar-group" aria-label="Display">
-          {isAndroid && (
-            <button
-              onPointerDown={(event) => event.preventDefault()}
-              title="Rotate device"
-              aria-label="Rotate device"
-              disabled={controlsDisabled}
-              onClick={() => sendControlRef.current({ type: "rotate" })}
-            >
-              <RotateIcon {...TOOLBAR_ICON} />
-            </button>
-          )}
-          <button
-            onPointerDown={(event) => event.preventDefault()}
-            title="Download screenshot"
-            aria-label="Download screenshot"
-            disabled={controlsDisabled || takingScreenshot}
-            onClick={() => void takeScreenshot()}
-          >
-            {takingScreenshot ? (
-              <SpinnerIcon {...TOOLBAR_ICON} className="device-toolbar-spin" />
-            ) : (
-              <DownloadIcon {...TOOLBAR_ICON} />
-            )}
-          </button>
-          {canCopyImage() && (
-            <button
-              onPointerDown={(event) => event.preventDefault()}
-              title="Copy screenshot to clipboard"
-              aria-label="Copy screenshot to clipboard"
-              disabled={controlsDisabled || copyingScreenshot}
-              onClick={copyScreenshot}
-            >
-              {copyingScreenshot ? (
-                <SpinnerIcon {...TOOLBAR_ICON} className="device-toolbar-spin" />
-              ) : screenshotCopied ? (
-                <CheckIcon {...TOOLBAR_ICON} />
-              ) : (
-                <CopyIcon {...TOOLBAR_ICON} />
-              )}
-            </button>
-          )}
-          <button
-            onPointerDown={(event) => event.preventDefault()}
-            title={showFrame ? "Hide device frame" : "Show device frame"}
-            aria-label={showFrame ? "Hide device frame" : "Show device frame"}
-            aria-pressed={showFrame}
-            onClick={toggleFrame}
-          >
-            <DeviceIcon {...TOOLBAR_ICON} />
-          </button>
-        </div>
-      </div>
+    <div className={`browser-pane${variant === "compact" ? " device-pane-compact" : ""}`}>
+      {variant === "pane" && toolbar}
       <div className="browser-pane-canvas-wrap">
-        <div className={`device-frame${showFrame ? " visible" : ""}`}>
+        {/* No frame in the sidebar's narrow column, which has no toggle for it. */}
+        <div className={`device-frame${showFrame && variant === "pane" ? " visible" : ""}`}>
           <canvas ref={canvasRef} className="browser-pane-canvas device-pane-canvas" tabIndex={0} />
         </div>
         {lastError && <div className="browser-pane-error-toast">{lastError}</div>}
@@ -1075,6 +961,8 @@ export function DevicePane(props: {
           </div>
         )}
       </div>
+      {landscapeHint}
+      {variant === "compact" && toolbar}
     </div>
   );
 }

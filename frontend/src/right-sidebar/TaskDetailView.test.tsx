@@ -162,6 +162,7 @@ describe("TaskDetailView keyboard access in the real right sidebar", () => {
     onOpenSkills: vi.fn(),
     onOpenTasks: vi.fn(),
     onOpenDevice: vi.fn(),
+    onPopOutDevice: vi.fn(),
     onOpenRailBrowser: vi.fn(),
   };
 

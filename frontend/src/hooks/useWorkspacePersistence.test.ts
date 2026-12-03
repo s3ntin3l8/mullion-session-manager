@@ -219,6 +219,23 @@ describe("useWorkspacePersistence", () => {
     expect(setPanelsVersion).toHaveBeenCalledTimes(1);
   });
 
+  it("tells onLayoutRestored once the saved layout is applied (#3748)", () => {
+    vi.useFakeTimers();
+    const { api } = makeMockApi();
+    const onLayoutRestored = vi.fn();
+    renderHook(() =>
+      useWorkspacePersistence({
+        dockviewApi: api,
+        activeWorkspaceId: 1,
+        workspaces: [makeWorkspace()],
+        layoutTier: "desktop",
+        setPanelsVersion: makeSetPanelsVersion(),
+        onLayoutRestored,
+      }),
+    );
+    expect(onLayoutRestored).toHaveBeenCalledTimes(1);
+  });
+
   it("does not re-restore when `workspaces` changes for an unrelated reason (e.g. renaming a different workspace)", () => {
     vi.useFakeTimers();
     const { api } = makeMockApi();

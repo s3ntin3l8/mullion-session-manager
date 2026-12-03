@@ -61,6 +61,10 @@ export interface UseWorkspacePersistenceParams {
   // every render, which its `restoredWorkspaceIdRef` guard would no-op but
   // still needlessly re-check) — would trigger that on every render.
   setPanelsVersion: Dispatch<SetStateAction<number>>;
+  // #3748 — told each time a workspace's saved layout has been applied, so
+  // App can keep a state copy of "a layout has been restored" (a render must
+  // not read restoredWorkspaceIdRef). Same identity rule as setPanelsVersion.
+  onLayoutRestored?: () => void;
 }
 
 export interface UseWorkspacePersistenceResult {
@@ -126,6 +130,7 @@ export function useWorkspacePersistence({
   workspaces,
   layoutTier,
   setPanelsVersion,
+  onLayoutRestored,
 }: UseWorkspacePersistenceParams): UseWorkspacePersistenceResult {
   const restoringRef = useRef(false);
   const pendingSaveRef = useRef<PendingSave | null>(null);
@@ -440,13 +445,22 @@ export function useWorkspacePersistence({
     );
     applyLayoutPresentation(dockviewApi, presentation === "halves" ? "halves" : layoutTier);
     restoredWorkspaceIdRef.current = activeWorkspaceId;
+    onLayoutRestored?.();
     // Bumped directly here rather than relying on the onDidLayoutChange
     // effect below to notice this restore — it structurally can't, because
     // dockview's onDidLayoutChange is an AsapEvent whose subscribers gate on
     // a fire-count captured at subscribe time. See App.tsx's own
     // workspaceProjectIds memo comment for the full mechanism.
     setPanelsVersion((v) => v + 1);
-  }, [dockviewApi, activeWorkspaceId, workspaces, flushPendingSave, layoutTier, setPanelsVersion]);
+  }, [
+    dockviewApi,
+    activeWorkspaceId,
+    workspaces,
+    flushPendingSave,
+    layoutTier,
+    setPanelsVersion,
+    onLayoutRestored,
+  ]);
 
   // Second half of the device prune the restore effect above couldn't finish
   // (see pendingDevicePruneRef): it parked its device panels because
@@ -504,5 +518,10 @@ export function useWorkspacePersistence({
     [activeWorkspaceId],
   );
 
-  return { restoringRef, restoredWorkspaceIdRef, liftPhoneTaint, isSaveSuspended };
+  return {
+    restoringRef,
+    restoredWorkspaceIdRef,
+    liftPhoneTaint,
+    isSaveSuspended,
+  };
 }

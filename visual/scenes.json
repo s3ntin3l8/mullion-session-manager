@@ -1002,6 +1002,31 @@
       }
     },
     {
+      "name": "devices-screen-view",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "baseline": true,
+      "viewports": ["desktop", "fold"],
+      "steps": [
+        {
+          "click": ".right-rail-btn[aria-label=\"Devices\"], .right-rail-btn[aria-label^=\"Devices, \"]"
+        },
+        {
+          "click": "[data-testid^=\"device-row-\"]:has-text(\"Pixel 8 emulator\")"
+        },
+        {
+          "waitFor": ".device-pane-compact"
+        },
+        {
+          "waitFor": ".device-pane-compact .terminal-status-overlay.failed"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".browser-pane-error-toast { display: none !important; }"
+      }
+    },
+    {
       "name": "fold-two-halves",
       "path": "/",
       "tags": ["check", "audit"],

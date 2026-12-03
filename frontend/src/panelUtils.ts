@@ -1086,20 +1086,19 @@ export function focusOpenBrowserPane(
 // openBrowserPanePanel above. A `device-<id>` panel id, not tied to any
 // session (a device is host-global, unlike a browser pane's per-project
 // binding — see the `devices` table's own schema.ts comment).
+function devicePanelOptions(device: Device) {
+  return {
+    component: "device",
+    title: device.name || device.avdName || device.serial || undefined,
+    // The platform rides in the params (and so in the saved layout) so the
+    // pane picks the right toolbar and input profile before its row is in
+    // the store (#3540) — the devices list only loads while a poller runs.
+    params: { deviceId: device.id, platform: device.platform },
+  };
+}
+
 export function openDevicePanel(api: DockviewApi, device: Device, layout: LayoutContext): void {
-  openOrFocusPanel(
-    api,
-    `device-${device.id}`,
-    {
-      component: "device",
-      title: device.name || device.avdName || device.serial || undefined,
-      // The platform rides in the params (and so in the saved layout) so the
-      // pane picks the right toolbar and input profile before its row is in
-      // the store (#3540) — the devices list only loads while a poller runs.
-      params: { deviceId: device.id, platform: device.platform },
-    },
-    layout,
-  );
+  openOrFocusPanel(api, `device-${device.id}`, devicePanelOptions(device), layout);
 }
 
 // Desktop pop-out (#3011). Its own component key (`task-popout`) so a
@@ -1351,6 +1350,15 @@ export function dropSessionPanel(
     tabComponent: panelBase.tabComponent,
     title: panelBase.title,
     params: panelBase.params,
+    position: dropPosition(target),
+  });
+}
+
+// A device row dropped on the grid (#3748): its pane, where it was dropped.
+// Same placement as dropSessionPanel; an open pane is focused instead.
+export function dropDevicePanel(api: DockviewApi, device: Device, target: DropTarget | null): void {
+  openOrFocusPanel(api, `device-${device.id}`, {
+    ...devicePanelOptions(device),
     position: dropPosition(target),
   });
 }
