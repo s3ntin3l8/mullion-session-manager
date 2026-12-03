@@ -196,8 +196,8 @@ actually in before you build a multi-step script around an assumption.
 Nearly every op below has both an MCP tool and a `mullion` CLI subcommand;
 they wrap the exact same control-socket operation (`docs/socket-api.md`),
 so there's no functional difference in what either can do. The one
-exception: `device create`, `device pair`, and `device pair-and-connect`
-have no MCP tool at all — CLI (or the dashboard's own device panel) only.
+exception: `device create`, `device pair`, `device pair-and-connect` and
+`device pair-qr` have no MCP tool at all — CLI (or the dashboard's own device panel) only.
 Pick based on how you're working:
 
 - **MCP tool** — lower overhead for a tool-calling model: no subprocess

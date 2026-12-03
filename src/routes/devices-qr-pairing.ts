@@ -77,7 +77,8 @@ export async function devicesQrPairingRoute(app: FastifyInstance): Promise<void>
       reply.code(201);
       return app.qrPairing.start(hostOps(app, host));
     } catch (err) {
-      return reply.tooManyRequests(err instanceof Error ? err.message : String(err));
+      // 409, not 429: the dashboard reads a 429 as rate limiting and backs off.
+      return reply.conflict(err instanceof Error ? err.message : String(err));
     }
   });
 

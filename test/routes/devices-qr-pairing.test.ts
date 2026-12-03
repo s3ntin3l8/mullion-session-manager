@@ -273,7 +273,7 @@ describe("QR pairing routes (#3745)", () => {
     const codes: number[] = [];
     for (let i = 0; i < 9; i++) codes.push((await start(a)).statusCode);
     expect(codes.slice(0, 8).every((c) => c === 201)).toBe(true);
-    expect(codes[8]).toBe(429);
+    expect(codes[8]).toBe(409);
   });
 
   describe("on an agent host", () => {
