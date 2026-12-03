@@ -223,6 +223,14 @@ merge-base ceiling. Four test files are pinned today.
   code behind a component — the `Test ÷ prod` column, measured as a sum over
   the suite rather than a single file — would notice what the per-file rule
   cannot.
+
+  **It shipped.** `scripts/check-test-volume.mjs` measures exactly that
+  column, for the frontend's colocated suites as well as the backend's
+  mirrored ones. Six frontend families are recorded in
+  `scripts/test-volume.baseline.json` — the widest is
+  `frontend/src/dock/DockMonitor`, 3,096 test code lines against a 385-line
+  component (8.04×), the same file F1 names as the tree's clearest case.
+
 - **The ratchet parks files just under the ceiling, and that is the point.**
   Six production files now sit in the 1,000–1,249 band, and the largest is
   1,198 — two lines under the ceiling. A file stopped at the ceiling rather
