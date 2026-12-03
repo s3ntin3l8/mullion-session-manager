@@ -7,6 +7,7 @@
 // `process` directly, so it's exercisable with fakes in tests too — the
 // real process-level wiring lives in mullion.mjs.
 
+import { writeScreenshot } from "./screenshot-output.mjs";
 import { createDockCommands } from "./dock-commands.mjs";
 import { createDevicePairCommands } from "./device-pair-commands.mjs";
 import { createTaskCommands } from "./task-commands.mjs";
@@ -1979,17 +1980,7 @@ export async function runCommand(argv, { client, io }) {
     const outcome = await target(client, resolved.args, globalOpts, io);
     if (outcome?.streamed) return 0;
     if (outcome?.screenshot !== undefined) {
-      if (globalOpts.json) {
-        if (!globalOpts.quiet) {
-          io.stdout.write(
-            `${JSON.stringify(outcome.json ?? { screenshot: outcome.screenshot }, null, 2)}\n`,
-          );
-        }
-      } else if (outcome.outPath) {
-        fs.writeFileSync(outcome.outPath, Buffer.from(outcome.screenshot, "base64"));
-      } else {
-        io.stdout.write(Buffer.from(outcome.screenshot, "base64"));
-      }
+      writeScreenshot(outcome, globalOpts, io);
       return 0;
     }
     if (globalOpts.json) {

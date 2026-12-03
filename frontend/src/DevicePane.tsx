@@ -71,7 +71,8 @@ interface ClipboardMessage {
   type: "clipboard";
   text: string;
 }
-type DeviceControlMessage = ExitedMessage | ErrorMessage | ClipboardMessage;
+type DeviceControlMessage =
+  ExitedMessage | ErrorMessage | ClipboardMessage | { type: "secure"; secure: boolean };
 
 // One size/weight for every toolbar glyph — see ui/icons.tsx's note on why
 // the old Unicode glyphs never lined up.
@@ -149,6 +150,9 @@ function parseControlMessage(raw: string): DeviceControlMessage | null {
   if (v.type === "clipboard" && typeof v.text === "string") {
     return { type: "clipboard", text: v.text };
   }
+  if (v.type === "secure" && typeof v.secure === "boolean") {
+    return { type: "secure", secure: v.secure };
+  }
   return null;
 }
 
@@ -204,6 +208,7 @@ export function DevicePane(props: {
   );
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [lastError, setLastError] = useState<string | null>(null);
+  const [secure, setSecure] = useState(false);
   // True once a keyframe has been decoded on the current connection. Until
   // then the canvas has nothing on it (and sits on --term, plain white in the
   // light theme), so an "open" socket alone must not read as "streaming".
@@ -214,6 +219,9 @@ export function DevicePane(props: {
   // this overlay) every DEVICES_POLL_MS for as long as the pane is open.
   const deviceStatus = useDashboardStore(
     (s) => s.devices.find((d) => d.id === props.params.deviceId)?.status,
+  );
+  const isPhysical = useDashboardStore(
+    (s) => s.devices.find((d) => d.id === props.params.deviceId)?.kind === "physical",
   );
   // The platform, or null while it is unknown. A loaded row decides; before
   // the row is in the store the panel's own params do (a layout saved before
@@ -278,6 +286,8 @@ export function DevicePane(props: {
   // generic "Disconnected / Retry now" that no amount of retrying fixes.
   const stopped = deviceStatus === "killed";
   const removed = devicesLoaded && deviceStatus === undefined;
+  const showSecureNotice = status === "open" && !stopped && !removed && secure;
+  const showConnectionOverlay = status !== "open" || stopped || removed || !hasFrame;
 
   const handleStart = () => {
     if (starting) return;
@@ -453,6 +463,7 @@ export function DevicePane(props: {
         decoderDead = false;
       }
       setHasFrame(false);
+      setSecure(false);
       setStatus(reconnectAttempt === 0 ? "connecting" : "reconnecting");
       setReconnectAttempt(reconnectAttempt);
 
@@ -489,6 +500,8 @@ export function DevicePane(props: {
             // leave this one to linger as a phantom, still-subscribed
             // viewer until the OS eventually times it out).
             socket.close();
+          } else if (message?.type === "secure") {
+            setSecure(message.secure);
           } else if (message?.type === "clipboard") {
             // Device -> host clipboard. Every open panel for this device
             // gets the frame, so only the focused one writes; failures
@@ -560,6 +573,7 @@ export function DevicePane(props: {
         if (socket !== ws) return;
         releaseActivePointer();
         if (destroyed) return;
+        setSecure(false);
         if (reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
           setStatus("failed");
           return;
@@ -988,8 +1002,9 @@ export function DevicePane(props: {
           <canvas ref={canvasRef} className="browser-pane-canvas device-pane-canvas" tabIndex={0} />
         </div>
         {lastError && <div className="browser-pane-error-toast">{lastError}</div>}
-        {status !== "unsupported" && (status !== "open" || stopped || removed || !hasFrame) && (
+        {status !== "unsupported" && (showConnectionOverlay || showSecureNotice) && (
           <div
+            role={showSecureNotice ? "status" : undefined}
             // While merely waiting for the first frame, let taps/keys through
             // to the canvas — poking the screen is how you wake an idle one.
             style={
@@ -999,7 +1014,12 @@ export function DevicePane(props: {
               stopped || removed ? "failed" : status === "open" ? "connecting" : status
             }`}
           >
-            {removed ? (
+            {showSecureNotice ? (
+              <span className="terminal-status-text">
+                This screen is protected from capture (FLAG_SECURE) — press Back or use{" "}
+                {isPhysical ? "the device itself" : "the emulator's own window"}
+              </span>
+            ) : removed ? (
               <>
                 <WifiOffIcon size={22} style={{ color: "var(--dim)" }} />
                 <span className="terminal-status-text">

@@ -6,6 +6,7 @@ import { AndroidKeyEventMeta } from "@yume-chan/scrcpy";
 import { DevicePane } from "./DevicePane.js";
 import { keyboardEventToHidUsage } from "./deviceHidKeyMap.js";
 import type { Device } from "./api/index.js";
+import { FakeWebSocket } from "./test/fakeDeviceSocket.js";
 import { jsonResponse } from "./test/jsonResponse.js";
 import { mockFetch } from "./test/mockFetch.js";
 import { resetStore } from "./test/resetStore.js";
@@ -62,55 +63,6 @@ vi.mock("@yume-chan/scrcpy-decoder-webcodecs", () => {
   }
   return { WebCodecsVideoDecoder, BitmapVideoFrameRenderer, WebGLVideoFrameRenderer };
 });
-
-// jsdom ships a WebSocket, but it would try to dial a real server. A bare
-// recording stub is enough: the pane only ever opens, listens, sends and
-// closes. `close()` deliberately does NOT emit a "close" event, so no
-// reconnect timer ever gets scheduled behind a test's back.
-class FakeWebSocket {
-  static instances: FakeWebSocket[] = [];
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSING = 2;
-  static readonly CLOSED = 3;
-
-  readyState = FakeWebSocket.CONNECTING;
-  binaryType = "";
-  sent: string[] = [];
-  private listeners = new Map<string, Array<(event: unknown) => void>>();
-
-  constructor(public readonly url: string) {
-    FakeWebSocket.instances.push(this);
-  }
-
-  addEventListener(type: string, cb: (event: unknown) => void) {
-    const list = this.listeners.get(type) ?? [];
-    list.push(cb);
-    this.listeners.set(type, list);
-  }
-
-  emit(type: string, event: unknown = {}) {
-    for (const cb of this.listeners.get(type) ?? []) cb(event);
-  }
-
-  send(data: string) {
-    this.sent.push(data);
-  }
-
-  close() {
-    this.readyState = FakeWebSocket.CLOSED;
-  }
-
-  disconnect() {
-    this.readyState = FakeWebSocket.CLOSED;
-    this.emit("close", {});
-  }
-
-  open() {
-    this.readyState = FakeWebSocket.OPEN;
-    this.emit("open", {});
-  }
-}
 
 function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
@@ -173,6 +125,30 @@ describe("DevicePane (issue #1326)", () => {
     // Not the generic dead-end: no "Disconnected"/"Retry now" for a state
     // retrying can never fix.
     expect(screen.queryByText("Disconnected")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["emulator", "the emulator's own window"],
+    ["physical", "the device itself"],
+  ] as const)("shows and clears the secure-screen notice for a %s", (kind, guidance) => {
+    resetStore({ devices: [makeDevice({ kind })], devicesLoaded: true });
+    render(<DevicePane params={{ deviceId: 7 }} />);
+    const socket = FakeWebSocket.instances[0];
+    act(() => socket.open());
+    const send = (secure: boolean) =>
+      act(() => socket.emit("message", { data: JSON.stringify({ type: "secure", secure }) }));
+    send(true);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `This screen is protected from capture (FLAG_SECURE) — press Back or use ${guidance}`,
+    );
+    expect(screen.queryByText("Waiting for video…")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
+    send(false);
+    expect(screen.queryByText(/protected from capture/)).not.toBeInTheDocument();
+    expect(screen.getByText("Waiting for video…")).toBeInTheDocument();
+    send(true);
+    act(() => socket.disconnect());
+    expect(screen.queryByText(/protected from capture/)).not.toBeInTheDocument();
   });
 
   it("forwards a complete bottom-edge swipe and exposes Android navigation controls", async () => {

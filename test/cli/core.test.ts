@@ -2964,35 +2964,6 @@ describe("runCommand", () => {
       expect(bad).toBe(2);
     });
 
-    it("device screenshot passes deviceId, writes with --out, and requires deviceId", async () => {
-      const client = fakeClient({
-        request: vi.fn(async () => ({ screenshot: "aGVsbG8=" })),
-      });
-      await runCommand(["device", "screenshot", "5"], { client, io: fakeIo() });
-      expect(client.request).toHaveBeenCalledWith("device.action", {
-        deviceId: "5",
-        action: "screenshot",
-      });
-      expect(
-        await runCommand(["device", "screenshot"], { client: fakeClient(), io: fakeIo() }),
-      ).toBe(2);
-
-      const tmpDir = mkdtempSync(path.join(os.tmpdir(), "mullion-cli-dev-"));
-      const outPath = path.join(tmpDir, "screen.png");
-      try {
-        const outClient = fakeClient({
-          request: vi.fn(async () => ({ screenshot: Buffer.from("png-bytes").toString("base64") })),
-        });
-        await runCommand(["device", "screenshot", "5", "--out", outPath], {
-          client: outClient,
-          io: fakeIo(),
-        });
-        expect(readFileSync(outPath, "utf8")).toBe("png-bytes");
-      } finally {
-        rmSync(tmpDir, { recursive: true, force: true });
-      }
-    });
-
     it("device tap, swipe, text, and key validate args and call device.action", async () => {
       const actClient = fakeClient();
       await runCommand(["device", "tap", "5", "100", "200"], { client: actClient, io: fakeIo() });

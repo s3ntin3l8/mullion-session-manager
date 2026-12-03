@@ -992,9 +992,14 @@ describe("use_device and device_action handlers (PR #1324)", () => {
   });
 
   it("device_action is an alias with the same handler behavior", async () => {
-    const deviceAction = vi
-      .fn()
-      .mockResolvedValue({ screenshot: "base64", mimeType: "image/png", width: 10, height: 20 });
+    const note = "This screen is protected from capture (FLAG_SECURE)";
+    const deviceAction = vi.fn().mockResolvedValue({
+      screenshot: "base64",
+      mimeType: "image/png",
+      width: 10,
+      height: 20,
+      note,
+    });
     const result = (await devActionTool.handler(
       { deviceId: "2", action: "screenshot", maxWidth: 0 },
       { deviceAction },
@@ -1002,6 +1007,7 @@ describe("use_device and device_action handlers (PR #1324)", () => {
     expect(deviceAction).toHaveBeenCalledWith("2", { action: "screenshot", maxWidth: 0 });
     expect(result.content[0]).toEqual({ type: "image", mimeType: "image/png", data: "base64" });
     expect(result.content[1].text).toContain("image coordinates equal tap/swipe pixels");
+    expect(result.content[1].text).toContain(note);
   });
 
   it("screenshot defaults maxWidth to 720 and rejects a reply with no image", async () => {

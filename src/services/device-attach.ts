@@ -59,6 +59,51 @@ export const BACKPRESSURE_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
  * ignored the request) would otherwise be invisible. */
 export const KEYFRAME_STALL_MS = 5000;
 
+const SECURE_FOCUS_POLL_MS = 2000;
+const secureFocusSubscriptions = new WeakMap<
+  DeviceDriver,
+  (listener: (secure: boolean) => void) => () => void
+>();
+
+function subscribeSecureFocus(device: DeviceDriver, listener: (secure: boolean) => void) {
+  const check = device.secureFocus?.bind(device);
+  if (!check) return () => {};
+  const existing = secureFocusSubscriptions.get(device);
+  if (existing) return existing(listener);
+
+  const listeners = new Set<(secure: boolean) => void>();
+  let secure = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const poll = async () => {
+    if (!device.isAlive) return;
+    // adb may not be ready during boot. Keep the last reading and retry.
+    const reading = await check().catch(() => undefined);
+    if (listeners.size === 0 || !device.isAlive) return;
+    if (reading !== undefined && reading !== secure) {
+      secure = reading;
+      for (const notify of listeners) notify(secure);
+    }
+    if (listeners.size > 0) timer = setTimeout(poll, SECURE_FOCUS_POLL_MS).unref();
+  };
+
+  const subscribe = (notify: (secure: boolean) => void) => {
+    listeners.add(notify);
+    // A new panel starts with no overlay. Replay the state if it's protected.
+    if (secure) notify(secure);
+    return () => {
+      if (listeners.delete(notify) && listeners.size === 0) {
+        clearTimeout(timer);
+        secureFocusSubscriptions.delete(device);
+      }
+    };
+  };
+  secureFocusSubscriptions.set(device, subscribe);
+  const unsubscribe = subscribe(listener);
+  void poll();
+  return unsubscribe;
+}
+
 // Wire framing for a video packet: [1 byte type][1 byte flags][payload].
 // type: 0 = configuration (SPS/PPS), 1 = data. flags bit0 = keyframe.
 // Deliberately doesn't carry `pts` — receive-time pacing is enough for a
@@ -193,7 +238,12 @@ export async function attachSocketToDevice(
   }, KEYFRAME_STALL_MS);
   stallTimer.unref();
 
+  const unsubscribeSecure = subscribeSecureFocus(liveDevice, (secure) => {
+    if (closed || socket.readyState !== socket.OPEN) return;
+    socket.send(JSON.stringify({ type: "secure", secure }));
+  });
   const unsubscribeExit = device.onExit(() => {
+    unsubscribeSecure();
     if (socket.readyState === socket.OPEN) {
       socket.send(JSON.stringify({ type: "exited" } satisfies ExitedMessage));
       // Nothing more will ever be sent on this socket — close it rather
@@ -248,6 +298,7 @@ export async function attachSocketToDevice(
     unsubscribeVideo();
     unsubscribeExit();
     unsubscribeClipboard();
+    unsubscribeSecure();
     for (const touch of activeTouches.values()) {
       liveDevice.input({ ...touch, type: "touchUp" }).catch((err) => {
         app.log.warn({ err, deviceId }, "device touch release on socket close failed");
