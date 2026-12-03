@@ -359,6 +359,11 @@ export function deriveWorktreePath(cwd: string, seed: string, baseDir?: string):
  */
 export async function createWorktree(opts: CreateWorktreeOptions): Promise<CreateWorktreeResult> {
   const { cwd, baseRef, seed } = opts;
+  // This check keeps the INLINE `path.isAbsolute(...)` shape on purpose, the
+  // same as git-remote.ts's (see its own comment): it is the CodeQL-recognised
+  // js/path-injection sanitizer shape, and `cwd` here is caller-supplied and
+  // reaches git and fs sinks directly. The DERIVED paths below (baseDir,
+  // worktreePath) go through the shared isSafeAbsolutePath instead.
   if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes(".."))
     return {
       created: false,
@@ -487,6 +492,7 @@ export async function checkoutBranchWorktree(
     detail,
     command,
   });
+  // The inline shape here is deliberate — see createWorktree's cwd check.
   if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes(".."))
     return refuse(`cwd "${cwd}" is not a valid absolute path`);
   if (branch.length === 0 || branch.startsWith("-"))
@@ -1295,6 +1301,7 @@ export async function resumeTaskWorktree(
   branchName: string,
   opts: { fromOrigin?: boolean } = {},
 ): Promise<WorktreeResult | null> {
+  // The inline shape here is deliberate — see createWorktree's cwd check.
   if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes("..")) return null;
   if (!TASK_BRANCH_NAME_RE.test(branchName)) return null;
   const projectRoot = path.resolve(cwd);
