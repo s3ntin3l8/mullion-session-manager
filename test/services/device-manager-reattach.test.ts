@@ -81,11 +81,12 @@ vi.mock("node:child_process", async (importOriginal) => {
 // cover these). Each is the minimal surface device-manager.ts actually
 // calls; controlled per-test via the mutable state below.
 //
-// getDevices() FAILS by default (mirrors the real behavior test/routes/
+// The adb device listing (createConnection("host:devices-l"), via
+// mockAdbListing) FAILS by default (mirrors the real behavior test/routes/
 // devices.test.ts already relies on — no real adb server is listening in
-// this test env, so a real AdbServerClient.getDevices() would reject
-// quickly, not hang). This matters specifically for
-// Device.spawn()'s waitForAdbSerial poll loop: if getDevices() resolved
+// this test env, so a real adb connection would reject quickly, not hang).
+// This matters specifically for Device.spawn()'s waitForAdbSerial poll
+// loop: if the listing resolved
 // successfully-but-empty by default instead, a test that never explicitly
 // satisfies the serial would poll every second for up to BOOT_TIMEOUT_MS
 // (120s) in the background, well past the test's own completion. Tests
@@ -137,7 +138,7 @@ vi.mock("@yume-chan/adb-scrcpy", () => ({
   },
 }));
 
-const { DeviceManager } = await import("../../src/services/device-manager.js");
+const { DeviceManager, listAdbSerialStates } = await import("../../src/services/device-manager.js");
 type DeviceManagerOptions = DeviceManagerOptionsType;
 const { deriveInstanceId, deviceMarkerPath } = await import("../../src/services/device-process.js");
 
@@ -321,7 +322,7 @@ describe("DeviceManager.getOrCreate() — reattach path", () => {
     await vi.waitFor(() => expect(retried.toInfo().status).toBe("streaming"));
   });
 
-  it("rejects getOrCreate() without stopping the scope when getDevices() itself rejects (adb server unreachable — 'unknown', not 'confirmed gone')", async () => {
+  it("rejects getOrCreate() without stopping the scope when the adb device listing itself rejects (adb server unreachable — 'unknown', not 'confirmed gone')", async () => {
     scopeAliveFor("7");
     mockAdbListingShouldFail = true; // rejects, rather than resolving with an empty list
     const manager = buildManager();
@@ -409,7 +410,7 @@ describe("DeviceManager.getOrCreate() — normal spawn path is unaffected", () =
     expect(systemdRunCalls).toHaveLength(1);
     expect(onPortAssigned).toHaveBeenCalledWith("8", expect.any(Number));
 
-    // getDevices() fails fast (mocked, no real adb server) — spawn() ends
+    // The adb device listing fails fast (mocked, no real adb server) — spawn() ends
     // up in "error" quickly rather than polling waitForAdbSerial for up to
     // BOOT_TIMEOUT_MS in the background after this test completes.
     await vi.waitFor(() => expect(device.toInfo().status).toBe("error"));
@@ -789,5 +790,32 @@ describe("Device.attach() — an adb transport replaced while the emulator comes
     expect(staleClose).toHaveBeenCalled();
     expect(mockCreateAdb).toHaveBeenCalledTimes(2);
     expect(mockStart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("listAdbSerialStates() — a serial listed twice during a transport handoff (#3737)", () => {
+  const listingClient = (devices: Array<{ serial: string; state?: string }>) =>
+    ({ createConnection: async () => devicesListingConnection(devices) }) as unknown as Parameters<
+      typeof listAdbSerialStates
+    >[0];
+
+  it.each([
+    ["offline line first", ["offline", "device"]],
+    ["offline line last", ["device", "offline"]],
+  ])("reports the serial online whatever the order (%s)", async (_label, states) => {
+    const listed = await listAdbSerialStates(
+      listingClient(states.map((state) => ({ serial: "emulator-5554", state }))),
+    );
+    expect(listed.get("emulator-5554")).toBe("device");
+  });
+
+  it("keeps the first non-online state when no line is online", async () => {
+    const listed = await listAdbSerialStates(
+      listingClient([
+        { serial: "emulator-5554", state: "offline" },
+        { serial: "emulator-5554", state: "unauthorized" },
+      ]),
+    );
+    expect(listed.get("emulator-5554")).toBe("offline");
   });
 });

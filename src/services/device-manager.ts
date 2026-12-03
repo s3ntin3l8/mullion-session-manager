@@ -378,7 +378,10 @@ export async function listAdbSerialStates(client: AdbServerClient): Promise<Map<
     const states = new Map<string, string>();
     for (const line of listing.split("\n")) {
       const [serial, state] = line.split(" ").filter(Boolean);
-      if (serial && state) states.set(serial, state);
+      // A serial can be listed twice for a moment while adb hands it to a
+      // new transport (the old one `offline`, the new one `device`); the
+      // online entry wins whatever order they come in.
+      if (serial && state && (state === "device" || !states.has(serial))) states.set(serial, state);
     }
     return states;
   } finally {
@@ -686,7 +689,7 @@ export class Device {
       //      event and must not be recorded as a boot failure;
       //   2. waitForAdbSerial's poll loop — the loser of the race above keeps
       //      running, so once bootstrapFailed has won the loop must stop
-      //      burning a getDevices() call every BOOT_POLL_INTERVAL_MS for the
+      //      listing adb's devices (host:devices-l) every BOOT_POLL_INTERVAL_MS for the
       //      rest of BOOT_TIMEOUT_MS;
       //   3. spawn() itself after the race — if the scope dies while createAdb
       //      / startScrcpySession is still awaited, bootstrapFailed's

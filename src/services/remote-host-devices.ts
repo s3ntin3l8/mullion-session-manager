@@ -56,7 +56,7 @@ export interface DevicesClientDeps {
 
 /** The agent's own budget for one of these calls is longer than the client's
  * 5 s default: `systemctl` / `ps` (5 s each) for the scope check, then an adb
- * `getDevices()` on the reattach path, and kill-escalation on a teardown. Giving
+ * device listing (`host:devices-l`) on the reattach path, and kill-escalation on a teardown. Giving
  * up at 5 s reports "unreachable" for a spawn or stop that did land, and the
  * port the agent allocated is never persisted (#3290). */
 export const DEVICE_REQUEST_TIMEOUT_MS = 30_000;
