@@ -274,12 +274,15 @@ The headroom that reclaims is worth separating, because the two halves behave
 differently. The **24 entries still over 1,200** gave up **1,101 code lines**
 of headroom they could have grown into — 637 of them on
 `test/services/remote-host-client.test.ts` alone — and that headroom is gone
-now. The **four entries that fell under 1,200** foreclosed a further **1,450
-code lines** of contingent headroom: while a file is under the global limit the
-guard never consults its recorded ceiling, so nothing changes until it grows
-back over 1,200 — at which point the old entry would have let it back up to
-its pre-split size, and the new one does not. `api/types.ts` alone accounts for
-564 of those.
+now: the recorded ceiling _is_ the file's own size, so every further line
+needs a split.
+
+The **four entries that fell under 1,200** foreclosed a further **501 code
+lines**. While a file is under the global limit the guard short-circuits and
+never compares its ceiling, so these four may still grow freely up to 1,200 —
+but the stale entries granted them the band _above_ 1,200, back up to their
+pre-split size, and that band is closed now. `api/types.ts` alone accounts for
+267 of those, having been able to regrow to 1,467.
 
 The global 1,200-line limit did not move and is not meant to. What drains is
 the **map**: it was born with 57 entries, one per file that was already over the
