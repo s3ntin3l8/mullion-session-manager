@@ -28,20 +28,44 @@ export class PathEscapeError extends Error {
  * `git-fetch.ts`, `git-branch-delete.ts`, `git-ignore.ts`,
  * `opencode-session-transfer.ts` and `dock-config.ts`. A path guard is not
  * something to keep nine copies of: a fix to it has to land nine times, and
- * one copy drifting is a hole in the rest. The body below is the copy those
- * nine had, unchanged.
+ * one copy drifting is a hole in the rest.
  *
- * The behaviour is exactly what those copies had, including the order of the
- * two checks — `normalize` first, then the segment scan. Note that the scan
- * is unreachable for an absolute path, because `normalize` resolves every
- * ".." against the root and POSIX cannot escape it: `normalize("/tmp/../etc")`
- * is `"/etc"`, so the segment scan never sees a "..". In practice this
- * function behaves as `path.isAbsolute(p)`. That is a property of the
- * original copies, not of this move — it is tracked separately, and this
- * extraction deliberately does not change it.
+ * Issue #3724 — the segment scan now reads the RAW path instead of the
+ * normalized one. The old scan was UNREACHABLE: `path.normalize` resolves
+ * every ".." against the root before the scan runs, and POSIX cannot escape
+ * the root, so an absolute path never had a ".." segment left to find
+ * (`normalize("/tmp/../etc")` is `"/etc"`). The guard therefore behaved as
+ * `path.isAbsolute(p)` alone — while its name, every caller's comment
+ * ("the absolute-path + no-'..'-segment guard") and the error message it
+ * produces ("cwd must be an absolute path with no '..' segments") all
+ * promised the second half as well.
+ *
+ * Scanning the raw path makes the promise true: "/tmp/../etc/passwd" is
+ * rejected now, where it used to be accepted. That is STRICTLY stricter,
+ * never looser, and nothing this codebase constructs breaks — every path it
+ * builds goes through `path.join` or `path.resolve`, and both of those
+ * normalize the ".." away before the guard ever sees it. The paths that can
+ * still carry a ".." are caller-supplied cwds, and rejecting those is what
+ * the error message always said would happen.
  */
 export function isSafeAbsolutePath(p: string): boolean {
-  return path.isAbsolute(p) && !path.normalize(p).split(path.sep).includes("..");
+  if (!path.isAbsolute(p)) return false;
+  return !pathSegments(p).includes("..");
+}
+
+/**
+ * A path's segments, split on the platform's separator — and on "/" as well
+ * where that is not the separator, because a Windows path may spell its
+ * separators either way.
+ *
+ * The split is on the RAW path, which is the whole point: `path.normalize`
+ * folds every ".." away before a scan could ever see it (see above).
+ *
+ * @param p
+ * @returns the path's segments
+ */
+function pathSegments(p: string): string[] {
+  return p.split(path.sep === "\\" ? /[\\/]/ : path.sep);
 }
 
 /** Joins `root` and `relPath`, then verifies the result is still inside

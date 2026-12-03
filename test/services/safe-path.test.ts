@@ -98,8 +98,23 @@ describe("isSafeAbsolutePath", () => {
     expect(isSafeAbsolutePath("../escape")).toBe(false);
   });
 
-  it("accepts an absolute path whose '..' segments normalize away", () => {
-    expect(isSafeAbsolutePath("/tmp/../etc/passwd")).toBe(true);
-    expect(isSafeAbsolutePath("/a/../../b")).toBe(true);
+  // Issue #3724 — the scan used to read `path.normalize(p)`, which resolves
+  // every ".." against the root before the scan runs, so an absolute path
+  // never had a ".." segment left to find and the clause was unreachable:
+  // "/tmp/../etc/passwd" was accepted while the guard's name, every caller's
+  // comment and the error message it produces all promised it was rejected.
+  // The scan now reads the raw path.
+  it("rejects an absolute path whose '..' segments normalize away", () => {
+    expect(isSafeAbsolutePath("/tmp/../etc/passwd")).toBe(false);
+    expect(isSafeAbsolutePath("/a/../../b")).toBe(false);
+    expect(isSafeAbsolutePath("/..")).toBe(false);
+    expect(isSafeAbsolutePath("/tmp/..")).toBe(false);
+  });
+
+  it("accepts an absolute path whose '..' is not a segment of its own", () => {
+    // "..hidden" is a file name, not a traversal segment.
+    expect(isSafeAbsolutePath("/tmp/..hidden/x")).toBe(true);
+    // A "." segment is not a traversal either.
+    expect(isSafeAbsolutePath("/tmp/./x")).toBe(true);
   });
 });
