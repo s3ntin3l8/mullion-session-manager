@@ -8,8 +8,8 @@
 
 // Issue #944/#945 — thin passthroughs to the bundle.status/resync/remove
 // control-socket ops (see plugins/control-socket.ts), same shape as
-// previewCommands' own list/get/delete/create above: no client-side
-// validation of its own, since these ops take no meaningful body.
+// previewCommands' own list/get/delete/create in core-preview.mjs: no
+// client-side validation of its own, since these ops take no meaningful body.
 const bundleCommands = {
   async status(client) {
     return { json: await client.request("bundle.status", {}) };

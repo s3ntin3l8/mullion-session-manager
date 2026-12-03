@@ -16,7 +16,7 @@ import { extractFlags } from "./core-flags.mjs";
 // this layer (v1 scope trim, tracked as a follow-up) — with more than one
 // device attached, an implicit default is exactly the kind of silent
 // ambiguity this CLI's own `requireOne`-everywhere convention avoids
-// elsewhere (see sessionCommands' own explicit-id verbs above).
+// elsewhere (see sessionCommands' own explicit-id verbs in core-session.mjs).
 const DEVICE_BUTTON_VALUES = ["home", "lock", "side", "siri"];
 const formatDeviceRow = (d) =>
   d && typeof d === "object"

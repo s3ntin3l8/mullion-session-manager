@@ -1,7 +1,7 @@
 // `mullion review` output and `mullion review wait` (the `reviews.wait` op;
 // MCP `wait_for_review`, a server-side wait until a requested review lands).
 // Split out of core.mjs, which hands it the helpers it shares with the other
-// commands.
+// commands (core-common.mjs and core-relay.mjs).
 import { hasNoReviewRun, reviewStatusLines } from "./review-protocol.mjs";
 
 /** `mullion review status`'s text. */

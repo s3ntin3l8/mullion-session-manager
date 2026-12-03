@@ -36,7 +36,8 @@ function withSessionId(body, opts) {
  * `MULLION_SESSION_ID` — never an eager substitution, so a healthy
  * session-scoped connection (the common case) takes no extra round trip.
  * Callers skip this entirely when an id was already supplied explicitly
- * (see sessionCommands.get/spawn-child and the browserCommands loop below),
+ * (see sessionCommands.get/spawn-child in core-session.mjs and the
+ * browserCommands loop in core-browser.mjs),
  * same as getScrollback/spawnChildSession's own "id already supplied, skip
  * the whole fallback" shape in mcp/client.mjs. */
 async function requestOwnSessionFallback(client, op, body, io, missingIdMessage, buildRetryBody) {

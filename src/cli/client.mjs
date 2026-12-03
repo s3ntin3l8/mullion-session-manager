@@ -5,7 +5,8 @@ import { EventEmitter } from "node:events";
 import { ipcPath } from "./ipc-path.mjs";
 
 // Phase 4 (#134, PR6) — the transport behind every `mullion` subcommand
-// except `notify` (which speaks the hook socket directly, see core.mjs) and
+// except `notify` (which speaks the hook socket directly, see core-notify.mjs)
+// and
 // `mcp` (which execs dist/mcp/server.mjs as a separate process). Wire
 // protocol is docs/socket-api.md's: NDJSON, line 1 is the handshake
 // (`{"token":...}` or `{}`), every following line is either a request

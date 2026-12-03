@@ -16,7 +16,8 @@ import { runSessionExec } from "./core-session-exec.mjs";
 // ---------------------------------------------------------------------------
 
 // Issue #213 (roadmap 4.7) — `--session` is deliberately NOT part of this
-// spec: it's already a GLOBAL flag (GLOBAL_FLAG_SPEC above), parsed into
+// spec: it's already a GLOBAL flag (GLOBAL_FLAG_SPEC in core-flags.mjs),
+// parsed into
 // `opts.session` before command-specific flags are even looked at, same as
 // every other command that targets "my own session by default" (session
 // get/rename/logs).
