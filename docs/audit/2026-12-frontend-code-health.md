@@ -161,11 +161,11 @@ to 2,906 across five files, while the component it covers shrank from 1,693 to 9
 
 ## Findings
 
-| #   | Finding                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Evidence                                                                                                                                               | Where                   | What changed     |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- | ---------------- |
-| F1  | **Eleven frontend test files are over the ceiling, and the test code behind the components grew while the components shrank.** `DockMonitor.test.tsx` is 2,875 code lines for a 385-line component (8.04× across three files); `CommandPalette.test.tsx` is 2,802 for a 1,053-line component; `panelUtils.test.ts` is 2,440 for 1,002; `TaskDetail.test.tsx` is 2,043 for 752. The `Sidebar` ratio went from 0.84× to 2.99× over the year, `TerminalPane` from 3.07× to 4.00×                     | `frontend/src/dock/DockMonitor*.test.tsx`; `frontend/src/CommandPalette.test.tsx`; `frontend/src/panelUtils.test.ts`; `frontend/src/Sidebar*.test.tsx` | `frontend/src/`         | Deferred → #3699 |
-| F2  | **A small helper is written out six times across the two workspaces** — `isPlainObject`, with one copy already exported from `frontend/src/settingsMerge.ts` and five in the backend. It is one of three helper families the 2026-10 audit did not report                                                                                                                                                                                                                                         | `frontend/src/settingsMerge.ts:16`; `src/services/settings.ts:330` and four others                                                                     | `frontend/src/`, `src/` | Deferred → #3693 |
-| F3  | **The size ratchet's own baseline was never turned over** — 28 of its entries record a ceiling for a file that has since shrunk, and four of those had a recorded ceiling of 1,200 or more and are now under the global ceiling entirely, so their recorded ceilings no longer bite (`api/types.ts` 1,467 → 903, `CommandPalette.tsx` 1,242 → 1,053, `UnifiedBoard.test.tsx` 1,226 → 751, `test/routes/hosts.test.ts` 1,366 → 1,144). The guardrail prints the list itself and says to lower them | `node scripts/check-max-file-lines.mjs`; `scripts/max-file-lines.baseline.json`                                                                        | `scripts/`              | Deferred → #3697 |
+| #   | Finding                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Evidence                                                                                                                                               | Where                   | What changed                                                                    |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- | ------------------------------------------------------------------------------- |
+| F1  | **Eleven frontend test files are over the ceiling, and the test code behind the components grew while the components shrank.** `DockMonitor.test.tsx` is 2,875 code lines for a 385-line component (8.04× across three files); `CommandPalette.test.tsx` is 2,802 for a 1,053-line component; `panelUtils.test.ts` is 2,440 for 1,002; `TaskDetail.test.tsx` is 2,043 for 752. The `Sidebar` ratio went from 0.84× to 2.99× over the year, `TerminalPane` from 3.07× to 4.00×                    | `frontend/src/dock/DockMonitor*.test.tsx`; `frontend/src/CommandPalette.test.tsx`; `frontend/src/panelUtils.test.ts`; `frontend/src/Sidebar*.test.tsx` | `frontend/src/`         | Deferred → #3699                                                                |
+| F2  | **A small helper is written out six times across the two workspaces** — `isPlainObject`, with one copy already exported from `frontend/src/settingsMerge.ts` and five in the backend. It is one of three helper families the 2026-10 audit did not report                                                                                                                                                                                                                                        | `frontend/src/settingsMerge.ts:16`; `src/services/settings.ts:330` and four others                                                                     | `frontend/src/`, `src/` | Deferred → #3693                                                                |
+| F3  | **The size ratchet's own baseline was never turned over** — 28 of its entries recorded a ceiling for a file that had since shrunk, and four of those had a recorded ceiling of 1,200 or more and were under the global ceiling entirely, so their recorded ceilings no longer bit (`api/types.ts` 1,467 → 903, `CommandPalette.tsx` 1,242 → 1,053, `UnifiedBoard.test.tsx` 1,226 → 751, `test/routes/hosts.test.ts` 1,366 → 1,144). The guardrail printed the list itself and said to lower them | `node scripts/check-max-file-lines.mjs`; `scripts/max-file-lines.baseline.json`                                                                        | `scripts/`              | Fixed → [#3728](https://github.com/s3ntin3l8/mullion-session-manager/pull/3728) |
 
 ### On F1
 
@@ -198,7 +198,8 @@ the 2026-10 pair stated its cross-cutting findings in both reports.
 - **F3** — the baseline's `files` map holds 44 entries — the guardrail's own
   split of them is 11 production and 33 test — and its `pins` map 6. Twenty-eight entries recorded a ceiling for a file
   that had since shrunk; the guardrail printed all 28 itself. Lowering them was
-  the ratchet turning over, and it was a change to one committed file.
+  the ratchet turning over, and it was a change to one committed file
+  ([#3728](https://github.com/s3ntin3l8/mullion-session-manager/pull/3728)).
 
 ---
 
@@ -281,11 +282,11 @@ Every finding above is a tracked issue, attached as a sub-issue to
 `refactor(sessions): code health — the 2026-12 audit's splits` — the epic this
 audit's backlog lives under. None of them is a footnote.
 
-| Finding                                   | Severity | Issue                                                                     | Epic  |
-| ----------------------------------------- | -------- | ------------------------------------------------------------------------- | ----- |
-| F1 — the oversized frontend test files    | P1       | [#3699](https://github.com/s3ntin3l8/mullion-session-manager/issues/3699) | #3713 |
-| F2 — the duplicated cross-cutting helpers | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #3713 |
-| F3 — the stale baseline ceilings          | P1       | [#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) | #3713 |
+| Finding                                   | Severity | Issue                                                                     | Epic                                                                            |
+| ----------------------------------------- | -------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| F1 — the oversized frontend test files    | P1       | [#3699](https://github.com/s3ntin3l8/mullion-session-manager/issues/3699) | #3713                                                                           |
+| F2 — the duplicated cross-cutting helpers | P2       | [#3693](https://github.com/s3ntin3l8/mullion-session-manager/issues/3693) | #3713                                                                           |
+| F3 — the stale baseline ceilings          | P1       | [#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) | fixed → [#3728](https://github.com/s3ntin3l8/mullion-session-manager/pull/3728) |
 
 The backend report files the other side of F1: the twenty-three backend test
 files over the ceiling, in
@@ -315,6 +316,8 @@ frontend's only production-code-free backlog item with real weight behind it:
 eleven test files, and in four of them the test code is several times the
 component it covers.
 
-[#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) is the
+[#3697](https://github.com/s3ntin3l8/mullion-session-manager/issues/3697) was the
 cheapest item in either report — one committed file, no production code — and
-it is the piece every split will have to touch again.
+it is the piece every split will have to touch again. It landed in
+[#3728](https://github.com/s3ntin3l8/mullion-session-manager/pull/3728), so the
+ratchet is turned over and the splits above have a ratchet to turn.
