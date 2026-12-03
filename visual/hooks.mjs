@@ -56,7 +56,10 @@ function warmUp(page) {
     // render at a fixed time after the start: wait until no session's state
     // has changed for longer than the threshold, after which only a scene that
     // makes a session print (serial ones) changes them.
-    const { notifications } = await (await api("/api/settings")).json();
+    const { notifications } = await waitUntil(
+      async () => (await api("/api/settings")).json(),
+      "the demo's settings",
+    );
     const quietMs = (notifications.idleThresholdSeconds + 5) * 1000;
     let last;
     let since = Date.now();
@@ -159,6 +162,9 @@ export async function beforeScene({ context, page, scene, cfg }) {
 
 // The default workspace's name (src/services/workspaces-store.ts) and the key
 // the dashboard keeps the active workspace under (frontend/src/lib/persistedState.ts).
+// Neither can drift silently: a renamed default shows up in every shot's
+// workspace switcher, and the page's list holds only the scene's workspace, so
+// the dashboard picks it even without the key.
 const DEFAULT_WORKSPACE_NAME = "Default";
 const ACTIVE_WORKSPACE_KEY = "crs.activeWorkspaceId";
 
