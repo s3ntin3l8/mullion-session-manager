@@ -26,7 +26,7 @@
     "frontend/src/Sidebar.test.tsx": 1409,
     "frontend/src/Sidebar.tsx": 796,
     "frontend/src/TerminalPane.tsx": 996,
-    "src/cli/core.mjs": 1542,
+    "src/cli/core.mjs": 180,
     "src/mcp/tools.mjs": 1223,
     "src/plugins/control-socket.ts": 360,
     "src/routes/projects.ts": 1365,

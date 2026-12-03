@@ -71,7 +71,7 @@ const PROMOTE_TIMEOUT_MS = 295_000;
 
 // isMissingIdError/resolveOwnSessionId used to be private to this file
 // (issue #1291, Hermes review PR #1292); moved to cli/client.mjs (issue
-// #1457) so core.mjs's own CLI-side retry can share the exact same
+// #1457) so the CLI-side retry in core-common.mjs can share the exact same
 // implementation instead of re-deriving it.
 
 /** The target-selecting fields of a relay request, minus the unset ones. */
@@ -406,7 +406,7 @@ export class MullionClient {
     }
   }
 
-  /** Mirrors `mullion dock start`'s own two-step logic (src/cli/core.mjs):
+  /** Mirrors `mullion dock start`'s own two-step logic (src/cli/dock-commands.mjs):
    * resolve the project's dock controls, find the requested one by id, then
    * create a `kind:"dock"` session from its command/cwd. */
   async startDockSession(projectId, dockControlId, branch, host) {

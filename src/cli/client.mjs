@@ -5,7 +5,8 @@ import { EventEmitter } from "node:events";
 import { ipcPath } from "./ipc-path.mjs";
 
 // Phase 4 (#134, PR6) — the transport behind every `mullion` subcommand
-// except `notify` (which speaks the hook socket directly, see core.mjs) and
+// except `notify` (which speaks the hook socket directly, see core-notify.mjs)
+// and
 // `mcp` (which execs dist/mcp/server.mjs as a separate process). Wire
 // protocol is docs/socket-api.md's: NDJSON, line 1 is the handshake
 // (`{"token":...}` or `{}`), every following line is either a request
@@ -103,7 +104,7 @@ export class MullionSocketError extends Error {
  * resolveHandshake). Narrower than "any 400" so an unrelated failure (e.g.
  * a genuinely bad explicit id) propagates as itself instead of triggering a
  * same-shaped but unrelated retry. Shared by src/mcp/client.mjs and
- * src/cli/core.mjs — both retry an omitted-id request against
+ * src/cli/core-common.mjs — both retry an omitted-id request against
  * MULLION_SESSION_ID on exactly this error (issues #1291/#1457). */
 export function isMissingIdError(err, message) {
   return err instanceof MullionSocketError && err.status === 400 && err.message === message;

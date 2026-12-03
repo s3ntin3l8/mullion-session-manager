@@ -124,7 +124,9 @@ for (const surface of APPROVAL_SURFACES) {
 const protocol = read("src/cli/review-protocol.mjs");
 for (const [label, file] of [
   ["src/mcp/tools.mjs", "src/mcp/tools.mjs"],
-  ["src/cli/core.mjs", "src/cli/core.mjs"],
+  // The CLI's review command moved out of core.mjs into core-review.mjs
+  // (issue #3688); the wording it carries moved with it.
+  ["src/cli/core-review.mjs", "src/cli/core-review.mjs"],
   ["src/mcp/client.mjs", "src/mcp/client.mjs"],
   // The install-wide conventions text the wizard generates and the scaffold
   // writes into every project's AGENTS.md: it builds its review fragment

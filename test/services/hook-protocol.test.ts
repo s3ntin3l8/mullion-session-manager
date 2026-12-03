@@ -1199,7 +1199,7 @@ describe("parseHookMessage", () => {
 // "snapshot" / "eval" / "screenshot" hook-socket gap was — see hook-protocol.ts's
 // KNOWN_BROWSER_ACTIONS comment). This only checks against agentActionSchema
 // (this file already imports both, per that comment's pointer); it does not
-// check BROWSER_ACTIONS (src/cli/core.mjs, which has its own separate
+// check BROWSER_ACTIONS (src/cli/core-browser.mjs, which has its own separate
 // tripwire in test/cli/core.test.ts) or the use_browser MCP tool's enum
 // (src/mcp/tools.mjs, which has no such tripwire yet) — a drift limited to
 // just one of those two would not be caught here.

@@ -802,7 +802,7 @@ function fakeIo() {
     setRawMode: vi.fn(),
     env: {},
     // Never read this checkout's real origin/branch: `mullion review` infers
-    // its target from the cwd (see sendRelayOp in cli/core.mjs).
+    // its target from the cwd (see sendRelayOp in cli/core-relay.mjs).
     gitTarget: (): { repo?: string; branch?: string } => ({}),
   };
 }

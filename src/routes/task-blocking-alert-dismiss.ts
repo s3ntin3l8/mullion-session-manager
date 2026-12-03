@@ -28,7 +28,7 @@ import { replyWriteError } from "./project-github-writes.js";
 //
 // HUMAN-ONLY, dashboard REST only. There is deliberately no control-socket op
 // (src/plugins/control-socket-ops.ts), MCP tool (src/mcp/tools.mjs) or CLI
-// command (src/cli/core.mjs) for this: a dismissal is a judgement a person
+// command (src/cli/) for this: a dismissal is a judgement a person
 // makes, never something an agent (a worker, a reviewer, a hook) may do.
 // `test/routes/task-blocking-alert-dismiss.test.ts` fails if any of them ever
 // references `blocking-alerts`.
