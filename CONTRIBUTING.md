@@ -149,7 +149,9 @@ These scheduled and on-demand workflows keep the images current without a local 
   render one at a time: `beforeScene` resets the demo's workspaces for every scene, so they cannot share the demo
   (s3ntin3l8/mullion-session-manager#3759).
 - **`/update-baselines`**: comment it on a pull request (write access, branch in this repository) and CI regenerates
-  `visual/baselines/` and pushes one commit of the images that really changed to that branch, then replies with the list. A visual-kit bump from Dependabot gets this automatically (`visual-bump-baselines.yml`), so it arrives with its baselines regenerated.
+  `visual/baselines/` and pushes one commit of the images that really changed to that branch, then replies with the list.
+  A visual-kit bump from Dependabot gets this automatically (`visual-bump-baselines.yml`), so it arrives with its
+  baselines regenerated.
   Forks, closed PRs and commenters without write access are refused with a reply. Two ordinary outcomes also
   reply: "the baselines already match, nothing to commit" (no commit is made), and "the branch moved while the
   baselines rendered" (nothing is pushed: comment the command again).

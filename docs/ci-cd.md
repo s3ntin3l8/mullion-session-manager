@@ -60,6 +60,10 @@ repo is live on the next run:
     PWA images and `visual/baselines` together (`bot/refresh-visuals`,
     `allow-json: true` with `json-paths: visual/baselines` because the baselines
     carry JSON).
+  - `visual-bump-baselines` needs `actions: write` only: it dispatches
+    `visual-baselines.yml` for a Dependabot visual-kit bump (`gh workflow run`).
+    The caller runs on `pull_request`, and a Dependabot run's token is read-only
+    unless the job's `permissions:` raises it.
 
 ## `ci-cd.yml` structure
 
