@@ -1,14 +1,19 @@
 name: Visual refresh
 
-# Weekly: regenerate the README and PWA screenshots (`make screenshots`) and, only when an image changed by more
-# than the pixel tolerance, open or update one rolling pull request from `bot/refresh-screenshots`. The `baselines`
-# job does the same for the committed visual baselines (`make visual-baseline`, PR from `bot/refresh-baselines`):
-# the safety net for a UI PR that moved a baseline scene and forgot `/update-baselines`. The mechanics, the
-# tolerance and the self-approval of the PR's held checks live in the shared workflow in s3ntin3l8/.github
-# (visual-refresh.yml); `workflow_dispatch` runs both on demand, and so does a `/refresh-screenshots` comment on a
-# pull request from a repository writer (OWNER, MEMBER or COLLABORATOR), the way `/update-baselines` works. Every
-# other comment skips both jobs; `issue_comment` runs from the default branch, so a change here only takes effect once
-# it is merged.
+# Weekly: regenerate the README and PWA screenshots (`make screenshots`) and the committed visual baselines
+# (`make visual-baseline`) and, only when an image changed by more than the pixel tolerance, open or update one
+# rolling pull request from `bot/refresh-visuals`. One pull request for both, so accepting the new screenshots also
+# moves the baselines the visual check compares against: they never drift apart. The baselines part is the safety net
+# for a UI PR that moved a baseline scene and forgot `/update-baselines`. The mechanics, the tolerance and the
+# self-approval of the PR's held checks live in the shared workflow in s3ntin3l8/.github (visual-refresh.yml);
+# `workflow_dispatch` runs it on demand, and so does a `/refresh-visuals` comment (or the older `/refresh-screenshots`)
+# on a pull request from a repository writer (OWNER, MEMBER or COLLABORATOR), the way `/update-baselines` works. Every
+# other comment skips it; `issue_comment` runs from the default branch, so a change here only takes effect once it is
+# merged.
+#
+# Both targets run in one `make`, screenshots first: when `screenshots` fails the baselines are not refreshed either,
+# and the run goes red. That keeps the two in step (one pull request moves both); the baselines safety net then waits
+# for a working screenshots render, which a red weekly run asks for anyway.
 on:
   schedule:
     - cron: "17 5 * * 1"
@@ -23,36 +28,24 @@ permissions:
 
 jobs:
   refresh:
-    # Schedule and dispatch always run. A comment runs it only for `/refresh-screenshots` on a pull request from a
-    # likely writer (a noise filter: the shared workflow checks the commenter's write access itself).
+    # Schedule and dispatch always run. A comment runs it only for `/refresh-visuals` (or `/refresh-screenshots`) on a
+    # pull request from a likely writer (a noise filter: the shared workflow checks the commenter's write access itself).
     if: >-
       ${{ !github.event.repository.fork &&
       (github.event_name != 'issue_comment' ||
       (github.event.issue.pull_request &&
-      startsWith(github.event.comment.body, '/refresh-screenshots') &&
+      (startsWith(github.event.comment.body, '/refresh-visuals') ||
+      startsWith(github.event.comment.body, '/refresh-screenshots')) &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))) }}
     uses: s3ntin3l8/.github/.github/workflows/visual-refresh.yml@main
     with:
       node-version: "26"
-      title: "chore(uiux): refresh screenshots"
-      footer: "Out of date? Comment `/refresh-screenshots` on this pull request to regenerate it now (repository writers only)."
-
-  # After the screenshots job, never beside it: the shared workflow runs one refresh at a time per repo, and a
-  # third queued run would be dropped. `!cancelled()` so a failed screenshots refresh does not skip this one.
-  # A dispatch landing while the Monday run holds that group can drop this queued job (one pending run per
-  # group): it simply retries next Monday, or dispatch again. The shared workflow refuses any changed file that is
-  # not PNG or JSON, so a non-constant stamp in visual/baselines/.visual-kit would fail this job.
-  baselines:
-    needs: refresh
-    # `!cancelled()` so a failed screenshots refresh does not skip this one; a refresh skipped by the gate above (a
-    # non-matching comment) skips this too, so there is one copy of the gate.
-    if: ${{ !cancelled() && needs.refresh.result != 'skipped' }}
-    uses: s3ntin3l8/.github/.github/workflows/visual-refresh.yml@main
-    with:
-      node-version: "26"
-      target: visual-baseline
-      paths: visual/baselines
-      branch: bot/refresh-baselines
-      title: "chore(uiux): refresh visual baselines"
+      target: screenshots visual-baseline
+      paths: "docs/screenshots frontend/public/screenshots visual/baselines"
+      branch: bot/refresh-visuals
+      title: "chore(uiux): refresh screenshots and visual baselines"
+      # The baselines carry metrics.json / provenance.json; the shared workflow refuses any other non-PNG change.
       allow-json: true
-      footer: "Out of date? Comment `/refresh-screenshots` on this pull request to regenerate it now (repository writers only)."
+      json-paths: visual/baselines
+      command: /refresh-visuals
+      footer: "Out of date? Comment `/refresh-visuals` on this pull request to regenerate it now (repository writers only)."
