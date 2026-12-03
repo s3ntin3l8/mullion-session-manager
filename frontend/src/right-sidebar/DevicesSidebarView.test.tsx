@@ -206,24 +206,94 @@ describe("DevicesSidebarView (#3012)", () => {
       expect(flow()).toBeInTheDocument();
     });
 
-    it("the empty state's Create an emulator opens Settings → Devices", async () => {
+    it("the empty state's Create an emulator switches to the emulator form", async () => {
       db = [];
       resetStore({ devices: [] });
       renderView();
       await userEvent.click(await screen.findByRole("button", { name: "Create an emulator" }));
-      expect(onOpenSettings).toHaveBeenCalledWith("devices");
+      expect(useDashboardStore.getState().devicesView).toEqual({ mode: "emulator" });
+      expect(onOpenSettings).not.toHaveBeenCalled();
     });
 
-    it("the ＋ menu's emulator and iOS entries open Settings → Devices", async () => {
+    it("the ＋ menu's iOS entry opens Settings → Devices", async () => {
       renderView();
-      await userEvent.click(
-        within(await openAddMenu()).getByRole("menuitem", { name: "Create an emulator" }),
-      );
       await userEvent.click(
         within(await openAddMenu()).getByRole("menuitem", { name: "Add an iOS simulator" }),
       );
-      expect(onOpenSettings).toHaveBeenCalledTimes(2);
-      expect(onOpenSettings).toHaveBeenNthCalledWith(2, "devices");
+      expect(onOpenSettings).toHaveBeenCalledWith("devices");
+    });
+
+    describe("creating an emulator (#3749)", () => {
+      const form = () => screen.queryByRole("region", { name: "Create an emulator" });
+      const created = device({ id: 9, name: "Pixel_6a_API_34", avdName: "Pixel_6a_API_34" });
+      let serverKinds: string[] | undefined;
+      beforeEach(() => {
+        serverKinds = undefined;
+        const { fetchMock } = mockFetch({
+          "GET /api/devices": () => jsonResponse(200, db),
+          "GET /api/devices/hosts": () => jsonResponse(200, []),
+          "GET /api/devices/discovered": () => jsonResponse(200, []),
+          "GET /api/server-info": () =>
+            jsonResponse(200, { features: { deviceKinds: serverKinds } }),
+          "GET /api/avds": () => jsonResponse(200, { avds: ["Pixel_6a_API_34"] }),
+          "POST /api/devices": () => {
+            db = [...db, created];
+            return jsonResponse(201, created);
+          },
+        });
+        vi.stubGlobal("fetch", fetchMock);
+      });
+
+      it("the ＋ menu's Create an emulator switches to the form, and ← returns to the list", async () => {
+        renderView();
+        await userEvent.click(
+          within(await openAddMenu()).getByRole("menuitem", { name: "Create an emulator" }),
+        );
+        expect(useDashboardStore.getState().devicesView).toEqual({ mode: "emulator" });
+        expect(form()).toBeInTheDocument();
+        expect(screen.getByText("Create an emulator")).toBeInTheDocument();
+        expect(screen.queryByTestId("device-row-1")).toBeNull();
+        expect(onOpenSettings).not.toHaveBeenCalled();
+
+        await userEvent.click(screen.getByRole("button", { name: "Back" }));
+        expect(form()).toBeNull();
+        expect(await screen.findByTestId("device-row-1")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Add a device" })).toHaveFocus();
+      });
+
+      it("creating returns to the list, highlights the row and opens its screen", async () => {
+        useDashboardStore.getState().setDevicesView({ mode: "emulator" });
+        renderView();
+        await screen.findByRole("combobox", { name: "Virtual device" });
+        await userEvent.click(screen.getByRole("button", { name: "Create" }));
+        await waitFor(() =>
+          expect(onOpenDevice).toHaveBeenCalledWith(expect.objectContaining({ id: 9 })),
+        );
+        expect(onOpenDevice).toHaveBeenCalledTimes(1);
+        expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
+        expect(await screen.findByTestId("device-row-9")).toHaveClass("is-new");
+      });
+
+      it("Cancel returns to the list, and Settings is a link away", async () => {
+        useDashboardStore.getState().setDevicesView({ mode: "emulator" });
+        renderView();
+        await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+        expect(onOpenSettings).toHaveBeenCalledWith("devices");
+        await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
+      });
+
+      it("is disabled, and says why, when the server runs no emulators", async () => {
+        serverKinds = ["physical"];
+        renderView();
+        const menu = await openAddMenu();
+        const item = await within(menu).findByRole("menuitem", { name: "Create an emulator" });
+        // aria-disabled, not `disabled` (KebabMenu, #1106), so its title still shows.
+        await waitFor(() => expect(item).toHaveAttribute("aria-disabled", "true"));
+        expect(item).toHaveAttribute("title", "Emulators are off on this host");
+        await userEvent.click(item);
+        expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
+      });
     });
 
     it("Manage devices… opens Settings → Devices", async () => {

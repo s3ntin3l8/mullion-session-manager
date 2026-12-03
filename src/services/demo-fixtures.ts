@@ -25,6 +25,12 @@ export function insertDemoTasks(
   );
 }
 
+// The Android virtual devices the demo's local host lists (`GET /api/avds`),
+// so the Devices view's "Create an emulator" form has an existing AVD to pick
+// (#3749). The first is the one the seeded emulator row runs. Names only: the
+// demo has no Android SDK, and nothing here can create or boot one.
+export const DEMO_AVDS: string[] = ["Pixel_8_API_35", "Pixel_6a_API_34", "Medium_Tablet_API_35"];
+
 // Settings → Devices fixtures. The demo has no adb and no Xcode, so the local
 // host answers `GET /api/simulators` (and its catalog) from these when
 // MULLION_DEMO is set (services/device-host.ts), and the seed inserts the rows

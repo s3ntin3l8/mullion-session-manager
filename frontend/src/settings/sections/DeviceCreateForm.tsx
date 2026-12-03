@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { useDashboardStore } from "../../store/index.js";
 import { api, ApiError } from "../../api/index.js";
 import type {
@@ -81,6 +82,32 @@ function describeSystemImage(image: SystemImage): string {
   return image.packagePath;
 }
 
+// The compact form's value for "make a new AVD" in the Virtual device picker.
+const NEW_AVD = "\u0000new";
+
+// A compact field: the sidebar's label-above-control layout (the create-modal
+// classes the pairing flow uses), where Settings has its two-column Row.
+function CompactField({
+  label,
+  hint,
+  input = false,
+  children,
+}: {
+  label: string;
+  hint?: ReactNode;
+  // A text input sits in the bordered input row; a Dropdown brings its own.
+  input?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="create-modal-field">
+      <span className="create-modal-field-label">{label}</span>
+      {input ? <span className="create-modal-input-row">{children}</span> : children}
+      {hint && <span className="create-modal-field-hint">{hint}</span>}
+    </div>
+  );
+}
+
 export function DeviceCreateForm({
   platform,
   deviceHosts,
@@ -88,6 +115,10 @@ export function DeviceCreateForm({
   installStatus,
   onCreated,
   onSimulatorsLoaded,
+  compact = false,
+  onShowScreen,
+  onCancel,
+  onOpenSettings,
 }: {
   // Fixed by the section that opened the form (Android or iOS Simulator).
   platform: DevicePlatform;
@@ -95,8 +126,19 @@ export function DeviceCreateForm({
   deviceHosts: DeviceHostEntry[] | null;
   devices: Device[];
   installStatus: string;
-  onCreated: () => void;
+  // The device just created (and booted: POST /api/devices starts it).
+  onCreated: (device: Device) => void;
   onSimulatorsLoaded: (hostId: string, byUdid: Record<string, IosSimulator>) => void;
+  // The sidebar's Devices view (#3749): Android only. The existing AVD picker
+  // comes first, a new AVD is its last option, its sizes sit under "More
+  // options", one Create makes the AVD and then the device, and a "Show its
+  // screen here" box decides whether onShowScreen runs after onCreated.
+  // Installing images stays in Settings (onOpenSettings). Settings keeps the
+  // full layout, without any of these.
+  compact?: boolean;
+  onShowScreen?: (device: Device) => void;
+  onCancel?: () => void;
+  onOpenSettings?: () => void;
 }) {
   const createDevice = useDashboardStore((s) => s.createDevice);
   const createIosDevice = useDashboardStore((s) => s.createIosDevice);
@@ -127,6 +169,8 @@ export function DeviceCreateForm({
   const [provisioningLoaded, setProvisioningLoaded] = useState(false);
   const [creatingAvd, setCreatingAvd] = useState(false);
   const [createAvdError, setCreateAvdError] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [showScreen, setShowScreen] = useState(true);
   const avdNameError = describeAvdNameError(newAvdName);
 
   const iosHosts = useMemo(
@@ -143,6 +187,9 @@ export function DeviceCreateForm({
       setAvdsLoaded(true);
       setAvdsError(null);
       setAvdName((prev) => (list.includes(prev) ? prev : (list[0] ?? "")));
+      // Compact has no separate "+ New AVD" button: with nothing to pick, the
+      // picker's only option, a new one, is what is shown.
+      if (compact && list.length === 0) setNewAvdOpen(true);
     },
     (err: unknown) => {
       setAvdsError(err instanceof ApiError ? err.message : "Could not load AVDs");
@@ -306,7 +353,9 @@ export function DeviceCreateForm({
       ? activeIosUdids.has(selectedSimulatorUdid)
         ? ""
         : (simulators.find((s) => s.udid === selectedSimulatorUdid)?.name ?? "")
-      : avdName;
+      : compact && newAvdOpen
+        ? newAvdName.trim()
+        : avdName;
 
   const submitCreate = () => {
     if (creating) return;
@@ -319,8 +368,8 @@ export function DeviceCreateForm({
         name.trim() || undefined,
         effectiveHostId === LOCAL_HOST_ID ? undefined : effectiveHostId,
       )
-        .then(() => {
-          onCreated();
+        .then((device) => {
+          onCreated(device);
         })
         .catch((err: unknown) => {
           setCreateError(err instanceof ApiError ? err.message : "Could not create this device");
@@ -328,7 +377,11 @@ export function DeviceCreateForm({
         .finally(() => setCreating(false));
       return;
     }
-    const trimmedAvdName = avdName.trim();
+    createAndroid(avdName);
+  };
+
+  const createAndroid = (avd: string) => {
+    const trimmedAvdName = avd.trim();
     if (!trimmedAvdName) return;
     setCreateError(null);
     setCreating(true);
@@ -337,8 +390,9 @@ export function DeviceCreateForm({
       name.trim() || undefined,
       effectiveHostId === LOCAL_HOST_ID ? undefined : effectiveHostId,
     )
-      .then(() => {
-        onCreated();
+      .then((device) => {
+        onCreated(device);
+        if (compact && showScreen) onShowScreen?.(device);
       })
       .catch((err: unknown) => {
         setCreateError(err instanceof ApiError ? err.message : "Could not create this device");
@@ -347,22 +401,28 @@ export function DeviceCreateForm({
   };
 
   const submitCreateAvd = () => {
-    if (creatingAvd) return;
+    void createNewAvd();
+  };
+
+  // Resolves to the new AVD's name once it exists (and is selected), or null
+  // when it was not created; the error is already shown either way.
+  const createNewAvd = (): Promise<string | null> => {
+    if (creatingAvd) return Promise.resolve(null);
     const trimmedName = newAvdName.trim();
     if (!isAvdNameValid(trimmedName) || !selectedSystemImage || !selectedDeviceProfile) {
-      return;
+      return Promise.resolve(null);
     }
     const hardwareError = avdHardwareError(sdcardSize, ramSize, dataPartitionSize);
     if (hardwareError) {
       setCreateAvdError(hardwareError);
-      return;
+      return Promise.resolve(null);
     }
     setCreateAvdError(null);
     setCreatingAvd(true);
     const sdcard = optionalSize(sdcardSize);
     const ram = optionalSize(ramSize);
     const data = optionalSize(dataPartitionSize);
-    api
+    return api
       .createAvd({
         name: trimmedName,
         systemImage: selectedSystemImage,
@@ -390,13 +450,221 @@ export function DeviceCreateForm({
             const refresh =
               err instanceof ApiError ? err.message : "Could not refresh the AVD list";
             setAvdsError(warning ? `${warning} ${refresh}` : refresh);
-          });
+          })
+          .then(() => trimmedName);
       })
       .catch((err: unknown) => {
         setCreateAvdError(err instanceof ApiError ? err.message : "Could not create this AVD");
+        return null;
       })
       .finally(() => setCreatingAvd(false));
   };
+
+  // Compact's one Create: a new AVD first, when that is what is picked. Once
+  // it exists it is the selection, so a device that then fails to create is
+  // retried on its own, not with a second AVD.
+  const submitCompact = () => {
+    if (creating || creatingAvd) return;
+    if (!newAvdOpen) {
+      createAndroid(avdName);
+      return;
+    }
+    void createNewAvd().then((made) => {
+      if (made) createAndroid(made);
+    });
+  };
+
+  if (compact && effectiveCreatePlatform === "android") {
+    const toggleMore = (event: MouseEvent) => {
+      // Controlled: the summary's default toggle would fight the `open` prop.
+      event.preventDefault();
+      setMoreOpen((open) => !open);
+    };
+    const pickAvd = (value: string) => {
+      if (value === NEW_AVD) {
+        setNewAvdOpen(true);
+        return;
+      }
+      setNewAvdOpen(false);
+      setAvdName(value);
+    };
+    const canCreate =
+      !creating &&
+      !creatingAvd &&
+      (newAvdOpen
+        ? isAvdNameValid(newAvdName.trim()) && Boolean(selectedSystemImage && selectedDeviceProfile)
+        : Boolean(avdName.trim()));
+    const settingsLink = (text: string) => (
+      <button type="button" className="emulator-create-link" onClick={onOpenSettings}>
+        {text}
+      </button>
+    );
+    return (
+      <section className="emulator-create-flow" aria-label="Create an emulator">
+        <div className="create-modal-body">
+          {showHostPicker && (
+            <CompactField label="Host">
+              <Dropdown
+                ariaLabel="Host"
+                options={hostOptions}
+                value={effectiveHostId}
+                onChange={setCreateHostId}
+              />
+            </CompactField>
+          )}
+          {!avdsLoaded ? (
+            <div className="settings-readonly-value">Loading virtual devices…</div>
+          ) : (
+            <CompactField
+              label="Virtual device"
+              hint={newAvdOpen ? undefined : "An Android virtual device (AVD) on this machine."}
+            >
+              <Dropdown
+                ariaLabel="Virtual device"
+                options={[
+                  ...avds.map((n) => ({ value: n, label: n })),
+                  { value: NEW_AVD, label: "＋ New virtual device…" },
+                ]}
+                value={newAvdOpen ? NEW_AVD : avdName}
+                onChange={pickAvd}
+              />
+            </CompactField>
+          )}
+          {avdsError && <ErrorText>{avdsError}</ErrorText>}
+
+          {newAvdOpen && (
+            <>
+              <CompactField
+                input
+                label="New virtual device name"
+                hint="Letters, digits, periods, underscores, and hyphens only."
+              >
+                <input
+                  aria-label="New virtual device name"
+                  placeholder="Pixel_8_API_35"
+                  value={newAvdName}
+                  onChange={(e) => setNewAvdName(e.target.value)}
+                  aria-invalid={avdNameError !== null}
+                />
+              </CompactField>
+              {avdNameError !== null && <ErrorText>{avdNameError}</ErrorText>}
+              {!provisioningLoaded && (
+                <div className="settings-readonly-value">
+                  Loading system images and device profiles…
+                </div>
+              )}
+              {provisioningLoaded && systemImages.length > 0 && (
+                <CompactField
+                  label="System image"
+                  hint={<>None you want? {settingsLink("Install images in Settings")}.</>}
+                >
+                  <Dropdown
+                    ariaLabel="System image"
+                    options={systemImages.map((img) => ({
+                      value: img.packagePath,
+                      label: describeSystemImage(img),
+                    }))}
+                    value={selectedSystemImage}
+                    onChange={setSelectedSystemImage}
+                  />
+                </CompactField>
+              )}
+              {provisioningLoaded && !createAvdError && systemImages.length === 0 && (
+                <div className="create-modal-field-hint" role="note">
+                  No system images installed. {settingsLink("Install one in Settings")}.
+                </div>
+              )}
+              {provisioningLoaded && deviceProfiles.length > 0 && (
+                <CompactField label="Device profile">
+                  <Dropdown
+                    ariaLabel="Device profile"
+                    options={deviceProfiles.map((p) => ({ value: p, label: p }))}
+                    value={selectedDeviceProfile}
+                    onChange={setSelectedDeviceProfile}
+                  />
+                </CompactField>
+              )}
+              {provisioningLoaded && !createAvdError && deviceProfiles.length === 0 && (
+                <div className="create-modal-field-hint">
+                  No device profiles found. Check the Android SDK command-line tools installation.
+                </div>
+              )}
+              <details className="emulator-create-more" open={moreOpen}>
+                <summary onClick={toggleMore}>More options</summary>
+                {moreOpen && (
+                  <div className="emulator-create-more-fields">
+                    <CompactField input label="RAM" hint="Megabytes, or a size like 2G.">
+                      <input
+                        aria-label="RAM"
+                        placeholder="2048"
+                        value={ramSize}
+                        onChange={(e) => setRamSize(e.target.value)}
+                      />
+                    </CompactField>
+                    <CompactField input label="SD card" hint="A size like 2048M or 2G.">
+                      <input
+                        aria-label="SD card size"
+                        placeholder="2048M"
+                        value={sdcardSize}
+                        onChange={(e) => setSdcardSize(e.target.value)}
+                      />
+                    </CompactField>
+                    <CompactField input label="Data partition" hint="A size like 6G or 800M.">
+                      <input
+                        aria-label="Data partition"
+                        placeholder="6G"
+                        value={dataPartitionSize}
+                        onChange={(e) => setDataPartitionSize(e.target.value)}
+                      />
+                    </CompactField>
+                  </div>
+                )}
+              </details>
+              {createAvdError && <ErrorText>{createAvdError}</ErrorText>}
+            </>
+          )}
+
+          <CompactField input label="Name" hint="Optional. Defaults to the virtual device name.">
+            <input
+              aria-label="Name"
+              placeholder={defaultName}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && canCreate) submitCompact();
+              }}
+            />
+          </CompactField>
+          <label className="emulator-create-show">
+            <input
+              type="checkbox"
+              checked={showScreen}
+              onChange={(e) => setShowScreen(e.target.checked)}
+            />
+            Show its screen here
+          </label>
+          {createError && <ErrorText>{createError}</ErrorText>}
+        </div>
+
+        <div className="create-modal-footer">
+          <span className="create-modal-footer-hint">
+            Image installs and emulator settings are in {settingsLink("Settings")}.
+          </span>
+          <button type="button" className="create-modal-cancel" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="create-modal-submit"
+            onClick={submitCompact}
+            disabled={!canCreate}
+          >
+            {creatingAvd ? "Creating AVD…" : creating ? "Creating…" : "Create"}
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <div style={{ marginTop: 10 }}>

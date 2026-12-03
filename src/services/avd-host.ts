@@ -15,6 +15,7 @@ import {
   type SystemImage,
 } from "./avd-manager.js";
 export type { CreateAvdInput, CreateAvdResult };
+import { DEMO_AVDS } from "./demo-fixtures.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
 
@@ -90,6 +91,9 @@ export class LocalAvdHost implements AvdHost {
   constructor(private readonly app: FastifyInstance) {}
 
   async listAvds(): Promise<string[]> {
+    // The demo keeps the device panel off and has no SDK: it lists fixed names
+    // (demo-fixtures.ts), the way its simulators come from DEMO_SIMULATORS.
+    if (this.app.config.MULLION_DEMO) return DEMO_AVDS;
     if (!this.app.deviceEmulatorEnabled) {
       throw new AvdValidationError(this.app.deviceEmulatorUnavailableMessage);
     }

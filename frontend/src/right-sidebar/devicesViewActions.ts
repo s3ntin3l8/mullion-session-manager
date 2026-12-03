@@ -9,9 +9,8 @@ import type { RightSidebarActions } from "./views.js";
 export const NEW_DEVICE_HIGHLIGHT_MS = 2400;
 
 // The ways to add a device, shared by the Devices view's ＋ menu and its empty
-// state, so the two never offer different things. "Create an emulator" opens
-// Settings → Devices until the view has its own form (#3749); that issue
-// swaps its `run` for a `setDevicesView` call. An iOS simulator needs a Mac
+// state, so the two never offer different things. Pairing and creating an
+// emulator happen in the view (#3744, #3749); an iOS simulator needs a Mac
 // host, and stays in Settings.
 export interface AddDeviceAction {
   key: "pair" | "emulator" | "ios";
@@ -19,9 +18,17 @@ export interface AddDeviceAction {
   run: () => void;
   /** Opens Settings, which takes focus (KebabMenuItem.opensOverlay). */
   opensSettings: boolean;
+  /** Why the action is unavailable; set means it is disabled. */
+  unavailable?: string;
 }
 
-export function addDeviceActions(actions: RightSidebarActions): AddDeviceAction[] {
+// What the "Create an emulator" entry says when the server cannot run one.
+export const EMULATORS_OFF = "Emulators are off on this host";
+
+export function addDeviceActions(
+  actions: RightSidebarActions,
+  { emulatorOn }: { emulatorOn: boolean },
+): AddDeviceAction[] {
   const store = useDashboardStore.getState;
   return [
     {
@@ -33,8 +40,9 @@ export function addDeviceActions(actions: RightSidebarActions): AddDeviceAction[
     {
       key: "emulator",
       label: "Create an emulator",
-      run: () => actions.onOpenSettings("devices"),
-      opensSettings: true,
+      run: () => store().setDevicesView({ mode: "emulator" }),
+      opensSettings: false,
+      ...(emulatorOn ? {} : { unavailable: EMULATORS_OFF }),
     },
     {
       key: "ios",
@@ -45,12 +53,16 @@ export function addDeviceActions(actions: RightSidebarActions): AddDeviceAction[
   ];
 }
 
-export function addDeviceMenuItems(actions: RightSidebarActions): KebabMenuItem[] {
-  return addDeviceActions(actions).map(({ key, label, run, opensSettings }) => ({
+export function addDeviceMenuItems(
+  actions: RightSidebarActions,
+  opts: { emulatorOn: boolean },
+): KebabMenuItem[] {
+  return addDeviceActions(actions, opts).map(({ key, label, run, opensSettings, unavailable }) => ({
     key,
     label,
     onClick: run,
     opensOverlay: opensSettings || undefined,
+    ...(unavailable ? { disabled: true, title: unavailable } : {}),
   }));
 }
 
@@ -68,7 +80,9 @@ export function usePairingOwnPhone(): boolean {
 // What a successful pairing does in the Devices view: back to the list, with
 // the new row highlighted, and its screen opened (the same call the row's own
 // open makes) unless the device is the phone in hand. The list is already
-// re-read: the store's pairAndConnect refreshes after its mutation.
+// re-read: the store's pairAndConnect refreshes after its mutation. A created
+// emulator (#3749) goes the same way, and says itself whether to open it
+// (the form's "Show its screen here").
 export function usePairedDevice(actions: RightSidebarActions) {
   const ownPhone = usePairingOwnPhone();
   const [highlightId, setHighlightId] = useState<number | null>(null);
@@ -81,12 +95,12 @@ export function usePairedDevice(actions: RightSidebarActions) {
   );
   const { onOpenDevice } = actions;
   const onDone = useCallback(
-    (device: Device) => {
+    (device: Device, open: boolean = !ownPhone) => {
       useDashboardStore.getState().setDevicesView({ mode: "list" });
       setHighlightId(device.id);
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setHighlightId(null), NEW_DEVICE_HIGHLIGHT_MS);
-      if (!ownPhone) onOpenDevice(device);
+      if (open) onOpenDevice(device);
     },
     [ownPhone, onOpenDevice],
   );

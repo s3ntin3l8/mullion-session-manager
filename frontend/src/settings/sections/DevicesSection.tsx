@@ -27,7 +27,7 @@ import { PlusIcon, TrashIcon } from "../../ui/icons.js";
 import { DeviceCreateForm } from "./DeviceCreateForm.js";
 import { SdkSystemImages } from "./SdkSystemImages.js";
 import { findReconnectSuggestions } from "./deviceReconnect.js";
-import { useServerInfo } from "../useServerInfo.js";
+import { emulatorsOn, useServerInfo } from "../useServerInfo.js";
 import {
   DeviceDiscoverySetting,
   EmulatorGpuSetting,
@@ -203,11 +203,10 @@ export function DevicesSection({
   const [reconnectError, setReconnectError] = useState<Record<number, string>>({});
   const discoveryOn = Boolean(serverInfo?.features.devices && serverInfo.features.deviceDiscovery);
   // Emulators are hidden only when the server positively lists its kinds and
-  // "emulator" is not among them (#1854: a physical-only platform). An older
-  // server, or one with the panel off (empty list), keeps today's UI.
+  // "emulator" is not among them (emulatorsOn, shared with the sidebar's ＋).
   const deviceKinds = serverInfo?.features.deviceKinds;
   const noAndroidKind = deviceKinds?.length === 0;
-  const emulatorOn = !deviceKinds?.length || deviceKinds.includes("emulator");
+  const emulatorOn = emulatorsOn(serverInfo);
   const hasPhysical = devices.some((d) => d.kind === "physical" && d.status === "active");
   usePolling(
     (isCancelled) => {

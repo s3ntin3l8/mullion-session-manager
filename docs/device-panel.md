@@ -493,10 +493,13 @@ on the phone the tab bar's More sheet opens it above the tab bar) listing every
 device row that still exists — active _and_ stopped. It is host-global, so it
 shows no project picker. It is the one place to add a device (#3744): its
 header's **＋ Add a device** menu offers **Pair a phone** (the pairing flow,
-inline in the view), **Create an emulator** and **Add an iOS simulator** (both
-open Settings → Devices for now), and its ⋯ menu has **Manage devices…**
-(Settings → Devices). With zero devices it shows an empty state with **Pair a
-phone** and **Create an emulator** buttons. If the first fetch of the list
+inline in the view), **Create an emulator** (the emulator form, inline too;
+#3749) and **Add an iOS simulator** (opens Settings → Devices), and its ⋯ menu
+has **Manage devices…** (Settings → Devices). When the server runs no
+emulators (`features.deviceKinds` lists kinds without `emulator`, the same
+`emulatorsOn` check Settings uses) the emulator entry is disabled and says
+"Emulators are off on this host". With zero devices it shows an empty state
+with **Pair a phone** and **Create an emulator** buttons. If the first fetch of the list
 fails, it says "Couldn't load devices." until a later poll succeeds.
 A row's status dot reflects its live state, a stopped row renders dimmed with
 a **Start** control (an active row gets **Stop** instead), and clicking the row
@@ -573,6 +576,21 @@ manual `systemctl --user stop` first. A restored layout that points at a
 device which has since been stopped or deleted closes that panel instead of
 restarting the device as a side effect of a page load — reopening it from the
 Devices view (which lists stopped rows) starts it deliberately.
+
+Creating an emulator from the sidebar (#3749) is the same `DeviceCreateForm`
+Settings uses, in its `compact` layout, in the Devices view's `emulator` mode
+(← back to the list). An existing AVD is picked first; the picker's last option,
+**＋ New virtual device…**, adds the new AVD's name, system image and device
+profile, with RAM, SD card and data partition under a collapsed **More
+options**, and one **Create** then makes the AVD and the device from it. A
+device that fails after its AVD was made is retried on its own, without a
+second AVD. Creating boots the emulator (`POST /api/devices`); the view goes
+back to the list with the new row highlighted, and opens its screen when
+**Show its screen here** (on by default) is ticked. Installing SDK system
+images, the emulator window and GPU settings, and iOS simulators stay in
+Settings → Devices: with no system image installed the form says so and links
+there. The demo instance (`MULLION_DEMO`) lists fixed AVD names
+(`DEMO_AVDS`), so the form has something to pick without an Android SDK.
 
 Pairing a phone (issue #1379, inline since #3744) happens in the Devices view,
 which swaps its list for `PairDeviceFlow.tsx` and shows a ← back to the list.
