@@ -442,6 +442,18 @@ the giants come down — and it was a change to one committed file
   before. A check on the **total** test code behind a module (the
   `Test ÷ prod` column, measured as a sum over the suite rather than a single
   file) would notice what the per-file rule cannot.
+
+  **It shipped.** `scripts/check-test-volume.mjs` measures exactly that
+  column — the **total** test code behind a module against that module's own
+  production code — and `scripts/test-volume.baseline.json` records the 30
+  module families whose test code already outgrows their production code. Its
+  pairing rule reproduces this audit's own two measurements exactly (7.21× for
+  the reconciler, 4.36× for the pty manager), so the number the guard
+  enforces is the number this report measured. A family that crosses the
+  limit and is not recorded fails; a recorded family whose ratio got worse
+  fails; a recorded family that no longer violates the limit has to leave the
+  baseline in the same change that fixed it.
+
 - **A "the test mirror followed" check.** F2 is a whole class of work that
   arrives one file at a time and is invisible until a test file is the
   largest thing in the tree. The ratchet already reports the size; what it
@@ -465,6 +477,10 @@ node scripts/audit-loc.mjs --json
 
 # the guardrail on its own, including the list of ceilings to lower
 node scripts/check-max-file-lines.mjs
+
+# the volume guardrail on its own: the module families whose test code
+# outgrows their production code, and the ratio each is frozen at
+node scripts/check-test-volume.mjs
 
 # the guardrails the 2026-10 audit left behind
 node scripts/check-import-boundaries.mjs
