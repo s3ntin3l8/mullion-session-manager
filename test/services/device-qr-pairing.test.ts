@@ -95,6 +95,30 @@ describe("QrPairingSessions", () => {
     expect(status?.error).toMatch(/connect address/);
   });
 
+  it("fails a pairing whose host stops answering, and frees its slot", async () => {
+    const { sessionId, qrPayload } = sessions.start(ops);
+    snapshot = [phone(serviceOf(qrPayload))];
+    await tickFor(QR_PAIRING_POLL_MS);
+    expect(sessions.status(sessionId)?.state).toBe("pairing");
+    // An agent restart between the pair and the connect advertisement.
+    ops.discovered.mockRejectedValue(new Error("agent did not answer"));
+    await tickFor(QR_PAIRING_CONNECT_WAIT_MS + QR_PAIRING_POLL_MS);
+    expect(sessions.status(sessionId)?.state).toBe("failed");
+    await tickFor(QR_PAIRING_RETAIN_MS);
+    expect(sessions.size).toBe(0);
+  });
+
+  it("fails a pair that never returns, without a status read", async () => {
+    ops.pair.mockImplementation(() => new Promise<void>(() => {}));
+    const { sessionId, qrPayload } = sessions.start(ops);
+    snapshot = [phone(serviceOf(qrPayload), { connectAddress: "192.168.1.5:42000" })];
+    await tickFor(QR_PAIRING_CONNECT_WAIT_MS + QR_PAIRING_POLL_MS * 2);
+    // The interval alone ended it: retention then drops it.
+    await tickFor(QR_PAIRING_RETAIN_MS);
+    expect(sessions.status(sessionId)).toBeUndefined();
+    expect(ops.connect).not.toHaveBeenCalled();
+  });
+
   it("keeps waiting through a snapshot read that failed", async () => {
     ops.discovered.mockRejectedValueOnce(new Error("agent did not answer"));
     const { sessionId, qrPayload } = sessions.start(ops);

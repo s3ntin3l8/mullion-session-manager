@@ -55,8 +55,10 @@ export function QrPairingTab({
   /** The flow's host list has loaded, so `hostId` is the one it will use. */
   ready: boolean;
   onConnected: (device: Device) => void;
-  /** The session could not start (discovery off on that host, an old agent). */
-  onStartFailed: (message: string) => void;
+  /** The session could not start. `unavailable`: the host cannot pair by QR
+   * code at all (a 400: discovery off, an old agent); otherwise it may work on
+   * a retry (too many sessions, a network blip). */
+  onStartFailed: (message: string, unavailable: boolean) => void;
   /** "Use pairing code", offered when a pairing failed. */
   onUseCode: () => void;
 }) {
@@ -92,7 +94,8 @@ export function QrPairingTab({
       .catch((err: unknown) => {
         if (cancelled) return;
         onStartFailedRef.current(
-          err instanceof ApiError ? err.message : "Could not start QR pairing",
+          err instanceof ApiError ? err.message : "Could not start QR pairing.",
+          err instanceof ApiError && err.statusCode === 400,
         );
       });
     return () => {

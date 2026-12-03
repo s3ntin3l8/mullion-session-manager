@@ -7,7 +7,8 @@
  */
 
 const POLL_MS = 1000;
-const QUIET_ZONE = 2;
+// 4 modules, as the QR spec asks (and the dashboard draws).
+const QUIET_ZONE = 4;
 const FINAL = new Set(["connected", "failed", "expired"]);
 
 // Explicit colours, so the code scans on a dark terminal and a light one

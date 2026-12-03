@@ -53,12 +53,12 @@ describe("mullion device pair-qr (#3745)", () => {
   it("draws the code in half blocks with explicit colours and a quiet zone", () => {
     const text = renderQrHalfBlocks(["11", "11"]);
     const lines = text.split("\n");
-    // 2 modules + 2×2 quiet zone = 6 rows → 3 lines of 6 cells.
-    expect(lines).toHaveLength(3);
-    expect(lines.every((l) => (l.match(/▀/g) ?? []).length === 6)).toBe(true);
+    // 2 modules + 2×4 quiet zone = 10 rows → 5 lines of 10 cells.
+    expect(lines).toHaveLength(5);
+    expect(lines.every((l) => (l.match(/▀/g) ?? []).length === 10)).toBe(true);
     // The quiet zone is light on light; a dark module is black foreground.
     expect(lines[0]).toContain("\x1b[97;107m▀");
-    expect(lines[1]).toContain("\x1b[30;40m▀");
+    expect(lines[2]).toContain("\x1b[30;40m▀");
     expect(text.endsWith("\x1b[0m")).toBe(true);
   });
 

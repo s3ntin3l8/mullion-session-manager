@@ -86,7 +86,9 @@ export function PairDeviceFlow({
   // QR code first (#3745), unless the dashboard IS the phone: it cannot scan
   // its own screen. A session that cannot start falls back to the code tab.
   const [tab, setTab] = useState<"qr" | "code">(initialTab ?? (ownPhone ? "code" : "qr"));
-  const [qrUnavailable, setQrUnavailable] = useState<string | null>(null);
+  const [qrUnavailable, setQrUnavailable] = useState(false);
+  // Why the QR session did not start, shown on the code tab it fell back to.
+  const [qrNote, setQrNote] = useState<string | null>(null);
   const listDiscovered = useDashboardStore((s) => s.listDiscovered);
   const notePhonePaired = useDashboardStore((s) => s.notePhonePaired);
   const pairAndConnect = useDashboardStore((s) => s.pairAndConnect);
@@ -205,7 +207,8 @@ export function PairDeviceFlow({
     if (next === hostId) return;
     setHostId(next);
     // Another host may pair by QR code where this one could not.
-    setQrUnavailable(null);
+    setQrUnavailable(false);
+    setQrNote(null);
     // Nothing scanned on the old host applies to the new one.
     setDiscovered([]);
     setDiscoverError(null);
@@ -323,8 +326,11 @@ export function PairDeviceFlow({
     },
     [notePhonePaired, onDone],
   );
-  const onQrStartFailed = useCallback((message: string) => {
-    setQrUnavailable(message);
+  // Either way the code tab takes over; only a host that cannot pair by QR
+  // code (a 400) disables the QR tab, a failure that may pass keeps it open.
+  const onQrStartFailed = useCallback((message: string, unavailable: boolean) => {
+    setQrNote(message);
+    setQrUnavailable(unavailable);
     setTab("code");
   }, []);
 
@@ -364,8 +370,8 @@ export function PairDeviceFlow({
             aria-controls="pair-panel"
             className={tab === "qr" ? "active" : undefined}
             onClick={() => setTab("qr")}
-            disabled={submitting || qrUnavailable !== null}
-            title={qrUnavailable ?? undefined}
+            disabled={submitting || qrUnavailable}
+            title={qrUnavailable ? (qrNote ?? undefined) : undefined}
           >
             QR code
           </button>
@@ -381,9 +387,9 @@ export function PairDeviceFlow({
             Pairing code
           </button>
         </div>
-        {qrUnavailable !== null && tab === "code" && (
+        {qrNote !== null && tab === "code" && (
           <div className="settings-footer-note pair-device-qr-unavailable" role="note">
-            QR pairing isn't available here: {qrUnavailable}
+            {qrNote}
           </div>
         )}
         <div

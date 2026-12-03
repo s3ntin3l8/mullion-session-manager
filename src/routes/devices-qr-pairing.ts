@@ -59,8 +59,8 @@ export async function devicesQrPairingRoute(app: FastifyInstance): Promise<void>
           "QR pairing needs the device panel and phone discovery on this host (DEVICE_DISCOVERY_ENABLED, or Settings → Devices → Find phones on the network). Use the pairing code instead.",
         );
       }
-      // Idempotent; a no-op when discovery is off.
-      app.deviceDiscovery.start();
+      // The scanner itself was started at boot (plugins/device.ts):
+      // localQrPairingAvailable() requires it, so nothing to start here.
     } else {
       try {
         const support = await host.kinds();

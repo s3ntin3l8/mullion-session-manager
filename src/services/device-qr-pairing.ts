@@ -82,6 +82,8 @@ interface Session<TDevice> {
   /** The discovery group (SRV hostname) of the phone that scanned the code. */
   groupId?: string;
   deviceName?: string;
+  /** When the phone was matched (pairing began), and when the pair succeeded. */
+  pairingSince?: number;
   pairedAt?: number;
   device?: TDevice;
   error?: string;
@@ -130,7 +132,7 @@ export class QrPairingSessions<TDevice> {
       ticking: false,
     };
     session.poll = setInterval(() => void this.tick(session), QR_PAIRING_POLL_MS);
-    session.expiry = setTimeout(() => this.expireIfWaiting(session), QR_PAIRING_TTL_MS);
+    session.expiry = setTimeout(() => this.enforceDeadlines(session), QR_PAIRING_TTL_MS);
     session.poll.unref?.();
     session.expiry.unref?.();
     this.sessions.set(session.id, session);
@@ -148,7 +150,7 @@ export class QrPairingSessions<TDevice> {
   status(id: string): QrPairingStatusResponse<TDevice> | undefined {
     const session = this.sessions.get(id);
     if (!session) return undefined;
-    this.expireIfWaiting(session);
+    this.enforceDeadlines(session);
     void this.tick(session);
     return {
       sessionId: session.id,
@@ -179,19 +181,36 @@ export class QrPairingSessions<TDevice> {
     this.sessions.clear();
   }
 
-  private expireIfWaiting(session: Session<TDevice>): void {
-    // Only a session no phone has scanned expires: a pairing in flight is
-    // bounded by the connect wait instead, so a scan in the last second is
-    // not thrown away.
+  /** Ends a session whose deadline passed. Checked before any await (on every
+   * tick and every status read), so a host that stops answering cannot keep a
+   * session alive. A code no phone has scanned expires with its TTL; a pairing
+   * in progress has its own deadline instead, so a scan in the last second is
+   * not thrown away. */
+  private enforceDeadlines(session: Session<TDevice>): void {
     if (session.state === "waiting" && this.now() >= session.expiresAt) {
       this.finish(session, "expired");
+      return;
+    }
+    if (session.state === "pairing") {
+      const since = session.pairedAt ?? session.pairingSince ?? this.now();
+      if (this.now() - since >= QR_PAIRING_CONNECT_WAIT_MS) {
+        this.finish(
+          session,
+          "failed",
+          session.pairedAt === undefined
+            ? "Pairing did not finish: the host did not answer. Try a new code."
+            : "The phone paired but never advertised its connect address. Keep Wireless debugging on and try again, or use the pairing code with the device address.",
+        );
+      }
     }
   }
 
   private async tick(session: Session<TDevice>): Promise<void> {
-    if (session.ticking || isFinal(session.state) || !this.sessions.has(session.id)) return;
-    this.expireIfWaiting(session);
-    if (isFinal(session.state)) return;
+    if (isFinal(session.state) || !this.sessions.has(session.id)) return;
+    // Before the in-flight guard: a tick stuck on a host that stopped
+    // answering must not keep the session past its deadline.
+    this.enforceDeadlines(session);
+    if (session.ticking || isFinal(session.state)) return;
     session.ticking = true;
     try {
       if (session.state === "waiting") await this.lookForScan(session);
@@ -217,6 +236,7 @@ export class QrPairingSessions<TDevice> {
     if (password === null) return;
     // Flipped before the first await, so no second tick can pair again.
     session.state = "pairing";
+    session.pairingSince = this.now();
     session.groupId = entry.id;
     session.deviceName = phoneName(entry, session.serviceName);
     try {
@@ -226,6 +246,8 @@ export class QrPairingSessions<TDevice> {
       return;
     }
     session.password = null;
+    // Cancelled, or past its deadline, while the pair ran: stop here.
+    if (session.state !== "pairing" || !this.sessions.has(session.id)) return;
     session.pairedAt = this.now();
     // The connect service may already be in this snapshot.
     if (entry.connectAddress !== undefined) await this.connect(session, entry);
@@ -240,13 +262,7 @@ export class QrPairingSessions<TDevice> {
       await this.connect(session, entry);
       return;
     }
-    if (this.now() - (session.pairedAt ?? 0) >= QR_PAIRING_CONNECT_WAIT_MS) {
-      this.finish(
-        session,
-        "failed",
-        "The phone paired but never advertised its connect address. Keep Wireless debugging on and try again, or use the pairing code with the device address.",
-      );
-    }
+    this.enforceDeadlines(session);
   }
 
   private async connect(session: Session<TDevice>, entry: DiscoveredDevice): Promise<void> {

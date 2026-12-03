@@ -134,6 +134,18 @@ describe("PairDeviceFlow — QR code tab (#3745)", () => {
     expect(screen.getByRole("button", { name: "Pair & Connect" })).toBeInTheDocument();
   });
 
+  it("keeps the QR tab open after a start failure that may pass (not a 400)", async () => {
+    vi.mocked(api.startQrPairing)
+      .mockRejectedValueOnce(new ApiError("Too many QR pairing sessions are running", 409))
+      .mockResolvedValueOnce(session("retry"));
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
+    await waitFor(() => expect(codeTab()).toHaveAttribute("aria-selected", "true"));
+    expect(screen.getByText(/Too many QR pairing sessions/)).toBeInTheDocument();
+    expect(qrTab()).toBeEnabled();
+    fireEvent.click(qrTab());
+    expect(await screen.findByRole("img", { name: /QR code/ })).toBeInTheDocument();
+  });
+
   it("opens on the code tab when the dashboard is the phone, and starts no session", () => {
     render(<PairDeviceFlow ownPhone onCancel={vi.fn()} onDone={vi.fn()} />);
     expect(codeTab()).toHaveAttribute("aria-selected", "true");
