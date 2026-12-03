@@ -1385,6 +1385,22 @@ export const OPS: Record<string, OpSpec> = {
     url: "/api/devices/pair-and-connect",
     payload: json(body),
   })),
+  // QR pairing (#3745): start a session (its answer carries the code, a
+  // credential), read its state, cancel it. Full-only for the same reason as
+  // device.pair: a scanned code makes the host's adb server trust a phone.
+  "device.qr-pairing.start": routeOp(["full"], ({ body }) => ({
+    method: "POST",
+    url: "/api/devices/qr-pairing",
+    payload: json(body),
+  })),
+  "device.qr-pairing.status": routeOp(["full"], ({ body }) => ({
+    method: "GET",
+    url: `/api/devices/qr-pairing/${encodeURIComponent(String((body as { sessionId?: unknown } | undefined)?.sessionId ?? ""))}`,
+  })),
+  "device.qr-pairing.cancel": routeOp(["full"], ({ body }) => ({
+    method: "DELETE",
+    url: `/api/devices/qr-pairing/${encodeURIComponent(String((body as { sessionId?: unknown } | undefined)?.sessionId ?? ""))}`,
+  })),
   // Read-only mDNS snapshot. Cheap (in-memory cache), no network side
   // effects, no scope concerns beyond the rest of the device.list family.
   "device.discovered": routeOp(

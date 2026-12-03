@@ -1037,5 +1037,37 @@
       }
     ],
     "console": []
+  },
+  "devices-pair-qr.desktop.dark.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 16
+      }
+    ],
+    "console": []
+  },
+  "devices-pair-qr.desktop.light.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 16
+      }
+    ],
+    "console": []
   }
 }

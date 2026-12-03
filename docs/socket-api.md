@@ -193,6 +193,9 @@ split across two cells.
 | `device.delete`             | full            | `DELETE /api/devices/:id`                                                                                 | `device delete`                                                               | `delete_device`                                       |
 | `device.pair`               | full            | `POST /api/devices/pair`                                                                                  | `device pair`                                                                 | — (no MCP wrapper)                                    |
 | `device.pair-and-connect`   | full            | `POST /api/devices/pair-and-connect`                                                                      | `device pair-and-connect`                                                     | — (no MCP wrapper)                                    |
+| `device.qr-pairing.start`   | full            | `POST /api/devices/qr-pairing`                                                                            | `device pair-qr`                                                              | — (no MCP wrapper)                                    |
+| `device.qr-pairing.status`  | full            | `GET /api/devices/qr-pairing/:sessionId`                                                                  | `device pair-qr`                                                              | — (no MCP wrapper)                                    |
+| `device.qr-pairing.cancel`  | full            | `DELETE /api/devices/qr-pairing/:sessionId`                                                               | `device pair-qr`                                                              | — (no MCP wrapper)                                    |
 | `device.discovered`         | full, session   | `GET /api/devices/discovered`                                                                             | `device discovered`                                                           | —                                                     |
 | `projects.list`             | full            | `GET /api/projects`                                                                                       | `project list`                                                                | `list_projects`                                       |
 | `projects.actions`          | full, session   | `GET /api/projects/:id/actions`                                                                           | `project actions`                                                             | `list_actions`                                        |
@@ -1047,13 +1050,16 @@ than the session/SSH-agent traffic the rest of this file's scope pinning
 exists to protect — worst case for `device.action` is an unrelated
 tap/screenshot, not a leaked credential.
 
-**Four exceptions carve out a bigger blast radius, all full-scope only:**
+**Five exceptions carve out a bigger blast radius, all full-scope only:**
 
 - **`device.pair`**, unconditionally — pairing authorizes the _host's_ adb
   server to trust a new piece of hardware, a materially bigger act than
   driving a device Mullion already manages.
 - **`device.pair-and-connect`** — same "dials an arbitrary address" reasoning
   as the next bullet; the same full-scope gate applies, unconditionally.
+- **`device.qr-pairing.start`/`.status`/`.cancel`** (#3745) — a scanned code
+  makes the host's adb server trust a phone, as `device.pair` does, and the
+  start's answer carries the code's password.
 - **`device.delete`** — same destroy-something-permanently shape as
   `sessions.kill`/`previews.delete`: it drops the row and the id that
   identifies its systemd scope, with no undo. Start/stop stay reachable at

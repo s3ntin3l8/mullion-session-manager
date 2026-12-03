@@ -990,6 +990,9 @@
           "click": "role=menuitem[name=\"Pair a phone\"]"
         },
         {
+          "click": "role=tab[name=\"Pairing code\"]"
+        },
+        {
           "waitFor": "text=\"Set up your phone\""
         },
         {
@@ -1025,6 +1028,32 @@
       "emphasis": {
         "css": ".browser-pane-error-toast { display: none !important; }"
       }
+    },
+    {
+      "name": "devices-pair-qr",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "baseline": true,
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": ".right-rail-btn[aria-label=\"Devices\"], .right-rail-btn[aria-label^=\"Devices, \"]"
+        },
+        {
+          "click": "role=button[name=\"Add a device\"]"
+        },
+        {
+          "click": "role=menuitem[name=\"Pair a phone\"]"
+        },
+        {
+          "waitFor": "role=img[name=\"QR code for Wireless debugging pairing\"]"
+        },
+        {
+          "waitFor": "text=\"Set up your phone\""
+        }
+      ],
+      "mask": [".qr-pairing-code", ".qr-pairing-countdown"],
+      "settle": 500
     },
     {
       "name": "fold-two-halves",

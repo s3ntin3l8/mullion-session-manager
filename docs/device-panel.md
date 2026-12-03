@@ -592,13 +592,46 @@ pairs, connects and creates the device row in a single request. If nothing is
 found within ~3 s, a **Pair manually** form opens (scanning continues above
 it). This form is the fallback for networks mDNS can't reach, and it takes the
 pairing address, the device (connect) address and the code, since the endpoint
-needs both ports in manual mode. After a successful pairing the view returns to
+needs both ports in manual mode. After a successful pairing (by either tab) the view returns to
 its list, highlights the new row and opens the device's screen, except when the
 dashboard runs on the phone being paired (an Android browser at the phone
 layout tier): there the flow first says how to read the code (split screen, or
 switch apps), and the screen is not opened, since it would stream the phone
 into itself. The per-row **Edit address** button stays as
 the post-hoc override when Android rotates the connect port.
+
+**Pairing by QR code (issue #3745).** The flow has two tabs, **QR code** (first)
+and **Pairing code** (everything above). The QR tab starts a session with
+`POST /api/devices/qr-pairing` (`hostId` targets an agent host, as for
+pair-and-connect): the server makes up a service name (`mullion-` + 10
+characters) and a 10-character password and answers the code's payload,
+`WIFI:T:ADB;S:<service>;P:<password>;;`, plus the code itself as a matrix it
+encoded (`qrcode-generator`), so neither the dashboard nor the CLI needs an
+encoder and the payload, a credential, is never sent to a QR service. The tab
+draws it as SVG (dark on white with a quiet zone, in both themes) and polls
+`GET /api/devices/qr-pairing/:sessionId`: waiting (with a countdown; the code
+lasts 2 minutes), pairing (code dimmed, "Pairing <phone>…"), connected,
+expired (code blurred, **New code**) and failed (the reason, **New code**,
+**Use pairing code**). The phone scans the code from Wireless debugging →
+**Pair device with QR code**, then advertises `_adb-tls-pairing._tcp` under the
+code's service name; the session (`src/services/device-qr-pairing.ts`) reads
+the host's mDNS snapshot every second, pairs **only** the phone advertising its
+own service name (another phone in pairing mode is never touched), with the
+password, then connects that phone's `_adb-tls-connect._tcp` address (the same
+SRV hostname group, waited for up to 30 s after the pair) through
+pair-and-connect's own row claim. The password lives only in the session's
+memory: it is not logged, not in a status answer, an error or the device row,
+and is dropped once used or when the session ends. `DELETE` cancels a session;
+the tab does on Cancel, ←, a switch to the code tab, a host change or unmount.
+The code tab is selected first instead when the dashboard is the phone being
+paired (a phone cannot scan its own screen), and the flow falls back to it when
+the session cannot start: phone discovery is off on that host
+(`DEVICE_DISCOVERY_ENABLED`), or an agent that predates QR pairing (it reports
+`qrPairing` in `/internal/devices/kinds`; its `/internal/devices/pair` accepts
+the 10-character password as well as the 6-digit code). QR pairing needs mDNS
+to reach the phone; on a network where it cannot, use the code tab's **Pair
+manually** with both addresses. The CLI is `mullion device pair-qr`
+([`docs/cli.md`](cli.md)).
 
 **Reconnect prompt (issue #1380).** Android picks a new connect port every time
 Wireless debugging is toggled, which used to strand a paired phone until the

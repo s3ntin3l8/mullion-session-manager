@@ -1,10 +1,14 @@
 /**
- * CLI handlers for `mullion device pair | discovered | pair-and-connect`
+ * CLI handlers for `mullion device pair | pair-qr | discovered | pair-and-connect`
  * (#1378, #3399). Each takes an optional `--host <hostId>` that targets an
  * enrolled agent host's adb server instead of the primary's.
  */
+import { createDevicePairQrCommand } from "./device-pair-qr.mjs";
+
 export function createDevicePairCommands({ extractFlags, requireOne, CliUsageError }) {
   return {
+    // Pair by QR code (#3745): draws the code and waits for the phone.
+    "pair-qr": createDevicePairQrCommand({ extractFlags, CliUsageError }),
     // A separate verb from `create` rather than an optional flag on it:
     // `create` does `requireOne(args, "avd name")` unconditionally (this
     // file's own explicit-verb convention, see this const's header comment),

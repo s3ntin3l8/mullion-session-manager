@@ -493,3 +493,86 @@
 .devices-empty {
   padding-top: 24px;
 }
+
+/* ───────── Devices view: QR pairing (#3745) ───────── */
+.pair-device-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--seg);
+}
+.pair-device-tabs button {
+  flex: 1;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.pair-device-tabs button.active {
+  background: var(--sidebar-2);
+  color: var(--fg);
+  font-weight: 600;
+}
+.pair-device-tabs button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pair-device-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pair-device-qr-unavailable {
+  margin: 0;
+}
+.qr-pairing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+/* White behind the code in both themes: a phone scans dark on light. */
+.qr-pairing-frame {
+  width: min(100%, 232px);
+  padding: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  transition:
+    opacity 0.2s ease,
+    filter 0.2s ease;
+}
+.qr-pairing-frame.dim {
+  opacity: 0.35;
+}
+.qr-pairing-frame.blur {
+  filter: blur(6px);
+  opacity: 0.5;
+}
+.qr-pairing-code {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.qr-pairing-caption {
+  margin: 0;
+  text-align: center;
+}
+.qr-pairing-status {
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-align: center;
+}
+.qr-pairing-countdown {
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.qr-pairing-actions {
+  display: flex;
+  gap: 8px;
+}

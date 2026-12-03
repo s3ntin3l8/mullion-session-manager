@@ -1916,8 +1916,8 @@ Commands:
                                run (--run also runs it once, here, and reports the result)
   preview create|get|delete|list
   dock start|stop|list
-  device list|get|create|pair|pair-and-connect|discovered|connect|start|stop|delete|screenshot|tap|swipe|text|key|button|logs|logcat|clipboard|openurl
-  device pair|pair-and-connect|discovered take [--host <hostId>] (an agent host instead of the primary)
+  device list|get|create|pair|pair-and-connect|pair-qr|discovered|connect|start|stop|delete|screenshot|tap|swipe|text|key|button|logs|logcat|clipboard|openurl
+  device pair|pair-and-connect|pair-qr|discovered take [--host <hostId>] (an agent host instead of the primary)
   task list [--status <s>] [--project <id>]
   task get <id>
   task retry <id> [--agent <a>] [--review-agent <r>]

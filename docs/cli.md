@@ -77,7 +77,7 @@ mullion task archive <id>
 mullion task unarchive <id>
 mullion task push
 mullion dock start|stop|list
-mullion device list|create|pair|discovered|pair-and-connect|connect|start|
+mullion device list|create|pair|pair-qr|discovered|pair-and-connect|connect|start|
                stop|delete|screenshot|tap|swipe|text|key|logcat|clipboard|openurl
 mullion bundle status|resync|remove
 mullion events tail [--children]
@@ -344,6 +344,15 @@ sessionId), not scoped to any project or session.
   `--pairing-address <addr> --connect-address <addr> --pairing-code <code>`
   — both ports must be supplied when mDNS doesn't reach the phone. Returns
   the inserted device row.
+- `device pair-qr [--host <hostId>]` — pair a phone by QR code (#3745): prints
+  the code in the terminal (black on white, so it scans on any theme) and
+  waits while the phone scans it from Wireless debugging → **Pair device with
+  QR code**; the server pairs and connects the phone that advertises the
+  code's service name. Prints the connected device (the final session status
+  with `--json`, the code then going to stderr); exits non-zero when the code
+  expires (2 minutes) or the pairing fails. Ctrl-C cancels the session. Needs
+  phone discovery on the pairing host (`DEVICE_DISCOVERY_ENABLED`); without it
+  the start is a 400 and `pair-and-connect` with a manual address is the way.
 - `device connect <address> [--project <id>] [--name <label>]` — registers and
   connects a physical device already paired, at its (separate) connect
   address. `address` and `pairingAddress` are typically different ports on the
@@ -379,10 +388,10 @@ android.intent.action.VIEW -d <url>` on Android. On Android a loopback URL
 `screenshot`, and independent of the (downscaled) live-panel stream. Every verb
 takes an explicit device id — there's no implicit default device.
 
-**Four scope-restricted operations, full scope only** (`MULLION_AUTH_TOKEN`
+**Five scope-restricted operations, full scope only** (`MULLION_AUTH_TOKEN`
 required — every other verb above is reachable at session scope too, since
 a device is a much lower blast-radius resource than a session):
-`device pair`, `device pair-and-connect`, `device delete`, and a
+`device pair`, `device pair-and-connect`, `device pair-qr`, `device delete`, and a
 **physical** `device create`/`device connect` (an emulator `device create`
 stays session-reachable — the restriction is on the physical branch of the
 underlying `device.create` op, not the CLI verb). See
