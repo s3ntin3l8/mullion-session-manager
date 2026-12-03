@@ -171,6 +171,12 @@ export function DeviceCreateForm({
   const [createAvdError, setCreateAvdError] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [showScreen, setShowScreen] = useState(true);
+  // Compact replaces the view's list (and the ＋ that opened it), so focus
+  // comes to the form rather than falling to <body>, as in PairDeviceFlow.
+  const compactRootRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (compact) compactRootRef.current?.focus({ preventScroll: true });
+  }, [compact]);
   const avdNameError = describeAvdNameError(newAvdName);
 
   const iosHosts = useMemo(
@@ -500,7 +506,12 @@ export function DeviceCreateForm({
       </button>
     );
     return (
-      <section className="emulator-create-flow" aria-label="Create an emulator">
+      <section
+        ref={compactRootRef}
+        tabIndex={-1}
+        className="emulator-create-flow"
+        aria-label="Create an emulator"
+      >
         <div className="create-modal-body">
           {showHostPicker && (
             <CompactField label="Host">

@@ -490,6 +490,7 @@
 .emulator-create-flow {
   display: flex;
   flex-direction: column;
+  outline: none;
 }
 .emulator-create-flow .create-modal-body {
   padding: 12px 0;

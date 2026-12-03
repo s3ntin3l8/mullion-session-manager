@@ -251,6 +251,8 @@ describe("DevicesSidebarView (#3012)", () => {
         );
         expect(useDashboardStore.getState().devicesView).toEqual({ mode: "emulator" });
         expect(form()).toBeInTheDocument();
+        // The ＋ that opened it is gone: focus comes to the form, not <body>.
+        await waitFor(() => expect(form()).toHaveFocus());
         expect(screen.getByText("Create an emulator")).toBeInTheDocument();
         expect(screen.queryByTestId("device-row-1")).toBeNull();
         expect(onOpenSettings).not.toHaveBeenCalled();
@@ -292,6 +294,19 @@ describe("DevicesSidebarView (#3012)", () => {
         await waitFor(() => expect(item).toHaveAttribute("aria-disabled", "true"));
         expect(item).toHaveAttribute("title", "Emulators are off on this host");
         await userEvent.click(item);
+        expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
+      });
+
+      it("the empty state's button stays focusable and says why it is off", async () => {
+        serverKinds = ["physical"];
+        db = [];
+        resetStore({ devices: [] });
+        renderView();
+        const button = await screen.findByRole("button", { name: "Create an emulator" });
+        await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "true"));
+        expect(button).not.toBeDisabled();
+        expect(button).toHaveAccessibleDescription("Emulators are off on this host.");
+        await userEvent.click(button);
         expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
       });
     });
