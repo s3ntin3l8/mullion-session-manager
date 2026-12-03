@@ -5,6 +5,7 @@
 // ceiling and cannot grow.
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { devicesListingConnection } from "../helpers/adb-devices-listing.js";
 import type * as ChildProcess from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,12 +37,12 @@ function adbOnTransport(isStale: () => boolean = () => true) {
   return { adb: { close, subprocess: { noneProtocol: { spawnWaitText } } }, close, spawnWaitText };
 }
 
-const mockGetDevices = vi.fn(async () => mockDeviceList.map((d) => ({ state: "device", ...d })));
+const mockAdbListing = vi.fn(async () => mockDeviceList.map((d) => ({ state: "device", ...d })));
 const mockCreateAdb = vi.fn(async (_device: { serial: string }) => adbOnTransport(() => false).adb);
 
 vi.mock("@yume-chan/adb", () => ({
   AdbServerClient: class {
-    getDevices = mockGetDevices;
+    createConnection = vi.fn(async () => devicesListingConnection(await mockAdbListing()));
     createAdb = mockCreateAdb;
     static AlreadyConnectedError = class extends Error {};
   },
@@ -111,7 +112,7 @@ const spawnEmulator = {
 beforeEach(() => {
   mockDeviceList = [{ serial: "emulator-5554" }];
   mockShellReply = "1\n";
-  mockGetDevices.mockClear();
+  mockAdbListing.mockClear();
   mockCreateAdb.mockClear();
   mockStart.mockClear();
 });
@@ -121,7 +122,11 @@ describe("Device.spawn() — an adb transport replaced while the emulator comes 
     mockDeviceList = [{ serial: "emulator-5554", state: "offline" }];
     const manager = buildManager();
     const device = await manager.getOrCreate(spawnEmulator);
-    await vi.waitFor(() => expect(mockGetDevices).toHaveBeenCalled());
+    // Two listings, so the loop has seen `offline` and gone round again
+    // rather than this landing between the first listing and createAdb.
+    await vi.waitFor(() => expect(mockAdbListing.mock.calls.length).toBeGreaterThanOrEqual(2), {
+      timeout: 5000,
+    });
     expect(device.toInfo().status).toBe("booting");
     expect(mockCreateAdb).not.toHaveBeenCalled();
 
@@ -138,7 +143,7 @@ describe("Device.spawn() — an adb transport replaced while the emulator comes 
       mockDeviceList = [{ serial: "emulator-5554", state: "unauthorized" }];
       const manager = buildManager();
       const device = await manager.getOrCreate(spawnEmulator);
-      await vi.waitFor(() => expect(mockGetDevices).toHaveBeenCalled());
+      await vi.waitFor(() => expect(mockAdbListing).toHaveBeenCalled());
       // Past BOOT_TIMEOUT_MS, so the next poll gives up.
       vi.setSystemTime(Date.now() + 121_000);
       await vi.waitFor(() => expect(device.toInfo().status).toBe("error"), { timeout: 5000 });

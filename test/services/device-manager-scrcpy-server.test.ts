@@ -3,6 +3,7 @@
 // Separate from device-manager.test.ts because that file is at its code-line
 // ceiling and cannot grow.
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { devicesListingConnection } from "../helpers/adb-devices-listing.js";
 import { EventEmitter } from "node:events";
 import { spawn as spawnChildProcess } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
@@ -54,7 +55,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const mockGetDevices = vi.fn(async () => [{ serial: "emulator-5554", state: "device" }]);
+const mockAdbListing = vi.fn(async () => [{ serial: "emulator-5554", state: "device" }]);
 const mockCreateAdb = vi.fn(async () => ({
   close: vi.fn(async () => {}),
   subprocess: { noneProtocol: { spawnWaitText: vi.fn(async () => "1\n") } },
@@ -62,7 +63,7 @@ const mockCreateAdb = vi.fn(async () => ({
 
 vi.mock("@yume-chan/adb", () => ({
   AdbServerClient: class {
-    getDevices = mockGetDevices;
+    createConnection = vi.fn(async () => devicesListingConnection(await mockAdbListing()));
     createAdb = mockCreateAdb;
     static AlreadyConnectedError = class extends Error {};
   },
@@ -100,7 +101,7 @@ const { DeviceManager } = await import("../../src/services/device-manager.js");
 beforeEach(() => {
   listUnitsReply = [];
   vi.mocked(spawnChildProcess).mockClear();
-  mockGetDevices.mockClear();
+  mockAdbListing.mockClear();
   mockCreateAdb.mockClear();
 });
 
