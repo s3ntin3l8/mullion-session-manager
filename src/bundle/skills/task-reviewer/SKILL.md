@@ -123,7 +123,9 @@ surface the issue ruled out.
 ## Visual changes, in a repo with a visual check
 
 Only when the repo has `visual/scenes.json`. Don't render anything yourself:
-the worker rendered the scenes it touched, and CI renders all of them. Hold
+the worker rendered the scenes it touched, and CI renders every scene tagged
+`check` (an `audit`-only scene is not rendered in CI, so for one of those the
+worker's `Decision:` line is the only evidence). Hold
 what you can see against the issue's **Visual expectations**:
 
 - The worker's `Decision:` lines name the scenes it checked and what changed.
@@ -132,7 +134,8 @@ what you can see against the issue's **Visual expectations**:
 - When the CI visual check has already commented on the PR, its
   _Changed, not expected_ and _Expected, but unchanged_ items are the same
   findings with evidence; an item with no reason in a `Decision:` line is a
-  warning. A _Not this change_ notice about stale baselines is not.
+  warning. The "**Not this change:** … differ from their committed baseline"
+  notice (stale baselines on the base branch) is not.
 - No Visual expectations in a UI issue is not the worker's fault; judge the
   changes against the Scope instead.
 

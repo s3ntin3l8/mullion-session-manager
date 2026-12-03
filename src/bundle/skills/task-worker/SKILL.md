@@ -90,8 +90,10 @@ time you're re-seeded spends effort without finding anything new.
 ## The visual check, in a repo that has one
 
 Only when the repo has `visual/scenes.json` (a `make visual-check` target).
-The check is the slowest thing in the pipeline, and CI renders every scene on
-each push anyway, so a local run is for the screens you changed:
+The check is the slowest thing in the pipeline, and CI renders every scene
+tagged `check` on each push anyway, so a local run is for the screens you
+changed. A scene without the `check` tag (`audit`-only) is never rendered in
+CI: if you touched one, render it yourself.
 
 - Run `make visual-check ROUTES=<scenes>` with the scenes the issue's
   **Visual expectations** names (plus the ones sharing a component you
