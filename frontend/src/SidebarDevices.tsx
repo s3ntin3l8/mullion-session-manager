@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { Device } from "./api/index.js";
 import { LOCAL_HOST_ID } from "../../src/shared/constants.js";
 import { deviceDotClass } from "./deviceStatus.js";
+import { DEVICE_DRAG_TYPE } from "./devicePanels.js";
 import { usePolling } from "./hooks/usePolling.js";
 import { describeError } from "./lib/describeError.js";
 import { hostDisplayName } from "./lib/hostBadge.js";
@@ -59,6 +60,12 @@ export interface SidebarDevicesProps {
   loadFailed?: ReactNode;
   /** A just-paired device's row, highlighted for a moment (#3744). */
   highlightId?: number | null;
+  /** Devices with a grid pane open (#3748): their rows show an "in pane"
+   *  chip (opening one focuses that pane). */
+  paneDeviceIds?: ReadonlySet<number>;
+  /** Rows can be dragged into the grid to open the device there (#3748).
+   *  Off on the phone, which has no grid. */
+  draggable?: boolean;
 }
 
 export function SidebarDevices({
@@ -67,6 +74,8 @@ export function SidebarDevices({
   empty,
   loadFailed,
   highlightId = null,
+  paneDeviceIds,
+  draggable = false,
 }: SidebarDevicesProps) {
   // Unfiltered, deliberately: a `status: "killed"` row is a STOPPED device,
   // which is exactly what Start exists for. This used to filter to
@@ -209,7 +218,9 @@ export function SidebarDevices({
             : stopped
               ? "Stopped — click to start"
               : (device.live?.error ?? undefined));
-        const openLabel = `Open device ${deviceSpokenName(device)}${platformSuffix}${hostSuffix}${spokenState}`;
+        // The "in pane" chip is spoken too: opening such a row focuses its pane.
+        const paneSuffix = paneDeviceIds?.has(device.id) ? " (in a pane)" : "";
+        const openLabel = `Open device ${deviceSpokenName(device)}${platformSuffix}${hostSuffix}${paneSuffix}${spokenState}`;
         return (
           // #3357 — a plain container, not a role="button": the row holds a
           // real Start/Stop button, and a control inside a control is axe's
@@ -229,6 +240,16 @@ export function SidebarDevices({
             data-testid={`device-row-${device.id}`}
             title={title}
             onClick={() => onOpenDevice(device)}
+            draggable={draggable || undefined}
+            onDragStart={
+              draggable
+                ? (e) => {
+                    e.dataTransfer.setData(DEVICE_DRAG_TYPE, String(device.id));
+                    e.dataTransfer.setData("text/plain", deviceSpokenName(device));
+                    e.dataTransfer.effectAllowed = "move";
+                  }
+                : undefined
+            }
           >
             <button
               type="button"
@@ -245,6 +266,11 @@ export function SidebarDevices({
             {device.hostId !== LOCAL_HOST_ID && (
               <span className="device-row-host" data-testid={`device-host-${device.id}`}>
                 {hostDisplayName(device.hostId, hosts)}
+              </span>
+            )}
+            {paneDeviceIds?.has(device.id) && (
+              <span className="device-row-pane" data-testid={`device-in-pane-${device.id}`}>
+                in pane
               </span>
             )}
             <span className={`settings-status-dot ${deviceDotClass(device)}`} />

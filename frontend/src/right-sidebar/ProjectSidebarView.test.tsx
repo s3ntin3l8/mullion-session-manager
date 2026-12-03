@@ -22,6 +22,7 @@ const actions = {
   onOpenSkills: vi.fn(),
   onOpenTasks: vi.fn(),
   onOpenDevice: vi.fn(),
+  onPopOutDevice: vi.fn(),
   onOpenRailBrowser: vi.fn(),
   onOpenSettings: vi.fn(),
 };

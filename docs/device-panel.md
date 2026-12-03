@@ -500,9 +500,9 @@ phone** and **Create an emulator** buttons. If the first fetch of the list
 fails, it says "Couldn't load devices." until a later poll succeeds.
 A row's status dot reflects its live state, a stopped row renders dimmed with
 a **Start** control (an active row gets **Stop** instead), and clicking the row
-itself opens (or focuses) that device's panel via `openDevicePanel`
-(`panelUtils.ts`) — deliberately starting it first when it was stopped, since a
-panel pointed at a stopped device is just a 404ing websocket. The view
+itself shows that device's screen — deliberately starting it first when it was
+stopped, since a screen pointed at a stopped device is just a 404ing websocket.
+The view
 polls while it is open (even at zero devices), so a device created purely
 through the CLI/MCP surface below (no panel ever opened) still appears without
 a reload. The view is mounted only while it is the right sidebar's active view,
@@ -512,6 +512,50 @@ view is showing. It skips a tick while its own request is pending or while any
 poller requested the list within the last three quarters of the interval, so
 several panes plus the sidebar cost about one `GET /api/devices` (and one
 agent-host fan-out) per tick between them.
+
+**Where a device's screen opens (issue #3748).** A phone's screen opens
+_inside_ the Devices view, beside your terminals: a portrait screen fits the
+sidebar column, and the everyday use is watching the app on a phone while an
+agent works. The view switches to that device (its `devicesView` mode in the
+store, persisted, so a reload comes back to the same device): ← in the strip
+returns to the list, the strip names the device and shows its status dot, and a
+one-row toolbar under the screen has rotate, home, back (Android), "type on the
+device" (puts keyboard focus on the screen) and screenshot. The touch key bar
+under the grid types into the active terminal, not the device, so it hides
+while focus is in the device's screen, as it does when a device pane is the
+active panel. It is `DevicePane`
+itself in its `compact` variant, so streaming, touch, keyboard and the
+stopped/removed overlays behave exactly as in a pane. The screen is scaled to
+fit the sidebar's width and height; opening a device never changes the
+sidebar's width. Leaving the view (another rail view, or closing the sidebar)
+closes the stream, and coming back reconnects: closing the sidebar ends a
+pairing but keeps the device on screen. A phone paired from the view (#3744)
+opens through the same rule, so its screen shows here.
+
+`actions.onOpenDevice` decides where a device opens (`deviceOpenTarget`,
+`frontend/src/lib/deviceScreen.ts`):
+
+- **Portrait, or never seen yet** → the Devices view.
+- **Landscape** (a tablet, or a phone last seen rotated) → a grid pane via
+  `openDevicePanel`, as before. Each pane or view records the orientation of
+  the frames it decodes, per device, in the store (persisted).
+- **Already in a pane** → that pane is focused, on every tier (on the phone the
+  view closes over it). Its row shows an "in pane" chip, and the view never
+  streams a device that has a pane: a restored layout's pane wins over a
+  restored screen (until the first layout restore the view shows its list),
+  and the screen mode is then dropped, so closing that pane later
+  does not start the view's stream again by itself. One stream per device.
+- **Phone tier** → otherwise always the Devices view, full screen, with no
+  pop-out (there is no grid to pop out to). The back gesture leaves the screen
+  for the list before it closes the view.
+
+To watch several devices side by side, **pop them out** into grid panes: the
+⧉ button in the view's header, or drag a row from the list into the grid (a
+`application/x-mullion-device` drag, handled by `useDockviewDrop` like a
+session row: onto a group, or onto empty grid space). Popping out returns the
+view to its list first, so the pane's stream replaces the view's. A device
+that turns landscape while in the view is letterboxed to the view's width with
+"Landscape is small at this width. Pop out to a pane" under it.
 
 Settings → Devices is the lifecycle surface — create, and, on _every_ row
 regardless of status: start, stop, edit a physical device's adb address, and

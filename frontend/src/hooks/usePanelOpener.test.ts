@@ -16,6 +16,12 @@ const setActiveWorkspaceId = vi.fn();
 const setViewMode = vi.fn();
 const openRightSidebarView = vi.fn();
 const startDevice = vi.fn();
+const setDevicesView = vi.fn();
+const closeRightSidebar = vi.fn();
+let devicesView: { mode: "list" } | { mode: "screen"; deviceId: number } = { mode: "list" };
+// Each device's last-seen orientation (#3748). A landscape device opens as a
+// grid pane; the pane tests below seed one.
+let deviceOrientations: Record<number, "portrait" | "landscape"> = {};
 const requestPreviewPicker = vi.fn();
 const openRailBrowserPreview = vi.fn();
 const openProjectSettings = vi.fn();
@@ -38,6 +44,10 @@ function storeState() {
     setViewMode,
     openRightSidebarView,
     startDevice,
+    setDevicesView,
+    deviceOrientations,
+    devicesView,
+    closeRightSidebar,
     requestPreviewPicker,
     openRailBrowserPreview,
     openProjectSettings,
@@ -121,6 +131,10 @@ beforeEach(() => {
   openProjectSkills.mockClear();
   startDevice.mockReset();
   startDevice.mockResolvedValue(undefined);
+  setDevicesView.mockClear();
+  closeRightSidebar.mockClear();
+  deviceOrientations = {};
+  devicesView = { mode: "list" };
 });
 
 interface SetupProps {
@@ -847,6 +861,7 @@ describe("usePanelOpener — leaveTaskView (issue: no way back from Tasks)", () 
   });
 
   it("onOpenDevice resets viewMode to list before opening", () => {
+    deviceOrientations = { 1: "landscape" };
     const api = mockDockviewApi();
     const { result } = setup({ dockviewApi: api });
     result.current.onOpenDevice(DEVICE);
@@ -995,6 +1010,11 @@ describe("usePanelOpener — onOpenBlankBrowser", () => {
 // Self-review (code-review high) — every other opener in this hook gets its
 // own describe block; onOpenDevice had none.
 describe("usePanelOpener — onOpenDevice", () => {
+  // These are the grid-pane path: a device last seen landscape (#3748).
+  beforeEach(() => {
+    deviceOrientations = { 1: "landscape" };
+  });
+
   it("opens the device's panel", () => {
     const api = mockDockviewApi();
     const { result } = setup({ dockviewApi: api });
@@ -1064,6 +1084,105 @@ describe("usePanelOpener — onOpenDevice", () => {
 
     expect(() => result.current.onOpenDevice({ ...DEVICE, status: "killed" })).not.toThrow();
     expect(api.addPanel).toHaveBeenCalledWith(expect.objectContaining({ id: "device-1" }));
+  });
+});
+
+// #3748 — a portrait device (or one never seen) shows its screen in the right
+// sidebar's Devices view instead of a grid pane.
+describe("usePanelOpener — onOpenDevice in the Devices view (#3748)", () => {
+  it.each([["portrait"], [undefined]] as const)(
+    "shows a %s device's screen in the view, not a pane",
+    (orientation) => {
+      deviceOrientations = orientation ? { 1: orientation } : {};
+      const api = mockDockviewApi();
+      const { result } = setup({ dockviewApi: api });
+
+      result.current.onOpenDevice(DEVICE);
+
+      expect(openRightSidebarView).toHaveBeenCalledWith("devices");
+      expect(setDevicesView).toHaveBeenCalledWith({ mode: "screen", deviceId: 1 });
+      expect(api.addPanel).not.toHaveBeenCalled();
+      // The view is not behind the Tasks board, so the board stays up.
+      expect(setViewMode).not.toHaveBeenCalled();
+    },
+  );
+
+  it("opens a landscape device as a grid pane", () => {
+    deviceOrientations = { 1: "landscape" };
+    const api = mockDockviewApi();
+    const { result } = setup({ dockviewApi: api });
+
+    result.current.onOpenDevice(DEVICE);
+
+    expect(api.addPanel).toHaveBeenCalledWith(expect.objectContaining({ id: "device-1" }));
+    expect(setDevicesView).not.toHaveBeenCalled();
+  });
+
+  it("focuses a portrait device's open pane instead of streaming it twice", () => {
+    const api = mockDockviewApi();
+    api.addPanel({ id: "device-1", component: "device", params: { deviceId: 1 } });
+    const { result } = setup({ dockviewApi: api });
+
+    result.current.onOpenDevice(DEVICE);
+
+    expect(api.getPanel("device-1")!.api.setActive).toHaveBeenCalled();
+    expect(setDevicesView).not.toHaveBeenCalled();
+  });
+
+  it("starts a stopped device it shows in the view, and needs no grid", () => {
+    const { result } = setup({ dockviewApi: null });
+
+    result.current.onOpenDevice({ ...DEVICE, status: "killed" });
+
+    expect(startDevice).toHaveBeenCalledWith(1);
+    expect(setDevicesView).toHaveBeenCalledWith({ mode: "screen", deviceId: 1 });
+  });
+
+  it("on the phone, focuses a device's existing pane and closes the view over it", () => {
+    const api = mockDockviewApi();
+    api.addPanel({ id: "device-1", component: "device", params: { deviceId: 1 } });
+    const { result } = setup({ dockviewApi: api, layout: { tier: "phone" } });
+
+    result.current.onOpenDevice(DEVICE);
+
+    expect(closeRightSidebar).toHaveBeenCalled();
+    expect(setDevicesView).not.toHaveBeenCalled();
+    expect(api.addPanel).toHaveBeenCalledTimes(1); // only the setup call above
+  });
+
+  it("shows even a landscape device in the view on the phone", () => {
+    deviceOrientations = { 1: "landscape" };
+    const api = mockDockviewApi();
+    const { result } = setup({ dockviewApi: api, layout: { tier: "phone" } });
+
+    result.current.onOpenDevice(DEVICE);
+
+    expect(setDevicesView).toHaveBeenCalledWith({ mode: "screen", deviceId: 1 });
+    expect(api.addPanel).not.toHaveBeenCalled();
+  });
+});
+
+describe("usePanelOpener — onPopOutDevice (#3748)", () => {
+  it("leaves the view's screen before opening the pane, starting a stopped device", () => {
+    devicesView = { mode: "screen", deviceId: 1 };
+    const api = mockDockviewApi();
+    const { result } = setup({ dockviewApi: api });
+
+    result.current.onPopOutDevice({ ...DEVICE, status: "killed" });
+
+    // The view's stream closes before the pane's opens: one stream per device.
+    expect(setDevicesView).toHaveBeenCalledWith({ mode: "list" });
+    expect(setDevicesView.mock.invocationCallOrder[0]).toBeLessThan(
+      (api.addPanel as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0],
+    );
+    expect(startDevice).toHaveBeenCalledWith(1);
+    expect(api.addPanel).toHaveBeenCalledWith(expect.objectContaining({ id: "device-1" }));
+    expect(setViewMode).toHaveBeenCalledWith("list");
+  });
+
+  it("no-ops without a dockview api", () => {
+    const { result } = setup({ dockviewApi: null });
+    expect(() => result.current.onPopOutDevice(DEVICE)).not.toThrow();
   });
 });
 

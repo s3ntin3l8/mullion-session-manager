@@ -34,6 +34,14 @@ vi.mock("../panelUtils.js", () => ({
   dropSessionPanel: (...args: unknown[]) => dropSessionPanel(...args),
 }));
 
+// A device row's drop (#3748): what it opens is devicePanels.test.ts's
+// concern; this hook only has to hand it the id and the place.
+const dropDeviceOnGrid = vi.fn();
+vi.mock("../devicePanels.js", () => ({
+  DEVICE_DRAG_TYPE: "application/x-mullion-device",
+  dropDeviceOnGrid: (...args: unknown[]) => dropDeviceOnGrid(...args),
+}));
+
 // jsdom doesn't implement DragEvent (confirmed against jsdom 30, the version
 // pinned in package.json) — same gap Sidebar.test.tsx's own
 // createDataTransfer comment notes for DataTransfer. The onUnhandledDragOver
@@ -124,6 +132,7 @@ beforeEach(() => {
   sessions = [];
   projects = [];
   dropSessionPanel.mockClear();
+  dropDeviceOnGrid.mockClear();
   vi.stubGlobal("DragEvent", FakeDragEvent);
 });
 
@@ -533,6 +542,74 @@ describe("useDockviewDrop", () => {
       expect(removeSpy).toHaveBeenCalledWith("drop", expect.any(Function));
       expect(removeSpy).toHaveBeenCalledWith("dragend", expect.any(Function));
       expect(removeSpy).toHaveBeenCalledWith("dragleave", expect.any(Function));
+    });
+  });
+  describe("a device row from the Devices view (#3748)", () => {
+    const deviceDt = () => makeDataTransfer({ "application/x-mullion-device": "4" });
+
+    it("shows drop indicators for a device drag", () => {
+      const { api, fireUnhandledDragOver } = makeMockApi();
+      renderHook(() => useDockviewDrop({ dockviewApi: api }));
+      const accept = vi.fn();
+      fireUnhandledDragOver({
+        nativeEvent: new FakeDragEvent("dragover", deviceDt()),
+        accept,
+        group: undefined,
+        target: "edge",
+        position: "right",
+      });
+      expect(accept).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens the device's pane where it is dropped on a group", () => {
+      const { api, fireDidDrop } = makeMockApi();
+      renderHook(() => useDockviewDrop({ dockviewApi: api }));
+      const group = { id: "group-1" };
+      fireDidDrop({ nativeEvent: new FakeDragEvent("drop", deviceDt()), group, position: "left" });
+      expect(dropDeviceOnGrid).toHaveBeenCalledWith(api, "4", {
+        group,
+        location: "edge",
+        position: "left",
+      });
+      expect(dropSessionPanel).not.toHaveBeenCalled();
+    });
+
+    it("opens it on empty grid space at the last tracked target", () => {
+      const { api, fireUnhandledDragOver } = makeMockApi();
+      const el = document.createElement("div");
+      const handlers: Record<string, (e: Record<string, unknown>) => void> = {};
+      vi.spyOn(el, "addEventListener").mockImplementation(((type: string, cb: unknown) => {
+        handlers[type] = cb as (e: Record<string, unknown>) => void;
+      }) as typeof el.addEventListener);
+      const { rerender } = renderHook(
+        ({ dockviewApi }: { dockviewApi: DockviewApi | null }) => {
+          const result = useDockviewDrop({ dockviewApi });
+          result.dockviewRef.current = el;
+          return result;
+        },
+        { initialProps: { dockviewApi: null as DockviewApi | null } },
+      );
+      rerender({ dockviewApi: api });
+
+      const dragover = { dataTransfer: deviceDt(), preventDefault: vi.fn() };
+      handlers.dragover(dragover);
+      expect(dragover.preventDefault).toHaveBeenCalledTimes(1);
+
+      fireUnhandledDragOver({
+        nativeEvent: new FakeDragEvent("dragover", deviceDt()),
+        accept: vi.fn(),
+        group: undefined,
+        target: "edge",
+        position: "bottom",
+      });
+      const drop = { dataTransfer: deviceDt(), preventDefault: vi.fn() };
+      handlers.drop(drop);
+      expect(drop.preventDefault).toHaveBeenCalledTimes(1);
+      expect(dropDeviceOnGrid).toHaveBeenCalledWith(api, "4", {
+        group: undefined,
+        location: "edge",
+        position: "bottom",
+      });
     });
   });
 });

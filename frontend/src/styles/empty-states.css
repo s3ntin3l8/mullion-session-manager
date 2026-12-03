@@ -134,6 +134,14 @@
   max-width: 45%;
   min-width: 0;
 }
+/* #3748 — "in pane": this device's screen is open as a grid pane, so opening
+   the row focuses that pane. Its own class, not the host name's. */
+.device-row-pane {
+  flex: none;
+  font-size: 0.65625rem;
+  color: var(--dim);
+  white-space: nowrap;
+}
 
 /* Device lifecycle controls (Start/Stop on the sidebar's own device rows).
    `.device-row-actions` is `.workspace-item-actions` (styles/sidebar.css)

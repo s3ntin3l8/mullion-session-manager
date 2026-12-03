@@ -30,8 +30,11 @@ export interface RightSidebarActions {
   onOpenDockConfig: (projectId: number) => void;
   onOpenSkills: (projectId: number) => void;
   onOpenTasks: () => void;
-  /** Open a device's screen as a grid pane. */
+  /** Show a device's screen: in the Devices view, or as a grid pane (#3748,
+   *  see deviceOpenTarget). */
   onOpenDevice: (device: Device) => void;
+  /** Open a device's screen as a grid pane, leaving the Devices view. */
+  onPopOutDevice: (device: Device) => void;
   /** The rail's Browser icon from 1100px (#3403): focus the open Browser pane,
    * else open `session`'s (null: no session, or the browser feature is off),
    * else the project's preview. */
@@ -57,6 +60,11 @@ export interface RightSidebarViewProps {
 // can never reach a view as a fake 0.
 export interface HostGlobalViewProps {
   actions: RightSidebarActions;
+  /** Devices with a `device-<id>` grid pane open (#3748): their rows say so,
+   *  and the view never streams one of them a second time. null until the
+   *  first workspace layout has been restored, when a restored pane is not
+   *  known yet. */
+  paneDeviceIds?: ReadonlySet<number> | null;
 }
 
 interface RightSidebarViewBase {

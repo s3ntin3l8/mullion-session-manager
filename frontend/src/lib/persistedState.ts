@@ -172,6 +172,12 @@ export const STORAGE_KEYS = {
   // MobileKeyBar.tsx — whether the second key row (⋯) is expanded.
   mobileKeyBarMore: "crs.mobileKeyBarMore",
   deviceFrame: "crs.deviceFrame",
+  // #3748 — the right sidebar's Devices view mode (the list, or one device's
+  // screen), so a reload or a fold crossing tiers comes back to the same
+  // device; and each device's last-seen orientation, which decides whether
+  // opening it shows its screen in that view or as a grid pane.
+  devicesView: "crs.devicesView",
+  deviceOrientations: "crs.deviceOrientations",
   // Issue #1427 — dismissed notification-event keys (EventsSlice's
   // dismissedEventKeys), so a dismissed event stays dismissed across a
   // reload. Unlike lastSeenSeq (the read cursor, server-owned as of this

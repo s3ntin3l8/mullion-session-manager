@@ -21,6 +21,8 @@ export interface SidebarHeaderProps {
    * the strip then shows on the phone too, since the phone's head names the
    * view and not the drill-in. */
   onBack?: () => void;
+  /** The ← button's accessible name; "Back" by default. */
+  backLabel?: string;
 }
 
 // The one header every right-sidebar view uses: its icon buttons and ⋯ menu go
@@ -35,6 +37,7 @@ export function SidebarHeader({
   actions = [],
   overflow = [],
   onBack,
+  backLabel = "Back",
 }: SidebarHeaderProps) {
   const stripSlot = useContext(SidebarStripSlotContext);
   const phone = useContext(SidebarPhoneContext);
@@ -42,7 +45,13 @@ export function SidebarHeader({
     phone && context == null && !onBack ? null : (
       <div className="sb-strip">
         {onBack && (
-          <button type="button" className="sb-strip-back" aria-label="Back" onClick={onBack}>
+          <button
+            type="button"
+            className="sb-strip-back"
+            aria-label={backLabel}
+            title={backLabel}
+            onClick={onBack}
+          >
             <ChevronLeftIcon size={13} />
           </button>
         )}

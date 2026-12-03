@@ -48,6 +48,7 @@ const actions = {
   onOpenSkills: vi.fn(),
   onOpenTasks: vi.fn(),
   onOpenDevice: vi.fn(),
+  onPopOutDevice: vi.fn(),
   onOpenRailBrowser: vi.fn(),
   onOpenSettings: vi.fn(),
 };
@@ -919,6 +920,51 @@ describe("RightSidebar on the phone", () => {
     expect(state.selectedTaskId).toBe(7);
     popBack();
     expect(useDashboardStore.getState().rightSidebarOpen).toBe(false);
+  });
+
+  // #3748 — a device's screen is a drill-in of the Devices view: opening a
+  // device keeps the view open (its screen shows there), and back leaves the
+  // screen for the list before it closes the view.
+  describe("a device's screen", () => {
+    const pixel = {
+      id: 1,
+      hostId: "local",
+      projectId: null,
+      name: "Pixel",
+      platform: "android",
+      kind: "emulator",
+      avdName: "pixel_7",
+      serial: null,
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      live: null,
+    } as const;
+    beforeEach(() => {
+      useDashboardStore.setState({ devices: [pixel], devicesLoaded: true });
+    });
+    afterEach(() => {
+      useDashboardStore.setState({ devices: [], devicesView: { mode: "list" } });
+    });
+
+    it("opening a device leaves the view open", async () => {
+      renderSidebar("phone");
+      open("devices");
+      await userEvent.click(screen.getByTestId("device-row-1"));
+      expect(actions.onOpenDevice).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
+      expect(useDashboardStore.getState().rightSidebarOpen).toBe(true);
+    });
+
+    it("back leaves the screen for the list, then closes the view", () => {
+      useDashboardStore.setState({ devicesView: { mode: "screen", deviceId: 1 } });
+      renderSidebar("phone");
+      open("devices");
+      expect(screen.getByRole("button", { name: "Back to devices" })).toBeInTheDocument();
+      popBack();
+      expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
+      expect(useDashboardStore.getState().rightSidebarOpen).toBe(true);
+      popBack();
+      expect(useDashboardStore.getState().rightSidebarOpen).toBe(false);
+    });
   });
 
   it("the back gesture closes the view", () => {

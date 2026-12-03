@@ -467,3 +467,71 @@
 .browser-quick-pick-sheet .browser-quick-pick-detail {
   font-size: 0.8125rem;
 }
+
+/* Devices (#3748): a device's screen in the view. It fills the view's height,
+   scaled to fit both its width and its height (the canvas keeps its own
+   aspect ratio, see .browser-pane-canvas), and never widens the sidebar. The
+   compact toolbar sits under the screen, as it would under a phone. */
+.right-sidebar-body > .rs-fill.devices-screen-view {
+  padding: 0;
+}
+.devices-screen-view .device-pane-compact {
+  flex: 1;
+}
+.device-pane-compact .browser-pane-canvas-wrap {
+  background: transparent;
+  padding: 10px 12px 0;
+}
+.device-pane-compact .device-toolbar.compact {
+  align-self: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  min-height: 0;
+  margin: 8px 12px 10px;
+  padding: 3px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+}
+/* The status overlay sits 31px down in a terminal pane, under its header.
+   The view has no such header: cover the whole screen area. */
+.device-pane-compact .terminal-status-overlay {
+  inset: 0;
+}
+.device-landscape-hint {
+  margin: 8px 12px 0;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.device-landscape-hint-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.device-landscape-hint-link:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 1px;
+}
+/* The status dot and name in the header strip, beside its back button. */
+.devices-screen-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.devices-screen-name {
+  color: var(--fg);
+  font-weight: 600;
+}
+/* Typing on the device in the view: the touch key bar under the grid types
+   into the active terminal, not the device, so it steps aside while focus is
+   in the device's screen (a device pane hides it the same way, by being the
+   active panel). */
+body:has(.devices-screen-view:focus-within) .mobile-key-bar {
+  display: none;
+}

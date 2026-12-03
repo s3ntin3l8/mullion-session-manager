@@ -48,6 +48,7 @@ import {
 } from "../../lib/foldHalves.js";
 import type { FoldHalvesState } from "../../lib/foldHalves.js";
 import { sessionIdFromOwnPaneId } from "../../lib/panelIds.js";
+import { parseDevicesView } from "../../lib/deviceScreen.js";
 import {
   currentSidebarLocation,
   pruneSidebarHistory,
@@ -271,8 +272,9 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     rightSidebarView: storedRightSidebarView,
     rightSidebarProjectRequest: null,
     railBrowser: { mode: "agent", preview: null, rev: 0 },
-    // In memory only: a reload lands on the list, not on a half-done pairing.
-    devicesView: { mode: "list" },
+    // A device's screen is restored (#3748); anything else, a half-done
+    // pairing included, lands on the list (parseDevicesView).
+    devicesView: parseDevicesView(readJSON(STORAGE_KEYS.devicesView, null)),
     rightSidebarHistoryRequest: null,
     rightSidebarBranchRequest: null,
     rightSidebarPruneRequest: null,
@@ -500,7 +502,10 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
       }));
     },
 
-    setDevicesView: (devicesView) => set({ devicesView }),
+    setDevicesView: (devicesView) => {
+      writeJSON(STORAGE_KEYS.devicesView, devicesView);
+      set({ devicesView });
+    },
 
     setRailBrowserMode: (mode) =>
       set((s) => (s.railBrowser.mode === mode ? {} : { railBrowser: { ...s.railBrowser, mode } })),
@@ -621,8 +626,10 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
         // landed on it again and only the Back chevron led to the list.
         selectedTaskId: null,
         // The Devices view's pairing flow (#3744) survives a rail switch or a
-        // tier crossing, but not a close: a reopen lands on the list.
-        devicesView: { mode: "list" },
+        // tier crossing, but not a close: a reopen lands on the list. A
+        // device's screen (#3748) is kept: closing the sidebar unmounts it,
+        // which closes its stream, and reopening comes back to that device.
+        ...(get().devicesView.mode === "pair" && { devicesView: { mode: "list" } as const }),
         ...(leavingGithub ? { githubOpenPrByProject: {}, githubOpenIssueByProject: {} } : {}),
       });
     },

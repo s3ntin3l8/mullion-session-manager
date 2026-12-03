@@ -41,6 +41,8 @@ export interface RightSidebarProps {
    *  `halves` is set. Tells a fold from the halves apart from other routes
    *  to the phone. */
   band?: LayoutBand;
+  /** Devices with a grid pane open (#3748), for the Devices view. */
+  paneDeviceIds?: ReadonlySet<number> | null;
 }
 
 function subscribeFullWidth(onChange: () => void): () => void {
@@ -140,6 +142,7 @@ export function RightSidebar({
   rightHalf,
   railSessions,
   band = halves ? "rails-halves" : tier === "phone" ? "phone" : "desktop",
+  paneDeviceIds,
 }: RightSidebarProps) {
   const viewId = useDashboardStore((s) => s.rightSidebarView);
   const open = useDashboardStore((s) => s.rightSidebarOpen);
@@ -377,19 +380,23 @@ export function RightSidebar({
     suppressRestoreRef.current = suppressRestore;
   });
 
-  // An action that opens a pane (a device, a file, the full Git panel) leaves
-  // the phone's full screen first, or the pane would open behind it. Focus is
-  // not restored on that close: it belongs to the pane being opened.
+  // An action that opens a pane (a file, the full Git panel) leaves the
+  // phone's full screen first, or the pane would open behind it. Focus is not
+  // restored on that close: it belongs to the pane being opened. Opening a
+  // device is the exception (#3748): on the phone its screen shows in the
+  // Devices view itself, which must stay open.
   const phoneActions = useMemo(
     () =>
       Object.fromEntries(
         Object.entries(actions).map(([name, fn]) => [
           name,
-          (...args: unknown[]) => {
-            suppressRestoreRef.current();
-            close();
-            (fn as (...a: unknown[]) => void)(...args);
-          },
+          name === "onOpenDevice"
+            ? fn
+            : (...args: unknown[]) => {
+                suppressRestoreRef.current();
+                close();
+                (fn as (...a: unknown[]) => void)(...args);
+              },
         ]),
       ) as unknown as RightSidebarActions,
     [actions, close],
@@ -433,6 +440,7 @@ export function RightSidebar({
           followed={followed}
           actions={phoneActions}
           onClose={close}
+          paneDeviceIds={paneDeviceIds}
           phone
           title={VIEW_TITLES[view.id as keyof typeof VIEW_TITLES] ?? view.label}
         />
@@ -455,7 +463,13 @@ export function RightSidebar({
           {!full && !coarse && !halves && (
             <div className="right-sidebar-resize-handle" onMouseDown={onMouseDown} />
           )}
-          <RightSidebarPanel view={view} followed={followed} actions={actions} onClose={close} />
+          <RightSidebarPanel
+            view={view}
+            followed={followed}
+            actions={actions}
+            onClose={close}
+            paneDeviceIds={paneDeviceIds}
+          />
         </aside>
       )}
       {/* #3010 — the right half's session, while no view covers it. */}

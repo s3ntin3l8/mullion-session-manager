@@ -722,14 +722,26 @@ export interface DevicesSlice {
   // history, unlike deleteDevice+createDevice. A stopped row's edit is
   // persisted only (no implicit start).
   updateDeviceAddress: (id: number, address: string) => Promise<Device>;
+  /** Each device's orientation when its pane or view last decoded a frame
+   *  (#3748), by device id. Opening a device reads it: a portrait one shows
+   *  its screen in the right sidebar's Devices view, a landscape one opens as
+   *  a grid pane. Persisted, so a reload keeps it. */
+  deviceOrientations: Record<number, DeviceOrientation>;
+  noteDeviceOrientation: (id: number, orientation: DeviceOrientation) => void;
 }
+
+export type DeviceOrientation = "portrait" | "landscape";
 
 // What the right sidebar's Devices view shows (#3744). App-wide, not local to
 // the view: switching rail views, or a fold crossing layout tiers, remounts
-// it, and must not drop a pairing in progress. Closing the sidebar does
-// (closeRightSidebar), as it does the other drill-ins. A union so later modes (an
-// emulator form, a device's screen) add a member each.
-export type DevicesViewState = { mode: "list" } | { mode: "pair" };
+// it, and must not drop a pairing in progress. Closing the sidebar ends a
+// pairing (closeRightSidebar), as it does the other drill-ins, but keeps a
+// device's screen (#3748), which is also persisted so a reload comes back to
+// it. A union so later modes (an emulator form) add a member each.
+export type DevicesViewState =
+  | { mode: "list" }
+  | { mode: "pair" }
+  | { mode: "screen"; deviceId: number };
 
 export interface UiSlice {
   // The full server-persisted preferences blob (Settings modal's "Everything
@@ -759,7 +771,8 @@ export interface UiSlice {
   /** The rail's Browser view (#3372): its mode and preview, kept here so a
    *  close, another view or crossing 1100px does not lose them. */
   railBrowser: RailBrowserState;
-  /** The right sidebar's Devices view: its list or the pairing flow (#3744). */
+  /** The right sidebar's Devices view: its list, the pairing flow (#3744) or
+   *  a device's screen (#3748). */
   devicesView: DevicesViewState;
   /** A one-shot "show History scoped to this" request (Source Control's View
    *  in History); the History view applies it, then clears it. */
@@ -898,7 +911,8 @@ export interface UiSlice {
   // Asks the drawer to show `projectId` (pins its project picker); the nonce
   // makes a repeat request for the same project still fire.
   openRightSidebarView: (view: string, projectId?: number) => void;
-  /** Switches the Devices view between its list and the pairing flow. */
+  /** Switches the Devices view between its list, the pairing flow and a
+   *  device's screen. A screen is persisted (crs.devicesView). */
   setDevicesView: (view: DevicesViewState) => void;
   /** The rail Browser view's switch. */
   setRailBrowserMode: (mode: BrowserMode) => void;

@@ -1,6 +1,8 @@
 import type { StateCreator } from "zustand";
 import { api } from "../../api/index.js";
 import type { DashboardState, DevicesSlice } from "../types.js";
+import { STORAGE_KEYS, readJSON, writeJSON } from "../../lib/persistedState.js";
+import { LIST_DEVICES_VIEW, parseDeviceOrientations } from "../../lib/deviceScreen.js";
 
 // Android device panel dashboard entry point (issue #1326) — mirrors
 // hosts.ts's shape: a flat list refreshed wholesale after every mutation,
@@ -48,6 +50,17 @@ export const createDevicesSlice: StateCreator<DashboardState, [], [], DevicesSli
     devices: [],
     devicesLoaded: false,
     devicesFetchedAt: 0,
+    deviceOrientations: parseDeviceOrientations(readJSON(STORAGE_KEYS.deviceOrientations, {})),
+
+    // Called on every decoded size change, so it writes only when the
+    // orientation actually changed.
+    noteDeviceOrientation: (id, orientation) => {
+      const current = get().deviceOrientations;
+      if (current[id] === orientation) return;
+      const next = { ...current, [id]: orientation };
+      writeJSON(STORAGE_KEYS.deviceOrientations, next);
+      set({ deviceOrientations: next });
+    },
 
     refreshDevices: async () => {
       const requestId = ++latestRefreshId;
@@ -103,6 +116,17 @@ export const createDevicesSlice: StateCreator<DashboardState, [], [], DevicesSli
 
     deleteDevice: async (id) => {
       await api.deleteDevice(id);
+      // Persisted per-device state must not outlive the row (#3748): its
+      // orientation, and a Devices view still showing its screen.
+      const { deviceOrientations, devicesView } = get();
+      if (id in deviceOrientations) {
+        const { [id]: _gone, ...rest } = deviceOrientations;
+        writeJSON(STORAGE_KEYS.deviceOrientations, rest);
+        set({ deviceOrientations: rest });
+      }
+      if (devicesView.mode === "screen" && devicesView.deviceId === id) {
+        get().setDevicesView(LIST_DEVICES_VIEW);
+      }
       refreshAfterMutation();
     },
 

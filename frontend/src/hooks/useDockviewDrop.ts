@@ -4,6 +4,15 @@ import type { DockviewApi } from "dockview-react";
 import type { DockviewGroupDropLocation, DockviewGroupPanel, Position } from "dockview";
 import { dropSessionPanel } from "../panelUtils.js";
 import { useDashboardStore } from "../store/index.js";
+import { DEVICE_DRAG_TYPE, dropDeviceOnGrid } from "../devicePanels.js";
+
+const SESSION_DRAG_TYPE = "application/x-mullion-session";
+
+// The sidebar rows the grid accepts: a session, or a device from the Devices
+// view (#3748), which opens that device's pane where it lands.
+function acceptsDrag(dt: DataTransfer | null | undefined): boolean {
+  return !!dt && (dt.types.includes(SESSION_DRAG_TYPE) || dt.types.includes(DEVICE_DRAG_TYPE));
+}
 
 export interface UseDockviewDropParams {
   dockviewApi: DockviewApi | null;
@@ -68,7 +77,7 @@ export function useDockviewDrop({ dockviewApi }: UseDockviewDropParams): UseDock
     if (!dockviewApi) return;
     const disposable = dockviewApi.onUnhandledDragOver((event) => {
       const dt = event.nativeEvent instanceof DragEvent ? event.nativeEvent.dataTransfer : null;
-      if (!dt || !dt.types.includes("application/x-mullion-session")) return;
+      if (!acceptsDrag(dt)) return;
       event.accept();
       lastDropTargetRef.current = {
         group: event.group,
@@ -93,7 +102,17 @@ export function useDockviewDrop({ dockviewApi }: UseDockviewDropParams): UseDock
     if (!dockviewApi) return;
     const disposable = dockviewApi.onDidDrop((event) => {
       const dt = event.nativeEvent instanceof DragEvent ? event.nativeEvent.dataTransfer : null;
-      const sessionIdStr = dt?.getData("application/x-mullion-session");
+      const deviceIdStr = dt?.getData(DEVICE_DRAG_TYPE);
+      if (deviceIdStr) {
+        dropDeviceOnGrid(dockviewApi, deviceIdStr, {
+          group: event.group,
+          location: event.position === "center" ? "content" : "edge",
+          position: event.position,
+        });
+        lastDropTargetRef.current = null;
+        return;
+      }
+      const sessionIdStr = dt?.getData(SESSION_DRAG_TYPE);
       if (!sessionIdStr) return;
       const sessionId = Number(sessionIdStr);
       if (isNaN(sessionId)) return;
@@ -129,7 +148,7 @@ export function useDockviewDrop({ dockviewApi }: UseDockviewDropParams): UseDock
     if (!el) return;
 
     const onDragOver = (e: DragEvent) => {
-      if (e.dataTransfer?.types.includes("application/x-mullion-session")) {
+      if (acceptsDrag(e.dataTransfer)) {
         e.preventDefault();
       }
     };
@@ -146,7 +165,14 @@ export function useDockviewDrop({ dockviewApi }: UseDockviewDropParams): UseDock
     };
 
     const onDrop = (e: DragEvent) => {
-      const sessionIdStr = e.dataTransfer?.getData("application/x-mullion-session");
+      const deviceIdStr = e.dataTransfer?.getData(DEVICE_DRAG_TYPE);
+      if (deviceIdStr) {
+        e.preventDefault();
+        if (dockviewApi) dropDeviceOnGrid(dockviewApi, deviceIdStr, lastDropTargetRef.current);
+        lastDropTargetRef.current = null;
+        return;
+      }
+      const sessionIdStr = e.dataTransfer?.getData(SESSION_DRAG_TYPE);
       if (!sessionIdStr) {
         e.preventDefault();
         lastDropTargetRef.current = null;

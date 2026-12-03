@@ -26,6 +26,13 @@ import type { LayoutContext } from "../lib/layoutTier.js";
 import { BROWSER_PREVIEW_TITLE, browserPreviewTitle } from "../lib/browserTitles.js";
 import { previewOpensInRail } from "../right-sidebar/viewBands.js";
 import { previewResetPatch } from "../lib/browserHandoff.js";
+import { deviceOpenTarget } from "../lib/deviceScreen.js";
+import {
+  deviceHasPane,
+  leaveDeviceScreen,
+  showDeviceScreen,
+  startIfStopped,
+} from "../devicePanels.js";
 
 // The near-identical project-scoped panel kinds (Agent
 // Rules, Dock Config, Skills, Browser) — see openOrFocusProjectPanel's own
@@ -159,6 +166,7 @@ export interface UsePanelOpenerResult {
   // panelUtils.ts. Also starts a stopped device on the way in; see the
   // implementation below.
   onOpenDevice: (device: Device) => void;
+  onPopOutDevice: (device: Device) => void;
   // #3403 — the right rail's Browser icon from 1100px. See the implementation.
   onOpenRailBrowser: (projectId: number, session: Session | null) => void;
 }
@@ -549,28 +557,44 @@ export function usePanelOpener({
     [dockviewApi, layout, leaveTaskView],
   );
 
+  // #3748 — a portrait device (or one never seen yet) shows its screen in the
+  // right sidebar's Devices view; a landscape one, or one that already has a
+  // pane, opens (or focuses) its grid pane. The phone's navigator always shows
+  // the screen. deviceOpenTarget is the rule; see it for why.
   const onOpenDevice = useCallback(
+    (device: Device) => {
+      const target = deviceOpenTarget({
+        tier: layout.tier,
+        orientation: useDashboardStore.getState().deviceOrientations[device.id],
+        inPane: deviceHasPane(dockviewApi, device.id),
+      });
+      // Before the dockview guard: the view needs no grid.
+      if (target === "view") {
+        showDeviceScreen(device);
+        return;
+      }
+      if (!dockviewApi) return;
+      leaveTaskView();
+      // On the phone the Devices view covers the grid, and phoneActions does
+      // not close it for this action (the screen shows in it): close it here,
+      // or the focused pane would sit behind it.
+      if (layout.tier === "phone") useDashboardStore.getState().closeRightSidebar();
+      // No surprise start on layout restore: useWorkspacePersistence's prune
+      // closes a persisted pane for a stopped device instead of booting it.
+      startIfStopped(device);
+      openDevicePanel(dockviewApi, device, layout);
+    },
+    [dockviewApi, layout, leaveTaskView],
+  );
+
+  // The Devices view's "Pop out to a pane" (#3748): the view goes back to its
+  // list first, so its stream is closed before the pane opens its own.
+  const onPopOutDevice = useCallback(
     (device: Device) => {
       if (!dockviewApi) return;
       leaveTaskView();
-      // Opening a STOPPED device (status "killed") is deliberate — the row
-      // is visibly dimmed wherever it's listed — and a panel with no
-      // process behind it is a dead end (the WS route 404s, DevicePane
-      // lands on its disconnected overlay). So start it FIRST, but
-      // fire-and-forget: the start can take seconds (an emulator spawn is
-      // awaited server-side), and blocking the panel open on that round
-      // trip would read as a hung click. The pane shows its own
-      // Connecting… meanwhile, and on failure falls through to its
-      // "Start device" affordance — no surprise start on layout restore,
-      // which useWorkspacePersistence's prune handles separately (a
-      // persisted panel for a stopped device is closed, not silently
-      // booted).
-      if (device.status === "killed") {
-        void useDashboardStore
-          .getState()
-          .startDevice(device.id)
-          .catch(() => {});
-      }
+      leaveDeviceScreen(device.id);
+      startIfStopped(device);
       openDevicePanel(dockviewApi, device, layout);
     },
     [dockviewApi, layout, leaveTaskView],
@@ -599,6 +623,7 @@ export function usePanelOpener({
     onOpenPreviewTargets,
     onOpenPreview,
     onOpenDevice,
+    onPopOutDevice,
     onOpenRailBrowser,
   };
 }
