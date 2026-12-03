@@ -15,7 +15,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 42
+        "nodes": 43
       }
     ],
     "console": []
@@ -36,7 +36,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 42
+        "nodes": 43
       }
     ],
     "console": []
@@ -84,7 +84,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -100,7 +100,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -116,7 +116,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -132,7 +132,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -148,7 +148,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -164,7 +164,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -180,7 +180,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -196,7 +196,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -212,7 +212,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -228,7 +228,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -244,7 +244,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -260,7 +260,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -276,7 +276,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -292,7 +292,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 44
+        "nodes": 45
       }
     ],
     "console": []
@@ -308,7 +308,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 27
+        "nodes": 28
       }
     ],
     "console": []
@@ -324,7 +324,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 27
+        "nodes": 28
       }
     ],
     "console": []
@@ -793,7 +793,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 15
+        "nodes": 16
       }
     ],
     "console": []
@@ -809,7 +809,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 15
+        "nodes": 16
       }
     ],
     "console": []
@@ -842,70 +842,6 @@
         "id": "region",
         "impact": "moderate",
         "nodes": 2
-      }
-    ],
-    "console": []
-  },
-  "settings-devices.desktop.dark.png": {
-    "status": 200,
-    "overflow": false,
-    "unnamed": 0,
-    "unnamedSample": [],
-    "offscreen": 0,
-    "offscreenSample": [],
-    "axe": [
-      {
-        "id": "region",
-        "impact": "moderate",
-        "nodes": 16
-      }
-    ],
-    "console": []
-  },
-  "settings-devices.desktop.light.png": {
-    "status": 200,
-    "overflow": false,
-    "unnamed": 0,
-    "unnamedSample": [],
-    "offscreen": 0,
-    "offscreenSample": [],
-    "axe": [
-      {
-        "id": "region",
-        "impact": "moderate",
-        "nodes": 16
-      }
-    ],
-    "console": []
-  },
-  "settings-devices-ios-form.desktop.dark.png": {
-    "status": 200,
-    "overflow": false,
-    "unnamed": 0,
-    "unnamedSample": [],
-    "offscreen": 0,
-    "offscreenSample": [],
-    "axe": [
-      {
-        "id": "region",
-        "impact": "moderate",
-        "nodes": 15
-      }
-    ],
-    "console": []
-  },
-  "settings-devices-ios-form.desktop.light.png": {
-    "status": 200,
-    "overflow": false,
-    "unnamed": 0,
-    "unnamedSample": [],
-    "offscreen": 0,
-    "offscreenSample": [],
-    "axe": [
-      {
-        "id": "region",
-        "impact": "moderate",
-        "nodes": 15
       }
     ],
     "console": []
@@ -1034,6 +970,70 @@
         "id": "region",
         "impact": "moderate",
         "nodes": 2
+      }
+    ],
+    "console": []
+  },
+  "settings-devices.desktop.dark.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 16
+      }
+    ],
+    "console": []
+  },
+  "settings-devices.desktop.light.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 16
+      }
+    ],
+    "console": []
+  },
+  "settings-devices-ios-form.desktop.dark.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 16
+      }
+    ],
+    "console": []
+  },
+  "settings-devices-ios-form.desktop.light.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 16
       }
     ],
     "console": []
