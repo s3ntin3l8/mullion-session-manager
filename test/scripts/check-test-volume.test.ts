@@ -715,33 +715,63 @@ describe("check-test-volume.mjs: the repository's own baseline", () => {
     // the run is a real measurement. This suite's own job is not that job —
     // CI's shard job checks out shallow, so the guard abstains here and the
     // assertion below accepts that. What the suite pins is the next test:
-    // that the committed baseline matches the tree, in every checkout.
+    // that the committed baseline records exactly the families the guard
+    // polices, in every checkout.
     const { stdout } = await execFileAsync("node", [SCRIPT, REPO_ROOT]);
     expect(stdout).toContain("OK");
   });
 
-  it("records the repository's families faithfully", async () => {
-    // `--update` sums the working tree and needs no reference commit, so
-    // this works in every checkout — including the shallow one CI's shard
-    // job has. If the committed baseline drifted from the tree, this is what
-    // says so.
+  it("records every family the guard polices, and no others", async () => {
+    // `--update` sums the working tree and needs no reference commit, so this
+    // works in every checkout — including the shallow one CI's shard job
+    // has, where the guard itself abstains.
+    //
+    // The assertion is about the FAMILY SET, not the numbers. The guard
+    // deliberately treats a recorded ratio that sits ABOVE the tree's as a
+    // suggestion ("These recorded ceilings are higher than they need to be —
+    // lower them") rather than a failure, so demanding exact numbers here
+    // would fail on routine production-code growth that the guard itself
+    // accepts: five lines added to src/routes/tasks.ts leave the guard at
+    // exit 0 with that family in its shrinkable list. The set is what the
+    // guard enforces — a family that crosses the limit without being
+    // recorded is a new violation, and a recorded family that no longer
+    // violates the limit has to leave the baseline — so pinning the set
+    // pins the guard's own contract, and nothing more.
     const regenerated = path.join(os.tmpdir(), `test-volume-baseline-${process.pid}.json`);
     try {
-      execFileSync("node", [SCRIPT, REPO_ROOT, "--update", "--baseline", regenerated], {
-        env: gitEnv(),
-        stdio: "ignore",
-      });
-      const fresh = JSON.parse(fs.readFileSync(regenerated, "utf8"));
-      const committed = JSON.parse(
-        fs.readFileSync(path.join(REPO_ROOT, "scripts", "test-volume.baseline.json"), "utf8"),
-      );
-      const pick = (
-        families: { dir: string; stem: string; prodCode: number; testCode: number }[],
-      ): string[] =>
-        families.map(
-          (family) => `${family.dir}/${family.stem} ${family.prodCode}/${family.testCode}`,
+      // The guard's own diagnostics are what a contributor needs to see, so
+      // they are captured rather than discarded: `stdio: "ignore"` would
+      // leave a failure here as "Command failed" with no reason.
+      try {
+        execFileSync("node", [SCRIPT, REPO_ROOT, "--update", "--baseline", regenerated], {
+          env: gitEnv(),
+          stdio: "pipe",
+          encoding: "utf8",
+        });
+      } catch (err) {
+        const e = err as { stdout?: string; stderr?: string; message?: string };
+        throw new Error(
+          `the guard could not regenerate the baseline:\n${e.stderr ?? ""}\n${e.stdout ?? ""}\n${e.message ?? ""}`,
+          { cause: err },
         );
-      expect(pick(fresh.families)).toEqual(pick(committed.families));
+      }
+      const keys = (file: string): Set<string> =>
+        new Set(
+          (
+            JSON.parse(fs.readFileSync(file, "utf8")).families as {
+              dir: string;
+              stem: string;
+            }[]
+          ).map((family) => `${family.dir}/${family.stem}`),
+        );
+      const fresh = keys(regenerated);
+      const committed = keys(path.join(REPO_ROOT, "scripts", "test-volume.baseline.json"));
+      // Compared as two lists of names, so a drift names the families that
+      // differ rather than two thirty-element arrays.
+      expect({
+        notRecorded: [...fresh].filter((key) => !committed.has(key)).sort(),
+        recordedButGone: [...committed].filter((key) => !fresh.has(key)).sort(),
+      }).toEqual({ notRecorded: [], recordedButGone: [] });
     } finally {
       fs.rmSync(regenerated, { force: true });
     }
