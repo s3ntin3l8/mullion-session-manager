@@ -74,18 +74,18 @@
       "note": "6775 test code lines across 25 suites against a 1188-line route module; #3734 tracks bringing this family back into balance."
     },
     {
+      "dir": "frontend/src",
+      "stem": "BrowserHandoff",
+      "prodCode": 28,
+      "testCode": 564,
+      "note": "564 test code lines across 1 suite against a 28-line component; #3734 tracks bringing this family back into balance."
+    },
+    {
       "dir": "src/routes",
       "stem": "bundle-sync",
       "prodCode": 87,
       "testCode": 561,
       "note": "561 test code lines across 1 suite against a 87-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "frontend/src",
-      "stem": "BrowserHandoff",
-      "prodCode": 28,
-      "testCode": 557,
-      "note": "557 test code lines across 1 suite against a 28-line component; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/services",
