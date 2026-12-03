@@ -293,10 +293,16 @@ describe("open in the other browser (#3373)", () => {
     });
 
     it("fails closed while the server has not answered, and when it errors", async () => {
-      let release: (r: Response) => void = () => {};
-      addressAnswer = () => new Promise<Response>((r) => (release = r));
+      let release!: (response: Response) => void;
+      const response = new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+      addressAnswer = () => response;
       renderHost("browser", { projectId: 1 });
-      await waitFor(() => expect(toAgent()).toHaveAttribute("title", HANDOFF_PENDING));
+      await waitFor(() =>
+        expect(requests).toContain("/api/sessions/5/browser/address-for-preview"),
+      );
+      expect(toAgent()).toHaveAttribute("title", HANDOFF_PENDING);
       expect(toAgent()).toHaveAttribute("aria-disabled", "true");
       await act(async () => release(jsonResponse(500, { message: "boom" })));
       // The error answer takes a few chained promises to render; on a loaded CI
@@ -304,6 +310,7 @@ describe("open in the other browser (#3373)", () => {
       await waitFor(() => expect(toAgent()).toHaveAttribute("title", HANDOFF_FAILED), {
         timeout: 5000,
       });
+      expect(toAgent()).toHaveAttribute("aria-disabled", "true");
       // Its own budget, so vitest's 5s default can't cut the waitFor above short.
     }, 10_000);
 
