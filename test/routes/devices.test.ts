@@ -34,6 +34,42 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const tmpDb = path.join(os.tmpdir(), `devices-test-${process.pid}.db`);
 
+/**
+ * Install a fake adb connection on a device, for the rest of the test.
+ *
+ * The device's boot is FIRE-AND-FORGET (device-manager.ts's own comment) and
+ * it assigns `this.adb` when the connection comes up — so a plain property
+ * assignment can be overwritten while the test is still running, and the
+ * action then runs against the REAL adb instead of the fake one. That is a
+ * race, and it is why this file's action assertions fail in isolation and
+ * pass (or fail) depending on what else the suite is doing (#3736).
+ *
+ * A getter that ignores writes keeps the fake in place for the whole test.
+ * Two consequences follow from swallowing the writes, and both are the point
+ * of doing it:
+ *
+ *   - the boot's own `waitForBootCompleted(this.adb, …)` now polls the FAKE
+ *     for `getprop sys.boot_completed` until BOOT_TIMEOUT_MS, so the mocks
+ *     see boot traffic and that fire-and-forget loop can outlive the test
+ *     body;
+ *   - the teardown's `this.adb = null` is swallowed too, so a future
+ *     "stop clears the adb" assertion in this file could never pass. The
+ *     device this file creates is discarded with the app, so there is
+ *     nothing to release that a later assertion would want to see.
+ */
+function installFakeAdb(device: object | undefined, adb: unknown): void {
+  if (!device) {
+    // Without this, a missing device surfaces as
+    // "Object.defineProperty called on non-object", which names nothing.
+    throw new Error("installFakeAdb: there is no device to install the fake adb on");
+  }
+  Object.defineProperty(device, "adb", {
+    configurable: true,
+    get: () => adb,
+    set: () => {},
+  });
+}
+
 describe("devices routes", () => {
   // Issue #1720 (roadmap 8.6) — the Android device panel is LINUX-ONLY (its
   // emulator runs in a `systemd --user` scope), so on a non-Linux host the
@@ -577,14 +613,14 @@ describe("devices routes", () => {
             Buffer.concat([Buffer.from("[Warning] Multiple displays were found\n"), FAKE_PNG]),
           );
         const spawnWaitText = vi.fn().mockResolvedValue("log output");
-        (device as unknown as { adb: unknown }).adb = {
+        installFakeAdb(device, {
           subprocess: {
             noneProtocol: {
               spawnWait,
               spawnWaitText,
             },
           },
-        };
+        });
         // "text" goes through the scrcpy control channel, not the adb shell
         // (Hermes review — see device-drivers/android.ts's own shellQuoteArg
         // comment) — `controller` is a getter derived from `scrcpyClient`.
@@ -774,9 +810,9 @@ describe("devices routes", () => {
         const device = app.device.get(String(id))!;
 
         const spawnWaitText = vi.fn().mockResolvedValue("log output");
-        (device as unknown as { adb: unknown }).adb = {
+        installFakeAdb(device, {
           subprocess: { noneProtocol: { spawnWaitText } },
-        };
+        });
 
         const res = await app.inject({
           method: "POST",
@@ -812,11 +848,11 @@ describe("devices routes", () => {
           .mockResolvedValue("Starting: Intent { act=android.intent.action.VIEW }");
         const addExternal = vi.fn().mockResolvedValue("tcp:5173");
         const remove = vi.fn().mockResolvedValue(undefined);
-        (device as unknown as { adb: unknown }).adb = {
+        installFakeAdb(device, {
           subprocess: { noneProtocol: { spawnWaitText } },
           reverse: { addExternal, remove },
           close: vi.fn().mockResolvedValue(undefined),
-        };
+        });
 
         const res = await app.inject({
           method: "POST",
@@ -858,10 +894,10 @@ describe("devices routes", () => {
         const device = app.device.get(String(id))!;
         // A transport that dropped: every removal hangs forever.
         const remove = vi.fn(() => new Promise<void>(() => {}));
-        (device as unknown as { adb: unknown }).adb = {
+        installFakeAdb(device, {
           reverse: { addExternal: vi.fn().mockResolvedValue("tcp:1"), remove },
           close: vi.fn().mockResolvedValue(undefined),
-        };
+        });
         for (const port of [3000, 5173, 8080]) await (device as Device).reversePort(port);
 
         const stopping = app.inject({ method: "POST", url: `/api/devices/${id}/stop` });
@@ -884,9 +920,9 @@ describe("devices routes", () => {
           payload: { avdName: "dev35" },
         });
         const id = created.json().id;
-        (app.device.get(String(id)) as unknown as { adb: unknown }).adb = {
+        installFakeAdb(app.device.get(String(id)), {
           subprocess: { noneProtocol: { spawnWaitText: vi.fn() } },
-        };
+        });
 
         const badLines = await app.inject({
           method: "POST",
@@ -920,9 +956,9 @@ describe("devices routes", () => {
         // (like `text`) never touches the adb shell — same reason the
         // existing screenshot/tap/swipe/text/key/logcat test above sets
         // both `adb` and `scrcpyClient`.
-        (device as unknown as { adb: unknown }).adb = {
+        installFakeAdb(device, {
           subprocess: { noneProtocol: { spawnWait: vi.fn(), spawnWaitText: vi.fn() } },
-        };
+        });
         const setClipboard = vi.fn().mockResolvedValue(undefined);
         (device as unknown as { scrcpyClient: unknown }).scrcpyClient = {
           controller: { injectText: vi.fn(), setClipboard },
@@ -1037,9 +1073,9 @@ describe("devices routes", () => {
         // No scrcpyClient assigned at all — `controller` stays undefined,
         // same "boot window between adb and scrcpy" case `text` guards
         // against.
-        (app.device.get(String(id)) as unknown as { adb: unknown }).adb = {
+        installFakeAdb(app.device.get(String(id)), {
           subprocess: { noneProtocol: { spawnWaitText: vi.fn() } },
-        };
+        });
 
         const rGet = await app.inject({
           method: "POST",
