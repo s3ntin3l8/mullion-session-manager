@@ -25,6 +25,9 @@ const device = (over: Partial<Device>): Device =>
 describe("DevicesSidebarView (#3012)", () => {
   let db: Device[];
   let failStart = false;
+  // QR pairing (#3745): off by default (the flow falls back to the code tab);
+  // a test turns it on to pair through the QR tab.
+  let qrOn = false;
   const onOpenDevice = vi.fn();
   const onOpenSettings = vi.fn();
   const actions = { onOpenDevice, onOpenSettings } as unknown as RightSidebarActions;
@@ -34,6 +37,7 @@ describe("DevicesSidebarView (#3012)", () => {
     onOpenDevice.mockClear();
     onOpenSettings.mockClear();
     failStart = false;
+    qrOn = false;
     db = [
       device({ id: 1, name: "Pixel" }),
       device({ id: 2, name: "Tablet", status: "killed", live: null }),
@@ -44,7 +48,26 @@ describe("DevicesSidebarView (#3012)", () => {
       // No phone discovery here: the flow falls back from the QR tab to the
       // pairing code (#3745), which these tests drive.
       "POST /api/devices/qr-pairing": () =>
-        jsonResponse(400, { message: "QR pairing needs phone discovery on this host" }),
+        qrOn
+          ? jsonResponse(201, {
+              sessionId: "qr-1",
+              qrPayload: "WIFI:T:ADB;S:mullion-abcdefghij;P:ABCDEFGHIJ;;",
+              qrMatrix: ["101", "010", "101"],
+              expiresAt: new Date(Date.now() + 120_000).toISOString(),
+            })
+          : jsonResponse(400, { message: "QR pairing needs phone discovery on this host" }),
+      // The phone scanned the code: the session paired and connected it.
+      "GET /api/devices/qr-pairing/:id": () => {
+        if (!db.some((d) => d.id === paired.id)) db = [...db, paired];
+        return jsonResponse(200, {
+          sessionId: "qr-1",
+          state: "connected",
+          deviceName: "Pixel 7a",
+          device: paired,
+          expiresAt: new Date().toISOString(),
+        });
+      },
+      "DELETE /api/devices/qr-pairing/:id": () => jsonResponse(204),
       "GET /api/devices/discovered": () =>
         jsonResponse(200, [
           {
@@ -220,6 +243,35 @@ describe("DevicesSidebarView (#3012)", () => {
       );
       expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
       expect(await screen.findByTestId("device-row-7")).toHaveClass("is-new");
+    });
+
+    it("a QR pair opens the new device through actions.onOpenDevice, like a code pair", async () => {
+      qrOn = true;
+      useDashboardStore.getState().setDevicesView({ mode: "pair" });
+      renderView();
+      await waitFor(
+        () => expect(onOpenDevice).toHaveBeenCalledWith(expect.objectContaining({ id: 7 })),
+        { timeout: 4000 },
+      );
+      expect(onOpenDevice).toHaveBeenCalledTimes(1);
+      expect(await screen.findByTestId("device-row-7")).toHaveClass("is-new");
+    });
+
+    it("a QR pair of the phone that shows the dashboard does not open its screen", async () => {
+      qrOn = true;
+      vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+        "Mozilla/5.0 (Linux; Android 15; Pixel 7a) AppleWebKit/537.36 Mobile",
+      );
+      useDashboardStore.setState((s) => ({ settings: { ...s.settings, layoutMode: "phone" } }));
+      useDashboardStore.getState().setDevicesView({ mode: "pair" });
+      renderView();
+      // The own phone opens on the code tab; the user switches to QR anyway.
+      await userEvent.click(screen.getByRole("tab", { name: "QR code" }));
+      expect(await screen.findByTestId("device-row-7", {}, { timeout: 4000 })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" }),
+      );
+      expect(onOpenDevice).not.toHaveBeenCalled();
     });
 
     it("does not open the screen of the phone that shows the dashboard", async () => {
