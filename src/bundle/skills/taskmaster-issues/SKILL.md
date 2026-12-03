@@ -168,7 +168,9 @@ marker on its own line outside any code fence:
 
 ```markdown
 ## Visual expectations
+
 <!-- visual-expect: storage-health, storage-health-edit -->
+
 The watcher card shows the backlog, dropped events and restart count; every other scene stays identical.
 ```
 

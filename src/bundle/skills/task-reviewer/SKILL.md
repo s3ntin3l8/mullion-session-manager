@@ -130,9 +130,9 @@ what you can see against the issue's **Visual expectations**:
   An expected scene it never mentions, or a change outside the list with no
   reason, is a finding.
 - When the CI visual check has already commented on the PR, its
-  *Changed, not expected* and *Expected, but unchanged* items are the same
+  _Changed, not expected_ and _Expected, but unchanged_ items are the same
   findings with evidence; an item with no reason in a `Decision:` line is a
-  warning. A *Not this change* notice about stale baselines is not.
+  warning. A _Not this change_ notice about stale baselines is not.
 - No Visual expectations in a UI issue is not the worker's fault; judge the
   changes against the Scope instead.
 
