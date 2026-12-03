@@ -8,12 +8,11 @@ import {
   listDeviceRows,
   setDeviceStatus,
   updateDeviceSerial,
-  type DeviceRow,
 } from "../services/device-store.js";
-import type { DeviceInfo, DeviceKind } from "../services/device-manager.js";
+import type { DeviceKind } from "../services/device-manager.js";
 import { isDeviceAction } from "../services/device-drivers/actions.js";
 import { DeviceActionError } from "../services/device-drivers/types.js";
-import type { DeviceAction, DevicePlatform } from "../services/device-drivers/types.js";
+import type { DeviceAction } from "../services/device-drivers/types.js";
 import {
   DevicePlacementError,
   getDeviceHost,
