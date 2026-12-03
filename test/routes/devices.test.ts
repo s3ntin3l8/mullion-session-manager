@@ -45,8 +45,24 @@ const tmpDb = path.join(os.tmpdir(), `devices-test-${process.pid}.db`);
  * pass (or fail) depending on what else the suite is doing (#3736).
  *
  * A getter that ignores writes keeps the fake in place for the whole test.
+ * Two consequences follow from swallowing the writes, and both are the point
+ * of doing it:
+ *
+ *   - the boot's own `waitForBootCompleted(this.adb, …)` now polls the FAKE
+ *     for `getprop sys.boot_completed` until BOOT_TIMEOUT_MS, so the mocks
+ *     see boot traffic and that fire-and-forget loop can outlive the test
+ *     body;
+ *   - the teardown's `this.adb = null` is swallowed too, so a future
+ *     "stop clears the adb" assertion in this file could never pass. The
+ *     device this file creates is discarded with the app, so there is
+ *     nothing to release that a later assertion would want to see.
  */
-function installFakeAdb(device: unknown, adb: unknown): void {
+function installFakeAdb(device: object | undefined, adb: unknown): void {
+  if (!device) {
+    // Without this, a missing device surfaces as
+    // "Object.defineProperty called on non-object", which names nothing.
+    throw new Error("installFakeAdb: there is no device to install the fake adb on");
+  }
   Object.defineProperty(device, "adb", {
     configurable: true,
     get: () => adb,
