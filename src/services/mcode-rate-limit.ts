@@ -114,6 +114,24 @@ export function mcodeTitleIsFailed(title: string | null): boolean {
   return mcodeTitleStatus(title) === "Failed";
 }
 
+/** A window-title OSC (`ESC ] 0;` or `ESC ] 2;`) up to its terminator (BEL
+ * or `ESC \\`). Node's stripVTControlCharacters does not remove these
+ * whole (it leaves `;<title>` behind), so they are skipped here. */
+// eslint-disable-next-line no-control-regex -- matching the raw OSC bytes is the point
+const TITLE_OSC_RE = /\x1b\][02];[^\x07\x1b]*(?:\x07|\x1b\\)?/g;
+
+/** Whether a read paints visible text under the title it ends with: only what
+ * follows its last title OSC counts, since a read that retitles can still
+ * carry the tail of the previous screen before it. Escape sequences alone
+ * (a sync-output end, a cursor move) and bare control bytes paint nothing. */
+function paintsText(chunk: string): boolean {
+  let start = 0;
+  for (const match of chunk.matchAll(TITLE_OSC_RE)) start = match.index + match[0].length;
+  // stripVTControlCharacters leaves bare control bytes (a BEL, NUL padding).
+  // eslint-disable-next-line no-control-regex -- control bytes paint nothing
+  return /[^\s\x00-\x1f\x7f]/.test(stripVTControlCharacters(chunk.slice(start)));
+}
+
 /** mcode's title while a turn runs (its title map: `run: "Working"`). */
 function mcodeTitleIsWorking(title: string | null): boolean {
   return mcodeTitleStatus(title) === "Working";
@@ -131,6 +149,16 @@ function mcodeTitleIsWorking(title: string | null): boolean {
  * still reads `Working` is kept, because mcode can paint the error a moment
  * before it retitles the window.
  *
+ * Leaving `Failed` for `Working` is the exception: it forgets nothing until
+ * text is painted under `Working`. Right after painting a failed turn's
+ * notice, mcode 0.7.6 retitles `Failed` -> `Working` -> `Failed` back to
+ * back, with nothing painted in between, then repaints the notice with its
+ * `Code:` line (captured live on 2026-12-02, #3267). Read as a new turn, that
+ * blip re-reported the same failure half a second later (session 4800: two
+ * `stop_failure`s per quota hit). A real new turn paints its prompt echo and
+ * spinner under `Working`, so it still resets, however the PTY reads split.
+ * Going from that `Working` to any status but `Failed` resets too.
+ *
  * A failure already showing in the first title this detector sees is not
  * reported: that is a turn that failed before this Session existed, repainted
  * when a restarted server reattaches, and its rate limit was already reported.
@@ -140,22 +168,37 @@ export class McodeRateLimitDetector {
   private reported = false;
   private title: string | null = null;
   private seenTitle = false;
+  /** The title went Failed -> Working and nothing has been painted under
+   * Working yet (see the class comment on the blip). */
+  private workingAfterFailure = false;
 
   observe(chunk: string, title: string | null): string | null {
     if (!this.seenTitle && title !== null) {
       this.seenTitle = true;
       if (mcodeTitleIsFailed(title)) this.reported = true;
     }
+    const isWorking = mcodeTitleIsWorking(title);
+    const isFailed = mcodeTitleIsFailed(title);
     if (title !== this.title) {
       const wasFailed = mcodeTitleIsFailed(this.title);
       const wasWorking = mcodeTitleIsWorking(this.title);
-      const isWorking = mcodeTitleIsWorking(title);
-      if ((wasFailed && !mcodeTitleIsFailed(title)) || (isWorking && !wasWorking)) {
-        this.tail = "";
-        this.reported = false;
+      if (wasFailed && isWorking) {
+        // A new turn or the blip: a new turn paints under Working, the blip
+        // paints nothing before it retitles Failed again.
+        this.workingAfterFailure = true;
+      } else if (this.workingAfterFailure && isFailed) {
+        // The blip: still the same failed turn.
+        this.workingAfterFailure = false;
+      } else if (
+        (this.workingAfterFailure && !isWorking) ||
+        (wasFailed && !isFailed) ||
+        (isWorking && !wasWorking)
+      ) {
+        this.forgetEpisode();
       }
       this.title = title;
     }
+    if (this.workingAfterFailure && isWorking && paintsText(chunk)) this.forgetEpisode();
     this.append(chunk);
     if (!mcodeTitleIsFailed(title) || this.reported) return null;
     const match = QUOTA_SCREEN_RE.exec(this.tail);
@@ -174,6 +217,12 @@ export class McodeRateLimitDetector {
     return error === null
       ? null
       : { kind: "stop_failure", error, errorType: MCODE_RATE_LIMIT_ERROR_TYPE };
+  }
+
+  private forgetEpisode(): void {
+    this.tail = "";
+    this.reported = false;
+    this.workingAfterFailure = false;
   }
 
   private append(chunk: string): void {

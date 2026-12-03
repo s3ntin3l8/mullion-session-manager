@@ -638,11 +638,21 @@ response? }` whose `type` is opencode's own short classification
 Claude Code's `StopFailure` payload carries, and v2 does not populate
 `status` on this path, so the rate-limit classification comes from a
 deliberately narrow message-token list: the HTTP status `429`, "rate limit",
-"too many requests", and the provider's own `insufficient_quota` code. A bare
+"too many requests", the provider's own `insufficient_quota` code, and a
+plan's "usage limit reached/exceeded" (MiniMax's Token Plan). A bare
 "quota" is **not** matched — a disk/storage quota error is not a provider
 rate limit, and Task Master treats the exact label `rate_limit` as
 "recoverable — defer this task", so a loose match would defer tasks that are
 genuinely broken.
+
+**No reset time for a MiniMax Token Plan quota** (captured live against
+opencode 2.4.1, `minimax-coding-plan/MiniMax-M3.1-Flash`, 2026-12-02, #3266).
+The failed turn shows `Error: Token Plan usage limit reached: Upgrade your
+Token Plan or purchase Credits for more usage. (2056)`, and that text is the
+`stop_failure`'s `error`, classified `rate_limit`. It carries no reset time,
+no duration and no `retryable` flag, so the task gets the grace window, not a
+park. Where MiniMax does keep the reset is described under mcode below; the
+same plan backs both CLIs.
 
 **Kinds opencode cannot reach in v2** (so the frontend hides them for
 opencode sessions): `todo` (no todo tool/event), `plan_ready` (no
@@ -1058,11 +1068,45 @@ re-reported: a browser attach's `requestRedraw()` repaint is skipped (the
 nudge does not suppress, gives a fresh detector whose first title is already
 `Failed`, which it treats as reported. It reports once per failed turn and
 forgets a quota line when the title leaves `Failed` or changes to `Working`, so
-the line cannot classify a later failure. Words split by a wrap still match. Any
+the line cannot classify a later failure. One exception: `Failed` → `Working` forgets nothing until text is painted under
+`Working`. Right after painting the notice, mcode retitles `Failed` →
+`Working` → `Failed` back to back, with nothing painted in between, and
+repaints the notice with its `Code:` line; that blip used to report the same
+quota twice, half a second apart (#3267). A real new turn paints its prompt
+echo and spinner under `Working`, so it resets however the PTY reads split,
+and leaving that `Working` for any status but `Failed` resets too. Words split by a wrap still match. Any
 other failure is still not reported. mcode's runtime-state SQLite holds the same
 error, but it is the live runtime's lease-guarded state and is deliberately not
-read. The notice carries no reset time, so the task gets the grace window, not a
-park until a reset.
+read.
+
+**The notice carries no reset time** (captured live against mcode 0.7.6 with an
+exhausted Token Plan, `MiniMax-M3.1-Flash`, 2026-12-02, #3267). The screen
+reads, verbatim:
+
+```
+× Error  Usage limit reached.
+Code: 42212
+Check /usage or switch provider, then resend the message. Your prompt is
+preserved.
+```
+
+The `Code:` line is missing from the first paint and arrives with the repaint,
+so the `stop_failure` `error` is `Usage limit reached.` or `Usage limit
+reached. (mcode error code 42212)`. No `Reason:` line is painted: the provider
+text (`Token Plan usage limit reached: Upgrade your Token Plan or purchase
+Credits for more usage. (2056)`, the same text opencode shows) carries no reset
+either. No hook fires for the failed turn. So the task gets the grace window,
+not a park until a reset; `test/services/minimax-quota-reset.test.ts` pins that
+the reset chain reads nothing from either message.
+
+MiniMax does know the reset, just not in the failure: mcode's status bar shows
+the 5-hour window as `5h0%`, and its `/usage` reads the window ends from
+MiniMax's `/v1/api/openplatform/coding_plan/remains` (`end_time`,
+`weekly_end_time`), with the user's own MiniMax credentials. mcode's bundle
+also keeps a per-turn `recoverAtMs` hint from `retry-after`/`*ratelimit-reset`
+headers or a `resets_at` body field, but only in its private goal state, which
+Mullion does not read. Reading the window end is a follow-up, not part of
+the failure signal.
 
 **mcode and skip-permissions.** The other four agents get their permission
 bypass from their own CLI flag (`getSkipPermissionFlag` appends e.g.
