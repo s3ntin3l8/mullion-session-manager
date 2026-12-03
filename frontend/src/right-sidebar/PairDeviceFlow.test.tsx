@@ -396,7 +396,9 @@ describe("PairDeviceFlow (issues #1379, #3744)", () => {
 
   it("stops scanning once unmounted", async () => {
     vi.useFakeTimers();
-    const { unmount } = render(<PairDeviceFlow initialTab="code" onCancel={vi.fn()} onDone={vi.fn()} />);
+    const { unmount } = render(
+      <PairDeviceFlow initialTab="code" onCancel={vi.fn()} onDone={vi.fn()} />,
+    );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(DISCOVERY_POLL_MS);
     });
@@ -427,7 +429,9 @@ describe("PairDeviceFlow (issues #1379, #3744)", () => {
   });
 
   it("shows the own-phone hint only when asked to", () => {
-    const { rerender } = render(<PairDeviceFlow initialTab="code" onCancel={vi.fn()} onDone={vi.fn()} />);
+    const { rerender } = render(
+      <PairDeviceFlow initialTab="code" onCancel={vi.fn()} onDone={vi.fn()} />,
+    );
     expect(screen.queryByText(OWN_PHONE_HINT)).not.toBeInTheDocument();
     rerender(<PairDeviceFlow ownPhone initialTab="code" onCancel={vi.fn()} onDone={vi.fn()} />);
     expect(screen.getByText(OWN_PHONE_HINT)).toBeInTheDocument();
