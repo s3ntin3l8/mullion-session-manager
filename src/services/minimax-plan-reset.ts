@@ -68,6 +68,18 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/** A number, or a numeric string (mcode's own parser coerces every field, so
+ * MiniMax may send either); null for anything else. */
+function numeric(value: unknown): number | null {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : NaN;
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /**
  * When the plan works again, from a `coding_plan/remains` response: the end of
  * its exhausted window, or of the later one when both are out (the plan needs
@@ -90,9 +102,10 @@ export function parseMinimaxPlanReset(body: unknown, now: number = Date.now()): 
 
   let reset: number | null = null;
   for (const window of WINDOWS) {
-    const end = plan[window.end];
-    if (plan[window.status] !== EXHAUSTED_STATUS || plan[window.percent] !== 0) continue;
-    if (typeof end !== "number" || !Number.isFinite(end) || end <= now) continue;
+    const end = numeric(plan[window.end]);
+    if (numeric(plan[window.status]) !== EXHAUSTED_STATUS) continue;
+    if (numeric(plan[window.percent]) !== 0) continue;
+    if (end === null || end <= now) continue;
     reset = reset === null ? end : Math.max(reset, end);
   }
   return reset === null ? null : new Date(reset);

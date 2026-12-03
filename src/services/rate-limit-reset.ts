@@ -52,15 +52,15 @@ export function formatResetUtc(reset: Date): string {
  * state (which `staleErrorSeconds` clears) — the auto-rebase hold depends on
  * that (task-auto-rebase.ts).
  */
-export function readRateLimitReset(
-  app: FastifyInstance,
-  sessionId: number,
-): {
+/** What a reset read found. */
+export interface RateLimitResetRead {
   reset: Date | null;
   /** A reset was stated and has already passed: rate-limited, but the quota is back. */
   expired: boolean;
   failure: { message: string | null; at: number } | null;
-} {
+}
+
+export function readRateLimitReset(app: FastifyInstance, sessionId: number): RateLimitResetRead {
   const failure = readStopFailure(app, sessionId);
   const at = failure ? new Date(failure.at) : null;
   const reset =
@@ -118,7 +118,7 @@ export async function readSessionRateLimitReset(
   /** A failure older than this (epoch ms) is not this attempt's: it is
    * returned as read, and MiniMax is not asked. */
   failureSince = 0,
-): Promise<ReturnType<typeof readRateLimitReset>> {
+): Promise<RateLimitResetRead> {
   const read = readRateLimitReset(app, session.id);
   if (read.reset !== null || read.expired || read.failure === null) return read;
   if (read.failure.at < failureSince) return read;

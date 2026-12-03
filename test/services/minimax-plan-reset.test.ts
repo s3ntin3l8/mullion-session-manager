@@ -120,6 +120,15 @@ describe("parseMinimaxPlanReset", () => {
     expect(parseMinimaxPlanReset(body, CAPTURED_AT)).toEqual(WEEKLY_END);
   });
 
+  it("reads numeric strings the way mcode's own parser does", () => {
+    const body = general({
+      current_interval_status: "2",
+      current_interval_remaining_percent: "0",
+      end_time: String(FIVE_HOUR_END.getTime()),
+    });
+    expect(parseMinimaxPlanReset(body, CAPTURED_AT)).toEqual(FIVE_HOUR_END);
+  });
+
   it("needs both the exhausted status and 0% remaining", () => {
     expect(
       parseMinimaxPlanReset(general({ current_interval_remaining_percent: 3 }), CAPTURED_AT),
