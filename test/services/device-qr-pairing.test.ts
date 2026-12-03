@@ -119,6 +119,19 @@ describe("QrPairingSessions", () => {
     expect(ops.connect).not.toHaveBeenCalled();
   });
 
+  it("lets a connect that outlives the deadline finish as connected", async () => {
+    let release!: (d: { id: number }) => void;
+    ops.connect.mockImplementation(() => new Promise((r) => (release = r)));
+    const { sessionId, qrPayload } = sessions.start(ops);
+    snapshot = [phone(serviceOf(qrPayload), { connectAddress: "192.168.1.5:42000" })];
+    await tickFor(QR_PAIRING_POLL_MS);
+    await tickFor(QR_PAIRING_CONNECT_WAIT_MS * 2);
+    expect(sessions.status(sessionId)?.state).toBe("pairing");
+    release({ id: 4 });
+    await tickFor(QR_PAIRING_POLL_MS);
+    expect(sessions.status(sessionId)).toMatchObject({ state: "connected", device: { id: 4 } });
+  });
+
   it("keeps waiting through a snapshot read that failed", async () => {
     ops.discovered.mockRejectedValueOnce(new Error("agent did not answer"));
     const { sessionId, qrPayload } = sessions.start(ops);

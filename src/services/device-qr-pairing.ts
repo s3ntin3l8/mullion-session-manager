@@ -85,6 +85,9 @@ interface Session<TDevice> {
   /** When the phone was matched (pairing began), and when the pair succeeded. */
   pairingSince?: number;
   pairedAt?: number;
+  /** The connect (row claim + device start) is running: the deadline no
+   * longer applies, the row is being created. */
+  connecting?: boolean;
   device?: TDevice;
   error?: string;
   poll?: ReturnType<typeof setInterval>;
@@ -191,7 +194,7 @@ export class QrPairingSessions<TDevice> {
       this.finish(session, "expired");
       return;
     }
-    if (session.state === "pairing") {
+    if (session.state === "pairing" && !session.connecting) {
       const since = session.pairedAt ?? session.pairingSince ?? this.now();
       if (this.now() - since >= QR_PAIRING_CONNECT_WAIT_MS) {
         this.finish(
@@ -274,9 +277,10 @@ export class QrPairingSessions<TDevice> {
     // Cancelled while pairing: nothing connects or creates a row after it.
     // (It runs inside a tick, so no second tick can connect meanwhile.)
     if (!this.sessions.has(session.id) || session.state !== "pairing") return;
+    session.connecting = true;
     try {
       const device = await session.ops.connect(address, session.deviceName ?? null);
-      if (!this.sessions.has(session.id)) return;
+      if (!this.sessions.has(session.id) || session.state !== "pairing") return;
       session.device = device;
       this.finish(session, "connected");
     } catch (err) {
