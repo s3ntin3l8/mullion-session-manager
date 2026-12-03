@@ -2,6 +2,7 @@ import { spawn as spawnChild } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { isSafeAbsolutePath } from "./safe-path.js";
 
 // Issue: sidebar worktree display's Part B — an agent's `file_change` hook
 // event (pty-manager.ts's Session.emitHookEvent) carries whatever path the
@@ -15,10 +16,6 @@ import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 // failed `git` call just means "not ignored" (keep the event), not an error.
 
 const GIT_TIMEOUT_MS = 5_000;
-
-function isSafeAbsolutePath(p: string): boolean {
-  return path.isAbsolute(p) && !path.normalize(p).split(path.sep).includes("..");
-}
 
 /**
  * True if `filePath` (resolved against `root` first if relative — Claude

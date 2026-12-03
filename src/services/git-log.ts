@@ -1,6 +1,7 @@
 import { spawn as spawnChild } from "node:child_process";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { isSafeAbsolutePath } from "./safe-path.js";
 
 // Commit history for the right sidebar's Git view: a paged `git log` (the
 // data behind the lane graph), one commit's file list, and one file's diff
@@ -44,10 +45,6 @@ export interface CommitDetail {
   time: number;
   message: string;
   files: CommitFileChange[];
-}
-
-function isSafeAbsolutePath(cwd: string): boolean {
-  return path.isAbsolute(cwd) && !path.normalize(cwd).split(path.sep).includes("..");
 }
 
 /** Runs `git -C <cwd> <args>`; resolves null on non-zero exit, error, timeout or oversize output. */

@@ -2,6 +2,7 @@ import { spawn as spawnChild } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { isSafeAbsolutePath } from "./safe-path.js";
 // GitBranchInfo/GitWorktreeInfo now physically live in src/shared/types.ts
 // (hand-mirrored 1:1 on the frontend — see frontend/src/api.ts's own
 // re-export). Re-exported below so every existing backend importer of this
@@ -28,20 +29,18 @@ export type { GitBranchInfo, GitWorktreeInfo };
 // than on the sidebar's 4s live-refresh tick — branch/worktree lists change
 // far less often than working-tree status and cost more to enumerate.
 //
-// This file keeps its own copy of the absolute-path + no-".."-segment guard
-// and `.git`-existence check rather than importing git-status.ts's — every
-// file in this group (git-status.ts, git-branch.ts, git-worktree.ts) already
-// duplicates that guard rather than sharing it, so this follows the
-// established pattern instead of introducing a new cross-file dependency.
+// This file keeps its own `.git`-existence check rather than importing
+// git-status.ts's — every file in this group (git-status.ts, git-branch.ts,
+// git-worktree.ts) already duplicates that check rather than sharing it, so
+// this follows the established pattern instead of introducing a new
+// cross-file dependency. The absolute-path + no-".."-segment guard is NOT
+// duplicated any more: it is the shared isSafeAbsolutePath from safe-path.ts
+// (issue #3691), which is what this whole group uses now.
 
 const GIT_TIMEOUT_MS = 10_000;
 // B9 — see git-status.ts's identical constant for the full rationale
 // (shared across every runGit-shaped helper in this sibling group).
 const KILL_ESCALATION_MS = 2_000;
-
-function isSafeAbsolutePath(cwd: string): boolean {
-  return path.isAbsolute(cwd) && !path.normalize(cwd).split(path.sep).includes("..");
-}
 
 /** Runs `git -C <cwd> <args>`, capturing stdout on `'close'`. Resolves `null`
  * on any non-zero exit, spawn error, or timeout. */

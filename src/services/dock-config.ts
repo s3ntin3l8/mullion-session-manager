@@ -43,6 +43,7 @@ import path from "node:path";
 import type { DockControl } from "./project-config.js";
 import { isReservedSessionEnvKey } from "./session-env-keys.js";
 import { isValidPort } from "./port-probe.js";
+import { isSafeAbsolutePath } from "./safe-path.js";
 
 // Re-exported so route layers only need to import from this module for the
 // dock-config triple, the same "one import surface per feature" shape
@@ -89,10 +90,6 @@ export class DockConfigValidationError extends Error {
     super(reason);
     this.name = "DockConfigValidationError";
   }
-}
-
-function isSafeAbsolutePath(p: string): boolean {
-  return path.isAbsolute(p) && !path.normalize(p).split(path.sep).includes("..");
 }
 
 /** The single choke point every filesystem sink in this module goes
