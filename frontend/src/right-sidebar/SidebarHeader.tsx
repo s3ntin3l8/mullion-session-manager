@@ -1,6 +1,7 @@
 import { useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { KebabMenu, type KebabMenuItem } from "../ui/KebabMenu.js";
+import { ChevronLeftIcon } from "../ui/icons.js";
 import { SidebarPhoneContext, SidebarStripSlotContext } from "./sidebarToolbarSlot.js";
 import { SidebarToolbar, type SidebarToolbarAction } from "./SidebarToolbar.js";
 
@@ -16,6 +17,10 @@ export interface SidebarHeaderProps {
   actions?: SidebarToolbarAction[];
   /** Everything else, behind a ⋯ menu at the end of the row. */
   overflow?: KebabMenuItem[];
+  /** A drill-in (the Devices view's pairing flow): a ← before the label, which
+   * the strip then shows on the phone too, since the phone's head names the
+   * view and not the drill-in. */
+  onBack?: () => void;
 }
 
 // The one header every right-sidebar view uses: its icon buttons and ⋯ menu go
@@ -29,13 +34,19 @@ export function SidebarHeader({
   contextTitle,
   actions = [],
   overflow = [],
+  onBack,
 }: SidebarHeaderProps) {
   const stripSlot = useContext(SidebarStripSlotContext);
   const phone = useContext(SidebarPhoneContext);
   const strip =
-    phone && context == null ? null : (
+    phone && context == null && !onBack ? null : (
       <div className="sb-strip">
-        {!phone && <b>{label}</b>}
+        {onBack && (
+          <button type="button" className="sb-strip-back" aria-label="Back" onClick={onBack}>
+            <ChevronLeftIcon size={13} />
+          </button>
+        )}
+        {(!phone || onBack) && <b>{label}</b>}
         {context != null && <span title={contextTitle}>{context}</span>}
       </div>
     );

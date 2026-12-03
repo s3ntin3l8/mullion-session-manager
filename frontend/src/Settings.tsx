@@ -41,6 +41,7 @@ export function Settings({
   initialSection: initialSectionLink = "appearance",
   phone = false,
   backStack = false,
+  onPairPhone,
 }: {
   onClose: () => void;
   initialSection?: SettingsSectionLink;
@@ -51,6 +52,9 @@ export function Settings({
   // from `phone` because the section drill-down is phone-only UI — tablet
   // keeps the side-by-side nav rail but still wants the back gesture.
   backStack?: boolean;
+  // Devices → "Pair a phone": closes Settings and opens the pairing flow in
+  // the right sidebar's Devices view (#3744).
+  onPairPhone?: () => void;
 }) {
   const initialSection = resolveSettingsSection(initialSectionLink);
   const [section, setSection] = useState<SettingsSection>(initialSection);
@@ -105,7 +109,7 @@ export function Settings({
       {section === "projects" && <ProjectsSection />}
       {section === "dock" && <DockSection />}
       {section === "browser" && <BrowserSection />}
-      {section === "devices" && <DevicesSection />}
+      {section === "devices" && <DevicesSection onPairPhone={onPairPhone} />}
       {section === "hosts" && <HostsSection />}
       {section === "github" && <GitHubSection />}
       {section === "review-relay" && <ReviewRelaySection />}

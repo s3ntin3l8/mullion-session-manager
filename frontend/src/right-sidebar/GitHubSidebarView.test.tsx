@@ -71,6 +71,7 @@ const actions = {
   onOpenTasks: vi.fn(),
   onOpenDevice: vi.fn(),
   onOpenRailBrowser: vi.fn(),
+  onOpenSettings: vi.fn(),
 };
 const subscribe = vi.fn();
 const unsubscribe = vi.fn();

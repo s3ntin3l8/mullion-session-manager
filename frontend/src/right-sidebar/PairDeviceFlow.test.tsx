@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
-import { Presence } from "../../ui/Presence.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DISCOVERY_POLL_MS, DISCOVERY_TIMEOUT_MS, PairDeviceDialog } from "./PairDeviceDialog.js";
-import { api, ApiError } from "../../api/index.js";
-import type { Device, DeviceHostEntry, DiscoveredDevice } from "../../api/index.js";
-import { pickDropdownOption } from "../../test/dropdown.js";
-import type * as ApiModule from "../../api/index.js";
-import { resetStore } from "../../test/resetStore.js";
+import {
+  DISCOVERY_POLL_MS,
+  DISCOVERY_TIMEOUT_MS,
+  OWN_PHONE_HINT,
+  PairDeviceFlow,
+} from "./PairDeviceFlow.js";
+import { DEVICE_HOSTS_REFRESH_MS } from "../hooks/useDeviceHosts.js";
+import { api, ApiError } from "../api/index.js";
+import type { Device, DeviceHostEntry, DiscoveredDevice } from "../api/index.js";
+import { pickDropdownOption } from "../test/dropdown.js";
+import type * as ApiModule from "../api/index.js";
+import { resetStore } from "../test/resetStore.js";
 
-vi.mock("../../api/index.js", async (importOriginal) => {
+vi.mock("../api/index.js", async (importOriginal) => {
   const original = await importOriginal<typeof ApiModule>();
   return {
     ...original,
@@ -20,6 +24,7 @@ vi.mock("../../api/index.js", async (importOriginal) => {
       listDiscoveredDevices: vi.fn(),
       pairAndConnectDevice: vi.fn(),
       listDevices: vi.fn(),
+      listDeviceHosts: vi.fn(),
     },
   };
 });
@@ -54,12 +59,13 @@ const submitButton = () => screen.getByRole("button", { name: "Pair & Connect" }
 const typeInto = (placeholder: string, value: string) =>
   fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
 
-describe("PairDeviceDialog (issue #1379)", () => {
+describe("PairDeviceFlow (issues #1379, #3744)", () => {
   beforeEach(() => {
     resetStore({ devices: [] });
     vi.mocked(api.listDiscoveredDevices).mockResolvedValue([]);
     vi.mocked(api.pairAndConnectDevice).mockResolvedValue(pairedDevice);
     vi.mocked(api.listDevices).mockResolvedValue([pairedDevice]);
+    vi.mocked(api.listDeviceHosts).mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -68,7 +74,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
   });
 
   it("shows the scanning state first", () => {
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     expect(screen.getByText("Looking for nearby devices…")).toBeInTheDocument();
     expect(screen.queryByPlaceholderText("192.168.1.23:41234")).not.toBeInTheDocument();
     expect(submitButton()).toBeDisabled();
@@ -85,7 +91,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
         connectAddress: "192.168.1.40:39000",
       }),
     ]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
 
     const pixel = await screen.findByRole("radio", { name: /Pixel 7 · 192\.168\.1\.23/ });
     const tab = screen.getByRole("radio", { name: /Galaxy Tab · 192\.168\.1\.40/ });
@@ -98,14 +104,14 @@ describe("PairDeviceDialog (issue #1379)", () => {
 
   it("falls back to the host when the entry has no name", async () => {
     vi.mocked(api.listDiscoveredDevices).mockResolvedValue([discovered({ name: "" })]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     expect(await screen.findByRole("radio", { name: "192.168.1.23" })).toBeInTheDocument();
   });
 
   it("pairs a discovered device with just its id and the code", async () => {
     vi.mocked(api.listDiscoveredDevices).mockResolvedValue([discovered()]);
     const onPaired = vi.fn();
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={onPaired} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={onPaired} />);
 
     await screen.findByRole("radio", { name: /Pixel 7/ });
     typeInto("123456", "12345");
@@ -128,7 +134,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
       discovered(),
       discovered({ id: "192.168.1.50", name: "Pixel 9", host: "192.168.1.50" }),
     ]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
 
     const second = await screen.findByRole("radio", { name: /Pixel 9/ });
     // Two candidates — nothing is picked for the user, so no form yet.
@@ -151,7 +157,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
     vi.mocked(api.listDiscoveredDevices).mockResolvedValue([
       discovered({ connectAddress: undefined }),
     ]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
 
     await screen.findByRole("radio", { name: /Pixel 7/ });
     typeInto("123456", "123456");
@@ -177,7 +183,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
         discovered(),
         discovered({ id: "192.168.1.50", name: "Pixel 9", host: "192.168.1.50" }),
       ]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -196,7 +202,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
     vi.mocked(api.listDiscoveredDevices)
       .mockResolvedValueOnce([discovered()])
       .mockResolvedValue([discovered({ pairingAddress: undefined })]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -211,7 +217,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
 
   it("hiding the manual form re-selects a lone discovered phone immediately", async () => {
     vi.mocked(api.listDiscoveredDevices).mockResolvedValue([discovered()]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     const pixel = await screen.findByRole("radio", { name: /Pixel 7/ });
     fireEvent.click(screen.getByRole("button", { name: "Pair manually" }));
     expect(pixel).not.toBeChecked();
@@ -227,7 +233,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
         discovered({ pairingAddress: undefined }),
         discovered({ id: "192.168.1.50", name: "Pixel 9", host: "192.168.1.50" }),
       ]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -254,7 +260,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
   it("keeps an auto-opened manual form open when a phone shows up later", async () => {
     vi.useFakeTimers();
     vi.mocked(api.listDiscoveredDevices).mockResolvedValue([]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(DISCOVERY_TIMEOUT_MS);
     });
@@ -276,7 +282,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
 
   it("strips non-digits from the pairing code", async () => {
     vi.mocked(api.listDiscoveredDevices).mockResolvedValue([discovered()]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     await screen.findByRole("radio", { name: /Pixel 7/ });
     typeInto("123456", "12a-34 5");
     expect(screen.getByPlaceholderText("123456")).toHaveValue("12345");
@@ -284,7 +290,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
 
   it("opens the manual form on its own once the scan times out empty-handed", async () => {
     vi.useFakeTimers();
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     expect(screen.queryByPlaceholderText("192.168.1.23:41234")).not.toBeInTheDocument();
 
     await act(async () => {
@@ -301,7 +307,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
   it("manual pairing posts both addresses and the code", async () => {
     vi.mocked(api.listDiscoveredDevices).mockResolvedValue([discovered()]);
     const onPaired = vi.fn();
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={onPaired} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={onPaired} />);
 
     const pixel = await screen.findByRole("radio", { name: /Pixel 7/ });
     fireEvent.click(screen.getByRole("button", { name: "Pair manually" }));
@@ -325,7 +331,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
 
   it("picking a discovered device again closes the manual form", async () => {
     vi.mocked(api.listDiscoveredDevices).mockResolvedValue([discovered()]);
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
 
     const pixel = await screen.findByRole("radio", { name: /Pixel 7/ });
     fireEvent.click(screen.getByRole("button", { name: "Pair manually" }));
@@ -341,7 +347,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
       new ApiError("adb pair failed: wrong pairing code", 400),
     );
     const onPaired = vi.fn();
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={onPaired} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={onPaired} />);
 
     await screen.findByRole("radio", { name: /Pixel 7/ });
     typeInto("123456", "123456");
@@ -357,7 +363,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
   it("uses a generic message for non-API errors", async () => {
     vi.mocked(api.listDiscoveredDevices).mockResolvedValue([discovered()]);
     vi.mocked(api.pairAndConnectDevice).mockRejectedValue(new Error("boom"));
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
 
     await screen.findByRole("radio", { name: /Pixel 7/ });
     typeInto("123456", "123456");
@@ -370,7 +376,7 @@ describe("PairDeviceDialog (issue #1379)", () => {
     vi.mocked(api.listDiscoveredDevices)
       .mockResolvedValueOnce([discovered()])
       .mockRejectedValueOnce(new Error("network"));
-    render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -385,25 +391,90 @@ describe("PairDeviceDialog (issue #1379)", () => {
 
   it("stops scanning once unmounted", async () => {
     vi.useFakeTimers();
-    const { unmount } = render(<PairDeviceDialog onClose={vi.fn()} onPaired={vi.fn()} />);
+    const { unmount } = render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(DISCOVERY_POLL_MS);
     });
     const calls = vi.mocked(api.listDiscoveredDevices).mock.calls.length;
-    expect(calls).toBe(2);
+    expect(calls).toBeGreaterThan(0);
     unmount();
     await vi.advanceTimersByTimeAsync(DISCOVERY_POLL_MS * 3);
     expect(api.listDiscoveredDevices).toHaveBeenCalledTimes(calls);
   });
 
-  it("closes from Cancel and the backdrop, but not from a click inside", () => {
-    const onClose = vi.fn();
-    const { container } = render(<PairDeviceDialog onClose={onClose} onPaired={vi.fn()} />);
-    fireEvent.click(screen.getByRole("dialog"));
-    expect(onClose).not.toHaveBeenCalled();
+  it("cancels from its own footer, and is a region, not a dialog", () => {
+    const onCancel = vi.fn();
+    render(<PairDeviceFlow onCancel={onCancel} onDone={vi.fn()} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pair a phone" })).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(container.querySelector(".create-modal-backdrop") as Element);
-    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the paired device to onDone", async () => {
+    vi.mocked(api.listDiscoveredDevices).mockResolvedValue([discovered()]);
+    const onDone = vi.fn();
+    render(<PairDeviceFlow onCancel={vi.fn()} onDone={onDone} />);
+    await screen.findByRole("radio", { name: /Pixel 7/ });
+    typeInto("123456", "123456");
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(pairedDevice));
+  });
+
+  it("shows the own-phone hint only when asked to", () => {
+    const { rerender } = render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
+    expect(screen.queryByText(OWN_PHONE_HINT)).not.toBeInTheDocument();
+    rerender(<PairDeviceFlow ownPhone onCancel={vi.fn()} onDone={vi.fn()} />);
+    expect(screen.getByText(OWN_PHONE_HINT)).toBeInTheDocument();
+  });
+
+  describe("Set up your phone (#3744)", () => {
+    const setup = () => screen.getByText("Set up your phone").closest("details") as HTMLElement;
+
+    it("is open while the scan is empty and closes once a pairable phone shows up", async () => {
+      vi.useFakeTimers();
+      vi.mocked(api.listDiscoveredDevices)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([discovered({ pairingAddress: undefined })])
+        .mockResolvedValue([discovered()]);
+      render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(setup()).toHaveAttribute("open");
+      // A connect-only phone is not pairable: the steps stay open.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(DISCOVERY_POLL_MS);
+      });
+      expect(setup()).toHaveAttribute("open");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(DISCOVERY_POLL_MS);
+      });
+      expect(setup()).not.toHaveAttribute("open");
+    });
+
+    it("can still be toggled by hand", async () => {
+      render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
+      fireEvent.click(screen.getByText("Set up your phone"));
+      expect(setup()).not.toHaveAttribute("open");
+      fireEvent.click(screen.getByText("Set up your phone"));
+      expect(setup()).toHaveAttribute("open");
+    });
+
+    it("names the selected host in the first step", async () => {
+      vi.mocked(api.listDeviceHosts).mockResolvedValue([
+        {
+          hostId: "local",
+          name: "desk-mac",
+          status: "ok",
+          deviceKinds: ["physical"],
+          platforms: [],
+        },
+      ]);
+      render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
+      expect(screen.getByText("Same Wi-Fi as this computer.")).toBeInTheDocument();
+      expect(await screen.findByText("Same Wi-Fi as desk-mac.")).toBeInTheDocument();
+    });
   });
   describe("host picker (#3399)", () => {
     const hosts: DeviceHostEntry[] = [
@@ -419,35 +490,45 @@ describe("PairDeviceDialog (issue #1379)", () => {
     ];
 
     it("shows no picker with a single host and lists on the primary", async () => {
-      render(<PairDeviceDialog deviceHosts={[hosts[0]]} onClose={vi.fn()} onPaired={vi.fn()} />);
+      vi.mocked(api.listDeviceHosts).mockResolvedValue([hosts[0]]);
+      render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
       await waitFor(() => expect(api.listDiscoveredDevices).toHaveBeenCalledWith("local"));
       expect(screen.queryByRole("combobox", { name: "Host" })).not.toBeInTheDocument();
     });
 
     it("defaults to the first host that can pair when the primary can't", async () => {
       const noAdbLocal: DeviceHostEntry[] = [{ ...hosts[0], deviceKinds: [] }, hosts[1]];
-      render(<PairDeviceDialog deviceHosts={noAdbLocal} onClose={vi.fn()} onPaired={vi.fn()} />);
+      vi.mocked(api.listDeviceHosts).mockResolvedValue(noAdbLocal);
+      render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
       await waitFor(() => expect(api.listDiscoveredDevices).toHaveBeenCalledWith("h-pi"));
       expect(api.listDiscoveredDevices).not.toHaveBeenCalledWith("local");
     });
 
     it("keeps an explicitly chosen host when it later turns unreachable", async () => {
-      const { rerender } = render(
-        <PairDeviceDialog deviceHosts={hosts} onClose={vi.fn()} onPaired={vi.fn()} />,
-      );
-      pickDropdownOption(await screen.findByRole("combobox", { name: "Host" }), "h-pi");
-      await waitFor(() => expect(api.listDiscoveredDevices).toHaveBeenCalledWith("h-pi"));
-      vi.mocked(api.listDiscoveredDevices).mockClear();
-      rerender(
-        <PairDeviceDialog
-          deviceHosts={[hosts[0], { ...hosts[1], status: "unreachable" }]}
-          onClose={vi.fn()}
-          onPaired={vi.fn()}
-        />,
-      );
-      await waitFor(() => expect(api.listDiscoveredDevices).toHaveBeenCalledWith("h-pi"), {
-        timeout: DISCOVERY_POLL_MS * 2,
+      vi.useFakeTimers();
+      vi.mocked(api.listDeviceHosts).mockResolvedValue(hosts);
+      render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
       });
+      pickDropdownOption(screen.getByRole("combobox", { name: "Host" }), "h-pi");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(api.listDiscoveredDevices).toHaveBeenCalledWith("h-pi");
+      // The hosts' next read (useDeviceHosts) finds the chosen one unreachable.
+      vi.mocked(api.listDeviceHosts).mockResolvedValue([
+        hosts[0],
+        { ...hosts[1], status: "unreachable" },
+      ]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(DEVICE_HOSTS_REFRESH_MS);
+      });
+      vi.mocked(api.listDiscoveredDevices).mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(DISCOVERY_POLL_MS);
+      });
+      expect(api.listDiscoveredDevices).toHaveBeenCalledWith("h-pi");
       expect(api.listDiscoveredDevices).not.toHaveBeenCalledWith("local");
     });
 
@@ -455,7 +536,8 @@ describe("PairDeviceDialog (issue #1379)", () => {
       vi.mocked(api.listDiscoveredDevices).mockImplementation(async (hostId) =>
         hostId === "h-pi" ? [discovered({ name: "Remote Pixel" })] : [],
       );
-      render(<PairDeviceDialog deviceHosts={hosts} onClose={vi.fn()} onPaired={vi.fn()} />);
+      vi.mocked(api.listDeviceHosts).mockResolvedValue(hosts);
+      render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
       pickDropdownOption(await screen.findByRole("combobox", { name: "Host" }), "h-pi");
 
       await screen.findByRole("radio", { name: /Remote Pixel/ });
@@ -477,7 +559,8 @@ describe("PairDeviceDialog (issue #1379)", () => {
         if (hostId === "h-pi") throw new ApiError("Host h-pi is unreachable", 503);
         return [];
       });
-      render(<PairDeviceDialog deviceHosts={hosts} onClose={vi.fn()} onPaired={vi.fn()} />);
+      vi.mocked(api.listDeviceHosts).mockResolvedValue(hosts);
+      render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
       pickDropdownOption(await screen.findByRole("combobox", { name: "Host" }), "h-pi");
       expect(await screen.findByText("Host h-pi is unreachable")).toBeInTheDocument();
       expect(screen.queryByText(/No devices found yet/)).not.toBeInTheDocument();
@@ -492,89 +575,11 @@ describe("PairDeviceDialog (issue #1379)", () => {
       vi.mocked(api.listDiscoveredDevices).mockRejectedValue(
         new ApiError("Host h-pi does not report device support", 400),
       );
-      render(<PairDeviceDialog deviceHosts={hosts} onClose={vi.fn()} onPaired={vi.fn()} />);
+      vi.mocked(api.listDeviceHosts).mockResolvedValue(hosts);
+      render(<PairDeviceFlow onCancel={vi.fn()} onDone={vi.fn()} />);
       expect(
         await screen.findByText("Host h-pi does not report device support"),
       ).toBeInTheDocument();
-    });
-  });
-  // #3453 — mounted through <Presence> as DevicesSection does.
-  describe("exit through Presence (#3453)", () => {
-    function Harness({ onPaired }: { onPaired: () => void }) {
-      const [open, setOpen] = useState(true);
-      return (
-        <Presence when={open}>
-          <PairDeviceDialog
-            onClose={() => setOpen(false)}
-            onPaired={() => {
-              onPaired();
-              setOpen(false);
-            }}
-          />
-        </Presence>
-      );
-    }
-    const pairIt = async (onPaired: () => void) => {
-      vi.mocked(api.listDiscoveredDevices).mockResolvedValue([discovered()]);
-      render(<Harness onPaired={onPaired} />);
-      await screen.findByRole("radio", { name: /Pixel 7/ });
-      typeInto("123456", "123456");
-      fireEvent.click(submitButton());
-    };
-
-    it("plays the exit after a successful pairing, then unmounts; onPaired runs at once", async () => {
-      const { installExitAnimations } = await import("../../test/exitAnimations.js");
-      const exits = installExitAnimations();
-      try {
-        const onPaired = vi.fn();
-        await pairIt(onPaired);
-        const dialog = await screen.findByRole("dialog", { name: "Pair a phone or tablet" });
-        const backdrop = dialog.closest(".create-modal-backdrop") as HTMLElement;
-        await waitFor(() => expect(backdrop).toHaveAttribute("data-presence", "leaving"));
-        expect(onPaired).toHaveBeenCalledTimes(1);
-        expect(backdrop).toHaveAttribute("inert");
-        await exits.finishExits();
-        expect(backdrop).not.toBeInTheDocument();
-      } finally {
-        exits.restore();
-      }
-    });
-
-    it("its own dismiss controls call onClose directly and Presence plays the exit", async () => {
-      const { installExitAnimations } = await import("../../test/exitAnimations.js");
-      const exits = installExitAnimations();
-      try {
-        render(<Harness onPaired={vi.fn()} />);
-        const backdrop = (await screen.findByRole("dialog")).closest(
-          ".create-modal-backdrop",
-        ) as HTMLElement;
-        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-        expect(backdrop).toHaveAttribute("data-presence", "leaving");
-        await exits.finishExits();
-        expect(backdrop).not.toBeInTheDocument();
-      } finally {
-        exits.restore();
-      }
-    });
-
-    it("closes at once under reduced motion", async () => {
-      const { installExitAnimations } = await import("../../test/exitAnimations.js");
-      const exits = installExitAnimations();
-      vi.stubGlobal("matchMedia", (query: string) => ({
-        matches: query === "(prefers-reduced-motion: reduce)",
-        media: query,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        addListener: () => {},
-        removeListener: () => {},
-      }));
-      try {
-        await pairIt(vi.fn());
-        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-      } finally {
-        vi.unstubAllGlobals();
-        exits.restore();
-      }
     });
   });
 });

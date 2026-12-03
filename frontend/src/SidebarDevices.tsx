@@ -57,6 +57,8 @@ export interface SidebarDevicesProps {
    * failed first load would leave the view showing only its header until a
    * later poll succeeds. The phone navigator omits it (renders nothing). */
   loadFailed?: ReactNode;
+  /** A just-paired device's row, highlighted for a moment (#3744). */
+  highlightId?: number | null;
 }
 
 export function SidebarDevices({
@@ -64,6 +66,7 @@ export function SidebarDevices({
   showHeader = true,
   empty,
   loadFailed,
+  highlightId = null,
 }: SidebarDevicesProps) {
   // Unfiltered, deliberately: a `status: "killed"` row is a STOPPED device,
   // which is exactly what Start exists for. This used to filter to
@@ -72,7 +75,8 @@ export function SidebarDevices({
   // there is nothing left to hide and a stopped device that no longer shows
   // up would be un-startable from here. Settings -> Devices remains the
   // management surface (create/pair/edit-address/delete); this section is
-  // start/stop + open.
+  // start/stop + open. Adding a device (pairing a phone) is the right
+  // sidebar's Devices view, around this list (DevicesSidebarView.tsx).
   const devices = useDashboardStore(useShallow((s) => s.devices));
   const devicesLoaded = useDashboardStore((s) => s.devicesLoaded);
   const hosts = useDashboardStore(useShallow((s) => s.hosts));
@@ -221,7 +225,7 @@ export function SidebarDevices({
             // motion.css presses.
             className={`sidebar-tasks-entry sidebar-device-row${stopped ? " stopped" : ""}${
               rowError || unreachable ? " sidebar-device-row-wrap" : ""
-            }`}
+            }${device.id === highlightId ? " is-new" : ""}`}
             data-testid={`device-row-${device.id}`}
             title={title}
             onClick={() => onOpenDevice(device)}

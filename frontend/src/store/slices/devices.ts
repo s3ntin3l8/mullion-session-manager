@@ -77,7 +77,7 @@ export const createDevicesSlice: StateCreator<DashboardState, [], [], DevicesSli
     },
 
     // Passthrough, deliberately NOT stored — the scan results are only ever
-    // read by PairDeviceDialog while it's open, never by the sidebar.
+    // read by the pairing flow (PairDeviceFlow) while it is open.
     listDiscovered: (hostId) => api.listDiscoveredDevices(hostId),
 
     pairAndConnect: async (body) => {

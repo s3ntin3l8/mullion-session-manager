@@ -37,6 +37,7 @@ const actions = {
   onOpenTasks: vi.fn(),
   onOpenDevice: vi.fn(),
   onOpenRailBrowser: vi.fn(),
+  onOpenSettings: vi.fn(),
 };
 
 function matchQueries(...queries: string[]) {

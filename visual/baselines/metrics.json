@@ -857,7 +857,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 15
+        "nodes": 16
       }
     ],
     "console": []
@@ -873,7 +873,7 @@
       {
         "id": "region",
         "impact": "moderate",
-        "nodes": 15
+        "nodes": 16
       }
     ],
     "console": []
@@ -906,6 +906,70 @@
         "id": "region",
         "impact": "moderate",
         "nodes": 15
+      }
+    ],
+    "console": []
+  },
+  "devices-view.desktop.dark.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 17
+      }
+    ],
+    "console": []
+  },
+  "devices-view.desktop.light.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 17
+      }
+    ],
+    "console": []
+  },
+  "devices-pair.desktop.dark.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 16
+      }
+    ],
+    "console": []
+  },
+  "devices-pair.desktop.light.png": {
+    "status": 200,
+    "overflow": false,
+    "unnamed": 0,
+    "unnamedSample": [],
+    "offscreen": 0,
+    "offscreenSample": [],
+    "axe": [
+      {
+        "id": "region",
+        "impact": "moderate",
+        "nodes": 16
       }
     ],
     "console": []

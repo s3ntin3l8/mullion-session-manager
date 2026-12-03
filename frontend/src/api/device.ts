@@ -57,7 +57,7 @@ export const devicesApi = {
     ),
 
   // Atomic `adb pair` + `adb connect` + device-row insert (issue #1378) —
-  // the single call behind PairDeviceDialog's "Pair & Connect" button. The
+  // the single call behind PairDeviceFlow's "Pair & Connect" button. The
   // legacy two-step POST /api/devices/pair + POST /api/devices {kind:
   // "physical"} endpoints stay on the backend for the CLI only.
   pairAndConnectDevice: (body: PairAndConnectBody) =>

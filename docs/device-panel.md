@@ -491,8 +491,12 @@ deliberately a **separate** implementation from `PtyManager`/
 sidebar has a **Devices** view (the rail's device icon on tablet and desktop;
 on the phone the tab bar's More sheet opens it above the tab bar) listing every
 device row that still exists — active _and_ stopped. It is host-global, so it
-shows no project picker. With zero devices it shows a short empty state that
-points at Settings → Devices (see below). If the first fetch of the list
+shows no project picker. It is the one place to add a device (#3744): its
+header's **＋ Add a device** menu offers **Pair a phone** (the pairing flow,
+inline in the view), **Create an emulator** and **Add an iOS simulator** (both
+open Settings → Devices for now), and its ⋯ menu has **Manage devices…**
+(Settings → Devices). With zero devices it shows an empty state with **Pair a
+phone** and **Create an emulator** buttons. If the first fetch of the list
 fails, it says "Couldn't load devices." until a later poll succeeds.
 A row's status dot reflects its live state, a stopped row renders dimmed with
 a **Start** control (an active row gets **Stop** instead), and clicking the row
@@ -509,13 +513,13 @@ poller requested the list within the last three quarters of the interval, so
 several panes plus the sidebar cost about one `GET /api/devices` (and one
 agent-host fan-out) per tick between them.
 
-Settings → Devices is the lifecycle surface — create, pair, and, on _every_
-row regardless of status: start, stop, edit a physical device's adb address,
-and delete. Delete is the irreversible half (it removes the row, which is what
+Settings → Devices is the lifecycle surface — create, and, on _every_ row
+regardless of status: start, stop, edit a physical device's adb address, and
+delete. Delete is the irreversible half (it removes the row, which is what
 clears a pre-existing row stuck in the list); stop keeps the row and lists it
-as `stopped`. It's also where a phone gets paired and connected (the
-`kind: "physical"` counterpart to an emulator `create`, see §1 below, and the
-pairing dialog described next), and where a new AVD can be provisioned from an
+as `stopped`. Its **Pair a phone** button closes Settings and opens the
+pairing flow in the sidebar's Devices view (described next; on the phone tier,
+the navigator's Devices view), and it is where a new AVD can be provisioned from an
 installed system image (see "AVD provisioning" below) before a device is ever
 created from it.
 
@@ -526,9 +530,15 @@ device which has since been stopped or deleted closes that panel instead of
 restarting the device as a side effect of a page load — reopening it from the
 Devices view (which lists stopped rows) starts it deliberately.
 
-Pairing a phone from Settings (issue #1379) uses **Pair a phone or tablet**,
-which opens `PairDeviceDialog.tsx` (the emulator flow sits behind its own
-**Create an emulator** button). The dialog polls `GET /api/devices/discovered`
+Pairing a phone (issue #1379, inline since #3744) happens in the Devices view,
+which swaps its list for `PairDeviceFlow.tsx` and shows a ← back to the list.
+The view's mode (`devicesView` in the UI store) is app-wide, so switching rail
+views or a fold crossing layout tiers keeps a pairing in progress. With more
+than one host that can pair, a **Host** picker comes first (the same
+`GET /api/devices/hosts` read as Settings, `useDeviceHosts`). A **Set up your
+phone** block lists the steps (same Wi-Fi as the host, Developer options,
+Wireless debugging, "Pair device with pairing code"); it is open while the scan
+has found no pairable phone and closes once one appears. The flow polls `GET /api/devices/discovered`
 (issue #1378's mDNS snapshot) and lists phones that are advertising Wireless
 debugging. A phone that is only advertising its connect port (the phone is
 already paired, or its "Pair device with pairing code" screen is closed) is
@@ -538,7 +548,12 @@ pairs, connects and creates the device row in a single request. If nothing is
 found within ~3 s, a **Pair manually** form opens (scanning continues above
 it). This form is the fallback for networks mDNS can't reach, and it takes the
 pairing address, the device (connect) address and the code, since the endpoint
-needs both ports in manual mode. The per-row **Edit address** button stays as
+needs both ports in manual mode. After a successful pairing the view returns to
+its list, highlights the new row and opens the device's screen, except when the
+dashboard runs on the phone being paired (an Android browser at the phone
+layout tier): there the flow first says how to read the code (split screen, or
+switch apps), and the screen is not opened, since it would stream the phone
+into itself. The per-row **Edit address** button stays as
 the post-hoc override when Android rotates the connect port.
 
 **Reconnect prompt (issue #1380).** Android picks a new connect port every time
@@ -795,7 +810,7 @@ longer-lived connect address — and they're not the same port. `pair` doesn't
 create a device row (see the `devices` table bullet above); `connect` does,
 and is the `kind: "physical"` counterpart to `create`. `pair-and-connect`
 (added in issue #1378) collapses both steps into one CLI call and is the
-text-equivalent of the "Pair a phone or tablet" modal — supply `--discovery-id`
+text-equivalent of the Devices view's "Pair a phone" flow — supply `--discovery-id`
 (use `mullion device discovered` to find one) to drive pair+connect from a
 cached mDNS entry (`--connect-address` there is optional, only needed to
 override the cached connect port when mDNS reached the wrong transport), or

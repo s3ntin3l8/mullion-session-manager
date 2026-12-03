@@ -41,6 +41,7 @@ const actions = {
   onOpenTasks: vi.fn(),
   onOpenDevice: vi.fn(),
   onOpenRailBrowser: vi.fn(),
+  onOpenSettings: vi.fn(),
 };
 
 const entry = (name: string, kind: ProjectDirEntry["kind"], over = {}): ProjectDirEntry => ({

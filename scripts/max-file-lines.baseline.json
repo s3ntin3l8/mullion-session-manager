@@ -19,7 +19,7 @@
     "frontend/src/FileEditorPanel.test.tsx": 1461,
     "frontend/src/github/PrDetailView.test.tsx": 1335,
     "frontend/src/panelUtils.test.ts": 2467,
-    "frontend/src/settings/sections/Settings.devices.test.tsx": 1427,
+    "frontend/src/settings/sections/Settings.devices.test.tsx": 1379,
     "frontend/src/settings/sections/StorageSection.test.tsx": 1271,
     "frontend/src/Sidebar.test.tsx": 1409,
     "frontend/src/Sidebar.tsx": 796,

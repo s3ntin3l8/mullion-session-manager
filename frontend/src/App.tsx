@@ -455,6 +455,14 @@ export function App() {
     setSettingsOpen(true);
   }, []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  // Settings → Devices → "Pair a phone" (#3744): pairing happens in the right
+  // sidebar's Devices view (the phone navigator's, on the phone tier).
+  const pairPhoneInSidebar = useCallback(() => {
+    setSettingsOpen(false);
+    const store = useDashboardStore.getState();
+    store.openRightSidebarView("devices");
+    store.setDevicesView({ mode: "pair" });
+  }, []);
 
   // Opens the global command palette. The single enforcement point for
   // "terminals only launch from a workspace" (issue #730): gated on viewMode
@@ -1159,6 +1167,7 @@ export function App() {
       onOpenTasks,
       onOpenDevice,
       onOpenRailBrowser,
+      onOpenSettings: openSettings,
     }),
     [
       onOpenGit,
@@ -1172,6 +1181,7 @@ export function App() {
       onOpenTasks,
       onOpenDevice,
       onOpenRailBrowser,
+      openSettings,
     ],
   );
 
@@ -1795,6 +1805,7 @@ export function App() {
               <LazySettings
                 onClose={() => setSettingsOpen(false)}
                 initialSection={settingsSection}
+                onPairPhone={pairPhoneInSidebar}
                 phone={isMobile}
                 backStack={compact}
               />

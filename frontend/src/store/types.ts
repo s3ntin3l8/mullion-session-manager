@@ -703,7 +703,7 @@ export interface DevicesSlice {
   createDevice: (avdName: string, name?: string, hostId?: string) => Promise<Device>;
   createIosDevice: (udid: string, name?: string, hostId?: string) => Promise<Device>;
   // GET /api/devices/discovered (issue #1378) — not stored in the slice,
-  // PairDeviceDialog keeps the scan results in its own local state.
+  // PairDeviceFlow keeps the scan results in its own local state.
   listDiscovered: (hostId?: string) => Promise<DiscoveredDevice[]>;
   // Atomic pair + connect + insert (issue #1378), the physical-device
   // counterpart to createDevice.
@@ -723,6 +723,13 @@ export interface DevicesSlice {
   // persisted only (no implicit start).
   updateDeviceAddress: (id: number, address: string) => Promise<Device>;
 }
+
+// What the right sidebar's Devices view shows (#3744). App-wide, not local to
+// the view: switching rail views, or a fold crossing layout tiers, remounts
+// it, and must not drop a pairing in progress. Closing the sidebar does
+// (closeRightSidebar), as it does the other drill-ins. A union so later modes (an
+// emulator form, a device's screen) add a member each.
+export type DevicesViewState = { mode: "list" } | { mode: "pair" };
 
 export interface UiSlice {
   // The full server-persisted preferences blob (Settings modal's "Everything
@@ -752,6 +759,8 @@ export interface UiSlice {
   /** The rail's Browser view (#3372): its mode and preview, kept here so a
    *  close, another view or crossing 1100px does not lose them. */
   railBrowser: RailBrowserState;
+  /** The right sidebar's Devices view: its list or the pairing flow (#3744). */
+  devicesView: DevicesViewState;
   /** A one-shot "show History scoped to this" request (Source Control's View
    *  in History); the History view applies it, then clears it. */
   rightSidebarHistoryRequest: { projectId: number; scope: string; nonce: number } | null;
@@ -889,6 +898,8 @@ export interface UiSlice {
   // Asks the drawer to show `projectId` (pins its project picker); the nonce
   // makes a repeat request for the same project still fire.
   openRightSidebarView: (view: string, projectId?: number) => void;
+  /** Switches the Devices view between its list and the pairing flow. */
+  setDevicesView: (view: DevicesViewState) => void;
   /** The rail Browser view's switch. */
   setRailBrowserMode: (mode: BrowserMode) => void;
   /** BrowserPanel's address write-back, in the rail's Browser view. */
