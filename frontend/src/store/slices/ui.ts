@@ -48,7 +48,7 @@ import {
 } from "../../lib/foldHalves.js";
 import type { FoldHalvesState } from "../../lib/foldHalves.js";
 import { sessionIdFromOwnPaneId } from "../../lib/panelIds.js";
-import { parseDevicesView } from "../../lib/deviceScreen.js";
+import { LIST_DEVICES_VIEW, parseDevicesView } from "../../lib/deviceScreen.js";
 import {
   currentSidebarLocation,
   pruneSidebarHistory,
@@ -503,7 +503,13 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     },
 
     setDevicesView: (devicesView) => {
-      writeJSON(STORAGE_KEYS.devicesView, devicesView);
+      // Only a device's screen is restored on reload (parseDevicesView), so
+      // only a screen is stored; any other mode stores the list. Storage then
+      // never holds a pairing the store has since cleared (closeRightSidebar).
+      writeJSON(
+        STORAGE_KEYS.devicesView,
+        devicesView.mode === "screen" ? devicesView : LIST_DEVICES_VIEW,
+      );
       set({ devicesView });
     },
 

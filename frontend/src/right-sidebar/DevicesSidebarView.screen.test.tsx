@@ -202,6 +202,13 @@ describe("DevicesSidebarView — a device's screen (#3748)", () => {
     expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
   });
 
+  it("stores only a screen: a pairing is stored as the list", () => {
+    useDashboardStore.getState().setDevicesView({ mode: "pair" });
+    expect(localStorage.getItem(STORAGE_KEYS.devicesView)).toBe('{"mode":"list"}');
+    useDashboardStore.getState().setDevicesView({ mode: "screen", deviceId: 2 });
+    expect(localStorage.getItem(STORAGE_KEYS.devicesView)).toBe('{"mode":"screen","deviceId":2}');
+  });
+
   it("closing the sidebar keeps the device on screen, unlike a pairing", () => {
     const store = useDashboardStore.getState();
     store.openRightSidebarView("devices");
