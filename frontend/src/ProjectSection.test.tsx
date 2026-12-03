@@ -20,9 +20,15 @@ const deleteSession = vi.fn();
 const updateProject = vi.fn();
 const subscribeToGitHubProject = vi.fn();
 const unsubscribeFromGitHubProject = vi.fn();
+// What the Edit project dialog reads when a test opens it.
+const projects: Project[] = [];
+const sessions: never[] = [];
 function storeState() {
   return {
     gitStatuses,
+    projects,
+    settings: null,
+    sessions,
     deleteProject,
     deleteSession,
     updateProject,
@@ -239,5 +245,27 @@ describe("ProjectHeader keyboard accessibility (P10, #3106)", () => {
     await user.keyboard("{Enter}");
 
     expect(header).toHaveAttribute("aria-expanded", "false");
+  });
+
+  // The Edit project dialog must not sit inside the header row: pressing in
+  // it puts the row in `:active`, whose press `scale` (motion.css) makes the
+  // row the containing block of the dialog's fixed backdrop, and the dialog
+  // vanished into the row until release. jsdom can't evaluate `:active`, so
+  // the DOM placement is the invariant under test.
+  it("portals the Edit project dialog out of the header row, and clicks in it don't toggle", async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithFreshProject();
+    const toggle = toggleOf(container);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(screen.getByTitle("More…"));
+    await user.click(await screen.findByRole("menuitem", { name: /^Edit/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Edit project" });
+    expect(dialog.closest(".project-row-header")).toBeNull();
+    expect(container.contains(dialog)).toBe(false);
+
+    await user.click(dialog);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 });
