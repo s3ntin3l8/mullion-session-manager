@@ -19,6 +19,7 @@ import {
   SkillIcon,
 } from "../ui/icons.js";
 import { Presence } from "../ui/Presence.js";
+import { ThemedPortal } from "../ui/ThemedPortal.js";
 import {
   WorkspacePinScopeContext,
   toggleActiveWorkspacePin,
@@ -364,10 +365,22 @@ export function ProjectHeader({
             ]}
           />
         </span>
+        {/* Portaled out of the header row (#3048's pattern): pressing inside
+            the dialog puts every DOM ancestor in `:active`, and the row's
+            press `scale` (motion.css) makes it the containing block for the
+            dialog's fixed backdrop, which then shrinks into the row and
+            vanishes until release. React still bubbles clicks through the
+            portal, so the span keeps them off the header's collapse toggle. */}
         <Presence when={editOpen}>
-          <span onClick={(e) => e.stopPropagation()}>
-            <ProjectEditModal project={project} hosts={hosts} onClose={() => setEditOpen(false)} />
-          </span>
+          <ThemedPortal>
+            <span onClick={(e) => e.stopPropagation()}>
+              <ProjectEditModal
+                project={project}
+                hosts={hosts}
+                onClose={() => setEditOpen(false)}
+              />
+            </span>
+          </ThemedPortal>
         </Presence>
       </div>
       {deleteError && (

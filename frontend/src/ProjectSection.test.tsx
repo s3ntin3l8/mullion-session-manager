@@ -20,9 +20,15 @@ const deleteSession = vi.fn();
 const updateProject = vi.fn();
 const subscribeToGitHubProject = vi.fn();
 const unsubscribeFromGitHubProject = vi.fn();
+// What the Edit project dialog reads when a test opens it.
+const projects: Project[] = [];
+const sessions: never[] = [];
 function storeState() {
   return {
     gitStatuses,
+    projects,
+    settings: null,
+    sessions,
     deleteProject,
     deleteSession,
     updateProject,
@@ -239,5 +245,56 @@ describe("ProjectHeader keyboard accessibility (P10, #3106)", () => {
     await user.keyboard("{Enter}");
 
     expect(header).toHaveAttribute("aria-expanded", "false");
+  });
+
+  // The Edit project dialog must not sit inside the header row: pressing in
+  // it puts the row in `:active`, whose press `scale` (motion.css) makes the
+  // row the containing block of the dialog's fixed backdrop, and the dialog
+  // vanished into the row until release. jsdom can't evaluate `:active`, so
+  // the DOM placement is the invariant under test.
+  it("portals the Edit project dialog out of the header row, and clicks in it don't toggle", async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithFreshProject();
+    const toggle = toggleOf(container);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(screen.getByTitle("More…"));
+    await user.click(await screen.findByRole("menuitem", { name: /^Edit/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Edit project" });
+    expect(dialog.closest(".project-row-header")).toBeNull();
+    expect(container.contains(dialog)).toBe(false);
+    // Out of `.cmux-root` it would lose the theme's custom properties:
+    // ThemedPortal re-applies them, a bare createPortal would not.
+    expect(dialog.closest(".cmux-root")).not.toBeNull();
+
+    await user.click(dialog);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    // The portal wrapper stops keydown; Escape typed in a field must still
+    // close this dialog (its exit starts; jsdom never ends the animation, so
+    // it stays mounted).
+    await user.click(screen.getByLabelText("Display name", { exact: false }));
+    await user.keyboard("{Escape}");
+    expect(dialog.closest(".create-modal-backdrop")).toHaveAttribute("data-presence", "leaving");
+  });
+
+  // The backdrop's click closes the dialog and is not stopped by it, so it
+  // bubbles on through the portal to the header row: the span around the
+  // dialog is what keeps it from also toggling the project's collapse.
+  it("closes the Edit project dialog on a backdrop click without toggling the project", async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithFreshProject();
+    const toggle = toggleOf(container);
+
+    await user.click(screen.getByTitle("More…"));
+    await user.click(await screen.findByRole("menuitem", { name: /^Edit/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit project" });
+    const backdrop = dialog.closest(".create-modal-backdrop") as HTMLElement;
+
+    await user.click(backdrop);
+
+    expect(backdrop).toHaveAttribute("data-presence", "leaving");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 });
