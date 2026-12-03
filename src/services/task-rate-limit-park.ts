@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { sessions, tasks } from "../db/schema.js";
 import { killSession } from "./session-lifecycle.js";
-import { formatResetUtc, readRateLimitReset } from "./rate-limit-reset.js";
+import { formatResetUtc, readSessionRateLimitReset } from "./rate-limit-reset.js";
 import { failReviewingGate } from "./task-gate-failure.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveSessionHostId } from "./session-host.js";
@@ -47,9 +47,14 @@ type ParkTask = typeof tasks.$inferSelect;
  * on grace. Already-dead rows still go through `killSession` (an `exited`
  * row is dismissed to `killed`).
  *
- * Local sessions only: the reset is read from this process's Codex rollout
- * index, the same boundary as `detectCodexRateLimits`. A remote-host worker
- * is left on grace.
+ * #3726 — a MiniMax Token Plan quota (mcode, opencode) states no reset; its
+ * reset is the end of the plan's exhausted window, asked of MiniMax
+ * (`readSessionRateLimitReset`, minimax-plan-reset.ts).
+ *
+ * Local sessions only for the Codex rollout and the MiniMax plan: the first
+ * is this process's rollout index (the same boundary as
+ * `detectCodexRateLimits`), the second this host's mcode sign-in. A
+ * remote-host worker without a stated reset is left on grace.
  */
 export async function parkRateLimitedTask(
   app: FastifyInstance,
@@ -61,12 +66,12 @@ export async function parkRateLimitedTask(
   if (!isTaskInRateLimitGrace(task, resolveTaskMasterConfig(app).rateLimitGraceMinutes))
     return false;
 
-  const { reset, failure } = readRateLimitReset(app, sessionId);
-  const message = failure?.message ?? task.rateLimitMessage;
-  if (reset === null) return false;
-
   const row = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
   if (!row) return false;
+
+  const { reset, failure } = await readSessionRateLimitReset(app, row);
+  const message = failure?.message ?? task.rateLimitMessage;
+  if (reset === null) return false;
 
   if (row.status === "active") {
     try {

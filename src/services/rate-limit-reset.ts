@@ -8,6 +8,10 @@ import { readCodexRateLimitSignal } from "../hooks/codex-rollout.mjs";
 import { sessionEvents } from "../db/schema.js";
 import { parseCodexResetTime } from "./codex-reset-time.js";
 import { parseRelativeResetDuration } from "./relative-reset-duration.js";
+import { commandIsMcode, commandIsOpencode } from "./hook-adapters/index.js";
+import { LOCAL_HOST_ID } from "./host-registry.js";
+import { isMinimaxPlanQuota, minimaxPlanResetReader } from "./minimax-plan-reset.js";
+import { resolveSessionHostId } from "./session-host.js";
 
 /** The session's latest persisted `stop_failure` event: the hook's own `error`
  * text and when it fired. agy states its reset there ("Resets in 102h16m12s",
@@ -87,4 +91,38 @@ function readRolloutReset(app: FastifyInstance, sessionId: number): Date | null 
   const at =
     typeof signal.completedAt === "number" ? new Date(signal.completedAt * 1000) : undefined;
   return parseCodexResetTime(signal.message, at);
+}
+
+/**
+ * `readRateLimitReset`, plus MiniMax's plan reset (#3726) when the session
+ * stated none: a local mcode or opencode session whose latest failure is a
+ * MiniMax Token Plan quota asks MiniMax when the plan's exhausted window ends
+ * (minimax-plan-reset.ts). Local sessions only: the credential is this
+ * host's mcode sign-in, which says nothing about a remote host's plan.
+ *
+ * opencode reaches MiniMax with its own API key, but the plan is read with
+ * mcode's sign-in: the same account on a host that runs both, and no reset
+ * (the grace window) when mcode is not signed in.
+ */
+export async function readSessionRateLimitReset(
+  app: FastifyInstance,
+  session: {
+    id: number;
+    projectId: number;
+    hostId: string | null;
+    command: string;
+    model: string | null;
+  },
+): Promise<ReturnType<typeof readRateLimitReset>> {
+  const read = readRateLimitReset(app, session.id);
+  if (read.reset !== null || read.expired || read.failure === null) return read;
+  const quota = isMinimaxPlanQuota({
+    message: read.failure.message,
+    model: session.model,
+    isMcode: commandIsMcode(session.command),
+    isOpencode: commandIsOpencode(session.command),
+  });
+  if (!quota || resolveSessionHostId(app, session) !== LOCAL_HOST_ID) return read;
+  const reset = await minimaxPlanResetReader(app).read();
+  return reset === null ? read : { ...read, reset };
 }

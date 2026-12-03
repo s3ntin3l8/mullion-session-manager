@@ -23,6 +23,8 @@ const { parkRateLimitedTask, PARKABLE_RATE_LIMIT_STATUSES } =
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const sessionLifecycle = await import("../../src/services/session-lifecycle.js");
 const githubSync = await import("../../src/services/task-github-sync.js");
+const { MinimaxPlanResetReader, setMinimaxPlanResetReader } =
+  await import("../../src/services/minimax-plan-reset.js");
 
 const tmpDb = path.join(os.tmpdir(), `task-rate-limit-park-${process.pid}.db`);
 
@@ -371,6 +373,134 @@ describe("parkRateLimitedTask (#2940)", () => {
       expect(load().status).toBe("failed");
       expect(load().needsHumanReason).toBe("rate-limited");
       await app.close();
+    });
+  });
+
+  describe("MiniMax Token Plan (#3726)", () => {
+    const MCODE_QUOTA = "Usage limit reached. (mcode error code 42212)";
+
+    /** A worker whose latest stop_failure is `error`, on `command`, with the
+     * plan endpoint answering through a fake reader. */
+    async function minimaxSetup(opts: {
+      command?: string;
+      model?: string | null;
+      hostId?: string | null;
+      error?: string;
+      planReset: Date | null;
+    }) {
+      const ctx = await setup("unused");
+      // The cap tests above leave a cap of 0 in the shared database: inherit
+      // the default (24h) again.
+      await ctx.app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { taskMaster: { rateLimitMaxParkHours: -1 } },
+      });
+      vi.spyOn(ctx.app.pty, "codexTranscriptPathSessions").mockReturnValue([]);
+      ctx.app.db.update(tasks).set({ worktreePath: null }).where(eq(tasks.id, ctx.task.id)).run();
+      ctx.app.db
+        .update(sessions)
+        .set({
+          command: opts.command ?? "mcode",
+          model: opts.model === undefined ? "minimax/MiniMax-M3.1-Flash" : opts.model,
+          hostId: opts.hostId ?? null,
+        })
+        .where(eq(sessions.id, ctx.session.id))
+        .run();
+      vi.spyOn(githubSync, "syncTaskTransition").mockResolvedValue(undefined);
+      ctx.app.db
+        .insert(sessionEvents)
+        .values({
+          sessionId: ctx.session.id,
+          seq: 1,
+          kind: "stop_failure",
+          ts: Date.now(),
+          payload: JSON.stringify({ error: opts.error ?? MCODE_QUOTA }),
+        })
+        .run();
+      const reader = new MinimaxPlanResetReader({
+        readCredential: () => ({ token: "fake-token", region: "en" }),
+        fetchImpl: () => Promise.reject(new Error("unused")),
+      });
+      const read = vi.spyOn(reader, "read").mockResolvedValue(opts.planReset);
+      setMinimaxPlanResetReader(ctx.app, reader);
+      return { ...ctx, read };
+    }
+
+    it("parks an mcode quota until the plan's exhausted window ends", async () => {
+      const planReset = new Date(Date.now() + 2 * 3600_000);
+      const { app, projectId, session, task, load, sessionStatus, read } = await minimaxSetup({
+        planReset,
+      });
+      expect(await parkRateLimitedTask(app, task, session.id, projectId)).toBe(true);
+      expect(read).toHaveBeenCalledTimes(1);
+      const row = load();
+      expect(row.status).toBe("ready");
+      expect(row.rateLimitUntil?.getTime()).toBe(Math.floor(planReset.getTime() / 1000) * 1000);
+      expect(row.rateLimitMessage).toBe(MCODE_QUOTA);
+      expect(sessionStatus()).toBe("killed");
+      await app.close();
+    });
+
+    it("parks an opencode MiniMax plan quota the same way", async () => {
+      const planReset = new Date(Date.now() + 3600_000);
+      const { app, projectId, session, task, load } = await minimaxSetup({
+        command: "opencode",
+        model: "minimax-coding-plan/MiniMax-M3.1-Flash",
+        error:
+          "Token Plan usage limit reached: Upgrade your Token Plan or purchase Credits for more usage. (2056)",
+        planReset,
+      });
+      expect(await parkRateLimitedTask(app, task, session.id, projectId)).toBe(true);
+      expect(load().status).toBe("ready");
+      await app.close();
+    });
+
+    it("fails a weekly reset beyond the cap as rate-limited", async () => {
+      const { app, projectId, session, task, load } = await minimaxSetup({
+        planReset: new Date(Date.now() + 3 * 24 * 3600_000),
+      });
+      expect(await parkRateLimitedTask(app, task, session.id, projectId)).toBe(true);
+      expect(load().status).toBe("failed");
+      expect(load().needsHumanReason).toBe("rate-limited");
+      await app.close();
+    });
+
+    it("leaves the task on grace when the plan states no reset", async () => {
+      const { app, projectId, session, task, load, sessionStatus } = await minimaxSetup({
+        planReset: null,
+      });
+      expect(await parkRateLimitedTask(app, task, session.id, projectId)).toBe(false);
+      expect(load().status).toBe("in_progress");
+      expect(sessionStatus()).toBe("active");
+      await app.close();
+    });
+
+    it("never asks MiniMax for a remote-host worker", async () => {
+      const { app, projectId, session, task, load, read } = await minimaxSetup({
+        hostId: "remote-mac",
+        planReset: new Date(Date.now() + 3600_000),
+      });
+      expect(await parkRateLimitedTask(app, task, session.id, projectId)).toBe(false);
+      expect(read).not.toHaveBeenCalled();
+      expect(load().status).toBe("in_progress");
+      await app.close();
+    });
+
+    it("never asks MiniMax for a failure that is not its plan quota", async () => {
+      for (const variant of [
+        { error: "The model provider is rate limiting requests." },
+        { model: "openai/gpt-5" },
+        { command: "claude" },
+      ]) {
+        const { app, projectId, session, task, read } = await minimaxSetup({
+          ...variant,
+          planReset: new Date(Date.now() + 3600_000),
+        });
+        expect(await parkRateLimitedTask(app, task, session.id, projectId)).toBe(false);
+        expect(read).not.toHaveBeenCalled();
+        await app.close();
+      }
     });
   });
 });

@@ -40,7 +40,7 @@ import {
   workerExitedRapidly,
 } from "./worker-rapid-exit.js";
 import { recordMergeError } from "./task-merge-human.js";
-import { formatResetUtc, readRateLimitReset } from "./rate-limit-reset.js";
+import { formatResetUtc, readSessionRateLimitReset } from "./rate-limit-reset.js";
 import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 
 export const CLOCK_SKEW_TOLERANCE_MS = 5_000;
@@ -315,7 +315,7 @@ async function holdRateLimitedRebase(
   let message: string;
   let expired = false;
   if (info === null) {
-    const read = readRateLimitReset(app, session.id);
+    const read = await readSessionRateLimitReset(app, session);
     if (read.failure === null || read.failure.at < floor) return false;
     // A stated reset that has already passed (the merge sweep's backoff outlived
     // it): the quota is back, so the attempt is refunded and retried at once.

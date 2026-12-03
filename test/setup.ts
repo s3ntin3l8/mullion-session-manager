@@ -202,14 +202,25 @@ afterAll(() => {
 // this back. MULLION_TEST_ALLOW_GITHUB_NETWORK=1 opts a run out, for a suite
 // that genuinely talks to GitHub. Interceptions are not logged: a partially
 // mocked suite would print hundreds of lines per run.
+//
+// MiniMax's plan hosts are always offline, with no opt-out (#3726): the
+// rate-limit park asks them for a Token Plan reset with the host's REAL mcode
+// sign-in (~/.minimax), so a test that reaches the park on an mcode or
+// opencode quota would otherwise send the developer's token over the network.
 const OFFLINE_GITHUB_HOSTS = new Set(["api.github.com", "github.com", "raw.githubusercontent.com"]);
-if (!process.env.MULLION_TEST_ALLOW_GITHUB_NETWORK) {
+const OFFLINE_MINIMAX_HOSTS = new Set(["platform.minimax.io", "www.minimaxi.com"]);
+const allowGitHubNetwork = Boolean(process.env.MULLION_TEST_ALLOW_GITHUB_NETWORK);
+{
   const passThroughFetch = globalThis.fetch;
-  globalThis.fetch = function offlineGitHubFetch(input, init) {
+  globalThis.fetch = function offlineFetch(input, init) {
     // Not `instanceof Request`: a Request from the undici package is a
     // different class from Node's global one, and would slip through.
     const url = typeof input === "object" && "url" in input ? input.url : String(input);
-    if (URL.canParse(url) && OFFLINE_GITHUB_HOSTS.has(new URL(url).hostname)) {
+    const host = URL.canParse(url) ? new URL(url).hostname : null;
+    const offline =
+      host !== null &&
+      (OFFLINE_MINIMAX_HOSTS.has(host) || (!allowGitHubNetwork && OFFLINE_GITHUB_HOSTS.has(host)));
+    if (offline) {
       return Promise.resolve(
         new Response(JSON.stringify({ message: "Bad credentials", status: "401" }), {
           status: 401,
