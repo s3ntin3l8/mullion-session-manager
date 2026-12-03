@@ -175,7 +175,11 @@
 }
 .custom-select-item.active {
   background: color-mix(in srgb, var(--accent-solid) 15%, transparent);
-  color: var(--accent-solid);
+  /* --accent is the text emerald (tokens.css): --accent-solid on this tint
+     over the dark --sidebar is 4.43:1, under AA's 4.5 (devices-pair-hosts
+     scene's axe pass); --accent is 7.79:1. Light is unchanged, both tokens
+     are the same color there. */
+  color: var(--accent);
 }
 .custom-select-item.focused {
   background: color-mix(in srgb, var(--fg) 8%, transparent);
