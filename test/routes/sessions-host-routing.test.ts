@@ -187,6 +187,110 @@ describe("sessions route: which host owns a session operation", () => {
   // host, not its project's. The route resolves the host BEFORE it talks
   // to any backend, so the assertion is on resolveBackend's own argument:
   // that is the host the operation was routed to.
+  // Issue #3721 — `sessions.host_id` is not a real foreign key, so a session
+  // placed on a host from another project keeps naming it after the host is
+  // deleted. That host is gone, not unreachable.
+  describe("a session whose host was deleted (issue #3721)", () => {
+    it("is reported as not live, without a client and without an unreachable warning", async () => {
+      const app = await buildApp();
+      try {
+        const projectId = await createProject(app);
+        const row = app.db
+          .insert(sessions)
+          .values({
+            projectId,
+            command: "bash",
+            status: "killed",
+            hostId: "d4a91365-0000-4000-8000-000000000000",
+          })
+          .returning()
+          .get();
+        // An ACTIVE row too: the host is gone, not unreachable, so it is not
+        // "suspended" either (it reads as not live until the reconciler
+        // settles it).
+        const activeRow = app.db
+          .insert(sessions)
+          .values({
+            projectId,
+            command: "bash",
+            status: "active",
+            hostId: "d4a91365-0000-4000-8000-000000000000",
+          })
+          .returning()
+          .get();
+        const warn = vi.spyOn(app.log, "warn");
+
+        const list = await app.inject({
+          method: "GET",
+          url: `/api/sessions?projectId=${projectId}`,
+        });
+        expect(list.statusCode).toBe(200);
+        const session = list.json().find((s: { id: number }) => s.id === row.id);
+        expect(session).toBeDefined();
+        expect(session.sessionStatus).not.toBe("suspended");
+        expect(session.resolvedHostId).toBe("d4a91365-0000-4000-8000-000000000000");
+        const active = list.json().find((s: { id: number }) => s.id === activeRow.id);
+        expect(active).toBeDefined();
+        expect(active.sessionStatus).not.toBe("suspended");
+        const messages = warn.mock.calls.map((call) => String(call.at(-1)));
+        expect(messages.some((m) => m.includes("host unreachable"))).toBe(false);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it("answers liveStatus with null and liveness with dead, never building a client", async () => {
+      const app = await buildApp();
+      try {
+        await app.ready();
+        const { RemoteBackend } = await import("../../src/services/session-backend.js");
+        const backend = new RemoteBackend(app, "no-such-host");
+        await expect(backend.liveStatus(["1", "2"], 1000)).resolves.toEqual({
+          "1": null,
+          "2": null,
+        });
+        await expect(backend.liveness(["1"])).resolves.toEqual({ "1": "dead" });
+      } finally {
+        await app.close();
+      }
+    });
+
+    it("DELETE /api/hosts/:id marks the active sessions placed on it killed and keeps the rows", async () => {
+      const app = await buildApp();
+      try {
+        const projectId = await createProject(app);
+        const host = await seedHostResponse(app, { name: "placed-on", token: "t" });
+        const hostId = host.json().id as string;
+        const active = app.db
+          .insert(sessions)
+          .values({ projectId, command: "bash", status: "active", hostId })
+          .returning()
+          .get();
+        const exited = app.db
+          .insert(sessions)
+          .values({ projectId, command: "bash", status: "exited", hostId })
+          .returning()
+          .get();
+        const elsewhere = app.db
+          .insert(sessions)
+          .values({ projectId, command: "bash", status: "active" })
+          .returning()
+          .get();
+
+        const res = await app.inject({ method: "DELETE", url: `/api/hosts/${hostId}` });
+        expect(res.statusCode).toBeLessThan(300);
+
+        const statusOf = (id: number) =>
+          app.db.select().from(sessions).where(eq(sessions.id, id)).get()?.status;
+        expect(statusOf(active.id)).toBe("killed");
+        expect(statusOf(exited.id)).toBe("exited");
+        expect(statusOf(elsewhere.id)).toBe("active");
+      } finally {
+        await app.close();
+      }
+    });
+  });
+
   describe("the session's own host decides where a session operation goes (issue #1722)", () => {
     /** A remote host row (unreachable — the backend is faked below). */
     async function createRemoteHost(

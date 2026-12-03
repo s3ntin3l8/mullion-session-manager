@@ -419,6 +419,14 @@ export function deleteHost(app: FastifyInstance, id: string, opts: { cascade?: b
     // stale one would make the task's claim refuse "no such host" forever;
     // clearing it returns the task to the usual placement.
     tx.update(tasks).set({ hostOverride: null }).where(eq(tasks.hostOverride, id)).run();
+    // Issue #3721 — a session placed on this host from a project that lives
+    // elsewhere still names it (`sessions.host_id` is not a real foreign
+    // key). It cannot be running anywhere the primary can reach any more:
+    // record it as killed, keeping the row as history.
+    tx.update(sessions)
+      .set({ status: "killed" })
+      .where(and(eq(sessions.hostId, id), eq(sessions.status, "active")))
+      .run();
   });
   // The unreachable-host log throttle keys by host id; a removed host never
   // recovers, so nothing else would ever clear its entries.

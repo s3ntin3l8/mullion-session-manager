@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { getHostRow, isHostIdApproved, LOCAL_HOST_ID } from "./host-registry.js";
+import { getHostRow, isHostIdApproved, LOCAL_HOST_ID, UnknownHostError } from "./host-registry.js";
 import { resolveHostTransport } from "./agent-channel-tunnel.js";
 import { RemoteHostClient } from "./remote-host-client-core.js";
 
@@ -14,9 +14,12 @@ const clientCache = new WeakMap<FastifyInstance, Map<string, RemoteHostClient>>(
 
 export function getRemoteHostClient(app: FastifyInstance, hostId: string): RemoteHostClient {
   const row = getHostRow(app, hostId);
-  if (!row || hostId === LOCAL_HOST_ID) {
+  if (hostId === LOCAL_HOST_ID) {
     throw new Error(`Host ${hostId} is not a remote host`);
   }
+  // Issue #3721 — typed, so a caller can tell a deleted host (gone) from an
+  // unreachable one.
+  if (!row) throw new UnknownHostError(hostId);
 
   let hostMap = clientCache.get(app);
   if (!hostMap) {
