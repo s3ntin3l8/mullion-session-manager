@@ -53,23 +53,56 @@ function warmUp(page) {
   return warmed;
 }
 
-// Scenes that show a host with no devices. The demo seeds three device rows
-// (scripts/demo/seed.mjs) that the other device scenes need, so instead of
-// deleting them on the shared demo, this scene's page is answered an empty
-// list for the one request that fills the store's device list (GET
-// /api/devices, store/slices/devices.ts). visual-kit gives every scene its own
-// browser context and closes it afterwards, so nothing needs restoring and the
-// stub behaves the same on both sides of a check.
-const NO_DEVICES = new Set(["devices-empty"]);
+// GET answers stubbed in one scene's page, by scene and exact pathname, for
+// states the shared demo cannot be put in without breaking the other scenes
+// that read it. visual-kit gives every scene its own browser context and closes
+// it afterwards, so nothing needs restoring and a stub behaves the same on both
+// sides of a check.
+const STUBBED_GETS = {
+  // A host with no devices. The demo seeds three device rows
+  // (scripts/demo/seed.mjs) that the other device scenes need; GET
+  // /api/devices is the one request that fills the store's device list
+  // (store/slices/devices.ts).
+  "devices-empty": { "/api/devices": [] },
+  // Two hosts that can both pair a phone, in the pairing flow's Host picker
+  // (#3763). The demo's own answer has a picker too, but its second host, the
+  // seeded remote "mac-mini" (src/services/demo-fixtures.ts), never connects,
+  // so it is listed as unreachable and disabled. Here it is reachable, under
+  // its real id so the backend still knows it. The primary's name is fixed,
+  // not the machine's hostname, so the baseline does not depend on where it
+  // renders.
+  "devices-pair-hosts": {
+    "/api/devices/hosts": [
+      {
+        hostId: "local",
+        name: "workstation",
+        status: "ok",
+        deviceKinds: ["emulator", "physical"],
+        platforms: ["android"],
+      },
+      {
+        hostId: "5f0c7a2e-3b1d-4c8e-9a6f-2d4b8e1c7a90",
+        name: "mac-mini",
+        status: "ok",
+        deviceKinds: ["emulator", "physical"],
+        platforms: ["android", "ios"],
+      },
+    ],
+  },
+};
 
 export async function beforeScene({ context, page, scene, cfg }) {
-  if (NO_DEVICES.has(scene.name)) {
+  const stubs = STUBBED_GETS[scene.name];
+  if (stubs) {
     await page.route(
-      (url) => url.pathname === "/api/devices",
-      // GET only: POST to the same path creates a device (api/device.ts), and a
-      // bare fulfill would fake that too. Everything else goes to the demo.
+      (url) => Object.hasOwn(stubs, url.pathname),
+      // GET only: POST to the same path can create something (POST
+      // /api/devices creates a device, api/device.ts), and a bare fulfill
+      // would fake that too. Everything else goes to the demo.
       (route) =>
-        route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.fallback(),
+        route.request().method() === "GET"
+          ? route.fulfill({ json: stubs[new URL(route.request().url()).pathname] })
+          : route.fallback(),
     );
   }
   const demoUrl = cfg.demo.url;
