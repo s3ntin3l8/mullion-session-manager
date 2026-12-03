@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import path from "node:path";
 import {
   PathEscapeError,
+  __testing,
   isSafeAbsolutePath,
   resolveSymlinkTargetWithin,
   resolveWithin,
@@ -68,15 +69,14 @@ describe("resolveSymlinkTargetWithin", () => {
 
 // Issue #3691 — the absolute-path guard was written out nine times, byte for
 // byte, across the git services and the dock config; it now lives here once.
-// These tests pin the behaviour those nine copies had, so the extraction is
-// provably behaviour-preserving.
 //
-// The last one surprises people, so it is spelled out: the ".." clause is
-// UNREACHABLE for an absolute path. `normalize` resolves every ".." against
-// the root before the scan runs, and POSIX cannot escape the root, so an
-// absolute path never has a ".." segment left to find. That is the behaviour
-// the nine copies had and the shared guard still has; changing it is tracked
-// separately rather than smuggled into this move.
+// Issue #3724 — the extraction was behaviour-preserving, and the behaviour it
+// preserved had a ".." clause that could not fire: `normalize` resolves every
+// ".." against the root before the scan runs, and POSIX cannot escape the
+// root, so an absolute path never had a ".." segment left to find. The shared
+// guard now scans the RAW path, so the clause fires and
+// "/tmp/../etc/passwd" is rejected — which is what the guard's name, its
+// callers' comments and its error messages have always said.
 describe("isSafeAbsolutePath", () => {
   it("accepts an absolute path", () => {
     expect(isSafeAbsolutePath("/tmp/project")).toBe(true);
@@ -98,8 +98,38 @@ describe("isSafeAbsolutePath", () => {
     expect(isSafeAbsolutePath("../escape")).toBe(false);
   });
 
-  it("accepts an absolute path whose '..' segments normalize away", () => {
-    expect(isSafeAbsolutePath("/tmp/../etc/passwd")).toBe(true);
-    expect(isSafeAbsolutePath("/a/../../b")).toBe(true);
+  // Issue #3724 — the scan used to read `path.normalize(p)`, which resolves
+  // every ".." against the root before the scan runs, so an absolute path
+  // never had a ".." segment left to find and the clause was unreachable:
+  // "/tmp/../etc/passwd" was accepted while the guard's name, every caller's
+  // comment and the error message it produces all promised it was rejected.
+  // The scan now reads the raw path.
+  it("rejects an absolute path whose '..' segments normalize away", () => {
+    expect(isSafeAbsolutePath("/tmp/../etc/passwd")).toBe(false);
+    expect(isSafeAbsolutePath("/a/../../b")).toBe(false);
+    expect(isSafeAbsolutePath("/..")).toBe(false);
+    expect(isSafeAbsolutePath("/tmp/..")).toBe(false);
+  });
+
+  it("accepts an absolute path whose '..' is not a segment of its own", () => {
+    // "..hidden" is a file name, not a traversal segment.
+    expect(isSafeAbsolutePath("/tmp/..hidden/x")).toBe(true);
+    // A "." segment is not a traversal either.
+    expect(isSafeAbsolutePath("/tmp/./x")).toBe(true);
+  });
+
+  // The Windows arm of the separator split is only reachable on win32, and
+  // this file does not run there — so it is pinned here, against
+  // `path.win32`, where the guard's behaviour for a Windows path is the
+  // thing that matters: a path may spell its separators either way, and
+  // "C:/tmp/../etc" carries a ".." exactly as "C:\tmp\..\etc" does.
+  it("rejects a Windows path with a '..' segment, on any host", () => {
+    expect(__testing.isSafeAbsolutePathWith("C:\\tmp\\..\\etc", path.win32)).toBe(false);
+    expect(__testing.isSafeAbsolutePathWith("C:/tmp/../etc", path.win32)).toBe(false);
+  });
+
+  it("accepts a Windows path without a '..' segment, on any host", () => {
+    expect(__testing.isSafeAbsolutePathWith("C:\\tmp\\project", path.win32)).toBe(true);
+    expect(__testing.isSafeAbsolutePathWith("C:/tmp/project", path.win32)).toBe(true);
   });
 });
