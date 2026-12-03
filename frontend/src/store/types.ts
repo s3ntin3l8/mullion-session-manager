@@ -742,10 +742,7 @@ export type DeviceOrientation = "portrait" | "landscape";
 // drill-ins, but keeps a device's screen (#3748), which is also persisted so a
 // reload comes back to it. A union: each mode the view can show is a member.
 export type DevicesViewState =
-  | { mode: "list" }
-  | { mode: "pair" }
-  | { mode: "emulator" }
-  | { mode: "screen"; deviceId: number };
+  { mode: "list" } | { mode: "pair" } | { mode: "emulator" } | { mode: "screen"; deviceId: number };
 
 export interface UiSlice {
   // The full server-persisted preferences blob (Settings modal's "Everything
