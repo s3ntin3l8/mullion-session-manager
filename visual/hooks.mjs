@@ -53,7 +53,23 @@ function warmUp(page) {
   return warmed;
 }
 
-export async function beforeScene({ context, cfg }) {
+// Scenes that show a host with no devices. The demo seeds three device rows
+// (scripts/demo/seed.mjs) that the other device scenes need, so instead of
+// deleting them on the shared demo, this scene's page is answered an empty
+// list for the one request that fills the store's device list (GET
+// /api/devices, store/slices/devices.ts). visual-kit gives every scene its own
+// browser context and closes it afterwards, so nothing needs restoring and the
+// stub behaves the same on both sides of a check.
+const NO_DEVICES = new Set(["devices-empty"]);
+
+export async function beforeScene({ context, page, scene, cfg }) {
+  if (NO_DEVICES.has(scene.name)) {
+    await page.route(
+      (url) => url.pathname === "/api/devices",
+      (route) =>
+        route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.fallback(),
+    );
+  }
   const demoUrl = cfg.demo.url;
   // Writes land now, and the layout the last scene saved (an open pane, say) is
   // stored server-side, so every scene after it would start from that instead of

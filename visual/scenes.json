@@ -974,6 +974,31 @@
       }
     },
     {
+      "name": "devices-empty",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "baseline": true,
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": ".right-rail-btn[aria-label=\"Devices\"], .right-rail-btn[aria-label^=\"Devices, \"]"
+        },
+        {
+          "waitFor": "text=\"No devices yet. Pair your phone or create an emulator to see its screen here.\""
+        },
+        {
+          "waitFor": ".devices-empty >> role=button[name=\"Pair a phone\"]"
+        },
+        {
+          "waitFor": ".devices-empty >> role=button[name=\"Create an emulator\"]"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; } button[aria-label^=\"Notifications\"] .attention-badge { visibility: hidden !important; }"
+      }
+    },
+    {
       "name": "devices-pair",
       "path": "/",
       "tags": ["check", "audit"],
