@@ -414,20 +414,34 @@ pre-split merge-base ceiling:
 ceiling(file) = min(pin, size at the reference commit)
 ```
 
-Four test files are pinned today — `test/plugins/control-socket.test.ts` (627),
+Six test files are pinned today — `frontend/src/UnifiedBoard.test.tsx` (751),
+`test/plugins/control-socket.test.ts` (627), `test/routes/hosts.test.ts` (1,144),
 `test/routes/internal.test.ts` (616), `test/routes/sessions.test.ts` (394) and
-`test/services/task-reconciler.test.ts` (690) — and all four sit exactly at
+`test/services/task-reconciler.test.ts` (690) — and all six sit exactly at
 their pins.
 
 **F3 was the guardrail's next step, and it has been taken.** The
-baseline's `files` map has 46 entries — the guardrail's own split of them is
-11 production and 35 test — and its `pins` map has 4. Twenty-eight of the
+baseline's `files` map has 44 entries — the guardrail's own split of them is
+11 production and 33 test — and its `pins` map has 6. Twenty-eight of the
 `files` entries recorded a ceiling for a file that had since shrunk, and four
 of those had a recorded ceiling of 1,200 or more and were under the global
 ceiling altogether. The guardrail printed both lists itself. Lowering
 them was the ratchet turning over — the deliberate, reviewable act that lets
 the giants come down — and it was a change to one committed file
 ([#3728](https://github.com/s3ntin3l8/mullion-session-manager/pull/3728)).
+
+**And the four that fell under the ceiling altogether now sit in `pins`.** A
+file under the global limit is never compared against its recorded entry, so
+`frontend/src/api/types.ts` (903), `frontend/src/CommandPalette.tsx` (1,053),
+`frontend/src/UnifiedBoard.test.tsx` (751) and `test/routes/hosts.test.ts`
+(1,144) had lowered ceilings that only started to bite once a file crossed
+1,200 again. The two **test** files moved to `pins`, which is checked before
+that short-circuit: a split file keeps its post-split size, and the new suite
+goes in a sibling file (`frontend/src/unified-board/`,
+`test/routes/hosts-*.test.ts`). The two **production** files stayed in
+`files` — a pin refuses any growth, and these are live surfaces whose
+ordinary growth is the feature work itself
+([#3754](https://github.com/s3ntin3l8/mullion-session-manager/pull/3754)).
 
 **Guardrails this audit proposes for the findings above:**
 

@@ -213,7 +213,8 @@ branch) and the size recorded for it in `scripts/max-file-lines.baseline.json`.
 
 The baseline also carries a **`pins`** map, so a file split below the global
 limit can be pinned at its post-split size instead of keeping its pre-split
-merge-base ceiling. Four test files are pinned today.
+merge-base ceiling. Six test files are pinned today, one of them on the
+frontend (`frontend/src/UnifiedBoard.test.tsx`).
 
 **What the frontend's state suggests for the guardrail:**
 
