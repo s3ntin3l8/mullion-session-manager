@@ -99,7 +99,8 @@ export const DEVICE_PAIR_SCHEMA = {
   required: ["pairingAddress", "pairingCode"],
   properties: {
     pairingAddress: { type: "string", minLength: 1, maxLength: 256 },
-    pairingCode: { type: "string", minLength: 6, maxLength: 6 },
+    // 6: the typed code; 10: a QR pairing password (#3745).
+    pairingCode: { type: "string", minLength: 6, maxLength: 10 },
   },
 } as const;
 

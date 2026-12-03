@@ -81,6 +81,9 @@ export interface DeviceKindsResponse {
   /** Why a platform this host could run is not offered (#3510). Absent when
    * there is none, and from an agent that predates it. */
   unavailable?: DeviceUnavailable;
+  /** This host can pair a phone by QR code (#3745). Absent when it cannot,
+   * and from an agent that predates QR pairing. */
+  qrPairing?: boolean;
 }
 
 /** The device id a device socket names: the route's path param

@@ -9,7 +9,7 @@ import {
   SIMULATOR_CREATE_SCHEMA,
   DEVICE_TERMINATE_SCHEMA,
 } from "./internal-schemas.js";
-import { isValidDeviceAddress, isValidPairingCode } from "../services/device-address.js";
+import { isValidDeviceAddress, isValidPairingSecret } from "../services/device-address.js";
 import {
   iosSimulatorAvailable,
   physicalDeviceEnabled,
@@ -204,8 +204,10 @@ export function registerDeviceRoutes(app: FastifyInstance, rateLimit: { config: 
       if (!isValidDeviceAddress(pairingAddress)) {
         return reply.badRequest("pairingAddress must be host:port (e.g. 192.168.1.23:41234)");
       }
-      if (!isValidPairingCode(pairingCode)) {
-        return reply.badRequest("pairingCode must be the 6-digit code shown on the device");
+      if (!isValidPairingSecret(pairingCode)) {
+        return reply.badRequest(
+          "pairingCode must be the 6-digit code shown on the device, or a QR pairing password",
+        );
       }
       try {
         await app.device.pair(pairingAddress, pairingCode);

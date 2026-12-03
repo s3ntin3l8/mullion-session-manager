@@ -631,11 +631,14 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
         // closing the drawer left the detail selected, so reopening Tasks
         // landed on it again and only the Back chevron led to the list.
         selectedTaskId: null,
-        // The Devices view's pairing flow (#3744) survives a rail switch or a
-        // tier crossing, but not a close: a reopen lands on the list. A
-        // device's screen (#3748) is kept: closing the sidebar unmounts it,
-        // which closes its stream, and reopening comes back to that device.
-        ...(get().devicesView.mode === "pair" && { devicesView: { mode: "list" } as const }),
+        // The Devices view's add flows (pairing #3744, the emulator form #3749)
+        // survive a rail switch or a tier crossing, but not a close: a reopen
+        // lands on the list. A device's screen (#3748) is kept: closing the
+        // sidebar unmounts it, which closes its stream, and reopening comes
+        // back to that device.
+        ...((get().devicesView.mode === "pair" || get().devicesView.mode === "emulator") && {
+          devicesView: { mode: "list" } as const,
+        }),
         ...(leavingGithub ? { githubOpenPrByProject: {}, githubOpenIssueByProject: {} } : {}),
       });
     },

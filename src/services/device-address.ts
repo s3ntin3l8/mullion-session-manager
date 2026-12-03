@@ -25,3 +25,18 @@ const PAIRING_CODE_PATTERN = /^\d{6}$/;
 export function isValidPairingCode(code: unknown): code is string {
   return typeof code === "string" && PAIRING_CODE_PATTERN.test(code);
 }
+
+// The password a QR pairing session puts in its code (#3745): 10 letters and
+// digits. Never a `:` — `adb pair` frames it into `host:pair:<code>:<address>`.
+const QR_PAIRING_PASSWORD_PATTERN = /^[A-Za-z0-9]{10}$/;
+
+export function isValidQrPairingPassword(value: unknown): value is string {
+  return typeof value === "string" && QR_PAIRING_PASSWORD_PATTERN.test(value);
+}
+
+/** What an agent's `/internal/devices/pair` accepts: the 6-digit code a person
+ * types, or a QR session's password (the primary pairs an agent's phone with
+ * either). The public routes keep taking only the 6-digit code. */
+export function isValidPairingSecret(secret: unknown): secret is string {
+  return isValidPairingCode(secret) || isValidQrPairingPassword(secret);
+}

@@ -10,6 +10,8 @@ import type {
   DiscoveredDevice,
   IosSimulator,
   PairAndConnectBody,
+  QrPairingStartResponse,
+  QrPairingStatus,
   SimulatorCatalog,
 } from "./types.js";
 import type { CreateDeviceBody } from "../../../src/shared/types.js";
@@ -64,6 +66,21 @@ export const devicesApi = {
     request<Device>("/api/devices/pair-and-connect", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  // QR pairing (#3745): a session shows a code the phone scans; the server
+  // pairs and connects the phone that advertises it. `hostId` targets an
+  // agent host's adb server, as for pair-and-connect.
+  startQrPairing: (hostId?: string) =>
+    request<QrPairingStartResponse>("/api/devices/qr-pairing", {
+      method: "POST",
+      body: JSON.stringify(hostId && hostId !== LOCAL_HOST_ID ? { hostId } : {}),
+    }),
+  getQrPairing: (sessionId: string) =>
+    request<QrPairingStatus>(`/api/devices/qr-pairing/${encodeURIComponent(sessionId)}`),
+  cancelQrPairing: (sessionId: string) =>
+    request<void>(`/api/devices/qr-pairing/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
     }),
 
   // Stops the device but keeps its row (`status: "killed"`) so it can be

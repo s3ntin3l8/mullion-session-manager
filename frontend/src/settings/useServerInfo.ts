@@ -20,3 +20,13 @@ export function useServerInfo(): ServerInfo | null {
   }, []);
   return info;
 }
+
+// Whether this server can run emulators. Hidden only when the server
+// positively lists its device kinds and "emulator" is not among them (#1854:
+// a physical-only platform). An older server, one with the panel off (an
+// empty list), or info not loaded yet keeps emulators on. Settings → Devices
+// and the sidebar's ＋ menu (#3749) both ask this, so they never disagree.
+export function emulatorsOn(info: ServerInfo | null): boolean {
+  const kinds = info?.features.deviceKinds;
+  return !kinds?.length || kinds.includes("emulator");
+}

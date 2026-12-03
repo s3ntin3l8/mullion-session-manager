@@ -485,6 +485,74 @@
   gap: 4px;
   line-height: 1.45;
 }
+/* The Devices view's emulator form (DeviceCreateForm, compact; #3749): the
+   same create-modal fields and footer as the pairing flow, laid out the same. */
+.emulator-create-flow {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.emulator-create-flow .create-modal-body {
+  padding: 12px 0;
+  gap: 14px;
+  overflow: visible;
+}
+.emulator-create-flow .create-modal-footer {
+  position: sticky;
+  bottom: 0;
+  flex-wrap: wrap;
+  margin: 0 calc(-1 * var(--rs-pad-x, 12px));
+  padding: 10px var(--rs-pad-x, 12px);
+}
+.emulator-create-flow .create-modal-footer-hint {
+  flex-basis: 100%;
+}
+.emulator-create-flow .create-modal-cancel {
+  margin-left: auto;
+}
+/* The dropdowns span the field, as the text inputs do (the closed field's
+   own width is its longest option otherwise, short of its chevron). */
+.emulator-create-flow .settings-dropdown,
+.emulator-create-flow .settings-dropdown .ui-dropdown-field {
+  width: 100%;
+  min-width: 0;
+}
+.emulator-create-more {
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.71875rem;
+  color: var(--muted);
+}
+.emulator-create-more summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg);
+}
+.emulator-create-more-fields {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.emulator-create-show {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78125rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.emulator-create-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.emulator-create-link:hover {
+  text-decoration: underline;
+}
 /* A just-paired device's row, for a moment (DevicesSidebarView). */
 .sidebar-device-row.is-new {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
@@ -492,4 +560,87 @@
 }
 .devices-empty {
   padding-top: 24px;
+}
+
+/* ───────── Devices view: QR pairing (#3745) ───────── */
+.pair-device-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--seg);
+}
+.pair-device-tabs button {
+  flex: 1;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.pair-device-tabs button.active {
+  background: var(--sidebar-2);
+  color: var(--fg);
+  font-weight: 600;
+}
+.pair-device-tabs button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pair-device-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pair-device-qr-unavailable {
+  margin: 0;
+}
+.qr-pairing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+/* White behind the code in both themes: a phone scans dark on light. */
+.qr-pairing-frame {
+  width: min(100%, 232px);
+  padding: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  transition:
+    opacity 0.2s ease,
+    filter 0.2s ease;
+}
+.qr-pairing-frame.dim {
+  opacity: 0.35;
+}
+.qr-pairing-frame.blur {
+  filter: blur(6px);
+  opacity: 0.5;
+}
+.qr-pairing-code {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.qr-pairing-caption {
+  margin: 0;
+  text-align: center;
+}
+.qr-pairing-status {
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-align: center;
+}
+.qr-pairing-countdown {
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.qr-pairing-actions {
+  display: flex;
+  gap: 8px;
 }

@@ -493,10 +493,13 @@ on the phone the tab bar's More sheet opens it above the tab bar) listing every
 device row that still exists — active _and_ stopped. It is host-global, so it
 shows no project picker. It is the one place to add a device (#3744): its
 header's **＋ Add a device** menu offers **Pair a phone** (the pairing flow,
-inline in the view), **Create an emulator** and **Add an iOS simulator** (both
-open Settings → Devices for now), and its ⋯ menu has **Manage devices…**
-(Settings → Devices). With zero devices it shows an empty state with **Pair a
-phone** and **Create an emulator** buttons. If the first fetch of the list
+inline in the view), **Create an emulator** (the emulator form, inline too;
+#3749) and **Add an iOS simulator** (opens Settings → Devices), and its ⋯ menu
+has **Manage devices…** (Settings → Devices). When the server runs no
+emulators (`features.deviceKinds` lists kinds without `emulator`, the same
+`emulatorsOn` check Settings uses) the emulator entry is disabled and says
+"Emulators are off on this host". With zero devices it shows an empty state
+with **Pair a phone** and **Create an emulator** buttons. If the first fetch of the list
 fails, it says "Couldn't load devices." until a later poll succeeds.
 A row's status dot reflects its live state, a stopped row renders dimmed with
 a **Start** control (an active row gets **Stop** instead), and clicking the row
@@ -574,6 +577,27 @@ device which has since been stopped or deleted closes that panel instead of
 restarting the device as a side effect of a page load — reopening it from the
 Devices view (which lists stopped rows) starts it deliberately.
 
+Creating an emulator from the sidebar (#3749) is the same `DeviceCreateForm`
+Settings uses, in its `compact` layout, in the Devices view's `emulator` mode
+(← back to the list). An existing AVD is picked first; the picker's last option,
+**＋ New virtual device…**, adds the new AVD's name, system image and device
+profile, with RAM, SD card and data partition under a collapsed **More
+options**, and one **Create** then makes the AVD and the device from it. A
+device that fails after its AVD was made is retried on its own, without a
+second AVD. Creating boots the emulator (`POST /api/devices`); the view goes
+back to the list with the new row highlighted, and opens its screen when
+**Show its screen here** (on by default) is ticked. That goes through
+`actions.onOpenDevice`, like any device: a new emulator has no known
+orientation, so its screen shows in the view (#3748), and one already known
+to be landscape opens as a grid pane. The store puts a created or paired device in the list as soon
+as the API returns it, ahead of its follow-up list read: opening its screen at
+once would otherwise find the id missing from a loaded list, which the
+stale-screen rule (`useLeaveStaleDeviceScreen`) takes for a deleted device. Installing SDK system
+images, the emulator window and GPU settings, and iOS simulators stay in
+Settings → Devices: with no system image installed the form says so and links
+there. The demo instance (`MULLION_DEMO`) lists fixed AVD names
+(`DEMO_AVDS`), so the form has something to pick without an Android SDK.
+
 Pairing a phone (issue #1379, inline since #3744) happens in the Devices view,
 which swaps its list for `PairDeviceFlow.tsx` and shows a ← back to the list.
 The view's mode (`devicesView` in the UI store) is app-wide, so switching rail
@@ -592,13 +616,46 @@ pairs, connects and creates the device row in a single request. If nothing is
 found within ~3 s, a **Pair manually** form opens (scanning continues above
 it). This form is the fallback for networks mDNS can't reach, and it takes the
 pairing address, the device (connect) address and the code, since the endpoint
-needs both ports in manual mode. After a successful pairing the view returns to
+needs both ports in manual mode. After a successful pairing (by either tab) the view returns to
 its list, highlights the new row and opens the device's screen, except when the
 dashboard runs on the phone being paired (an Android browser at the phone
 layout tier): there the flow first says how to read the code (split screen, or
 switch apps), and the screen is not opened, since it would stream the phone
 into itself. The per-row **Edit address** button stays as
 the post-hoc override when Android rotates the connect port.
+
+**Pairing by QR code (issue #3745).** The flow has two tabs, **QR code** (first)
+and **Pairing code** (everything above). The QR tab starts a session with
+`POST /api/devices/qr-pairing` (`hostId` targets an agent host, as for
+pair-and-connect): the server makes up a service name (`mullion-` + 10
+characters) and a 10-character password and answers the code's payload,
+`WIFI:T:ADB;S:<service>;P:<password>;;`, plus the code itself as a matrix it
+encoded (`qrcode-generator`), so neither the dashboard nor the CLI needs an
+encoder and the payload, a credential, is never sent to a QR service. The tab
+draws it as SVG (dark on white with a quiet zone, in both themes) and polls
+`GET /api/devices/qr-pairing/:sessionId`: waiting (with a countdown; the code
+lasts 2 minutes), pairing (code dimmed, "Pairing <phone>…"), connected,
+expired (code blurred, **New code**) and failed (the reason, **New code**,
+**Use pairing code**). The phone scans the code from Wireless debugging →
+**Pair device with QR code**, then advertises `_adb-tls-pairing._tcp` under the
+code's service name; the session (`src/services/device-qr-pairing.ts`) reads
+the host's mDNS snapshot every second, pairs **only** the phone advertising its
+own service name (another phone in pairing mode is never touched), with the
+password, then connects that phone's `_adb-tls-connect._tcp` address (the same
+SRV hostname group, waited for up to 30 s after the pair) through
+pair-and-connect's own row claim. The password lives only in the session's
+memory: it is not logged, not in a status answer, an error or the device row,
+and is dropped once used or when the session ends. `DELETE` cancels a session;
+the tab does on Cancel, ←, a switch to the code tab, a host change or unmount.
+The code tab is selected first instead when the dashboard is the phone being
+paired (a phone cannot scan its own screen), and the flow falls back to it when
+the session cannot start: phone discovery is off on that host
+(`DEVICE_DISCOVERY_ENABLED`), or an agent that predates QR pairing (it reports
+`qrPairing` in `/internal/devices/kinds`; its `/internal/devices/pair` accepts
+the 10-character password as well as the 6-digit code). QR pairing needs mDNS
+to reach the phone; on a network where it cannot, use the code tab's **Pair
+manually** with both addresses. The CLI is `mullion device pair-qr`
+([`docs/cli.md`](cli.md)).
 
 **Reconnect prompt (issue #1380).** Android picks a new connect port every time
 Wireless debugging is toggled, which used to strand a paired phone until the
