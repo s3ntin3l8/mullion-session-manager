@@ -66,6 +66,8 @@ export async function beforeScene({ context, page, scene, cfg }) {
   if (NO_DEVICES.has(scene.name)) {
     await page.route(
       (url) => url.pathname === "/api/devices",
+      // GET only: POST to the same path creates a device (api/device.ts), and a
+      // bare fulfill would fake that too. Everything else goes to the demo.
       (route) =>
         route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.fallback(),
     );
