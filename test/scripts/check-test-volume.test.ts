@@ -755,43 +755,40 @@ describe("check-test-volume.mjs: the repository's own baseline", () => {
           { cause: err },
         );
       }
-      const families = (file: string): Map<string, number> =>
-        new Map(
+      const families = (file: string): Set<string> =>
+        new Set(
           (
             JSON.parse(fs.readFileSync(file, "utf8")).families as {
               dir: string;
               stem: string;
-              testCode: number;
             }[]
-          ).map((family) => [`${family.dir}/${family.stem}`, family.testCode]),
+          ).map((family) => `${family.dir}/${family.stem}`),
         );
       const fresh = families(regenerated);
       const committed = families(path.join(REPO_ROOT, "scripts", "test-volume.baseline.json"));
       // Compared as lists of names, so a drift names the families that
       // differ rather than two thirty-element arrays.
       //
-      // The recorded TEST count must not be below the tree's: a family whose
-      // tests outgrew its recording is one the guard's own "got worse" arm
-      // rejects — but only where a reference commit is available, and this
-      // assertion works in every checkout.
+      // Only the SET is asserted, and that is deliberately all this test can
+      // say without being stricter than the guard:
       //
-      // The recorded RATIO is deliberately not compared. A production-code
-      // shrink in a recorded family makes the recorded ratio fall below the
-      // tree's, and the guard absorbs exactly that with its reference commit
-      // (the shrink is the default branch's own, not the change's) — so
-      // comparing ratios here would make the test stricter than the guard it
-      // guards, which is the inversion this test had before.
+      //   - the recorded NUMBERS are not compared. A family's test code can
+      //     grow on the default branch — before this guard existed, or with a
+      //     baseline refresh — and the guard absorbs that with its reference
+      //     commit. Comparing numbers here would redden the suite for a
+      //     change the guard itself accepts, which is the inversion this
+      //     test had before;
+      //   - the recorded RATIO is not compared for the same reason, and a
+      //     production-code shrink in a recorded family moves it the other
+      //     way.
+      //
+      // The SET is what the guard enforces: a family that crosses the limit
+      // without being recorded is a new violation, and a recorded family that
+      // no longer violates the limit has to leave the baseline.
       expect({
-        notRecorded: [...fresh.keys()].filter((key) => !committed.has(key)).sort(),
-        recordedButGone: [...committed.keys()].filter((key) => !fresh.has(key)).sort(),
-        recordedTestsBelowTheTree: [...committed.keys()]
-          .filter((key) => fresh.has(key) && (committed.get(key) ?? 0) < (fresh.get(key) ?? 0))
-          .sort(),
-      }).toEqual({
-        notRecorded: [],
-        recordedButGone: [],
-        recordedTestsBelowTheTree: [],
-      });
+        notRecorded: [...fresh].filter((key) => !committed.has(key)).sort(),
+        recordedButGone: [...committed].filter((key) => !fresh.has(key)).sort(),
+      }).toEqual({ notRecorded: [], recordedButGone: [] });
     } finally {
       fs.rmSync(regenerated, { force: true });
     }
