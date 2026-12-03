@@ -229,7 +229,7 @@ merge-base ceiling. Four test files are pinned today.
   mirrored ones. Six frontend families are recorded in
   `scripts/test-volume.baseline.json` — the widest is
   `frontend/src/dock/DockMonitor`, 3,096 test code lines against a 385-line
-  component (8.04×), the same file F1 names as the tree's clearest case.
+  component (8.04×), the file F1 names as the sharpest case in the frontend.
 
 - **The ratchet parks files just under the ceiling, and that is the point.**
   Six production files now sit in the 1,000–1,249 band, and the largest is
@@ -254,6 +254,10 @@ node scripts/audit-loc.mjs --json
 
 # the guardrail on its own, including the list of ceilings to lower
 node scripts/check-max-file-lines.mjs
+
+# the volume guardrail on its own: the module families whose test code
+# outgrows their production code, and the ratio each is frozen at
+node scripts/check-test-volume.mjs
 
 # the guardrails the 2026-10 audit left behind
 node scripts/check-import-boundaries.mjs

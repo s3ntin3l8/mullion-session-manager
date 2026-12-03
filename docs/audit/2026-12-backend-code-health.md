@@ -478,6 +478,10 @@ node scripts/audit-loc.mjs --json
 # the guardrail on its own, including the list of ceilings to lower
 node scripts/check-max-file-lines.mjs
 
+# the volume guardrail on its own: the module families whose test code
+# outgrows their production code, and the ratio each is frozen at
+node scripts/check-test-volume.mjs
+
 # the guardrails the 2026-10 audit left behind
 node scripts/check-import-boundaries.mjs
 node scripts/check-shared-type-twins.mjs
