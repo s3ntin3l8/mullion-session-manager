@@ -94,9 +94,10 @@ The check is the slowest thing in the pipeline, and CI renders every scene
 tagged `check` on each push anyway, so a local run is for the screens you
 changed. A scene without the `check` tag (`audit`-only) is never rendered in
 CI, and `make visual-check` refuses it too (it only selects `check` scenes):
-if you touched one, render it with `make screenshots-audit AUDIT=<slug>`
-(this tree only, no before/after) and look at the shots it writes under
-`docs/audit/assets/<slug>/`.
+if you touched one, render it with
+`make screenshots-audit AUDIT=YYYY-MM-<scope>-<topic>` (this tree only, no
+before/after; it captures every `audit` scene, not just yours) and look at
+your scene's shots under `docs/audit/assets/<that AUDIT value>/`.
 
 - Run `make visual-check ROUTES=<scenes>` with the scenes the issue's
   **Visual expectations** names (plus the ones sharing a component you
