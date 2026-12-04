@@ -436,7 +436,7 @@ export async function internalRoutes(app: FastifyInstance) {
   // this agent's own loopback, not a DB read (this agent has no DB; see
   // src/app.ts's MULLION_ROLE === "agent" branch). The primary already holds
   // the project row and resolves devServerUrl into a port + scheme itself
-  // (src/routes/projects.ts), forwarding only those — never the full URL or
+  // (src/routes/projects-dev-status.ts), forwarding only those — never the full URL or
   // host — same trust rule preview-proxy.ts's own remote dispatch follows
   // (src/db/schema.ts's projects table comment: "only the port is forwarded,
   // never the host"). A caller-supplied hostname here would turn this route
