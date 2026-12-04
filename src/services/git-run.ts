@@ -91,6 +91,7 @@ export interface GitInvocation {
   /**
    * Re-run a call that failed on a lock another git process holds (see
    * isLockError) after each of these pauses, in order. Absent: no retry.
+   * Reads stderr, so it needs `capture: "stdout+stderr"` (the default).
    */
   lockRetryDelaysMs?: readonly number[];
 }

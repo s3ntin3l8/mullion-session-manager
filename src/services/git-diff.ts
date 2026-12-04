@@ -2,7 +2,7 @@ import { spawn as spawnChild, spawnSync } from "node:child_process";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
 import { isGitRepo } from "./git-status.js";
-import { runGitStdout } from "./git-run.js";
+import { GIT_KILL_ESCALATION_MS, runGitStdout } from "./git-run.js";
 // GitDiffStats now physically lives in src/shared/types.ts (hand-mirrored
 // 1:1 on the frontend — see frontend/src/api.ts's own re-export).
 // Re-exported below so every existing backend importer of this module keeps
@@ -30,9 +30,6 @@ export type { GitDiffStats };
 // uses as a rough "how much has changed" glance.
 
 const GIT_TIMEOUT_MS = 5_000;
-// B9 — runDiffProcess's own SIGTERM-then-SIGKILL grace period, the same
-// value as git-run.ts's GIT_KILL_ESCALATION_MS (see there for the rationale).
-const KILL_ESCALATION_MS = 2_000;
 
 /** Runs `git -C <cwd> diff [baseRef]...HEAD --numstat`. When `baseRef` is provided, diffs the branch's work vs that base
  * (e.g. `origin/main`) instead of vs HEAD alone (uncommitted changes only).
@@ -294,7 +291,7 @@ function runDiffProcess(args: string[]): Promise<{ out: string | null; code: num
         if (child.exitCode === null && child.signalCode === null) {
           child.kill("SIGKILL");
         }
-      }, KILL_ESCALATION_MS);
+      }, GIT_KILL_ESCALATION_MS);
     };
 
     const finish = (out: string | null, code: number | null) => {
