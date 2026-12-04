@@ -5,11 +5,14 @@
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
   createProject,
+  createSession,
   mockSpawnModule,
   opencodeTransferMock,
   setupSessionsRouteLifecycle,
-  waitUntil,
+  waitForAlive,
 } from "../helpers/sessions-routes.js";
+import { GET, PATCH, DELETE } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { sessions } from "../../src/db/schema.js";
@@ -41,43 +44,54 @@ vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await im
 // doc comments in test/helpers/sessions-routes.ts.
 vi.mock("../../src/services/opencode-session-transfer.js", () => opencodeTransferMock());
 
-const { buildApp } = await import("../../src/app.js");
-
 // This suite's own database, reset between tests — no test in this file can
 // see another's rows, and no mock state leaks from one test into the next
 // (see test/helpers/sessions-routes.ts).
 setupSessionsRouteLifecycle("delete-rename");
 
+type App = Awaited<ReturnType<typeof buildTestApp>>;
+
+async function setup() {
+  const app = await buildTestApp();
+  return { app, projectId: await createProject(app) };
+}
+
+const insertExited = (app: App, projectId: number) =>
+  app.db
+    .insert(sessions)
+    .values({ projectId, command: "bash", status: "exited" })
+    .returning()
+    .get();
+
+const rename = (app: App, id: number, name: string) => PATCH(app, `/api/sessions/${id}`, { name });
+
+const createDockStack = (app: App, projectId: number) =>
+  createSession(app, projectId, {
+    command: "docker compose up",
+    kind: "dock",
+    name: "docker-stack:demo",
+  });
+
 describe("sessions route: deleting and renaming a session", () => {
   describe("DELETE /api/sessions/:id audit log", () => {
     async function withInfoSpy(
-      run: (
-        app: Awaited<ReturnType<typeof buildApp>>,
-        info: ReturnType<typeof vi.spyOn>,
-      ) => Promise<void>,
+      run: (app: App, info: ReturnType<typeof vi.spyOn>) => Promise<void>,
     ) {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const info = vi.spyOn(app.log, "info");
       try {
         await run(app, info);
       } finally {
         info.mockRestore();
-        await app.close();
       }
     }
 
     it("records the caller before and the outcome after the kill", async () => {
       await withInfoSpy(async (app, info) => {
-        const projectId = await createProject(app);
-        const row = app.db
-          .insert(sessions)
-          .values({ projectId, command: "bash", status: "exited" })
-          .returning()
-          .get();
-        const res = await app.inject({
-          method: "DELETE",
-          url: `/api/sessions/${row.id}`,
-          headers: { "user-agent": "vitest-ua", referer: "http://x/ui" },
+        const row = insertExited(app, await createProject(app));
+        const res = await DELETE(app, `/api/sessions/${row.id}`, undefined, {
+          "user-agent": "vitest-ua",
+          referer: "http://x/ui",
         });
         expect(res.statusCode).toBe(204);
         expect(info).toHaveBeenCalledWith(
@@ -102,10 +116,8 @@ describe("sessions route: deleting and renaming a session", () => {
         // Same length as the real token, so the timingSafeEqual branch runs.
         const forgedToken = "0".repeat(CONTROL_SOCKET_VIA_TOKEN.length);
         for (const forged of ["control-socket", forgedToken]) {
-          const res = await app.inject({
-            method: "DELETE",
-            url: "/api/sessions/999998",
-            headers: { [CONTROL_SOCKET_VIA_HEADER]: forged },
+          const res = await DELETE(app, "/api/sessions/999998", undefined, {
+            [CONTROL_SOCKET_VIA_HEADER]: forged,
           });
           expect(res.statusCode).toBe(404);
         }
@@ -122,10 +134,8 @@ describe("sessions route: deleting and renaming a session", () => {
 
     it("tags a request carrying the real token and records a miss as found:false", async () => {
       await withInfoSpy(async (app, info) => {
-        const res = await app.inject({
-          method: "DELETE",
-          url: "/api/sessions/999999",
-          headers: { [CONTROL_SOCKET_VIA_HEADER]: CONTROL_SOCKET_VIA_TOKEN },
+        const res = await DELETE(app, "/api/sessions/999999", undefined, {
+          [CONTROL_SOCKET_VIA_HEADER]: CONTROL_SOCKET_VIA_TOKEN,
         });
         expect(res.statusCode).toBe(404);
         expect(info).toHaveBeenCalledWith(
@@ -137,100 +147,52 @@ describe("sessions route: deleting and renaming a session", () => {
   });
 
   it("DELETE on an exited session dismisses it (status becomes killed)", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
-    const row = app.db
-      .insert(sessions)
-      .values({ projectId, command: "bash", status: "exited" })
-      .returning()
-      .get();
+    const { app, projectId } = await setup();
+    const row = insertExited(app, projectId);
 
-    const res = await app.inject({ method: "DELETE", url: `/api/sessions/${row.id}` });
-    expect(res.statusCode).toBe(204);
+    expect((await DELETE(app, `/api/sessions/${row.id}`)).statusCode).toBe(204);
     const after = app.db.select().from(sessions).where(eq(sessions.id, row.id)).get();
     expect(after?.status).toBe("killed");
-
-    await app.close();
   });
 
   it("rejects an invalid status querystring value", async () => {
-    const app = await buildApp();
-    const res = await app.inject({ method: "GET", url: "/api/sessions?status=bogus" });
-    expect(res.statusCode).toBe(400);
-    await app.close();
+    const app = await buildTestApp();
+    expect((await GET(app, "/api/sessions?status=bogus")).statusCode).toBe(400);
   });
 
   it("rejects an invalid kind in the create body", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash", kind: "bogus" },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
+    const { app, projectId } = await setup();
+    expect((await createSession(app, projectId, { kind: "bogus" })).statusCode).toBe(400);
   });
 
   it("defaults cwd to null (falls back to the project's cwd) when omitted", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
-
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash" },
-    });
-    expect(created.json().cwd).toBeNull();
-
-    await app.close();
+    const { app, projectId } = await setup();
+    expect((await createSession(app, projectId)).json().cwd).toBeNull();
   });
 
   it("rejects creating a session for an unknown project", async () => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: 999999, command: "bash" },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
+    const app = await buildTestApp();
+    expect((await createSession(app, 999999)).statusCode).toBe(400);
   });
 
   it("renames a session and locks the name against live OSC title updates (issue #69)", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash" },
-    });
-    const sessionId = created.json().id;
+    const { app, projectId } = await setup();
+    const created = await createSession(app, projectId);
     expect(created.json().nameLocked).toBe(false);
 
-    const renamed = await app.inject({
-      method: "PATCH",
-      url: `/api/sessions/${sessionId}`,
-      payload: { name: "my shell" },
-    });
+    const renamed = await rename(app, created.json().id, "my shell");
     expect(renamed.statusCode).toBe(200);
     expect(renamed.json().name).toBe("my shell");
     expect(renamed.json().nameLocked).toBe(true);
-
-    await app.close();
   });
 
   it("leaves nameLocked false for a launch-time name (e.g. CommandPalette's name pattern), unlike an explicit rename (issue #69)", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "claude", name: "claude · my-project" },
+    const { app, projectId } = await setup();
+    const created = await createSession(app, projectId, {
+      command: "claude",
+      name: "claude · my-project",
     });
     expect(created.json()).toMatchObject({ name: "claude · my-project", nameLocked: false });
-
-    await app.close();
   });
 
   // #9 — settable at creation time, not just via a later PATCH: a caller
@@ -240,27 +202,17 @@ describe("sessions route: deleting and renaming a session", () => {
   // start. Task Master's own worker/review spawns are the first real
   // caller of this (task-claim.ts/task-reconciler.ts).
   it("persists nameLocked: true when explicitly passed at creation", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash", name: "Task #7 · worker", nameLocked: true },
+    const { app, projectId } = await setup();
+    const created = await createSession(app, projectId, {
+      name: "Task #7 · worker",
+      nameLocked: true,
     });
     expect(created.json()).toMatchObject({ name: "Task #7 · worker", nameLocked: true });
-
-    await app.close();
   });
 
   it("404s renaming an unknown session", async () => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: "PATCH",
-      url: "/api/sessions/999999",
-      payload: { name: "x" },
-    });
-    expect(res.statusCode).toBe(404);
-    await app.close();
+    const app = await buildTestApp();
+    expect((await rename(app, 999999, "x")).statusCode).toBe(404);
   });
 
   // Issue #1255 — #1223's sessions_stack_identity_unique index
@@ -274,52 +226,26 @@ describe("sessions route: deleting and renaming a session", () => {
   // a cross-project rename onto the same name is an ordinary, unrelated
   // 200.
   it("409s renaming an active dock session onto an already-active docker-stack:<x> name in the same project (#1255)", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
+    const { app, projectId } = await setup();
 
-    const existing = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: {
-        projectId,
-        command: "docker compose up",
-        kind: "dock",
-        name: "docker-stack:demo",
-      },
-    });
-    expect(existing.statusCode).toBe(201);
+    expect((await createDockStack(app, projectId)).statusCode).toBe(201);
 
-    const other = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: {
-        projectId,
-        command: "docker compose logs -f api",
-        kind: "dock",
-        name: "docker-logs:api",
-      },
+    const other = await createSession(app, projectId, {
+      command: "docker compose logs -f api",
+      kind: "dock",
+      name: "docker-logs:api",
     });
     const otherId = other.json().id as number;
 
-    const renamed = await app.inject({
-      method: "PATCH",
-      url: `/api/sessions/${otherId}`,
-      payload: { name: "docker-stack:demo" },
-    });
-    expect(renamed.statusCode).toBe(409);
+    expect((await rename(app, otherId, "docker-stack:demo")).statusCode).toBe(409);
 
     // Neither row was corrupted by the failed rename.
-    const list = await app.inject({
-      method: "GET",
-      url: `/api/sessions?projectId=${projectId}`,
-    });
+    const list = await GET(app, `/api/sessions?projectId=${projectId}`);
     const rows = list.json() as Array<{ id: number; name: string; nameLocked: boolean }>;
     const otherRow = rows.find((s) => s.id === otherId);
     expect(otherRow?.name).toBe("docker-logs:api");
     expect(otherRow?.nameLocked).toBe(false);
     expect(rows.filter((s) => s.name === "docker-stack:demo")).toHaveLength(1);
-
-    await app.close();
   });
 
   // Same collision, but the second session isn't `kind: "dock"` at all —
@@ -327,60 +253,26 @@ describe("sessions route: deleting and renaming a session", () => {
   // must succeed as an ordinary rename; the catch must not over-trigger on
   // an unrelated session kind.
   it("an ordinary rename that happens to collide only by name, on a non-dock session, still succeeds", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
+    const { app, projectId } = await setup();
 
-    await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: {
-        projectId,
-        command: "docker compose up",
-        kind: "dock",
-        name: "docker-stack:demo",
-      },
-    });
+    await createDockStack(app, projectId);
+    const terminalId = (await createSession(app, projectId)).json().id as number;
 
-    const terminal = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash" },
-    });
-    const terminalId = terminal.json().id as number;
-
-    const renamed = await app.inject({
-      method: "PATCH",
-      url: `/api/sessions/${terminalId}`,
-      payload: { name: "docker-stack:demo" },
-    });
+    const renamed = await rename(app, terminalId, "docker-stack:demo");
     expect(renamed.statusCode).toBe(200);
     expect(renamed.json().name).toBe("docker-stack:demo");
-
-    await app.close();
   });
 
   it("kills a session: marks it killed and stops reporting alive", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash" },
-    });
-    const sessionId = created.json().id;
-    await waitUntil(async () => {
-      const list = await app.inject({ method: "GET", url: `/api/sessions?projectId=${projectId}` });
-      return list.json()[0]?.alive === true;
-    });
+    const { app, projectId } = await setup();
+    const sessionId = (await createSession(app, projectId)).json().id;
+    await waitForAlive(app, projectId);
 
-    const killed = await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` });
-    expect(killed.statusCode).toBe(204);
+    expect((await DELETE(app, `/api/sessions/${sessionId}`)).statusCode).toBe(204);
 
-    const list = await app.inject({ method: "GET", url: `/api/sessions?projectId=${projectId}` });
+    const list = await GET(app, `/api/sessions?projectId=${projectId}`);
     expect(list.json()).toEqual([
       expect.objectContaining({ id: sessionId, status: "killed", alive: false }),
     ]);
-
-    await app.close();
   });
 });

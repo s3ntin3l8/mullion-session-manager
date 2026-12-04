@@ -1,13 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
 import { eq, ne } from "drizzle-orm";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { POST } from "../helpers/inject.js";
 
 // Never lets a real systemd-run fire (#1137): node-pty and node:child_process's
 // spawn are faked, and every resolveBackend() call is replaced with a fake
@@ -20,7 +18,6 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const { createSessionRecord } = await import("../../src/services/session-lifecycle.js");
 const { HostRequestError } = await import("../../src/services/remote-host-errors.js");
@@ -29,7 +26,6 @@ const { HostRequestError } = await import("../../src/services/remote-host-errors
 // Unlike automatic placement, a target is a hard requirement: when nothing
 // eligible matches it is refused, never silently sent to the project's host.
 
-const tmpDb = path.join(os.tmpdir(), `launch-host-target-${process.pid}.db`);
 const LOCAL_CWD = "/tmp/proj";
 const REMOTE_CWD = "/Users/dev/proj";
 const WT = "/Users/dev/proj/.mullion-worktrees/session-1";
@@ -37,16 +33,12 @@ const WT = "/Users/dev/proj/.mullion-worktrees/session-1";
 describe("launcher host target: placement:auto and targetHostId (issue #2237)", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
 
+  // test/setup.ts gives this file its own temporary database.
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     app = await buildApp();
   });
   afterAll(async () => {
     await app.close();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -76,15 +68,11 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
    * with a capacity reading, and — unless `mapped: false` — mapped for it.
    */
   async function setup(options: { mapped?: boolean; platform?: string } = {}) {
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: `p-${Math.random()}`,
-        cwd: LOCAL_CWD,
-      },
+    const project = await POST(app, "/api/projects", {
+      allowDuplicate: true,
+      createDir: true,
+      name: `p-${Math.random()}`,
+      cwd: LOCAL_CWD,
     });
     const projectId = project.json().id as number;
 
@@ -124,11 +112,7 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
 
   it("POST placement:auto applies Auto to one launch and leaves the project's stored mode alone (issue #2237)", async () => {
     const { projectId } = await setup();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash", placement: "auto" },
-    });
+    const res = await POST(app, "/api/sessions", { projectId, command: "bash", placement: "auto" });
     expect(res.statusCode).toBe(201);
     expect(res.json().placementReason).not.toMatch(/^pinned to/);
     const [project] = app.db.select().from(projects).where(eq(projects.id, projectId)).all();
@@ -138,10 +122,11 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
   it("POST placement:auto is mutually exclusive with targetHostId/targetPlatform (issue #2237)", async () => {
     const { projectId, hostId } = await setup();
     for (const extra of [{ targetHostId: hostId }, { targetPlatform: "darwin" }]) {
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", placement: "auto", ...extra },
+      const res = await POST(app, "/api/sessions", {
+        projectId,
+        command: "bash",
+        placement: "auto",
+        ...extra,
       });
       expect(res.statusCode).toBe(400);
     }
@@ -165,10 +150,11 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
   it("forwards the creating dashboard's palette in a remote-placed session's spawn (#2857)", async () => {
     const { projectId, hostId, backend } = await setup();
     const palette = { foreground: "#1d1d1d", background: "#f2f2f2", cursor: "#1d1d1d" };
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash", targetHostId: hostId, palette },
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "bash",
+      targetHostId: hostId,
+      palette,
     });
     expect(res.statusCode).toBe(201);
     expect(backend.spawn).toHaveBeenCalledWith(expect.objectContaining({ palette }));
@@ -176,11 +162,7 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
 
   it("sends no palette in the spawn when the request carried none (#2857)", async () => {
     const { projectId, hostId, backend } = await setup();
-    await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash", targetHostId: hostId },
-    });
+    await POST(app, "/api/sessions", { projectId, command: "bash", targetHostId: hostId });
     // The wire shape (what the agent receives), not whether the key is present.
     const body = JSON.parse(JSON.stringify(backend.spawn.mock.calls[0]![0]));
     expect(body).not.toHaveProperty("palette");
@@ -198,16 +180,12 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
         JSON.stringify({ message: "master bootstrap failed: cwd does not exist: /home/x/proj" }),
       ),
     );
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: {
-        projectId,
-        command: "make dev",
-        kind: "dock",
-        dockControlId: "dev",
-        targetHostId: hostId,
-      },
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "make dev",
+      kind: "dock",
+      dockControlId: "dev",
+      targetHostId: hostId,
     });
     expect(res.statusCode).toBe(502);
     expect(res.json().message).toBe(
@@ -219,10 +197,10 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
   it("a launch that fails for another reason still names it (#3557)", async () => {
     const { projectId, hostId, backend } = await setup();
     backend.spawn.mockRejectedValue(new Error("dtach is not installed"));
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash", targetHostId: hostId },
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "bash",
+      targetHostId: hostId,
     });
     expect(res.statusCode).toBe(502);
     expect(res.json().message).toBe("dtach is not installed");
@@ -230,10 +208,10 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
 
   it("POST targetHostId for a host with no path for the project is a 409 (issue #2237)", async () => {
     const { projectId, hostId } = await setup({ mapped: false });
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash", targetHostId: hostId },
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "bash",
+      targetHostId: hostId,
     });
     expect(res.statusCode).toBe(409);
   });
@@ -241,10 +219,10 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
   it("an auto project's explicit own-host targetHostId lands on that host (issue #2237)", async () => {
     const { projectId } = await setup();
     app.db.update(projects).set({ placement: "auto" }).where(eq(projects.id, projectId)).run();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash", targetHostId: "local" },
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "bash",
+      targetHostId: "local",
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().hostId).toBe("local");
@@ -252,11 +230,7 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
 
   it("an absent placement uses project.placement; a pinned project never auto-places (issue #2250)", async () => {
     const { projectId } = await setup();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash" },
-    });
+    const res = await POST(app, "/api/sessions", { projectId, command: "bash" });
     expect(res.statusCode).toBe(201);
     expect(res.json().hostId).toBe("local");
     expect(res.json().placementReason).toMatch(/^pinned to/);
@@ -269,11 +243,7 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
       .set({ placement: "auto" })
       .where(eq(projects.id, other.projectId))
       .run();
-    const auto = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: other.projectId, command: "bash" },
-    });
+    const auto = await POST(app, "/api/sessions", { projectId: other.projectId, command: "bash" });
     expect(auto.statusCode).toBe(201);
     expect(auto.json().placementReason).not.toMatch(/^pinned to/);
   });

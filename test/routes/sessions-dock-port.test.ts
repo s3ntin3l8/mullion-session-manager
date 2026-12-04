@@ -10,6 +10,7 @@ import net from "node:net";
 import type { AddressInfo } from "node:net";
 import type * as ChildProcess from "node:child_process";
 import type * as RemoteHostClientModule from "../../src/services/remote-host-client.js";
+import { GET, PATCH, POST } from "../helpers/inject.js";
 
 // Issue #2069 — POST /api/sessions refuses a dock session whose control's
 // port is already bound. Same fakes as test/helpers/sessions-routes.ts: no real PTY or
@@ -42,13 +43,10 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
 });
 
 const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
 const { projects, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { checkDockPortConflict } = await import("../../src/services/dock-port-check.js");
 const { LOCAL_HOST_ID } = await import("../../src/services/host-registry.js");
-
-const tmpDb = path.join(os.tmpdir(), `sessions-dock-port-${process.pid}.db`);
 
 function listen(): Promise<net.Server> {
   return new Promise((resolve) => {
@@ -62,21 +60,22 @@ describe("POST /api/sessions — dock port conflict", () => {
   const servers: net.Server[] = [];
   let app: Awaited<ReturnType<typeof buildApp>>;
 
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
+  // test/setup.ts gives this file its own temporary database.
   beforeAll(async () => {
     app = await buildApp();
   });
   afterAll(async () => {
     await app.close();
     for (const s of servers) s.close();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
     fs.rmSync(cwd, { recursive: true, force: true });
-    delete process.env.DATABASE_URL;
   });
+
+  /** A port held by a live listener for the rest of this file. */
+  async function boundPort(): Promise<number> {
+    const server = await listen();
+    servers.push(server);
+    return (server.address() as AddressInfo).port;
+  }
 
   function writeDock(controls: unknown[]) {
     fs.mkdirSync(path.join(cwd, ".crs"), { recursive: true });
@@ -84,34 +83,28 @@ describe("POST /api/sessions — dock port conflict", () => {
   }
 
   async function projectFor(devServerUrl?: string) {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: `p-${Math.random()}`, cwd },
+    const res = await POST(app, "/api/projects", {
+      allowDuplicate: true,
+      name: `p-${Math.random()}`,
+      cwd,
     });
     const id = res.json().id as number;
     if (devServerUrl) {
-      const patched = await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${id}`,
-        payload: { devServerUrl },
-      });
+      const patched = await PATCH(app, `/api/projects/${id}`, { devServerUrl });
       expect(patched.statusCode).toBe(200);
     }
     return id;
   }
 
   it("409s port_in_use for a control whose port is bound by another process, without spawning", async () => {
-    const server = await listen();
-    servers.push(server);
-    const port = (server.address() as AddressInfo).port;
+    const port = await boundPort();
     writeDock([{ id: "dev", title: "Dev", command: "npm run dev", port }]);
     const projectId = await projectFor();
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "npm run dev", kind: "dock" },
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "npm run dev",
+      kind: "dock",
     });
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({
@@ -120,7 +113,7 @@ describe("POST /api/sessions — dock port conflict", () => {
       message: `Port ${port} is in use by another process`,
     });
     expect(res.json().holderSessionId).toBeUndefined();
-    const list = await app.inject({ method: "GET", url: `/api/sessions?projectId=${projectId}` });
+    const list = await GET(app, `/api/sessions?projectId=${projectId}`);
     expect(list.json()).toEqual([]);
   });
 
@@ -131,65 +124,55 @@ describe("POST /api/sessions — dock port conflict", () => {
     writeDock([{ id: "dev", title: "Dev", command: "npm run dev", port }]);
     const projectId = await projectFor();
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "npm run dev", kind: "dock" },
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "npm run dev",
+      kind: "dock",
     });
     expect(res.statusCode).toBe(201);
   });
 
   it("does not probe for a terminal-kind session or a command that is no dock control", async () => {
-    const server = await listen();
-    servers.push(server);
-    const port = (server.address() as AddressInfo).port;
+    const port = await boundPort();
     writeDock([{ id: "dev", title: "Dev", command: "npm run dev", port }]);
     const projectId = await projectFor();
 
-    const terminal = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "npm run dev" },
-    });
+    const terminal = await POST(app, "/api/sessions", { projectId, command: "npm run dev" });
     expect(terminal.statusCode).toBe(201);
-    const other = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "tail -f log", kind: "dock" },
+    const other = await POST(app, "/api/sessions", {
+      projectId,
+      command: "tail -f log",
+      kind: "dock",
     });
     expect(other.statusCode).toBe(201);
   });
 
   it("falls back to a bare-port devServerUrl for the project's only control", async () => {
-    const server = await listen();
-    servers.push(server);
-    const port = (server.address() as AddressInfo).port;
+    const port = await boundPort();
     writeDock([{ id: "dev", title: "Dev", command: "npm run dev" }]);
     const projectId = await projectFor(String(port));
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "npm run dev", kind: "dock" },
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "npm run dev",
+      kind: "dock",
     });
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "port_in_use", port });
   });
 
   it("does not apply the devServerUrl fallback to a non-dev control among several", async () => {
-    const server = await listen();
-    servers.push(server);
-    const port = (server.address() as AddressInfo).port;
+    const port = await boundPort();
     writeDock([
       { id: "dev", title: "Dev", command: "npm run dev" },
       { id: "logs", title: "Logs", command: "tail -f log" },
     ]);
     const projectId = await projectFor(String(port));
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "tail -f log", kind: "dock" },
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "tail -f log",
+      kind: "dock",
     });
     expect(res.statusCode).toBe(201);
   });
@@ -213,9 +196,7 @@ describe("POST /api/sessions — dock port conflict", () => {
     }
 
     it("reads the local checkout's dock config, not the remote path", async () => {
-      const server = await listen();
-      servers.push(server);
-      const port = (server.address() as AddressInfo).port;
+      const port = await boundPort();
       fs.mkdirSync(path.join(localCheckout, ".crs"), { recursive: true });
       fs.writeFileSync(
         path.join(localCheckout, ".crs", "dock.json"),
@@ -227,9 +208,7 @@ describe("POST /api/sessions — dock port conflict", () => {
     });
 
     it("skips the probe when the project has no checkout on the local host", async () => {
-      const server = await listen();
-      servers.push(server);
-      const port = (server.address() as AddressInfo).port;
+      const port = await boundPort();
       writeDock([{ id: "dev", title: "Dev", command: "npm run dev", port }]);
       const id = await remoteProject(null);
       expect(await checkDockPortConflict(app, id, "npm run dev", LOCAL_HOST_ID)).toBeNull();
@@ -250,10 +229,10 @@ describe("POST /api/sessions — dock port conflict", () => {
     it("409s port_in_use when the agent reports the port taken", async () => {
       const id = await remoteProject();
       remoteDock.dockPortCheck.mockResolvedValueOnce({ port: 5173 });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId: id, command: "npm run dev", kind: "dock" },
+      const res = await POST(app, "/api/sessions", {
+        projectId: id,
+        command: "npm run dev",
+        kind: "dock",
       });
       expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({

@@ -5,10 +5,13 @@
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
   createProject,
+  createSession,
   mockSpawnModule,
   opencodeTransferMock,
   setupSessionsRouteLifecycle,
 } from "../helpers/sessions-routes.js";
+import { GET, PATCH, DELETE } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 import { describe, expect, it, vi } from "vitest";
 // Session creation spawns real OS processes (systemd-run, dtach) via
 // PtyManager — faked here the same way as test/helpers/pty-manager-harness.ts,
@@ -34,12 +37,40 @@ vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await im
 // doc comments in test/helpers/sessions-routes.ts.
 vi.mock("../../src/services/opencode-session-transfer.js", () => opencodeTransferMock());
 
-const { buildApp } = await import("../../src/app.js");
-
 // This suite's own database, reset between tests — no test in this file can
 // see another's rows, and no mock state leaks from one test into the next
 // (see test/helpers/sessions-routes.ts).
 setupSessionsRouteLifecycle("parent-child");
+
+type App = Awaited<ReturnType<typeof buildTestApp>>;
+
+async function createActiveSession(
+  app: App,
+  projectId: number,
+  overrides: Record<string, unknown> = {},
+) {
+  const created = await createSession(app, projectId, overrides);
+  expect(created.statusCode).toBe(201);
+  return created.json().id as number;
+}
+
+async function setup() {
+  const app = await buildTestApp();
+  return { app, projectId: await createProject(app) };
+}
+
+/** Two projects, one flagged as a coordinator (projects.allowCrossProjectSpawn). */
+async function coordinatorSetup() {
+  const app = await buildTestApp();
+  return { app, coordinator: await createProject(app), target: await createProject(app) };
+}
+const flagCoordinator = (app: App, id: number) =>
+  PATCH(app, `/api/projects/${id}`, { allowCrossProjectSpawn: true });
+const setMaxChildren = (app: App, n: number) =>
+  PATCH(app, "/api/settings", { sessions: { maxChildSessionsPerParent: n } });
+
+const SONNET = "openrouter/anthropic/claude-sonnet-4-5";
+const HAIKU = "openrouter/anthropic/claude-haiku-3.5";
 
 describe("sessions route: parent and child sessions", () => {
   // Phase 5 (Track B, issue #193 5.3b) — parentSessionId validation and the
@@ -47,446 +78,226 @@ describe("sessions route: parent and child sessions", () => {
   // (createSessionRecord is shared by POST /api/sessions and the socket op;
   // control-socket.test.ts covers the op-specific resolution/stamping).
   describe("parentSessionId (Phase 5, issue #193 5.3b)", () => {
-    async function createActiveSession(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      projectId: number,
-      overrides: Record<string, unknown> = {},
-    ) {
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", ...overrides },
-      });
-      expect(created.statusCode).toBe(201);
-      return created.json().id as number;
-    }
-
     it("spawns a child with parentSessionId set and returns it in the response", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
+      const { app, projectId } = await setup();
       const parentId = await createActiveSession(app, projectId);
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", parentSessionId: parentId },
-      });
+      const res = await createSession(app, projectId, { parentSessionId: parentId });
 
       expect(res.statusCode).toBe(201);
       expect(res.json().parentSessionId).toBe(parentId);
-
-      await app.close();
     });
 
     it("stores the advisory open hint on a child and returns it (issue #1624)", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
+      const { app, projectId } = await setup();
       const parentId = await createActiveSession(app, projectId);
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", parentSessionId: parentId, open: "below" },
-      });
+      const res = await createSession(app, projectId, { parentSessionId: parentId, open: "below" });
       expect(res.statusCode).toBe(201);
       expect(res.json().openHint).toBe("below");
 
       // Reaches the list the frontend polls, via the row spread.
-      const list = await app.inject({ method: "GET", url: "/api/sessions" });
+      const list = await GET(app, "/api/sessions");
       const listed = list.json().find((s: { id: number }) => s.id === res.json().id);
       expect(listed.openHint).toBe("below");
-
-      await app.close();
     });
 
     it("ignores `open` on a session with no parent, and rejects an invalid value", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
+      const { app, projectId } = await setup();
 
-      const noParent = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", open: "right" },
-      });
+      const noParent = await createSession(app, projectId, { open: "right" });
       expect(noParent.statusCode).toBe(201);
       expect(noParent.json().openHint).toBeNull();
 
-      const invalid = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", open: "left" },
-      });
-      expect(invalid.statusCode).toBe(400);
-
-      await app.close();
+      expect((await createSession(app, projectId, { open: "left" })).statusCode).toBe(400);
     });
 
     it("400s an unknown parentSessionId", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", parentSessionId: 999_999 },
-      });
-
+      const { app, projectId } = await setup();
+      const res = await createSession(app, projectId, { parentSessionId: 999_999 });
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("400s a parentSessionId belonging to a different project", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectA = await createProject(app);
       const projectB = await createProject(app);
       const parentInB = await createActiveSession(app, projectB);
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId: projectA, command: "bash", parentSessionId: parentInB },
-      });
+      const res = await createSession(app, projectA, { parentSessionId: parentInB });
 
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     // Issue #2110 — the one exception to "same project": a parent whose project
     // is a coordinator (projects.allowCrossProjectSpawn). The rule lives in the
     // lifecycle, so a direct POST /api/sessions is bound by it too.
     it("accepts a parentSessionId from a different project when that project is a coordinator (#2110)", async () => {
-      const app = await buildApp();
-      const coordinator = await createProject(app);
-      const target = await createProject(app);
+      const { app, coordinator, target } = await coordinatorSetup();
       const parent = await createActiveSession(app, coordinator);
-      const patch = await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${coordinator}`,
-        payload: { allowCrossProjectSpawn: true },
-      });
-      expect(patch.statusCode).toBe(200);
+      expect((await flagCoordinator(app, coordinator)).statusCode).toBe(200);
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId: target, command: "bash", parentSessionId: parent },
-      });
+      const res = await createSession(app, target, { parentSessionId: parent });
 
       expect(res.statusCode).toBe(201);
       expect(res.json()).toMatchObject({ projectId: target, parentSessionId: parent });
-
-      await app.close();
     });
 
     it("the coordinator flag belongs to the PARENT's project, not the target's (#2110)", async () => {
-      const app = await buildApp();
-      const coordinator = await createProject(app);
-      const target = await createProject(app);
+      const { app, coordinator, target } = await coordinatorSetup();
       const parentInTarget = await createActiveSession(app, target);
-      await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${coordinator}`,
-        payload: { allowCrossProjectSpawn: true },
-      });
+      await flagCoordinator(app, coordinator);
 
       // The flag is on `coordinator`, but the parent lives in `target`.
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId: coordinator, command: "bash", parentSessionId: parentInTarget },
-      });
+      const res = await createSession(app, coordinator, { parentSessionId: parentInTarget });
 
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("still 400s a cross-project parent that is itself a child, even for a coordinator (#2110)", async () => {
-      const app = await buildApp();
-      const coordinator = await createProject(app);
-      const target = await createProject(app);
+      const { app, coordinator, target } = await coordinatorSetup();
       const grandparent = await createActiveSession(app, coordinator);
       const parent = await createActiveSession(app, coordinator, { parentSessionId: grandparent });
-      await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${coordinator}`,
-        payload: { allowCrossProjectSpawn: true },
-      });
+      await flagCoordinator(app, coordinator);
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId: target, command: "bash", parentSessionId: parent },
-      });
+      const res = await createSession(app, target, { parentSessionId: parent });
 
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("400s spawning a child of a session that is ITSELF a child — one level of nesting only", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
+      const { app, projectId } = await setup();
       const grandparentId = await createActiveSession(app, projectId);
       const parentId = await createActiveSession(app, projectId, {
         parentSessionId: grandparentId,
       });
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", parentSessionId: parentId },
-      });
+      const res = await createSession(app, projectId, { parentSessionId: parentId });
 
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("400s a child spawn whose cwd resolves outside the project directory", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
+      const { app, projectId } = await setup();
       const parentId = await createActiveSession(app, projectId);
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: {
-          projectId,
-          command: "bash",
-          parentSessionId: parentId,
-          cwd: "/etc/passwd-adjacent-escape",
-        },
+      const res = await createSession(app, projectId, {
+        parentSessionId: parentId,
+        cwd: "/etc/passwd-adjacent-escape",
       });
 
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("429s once a parent's LIVE child count reaches maxChildSessionsPerParent", async () => {
-      const app = await buildApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { sessions: { maxChildSessionsPerParent: 2 } },
-      });
+      const app = await buildTestApp();
+      await setMaxChildren(app, 2);
       const projectId = await createProject(app);
       const parentId = await createActiveSession(app, projectId);
 
       await createActiveSession(app, projectId, { parentSessionId: parentId });
       await createActiveSession(app, projectId, { parentSessionId: parentId });
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", parentSessionId: parentId },
-      });
+      const res = await createSession(app, projectId, { parentSessionId: parentId });
 
       expect(res.statusCode).toBe(429);
-
-      await app.close();
     });
 
     it("does not count a killed child against the live cap", async () => {
-      const app = await buildApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { sessions: { maxChildSessionsPerParent: 1 } },
-      });
+      const app = await buildTestApp();
+      await setMaxChildren(app, 1);
       const projectId = await createProject(app);
       const parentId = await createActiveSession(app, projectId);
       const firstChildId = await createActiveSession(app, projectId, {
         parentSessionId: parentId,
       });
 
-      await app.inject({ method: "DELETE", url: `/api/sessions/${firstChildId}` });
+      await DELETE(app, `/api/sessions/${firstChildId}`);
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", parentSessionId: parentId },
-      });
+      const res = await createSession(app, projectId, { parentSessionId: parentId });
 
       expect(res.statusCode).toBe(201);
-
-      await app.close();
     });
 
     // Issue #1337 — when parentSessionId is set and model/smallModel are
     // not explicitly supplied by the caller, the child inherits the parent
     // session's model/smallModel before falling through to install-wide
     // defaults.
-    it("inherits parent's model when child omits it", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
+    async function childOf(parent: Record<string, unknown>, child: Record<string, unknown>) {
+      const { app, projectId } = await setup();
       const parentId = await createActiveSession(app, projectId, {
         command: "opencode",
-        model: "openrouter/anthropic/claude-sonnet-4-5",
-        smallModel: "openrouter/anthropic/claude-haiku-3.5",
+        ...parent,
       });
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: {
-          projectId,
-          command: "opencode",
-          parentSessionId: parentId,
-        },
-      });
-
+      const res = await createSession(app, projectId, { parentSessionId: parentId, ...child });
       expect(res.statusCode).toBe(201);
-      expect(res.json().model).toBe("openrouter/anthropic/claude-sonnet-4-5");
-      expect(res.json().smallModel).toBe("openrouter/anthropic/claude-haiku-3.5");
+      return res.json();
+    }
 
-      await app.close();
+    it("inherits parent's model when child omits it", async () => {
+      const child = await childOf({ model: SONNET, smallModel: HAIKU }, { command: "opencode" });
+      expect(child.model).toBe(SONNET);
+      expect(child.smallModel).toBe(HAIKU);
     });
 
     it("does not inherit parent's model when child supplies its own", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const parentId = await createActiveSession(app, projectId, {
-        command: "opencode",
-        model: "openrouter/anthropic/claude-sonnet-4-5",
-        smallModel: "openrouter/anthropic/claude-haiku-3.5",
-      });
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: {
-          projectId,
-          command: "opencode",
-          parentSessionId: parentId,
-          model: "openrouter/minimax-m3",
-        },
-      });
-
-      expect(res.statusCode).toBe(201);
-      expect(res.json().model).toBe("openrouter/minimax-m3");
+      const child = await childOf(
+        { model: SONNET, smallModel: HAIKU },
+        { command: "opencode", model: "openrouter/minimax-m3" },
+      );
+      expect(child.model).toBe("openrouter/minimax-m3");
       // smallModel is still inherited since it was not explicitly set
-      expect(res.json().smallModel).toBe("openrouter/anthropic/claude-haiku-3.5");
-
-      await app.close();
+      expect(child.smallModel).toBe(HAIKU);
     });
 
     it("does not inherit parent's model for non-opencode commands", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const parentId = await createActiveSession(app, projectId, {
-        command: "opencode",
-        model: "openrouter/anthropic/claude-sonnet-4-5",
-      });
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: {
-          projectId,
-          command: "bash",
-          parentSessionId: parentId,
-        },
-      });
-
-      expect(res.statusCode).toBe(201);
+      const child = await childOf({ model: SONNET }, {});
       // Non-opencode commands don't get model stamping at all
-      expect(res.json().model).toBeNull();
-
-      await app.close();
+      expect(child.model).toBeNull();
     });
 
     it("does not inherit when parent has no model", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const parentId = await createActiveSession(app, projectId, {
-        command: "opencode",
-      });
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: {
-          projectId,
-          command: "opencode",
-          parentSessionId: parentId,
-        },
-      });
-
-      expect(res.statusCode).toBe(201);
+      const child = await childOf({}, { command: "opencode" });
       // No parent model, so it falls through to install-wide default (or null)
-      expect(res.json().model).toBeNull();
-
-      await app.close();
+      expect(child.model).toBeNull();
     });
   });
 
   // Phase 5 (Track B, issue #196 5.6) — killSession's cascade parameter,
   // exercised via the DELETE route's own ?cascade= querystring.
   describe("cascade kill (Phase 5, issue #196 5.6)", () => {
-    async function createActiveSession(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      projectId: number,
-      overrides: Record<string, unknown> = {},
-    ) {
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", ...overrides },
-      });
-      expect(created.statusCode).toBe(201);
-      return created.json().id as number;
+    async function parentWithChild() {
+      const { app, projectId } = await setup();
+      const parentId = await createActiveSession(app, projectId);
+      const childId = await createActiveSession(app, projectId, { parentSessionId: parentId });
+      return { app, parentId, childId };
     }
 
     it("defaults to detach: a killed parent's live children survive, re-parented to none", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const parentId = await createActiveSession(app, projectId);
-      const childId = await createActiveSession(app, projectId, { parentSessionId: parentId });
+      const { app, parentId, childId } = await parentWithChild();
 
-      const res = await app.inject({ method: "DELETE", url: `/api/sessions/${parentId}` });
-      expect(res.statusCode).toBe(204);
+      expect((await DELETE(app, `/api/sessions/${parentId}`)).statusCode).toBe(204);
 
-      const child = await app.inject({ method: "GET", url: `/api/sessions/${childId}` });
+      const child = await GET(app, `/api/sessions/${childId}`);
       expect(child.json().status).toBe("active");
       expect(child.json().parentSessionId).toBe(null);
-
-      await app.close();
     });
 
     it("?cascade=kill kills live children too", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const parentId = await createActiveSession(app, projectId);
-      const childId = await createActiveSession(app, projectId, { parentSessionId: parentId });
+      const { app, parentId, childId } = await parentWithChild();
 
-      const res = await app.inject({
-        method: "DELETE",
-        url: `/api/sessions/${parentId}?cascade=kill`,
-      });
-      expect(res.statusCode).toBe(204);
+      expect((await DELETE(app, `/api/sessions/${parentId}?cascade=kill`)).statusCode).toBe(204);
 
-      const child = await app.inject({ method: "GET", url: `/api/sessions/${childId}` });
+      const child = await GET(app, `/api/sessions/${childId}`);
       expect(child.json().status).toBe("killed");
-
-      await app.close();
     });
 
     it("rejects an invalid ?cascade= value", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
+      const { app, projectId } = await setup();
       const sessionId = await createActiveSession(app, projectId);
 
-      const res = await app.inject({
-        method: "DELETE",
-        url: `/api/sessions/${sessionId}?cascade=bogus`,
-      });
+      const res = await DELETE(app, `/api/sessions/${sessionId}?cascade=bogus`);
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
   });
 });

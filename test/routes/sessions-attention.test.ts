@@ -4,14 +4,16 @@
 // empirically confirmed hoisting/ordering failure mode.
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
-  createProject,
+  createBashSession,
+  openHookSocket,
   mockSpawnModule,
   opencodeTransferMock,
   setupSessionsRouteLifecycle,
   waitUntil,
 } from "../helpers/sessions-routes.js";
+import { POST } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 import { describe, expect, it, vi } from "vitest";
-import net from "node:net";
 // Session creation spawns real OS processes (systemd-run, dtach) via
 // PtyManager — faked here the same way as test/helpers/pty-manager-harness.ts,
 // so these files exercise the route/DB layer without depending on a real
@@ -36,12 +38,21 @@ vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await im
 // doc comments in test/helpers/sessions-routes.ts.
 vi.mock("../../src/services/opencode-session-transfer.js", () => opencodeTransferMock());
 
-const { buildApp } = await import("../../src/app.js");
-
 // This suite's own database, reset between tests — no test in this file can
 // see another's rows, and no mock state leaks from one test into the next
 // (see test/helpers/sessions-routes.ts).
 setupSessionsRouteLifecycle("attention");
+
+type App = Awaited<ReturnType<typeof buildTestApp>>;
+
+const ack = (app: App, id: number | string) => POST(app, `/api/sessions/${id}/attention/ack`);
+
+/** A live bash session with its hook socket open. */
+async function liveSessionWithHookSocket(app: App) {
+  const { sessionId } = await createBashSession(app);
+  await waitUntil(() => app.pty.get(String(sessionId))?.isAlive === true);
+  return { sessionId, ...(await openHookSocket(app, sessionId)) };
+}
 
 describe("sessions route: acknowledging attention", () => {
   describe("POST /api/sessions/:id/attention/ack (issue #1430)", () => {
@@ -50,83 +61,41 @@ describe("sessions route: acknowledging attention", () => {
      * sends a review_gate:waiting message, then waits for the attention
      * machine to actually confirm it (zero-debounce — see
      * ATTENTION_CONFIRM_MS.reviewGate) before returning. */
-    async function openPendingGate(
-      app_: Awaited<ReturnType<typeof buildApp>>,
-      sessionId: number,
-      prompt: string,
-    ): Promise<net.Socket> {
-      const session = app_.pty.get(String(sessionId));
-      if (!session) throw new Error("session not tracked");
-      const socket = await new Promise<net.Socket>((resolve, reject) => {
-        const s = net.createConnection(app_.pty.hookSocketPath);
-        s.once("connect", () => resolve(s));
-        s.once("error", reject);
-      });
-      socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-      socket.write(`${JSON.stringify({ kind: "review_gate", state: "waiting", prompt })}\n`);
+    async function openPendingGate(app_: App, sessionId: number, prompt: string) {
+      const { socket, session, send } = await openHookSocket(app_, sessionId);
+      send({ kind: "review_gate", state: "waiting", prompt });
       await waitUntil(() => session.toInfo().attentionKind === "reviewGate");
       return socket;
     }
 
-    it("400s an invalid session id", async () => {
-      const app = await buildApp();
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/not-a-number/attention/ack",
+    for (const { title, id, status } of [
+      { title: "400s an invalid session id", id: "not-a-number", status: 400 },
+      { title: "404s an unknown session id", id: "999999", status: 404 },
+    ])
+      it(title, async () => {
+        const app = await buildTestApp();
+        expect((await ack(app, id)).statusCode).toBe(status);
       });
-      expect(res.statusCode).toBe(400);
-      await app.close();
-    });
-
-    it("404s an unknown session id", async () => {
-      const app = await buildApp();
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/999999/attention/ack",
-      });
-      expect(res.statusCode).toBe(404);
-      await app.close();
-    });
 
     it("204s (a harmless no-op) for a session with nothing to acknowledge", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${created.json().id}/attention/ack`,
-      });
-      expect(res.statusCode).toBe(204);
-      await app.close();
+      const app = await buildTestApp();
+      const { sessionId } = await createBashSession(app);
+      expect((await ack(app, sessionId)).statusCode).toBe(204);
     });
 
     it("409s while a blocking kind (a pending review gate) is confirmed, and leaves it untouched", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const sessionId = created.json().id;
+      const app = await buildTestApp();
+      const { sessionId } = await createBashSession(app);
       await waitUntil(() => app.pty.get(String(sessionId))?.isAlive === true);
       const socket = await openPendingGate(app, sessionId, "Deploy?");
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/attention/ack`,
-      });
+      const res = await ack(app, sessionId);
 
       expect(res.statusCode).toBe(409);
       const info = app.pty.get(String(sessionId))?.toInfo();
       expect(info?.gateState).toBe("waiting");
       expect(info?.attentionKind).toBe("reviewGate");
       socket.destroy();
-      await app.close();
     });
 
     it("clears the finished latch too, not just the attention flag — countAttentionRequired stops counting this session", async () => {
@@ -137,36 +106,16 @@ describe("sessions route: acknowledging attention", () => {
       // SessionInfo.lastTurnEndedAt (see attention-tracker.ts's own
       // resolveDeferredTurnEnd doc comment) — driven the same
       // hook-socket way as openPendingGate above, distinct message kind.
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const sessionId = created.json().id;
-      await waitUntil(() => app.pty.get(String(sessionId))?.isAlive === true);
-      const session = app.pty.get(String(sessionId));
-      if (!session) throw new Error("session not tracked");
-
-      const socket = await new Promise<net.Socket>((resolve, reject) => {
-        const s = net.createConnection(app.pty.hookSocketPath);
-        s.once("connect", () => resolve(s));
-        s.once("error", reject);
-      });
-      socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-      socket.write(`${JSON.stringify({ kind: "progress", phase: "done" })}\n`);
+      const app = await buildTestApp();
+      const { sessionId, socket, session, send } = await liveSessionWithHookSocket(app);
+      send({ kind: "progress", phase: "done" });
       await waitUntil(() => session.toInfo().lastTurnEndedAt !== null);
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/attention/ack`,
-      });
+      const res = await ack(app, sessionId);
 
       expect(res.statusCode).toBe(204);
       expect(session.toInfo().lastTurnEndedAt).toBeNull();
       socket.destroy();
-      await app.close();
     });
 
     it("409s (and does NOT silently discard) a permission request still settling in the deferred queue, even while a DIFFERENT, non-blocking kind (hookNotification) is the currently confirmed one", async () => {
@@ -179,28 +128,12 @@ describe("sessions route: acknowledging attention", () => {
       // Notification hook alongside PermissionRequest for the same
       // decision (hasRecentStructuredAsk's own doc comment,
       // hook-handlers.ts) — this reproduces that ordering.
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const sessionId = created.json().id;
-      await waitUntil(() => app.pty.get(String(sessionId))?.isAlive === true);
-      const session = app.pty.get(String(sessionId));
-      if (!session) throw new Error("session not tracked");
-
-      const socket = await new Promise<net.Socket>((resolve, reject) => {
-        const s = net.createConnection(app.pty.hookSocketPath);
-        s.once("connect", () => resolve(s));
-        s.once("error", reject);
-      });
-      socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
+      const app = await buildTestApp();
+      const { sessionId, socket, session, send } = await liveSessionWithHookSocket(app);
 
       // 1. A generic notification confirms immediately — NOT a blocking
       // kind, so a confirmedKind-only check would wrongly allow ack.
-      socket.write(`${JSON.stringify({ kind: "notification", title: "heads up", body: "" })}\n`);
+      send({ kind: "notification", title: "heads up", body: "" });
       await waitUntil(() => session.toInfo().attentionKind === "hookNotification");
 
       // 2. A permission request arrives right behind it — permissionState
@@ -208,19 +141,13 @@ describe("sessions route: acknowledging attention", () => {
       // comment), but the attention machine itself only DEFERS this one
       // (ATTENTION_SETTLE_MS.permissionRequest = 2000ms) rather than
       // confirming it — confirmedKind stays "hookNotification".
-      socket.write(
-        `${JSON.stringify({ kind: "permission_request", tool: "Bash", summary: "rm -rf /tmp/x" })}\n`,
-      );
+      send({ kind: "permission_request", tool: "Bash", summary: "rm -rf /tmp/x" });
       await waitUntil(() => session.toInfo().permissionState === "pending");
       expect(session.toInfo().attentionKind).toBe("hookNotification");
 
       // 3. Ack, right inside the still-settling window — must refuse,
       // not silently clear the deferred permission request.
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/attention/ack`,
-      });
-      expect(res.statusCode).toBe(409);
+      expect((await ack(app, sessionId)).statusCode).toBe(409);
 
       // 4. The deferred permission request must still land once its
       // settle window elapses (ATTENTION_SETTLE_MS.permissionRequest =
@@ -234,7 +161,6 @@ describe("sessions route: acknowledging attention", () => {
       expect(events.some((e) => e.kind === "permission_request")).toBe(true);
 
       socket.destroy();
-      await app.close();
     }, 10_000);
   });
 });

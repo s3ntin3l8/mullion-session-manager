@@ -270,3 +270,195 @@ export function setupSessionsRouteLifecycle(suiteSlug: string): void {
     vi.restoreAllMocks();
   });
 }
+
+// --- #3734 helpers (SB) ---
+
+/**
+ * POST /api/sessions for `projectId` with `command: "bash"` unless `extra`
+ * overrides it — the one-line form of the create call most sessions-route
+ * tests open with. Returns the raw response, so a caller still asserts on
+ * the status itself.
+ */
+export function createSession(
+  app: SessionsRouteApp,
+  projectId: number,
+  extra: Record<string, unknown> = {},
+) {
+  return app.inject({
+    method: "POST",
+    url: "/api/sessions",
+    payload: { projectId, command: "bash", ...extra },
+  });
+}
+
+/** Wait until the project's first listed session reports `alive: true`. */
+export function waitForAlive(app: SessionsRouteApp, projectId: number): Promise<void> {
+  return waitUntil(async () => {
+    const list = await app.inject({ method: "GET", url: `/api/sessions?projectId=${projectId}` });
+    return list.json()[0]?.alive === true;
+  });
+}
+
+/**
+ * The argv of the most recent `systemd-run` spawn recorded by the mocked
+ * `node:child_process` `spawn` the caller passes in (the suite's own import,
+ * so this module never imports `node:child_process` itself).
+ */
+export function lastSystemdRun(spawnMock: unknown): {
+  args: string[];
+  env?: Record<string, string>;
+} {
+  const calls = (spawnMock as { mock: { calls: unknown[][] } }).mock.calls;
+  const call = calls.findLast(([command]) => command === "systemd-run");
+  return {
+    args: call?.[1] as string[],
+    env: (call?.[2] as { env?: Record<string, string> } | undefined)?.env,
+  };
+}
+
+/** A throwaway project with one bash session in it, created through the route. */
+export async function createBashSession(
+  app: SessionsRouteApp,
+): Promise<{ projectId: number; sessionId: number }> {
+  const projectId = await createProject(app);
+  const sessionId = (await createSession(app, projectId)).json().id as number;
+  return { projectId, sessionId };
+}
+
+/**
+ * Opens a real socket against `app.pty.hookSocketPath` and sends the
+ * session's hook-token handshake — the first half of the round trip
+ * forwarder.mjs does — returning the socket and the tracked session so the
+ * caller can send its own hook messages. `node:net` is imported here, not at
+ * the top, to keep this module's import graph unchanged.
+ */
+export async function openHookSocket(app: SessionsRouteApp, sessionId: number) {
+  const session = app.pty.get(String(sessionId));
+  if (!session) throw new Error("session not tracked");
+  const net = await import("node:net");
+  const socket = await new Promise<InstanceType<typeof net.Socket>>((resolve, reject) => {
+    const s = net.createConnection(app.pty.hookSocketPath);
+    s.once("connect", () => resolve(s));
+    s.once("error", reject);
+  });
+  socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
+  const send = (msg: object) => socket.write(`${JSON.stringify(msg)}\n`);
+  return { socket, session, send };
+}
+
+// --- #3734 helpers (SA) ---
+//
+// Everything below imports `vitest`'s `onTestFinished`, `node:net`, the
+// git/host fixtures and `src/` DYNAMICALLY, inside the helper, for the same
+// import-order reason as the rest of this module (see its header): the
+// suites import this file before their `vi.mock(...)` factories have run.
+
+/** Remove these directories once the running test finishes, pass or fail. */
+export async function removeAfterTest(...dirs: string[]): Promise<void> {
+  const { onTestFinished } = await import("vitest");
+  onTestFinished(() => {
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  });
+}
+
+/**
+ * A test app (closed by `buildTestApp` when the test finishes) with a fresh
+ * git repo registered as a project; the repo is removed when the test ends.
+ */
+export async function appWithGitProject() {
+  const { buildTestApp } = await import("./app.js");
+  const { createGitRepo } = await import("./git-fixture-repo.js");
+  const app = await buildTestApp();
+  const cwd = createGitRepo();
+  await removeAfterTest(cwd);
+  const projectId = await createProjectWithGitRepo(app, cwd);
+  return { app, cwd, projectId };
+}
+
+/** POST /api/sessions with this payload and return the new session's id. */
+export async function createSessionId(
+  app: SessionsRouteApp,
+  payload: Record<string, unknown>,
+): Promise<number> {
+  const res = await app.inject({ method: "POST", url: "/api/sessions", payload });
+  return res.json().id as number;
+}
+
+/**
+ * Make the mocked `systemd-run` master bootstrap exit 1 — every time, or only
+ * the next time with `once` — while every other spawn (git) behaves as
+ * before. The original implementation is put back when the test finishes.
+ */
+export async function failSystemdRun(options: { once?: boolean } = {}): Promise<void> {
+  const { onTestFinished } = await import("vitest");
+  const { EventEmitter } = await import("node:events");
+  const { spawn } = await import("node:child_process");
+  const original = vi.mocked(spawn).getMockImplementation()!;
+  let remaining = options.once ? 1 : Infinity;
+  vi.mocked(spawn).mockImplementation(((
+    command: string,
+    args: readonly string[],
+    spawnOptions: ChildProcess.SpawnOptions,
+  ) => {
+    if (command === "systemd-run" && remaining > 0) {
+      remaining--;
+      const ee = new EventEmitter();
+      setImmediate(() => ee.emit("exit", 1));
+      return fakeChildProcess(ee);
+    }
+    return original(command, args, spawnOptions);
+  }) as typeof spawn);
+  onTestFinished(() => {
+    vi.mocked(spawn).mockImplementation(original);
+  });
+}
+
+/**
+ * A registered (unreachable) remote host and a project pinned to it. The
+ * project's `cwd` defaults to `/remote/project`.
+ */
+export async function remoteHostProject(
+  app: SessionsRouteApp,
+  hostName: string,
+  projectName: string,
+  cwd = "/remote/project",
+): Promise<{ projectId: number; hostId: string }> {
+  const { seedHostResponse } = await import("./hosts.js");
+  const host = await seedHostResponse(app, {
+    name: hostName,
+    baseUrl: "http://127.0.0.1:1",
+    token: "t",
+  });
+  const hostId = host.json().id as string;
+  const project = await app.inject({
+    method: "POST",
+    url: "/api/projects",
+    payload: { allowDuplicate: true, name: projectName, cwd, hostId },
+  });
+  return { projectId: project.json().id as number, hostId };
+}
+
+/** Make every `resolveBackend()` call return this fake (restored after each test). */
+export async function useBackend<T>(backend: T): Promise<T> {
+  const sessionBackendModule = await import("../../src/services/session-backend.js");
+  vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue(backend as never);
+  return backend;
+}
+
+/** Insert a `sessions` row directly (no spawn) and return it. */
+export async function insertSessionRow(
+  app: SessionsRouteApp,
+  values: {
+    projectId: number;
+    command?: string;
+    status?: "active" | "killed" | "exited";
+    hostId?: string;
+  },
+) {
+  const { sessions } = await import("../../src/db/schema.js");
+  return app.db
+    .insert(sessions)
+    .values({ command: "bash", ...values })
+    .returning()
+    .get();
+}

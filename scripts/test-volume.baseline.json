@@ -32,13 +32,6 @@
       "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3686 splits the module and #3702 splits the oversized task test files, but neither reduces the total, so #3734 tracks bringing the suite down with them."
     },
     {
-      "dir": "src/routes",
-      "stem": "sessions",
-      "prodCode": 1092,
-      "testCode": 6423,
-      "note": "6423 test code lines across 27 suites against a 1092-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "frontend/src/hooks",
       "stem": "useLayoutPresentation",
       "prodCode": 120,

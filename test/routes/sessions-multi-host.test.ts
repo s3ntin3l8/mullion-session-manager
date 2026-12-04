@@ -6,15 +6,21 @@ import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
   PNG_BYTES,
   createProject,
+  insertSessionRow,
   mockSpawnModule,
   opencodeTransferMock,
+  remoteHostProject,
   setupSessionsRouteLifecycle,
+  useBackend,
+  waitForAlive,
   waitUntil,
+  type SessionsRouteApp,
 } from "../helpers/sessions-routes.js";
+import { GET, POST, DELETE } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { sessions } from "../../src/db/schema.js";
-import { seedHostResponse } from "../helpers/hosts.js";
 // Session creation spawns real OS processes (systemd-run, dtach) via
 // PtyManager — faked here the same way as test/helpers/pty-manager-harness.ts,
 // so these files exercise the route/DB layer without depending on a real
@@ -39,7 +45,9 @@ vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await im
 // doc comments in test/helpers/sessions-routes.ts.
 vi.mock("../../src/services/opencode-session-transfer.js", () => opencodeTransferMock());
 
-const { buildApp } = await import("../../src/app.js");
+const sessionBackendModule = await import("../../src/services/session-backend.js");
+const { HostRequestError, HostUnreachableError } =
+  await import("../../src/services/remote-host-client.js");
 
 // This suite's own database, reset between tests — no test in this file can
 // see another's rows, and no mock state leaks from one test into the next
@@ -48,78 +56,46 @@ setupSessionsRouteLifecycle("multi-host");
 
 describe("sessions route: multi-host", () => {
   describe("multi-host (issue #26)", () => {
-    async function createRemoteProject(app: Awaited<ReturnType<typeof buildApp>>) {
-      const host = await seedHostResponse(app, {
-        name: "unreachable",
-        baseUrl: "http://127.0.0.1:1",
-        token: "t",
-      });
-      const hostId = host.json().id as string;
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, name: "remote-p", cwd: "/remote/path", hostId },
-      });
-      return project.json().id as number;
+    const listFor = (app: SessionsRouteApp, projectId: number) =>
+      GET(app, `/api/sessions?projectId=${projectId}`);
+    /** A test app, a project on an unreachable host, and a session row on it (no spawn). */
+    async function orphanOnUnreachableHost(
+      hostName = "unreachable",
+      projectName = "remote-p",
+      cwd = "/remote/path",
+    ) {
+      const app = await buildTestApp();
+      const { projectId } = await remoteHostProject(app, hostName, projectName, cwd);
+      const orphan = await insertSessionRow(app, { projectId });
+      return { app, projectId, orphan };
     }
 
     it("rolls back the session row when spawning on an unreachable remote host fails", async () => {
-      const app = await buildApp();
-      const projectId = await createRemoteProject(app);
+      const app = await buildTestApp();
+      const { projectId } = await remoteHostProject(app, "unreachable", "remote-p", "/remote/path");
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
+      const res = await POST(app, "/api/sessions", { projectId, command: "bash" });
       expect(res.statusCode).toBe(502);
 
-      const list = await app.inject({ method: "GET", url: `/api/sessions?projectId=${projectId}` });
+      const list = await listFor(app, projectId);
       expect(list.json()).toEqual([]);
-
-      await app.close();
     });
 
     it("reports default live status for a session whose host is unreachable, without 500ing", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
 
       const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
+      const created = await POST(app, "/api/sessions", { projectId, command: "bash" });
       const sessionId = created.json().id;
 
-      const badHost = await seedHostResponse(app, {
-        name: "goes-down",
-        baseUrl: "http://127.0.0.1:1",
-        token: "t",
-      });
-      const remoteProject = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          name: "remote-list",
-          cwd: "/x",
-          hostId: badHost.json().id,
-        },
-      });
+      const remote = await remoteHostProject(app, "goes-down", "remote-list", "/x");
       // Insert a session row directly (bypassing POST /api/sessions' spawn
       // step, which would fail/rollback for this unreachable host — see
       // the rollback test above) to exercise "list a session whose host is
       // currently unreachable" in isolation.
-      const [orphan] = app.db
-        .insert(sessions)
-        .values({ projectId: remoteProject.json().id, command: "bash" })
-        .returning()
-        .all();
+      const orphan = await insertSessionRow(app, { projectId: remote.projectId });
 
-      const listRes = await app.inject({
-        method: "GET",
-        url: `/api/sessions?projectId=${remoteProject.json().id}`,
-      });
+      const listRes = await listFor(app, remote.projectId);
       expect(listRes.statusCode).toBe(200);
       expect(listRes.json()).toEqual([
         expect.objectContaining({ id: orphan.id, alive: false, activity: "idle" }),
@@ -127,49 +103,22 @@ describe("sessions route: multi-host", () => {
 
       // The original local session is unaffected by the other host's
       // unreachability.
-      const localList = await app.inject({
-        method: "GET",
-        url: `/api/sessions?projectId=${projectId}`,
-      });
+      const localList = await listFor(app, projectId);
       expect(localList.json()).toEqual([expect.objectContaining({ id: sessionId })]);
-
-      await app.close();
     });
 
     it("marks a session killed instead of 500ing when its host's terminate call fails (Hermes review, PR #34)", async () => {
-      const app = await buildApp();
+      const { app, projectId, orphan } = await orphanOnUnreachableHost(
+        "goes-down-2",
+        "remote-delete",
+        "/x",
+      );
 
-      const badHost = await seedHostResponse(app, {
-        name: "goes-down-2",
-        baseUrl: "http://127.0.0.1:1",
-        token: "t",
-      });
-      const remoteProject = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          name: "remote-delete",
-          cwd: "/x",
-          hostId: badHost.json().id,
-        },
-      });
-      const [orphan] = app.db
-        .insert(sessions)
-        .values({ projectId: remoteProject.json().id, command: "bash" })
-        .returning()
-        .all();
-
-      const deleted = await app.inject({ method: "DELETE", url: `/api/sessions/${orphan.id}` });
+      const deleted = await DELETE(app, `/api/sessions/${orphan.id}`);
       expect(deleted.statusCode).toBe(204);
 
-      const list = await app.inject({
-        method: "GET",
-        url: `/api/sessions?projectId=${remoteProject.json().id}`,
-      });
+      const list = await listFor(app, projectId);
       expect(list.json()).toEqual([expect.objectContaining({ id: orphan.id, status: "killed" })]);
-
-      await app.close();
     });
 
     // A9 — kill/attach TOCTOU: the row must read non-"active" BEFORE this
@@ -186,120 +135,67 @@ describe("sessions route: multi-host", () => {
     // reaches that state before terminate() settles, closing the window
     // between the two.
     it("flips the row to killed BEFORE the host-side terminate() call resolves, not after (A9)", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
+      const created = await POST(app, "/api/sessions", { projectId, command: "bash" });
       const sessionId = created.json().id as number;
-      await waitUntil(async () => {
-        const list = await app.inject({
-          method: "GET",
-          url: `/api/sessions?projectId=${projectId}`,
-        });
-        return list.json()[0]?.alive === true;
-      });
+      await waitForAlive(app, projectId);
 
-      const sessionBackendModule = await import("../../src/services/session-backend.js");
       const realResolveBackend = sessionBackendModule.resolveBackend;
       let resolveTerminate!: () => void;
       const terminatePromise = new Promise<void>((resolve) => {
         resolveTerminate = resolve;
       });
-      const resolveBackendSpy = vi
-        .spyOn(sessionBackendModule, "resolveBackend")
-        .mockImplementation((appArg, hostId) => {
-          const real = realResolveBackend(appArg, hostId);
-          return new Proxy(real, {
-            get(target, prop, receiver) {
-              if (prop === "terminate") return () => terminatePromise;
-              const value = Reflect.get(target, prop, receiver);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          });
+      vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation((appArg, hostId) => {
+        const real = realResolveBackend(appArg, hostId);
+        return new Proxy(real, {
+          get(target, prop, receiver) {
+            if (prop === "terminate") return () => terminatePromise;
+            const value = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
         });
-
-      const deletePromise = app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` });
-
-      await waitUntil(() => {
-        const [row] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
-        return row?.status === "killed";
       });
+
+      const deletePromise = DELETE(app, `/api/sessions/${sessionId}`);
+      const rowStatus = () =>
+        app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all()[0]?.status;
+
+      await waitUntil(() => rowStatus() === "killed");
 
       // The terminate() call is still pending (deliberately never resolved
       // yet) — proving the row already reads "killed" WHILE it's in flight,
       // not only once it settles.
-      const [midFlightRow] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
-      expect(midFlightRow.status).toBe("killed");
+      expect(rowStatus()).toBe("killed");
 
       resolveTerminate();
       const deleted = await deletePromise;
       expect(deleted.statusCode).toBe(204);
-
-      resolveBackendSpy.mockRestore();
-      await app.close();
     });
 
     it("502s an image upload for a session whose remote host is unreachable (issue #68)", async () => {
-      const app = await buildApp();
+      const { app, orphan } = await orphanOnUnreachableHost();
 
-      const projectId = await createRemoteProject(app);
-      const [orphan] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
-
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${orphan.id}/uploads`,
-        headers: { "content-type": "image/png" },
-        payload: PNG_BYTES,
+      const res = await POST(app, `/api/sessions/${orphan.id}/uploads`, PNG_BYTES, {
+        "content-type": "image/png",
       });
       expect(res.statusCode).toBe(502);
-
-      await app.close();
     });
 
     it("502s a review-gate decision for a session whose remote host is unreachable (issue #178)", async () => {
-      const app = await buildApp();
+      const { app, orphan } = await orphanOnUnreachableHost();
 
-      const projectId = await createRemoteProject(app);
-      const [orphan] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
-
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${orphan.id}/review-gate`,
-        payload: { decision: "approved" },
+      const res = await POST(app, `/api/sessions/${orphan.id}/review-gate`, {
+        decision: "approved",
       });
       expect(res.statusCode).toBe(502);
-
-      await app.close();
     });
 
     it("502s an attention ack for a session whose remote host is unreachable (issue #1472)", async () => {
-      const app = await buildApp();
+      const { app, orphan } = await orphanOnUnreachableHost();
 
-      const projectId = await createRemoteProject(app);
-      const [orphan] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
-
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${orphan.id}/attention/ack`,
-      });
+      const res = await POST(app, `/api/sessions/${orphan.id}/attention/ack`);
       expect(res.statusCode).toBe(502);
-
-      await app.close();
     });
 
     // Issue #1472 — routes a remote-hosted session's attention/ack through
@@ -308,121 +204,41 @@ describe("sessions route: multi-host", () => {
     // exercise the route's own ok:true/ok:false/thrown-error branches
     // directly, mirroring option 2's own makeFakeBackend pattern above.
     describe("POST /api/sessions/:id/attention/ack (issue #1472)", () => {
-      async function createRemoteAttentionProject(app: Awaited<ReturnType<typeof buildApp>>) {
-        const host = await seedHostResponse(app, {
-          name: "attention-ack-remote",
-          baseUrl: "http://127.0.0.1:1",
-          token: "t",
-        });
-        const hostId = host.json().id as string;
-        const project = await app.inject({
-          method: "POST",
-          url: "/api/projects",
-          payload: {
-            allowDuplicate: true,
-            name: "remote-attention-ack-p",
-            cwd: "/remote/project",
-            hostId,
-          },
-        });
-
-        const [row] = app.db
-          .insert(sessions)
-          .values({ projectId: project.json().id as number, command: "bash" })
-          .returning()
-          .all();
-        return row.id as number;
-      }
-
-      function makeFakeBackend(acknowledgeAttention: ReturnType<typeof vi.fn>) {
-        return { acknowledgeAttention };
+      /** A session on a remote host whose backend's acknowledgeAttention is this mock. */
+      async function setup(acknowledgeAttention: ReturnType<typeof vi.fn>) {
+        const { app, orphan } = await orphanOnUnreachableHost(
+          "attention-ack-remote",
+          "remote-attention-ack-p",
+          "/remote/project",
+        );
+        const fakeBackend = await useBackend({ acknowledgeAttention });
+        const res = await POST(app, `/api/sessions/${orphan.id}/attention/ack`);
+        return { res, fakeBackend, sessionId: orphan.id };
       }
 
       it("204s when the owning host reports ok: true", async () => {
-        const app = await buildApp();
-        const sessionBackendModule = await import("../../src/services/session-backend.js");
-        const sessionId = await createRemoteAttentionProject(app);
-
-        const fakeBackend = makeFakeBackend(vi.fn().mockResolvedValue(true));
-        const resolveBackendSpy = vi
-          .spyOn(sessionBackendModule, "resolveBackend")
-          .mockReturnValue(fakeBackend as never);
-
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/attention/ack`,
-        });
+        const { res, fakeBackend, sessionId } = await setup(vi.fn().mockResolvedValue(true));
         expect(res.statusCode).toBe(204);
         expect(fakeBackend.acknowledgeAttention).toHaveBeenCalledWith(String(sessionId));
-
-        resolveBackendSpy.mockRestore();
-        await app.close();
       });
 
       it("409s when the owning host reports ok: false (still blocked, or not tracked there either)", async () => {
-        const app = await buildApp();
-        const sessionBackendModule = await import("../../src/services/session-backend.js");
-        const sessionId = await createRemoteAttentionProject(app);
-
-        const fakeBackend = makeFakeBackend(vi.fn().mockResolvedValue(false));
-        const resolveBackendSpy = vi
-          .spyOn(sessionBackendModule, "resolveBackend")
-          .mockReturnValue(fakeBackend as never);
-
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/attention/ack`,
-        });
+        const { res } = await setup(vi.fn().mockResolvedValue(false));
         expect(res.statusCode).toBe(409);
-
-        resolveBackendSpy.mockRestore();
-        await app.close();
       });
 
       it("502s when delivering the ack throws (HostRequestError, e.g. a 404 from an agent build that predates this route)", async () => {
-        const app = await buildApp();
-        const sessionBackendModule = await import("../../src/services/session-backend.js");
-        const { HostRequestError } = await import("../../src/services/remote-host-client.js");
-        const sessionId = await createRemoteAttentionProject(app);
-
-        const fakeBackend = makeFakeBackend(
+        const { res } = await setup(
           vi.fn().mockRejectedValue(new HostRequestError("attention-ack-remote", 404, "not found")),
         );
-        const resolveBackendSpy = vi
-          .spyOn(sessionBackendModule, "resolveBackend")
-          .mockReturnValue(fakeBackend as never);
-
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/attention/ack`,
-        });
         expect(res.statusCode).toBe(502);
-
-        resolveBackendSpy.mockRestore();
-        await app.close();
       });
 
       it("502s when delivering the ack throws (HostUnreachableError)", async () => {
-        const app = await buildApp();
-        const sessionBackendModule = await import("../../src/services/session-backend.js");
-        const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
-        const sessionId = await createRemoteAttentionProject(app);
-
-        const fakeBackend = makeFakeBackend(
+        const { res } = await setup(
           vi.fn().mockRejectedValue(new HostUnreachableError("attention-ack-remote", "refused")),
         );
-        const resolveBackendSpy = vi
-          .spyOn(sessionBackendModule, "resolveBackend")
-          .mockReturnValue(fakeBackend as never);
-
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/attention/ack`,
-        });
         expect(res.statusCode).toBe(502);
-
-        resolveBackendSpy.mockRestore();
-        await app.close();
       });
     });
   });
