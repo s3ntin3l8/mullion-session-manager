@@ -7,7 +7,7 @@
 // this file; the code moved unchanged, so the CLI's user-facing contract —
 // its flags, its output text, its exit codes — is exactly what it was. The
 // public surface is re-exported below, so every existing import (and
-// test/cli/core.test.ts) keeps working unchanged.
+// the test/cli/core*.test.ts suites) keeps working unchanged.
 
 import { CliUsageError } from "./core-common.mjs";
 import { REF_INVALIDATION_NOTE, formatBrowserResult, formatRefTable } from "./browser-commands.mjs";
@@ -30,7 +30,7 @@ import { taskCommands } from "./core-task.mjs";
 import { writeScreenshot } from "./screenshot-output.mjs";
 
 // The public surface, re-exported so every existing import keeps working:
-// test/cli/core.test.ts imports all of these from here, and so do
+// the test/cli/core*.test.ts suites import all of these from here, and so do
 // test/cli/device-pair-commands.test.ts, test/cli/review-wait.test.ts and
 // test/cli/device-pair-qr.test.ts (runCommand) — none of which may change.
 //
