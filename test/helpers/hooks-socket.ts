@@ -99,11 +99,15 @@ export async function closeHooksApp(app: { close(): Promise<unknown> } | null): 
     // `sessions.injectAgentGuide: false`) would otherwise leak into whichever
     // test runs next and relies on the defaults (#3793). Deleting the row
     // puts every setting back to its default, as test/helpers/sessions-routes.ts
-    // does for its suites.
-    const { getDb } = await import("../../src/db/client.js");
-    const { settings } = await import("../../src/db/schema.js");
-    getDb().delete(settings).run();
-    await app.close();
+    // does for its suites. The close sits in `finally` so a failed reset
+    // cannot leave the hook socket bound for the rest of the file.
+    try {
+      const { getDb } = await import("../../src/db/client.js");
+      const { settings } = await import("../../src/db/schema.js");
+      getDb().delete(settings).run();
+    } finally {
+      await app.close();
+    }
   }
   // A8 fix (pty-manager.ts) — Session.kill() now flushes its state file
   // synchronously (instead of relying on a 5s debounce timer that a fast
