@@ -104,13 +104,23 @@ describe("docks.* ops on Docker log monitors (#3051)", () => {
     );
     state.services = [service(cwdA, "alpha"), service(cwdB, "beta")];
   });
-  afterEach(() => {
+  let lastApp: FastifyInstance | undefined;
+  afterEach(async () => {
+    // The stored Docker-services setting outlives the app: switch it back on
+    // (afterEach runs before buildTestApp's onTestFinished close).
+    await lastApp?.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { dock: { dockerServices: true } },
+    });
+    lastApp = undefined;
     fs.rmSync(cwdA, { recursive: true, force: true });
     fs.rmSync(cwdB, { recursive: true, force: true });
   });
 
   async function setup() {
     const app = await buildTestApp();
+    lastApp = app;
     await app.ready();
     const mk = (name: string, cwd: string) =>
       Number(app.db.insert(projects).values({ name, cwd }).run().lastInsertRowid);
@@ -203,6 +213,62 @@ describe("docks.* ops on Docker log monitors (#3051)", () => {
       result: { sessionId: id },
     });
     expect(status(app, id)).toBe("killed");
+    expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({
+      ok: true,
+      result: { sessionId: null },
+    });
+  });
+
+  // #3813 — the tagged row is stopped as-is, even once discovery no longer
+  // yields the control (service gone, Docker services off).
+  it.each([
+    ["discovery returns no services", async () => void (state.services = [])],
+    [
+      "Docker services are switched off",
+      async (app: FastifyInstance) =>
+        void (await app.inject({
+          method: "PATCH",
+          url: "/api/settings",
+          payload: { dock: { dockerServices: false } },
+        })),
+    ],
+  ])("stop kills a started tail when %s", async (_label, breakDiscovery) => {
+    const { app, call } = await setup();
+    const started = await call("docks.start", { dockControlId: LOGS_ID });
+    const sessionId = (started.result as { sessionId: number }).sessionId;
+    expect((await call("docks.list", {})).result).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: LOGS_ID, source: "docker" })]),
+    );
+    await breakDiscovery(app);
+    expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({
+      ok: true,
+      result: { sessionId },
+    });
+    expect(status(app, sessionId)).toBe("killed");
+    // Already stopped: a second stop is a no-op, not a 404.
+    expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({
+      ok: true,
+      result: { sessionId: null },
+    });
+    // A Docker id that was never started still needs discovery: 404.
+    expect(await call("docks.stop", { dockControlId: "docker:alpha:db" })).toMatchObject({
+      status: 404,
+    });
+    // A non-Docker id keeps the configured-control resolution.
+    expect(await call("docks.stop", { dockControlId: "dev-server" })).toMatchObject({
+      ok: true,
+      result: { sessionId: null },
+    });
+    expect(await call("docks.stop", { dockControlId: "nope" })).toMatchObject({ status: 404 });
+  });
+
+  it("a second stop of a started tail returns null", async () => {
+    const { call } = await setup();
+    const started = await call("docks.start", { dockControlId: LOGS_ID });
+    const sessionId = (started.result as { sessionId: number }).sessionId;
+    expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({
+      result: { sessionId },
+    });
     expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({
       ok: true,
       result: { sessionId: null },

@@ -263,7 +263,11 @@ the caller's own project only** (`resolveTargetProjectId`; another project is a
 monitors** too (#3051): `docks.list` includes them with `source: "docker"`,
 `docks.start` starts the `docker-logs:<containerName>` session as the Dock does
 (an already-running one is returned with `reused: true`, HTTP 200), and
-`docks.stop`/`docks.logs`/`docks.wait_for_output` find it by that name. Agents
+`docks.stop`/`docks.logs`/`docks.wait_for_output` find it by that name.
+`docks.stop` kills a session it started (tagged with the `docker:` id) straight
+from that row, without re-discovering the service, so a renamed or removed
+service, Docker services switched off, or a failing `docker` cannot strand a
+live tail (#3813); stopping it again returns `sessionId: null`. Only an untagged one needs discovery to derive its name. Agents
 can list, start and stop log monitors but not Compose **stack actions**
 (`docker-stack:` sessions; their ids are a 404). Only `dock stop <sessionId>`
 still goes through the full-scope `sessions.kill` path.

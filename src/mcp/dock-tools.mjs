@@ -52,7 +52,9 @@ export function createDockTools({ normalizeWaitArgs, waitDefaultNote, waitTimeou
     name: "list_dock_controls",
     description:
       "List your project's dock controls (id, title, command, port) and, for each, the running " +
-      "session if any. Use the ids with start_dock_session / stop_dock_session.",
+      "session if any. A Docker log monitor (a discovered Compose service) is listed too: it has " +
+      'source: "docker", a `docker` payload (compose project, service, container name) and no ' +
+      "port. Use the ids with start_dock_session / stop_dock_session.",
     inputSchema: {
       type: "object",
       properties: {
@@ -131,7 +133,8 @@ export function createDockTools({ normalizeWaitArgs, waitDefaultNote, waitTimeou
       "worktree) or in an existing worktree (`worktreePath`: the project checkout, a directory " +
       "inside it, or one of its git worktrees). Stops the running control first (a control that is " +
       "not running is just started there); a bad target is refused before anything stops. " +
-      "list_dock_controls shows where it runs now.",
+      'list_dock_controls shows where it runs now. A Docker log monitor (source: "docker") ' +
+      "cannot be switched: its id is a 404 here.",
     inputSchema: {
       type: "object",
       required: ["dockControlId"],
