@@ -3,26 +3,17 @@ import {
   serializePreProvision,
   type PreProvision,
 } from "../services/pre-provision.js";
-import {
-  getMaterializeJob,
-  startMaterialize,
-  takeFailedMaterialize,
-} from "../services/checkout-materialize.js";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance } from "fastify";
 import {
   GIT_IDENTITY_FIELD_MAX,
   parseProjectGitIdentity,
   serializeProjectGitIdentity,
 } from "../services/git-identity.js";
 import path from "node:path";
-import net from "node:net";
 import {
   deleteProject,
   dockSessionIdsByProject,
-  findOtherProject,
   getProjectById,
-  getProjectOrThrow,
-  getProjectsByIds,
   getWebhookRegistration,
   insertProject,
   listOtherProjectLocations,
@@ -45,11 +36,8 @@ import {
 import {
   discoverCandidates,
   expandHome,
-  resolveProjectActions,
-  resolveProjectDock,
   type DiscoveredCandidate,
 } from "../services/project-config.js";
-import { resolveDevServerHostId } from "../services/dev-server-host.js";
 import { getStoredSettings } from "../services/settings.js";
 import { resolveProjectRoots } from "../services/project-roots.js";
 import {
@@ -57,26 +45,14 @@ import {
   parseHostCwdsMeta,
   serializeHostCwdsMeta,
 } from "../services/host-cwds-meta.js";
-import {
-  attachHostCheckout,
-  detectCheckouts,
-  ABSOLUTE_HOST_PATH_PATTERN,
-  isStorablePath,
-} from "../services/host-checkout-detect.js";
+import { ABSOLUTE_HOST_PATH_PATTERN, isStorablePath } from "../services/host-checkout-detect.js";
 import {
   cancelDuplicateRefresh,
-  getDuplicateGroups,
-  mergeProjects,
   refreshDuplicateGroupsInBackground,
 } from "../services/project-merge.js";
-import {
-  buildOriginIndex,
-  findProjectByRepoIdentity,
-  projectHasPath,
-} from "../services/repo-identity.js";
+import { findProjectByRepoIdentity, projectHasPath } from "../services/repo-identity.js";
 import { KNOWN_AGENTS } from "../services/agent-detect.js";
 import { HERMES_REVIEW_AGENT, hermesReviewAgentRefusal } from "../services/task-agent-resolve.js";
-import { resolveGlobalPresets } from "./actions.js";
 import { LOCAL_HOST_ID, getHostRow } from "../services/host-registry.js";
 import { hasReachablePath } from "../services/agent-channel-tunnel.js";
 import {
@@ -86,11 +62,8 @@ import {
   PLACEMENT_PLATFORMS,
   type PlacementMode,
 } from "../shared/constants.js";
-import { getRemoteHostClient, HostRequestError } from "../services/remote-host-client.js";
+import { getRemoteHostClient } from "../services/remote-host-client.js";
 
-import { previewPlacement } from "../services/placement.js";
-import { commandAgentBin } from "../services/hook-adapters/index.js";
-import { portFromUrl } from "../services/preview-upstream.js";
 import { resolveBackend } from "../services/session-backend.js";
 
 import { readGitBranch } from "../services/git-branch.js";
@@ -118,7 +91,11 @@ import {
 import { projectGitHubRoute } from "./project-github.js";
 import { projectGitRoute } from "./project-git.js";
 import { projectGitWritesRoute } from "./project-git-writes.js";
-import { projectDockerRoute, discoveredDockerControls } from "./project-docker.js";
+import { projectDockerRoute } from "./project-docker.js";
+import { projectsPlacementRoute } from "./projects-placement.js";
+import { projectsLaunchersRoute } from "./projects-launchers.js";
+import { duplicateProjectReply, projectsCheckoutsRoute } from "./projects-checkouts.js";
+import { isValidDevServerUrl, projectsDevStatusRoute } from "./projects-dev-status.js";
 import { detectDevServerPortAcrossHosts } from "../services/dev-server-remote.js";
 import { SETUP_RECIPE_MAX_LENGTH } from "../services/setup-recipe-shared.js";
 import { resolveWorkflowConventionsText } from "../services/workflow-conventions.js";
@@ -133,6 +110,8 @@ import {
 import { listHosts } from "../services/host-registry.js";
 import type { PlacementConstraintsBody, DiscoveredProject } from "../shared/types.js";
 export type { PlacementConstraintsBody, DiscoveredProject } from "../shared/types.js";
+// Re-exported where it lived before #3690, for test/routes/ping-dev-server.test.ts.
+export { pingDevServer } from "./projects-dev-status.js";
 
 /** Issues #2123 / #2124 — a list of project ids (an empty one is stored as null). */
 const PROJECT_ID_LIST_SCHEMA = {
@@ -399,31 +378,6 @@ async function findDuplicateProject(
   return null;
 }
 
-// What the caller can do next, per route: the same 409 reads differently for
-// a create, an edit and an attach.
-const DUPLICATE_HINTS = {
-  create:
-    "Attach this checkout to it, or send allowDuplicate: true to create a separate project anyway.",
-  update: "Send allowDuplicate: true to save this change anyway.",
-  attach: "That path belongs to it already; a path can only belong to one project.",
-} as const;
-
-function duplicateProjectReply(
-  reply: FastifyReply,
-  existing: { id: number; name: string; hostId: string },
-  context: keyof typeof DUPLICATE_HINTS,
-) {
-  return reply.code(409).send({
-    statusCode: 409,
-    error: "Conflict",
-    message: `This repository already has a project: ${existing.name}. ${DUPLICATE_HINTS[context]}`,
-    code: "DUPLICATE_PROJECT",
-    existingProjectId: existing.id,
-    existingName: existing.name,
-    existingHostId: existing.hostId,
-  });
-}
-
 const createProjectSchema = {
   body: {
     type: "object",
@@ -510,29 +464,6 @@ const updateProjectSchema = {
   },
 };
 
-const mergeProjectSchema = {
-  body: {
-    type: "object",
-    required: ["into"],
-    additionalProperties: false,
-    properties: {
-      into: { type: "integer", minimum: 1 },
-    },
-  },
-};
-
-const hostCheckoutSchema = {
-  body: {
-    type: "object",
-    required: ["hostId", "cwd"],
-    additionalProperties: false,
-    properties: {
-      hostId: { type: "string", minLength: 1 },
-      cwd: { type: "string", minLength: 1, pattern: ABSOLUTE_HOST_PATH_PATTERN },
-    },
-  },
-};
-
 // Maps a ProjectDirError's discriminator to the 400 body's machine-readable
 // `code` — the frontend keys its "Create folder" affordance off exactly
 // PROJECT_DIR_MISSING (see CreateProjectModal.tsx) so a parent-missing typo
@@ -554,52 +485,6 @@ function projectDirErrorBody(err: ProjectDirError) {
     message: err.message,
     code: PROJECT_DIR_ISSUE_CODES[err.issue],
   };
-}
-
-// Issue #28's per-project dev-server field — the authoritative, manually-set
-// fallback the preview proxy resolves against (auto-discovery, a later
-// phase, only ever pre-fills this; it never overrides it). Accepts either a
-// bare port, since "the project's dev server" is usually all a user actually
-// knows, or a full URL for the uncommon case (non-default host/path). This
-// only checks shape (a well-formed port/URL) — it deliberately does not
-// reject a host component like "http://localhost:5173" for a remote-hosted
-// project, because that host is never actually used for one: the preview
-// proxy forces the connection to the owning agent's own loopback and only
-// forwards the port/path from here (see schema.ts's devServerUrl comment).
-const DEV_SERVER_PORT_ONLY = /^\d{1,5}$/;
-
-/** The single shape parser both isValidDevServerUrl (write-time, below) and
- * dev-server-status's remote branch (read-time — resolving what to forward
- * to the agent) build on. Hermes review, PR #533: one implementation is what
- * stops the two from drifting apart, which is exactly what happened before
- * this PR (the write-time validator never range-checked a full URL's port;
- * the read-time need introduced here does). Accepts a bare port or a full
- * http(s) URL, range-checking the port either way; returns null for
- * anything that parses as neither shape. The host is deliberately dropped
- * from the return value: for a remote-hosted project the agent always
- * probes its own loopback, never a caller-supplied host (see
- * dev-server-status's own comment, and schema.ts's devServerUrl comment —
- * "only the port is forwarded, never the host"). */
-function parseDevServerTarget(value: string): { port: number; scheme: "http" | "https" } | null {
-  if (DEV_SERVER_PORT_ONLY.test(value)) {
-    const port = Number(value);
-    return port >= 1 && port <= 65535 ? { port, scheme: "http" } : null;
-  }
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    const port = portFromUrl(url);
-    if (port < 1 || port > 65535) return null;
-    return { port, scheme: url.protocol === "https:" ? "https" : "http" };
-  } catch {
-    return null;
-  }
-}
-
-// Exported for routes/sessions.ts's dev-server accept route (issue #404),
-// which patches this same column via the same validation rule.
-export function isValidDevServerUrl(value: string): boolean {
-  return parseDevServerTarget(value) !== null;
 }
 
 // Issue #442 — the two primary-side guards that run BEFORE delegating to a
@@ -920,225 +805,9 @@ export async function projectsRoute(app: FastifyInstance) {
     },
   );
 
-  // Issue #2090 — where does THIS project already have a clone on other hosts?
-  // Read-only: it only suggests (the Edit project dialog's "Detected: <path>
-  // · Use"); nothing is written. Asks each eligible host's discovery once, so
-  // it shares the discover route's tight rate limit.
-  app.get<{ Params: { id: string } }>(
-    "/api/projects/:id/host-suggestions",
-    { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
-    async (request, reply) => {
-      const projectId = Number(request.params.id);
-      if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
-      const project = getProjectById(app, projectId);
-      if (!project) return reply.notFound();
-      return { hosts: await detectCheckouts(app, project) };
-    },
-  );
+  await projectsPlacementRoute(app);
 
-  // ---------------------------------------------------------------------------
-  // The placement PREVIEW — issue #1726 / roadmap 8.12.
-  // ---------------------------------------------------------------------------
-  //
-  // "Where would a new session land right now, and why?" — the question a
-  // user has to be able to answer before they turn automatic placement on.
-  //
-  // It runs the SAME decision function the spawn path uses
-  // (services/placement.ts's previewPlacement, which is the one
-  // resolvePlacement also calls), so the preview cannot drift from what
-  // would actually happen. It differs only in that it announces nothing
-  // (no "placement: chose a host" line — no placement happened) and in
-  // that it writes nothing at all: it is a read.
-  //
-  // Two routes, one decision:
-  //   - GET  /api/projects/:id/placement-preview — an existing project. The
-  //     mode may be overridden with ?placement=…, because the question a UI
-  //     asks is "what would happen if this project were AUTO?", which is
-  //     usually NOT the mode the project is stored as (turning the mode ON
-  //     is the whole point of the control). Without the override the answer
-  //     would be about the stored mode — the opposite of what the user is
-  //     asking.
-  //   - POST /api/projects/placement-preview    — a project that does not
-  //     exist yet (the create-project modal asks BEFORE the row is saved),
-  //     with the would-be host and mode in the body.
-  //
-  // The answer is a NOW reading: load moves between the preview and the
-  // spawn, so the UI labels it as such.
-  app.get<{ Params: { id: string }; Querystring: { placement?: string; command?: string } }>(
-    "/api/projects/:id/placement-preview",
-    {
-      config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
-      schema: {
-        querystring: {
-          type: "object",
-          properties: {
-            // The shared mode vocabulary — the same enum the project's own
-            // create/PATCH schemas use, so a preview can never be asked
-            // about a mode the project could not actually be set to.
-            placement: { type: "string", enum: [...PLACEMENT_MODES] },
-            // Issue #2240 — the launch command the preview is for, so a host
-            // without its agent CLI is shown as excluded.
-            command: { type: "string", maxLength: 4096 },
-          },
-        },
-      },
-    },
-    async (request, reply) => {
-      const projectId = Number(request.params.id);
-      if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
-
-      const project = getProjectById(app, projectId);
-      if (!project) return reply.notFound();
-
-      // The mode ASKED about — the picked one when the caller says so, the
-      // project's own when it does not.
-      const placement = (request.query.placement ?? project.placement) as PlacementMode;
-      const decision = previewPlacement(app, {
-        // Issue #1724 — the project's own path and its per-host map travel
-        // with the question: a host the project is not on cannot host a
-        // session for it, so the preview has to know WHERE the project is
-        // to answer the same thing the spawn path would.
-        project: {
-          hostId: project.hostId,
-          placement,
-          cwd: project.cwd,
-          hostCwds: project.hostCwds,
-          placementConstraints: project.placementConstraints,
-        },
-        requiredAgent:
-          request.query.command === undefined
-            ? undefined
-            : (commandAgentBin(request.query.command) ?? undefined),
-      });
-      return { placement, ...decision };
-    },
-  );
-
-  app.post<{ Body: { hostId: string; placement?: PlacementMode } }>(
-    "/api/projects/placement-preview",
-    {
-      config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
-      schema: {
-        body: {
-          type: "object",
-          required: ["hostId"],
-          properties: {
-            hostId: { type: "string" },
-            // The shared mode vocabulary — the same enum the project's own
-            // create/PATCH schemas use, so a preview can never be asked
-            // about a mode the project could not actually be set to.
-            placement: { type: "string", enum: [...PLACEMENT_MODES] },
-          },
-        },
-      },
-    },
-    async (request, reply) => {
-      const { hostId } = request.body;
-      // A preview for a host that is not registered would answer a question
-      // about a machine Mullion does not know — say so rather than guess.
-      if (!getHostRow(app, hostId)) return reply.notFound(`Unknown host ${hostId}`);
-      const placement = request.body.placement ?? "pinned";
-      // Issue #1724 — a project that does not exist yet has no per-host map:
-      // it lives on the host it is being created on, and nowhere else. That
-      // is the honest answer for a would-be project, and it is the same one
-      // the spawn path will give once the row is saved.
-      const decision = previewPlacement(app, { project: { hostId, placement } });
-      return { placement, ...decision };
-    },
-  );
-
-  // Merged launcher list for this project — see project-config.ts for the
-  // precedence rules (package.json scripts / tasks.json / .crs/actions.json
-  // layered over the global shell/agent/config presets from GET
-  // /api/actions). Read-only: launching one of these is just the existing
-  // POST /api/sessions using its `command` (and `id` as a stable label).
-  app.get<{ Params: { id: string } }>("/api/projects/:id/actions", async (request, reply) => {
-    const projectId = Number(request.params.id);
-    if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
-
-    const project = getProjectById(app, projectId);
-    if (!project) return reply.notFound();
-
-    if (project.hostId === LOCAL_HOST_ID) {
-      const globalPresets = await resolveGlobalPresets(app);
-      return resolveProjectActions(project.cwd, globalPresets);
-    }
-    // Global presets (installed CLIs, global .crs/actions.json) come from
-    // the remote agent's own host, not this process — see
-    // remote-host-config.ts's actions() and routes/internal.ts's
-    // /internal/actions, which resolves both halves host-side already.
-    try {
-      return await getRemoteHostClient(app, project.hostId).config.actions(project.cwd);
-    } catch (err) {
-      app.log.warn({ hostId: project.hostId, err }, "host unreachable, actions unavailable");
-      return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
-    }
-  });
-
-  // Dock controls for this project — persistent monitors (dev server, git
-  // status, logs), distinct from one-shot launchers above. Read-only config;
-  // turning one "on" is just POST /api/sessions with kind: "dock" (see
-  // sessions.ts) using this control's own id/command/cwd.
-  //
-  // Issue #73 — merges in a control per discovered Docker Compose service,
-  // UNDER whatever `.crs/dock.json` already configures (configured wins on an
-  // `id` collision — the issue's "manual overrides win"). Issue #3427: a
-  // remote-hosted project's services are discovered on its agent.
-  app.get<{ Params: { id: string } }>(
-    "/api/projects/:id/dock",
-    // This route now shells out to `docker` for a local-host project, so it
-    // gets its OWN rate-limit bucket rather than the app-wide default (a
-    // route-level `config.rateLimit` replaces the global limiter for that
-    // route entirely — @fastify/rate-limit's `onRoute` hook gives a route
-    // either the global hook or its own, never both). Sized for the
-    // frontend's 15s-per-column poll (Dock.tsx): 120/min covers ~30 columns
-    // continuously polling from one IP, comfortably above any real
-    // dashboard's column count, while the backend's own 10s discovery cache
-    // (docker-service-detect.ts) means the actual `docker ps` cost per poll
-    // stays flat regardless.
-    { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
-    async (request, reply) => {
-      const projectId = Number(request.params.id);
-      if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
-
-      const project = getProjectById(app, projectId);
-      if (!project) return reply.notFound();
-
-      // Issue #3427 — the configured controls come from the project's own host
-      // (local file read, or the agent's /internal/dock), and the discovered
-      // Docker Compose services from that same host, merged UNDER the
-      // configured ones (configured wins on an `id` collision).
-      let configured: ReturnType<typeof resolveProjectDock>;
-      if (project.hostId === LOCAL_HOST_ID) {
-        configured = resolveProjectDock(project.cwd, app.config.CRS_CONFIG_DIR);
-      } else {
-        try {
-          configured = await getRemoteHostClient(app, project.hostId).config.dock(project.cwd);
-        } catch (err) {
-          app.log.warn({ hostId: project.hostId, err }, "host unreachable, dock unavailable");
-          return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
-        }
-      }
-      if (!getStoredSettings(app.db).dock.dockerServices) return configured;
-
-      // A remote host with no Docker (or an older agent without the route)
-      // simply contributes no discovered controls.
-      let discoveredControls: Awaited<ReturnType<typeof discoveredDockerControls>> = [];
-      try {
-        discoveredControls = await discoveredDockerControls(app, project);
-      } catch (err) {
-        if (project.hostId === LOCAL_HOST_ID) throw err;
-        app.log.warn({ hostId: project.hostId, err }, "docker discovery on host unavailable");
-      }
-      const merged = new Map<
-        string,
-        (typeof discoveredControls)[number] | (typeof configured)[number]
-      >();
-      for (const control of discoveredControls) merged.set(control.id, control);
-      for (const control of configured) merged.set(control.id, control);
-      return [...merged.values()];
-    },
-  );
+  await projectsLaunchersRoute(app);
 
   await projectDockerRoute(app);
 
@@ -1327,164 +996,7 @@ export async function projectsRoute(app: FastifyInstance) {
     },
   );
 
-  // Issue #2232 — projects that share one origin, oldest first as the survivor.
-  // Served from a cache that project create/edit/delete/merge invalidate;
-  // `?refresh=1` (the Check button) forces a fresh read.
-  app.get<{ Querystring: { refresh?: string } }>(
-    "/api/projects/duplicates",
-    { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
-    async (request) => ({
-      groups: await getDuplicateGroups(app, { refresh: request.query.refresh === "1" }),
-    }),
-  );
-
-  // Merge this project (the duplicate) into `into` (the survivor). Both must
-  // resolve to the same origin key the create gate uses.
-  app.post<{ Params: { id: string }; Body: { into: number } }>(
-    "/api/projects/:id/merge",
-    { schema: mergeProjectSchema, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
-    async (request, reply) => {
-      const duplicateId = Number(request.params.id);
-      if (!Number.isInteger(duplicateId)) return reply.badRequest("Invalid project id");
-      const survivorId = request.body.into;
-      const pair = getProjectsByIds(app, [duplicateId, survivorId]);
-      const duplicate = pair.find((p) => p.id === duplicateId);
-      const survivor = pair.find((p) => p.id === survivorId);
-      if (!duplicate || !survivor) return reply.notFound("Project not found");
-      if (duplicate.id !== survivor.id) {
-        const index = await buildOriginIndex(app, { projects: [duplicate, survivor] });
-        const key = index.get(survivor.id);
-        if (!key || key !== index.get(duplicate.id)) {
-          return reply.code(409).send({
-            statusCode: 409,
-            error: "Conflict",
-            message: "These projects do not share a readable origin, so they are not duplicates.",
-            code: "NOT_SAME_REPO",
-          });
-        }
-      }
-      const result = mergeProjects(app, { survivorId, duplicateId });
-      if (!result.ok) {
-        return reply.code(result.refusal.code === "NOT_FOUND" ? 404 : 409).send({
-          statusCode: result.refusal.code === "NOT_FOUND" ? 404 : 409,
-          error: result.refusal.code === "NOT_FOUND" ? "Not Found" : "Conflict",
-          message: result.refusal.message,
-          code: `MERGE_${result.refusal.code}`,
-        });
-      }
-      const row = getProjectOrThrow(app, survivorId);
-      return {
-        survivor: {
-          ...row,
-          hostCwds: { ...parseHostCwds(row.hostCwds) },
-          hostCwdsMeta: parseHostCwdsMeta(row.hostCwdsMeta),
-          placementConstraints: parsePlacementConstraints(row.placementConstraints),
-          preProvision: parsePreProvision(row.preProvision),
-          gitIdentity: parseProjectGitIdentity(row.gitIdentity) ?? null,
-          ...crossProjectFieldsOut(row),
-        },
-        counts: result.counts,
-      };
-    },
-  );
-
-  // Issue #2231 — attach a checkout on ANOTHER host to an existing project
-  // (what "Add as checkout of <project>" does) instead of creating a duplicate.
-  app.post<{ Params: { id: string }; Body: { hostId: string; cwd: string } }>(
-    "/api/projects/:id/host-checkouts",
-    { schema: hostCheckoutSchema, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
-    async (request, reply) => {
-      const projectId = Number(request.params.id);
-      if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
-      const { hostId, cwd } = request.body;
-      // Positively validate the request's host before anything is keyed by it.
-      if (hostId !== LOCAL_HOST_ID && !getHostRow(app, hostId)) {
-        return reply.badRequest(`Unknown hostId ${hostId}`);
-      }
-      if (!isStorablePath(cwd)) {
-        return reply.badRequest("cwd must be an absolute path without '..' segments");
-      }
-      // The path must not already belong to ANOTHER project: attaching it
-      // would create exactly the duplicate this feature prevents.
-      const owner = findOtherProject(app, projectId, (p) => projectHasPath(p, hostId, cwd));
-      if (owner) return duplicateProjectReply(reply, owner, "attach");
-      const result = attachHostCheckout(app, projectId, hostId, cwd);
-      if (result === "not-found") return reply.notFound();
-      if (result === "own-host") {
-        return reply.badRequest(
-          "That is the project's own host — create a separate project instead.",
-        );
-      }
-      if (result === "mapped") {
-        return reply.code(409).send({
-          statusCode: 409,
-          error: "Conflict",
-          message:
-            "This project already has a different path on that host — edit it in Edit project.",
-          code: "HOST_PATH_ALREADY_MAPPED",
-        });
-      }
-      if (result === "limit") {
-        return reply.badRequest(`A project can map at most ${MAX_HOST_CWDS} hosts.`);
-      }
-      const row = getProjectOrThrow(app, projectId);
-      return {
-        ...row,
-        hostCwds: { ...parseHostCwds(row.hostCwds) },
-        hostCwdsMeta: parseHostCwdsMeta(row.hostCwdsMeta),
-        placementConstraints: parsePlacementConstraints(row.placementConstraints),
-        preProvision: parsePreProvision(row.preProvision),
-        gitIdentity: parseProjectGitIdentity(row.gitIdentity) ?? null,
-        ...crossProjectFieldsOut(row),
-      };
-    },
-  );
-
-  // Lazy checkout materialization: the state of the clone job for a project on
-  // a host (what the launcher polls after a 202 from POST /api/sessions). A host
-  // the project already has a path on reads as `done`; a host nothing was
-  // started for reads as `idle`.
-  app.get<{ Params: { id: string; hostId: string } }>(
-    "/api/projects/:id/host-checkouts/:hostId/materialize",
-    { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
-    async (request, reply) => {
-      const projectId = Number(request.params.id);
-      if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
-      const { hostId } = request.params;
-      const row = getProjectById(app, projectId);
-      if (!row) return reply.notFound();
-      const job = getMaterializeJob(projectId, hostId);
-      if (job) {
-        return { state: job.state, cwd: job.cwd, reason: job.reason, detail: job.detail };
-      }
-      const mapped = parseHostCwds(row.hostCwds)[hostId];
-      if (hostId === row.hostId) return { state: "done", cwd: row.cwd };
-      if (mapped !== undefined) return { state: "done", cwd: mapped };
-      return { state: "idle" };
-    },
-  );
-
-  // Starts (or joins) the clone job explicitly — the same job a placement
-  // starts. Answers 202 with the job state; poll the GET above.
-  app.post<{ Params: { id: string; hostId: string } }>(
-    "/api/projects/:id/host-checkouts/:hostId/materialize",
-    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
-    async (request, reply) => {
-      const projectId = Number(request.params.id);
-      if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
-      const { hostId } = request.params;
-      if (hostId !== LOCAL_HOST_ID && !getHostRow(app, hostId)) {
-        return reply.badRequest(`Unknown hostId ${hostId}`);
-      }
-      const row = getProjectById(app, projectId);
-      if (!row) return reply.notFound();
-      // A new request is a retry: a failure already shown is not replayed.
-      takeFailedMaterialize(projectId, hostId);
-      const job = startMaterialize(app, projectId, hostId);
-      reply.code(202);
-      return { state: job.state, cwd: job.cwd, reason: job.reason, detail: job.detail };
-    },
-  );
+  await projectsCheckoutsRoute(app);
 
   // Partial update — a project's own edit modal reuses CreateProjectModal
   // pre-filled, submitting whichever of name/cwd changed. Applies the same
@@ -1896,67 +1408,7 @@ export async function projectsRoute(app: FastifyInstance) {
     reply.code(204);
   });
 
-  app.get<{ Params: { id: string } }>(
-    "/api/projects/:id/dev-server-status",
-    async (request, reply) => {
-      const projectId = Number(request.params.id);
-      if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
-      const project = getProjectById(app, projectId);
-      if (!project) return reply.notFound("Project not found");
-
-      if (!project.devServerUrl) {
-        return { online: false };
-      }
-
-      // The dev server runs where its preview control does, which a start can
-      // place on another host than the project's own (#3425).
-      const devServerHostId = await resolveDevServerHostId(app, project);
-      if (devServerHostId !== LOCAL_HOST_ID) {
-        // Only the port (+ scheme) is resolved and forwarded — never the
-        // full URL or host — so a remote-hosted project can't turn this
-        // route into a TCP-connect probe of arbitrary hosts reachable from
-        // the agent. Same rule preview-proxy.ts already applies to remote
-        // previews (portFromUrl, imported above).
-        const target = parseDevServerTarget(project.devServerUrl);
-        if (!target) return { online: false };
-        try {
-          return await getRemoteHostClient(app, devServerHostId).config.devServerStatus(
-            target.port,
-            target.scheme,
-          );
-        } catch (err) {
-          // This route's whole contract is a boolean, so an unreachable
-          // agent or a version-skewed one rejecting the (new) query-param
-          // shape both collapse to "not online" rather than a 500 — same
-          // "never propagate a proxy failure as this route's own 500"
-          // posture as the currentBranch/ruleFiles remote lookups above,
-          // just returning false here instead of omitting a field, since
-          // there's no partial-response shape for a single boolean. Logged
-          // distinctly (Hermes review, PR #533) so "agent never responded"
-          // is still distinguishable from "agent responded and rejected."
-          const message =
-            err instanceof HostRequestError
-              ? "agent rejected dev-server-status request, reporting offline"
-              : "host unreachable, reporting dev-server-status offline";
-          app.log.warn({ hostId: devServerHostId, projectId, err }, message);
-          return { online: false };
-        }
-      }
-
-      // Local: a bare port means "this same machine" (isValidDevServerUrl's
-      // own comment) — pingDevServer needs a real URL, so resolve it the
-      // same way preview-upstream.ts's resolveUpstreamBase does for a local
-      // target. A full URL is honored as-is, including its own host (this
-      // process trusts itself, same admin-trust level as the hosts routes)
-      // — only the remote branch above restricts to a bare
-      // port/scheme, never a caller-supplied host.
-      const localUrl = DEV_SERVER_PORT_ONLY.test(project.devServerUrl)
-        ? `http://127.0.0.1:${project.devServerUrl}`
-        : project.devServerUrl;
-      const online = await pingDevServer(localUrl);
-      return { online };
-    },
-  );
+  await projectsDevStatusRoute(app);
 
   // Production only (like system-resources' warm-up): prime the duplicate
   // cache a little after start, so remote hosts have connected and their
@@ -1967,49 +1419,4 @@ export async function projectsRoute(app: FastifyInstance) {
     });
   }
   app.addHook("onClose", async () => cancelDuplicateRefresh(app));
-}
-
-export function pingDevServer(urlStr: string, timeoutMs = 1000): Promise<boolean> {
-  return new Promise((resolve) => {
-    try {
-      const url = new URL(urlStr);
-      const port = url.port ? parseInt(url.port, 10) : url.protocol === "https:" ? 443 : 80;
-      // A URL keeps the brackets of an IPv6 literal; net.connect wants it bare.
-      const host = url.hostname.replace(/^\[|\]$/g, "") || "localhost";
-      const socket = net.connect({ host, port, timeout: timeoutMs }, () => {
-        // For HTTP URLs, send a HEAD request to verify the server is
-        // responding to HTTP, not just accepting TCP connections.
-        // For HTTPS, TLS makes an inline request unworkable without the
-        // tls module, so fall back to TCP-level only.
-        if (url.protocol === "https:") {
-          socket.end();
-          resolve(true);
-          return;
-        }
-        socket.write(`HEAD / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
-      });
-      let responded = false;
-      socket.on("data", (chunk: Buffer) => {
-        if (responded) return;
-        const text = chunk.toString("utf8");
-        if (text.startsWith("HTTP/")) {
-          responded = true;
-          socket.end();
-          resolve(true);
-        }
-      });
-      socket.on("error", () => {
-        if (!responded) resolve(false);
-      });
-      socket.on("close", () => {
-        if (!responded) resolve(false);
-      });
-      socket.on("timeout", () => {
-        socket.destroy();
-        if (!responded) resolve(false);
-      });
-    } catch {
-      resolve(false);
-    }
-  });
 }

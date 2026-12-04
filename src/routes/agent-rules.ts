@@ -1,7 +1,7 @@
 // Issue #431 — Agent Rules Editor. Every route here — including a
 // global-scope target's PUT/DELETE — follows the exact hostId-branching
 // triple every other project-scoped filesystem route in this repo uses
-// (see projects.ts's /api/projects/:id/actions and .../dock): primary
+// (see projects-launchers.ts's /api/projects/:id/actions and .../dock): primary
 // reads/writes locally, a remote-hosted project proxies through
 // /internal/agent-rules on that host. A "global" CLAUDE.md/AGENTS.md/
 // GEMINI.md is a property of whichever filesystem it's read from, so a

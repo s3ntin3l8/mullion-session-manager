@@ -455,7 +455,12 @@ PR).
   issue or PR, and submit a PR review; see
   [`github-integration.md`](github-integration.md)), `project-docker` (the
   Docker Compose-service routes of the projects API — the per-project
-  discovered services behind the dock panel), `project-tooling`
+  discovered services behind the dock panel), `projects-placement`/
+  `projects-launchers`/`projects-checkouts`/`projects-dev-status` (the parts
+  of the projects API that `projects.ts` mounts beside its CRUD and
+  discovery: the placement preview, a project's launchers and dock controls,
+  its checkouts on other hosts and the duplicate-project merge, and the
+  dev-server liveness probe), `project-tooling`
   (`GET`/`PUT`/`DELETE /api/projects/:id/tooling[/skill|/reviewer-agent]` —
   a project's DB-authored pinned note/skill/reviewer subagent, primary-only,
   no host branching — see [`agent-context.md`](agent-context.md)),

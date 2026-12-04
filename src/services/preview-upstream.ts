@@ -45,7 +45,7 @@ export function resolveUpstreamBase(target: PreviewTarget): URL {
 
 // A URL's `.port` is "" when the URL has no explicit port (protocol
 // default) — Number("") is 0, not a usable port, so this can't just be
-// `Number(url.port)`. Exported for routes/projects.ts's dev-server-status
+// `Number(url.port)`. Exported for routes/projects-dev-status.ts's dev-server-status
 // route (issue #522), which needs the same port-only-forwarding rule the
 // preview proxy already follows for remote previews — see this module's own
 // PreviewTarget handling and schema.ts's devServerUrl comment ("only the

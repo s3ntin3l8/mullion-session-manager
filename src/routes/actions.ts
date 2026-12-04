@@ -7,7 +7,7 @@ import { resolveGlobalActions, type Launcher } from "../services/project-config.
  * actually-available shell/agent CLI (src/services/agent-detect.js) plus
  * the user's own global `.crs/actions.json` under CRS_CONFIG_DIR — the
  * unified launcher concept behind vision items #5/#6/#7 (see the plan).
- * Shared with GET /api/projects/:id/actions (projects.ts), which layers a
+ * Shared with GET /api/projects/:id/actions (projects-launchers.ts), which layers a
  * project's own config sources on top of this same list.
  */
 export async function resolveGlobalPresets(app: FastifyInstance): Promise<Launcher[]> {
