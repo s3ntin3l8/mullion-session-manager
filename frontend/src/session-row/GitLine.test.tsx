@@ -113,12 +113,60 @@ function makeRow3Session(overrides: Partial<Session>): Session {
   return makeSession({ id: nextRow3SessionId++, ...overrides });
 }
 
+function renderRow(session: Session, onOpen = vi.fn()) {
+  return render(<SessionRow session={session} project={PROJECT} onOpen={onOpen} onEnd={vi.fn()} />);
+}
+
+// Mounts the row and opens row 3 with its toggle, as a user would.
+async function renderExpanded(session: Session) {
+  const user = userEvent.setup();
+  const view = renderRow(session);
+  await user.click(view.container.querySelector(".session-git-toggle")!);
+  return { ...view, user };
+}
+
+// The project's main checkout plus one `feature/x` worktree beside it.
+const FEATURE_X_WORKTREE_BRANCHES: GitBranchesResult = {
+  branches: [{ name: "feature/x", isCurrent: false }],
+  worktrees: [
+    { path: PROJECT.cwd, branch: "main", isMain: true },
+    { path: "/home/x/demo-worktrees/feature-x", branch: "feature/x", isMain: false },
+  ],
+  remoteBranches: [],
+};
+
+// An open PR in the shape these tests seed: PR #7 from `feature/x`, CI green.
+function openPr(over: Partial<Parameters<typeof makePr>[0]> = {}) {
+  const number = over.number ?? 7;
+  return makePr({
+    number,
+    title: "Add feature x",
+    htmlUrl: `https://github.com/o/r/pull/${number}`,
+    author: "dev",
+    headSha: "abc",
+    headBranch: "feature/x",
+    baseBranch: "main",
+    ciStatus: "success",
+    actionsRuns: [],
+    ...over,
+  });
+}
+
+// PR #8 from a branch no session here is on, CI red.
+function unrelatedPr() {
+  return openPr({
+    number: 8,
+    title: "Unrelated PR",
+    headSha: "def",
+    headBranch: "some-other-branch",
+    ciStatus: "failure",
+  });
+}
+
 describe("SessionRow row 3 — git details (issue #202)", () => {
   it("renders no toggle and no git line when the session has no git status", () => {
     const session = makeRow3Session({});
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
+    const { container } = renderRow(session);
     expect(container.querySelector(".session-git-toggle")).toBeNull();
     expect(container.querySelector(".session-git-line")).toBeNull();
   });
@@ -126,18 +174,14 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
   it("renders no toggle when git status is null (fetched, not a repo)", () => {
     const session = makeRow3Session({});
     sessionGitStatuses = { [session.id]: null };
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
+    const { container } = renderRow(session);
     expect(container.querySelector(".session-git-toggle")).toBeNull();
   });
 
   it("renders a toggle, collapsed by default, when git status is present", () => {
     const session = makeRow3Session({});
     sessionGitStatuses = { [session.id]: CLEAN_STATUS };
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
+    const { container } = renderRow(session);
     expect(container.querySelector(".session-git-toggle")).toBeTruthy();
     expect(container.querySelector(".session-git-line")).toBeNull();
   });
@@ -145,12 +189,7 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
   it("expands to show branch + clean dirty-dot on toggle click", async () => {
     const session = makeRow3Session({});
     sessionGitStatuses = { [session.id]: CLEAN_STATUS };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container } = await renderExpanded(session);
 
     const line = container.querySelector(".session-git-line");
     expect(line).toBeTruthy();
@@ -162,12 +201,7 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
   it("shows the dirty dot for a session with changed files", async () => {
     const session = makeRow3Session({});
     sessionGitStatuses = { [session.id]: DIRTY_STATUS };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container } = await renderExpanded(session);
 
     expect(container.querySelector(".project-git-dot.dirty")).toBeTruthy();
   });
@@ -175,12 +209,7 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
   it("shows the conflict dot for a session with unresolved conflicts", async () => {
     const session = makeRow3Session({});
     sessionGitStatuses = { [session.id]: { ...DIRTY_STATUS, hasConflicts: true } };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container } = await renderExpanded(session);
 
     expect(container.querySelector(".project-git-dot.conflict")).toBeTruthy();
   });
@@ -189,9 +218,7 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     const session = makeRow3Session({});
     sessionGitStatuses = { [session.id]: CLEAN_STATUS };
     const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
+    const { container } = renderRow(session);
 
     const toggle = container.querySelector(".session-git-toggle")!;
     await user.click(toggle);
@@ -205,9 +232,7 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     sessionGitStatuses = { [session.id]: CLEAN_STATUS };
     const onOpen = vi.fn();
     const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={onOpen} onEnd={vi.fn()} />,
-    );
+    const { container } = renderRow(session, onOpen);
 
     await user.click(container.querySelector(".session-git-toggle")!);
     expect(onOpen).not.toHaveBeenCalled();
@@ -217,16 +242,12 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     const session = makeRow3Session({});
     sessionGitStatuses = { [session.id]: CLEAN_STATUS };
     const user = userEvent.setup();
-    const first = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
+    const first = renderRow(session);
     await user.click(first.container.querySelector(".session-git-toggle")!);
     expect(first.container.querySelector(".session-git-line")).toBeTruthy();
     first.unmount();
 
-    const second = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
+    const second = renderRow(session);
     // Expanded state for this session id survives the remount (same
     // localStorage-backed Set the first render wrote to) — no click needed.
     expect(second.container.querySelector(".session-git-line")).toBeTruthy();
@@ -235,22 +256,8 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
   it("shows a worktree label only when the session's cwd matches a non-main worktree", async () => {
     const session = makeRow3Session({ cwd: "/home/x/demo-worktrees/feature-x" });
     sessionGitStatuses = { [session.id]: { ...DIRTY_STATUS, branch: "feature/x" } };
-    gitBranchesByProject = {
-      1: {
-        branches: [{ name: "feature/x", isCurrent: false }],
-        worktrees: [
-          { path: PROJECT.cwd, branch: "main", isMain: true },
-          { path: "/home/x/demo-worktrees/feature-x", branch: "feature/x", isMain: false },
-        ],
-        remoteBranches: [],
-      },
-    };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    gitBranchesByProject = { 1: FEATURE_X_WORKTREE_BRANCHES };
+    const { container } = await renderExpanded(session);
 
     const worktreeLabel = container.querySelector(".session-git-worktree");
     expect(worktreeLabel?.textContent).toBe("@ feature-x");
@@ -262,22 +269,8 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     // a worktree should still show that worktree, once liveCwd reflects it.
     const session = makeRow3Session({ cwd: null, liveCwd: "/home/x/demo-worktrees/feature-x" });
     sessionGitStatuses = { [session.id]: { ...DIRTY_STATUS, branch: "feature/x" } };
-    gitBranchesByProject = {
-      1: {
-        branches: [{ name: "feature/x", isCurrent: false }],
-        worktrees: [
-          { path: PROJECT.cwd, branch: "main", isMain: true },
-          { path: "/home/x/demo-worktrees/feature-x", branch: "feature/x", isMain: false },
-        ],
-        remoteBranches: [],
-      },
-    };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    gitBranchesByProject = { 1: FEATURE_X_WORKTREE_BRANCHES };
+    const { container } = await renderExpanded(session);
 
     expect(container.querySelector(".session-git-worktree")?.textContent).toBe("@ feature-x");
   });
@@ -292,12 +285,7 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
         remoteBranches: [],
       },
     };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container } = await renderExpanded(session);
 
     expect(container.querySelector(".session-git-worktree")).toBeNull();
   });
@@ -307,39 +295,11 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     sessionGitStatuses = { [session.id]: { ...DIRTY_STATUS, branch: "feature/x" } };
     prsByProject = {
       1: {
-        prs: [
-          makePr({
-            number: 7,
-            title: "Add feature x",
-            htmlUrl: "https://github.com/o/r/pull/7",
-            author: "dev",
-            headSha: "abc",
-            headBranch: "feature/x",
-            baseBranch: "main",
-            ciStatus: "success",
-            actionsRuns: [],
-          }),
-          makePr({
-            number: 8,
-            title: "Unrelated PR",
-            htmlUrl: "https://github.com/o/r/pull/8",
-            author: "dev",
-            headSha: "def",
-            headBranch: "some-other-branch",
-            baseBranch: "main",
-            ciStatus: "failure",
-            actionsRuns: [],
-          }),
-        ],
+        prs: [openPr(), unrelatedPr()],
         prSummary: { total: 2, pass: 1, fail: 1, pending: 0, unknown: 0 },
       },
     };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container } = await renderExpanded(session);
 
     const prLink = container.querySelector(".session-git-pr");
     expect(prLink?.textContent).toContain("7");
@@ -351,29 +311,11 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     sessionGitStatuses = { [session.id]: { ...DIRTY_STATUS, branch: "feature/x" } };
     prsByProject = {
       1: {
-        prs: [
-          makePr({
-            number: 7,
-            title: "Add feature x",
-            htmlUrl: "https://github.com/o/r/pull/7",
-            author: "dev",
-            headSha: "abc",
-            headBranch: "feature/x",
-            baseBranch: "main",
-            ciStatus: "success",
-            actionsRuns: [],
-            prPhase: "changes_requested",
-            unresolvedThreads: 2,
-          }),
-        ],
+        prs: [openPr({ prPhase: "changes_requested", unresolvedThreads: 2 })],
         prSummary: { total: 1, pass: 1, fail: 0, pending: 0, unknown: 0 },
       },
     };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container, user } = await renderExpanded(session);
 
     const chip = container.querySelector(".session-git-pr")!;
     expect(chip.textContent).toContain("changes");
@@ -390,27 +332,11 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     tasks = [{ sessionId: session.id, prNumber: 7 }];
     prsByProject = {
       1: {
-        prs: [
-          makePr({
-            number: 7,
-            title: "Task PR",
-            htmlUrl: "https://github.com/o/r/pull/7",
-            author: "dev",
-            headSha: "abc",
-            headBranch: "mullion/task-7",
-            baseBranch: "main",
-            ciStatus: "success",
-            actionsRuns: [],
-          }),
-        ],
+        prs: [openPr({ title: "Task PR", headBranch: "mullion/task-7" })],
         prSummary: { total: 1, pass: 1, fail: 0, pending: 0, unknown: 0 },
       },
     };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container } = await renderExpanded(session);
     expect(container.querySelector(".session-git-pr")?.textContent).toContain("7");
   });
 
@@ -419,28 +345,11 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     sessionGitStatuses = { [session.id]: CLEAN_STATUS };
     prsByProject = {
       1: {
-        prs: [
-          makePr({
-            number: 8,
-            title: "Unrelated PR",
-            htmlUrl: "https://github.com/o/r/pull/8",
-            author: "dev",
-            headSha: "def",
-            headBranch: "some-other-branch",
-            baseBranch: "main",
-            ciStatus: "failure",
-            actionsRuns: [],
-          }),
-        ],
+        prs: [unrelatedPr()],
         prSummary: { total: 1, pass: 0, fail: 1, pending: 0, unknown: 0 },
       },
     };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container } = await renderExpanded(session);
 
     expect(container.querySelector(".session-git-pr")).toBeNull();
   });
@@ -449,12 +358,7 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     const session = makeRow3Session({});
     sessionGitStatuses = { [session.id]: DIRTY_STATUS };
     gitDiffStats = { [session.id]: { filesChanged: 3, insertions: 12, deletions: 4 } };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container } = await renderExpanded(session);
 
     const diffStat = container.querySelector(".session-git-diffstat");
     expect(diffStat?.textContent).toContain("3 files");
@@ -466,12 +370,7 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     const session = makeRow3Session({});
     sessionGitStatuses = { [session.id]: CLEAN_STATUS };
     gitDiffStats = { [session.id]: { filesChanged: 0, insertions: 0, deletions: 0 } };
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container } = await renderExpanded(session);
 
     expect(container.querySelector(".session-git-diffstat")).toBeNull();
   });
@@ -486,42 +385,16 @@ describe("SessionRow row 3 — git details (issue #202)", () => {
     // regardless of viewport, i.e. that no such gating crept back in.
     const session = makeRow3Session({ cwd: "/home/x/demo-worktrees/feature-x" });
     sessionGitStatuses = { [session.id]: { ...DIRTY_STATUS, branch: "feature/x" } };
-    gitBranchesByProject = {
-      1: {
-        branches: [{ name: "feature/x", isCurrent: false }],
-        worktrees: [
-          { path: PROJECT.cwd, branch: "main", isMain: true },
-          { path: "/home/x/demo-worktrees/feature-x", branch: "feature/x", isMain: false },
-        ],
-        remoteBranches: [],
-      },
-    };
+    gitBranchesByProject = { 1: FEATURE_X_WORKTREE_BRANCHES };
     prsByProject = {
       1: {
-        prs: [
-          makePr({
-            number: 9,
-            title: "Feature x",
-            htmlUrl: "https://github.com/o/r/pull/9",
-            author: "dev",
-            headSha: "abc",
-            headBranch: "feature/x",
-            baseBranch: "main",
-            ciStatus: "success",
-            actionsRuns: [],
-          }),
-        ],
+        prs: [openPr({ number: 9, title: "Feature x" })],
         prSummary: { total: 1, pass: 1, fail: 0, pending: 0, unknown: 0 },
       },
     };
     gitDiffStats = { [session.id]: { filesChanged: 3, insertions: 12, deletions: 4 } };
 
-    const user = userEvent.setup();
-    const { container } = render(
-      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
-    );
-
-    await user.click(container.querySelector(".session-git-toggle")!);
+    const { container } = await renderExpanded(session);
 
     expect(container.querySelector(".session-git-branch")?.textContent).toBe("feature/x");
     expect(container.querySelector(".session-git-worktree")?.textContent).toBe("@ feature-x");
