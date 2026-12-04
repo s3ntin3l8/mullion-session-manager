@@ -38,6 +38,11 @@ import {
   DEFAULT_DEVICE_VIDEO_MAX_FPS,
   DEFAULT_DEVICE_VIDEO_MAX_SIZE,
 } from "./device-defaults.js";
+// sleepUnref, not sleep — the boot-wait poll loops can run for up to
+// BOOT_TIMEOUT_MS; their timer alone must never keep the process (or, in a
+// test, a vitest worker) alive past everything else finishing, same posture
+// as armKillEscalation's timers (session-process.ts).
+import { sleepUnref } from "../shared/sleep.js";
 
 // The devices/AVD analogue of PtyManager (pty-manager.ts) — an in-memory
 // live-process map, mirroring that file's "DB row is intent, this map is
@@ -400,16 +405,6 @@ export async function listAdbSerialStates(client: AdbServerClient): Promise<Map<
   } finally {
     await connection.dispose();
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    // unref() — the boot-wait poll loop below can run for up to
-    // BOOT_TIMEOUT_MS; this timer alone must never keep the process (or, in
-    // a test, a vitest worker) alive past everything else finishing, same
-    // posture as armKillEscalation's timers (session-process.ts).
-    setTimeout(resolve, ms).unref();
-  });
 }
 
 const scopeBackends = new WeakMap<DeviceManagerOptions, ScopeBackend>();
@@ -1043,7 +1038,7 @@ export class Device {
           `device ${this.serial} did not finish booting within ${BOOT_TIMEOUT_MS}ms${why}`,
         );
       }
-      await sleep(BOOT_POLL_INTERVAL_MS);
+      await sleepUnref(BOOT_POLL_INTERVAL_MS);
     }
   }
 
@@ -1145,7 +1140,7 @@ export class Device {
             : `device ${serial} did not come online on adb within ${timeoutMs}ms (last state: ${lastState})`,
         );
       }
-      await sleep(BOOT_POLL_INTERVAL_MS);
+      await sleepUnref(BOOT_POLL_INTERVAL_MS);
     }
   }
 

@@ -13,9 +13,12 @@
 // touched, and a type-mismatched patch leaf (a string where `base` has a
 // number) is dropped instead of corrupting the field. Used wherever `base`
 // is a full, canonical `AppSettings` — i.e. `get().settings` in store.ts.
-export function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+//
+// isPlainObject is the shared copy (src/shared/is-plain-object.ts, #3693),
+// re-exported so this module's importers keep importing it from here.
+import { isPlainObject } from "../../src/shared/is-plain-object.js";
+
+export { isPlainObject };
 
 // `defaultValue` is that field's value in the STATIC DEFAULT_SETTINGS tree
 // (threaded through deepMerge's recursion below, distinct from `base` which

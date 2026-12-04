@@ -8,6 +8,7 @@ import {
   saveAgentIdentity,
   type AgentIdentity,
 } from "../services/agent-identity.js";
+import { sleepUnref } from "../shared/sleep.js";
 
 // Issue #245 / roadmap 7.1 — the agent-side half of agent-initiated
 // registration. Agent-role-only, and inert unless this agent has a stored
@@ -62,13 +63,6 @@ const REGISTER_TIMEOUT_MS = 10_000;
 // Best-effort only — the heartbeat fallback (#246) still catches an agent
 // that dies before or during this call.
 const DEREGISTER_TIMEOUT_MS = 2_000;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    timer.unref();
-  });
-}
 
 function legacyAdvertiseUrl(app: FastifyInstance): string {
   return `http://${os.hostname()}:${app.config.PORT}`;
@@ -332,7 +326,7 @@ export const agentEnrollmentPlugin = fp(async (app: FastifyInstance) => {
             { err, attempt, delayMs: delay },
             "[agent-enrollment] registration failed, retrying",
           );
-          await sleep(delay);
+          await sleepUnref(delay);
           attempt++;
         }
       }

@@ -40,6 +40,7 @@ import {
   stageUploadFiles,
   validateUploadFiles,
 } from "./browser-file-transfer.js";
+import { sleep } from "../shared/sleep.js";
 
 const REF_ATTRIBUTE = "data-mullion-ref";
 
@@ -303,10 +304,6 @@ export function clampDownloadMaxBytes(value: number | undefined): number {
     return DOWNLOAD_MAX_BYTES_CAP;
   }
   return Math.min(value, DOWNLOAD_MAX_BYTES_CAP);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** Builds every `download` action response entry from a buffered list of

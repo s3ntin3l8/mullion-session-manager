@@ -21,6 +21,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { assertSafeSkillName, isDangerousSkillName, InvalidSkillNameError } from "./skill-name.js";
+import { isPlainObject } from "../../shared/is-plain-object.js";
 
 export class OpenCodeConfigParseError extends Error {
   constructor(filePath: string, cause: unknown) {
@@ -94,15 +95,13 @@ export function resolveOpenCodeConfigPath(): string {
 // check, then get silently spread into a numeric-keyed object
 // (`{...[1,2,3]}` -> `{0:1,1:2,2:3}`) — real, silent data mangling, the
 // exact "clobber user-authored state" every other guard in this file exists
-// to prevent.
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+// to prevent. The permission checks below therefore use isPlainObject
+// (src/shared/is-plain-object.ts), which rejects arrays as well as null.
 
 /** `undefined`/`null` default to `{}` (no permission block is normal, same
  * as a genuinely missing config.json). Any OTHER non-plain-object shape
  * (array, string, number, boolean) refuses rather than silently discarding
- * or mangling it — see isPlainObject's header comment. */
+ * or mangling it — see the comment above. */
 function coercePermissionValue(
   filePath: string,
   value: unknown,

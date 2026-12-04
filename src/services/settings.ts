@@ -44,6 +44,7 @@ export type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode };
 // later release always resolves instead of coming back `undefined`.
 
 import { LOG_LEVELS, type AppSettings, type LogLevel } from "./settings-types.js";
+import { isPlainObject } from "../shared/is-plain-object.js";
 export { LOG_LEVELS, type AppSettings, type LogLevel };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -326,10 +327,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 // Plain-object-aware deep merge: `patch` values win, arrays and any
 // non-plain-object value (including null) replace outright rather than
 // merging element-wise — a `projectRoots: []` patch should empty the list,
-// not no-op against defaults.
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+// not no-op against defaults. (isPlainObject: src/shared/is-plain-object.ts.)
 
 // A patch leaf only ever replaces a base leaf of the same JS type — a
 // `{"terminal":{"fontSize":"huge"}}` or `{"terminal":5}` patch must not

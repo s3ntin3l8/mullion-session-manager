@@ -12,6 +12,7 @@ import { toolNodePath } from "./agent-exe.js";
 import { resolveServiceUnit } from "./service-unit.js";
 import { NoSessionShellError, sessionShell } from "./session-shell.js";
 import type { UpdateStatus } from "../shared/types.js";
+import { sleep } from "../shared/sleep.js";
 export type { UpdateStatus } from "../shared/types.js";
 
 // In-flight phases self-update.sh writes to $MULLION_HOME/.update-status.json
@@ -475,16 +476,11 @@ const LAUNCHCTL_LABEL_POLL_MS = 100;
  */
 const LAUNCHCTL_PROBE_MIN_BUDGET_MS = 50;
 
-/** A short pause, used only between label probes. */
-function sleep(ms: number): Promise<void> {
-  // NOT unref'd: this is a delay the caller is AWAITING, so it must keep
-  // the event loop alive for its duration — unlike runLaunchctl's watchdog
-  // timer below, which only guards a child that is itself holding the loop
-  // open.
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
+// `sleep` (src/shared/sleep.ts) is the short pause between label probes.
+// NOT unref'd (not sleepUnref): this is a delay the caller is AWAITING, so it
+// must keep the event loop alive for its duration — unlike runLaunchctl's
+// watchdog timer below, which only guards a child that is itself holding the
+// loop open.
 
 /**
  * Runs a launchctl subcommand and reports its exit status.
