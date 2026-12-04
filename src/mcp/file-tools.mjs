@@ -5,7 +5,8 @@
 // .env.sample are allowed.
 const projectIdProp = {
   type: "string",
-  description: "The project (full scope; defaults to your own project in a session).",
+  description:
+    "The project. Omit it to use your own session's project; required on a full-scope connection with no own session.",
 };
 const pathProp = (what) => ({
   type: "string",

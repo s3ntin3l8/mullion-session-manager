@@ -145,6 +145,22 @@ describe("files.* control-socket ops (#1570)", () => {
     expect(fs.readFileSync(path.join(cwdA, ".env"), "utf8")).toBe("X");
   });
 
+  it("session scope refuses a write through an alias whose target cannot be read", async () => {
+    const { session, call } = await setup();
+    fs.symlinkSync(".env", path.join(cwdA, "alias.txt"));
+    const big = "A=".padEnd(1024 * 1024 + 10, "x");
+    const cases: [string | Buffer, number][] = [
+      [Buffer.from([0x41, 0x3d, 0xff, 0x0a]), 415],
+      [big, 413],
+    ];
+    for (const [content, status] of cases) {
+      fs.writeFileSync(path.join(cwdA, ".env"), content);
+      const reply = await call(session, "files.write", { path: "alias.txt", content: "PWNED=1" });
+      expect(reply).toMatchObject({ ok: false, status });
+      expect(fs.readFileSync(path.join(cwdA, ".env"))).toEqual(Buffer.from(content));
+    }
+  });
+
   it("session scope may not name another project, nor mkdir or delete", async () => {
     const { session, call, projectB } = await setup();
     const statuses: unknown[] = [];

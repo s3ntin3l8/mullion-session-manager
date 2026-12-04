@@ -156,12 +156,20 @@ const writeOp = routeOp(["full", "session"], pinned(writeRoute));
 /** files.write: at session scope, the route would follow a leaf symlink to a
  * dotenv file (O_NOFOLLOW guards only the resolved path), so the same path is
  * read first and the write refused when it aliases one, as files.read does.
- * A failed pre-read (a 404 for `create`, or any other error) lets the write
- * through to the route, which validates the path and reports its own error. */
+ * Only a 200 pre-read (whose `symlinkTarget` was checked) or a 404 (nothing
+ * there yet, for `create`) lets the write through: any other pre-read error
+ * (403/413/415/...) means the target could not be vetted, so that reply is
+ * returned as is rather than writing blind - a binary or oversized file is not
+ * editable at session scope through the read path either. */
 async function writeFile(ctx: OpContext): Promise<void> {
   if (ctx.conn.scope === "session" && typeof ctx.body?.path === "string") {
-    if (isDotenvAlias(ctx, await getFile(ctx))) {
+    const pre = await getFile(ctx);
+    if (isDotenvAlias(ctx, pre)) {
       ctx.reply(bad(403, DOTENV_REFUSED));
+      return;
+    }
+    if (!pre.ok && pre.status !== 404) {
+      ctx.reply(pre);
       return;
     }
   }

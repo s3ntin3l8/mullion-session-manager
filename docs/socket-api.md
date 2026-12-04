@@ -286,7 +286,9 @@ names `projectId` and may pass `sessionId`. At session scope `files.read`,
 case-insensitive basename of `.env` or `.env.*` (`./.env`, `sub/../.env` and
 `.ENV` included), except `.env.example` and `.env.sample`. A read or write
 whose leaf is a symlink to a dotenv file is refused too (a write reads the
-path first and checks the route's `symlinkTarget`). `files.mkdir` and `files.delete`
+path first and checks the route's `symlinkTarget`; when that read fails with
+anything but a 404, such as a 413 or 415 for an oversized or non-UTF-8 file,
+the write is refused with that same status). `files.mkdir` and `files.delete`
 are full scope only. Body fields: `path` (all but `search`; optional for
 `list`), `content`/`create`/`expectedMtimeMs` (`write`), `query` (`search`).
 
