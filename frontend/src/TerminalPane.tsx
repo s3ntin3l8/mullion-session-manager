@@ -1040,6 +1040,13 @@ export function TerminalPane(props: {
       }
     };
 
+    const releaseOneShotCtrl = () => {
+      const ctrl = ctrlModifierRef.current;
+      if (ctrl.mode !== "once") return;
+      ctrlModifierRef.current = { mode: "off", onConsumed: () => {} };
+      ctrl.onConsumed();
+    };
+
     const dataSub = term.onData((data) => {
       // Read only: nothing typed, pasted or replied reaches the PTY.
       if (readOnlyRef.current) return;
@@ -1049,10 +1056,7 @@ export function TerminalPane(props: {
         const translated = applyCtrlToChunk(data);
         if (translated !== null) {
           out = translated;
-          if (ctrl.mode === "once") {
-            ctrlModifierRef.current = { mode: "off", onConsumed: () => {} };
-            ctrl.onConsumed();
-          }
+          releaseOneShotCtrl();
         }
       }
       if (bag.ws?.readyState === WebSocket.OPEN) {
@@ -1254,6 +1258,7 @@ export function TerminalPane(props: {
     const focusThenInput = (data: string) => {
       term.focus();
       withoutCtrl(() => term.input(data));
+      releaseOneShotCtrl();
     };
     // Named (not passed as an inline object literal) so the cleanup below
     // can pass this exact same reference to unregisterTerminalInput —
@@ -1272,6 +1277,7 @@ export function TerminalPane(props: {
       paste: () => {
         term.focus();
         pasteHandlerRef.current();
+        releaseOneShotCtrl();
       },
       attachImage: () => {
         if (inputAffordancesRef.current) fileInputRef.current?.click();
@@ -1280,7 +1286,10 @@ export function TerminalPane(props: {
       // button's entry. The touch long-press and the Find bar's "view as
       // text" button build their own snapshot through the same helper; all
       // three open the same component (see copySheetSnapshot).
-      openCopyMode: () => setCopyModeSheet({ ...copySheetSnapshot(term), open: true }),
+      openCopyMode: () => {
+        setCopyModeSheet({ ...copySheetSnapshot(term), open: true });
+        releaseOneShotCtrl();
+      },
       setCtrlModifier: (mode, onConsumed) => {
         ctrlModifierRef.current = { mode, onConsumed };
         if (mode !== "off") term.focus();
@@ -1302,15 +1311,18 @@ export function TerminalPane(props: {
         term.focus();
         if (captureCtrlCRef.current) {
           void copyHandlerRef.current();
-          return;
-        }
-        if (prefsRef.current.clipboardKeys.ctrlC && term.hasSelection() && hasClipboardApi()) {
+        } else if (
+          prefsRef.current.clipboardKeys.ctrlC &&
+          term.hasSelection() &&
+          hasClipboardApi()
+        ) {
           void copyHandlerRef.current().then((copied) => {
             if (copied) term.clearSelection();
           });
-          return;
+        } else {
+          withoutCtrl(() => term.input("\x03"));
         }
-        withoutCtrl(() => term.input("\x03"));
+        releaseOneShotCtrl();
       },
     };
     // Read only: never a key-bar target (see the prop's comment).

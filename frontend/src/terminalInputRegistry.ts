@@ -50,8 +50,8 @@ export interface TerminalInputHandle {
   // (xterm has no touch selection of its own).
   openCopyMode: () => void;
   // The key bar's sticky Ctrl: while armed, the next single character typed
-  // on the soft keyboard is sent as its control code. `onConsumed` fires
-  // when a one-shot ("once") modifier has been used up.
+  // on the soft keyboard is sent as its control code. `onConsumed` fires when
+  // translation or a key-bar key releases a one-shot ("once") modifier.
   setCtrlModifier: (mode: CtrlModifierMode, onConsumed: () => void) => void;
 }
 

@@ -1,5 +1,14 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  mockApiFactory,
+  mockRepaintRegistryFactory,
+  mockXtermFactory,
+  mockFitAddonFactory,
+  mockWebglAddonFactory,
+  mockUnicode11AddonFactory,
+  mockSearchAddonFactory,
+} from "./test/terminal-pane-mocks.js";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MobileKeyBar } from "./MobileKeyBar.js";
@@ -7,10 +16,40 @@ import { registerTerminalInput, unregisterTerminalInput } from "./terminalInputR
 import type { TerminalInputHandle } from "./terminalInputRegistry.js";
 import { publishVoiceControls, unpublishVoiceControls } from "./lib/terminalVoiceRegistry.js";
 import type { TerminalVoiceControls } from "./lib/terminalVoiceRegistry.js";
+import {
+  fakeWsSend,
+  getLatestTermInstance,
+  renderPane,
+  setupTerminalPaneTestLifecycle,
+  stubFakeWebSocket,
+} from "./test/terminal-pane-harness.js";
+
+vi.mock("./api/index.js", () => mockApiFactory());
+vi.mock("./terminalRepaintRegistry.js", () => mockRepaintRegistryFactory());
+vi.mock("./terminalInputRegistry.js", { spy: true });
+vi.mock("@xterm/xterm", () => mockXtermFactory());
+vi.mock("@xterm/addon-fit", () => mockFitAddonFactory());
+vi.mock("@xterm/addon-webgl", () => mockWebglAddonFactory());
+vi.mock("@xterm/addon-unicode11", () => mockUnicode11AddonFactory());
+vi.mock("@xterm/addon-search", () => mockSearchAddonFactory());
+
+setupTerminalPaneTestLifecycle();
 
 const SESSION_ID = 1;
 
 let handle: TerminalInputHandle;
+
+function renderConnectedKeyBar() {
+  stubFakeWebSocket(true);
+  renderPane();
+  render(<MobileKeyBar sessionId={SESSION_ID} />);
+  const term = getLatestTermInstance() as ReturnType<typeof getLatestTermInstance> & {
+    onData: ReturnType<typeof vi.fn>;
+  };
+  const onData = term.onData.mock.calls[0]![0] as (data: string) => void;
+  term.input.mockImplementation(onData);
+  return onData;
+}
 
 beforeEach(() => {
   handle = {
@@ -236,6 +275,37 @@ describe("MobileKeyBar", () => {
     await user.click(ctrl());
     expect(ctrl()).toHaveAttribute("aria-pressed", "false");
     expect(handle.setCtrlModifier).toHaveBeenLastCalledWith("off", expect.any(Function));
+  });
+
+  it.each([
+    ["Ctrl (next key)", "Ctrl"],
+    ["Ctrl (locked)", "Ctrl (locked)"],
+  ])("sends plain up with %s and leaves the button as %s", async (armedLabel, finalLabel) => {
+    const user = userEvent.setup();
+    renderConnectedKeyBar();
+    const ctrl = screen.getByRole("button", { name: "Ctrl" });
+    await user.click(ctrl);
+    if (armedLabel === "Ctrl (locked)") await user.click(ctrl);
+    expect(ctrl).toHaveAccessibleName(armedLabel);
+
+    await user.click(screen.getByRole("button", { name: "Arrow up" }));
+
+    expect(fakeWsSend).toHaveBeenLastCalledWith(new TextEncoder().encode("\x1b[A"));
+    expect(ctrl).toHaveAccessibleName(finalLabel);
+    expect(ctrl).toHaveAttribute("aria-pressed", String(finalLabel === "Ctrl (locked)"));
+    expect(ctrl).not.toHaveClass("once");
+  });
+
+  it("sends Ctrl+C for a soft-keyboard c and releases one-shot Ctrl", async () => {
+    const user = userEvent.setup();
+    const onData = renderConnectedKeyBar();
+    const ctrl = screen.getByRole("button", { name: "Ctrl" });
+    await user.click(ctrl);
+
+    act(() => onData("c"));
+
+    expect(fakeWsSend).toHaveBeenLastCalledWith(new TextEncoder().encode("\x03"));
+    expect(ctrl).toHaveAttribute("aria-pressed", "false");
   });
 
   it("releases a one-shot Ctrl once the terminal reports it consumed", async () => {
