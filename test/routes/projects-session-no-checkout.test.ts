@@ -4,14 +4,13 @@ import path from "node:path";
 import fs from "node:fs";
 import { closeDb } from "../../src/db/client.js";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
+import { buildTestApp } from "../helpers/app.js";
 
 // A session whose project has no checkout on the session's host is durably
 // invalid: the batch routes answer `null` (clear), never omit it (keep the
 // last-known-good value), and the single-file diff 404s.
 const tmpDb = path.join(os.tmpdir(), `projects-no-checkout-test-${process.pid}.db`);
 process.env.DATABASE_URL = `file:${tmpDb}`;
-
-const { buildApp } = await import("../../src/app.js");
 
 describe("session on a host its project has no checkout on", () => {
   beforeAll(() => {
@@ -23,7 +22,7 @@ describe("session on a host its project has no checkout on", () => {
   });
 
   it("reports null (not absent) from the batch routes and 404s the file diff", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     app.db
       .insert(hosts)
       .values({
@@ -59,6 +58,5 @@ describe("session on a host its project has no checkout on", () => {
       url: `/api/projects/git-file-diff?sessionId=${sessionId}&path=a.txt`,
     });
     expect(diff.statusCode).toBe(404);
-    await app.close();
   });
 });

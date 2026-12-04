@@ -5,6 +5,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { closeDb } from "../../src/db/client.js";
 import { hosts } from "../../src/db/schema.js";
+import { buildTestApp } from "../helpers/app.js";
 
 // Issue #2636 — an outbound-only host (machine identity, no baseUrl) is a valid
 // project host exactly when the project modal offers it; a manual host that has
@@ -12,7 +13,6 @@ import { hosts } from "../../src/db/schema.js";
 const tmpDb = path.join(os.tmpdir(), `projects-outbound-host-test-${process.pid}.db`);
 process.env.DATABASE_URL = `file:${tmpDb}`;
 
-const { buildApp } = await import("../../src/app.js");
 const { createPairedHost } = await import("../../src/services/host-registry.js");
 
 describe("project creation on an outbound-only host (#2636)", () => {
@@ -25,7 +25,7 @@ describe("project creation on an outbound-only host (#2636)", () => {
   });
 
   it("accepts the host for hostId and hostCwds, and still rejects a pending manual host", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const { hostId } = createPairedHost(app, { hostname: "outbound-box" });
     const created = await app.inject({
       method: "POST",
@@ -52,6 +52,5 @@ describe("project creation on an outbound-only host (#2636)", () => {
     });
     expect(rejected.statusCode).toBe(400);
     expect(rejected.json().message).toMatch(/has no machine identity — re-pair it/i);
-    await app.close();
   });
 });

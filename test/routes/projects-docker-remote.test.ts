@@ -7,6 +7,7 @@ import { projects, sessions } from "../../src/db/schema.js";
 import { DOCKER_STACK_SESSION_NAME_PREFIX } from "../../src/shared/constants.js";
 import { eq } from "drizzle-orm";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { buildTestApp } from "../helpers/app.js";
 
 // Issue #3427 - a REMOTE project's Docker discovery and service actions go to
 // its agent. The agent is scripted below; a method the test does not script
@@ -40,7 +41,6 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   return { ...actual, getRemoteHostClient: () => client };
 });
 
-const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 
 const tmpDb = path.join(os.tmpdir(), `projects-docker-remote-test-${process.pid}.db`);
@@ -76,7 +76,7 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
     delete process.env.DATABASE_URL;
   });
 
-  async function remoteProjectOn(app: Awaited<ReturnType<typeof buildApp>>, name: string) {
+  async function remoteProjectOn(app: Awaited<ReturnType<typeof buildTestApp>>, name: string) {
     const hostRes = await seedHostResponse(app, {
       name,
       baseUrl: "http://127.0.0.1:1",
@@ -105,7 +105,7 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
         ],
       }),
     };
-    const app = await buildApp();
+    const app = await buildTestApp();
     const projectId = await remoteProjectOn(app, "remote");
 
     const res = await app.inject({ method: "GET", url: `/api/projects/${projectId}/dock` });
@@ -119,12 +119,10 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
     // configured wins on an id collision
     expect(controls.find((c) => c.id === "docker:sanctuary:web")?.title).toBe("Web (custom)");
     expect(agent.calls.some((c) => c.method === "config.dockerServices")).toBe(true);
-
-    await app.close();
   });
 
   it("a remote project whose agent has no Docker, or cannot answer, keeps its configured controls", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const projectId = await remoteProjectOn(app, "remote-nodocker");
     agent.scripted = {
       "config.dock": () => [{ id: "dev", title: "Dev", command: "npm run dev" }],
@@ -145,12 +143,10 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
     agent.scripted = {};
     const down = await app.inject({ method: "GET", url: `/api/projects/${projectId}/dock` });
     expect(down.statusCode).toBe(503);
-
-    await app.close();
   });
 
   it("runs a remote project's check-update and service actions on its agent (#3427)", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const projectId = await remoteProjectOn(app, "remote-actions");
     agent.calls = [];
     agent.scripted = {
@@ -202,13 +198,11 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
       payload,
     });
     expect(failedStart.json()).toEqual({ success: false });
-
-    await app.close();
   });
 
   it("404s for a remote project's service its agent does not report", async () => {
     agent.scripted = { "config.dockerServices": () => ({ composeAvailable: true, services: [] }) };
-    const app = await buildApp();
+    const app = await buildTestApp();
     const projectId = await remoteProjectOn(app, "remote2");
 
     const res = await app.inject({
@@ -217,13 +211,11 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
       payload: { controlId: "docker:sanctuary:web" },
     });
     expect(res.statusCode).toBe(404);
-
-    await app.close();
   });
 
   it("503s (not 404) a per-service action when the agent cannot be reached for discovery", async () => {
     agent.scripted = {};
-    const app = await buildApp();
+    const app = await buildTestApp();
     const projectId = await remoteProjectOn(app, "remote-down");
     const res = await app.inject({
       method: "POST",
@@ -231,7 +223,6 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
       payload: { controlId: "docker:sanctuary:web" },
     });
     expect(res.statusCode).toBe(503);
-    await app.close();
   });
 
   describe("a remote stack session's liveness is the agent's, not this host's scope (#3427)", () => {
@@ -244,7 +235,7 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
           return Object.fromEntries((ids as string[]).map((id) => [id, mode === "alive"]));
         },
       };
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await remoteProjectOn(app, `remote-live-${mode}`);
       const { hostId } = app.db.select().from(projects).where(eq(projects.id, projectId)).get()!;
       const row = app.db
@@ -265,7 +256,6 @@ describe("remote projects: Docker discovery and actions on the agent (#3427)", (
         payload: { controlId: "docker:sanctuary:web" },
       });
       const consulted = agent.calls.some((c) => c.method === "sessions.liveness");
-      await app.close();
       return { res, row, consulted };
     }
 

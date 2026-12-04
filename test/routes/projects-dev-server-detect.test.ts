@@ -4,6 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
+import { buildTestApp } from "../helpers/app.js";
 
 // The positive path for GET /api/projects' detectedDevServerPort field
 // (issue #28 phase 7) — test/routes/projects.test.ts's own
@@ -63,8 +64,6 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const { buildApp } = await import("../../src/app.js");
-
 const tmpDb = path.join(os.tmpdir(), `projects-dev-server-detect-test-${process.pid}.db`);
 
 async function waitUntil(check: () => boolean | Promise<boolean>) {
@@ -89,7 +88,7 @@ describe("GET /api/projects — detectedDevServerPort, positive path (issue #28 
   });
 
   it("returns the port parsed from a real, tracked dock session's own scrollback", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
 
     const created = await app.inject({
       method: "POST",
@@ -113,7 +112,5 @@ describe("GET /api/projects — detectedDevServerPort, positive path (issue #28 
     const listed = await app.inject({ method: "GET", url: "/api/projects" });
     const project = listed.json().find((p: { id: number }) => p.id === projectId);
     expect(project.detectedDevServerPort).toBe("5173");
-
-    await app.close();
   });
 });

@@ -10,6 +10,7 @@ import fs from "node:fs";
 
 import { applySettingsPatch } from "../../src/services/settings.js";
 import { clearHermesKey, setHermesKey } from "../../src/services/hermes-integration.js";
+import { buildTestApp } from "../helpers/app.js";
 
 // Session creation spawns a real OS process (systemd-run) via PtyManager;
 // only `systemd-run` is faked — see mockProjectsSpawn's doc comment in
@@ -17,14 +18,12 @@ import { clearHermesKey, setHermesKey } from "../../src/services/hermes-integrat
 vi.mock("node-pty", () => plainNodePtyMock());
 vi.mock("node:child_process", async (orig) => mockProjectsSpawn(await orig()));
 
-const { buildApp } = await import("../../src/app.js");
-
 describe("projects route", () => {
   useProjectsDb("update");
 
   describe("PATCH /api/projects/:id", () => {
     it("updates name and cwd", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -39,12 +38,10 @@ describe("projects route", () => {
       });
       expect(patched.statusCode).toBe(200);
       expect(patched.json()).toMatchObject({ id, name: "after", cwd: "/tmp/after" });
-
-      await app.close();
     });
 
     it("expands a leading ~ in cwd before validating, on update", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -70,12 +67,10 @@ describe("projects route", () => {
       expect(patched.json().message).toContain(
         path.join(os.homedir(), "definitely-not-here-update"),
       );
-
-      await app.close();
     });
 
     it("only creates the directory when createDir is set, on update", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -107,12 +102,10 @@ describe("projects route", () => {
       expect(withFlag.statusCode).toBe(200);
       expect(withFlag.json()).toMatchObject({ dirCreated: true, gitInitialized: false });
       expect(fs.existsSync(newCwd)).toBe(true);
-
-      await app.close();
     });
 
     it("400s when the path exists as a file, on update", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -135,12 +128,10 @@ describe("projects route", () => {
       });
       expect(patched.statusCode).toBe(400);
       expect(patched.json().code).toBe("PROJECT_PATH_NOT_A_DIRECTORY");
-
-      await app.close();
     });
 
     it("createDir without cwd 400s with PROJECT_DIR_FLAG_WITHOUT_CWD", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -160,12 +151,10 @@ describe("projects route", () => {
       });
       expect(patched.statusCode).toBe(400);
       expect(patched.json().code).toBe("PROJECT_DIR_FLAG_WITHOUT_CWD");
-
-      await app.close();
     });
 
     it("does not re-validate cwd when it's unchanged, so a project whose directory was since deleted can still be renamed", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "unchanged-cwd-"));
       const created = await app.inject({
         method: "POST",
@@ -182,12 +171,10 @@ describe("projects route", () => {
       });
       expect(patched.statusCode).toBe(200);
       expect(patched.json()).toMatchObject({ id, name: "renamed", cwd });
-
-      await app.close();
     });
 
     it("400s (not 500) when the body contains only createDir/gitInit and no updatable field — Hermes review, PR #620", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "flags-only-"));
       const created = await app.inject({
         method: "POST",
@@ -209,12 +196,10 @@ describe("projects route", () => {
         payload: { createDir: false },
       });
       expect(createDirFalseOnly.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("gitInit without createDir 400s with PROJECT_GIT_INIT_WITHOUT_CREATE_DIR, on update", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "git-init-no-createdir-"));
       const created = await app.inject({
         method: "POST",
@@ -230,12 +215,10 @@ describe("projects route", () => {
       });
       expect(patched.statusCode).toBe(400);
       expect(patched.json().code).toBe("PROJECT_GIT_INIT_WITHOUT_CREATE_DIR");
-
-      await app.close();
     });
 
     it("supports a partial update (name only)", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -255,12 +238,10 @@ describe("projects route", () => {
       });
       expect(patched.statusCode).toBe(200);
       expect(patched.json()).toMatchObject({ name: "partial-after", cwd: "/tmp/partial" });
-
-      await app.close();
     });
 
     it("sets, then clears, devServerUrl (issue #28)", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -296,12 +277,10 @@ describe("projects route", () => {
       });
       expect(cleared.statusCode).toBe(200);
       expect(cleared.json().devServerUrl).toBeNull();
-
-      await app.close();
     });
 
     it("sets, then clears, defaultAgent/defaultReviewAgent (6.2/#215)", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -332,12 +311,10 @@ describe("projects route", () => {
       expect(cleared.statusCode).toBe(200);
       expect(cleared.json().defaultAgent).toBeNull();
       expect(cleared.json().defaultReviewAgent).toBeNull();
-
-      await app.close();
     });
 
     it("400s on hermes as defaultReviewAgent while it isn't set up, accepts it once it is (#2369)", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -383,12 +360,10 @@ describe("projects route", () => {
       });
       expect(cleared.statusCode).toBe(200);
       expect(cleared.json().defaultReviewAgent).toBeNull();
-
-      await app.close();
     });
 
     it("sets, then clears, mergeOnApprove/autoApprove", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -419,14 +394,12 @@ describe("projects route", () => {
       expect(cleared.statusCode).toBe(200);
       expect(cleared.json().mergeOnApprove).toBe(false);
       expect(cleared.json().autoApprove).toBeNull();
-
-      await app.close();
     });
 
     // Issue #2110 — the coordinator flag: per-project, default off, settable
     // and clearable through PATCH, and valid as the ONLY field in a PATCH.
     it("sets, then clears, allowCrossProjectSpawn — off by default (#2110)", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -461,8 +434,6 @@ describe("projects route", () => {
         payload: { allowCrossProjectSpawn: "yes" },
       });
       expect(bad.statusCode).toBe(400);
-
-      await app.close();
     });
 
     // Regression guard for the "nothing maps to a column" 400 check
@@ -470,7 +441,7 @@ describe("projects route", () => {
     // fields must not fall through to `.update(projects).set({})`, which
     // drizzle-orm throws on ("No values to set", a 500 not a 400).
     it("accepts a PATCH carrying only mergeOnApprove", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -490,13 +461,11 @@ describe("projects route", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().mergeOnApprove).toBe(true);
-
-      await app.close();
     });
 
     // #756
     it("sets, then clears, maxAutoReturnRounds", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -525,12 +494,10 @@ describe("projects route", () => {
       });
       expect(cleared.statusCode).toBe(200);
       expect(cleared.json().maxAutoReturnRounds).toBeNull();
-
-      await app.close();
     });
 
     it("accepts 0 as unlimited, and rejects a negative maxAutoReturnRounds", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -557,14 +524,12 @@ describe("projects route", () => {
         payload: { maxAutoReturnRounds: -1 },
       });
       expect(negative.statusCode).toBe(400);
-
-      await app.close();
     });
 
     // Regression guard for the "nothing maps to a column" 400 check, same
     // reasoning as the mergeOnApprove-only test above.
     it("accepts a PATCH carrying only maxAutoReturnRounds", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -584,12 +549,10 @@ describe("projects route", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().maxAutoReturnRounds).toBe(3);
-
-      await app.close();
     });
 
     it("sets, then clears, conventionalCommitTitles", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -618,14 +581,12 @@ describe("projects route", () => {
       });
       expect(cleared.statusCode).toBe(200);
       expect(cleared.json().conventionalCommitTitles).toBe(false);
-
-      await app.close();
     });
 
     // Regression guard for the "nothing maps to a column" 400 check, same
     // reasoning as the mergeOnApprove-only test above.
     it("accepts a PATCH carrying only conventionalCommitTitles", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -645,12 +606,10 @@ describe("projects route", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().conventionalCommitTitles).toBe(true);
-
-      await app.close();
     });
 
     it("updates autoTagRelease (true/false) on a project", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -679,12 +638,10 @@ describe("projects route", () => {
       });
       expect(cleared.statusCode).toBe(200);
       expect(cleared.json().autoTagRelease).toBe(false);
-
-      await app.close();
     });
 
     it("accepts a PATCH carrying only autoTagRelease", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -704,15 +661,13 @@ describe("projects route", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().autoTagRelease).toBe(true);
-
-      await app.close();
     });
 
     // Issue #884 — same nullable-override contract as autoFetch/autoTagRelease
     // above: null = inherit the global setting, true/false = explicit
     // per-project override.
     it("sets, then clears, injectAgentGuide/injectProjectBriefing", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -743,12 +698,10 @@ describe("projects route", () => {
       expect(cleared.statusCode).toBe(200);
       expect(cleared.json().injectAgentGuide).toBeNull();
       expect(cleared.json().injectProjectBriefing).toBeNull();
-
-      await app.close();
     });
 
     it("accepts a PATCH carrying only injectAgentGuide", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -768,15 +721,13 @@ describe("projects route", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().injectAgentGuide).toBe(false);
-
-      await app.close();
     });
 
     // Issue #937 — same nullable-override contract as injectAgentGuide/
     // injectProjectBriefing above: null = inherit `true` (inject), true/
     // false = explicit per-project override.
     it("sets, then clears, injectWorkflowConventions", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -805,8 +756,6 @@ describe("projects route", () => {
       });
       expect(cleared.statusCode).toBe(200);
       expect(cleared.json().injectWorkflowConventions).toBeNull();
-
-      await app.close();
     });
 
     // TASK_ROW_COLUMNS-style regression guard: PATCH's own `.returning()`
@@ -815,7 +764,7 @@ describe("projects route", () => {
     // per-project GET) — a column silently missing from THAT projection
     // would leave the UI toggle looking dead while the DB write succeeded.
     it("GET /api/projects includes injectWorkflowConventions in the list response", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -839,8 +788,6 @@ describe("projects route", () => {
         list.json() as Array<{ id: number; injectWorkflowConventions?: boolean }>
       ).find((p) => p.id === id);
       expect(project?.injectWorkflowConventions).toBe(true);
-
-      await app.close();
     });
 
     // Issue #1208 — a SECOND, independent opt-out from injectWorkflowConventions
@@ -848,7 +795,7 @@ describe("projects route", () => {
     // suppress), but it must never affect what injectWorkflowConventions
     // itself resolves to or reports.
     it("sets, then clears, suppressConventionsInjectionAfterScaffold", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -877,14 +824,12 @@ describe("projects route", () => {
       });
       expect(cleared.statusCode).toBe(200);
       expect(cleared.json().suppressConventionsInjectionAfterScaffold).toBeNull();
-
-      await app.close();
     });
 
     // TASK_ROW_COLUMNS-style regression guard, same rationale as
     // injectWorkflowConventions's own list-projection test above.
     it("GET /api/projects includes suppressConventionsInjectionAfterScaffold in the list response", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -911,12 +856,10 @@ describe("projects route", () => {
         }>
       ).find((p) => p.id === id);
       expect(project?.suppressConventionsInjectionAfterScaffold).toBe(true);
-
-      await app.close();
     });
 
     it("accepts a PATCH carrying only autoApprove", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -936,12 +879,10 @@ describe("projects route", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().autoApprove).toBe(true);
-
-      await app.close();
     });
 
     it("rejects an unrecognized defaultAgent name", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -960,12 +901,10 @@ describe("projects route", () => {
         payload: { defaultAgent: "not-a-real-agent" },
       });
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("rejects an out-of-range port and a non-http(s) devServerUrl", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -991,23 +930,20 @@ describe("projects route", () => {
         payload: { devServerUrl: "ftp://localhost:5173" },
       });
       expect(badScheme.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("404s updating an unknown project", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const res = await app.inject({
         method: "PATCH",
         url: "/api/projects/999999",
         payload: { name: "nope" },
       });
       expect(res.statusCode).toBe(404);
-      await app.close();
     });
 
     it("rejects an empty body", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const created = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -1022,7 +958,6 @@ describe("projects route", () => {
 
       const res = await app.inject({ method: "PATCH", url: `/api/projects/${id}`, payload: {} });
       expect(res.statusCode).toBe(400);
-      await app.close();
     });
   });
 });
