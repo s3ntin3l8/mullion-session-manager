@@ -192,6 +192,12 @@ edit the dock itself with `dock config get/set` (MCP `get_dock_config` /
 available. Another project's dock and `project dock` (the merged operator view)
 stay **full scope**.
 
+Your **own project's files** are reachable too: `mullion file read|write|ls`
+(MCP `read_project_file`, `write_project_file`, `list_project_files`,
+`search_project_files`), paths relative to your session's working directory.
+Dotenv files (`.env`, `.env.*`) are refused at session scope; `.env.example`
+and `.env.sample` are allowed.
+
 If a dev server or branch preview dies in a fresh worktree because its
 dependencies are missing (`node_modules` absent), set your project's **setup
 recipe** — the command Mullion runs in every new worktree and checkout — with

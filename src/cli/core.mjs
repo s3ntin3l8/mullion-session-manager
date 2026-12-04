@@ -16,6 +16,7 @@ import { bundleCommands } from "./core-bundle.mjs";
 import { deviceCommands } from "./core-device.mjs";
 import { dockCommands } from "./core-dock.mjs";
 import { eventsCommands, runHistory } from "./core-events.mjs";
+import { fileCommands } from "./core-file.mjs";
 import { parseGlobalFlags } from "./core-flags.mjs";
 import { formatError } from "./core-format.mjs";
 import { runNotify } from "./core-notify.mjs";
@@ -81,6 +82,7 @@ const NOUNS = new Set([
   "bundle",
   "device",
   "task",
+  "file",
 ]);
 
 /** Resolves the leading tokens of a (post-global-flag-extraction) argv into
@@ -126,6 +128,7 @@ export const COMMANDS = {
   device: deviceCommands,
   events: eventsCommands,
   task: taskCommands,
+  file: fileCommands,
   notify: runNotify,
   status: runStatus,
   review: runReview,
@@ -149,6 +152,9 @@ Commands:
                                run (--run also runs it once, here, and reports the result)
   preview create|get|delete|list
   dock start|stop|list
+  file read <path> | write <path> [--create] [--expected-mtime <ms>] (content on stdin) | ls [<path>]
+                               files in your own project (--project <id> at full scope);
+                               .env / .env.* are refused at session scope
   device list|get|create|pair|pair-and-connect|pair-qr|discovered|connect|start|stop|delete|screenshot|tap|swipe|text|key|button|logs|logcat|clipboard|openurl
   device pair|pair-and-connect|pair-qr|discovered take [--host <hostId>] (an agent host instead of the primary)
   task list [--status <s>] [--project <id>]

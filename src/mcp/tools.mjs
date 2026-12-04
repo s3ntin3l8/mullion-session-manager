@@ -5,10 +5,10 @@
 // #3689): tools-self.mjs, tools-sessions.mjs, tools-review.mjs,
 // tools-projects.mjs and tools-devices.mjs, with the wait helpers they share in
 // tools-wait.mjs; the older browser-, device-use, dock-, dock-config-,
-// setup-recipe- and task-tools modules predate the split. TOOLS stays the one
-// list the server advertises and dispatches on, and every entry in it is a
-// static named import, so a registered tool with no implementation fails at
-// load rather than at call time.
+// setup-recipe- and task-tools modules predate the split (file-tools.mjs
+// follows their shape). TOOLS stays the one list the server advertises and
+// dispatches on, and every entry in it comes from a static import, so a
+// registered tool with no implementation fails at load rather than at call time.
 //
 // Each entry is
 // `{ name, description, inputSchema, handler(args, client, ctx) }`, plus an
@@ -25,6 +25,7 @@
 import { createDockTools } from "./dock-tools.mjs";
 import { getDockConfig, setDockConfig } from "./dock-config-tools.mjs";
 import { getSetupRecipe, setSetupRecipe } from "./setup-recipe-tools.mjs";
+import { FILE_TOOLS } from "./file-tools.mjs";
 import { listTasks, getTask, retryTask, startTask, closeTask, archiveTask } from "./task-tools.mjs";
 import { useDevice } from "./device-use.mjs";
 import { useBrowser, browserAction } from "./browser-tools.mjs";
@@ -146,11 +147,7 @@ const {
   waitForDockOutput,
   switchDockBranch,
   stopDockSession,
-} = createDockTools({
-  normalizeWaitArgs,
-  waitDefaultNote,
-  waitTimeoutProp: WAIT_TIMEOUT_PROP,
-});
+} = createDockTools({ normalizeWaitArgs, waitDefaultNote, waitTimeoutProp: WAIT_TIMEOUT_PROP });
 
 export const TOOLS = [
   promoteToWorktree,
@@ -183,6 +180,7 @@ export const TOOLS = [
   setDockConfig,
   getSetupRecipe,
   setSetupRecipe,
+  ...FILE_TOOLS,
   getScrollback,
   getSessionTranscript,
   pushTaskBranch,

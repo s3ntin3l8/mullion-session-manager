@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ResponseReader, send, spawnServer } from "../helpers/mcp-server-process.js";
+import { TOOLS } from "../../src/mcp/tools.mjs";
 
 // Issue #271 — integration test for the real server.mjs subprocess entry
 // point (the thin JSON-RPC/stdio shim that tools.test.ts/client.test.ts
@@ -103,60 +104,9 @@ describe("mcp/server.mjs (issue #271)", () => {
 
     const response = await reader.waitForId(1);
     const tools = (response.result as { tools: Array<{ name: string }> }).tools;
-    expect(tools.map((t) => t.name)).toEqual([
-      "promote_to_worktree",
-      "report_status",
-      "use_browser",
-      "browser_action",
-      "list_devices",
-      "use_device",
-      "device_action",
-      "start_device",
-      "stop_device",
-      "delete_device",
-      "list_sessions",
-      "start_dock_session",
-      "list_dock_controls",
-      "get_dock_logs",
-      "wait_for_dock_output",
-      "switch_dock_branch",
-      "spawn_child_session",
-      "list_spawn_targets",
-      "list_child_sessions",
-      "wait_for_session",
-      "wait_for_output",
-      "prompt_session",
-      "message_session",
-      "get_message_status",
-      "kill_child_session",
-      "stop_dock_session",
-      "get_dock_config",
-      "set_dock_config",
-      "get_setup_recipe",
-      "set_setup_recipe",
-      "get_scrollback",
-      "get_session_transcript",
-      "push_task_branch",
-      "list_tasks",
-      "get_task",
-      "retry_task",
-      "start_task",
-      "close_task",
-      "archive_task",
-      "request_review",
-      "review_status",
-      "wait_for_review",
-      "stop_review",
-      "request_triage",
-      "triage_status",
-      "list_projects",
-      "list_actions",
-      "create_preview",
-      "delete_preview",
-      "list_previews",
-      "get_project_tooling",
-      "set_project_tooling",
-    ]);
+    // The order and the names themselves are pinned in tools.test.ts; this
+    // proves the server advertises exactly the registry.
+    expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t: { name: string }) => t.name));
   });
 
   it("tools/call for promote_to_worktree with no hook socket configured returns a declined, non-error result", async () => {

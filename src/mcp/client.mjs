@@ -383,8 +383,15 @@ export class MullionClient {
     if (projectId !== undefined) {
       return this.controlRequest("projects.actions", { projectId });
     }
+    return this.requestOwnProject("projects.actions", {});
+  }
+
+  /** `op` with `body` (no projectId), retried once against the calling
+   * session's own project on the "no pin" 400 — see listActions above. On
+   * that retry `extra(ownSessionId)` is merged into the body too. */
+  async requestOwnProject(op, body, extra = () => ({})) {
     try {
-      return await this.controlRequest("projects.actions", {});
+      return await this.controlRequest(op, body);
     } catch (err) {
       if (!isMissingIdError(err, "'projectId' is required") || this.ownSessionId === undefined) {
         throw err;
@@ -402,7 +409,11 @@ export class MullionClient {
       }
       const ownProjectId = (session ?? {}).projectId;
       if (ownProjectId === undefined || ownProjectId === null) throw err;
-      return this.controlRequest("projects.actions", { projectId: String(ownProjectId) });
+      return this.controlRequest(op, {
+        ...body,
+        ...extra(this.ownSessionId),
+        projectId: String(ownProjectId),
+      });
     }
   }
 
@@ -472,6 +483,18 @@ export class MullionClient {
         ...(host !== undefined ? { hostId: host } : {}),
       },
       DOCK_START_TIMEOUT_MS,
+    );
+  }
+
+  /** A project-file op (`files.list|read|stat|search|write`, #1570); fields
+   * left undefined are not sent, so a session's own project is the default.
+   * With no projectId on a full-scope connection (an auth-disabled host),
+   * retries against the own session's project and checkout, as listActions. */
+  projectFiles(action, fields = {}) {
+    const body = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+    if (body.projectId !== undefined) return this.controlRequest(`files.${action}`, body);
+    return this.requestOwnProject(`files.${action}`, body, (sessionId) =>
+      body.sessionId === undefined ? { sessionId } : {},
     );
   }
 
