@@ -42,7 +42,8 @@
     "test/services/hermes-review.test.ts": 447,
     "test/services/scaffold-generate.test.ts": 501,
     "test/routes/project-setup.test.ts": 386,
-    "test/scripts/install.test.ts": 296
+    "test/scripts/install.test.ts": 296,
+    "test/services/remote-host-client.test.ts": 97
   },
   "files": {
     "frontend/src/api/types.ts": 903,
@@ -54,7 +55,6 @@
     "src/routes/projects.ts": 953,
     "src/routes/tasks.ts": 1173,
     "src/services/pty-manager.ts": 1998,
-    "test/routes/projects-docker.test.ts": 1177,
-    "test/services/remote-host-client.test.ts": 1412
+    "test/routes/projects-docker.test.ts": 1177
   }
 }

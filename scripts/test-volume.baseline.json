@@ -19,13 +19,6 @@
     },
     {
       "dir": "src/services",
-      "stem": "remote-host-client",
-      "prodCode": 247,
-      "testCode": 1811,
-      "note": "#3705 splits `test/services/remote-host-client.test.ts` (1,412 code lines). The production side of this family is the two-line façade plus the per-domain facets behind it, so the ratio reads high even before this suite is counted."
-    },
-    {
-      "dir": "src/services",
       "stem": "task-reconciler",
       "prodCode": 2742,
       "testCode": 14868,
