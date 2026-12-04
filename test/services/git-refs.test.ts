@@ -12,6 +12,7 @@ import {
   resolveDefaultBaseRef,
   resolveDefaultBaseRefWithFetch,
   resolveDefaultBaseRefForPicker,
+  isAncestorOf,
   resolveCommitSha,
   resolveTreeSha,
   resolveRepoRoot,
@@ -463,8 +464,8 @@ describe("resolveCommitSha (issue #491)", () => {
   });
 });
 
-describe("resolveTreeSha", () => {
-  it("reads a checkout's tree without discovering a repository in its parent", async () => {
+describe("checkout-bound revision lookups", () => {
+  it("reads commits, trees and ancestry without discovering a repository in its parent", async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "git-refs-resolve-tree-test-"));
     try {
       initRepo(repo);
@@ -481,10 +482,16 @@ describe("resolveTreeSha", () => {
       const tree = readRef("HEAD^{tree}");
       const linked = path.join(repo, ".wt", "linked");
       git(repo, ["worktree", "add", "--detach", linked, commit]);
+      const subdir = path.join(repo, "src");
 
-      expect(await resolveTreeSha(repo, commit)).toBe(tree);
-      expect(await resolveTreeSha(linked, commit)).toBe(tree);
-      expect(await resolveTreeSha(path.join(repo, "src"), commit)).toBeNull();
+      for (const checkout of [repo, linked]) {
+        expect(await resolveCommitSha(checkout, "HEAD")).toBe(commit);
+        expect(await resolveTreeSha(checkout, commit)).toBe(tree);
+        expect(await isAncestorOf(checkout, commit, "HEAD")).toBe(true);
+      }
+      expect(await resolveCommitSha(subdir, "HEAD")).toBeNull();
+      expect(await resolveTreeSha(subdir, commit)).toBeNull();
+      expect(await isAncestorOf(subdir, commit, "HEAD")).toBe(false);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
