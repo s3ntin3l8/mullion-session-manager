@@ -19,11 +19,20 @@ import {
 // at the spawn boundary: the exact argv and spawn options (stdio, env,
 // native `timeout`, `detached`), the timeout budget and the kill policy, and
 // what a spawn error, a timeout or an oversize output turns into at the
-// caller. It was written against the per-file helpers and passes unchanged
-// against the one contract (src/services/git-run.ts) they now share — that
-// is the equivalence proof. What a SUCCESSFUL run returns is the job of each
-// module's own real-git suite, which spawns an actual git binary; a fake
-// child cannot make git ignore SIGTERM, but it can, so those halves live here.
+// caller. It was written against the per-file helpers, and passes against the
+// one contract (src/services/git-run.ts) they now share with exactly two
+// assertions changed, both deliberate and stated in the PR (#3692):
+//
+// - runGitCommand now detaches its output listeners once it has an answer,
+//   like every other helper already did (not visible to a caller);
+// - git-status's spawn-error bookkeeping is asserted with a realistic child
+//   ('error' alone). The old handler had no settled-guard, so an 'error'
+//   arriving AFTER 'close' or a timeout overwrote the recorded failure with
+//   "failed"; now whichever event settles the call decides it.
+//
+// What a SUCCESSFUL run returns is the job of each module's own real-git
+// suite, which spawns an actual git binary; a fake child cannot do that, but
+// it can ignore SIGTERM on demand, so those halves live here.
 
 class FakeChild extends EventEmitter {
   stdout = new EventEmitter();

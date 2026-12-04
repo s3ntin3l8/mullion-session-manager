@@ -179,6 +179,30 @@ describe("git child processes scrub the ambient git environment", () => {
     expect(seen).toBeGreaterThanOrEqual(28);
   });
 
+  // Issue #3692: git-run.ts's contract takes `env` as an option, so a caller
+  // could hand it the raw process env and the scan above (which only sees
+  // literal `spawn("git", …)` statements) would not notice. No call into the
+  // contract may build its env from process.env either.
+  it("passes no process.env-built env into git-run.ts's contract in src/", () => {
+    const files = execFileSync("git", ["ls-files", "src"], { cwd: ROOT })
+      .toString()
+      .split("\n")
+      .filter((f) => /\.(ts|mjs|js)$/.test(f));
+    const CALL = /\brunGit(?:Result|Stdout|Success)?\(\{[\s\S]*?\}\)/g;
+    const offenders: string[] = [];
+    let calls = 0;
+    for (const file of files) {
+      const code = readFileSync(path.join(ROOT, file), "utf8");
+      for (const match of code.matchAll(CALL)) {
+        calls++;
+        if (/\bprocess\.env\b/.test(match[0])) offenders.push(file);
+      }
+    }
+    expect(offenders).toEqual([]);
+    // The scan must still see the contract's callers.
+    expect(calls).toBeGreaterThanOrEqual(10);
+  });
+
   // The override lives in three places — the TypeScript source of truth, the
   // plain-JS twin the scripts use, and the CLI's and the worktree hook's own
   // copies (they are copied into dist/ verbatim and cannot import the

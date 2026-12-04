@@ -1,4 +1,4 @@
-// The one way Mullion's services spawn git (issue #3692): `runGit` and its
+// The git-invocation contract Mullion's git helpers share (issue #3692): `runGit` and its
 // return-shape adapters below, plus `runGitCommand`, the credentialed runner
 // push/clone/fetch share (extracted from git-push.ts so they all go through the
 // same never-throws, always-redacted plumbing; `headerValue: null` runs git
@@ -38,8 +38,11 @@ export function redact(text: string, ...secrets: string[]): string {
 //   input                   stdin (git-doctor)
 //   lockRetryDelaysMs       the lock retry around a write (git-pull)
 //
-// Every spawn carries GIT_NO_AUTO_GC first, so the "Mullion never triggers an
-// auto-gc" invariant holds for every caller by construction.
+// Every spawn here carries GIT_NO_AUTO_GC first, so the "Mullion never
+// triggers an auto-gc" invariant holds for every caller of the contract by
+// construction. (A few readers still spawn git themselves — git-diff's
+// runDiffProcess and spawnSync probes, git-ignore, tracked-lockfiles — and
+// carry the override on their own; test/git-env-guard.test.ts checks both.)
 // ---------------------------------------------------------------------------
 
 /** How long a timed-out git process gets to die on SIGTERM before SIGKILL. */
