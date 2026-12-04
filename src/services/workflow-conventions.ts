@@ -248,7 +248,33 @@ export const WORKFLOW_CONVENTION_QUESTIONS: readonly WorkflowConventionQuestion[
         // the region is rendered from the install's text, and the fragment
         // here is the one place this rule is written down.
         fragment:
-          "File a tracked issue for anything a plan defers, blocks, or descopes, and link it from the PR (using the repository's issue template if it has one) — a footnote in a plan doc is not a durable record. Write each one as a spec an agent can implement on its own (scope, acceptance criteria), not as a note. Title it the way this repo titles commits and PRs, reusing its existing scope names rather than coining new ones; attach it as a sub-issue to the matching open epic when one exists; and set GitHub's `blocked_by` dependency where one issue cannot start before another closes.",
+          "File a tracked issue for anything a plan defers, blocks, or descopes, and link it from the PR (using the repository's issue template if it has one) — a footnote in a plan doc is not a durable record. Write each one as a spec an agent can implement on its own (scope, acceptance criteria), not as a note.",
+      },
+    ],
+  },
+  // Issue #2225 — how an agent files ANY issue (not only a deferral), its
+  // own question rather than a rider on deferredWork's `tracked-issue`
+  // option: a repo without epics or dependencies can decline it, and one
+  // that notes deferrals in the PR description only can still take it.
+  // Portable wording, like deferredWork: GitHub features, no Mullion-only
+  // name (test/services/workflow-conventions.test.ts pins both).
+  {
+    id: "issueFiling",
+    question:
+      "Filing issues: freeform, or follow the repo's own conventions (its title style and existing scope names, the matching open epic, and GitHub's `blocked_by`)?",
+    options: [
+      {
+        id: "repo-conventions",
+        label: "Follow the repo's title style, scopes, epics and blocked_by (recommended)",
+        fragment:
+          "Title every issue you file the way this repo titles commits and PRs, reusing its existing scope names rather than coining new ones; attach it as a sub-issue to the matching open epic when one exists; and set GitHub's `blocked_by` dependency where one issue cannot start before another closes.",
+      },
+      {
+        // An empty fragment adds no bullet (buildWorkflowConventionsText
+        // skips it): "no extra guidance" means saying nothing.
+        id: "freeform",
+        label: "Freeform — no extra guidance",
+        fragment: "",
       },
     ],
   },
@@ -306,7 +332,9 @@ export function buildWorkflowConventionsText(answers: Record<string, string>): s
     const selectedOptionId = answers[question.id];
     if (selectedOptionId === undefined) continue;
     const option = question.options.find((o) => o.id === selectedOptionId);
-    if (!option) continue;
+    // An empty fragment is an answer that adds no guidance (issueFiling's
+    // `freeform`), not an empty bullet.
+    if (!option || option.fragment === "") continue;
     fragments.push(option.fragment);
   }
   return fragments.map(toBullet).join("\n");

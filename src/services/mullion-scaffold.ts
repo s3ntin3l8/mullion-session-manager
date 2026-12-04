@@ -545,7 +545,7 @@ function deriveCodexReviewerSkillContent(raw: string, slug: string): string | nu
 // (deliberately NOT also requiring review — a fresh repo may have no other
 // maintainers yet), and the full lint/typecheck/test/format gate before
 // every push. The other questions in the file (codeReview, reviewFeedback,
-// deferredWork, postMergeCleanup) are left unanswered on purpose: the
+// deferredWork, issueFiling, postMergeCleanup) are left unanswered on purpose: the
 // existing paragraph below already covers code review (the reviewer
 // subagent / `/code-review`), and reviewFeedback's GitHub-API-reply-and-
 // GraphQL-resolveReviewThread recipe is Mullion-repo-specific, not a
@@ -558,8 +558,8 @@ function deriveCodexReviewerSkillContent(raw: string, slug: string): string | nu
 // gets committed instead — the whole point of #1201 is that a scaffolded
 // project's committed conventions and this install's own injected-per-
 // session conventions must be the SAME text, not two independently-sourced
-// ones. Every reasoning point above (why these six, why the other five —
-// WORKFLOW_CONVENTION_QUESTIONS has grown to 11 entries since this comment
+// ones. Every reasoning point above (why these six, why the other six —
+// WORKFLOW_CONVENTION_QUESTIONS has grown to 12 entries since this comment
 // was first written, including a later-added `worktrees` question — are
 // left unanswered) still applies to this default set specifically; it just
 // no longer applies unconditionally.

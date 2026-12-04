@@ -592,8 +592,8 @@ pinned note]` `additionalContext` ordering `hooks.ts` composes for
   empty (a fresh install with no opinion authored yet, or a project that
   opted out before ever being scaffolded), it falls back to
   `buildWorkflowConventionsText(SCAFFOLD_DEFAULT_WORKFLOW_ANSWERS)` — a
-  fixed answer set covering 6 of `WORKFLOW_CONVENTION_QUESTIONS`'s 11
-  questions (the other 5, including `worktrees`, are deliberately left
+  fixed answer set covering 6 of `WORKFLOW_CONVENTION_QUESTIONS`'s 12
+  questions (the other 6, including `worktrees` and `issueFiling`, are deliberately left
   unanswered — see that constant's own doc comment for why) — rather than
   committing nothing, so a freshly scaffolded repo still gets a reasonable
   starter instead of a blank section.
