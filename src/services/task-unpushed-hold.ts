@@ -88,25 +88,35 @@ export async function holdForUnpushedHead(
       )
       .run();
   }
-  if (tip !== null && carriesCommits && !ahead && !sameTree) {
-    state.delete(task.id);
+  let held = state.get(task.id);
+  const diverged = tip !== null && carriesCommits && !ahead;
+  const differentTree = diverged && !sameTree;
+  const exhaustedSameTree =
+    diverged && sameTree && held?.tip === tip && held.pushes >= UNPUSHED_HEAD_MAX_PUSHES;
+  if (differentTree || exhaustedSameTree) {
     if (task.needsHumanReason !== "head-diverged") {
-      app.db.update(tasks).set({ needsHumanReason: "head-diverged" }).where(pendingRound).run();
+      app.db
+        .update(tasks)
+        .set({ needsHumanReason: "head-diverged" })
+        .where(
+          and(
+            pendingRound,
+            or(isNull(tasks.needsHumanReason), eq(tasks.needsHumanReason, "head-diverged")),
+          ),
+        )
+        .run();
     }
-    return true;
-  }
-  if (task.needsHumanReason === "head-diverged") {
+  } else if (task.needsHumanReason === "head-diverged") {
     app.db
       .update(tasks)
       .set({ needsHumanReason: null })
       .where(and(pendingRound, eq(tasks.needsHumanReason, "head-diverged")))
       .run();
   }
-  if (tip === null || !carriesCommits) {
+  if (differentTree || tip === null || !carriesCommits) {
     state.delete(task.id);
-    return false;
+    return differentTree;
   }
-  let held = state.get(task.id);
   if (held?.tip !== tip) {
     held = { tip, pushes: 0, gated: false, notedPush: false };
     setBounded(state, task.id, held, MAX_ENTRIES);
@@ -123,10 +133,13 @@ export async function holdForUnpushedHead(
     );
     // A dirty-tree refusal records no sync error of its own, so say it here.
     // The review is not dispatched on the old head (#3639).
+    const recovery = exhaustedSameTree
+      ? "Fix the push refusal and push the worktree head."
+      : "Clean the worktree or fix the push.";
     recordGithubSyncError(
       app,
       task.id,
-      `${PUSH_HOLD_ERROR_PREFIX}${held.pushes} attempts. The review is held until the pull request carries that head. Clean the worktree or fix the push.`,
+      `${PUSH_HOLD_ERROR_PREFIX}${held.pushes} attempts. The review is held until the pull request carries that head. ${recovery}`,
     );
   }
   if (

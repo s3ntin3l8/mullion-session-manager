@@ -632,11 +632,15 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           },
         );
 
-        it.each(["tree-b", null])(
-          "holds without pushing when the diverged tip's tree is %s",
-          async (tipTree) => {
+        it.each([
+          { tipTree: "tree-b", needsHumanReason: null },
+          { tipTree: null, needsHumanReason: null },
+          { tipTree: "tree-b", needsHumanReason: "dirty-worktree" },
+        ] as const)(
+          "holds without pushing with tree $tipTree and existing reason $needsHumanReason",
+          async ({ tipTree, needsHumanReason }) => {
             const app = await buildApp();
-            const taskId = await heldTask(app);
+            const taskId = await createHermesTask(app, { branchName: BRANCH, needsHumanReason });
             pinTip("tip-diverged", "diverged", tipTree);
 
             await reconcileTasks(app);
@@ -644,7 +648,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             expect(mockDispatchTaskReview).not.toHaveBeenCalled();
             expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
             const row = await getTask(app, taskId);
-            expect(row.needsHumanReason).toBe("head-diverged");
+            expect(row.needsHumanReason).toBe(needsHumanReason ?? "head-diverged");
             expect(row.githubSyncError).toBeNull();
 
             // A human matches the local branch to the PR head.
@@ -652,10 +656,26 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             await reconcileTasks(app);
 
             expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
-            expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
+            expect((await getTask(app, taskId)).needsHumanReason).toBe(needsHumanReason);
             await app.close();
           },
         );
+
+        it("clears the legacy divergence sync error when the heads match", async () => {
+          const app = await buildApp();
+          const taskId = await createHermesTask(app, {
+            branchName: BRANCH,
+            githubSyncError:
+              "The worktree head tip does not match the pull request head sha1, and the branch is not a fast-forward of the pull request, so the push was not retried. The review is held until they match. Rebase the worktree onto the pull request head, or push that head from this checkout.",
+          });
+          pinTip("sha1", "unknown");
+
+          await reconcileTasks(app);
+
+          expect((await getTask(app, taskId)).githubSyncError).toBeNull();
+          expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
+          await app.close();
+        });
 
         it.each(["ahead", "diverged"] as const)(
           "bounds same-tree retries and reports refused pushes for a %s tip",
@@ -677,8 +697,16 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             await reconcileTasks(app);
 
             expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(relation === "ahead" ? 4 : 3);
-            expect((await getTask(app, taskId)).githubSyncError).toContain("could not be pushed");
+            const held = await getTask(app, taskId);
+            expect(held.githubSyncError).toContain("could not be pushed");
+            expect(held.needsHumanReason).toBe(relation === "diverged" ? "head-diverged" : null);
             expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+
+            if (relation === "diverged") {
+              await reconcileTasks(app);
+              expect((await getTask(app, taskId)).needsHumanReason).toBe("head-diverged");
+              expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(3);
+            }
 
             // A human pushes the tip while the automatic retry is held.
             mockGetPullRequestByNumber.mockResolvedValue({
@@ -701,7 +729,9 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
             expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
             expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("tip-dirty");
-            expect((await getTask(app, taskId)).githubSyncError).toBeNull();
+            const dispatched = await getTask(app, taskId);
+            expect(dispatched.githubSyncError).toBeNull();
+            expect(dispatched.needsHumanReason).toBeNull();
             await app.close();
           },
         );

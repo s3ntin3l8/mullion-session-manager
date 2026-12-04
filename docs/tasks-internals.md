@@ -883,7 +883,8 @@ reviewing` transition itself — `task-reconciler.ts`'s
   PR head. Older agents retain their existing HEAD-log comparison.
   After `UNPUSHED_HEAD_MAX_PUSHES` (3) refused pushes for a tip, the card
   records a sync error. Ahead-tip retries continue on backoff, while
-  same-tree retries stop for that tip. Workflow approval refusals do not
+  same-tree retries stop for that tip and surface `head-diverged` if no
+  other needs-human reason is set. Workflow approval refusals do not
   count, and approving resets the backoff. Once the heads
   match, the next dispatch clears any stale head-hold text and reviews that
   commit.
