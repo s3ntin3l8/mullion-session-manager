@@ -128,13 +128,6 @@
       "prodCode": 1998,
       "testCode": 8712,
       "note": "the audit's F2's second row: the suite went from 7,504 code lines in one file to 8,712 across 24 while the module shrank to 1,998 — 3.69× to 4.36×. #3734 tracks bringing the suite down."
-    },
-    {
-      "dir": "src/routes",
-      "stem": "terminal",
-      "prodCode": 241,
-      "testCode": 1018,
-      "note": "1018 test code lines across 4 suites against a 241-line route module; #3734 tracks bringing this family back into balance."
     }
   ]
 }
