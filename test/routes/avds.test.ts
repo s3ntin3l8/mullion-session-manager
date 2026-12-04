@@ -61,6 +61,20 @@ import {
   licensesMayBePending,
 } from "../../src/services/avd-manager.js";
 
+const IMAGE = "system-images;android-35;google_apis;x86_64";
+
+/** POST /api/avds with a valid create body, `overrides` applied (undefined drops a field). */
+function postAvd(
+  app: Awaited<ReturnType<typeof buildTestAppOnPlatform>>,
+  overrides: Record<string, unknown> = {},
+) {
+  return app.inject({
+    method: "POST",
+    url: "/api/avds",
+    payload: { name: "pixel_7", systemImage: IMAGE, deviceProfile: "pixel_6", ...overrides },
+  });
+}
+
 describe("avds routes", () => {
   // Issue #1720 (roadmap 8.6) — the Android device panel is LINUX-ONLY (its
   // emulator runs in a `systemd --user` scope), so on a non-Linux host the
@@ -143,15 +157,7 @@ describe("avds routes", () => {
 
     it("POST /api/avds rejects with 400", async () => {
       const app = await buildTestAppOnPlatform("linux");
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/avds",
-        payload: {
-          name: "pixel_7",
-          systemImage: "system-images;android-35;google_apis;x86_64",
-          deviceProfile: "pixel_6",
-        },
-      });
+      const res = await postAvd(app);
       expect(res.statusCode).toBe(400);
     });
   });
@@ -225,15 +231,7 @@ describe("avds routes", () => {
       it("POST /api/avds surfaces a listDeviceProfiles/listInstalledSystemImages failure as 400", async () => {
         vi.mocked(listDeviceProfiles).mockRejectedValueOnce(new Error("spawn avdmanager ENOENT"));
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "pixel_7",
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-          },
-        });
+        const res = await postAvd(app);
         expect(res.statusCode).toBe(400);
         expect(res.json().message).toContain("ENOENT");
         expect(vi.mocked(createAvd)).not.toHaveBeenCalled();
@@ -241,15 +239,7 @@ describe("avds routes", () => {
 
       it("POST /api/avds creates an AVD and returns 201", async () => {
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "pixel_7",
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-          },
-        });
+        const res = await postAvd(app);
         expect(res.statusCode).toBe(201);
         expect(res.json()).toEqual({ name: "pixel_7" });
         expect(vi.mocked(createAvd)).toHaveBeenCalledWith(
@@ -264,15 +254,7 @@ describe("avds routes", () => {
 
       it("POST /api/avds rejects a name with invalid characters", async () => {
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "pixel 7; rm -rf /",
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-          },
-        });
+        const res = await postAvd(app, { name: "pixel 7; rm -rf /" });
         expect(res.statusCode).toBe(400);
         expect(vi.mocked(createAvd)).not.toHaveBeenCalled();
       });
@@ -282,15 +264,7 @@ describe("avds routes", () => {
       // allowlist's own purpose is matching avdmanager's accepted charset).
       it("POST /api/avds rejects a bare-dot name", async () => {
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "..",
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-          },
-        });
+        const res = await postAvd(app, { name: ".." });
         expect(res.statusCode).toBe(400);
         expect(vi.mocked(createAvd)).not.toHaveBeenCalled();
       });
@@ -305,15 +279,7 @@ describe("avds routes", () => {
         const app = await buildTestAppOnPlatform("linux");
         const pathologicalName = "0".repeat(50_000) + "!";
         const start = Date.now();
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: pathologicalName,
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-          },
-        });
+        const res = await postAvd(app, { name: pathologicalName });
         const elapsedMs = Date.now() - start;
         expect(res.statusCode).toBe(400);
         expect(vi.mocked(createAvd)).not.toHaveBeenCalled();
@@ -322,15 +288,7 @@ describe("avds routes", () => {
 
       it("POST /api/avds rejects a systemImage not in the installed allowlist", async () => {
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "pixel_7",
-            systemImage: "system-images;android-99;made_up;x86_64",
-            deviceProfile: "pixel_6",
-          },
-        });
+        const res = await postAvd(app, { systemImage: "system-images;android-99;made_up;x86_64" });
         expect(res.statusCode).toBe(400);
         expect(res.json().message).toContain("installed system images");
         expect(vi.mocked(createAvd)).not.toHaveBeenCalled();
@@ -338,15 +296,7 @@ describe("avds routes", () => {
 
       it("POST /api/avds rejects a deviceProfile not in the known allowlist", async () => {
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "pixel_7",
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "made_up_profile",
-          },
-        });
+        const res = await postAvd(app, { deviceProfile: "made_up_profile" });
         expect(res.statusCode).toBe(400);
         expect(res.json().message).toContain("device profiles");
         expect(vi.mocked(createAvd)).not.toHaveBeenCalled();
@@ -354,14 +304,7 @@ describe("avds routes", () => {
 
       it("POST /api/avds rejects when name is missing", async () => {
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-          },
-        });
+        const res = await postAvd(app, { name: undefined });
         expect(res.statusCode).toBe(400);
       });
 
@@ -370,32 +313,17 @@ describe("avds routes", () => {
           new Error("Android Virtual Device 'pixel_7' already exists."),
         );
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "pixel_7",
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-          },
-        });
+        const res = await postAvd(app);
         expect(res.statusCode).toBe(400);
         expect(res.json().message).toContain("already exists");
       });
 
       it("POST /api/avds forwards optional hardware sizes and normalizes RAM to megabytes", async () => {
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "pixel_7",
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-            sdcardSize: "2048M",
-            ramSize: "2G",
-            dataPartitionSize: "6g",
-          },
+        const res = await postAvd(app, {
+          sdcardSize: "2048M",
+          ramSize: "2G",
+          dataPartitionSize: "6g",
         });
         expect(res.statusCode).toBe(201);
         expect(vi.mocked(createAvd)).toHaveBeenCalledWith(
@@ -410,17 +338,7 @@ describe("avds routes", () => {
 
       it("POST /api/avds treats blank hardware fields as unset", async () => {
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "pixel_7",
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-            sdcardSize: "  ",
-            ramSize: "",
-          },
-        });
+        const res = await postAvd(app, { sdcardSize: "  ", ramSize: "" });
         expect(res.statusCode).toBe(201);
         expect(vi.mocked(createAvd)).toHaveBeenCalledWith(
           expect.not.objectContaining({
@@ -436,16 +354,7 @@ describe("avds routes", () => {
         ["dataPartitionSize", "nope", "dataPartitionSize must be a size"],
       ])("POST /api/avds rejects an invalid %s before creating", async (field, value, message) => {
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "pixel_7",
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-            [field]: value,
-          },
-        });
+        const res = await postAvd(app, { [field]: value });
         expect(res.statusCode).toBe(400);
         expect(res.json().message).toContain(message);
         expect(vi.mocked(createAvd)).not.toHaveBeenCalled();
@@ -458,16 +367,7 @@ describe("avds routes", () => {
           ),
         );
         const app = await buildTestAppOnPlatform("linux");
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/avds",
-          payload: {
-            name: "pixel_7",
-            systemImage: "system-images;android-35;google_apis;x86_64",
-            deviceProfile: "pixel_6",
-            ramSize: "2048",
-          },
-        });
+        const res = await postAvd(app, { ramSize: "2048" });
         expect(res.statusCode).toBe(201);
         expect(res.json().name).toBe("pixel_7");
         expect(res.json().warning).toContain("was created");
@@ -483,25 +383,21 @@ describe("avds routes", () => {
     });
 
     it("rejects with 400 when DEVICE_SDKMANAGER_PATH is unset", async () => {
-      process.env.DEVICE_ENABLED = "true";
-      process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+      setSdkEnv({ sdkmanager: false });
       const app = await buildTestAppOnPlatform("linux");
       const res = await app.inject({ method: "GET", url: "/api/system-images/available" });
       expect(res.statusCode).toBe(400);
     });
 
     it("rejects with 400 when DEVICE_ANDROID_SDK_ROOT is unset", async () => {
-      process.env.DEVICE_ENABLED = "true";
-      process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
+      setSdkEnv({ sdkRoot: false });
       const app = await buildTestAppOnPlatform("linux");
       const res = await app.inject({ method: "GET", url: "/api/system-images/available" });
       expect(res.statusCode).toBe(400);
     });
 
     it("returns available system images when all config is set", async () => {
-      process.env.DEVICE_ENABLED = "true";
-      process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-      process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+      setSdkEnv();
       const app = await buildTestAppOnPlatform("linux");
       const res = await app.inject({ method: "GET", url: "/api/system-images/available" });
       expect(res.statusCode).toBe(200);
@@ -513,9 +409,7 @@ describe("avds routes", () => {
     });
 
     it("surfaces a listAvailableSystemImages failure as 400", async () => {
-      process.env.DEVICE_ENABLED = "true";
-      process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-      process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+      setSdkEnv();
       vi.mocked(listAvailableSystemImages).mockRejectedValueOnce(
         new Error("spawn sdkmanager ENOENT"),
       );
@@ -526,16 +420,8 @@ describe("avds routes", () => {
     });
 
     it("cache is invalidated after a successful install via WS", async () => {
-      process.env.DEVICE_ENABLED = "true";
-      process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-      process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
-      const app = await buildTestAppOnPlatform("linux");
-      await app.listen({ port: 0, host: "127.0.0.1" });
-      const address = app.server.address();
-      if (address === null || typeof address === "string") {
-        throw new Error("expected a real bound address");
-      }
-      const port = address.port;
+      setSdkEnv();
+      const { app, port } = await buildAndListen();
       try {
         // 1) Populate the cache with a GET request.
         const first = await app.inject({ method: "GET", url: "/api/system-images/available" });
@@ -544,15 +430,8 @@ describe("avds routes", () => {
 
         // 2) Complete an install via WS — this clears the cache.
         vi.mocked(installSystemImage).mockResolvedValue(undefined);
-        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-        const msgs = collectJsonMessages(ws);
-        await waitForOpen(ws);
-        ws.send(
-          JSON.stringify({
-            type: "install",
-            packagePath: "system-images;android-35;google_apis;x86_64",
-          }),
-        );
+        const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
+        ws.send(JSON.stringify({ type: "install", packagePath: IMAGE }));
         await waitUntil(() => msgs.some((m) => (m as { type?: string }).type === "done"));
         ws.close();
 
@@ -606,6 +485,31 @@ function waitForOpen(ws: WebSocket): Promise<void> {
   return new Promise((resolve) => ws.once("open", () => resolve()));
 }
 
+async function buildAndListen() {
+  const app = await buildTestAppOnPlatform("linux");
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const address = app.server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("expected a real bound address");
+  }
+  return { app, port: address.port };
+}
+
+/** Opens a socket on `path` and collects the JSON messages it receives. */
+async function openSocket(port: number, path: string) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`);
+  const msgs = collectJsonMessages(ws);
+  await waitForOpen(ws);
+  return { ws, msgs };
+}
+
+/** Points the device-panel env at a fake SDK; `false` leaves that variable unset. */
+function setSdkEnv({ enabled = true, sdkmanager = true, sdkRoot = true } = {}) {
+  if (enabled) process.env.DEVICE_ENABLED = "true";
+  if (sdkmanager) process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
+  if (sdkRoot) process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+}
+
 async function waitUntil(check: () => boolean, timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -616,16 +520,6 @@ async function waitUntil(check: () => boolean, timeoutMs = 5000) {
 }
 
 describe("WS /ws/system-image-install", () => {
-  async function buildAndListen() {
-    const app = await buildTestAppOnPlatform("linux");
-    await app.listen({ port: 0, host: "127.0.0.1" });
-    const address = app.server.address();
-    if (address === null || typeof address === "string") {
-      throw new Error("expected a real bound address");
-    }
-    return { app, port: address.port };
-  }
-
   beforeEach(() => {
     vi.mocked(listInstalledSystemImages).mockReturnValue([
       // The installed image carries no parsed source.properties, so every
@@ -656,14 +550,10 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("rejects invalid JSON", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
       ws.send("not json");
       await waitUntil(() => msgs.length > 0);
       expect(msgs[0]).toEqual({ type: "error", message: "Invalid JSON" });
@@ -674,14 +564,10 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("rejects unknown message type", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
       ws.send(
         JSON.stringify({
           type: "delete",
@@ -697,14 +583,10 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("rejects missing/invalid packagePath", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
       ws.send(JSON.stringify({ type: "install", packagePath: "not-a-system-image" }));
       await waitUntil(() => msgs.length > 0);
       expect(msgs[0]).toEqual({ type: "error", message: "Invalid packagePath" });
@@ -715,19 +597,11 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("rejects when DEVICE_ENABLED is not set", async () => {
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv({ enabled: false });
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
-      ws.send(
-        JSON.stringify({
-          type: "install",
-          packagePath: "system-images;android-35;google_apis;x86_64",
-        }),
-      );
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
+      ws.send(JSON.stringify({ type: "install", packagePath: IMAGE }));
       await waitUntil(() => msgs.length > 0);
       expect(msgs[0]).toEqual({
         type: "error",
@@ -740,19 +614,11 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("rejects when DEVICE_ANDROID_SDK_ROOT is not set", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
+    setSdkEnv({ sdkRoot: false });
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
-      ws.send(
-        JSON.stringify({
-          type: "install",
-          packagePath: "system-images;android-35;google_apis;x86_64",
-        }),
-      );
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
+      ws.send(JSON.stringify({ type: "install", packagePath: IMAGE }));
       await waitUntil(() => msgs.length > 0);
       expect(msgs[0]).toEqual({
         type: "error",
@@ -765,15 +631,11 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("rejects packagePath not in installed or available list", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     vi.mocked(listAvailableSystemImages).mockResolvedValue([]);
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
       ws.send(
         JSON.stringify({ type: "install", packagePath: "system-images;android-99;fake;x86_64" }),
       );
@@ -789,24 +651,15 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("successful install streams progress and done", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     vi.mocked(installSystemImage).mockImplementation(async (_sdkmanager, _sdkRoot, _pkg, opts) => {
       opts?.onLine?.("Installing...");
       opts?.onLine?.("Done.");
     });
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
-      ws.send(
-        JSON.stringify({
-          type: "install",
-          packagePath: "system-images;android-35;google_apis;x86_64",
-        }),
-      );
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
+      ws.send(JSON.stringify({ type: "install", packagePath: IMAGE }));
       await waitUntil(() => msgs.some((m) => (m as { type: string }).type === "done"));
       expect(msgs).toEqual([
         { type: "progress", message: "Installing..." },
@@ -820,9 +673,7 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("successful uninstall streams progress and done", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     vi.mocked(uninstallSystemImage).mockImplementation(
       async (_sdkmanager, _sdkRoot, _pkg, opts) => {
         opts?.onLine?.("Removing...");
@@ -831,15 +682,8 @@ describe("WS /ws/system-image-install", () => {
     );
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
-      ws.send(
-        JSON.stringify({
-          type: "uninstall",
-          packagePath: "system-images;android-35;google_apis;x86_64",
-        }),
-      );
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
+      ws.send(JSON.stringify({ type: "uninstall", packagePath: IMAGE }));
       await waitUntil(() => msgs.some((m) => (m as { type: string }).type === "done"));
       expect(msgs).toEqual([
         { type: "progress", message: "Removing..." },
@@ -853,21 +697,12 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("install error sends error message", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     vi.mocked(installSystemImage).mockRejectedValue(new Error("Package not found"));
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
-      ws.send(
-        JSON.stringify({
-          type: "install",
-          packagePath: "system-images;android-35;google_apis;x86_64",
-        }),
-      );
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
+      ws.send(JSON.stringify({ type: "install", packagePath: IMAGE }));
       await waitUntil(() => msgs.some((m) => (m as { type: string }).type === "error"));
       expect(msgs[0]).toEqual({ type: "error", message: "Package not found" });
       ws.close();
@@ -877,34 +712,18 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("rejects concurrent operations from different sockets", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     vi.mocked(installSystemImage).mockImplementation(async (_sdkmanager, _sdkRoot, _pkg, opts) => {
       opts?.onLine?.("starting");
       return new Promise(() => {});
     });
     const { app, port } = await buildAndListen();
     try {
-      const ws1 = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs1 = collectJsonMessages(ws1);
-      await waitForOpen(ws1);
-      ws1.send(
-        JSON.stringify({
-          type: "install",
-          packagePath: "system-images;android-35;google_apis;x86_64",
-        }),
-      );
+      const { ws: ws1, msgs: msgs1 } = await openSocket(port, "/ws/system-image-install");
+      ws1.send(JSON.stringify({ type: "install", packagePath: IMAGE }));
       await waitUntil(() => msgs1.length >= 1);
-      const ws2 = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs2 = collectJsonMessages(ws2);
-      await waitForOpen(ws2);
-      ws2.send(
-        JSON.stringify({
-          type: "install",
-          packagePath: "system-images;android-35;google_apis;x86_64",
-        }),
-      );
+      const { ws: ws2, msgs: msgs2 } = await openSocket(port, "/ws/system-image-install");
+      ws2.send(JSON.stringify({ type: "install", packagePath: IMAGE }));
       await waitUntil(() => msgs2.length >= 1);
       expect(msgs1[0]).toEqual({ type: "progress", message: "starting" });
       expect(msgs2[0]).toEqual({
@@ -919,31 +738,17 @@ describe("WS /ws/system-image-install", () => {
   });
 
   it("second message while active=true on same socket is rejected", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     vi.mocked(installSystemImage).mockImplementation(async (_sdkmanager, _sdkRoot, _pkg, opts) => {
       opts?.onLine?.("starting");
       return new Promise(() => {});
     });
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/system-image-install`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
-      ws.send(
-        JSON.stringify({
-          type: "install",
-          packagePath: "system-images;android-35;google_apis;x86_64",
-        }),
-      );
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
+      ws.send(JSON.stringify({ type: "install", packagePath: IMAGE }));
       await waitUntil(() => msgs.length >= 1);
-      ws.send(
-        JSON.stringify({
-          type: "install",
-          packagePath: "system-images;android-35;google_apis;x86_64",
-        }),
-      );
+      ws.send(JSON.stringify({ type: "install", packagePath: IMAGE }));
       await waitUntil(() => msgs.length >= 2);
       expect(msgs[1]).toEqual({ type: "error", message: "Operation already in progress" });
       ws.close();
@@ -954,16 +759,6 @@ describe("WS /ws/system-image-install", () => {
 });
 
 describe("WS /ws/sdk-licenses", () => {
-  async function buildAndListen() {
-    const app = await buildTestAppOnPlatform("linux");
-    await app.listen({ port: 0, host: "127.0.0.1" });
-    const address = app.server.address();
-    if (address === null || typeof address === "string") {
-      throw new Error("expected a real bound address");
-    }
-    return { app, port: address.port };
-  }
-
   afterEach(() => {
     delete process.env.DEVICE_ENABLED;
     delete process.env.DEVICE_SDKMANAGER_PATH;
@@ -971,14 +766,10 @@ describe("WS /ws/sdk-licenses", () => {
   });
 
   it("rejects invalid JSON", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sdk-licenses`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/sdk-licenses");
       ws.send("not json");
       await waitUntil(() => msgs.length > 0);
       expect(msgs[0]).toEqual({ type: "error", message: "Invalid JSON" });
@@ -989,14 +780,10 @@ describe("WS /ws/sdk-licenses", () => {
   });
 
   it("rejects unknown message type", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sdk-licenses`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/sdk-licenses");
       ws.send(JSON.stringify({ type: "reject-licenses" }));
       await waitUntil(() => msgs.length > 0);
       expect(msgs[0]).toEqual({ type: "error", message: 'type must be "accept-licenses"' });
@@ -1007,13 +794,10 @@ describe("WS /ws/sdk-licenses", () => {
   });
 
   it("rejects when DEVICE_ENABLED is not set", async () => {
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv({ enabled: false });
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sdk-licenses`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/sdk-licenses");
       ws.send(JSON.stringify({ type: "accept-licenses" }));
       await waitUntil(() => msgs.length > 0);
       expect(msgs[0]).toEqual({
@@ -1027,13 +811,10 @@ describe("WS /ws/sdk-licenses", () => {
   });
 
   it("rejects when DEVICE_ANDROID_SDK_ROOT is not set", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
+    setSdkEnv({ sdkRoot: false });
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sdk-licenses`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/sdk-licenses");
       ws.send(JSON.stringify({ type: "accept-licenses" }));
       await waitUntil(() => msgs.length > 0);
       expect(msgs[0]).toEqual({
@@ -1047,18 +828,14 @@ describe("WS /ws/sdk-licenses", () => {
   });
 
   it("successful acceptance streams progress and done", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     vi.mocked(acceptLicenses).mockImplementation(async (_sdkmanager, _sdkRoot, opts) => {
       opts?.onLine?.("Accepting licenses...");
       opts?.onLine?.("All SDK package licenses accepted");
     });
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sdk-licenses`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/sdk-licenses");
       ws.send(JSON.stringify({ type: "accept-licenses" }));
       await waitUntil(() => msgs.some((m) => (m as { type: string }).type === "done"));
       expect(msgs).toEqual([
@@ -1073,15 +850,11 @@ describe("WS /ws/sdk-licenses", () => {
   });
 
   it("acceptance error sends error message", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     vi.mocked(acceptLicenses).mockRejectedValue(new Error("sdkmanager not found"));
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sdk-licenses`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/sdk-licenses");
       ws.send(JSON.stringify({ type: "accept-licenses" }));
       await waitUntil(() => msgs.some((m) => (m as { type: string }).type === "error"));
       expect(msgs[0]).toEqual({ type: "error", message: "sdkmanager not found" });
@@ -1092,23 +865,17 @@ describe("WS /ws/sdk-licenses", () => {
   });
 
   it("rejects concurrent operations from different sockets", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     vi.mocked(acceptLicenses).mockImplementation(async (_sdkmanager, _sdkRoot, opts) => {
       opts?.onLine?.("starting");
       return new Promise(() => {});
     });
     const { app, port } = await buildAndListen();
     try {
-      const ws1 = new WebSocket(`ws://127.0.0.1:${port}/ws/sdk-licenses`);
-      const msgs1 = collectJsonMessages(ws1);
-      await waitForOpen(ws1);
+      const { ws: ws1, msgs: msgs1 } = await openSocket(port, "/ws/sdk-licenses");
       ws1.send(JSON.stringify({ type: "accept-licenses" }));
       await waitUntil(() => msgs1.length >= 1);
-      const ws2 = new WebSocket(`ws://127.0.0.1:${port}/ws/sdk-licenses`);
-      const msgs2 = collectJsonMessages(ws2);
-      await waitForOpen(ws2);
+      const { ws: ws2, msgs: msgs2 } = await openSocket(port, "/ws/sdk-licenses");
       ws2.send(JSON.stringify({ type: "accept-licenses" }));
       await waitUntil(() => msgs2.length >= 1);
       expect(msgs1[0]).toEqual({ type: "progress", message: "starting" });
@@ -1124,18 +891,14 @@ describe("WS /ws/sdk-licenses", () => {
   });
 
   it("second message while active=true on same socket is rejected", async () => {
-    process.env.DEVICE_ENABLED = "true";
-    process.env.DEVICE_SDKMANAGER_PATH = "/opt/sdk/sdkmanager";
-    process.env.DEVICE_ANDROID_SDK_ROOT = "/opt/sdk";
+    setSdkEnv();
     vi.mocked(acceptLicenses).mockImplementation(async (_sdkmanager, _sdkRoot, opts) => {
       opts?.onLine?.("starting");
       return new Promise(() => {});
     });
     const { app, port } = await buildAndListen();
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sdk-licenses`);
-      const msgs = collectJsonMessages(ws);
-      await waitForOpen(ws);
+      const { ws, msgs } = await openSocket(port, "/ws/sdk-licenses");
       ws.send(JSON.stringify({ type: "accept-licenses" }));
       await waitUntil(() => msgs.length >= 1);
       ws.send(JSON.stringify({ type: "accept-licenses" }));

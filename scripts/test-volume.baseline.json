@@ -96,13 +96,6 @@
     },
     {
       "dir": "src/routes",
-      "stem": "avds",
-      "prodCode": 254,
-      "testCode": 1151,
-      "note": "1151 test code lines across 2 suites against a 254-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "src/routes",
       "stem": "projects",
       "prodCode": 1403,
       "testCode": 5994,
