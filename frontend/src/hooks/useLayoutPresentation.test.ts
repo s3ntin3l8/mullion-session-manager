@@ -11,7 +11,6 @@ import {
   DESKTOP_NARROW_BAND_QUERY,
 } from "../lib/layoutTier.js";
 import type { LayoutTier } from "../lib/layoutTier.js";
-import type { LayoutMode } from "../api/index.js";
 import type { DockviewApi } from "dockview-react";
 import { DockviewApi as RealDockviewApi, DockviewComponent } from "dockview-react";
 import type { DockviewGroupPanel } from "dockview";
@@ -22,18 +21,11 @@ import type { DockviewGroupPanel } from "dockview";
 // FakeVisualViewport. `matches` is mutated directly by tests, then a `change`
 // event dispatched, mirroring how a real MediaQueryList behaves.
 class FakeMediaQueryList extends EventTarget {
-  matches: boolean;
-  media: string;
-  constructor(media: string, matches: boolean) {
+  constructor(
+    public media: string,
+    public matches: boolean,
+  ) {
     super();
-    this.media = media;
-    this.matches = matches;
-  }
-  addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
-    super.addEventListener(type, listener);
-  }
-  removeEventListener(type: string, listener: EventListenerOrEventListenerObject) {
-    super.removeEventListener(type, listener);
   }
 }
 
@@ -50,40 +42,44 @@ class FakeMediaQueryList extends EventTarget {
 // two-halves band (800-1099px); plain "tablet" stands for the 1100-1279px band,
 // which keeps the grid.
 type StubWidth = LayoutTier | "halves";
+// Whether each query the hook asks about matches at a given stub width — the
+// one table both the initial state and `setTier` read.
+const MATCHES_AT: Record<string, (width: StubWidth) => boolean> = {
+  [PHONE_BREAKPOINT_QUERY]: (w) => w === "phone",
+  [TABLET_BREAKPOINT_QUERY]: (w) => w === "tablet" || w === "halves",
+  [DESKTOP_BREAKPOINT_QUERY]: (w) => w === "desktop",
+  [RAILS_FULL_BAND_QUERY]: () => false,
+  [RAILS_HALVES_BAND_QUERY]: (w) => w === "halves",
+  [DESKTOP_NARROW_BAND_QUERY]: (w) => w === "tablet",
+};
 function stubBreakpointMedia(initialTier: StubWidth) {
-  const phone = new FakeMediaQueryList(PHONE_BREAKPOINT_QUERY, initialTier === "phone");
-  const tablet = new FakeMediaQueryList(
-    TABLET_BREAKPOINT_QUERY,
-    initialTier === "tablet" || initialTier === "halves",
+  const mqls = new Map(
+    Object.entries(MATCHES_AT).map(([q, at]) => [q, new FakeMediaQueryList(q, at(initialTier))]),
   );
-  const desktop = new FakeMediaQueryList(DESKTOP_BREAKPOINT_QUERY, initialTier === "desktop");
-  const railsFull = new FakeMediaQueryList(RAILS_FULL_BAND_QUERY, false);
-  const railsHalves = new FakeMediaQueryList(RAILS_HALVES_BAND_QUERY, initialTier === "halves");
-  const desktopNarrow = new FakeMediaQueryList(DESKTOP_NARROW_BAND_QUERY, initialTier === "tablet");
-  vi.stubGlobal(
-    "matchMedia",
-    vi.fn((query: string) => {
-      if (query === PHONE_BREAKPOINT_QUERY) return phone;
-      if (query === TABLET_BREAKPOINT_QUERY) return tablet;
-      if (query === DESKTOP_BREAKPOINT_QUERY) return desktop;
-      if (query === RAILS_FULL_BAND_QUERY) return railsFull;
-      if (query === RAILS_HALVES_BAND_QUERY) return railsHalves;
-      if (query === DESKTOP_NARROW_BAND_QUERY) return desktopNarrow;
-      throw new Error(`unexpected matchMedia query in test: ${query}`);
-    }),
-  );
+  const mql = (query: string) => {
+    const found = mqls.get(query);
+    if (!found) throw new Error(`unexpected matchMedia query in test: ${query}`);
+    return found;
+  };
+  const setTier = (tier: StubWidth) => mqls.forEach((m, q) => (m.matches = MATCHES_AT[q](tier)));
+  vi.stubGlobal("matchMedia", vi.fn(mql));
+  const [phone, desktop, railsHalves, desktopNarrow] = [
+    PHONE_BREAKPOINT_QUERY,
+    DESKTOP_BREAKPOINT_QUERY,
+    RAILS_HALVES_BAND_QUERY,
+    DESKTOP_NARROW_BAND_QUERY,
+  ].map(mql);
   return {
     phone,
-    tablet,
     desktop,
     railsHalves,
     desktopNarrow,
-    setTier: (tier: StubWidth) => {
-      phone.matches = tier === "phone";
-      tablet.matches = tier === "tablet" || tier === "halves";
-      desktop.matches = tier === "desktop";
-      railsHalves.matches = tier === "halves";
-      desktopNarrow.matches = tier === "tablet";
+    setTier,
+    // A live crossing: move the window to `tier`, then fire `change` on the
+    // boundary query `via` that the move crossed.
+    cross: (tier: StubWidth, via: "phone" | "desktop" | "railsHalves") => {
+      setTier(tier);
+      ({ phone, desktop, railsHalves })[via].dispatchEvent(new Event("change"));
     },
   };
 }
@@ -94,21 +90,68 @@ function stubBreakpointMedia(initialTier: StubWidth) {
 // onDidMaximizedGroupChange/onDidAddGroup for the latter — same shape as
 // useWorkspacePersistence.test.ts's own makeMockApi, extended with the two
 // group-event emitters this hook additionally subscribes to.
-function makeMockApi(options: { activePanel?: unknown } = {}) {
-  const maximizedGroupListeners: Array<(e: { group: DockviewGroupPanel }) => void> = [];
-  const addGroupListeners: Array<(group: DockviewGroupPanel) => void> = [];
-  const removeGroupListeners: Array<() => void> = [];
-  const removeGroupDispose = vi.fn();
-  const groups: Array<{
-    id: string;
-    header: { hidden: boolean };
+// A dockview event: subscribing records the listener and hands back a
+// disposable (a fresh spy per subscription unless one is given).
+function mockEvent<A extends unknown[]>(dispose?: () => void) {
+  const listeners: Array<(...args: A) => void> = [];
+  return {
+    on: vi.fn((cb: (...args: A) => void) => {
+      listeners.push(cb);
+      return { dispose: dispose ?? vi.fn() };
+    }),
+    fire: (...args: A) => listeners.forEach((cb) => cb(...args)),
+  };
+}
+
+// Deliberately carries `api.location.type` but no `panels` array at
+// all — real dockview-core fires `onDidAddGroup` immediately after
+// group creation, strictly before any panel is attached (verified
+// against the installed package; see isTiledGroup's own comment in
+// panelUtils.ts), so `group.panels` is reliably `[]` at the exact
+// moment this hook's onDidAddGroup listener fires. Omitting it here
+// pins isTiledGroup to reading the group's own location rather than a
+// panels-derived fallback that would mask a regression back to that
+// broken timing assumption. Pass "floating" to exercise the
+// onDidAddGroup skip-floating path (useLayoutPresentation.ts).
+// `width`/`height`/`id` default to values the pane-skew tests below
+// override explicitly — every pre-existing call site only ever reads
+// `.header.hidden`, so these defaults are inert for them. `setSize`
+// writes back into `width`/`height` the same way `mockGroup` in
+// panelUtils.test.ts does, mirroring the real dockview-core
+// GridviewPanel/GridviewPanelApi relationship (see that helper's own
+// comment).
+function mockGroup(
+  id: string,
+  locationType: "grid" | "floating",
+  options: { width?: number; height?: number },
+) {
+  let width = options.width ?? 0;
+  let height = options.height ?? 0;
+  return {
+    id,
+    header: { hidden: false },
     api: {
-      location: { type: string };
-      width: number;
-      height: number;
-      setSize: ReturnType<typeof vi.fn>;
-    };
-  }> = [];
+      location: { type: locationType as string },
+      get width() {
+        return width;
+      },
+      get height() {
+        return height;
+      },
+      setSize: vi.fn((event: { width?: number; height?: number }) => {
+        if (event.width !== undefined) width = event.width;
+        if (event.height !== undefined) height = event.height;
+      }),
+    },
+  };
+}
+
+function makeMockApi(options: { activePanel?: unknown } = {}) {
+  const maximized = mockEvent<[{ group: DockviewGroupPanel }]>();
+  const added = mockEvent<[DockviewGroupPanel]>();
+  const removeGroupDispose = vi.fn();
+  const removed = mockEvent<[]>(removeGroupDispose);
+  const groups: Array<ReturnType<typeof mockGroup>> = [];
   const api = {
     groups,
     hasMaximizedGroup: vi.fn(() => false),
@@ -116,75 +159,63 @@ function makeMockApi(options: { activePanel?: unknown } = {}) {
     maximizeGroup: vi.fn(),
     activePanel: options.activePanel,
     panels: [] as unknown[],
-    onDidMaximizedGroupChange: vi.fn((cb: (e: { group: DockviewGroupPanel }) => void) => {
-      maximizedGroupListeners.push(cb);
-      return { dispose: vi.fn() };
-    }),
-    onDidAddGroup: vi.fn((cb: (group: DockviewGroupPanel) => void) => {
-      addGroupListeners.push(cb);
-      return { dispose: vi.fn() };
-    }),
-    onDidRemoveGroup: vi.fn((cb: () => void) => {
-      removeGroupListeners.push(cb);
-      return { dispose: removeGroupDispose };
-    }),
+    onDidMaximizedGroupChange: maximized.on,
+    onDidAddGroup: added.on,
+    onDidRemoveGroup: removed.on,
   };
   return {
     api: api as unknown as DockviewApi,
     groups,
-    // Deliberately carries `api.location.type` but no `panels` array at
-    // all — real dockview-core fires `onDidAddGroup` immediately after
-    // group creation, strictly before any panel is attached (verified
-    // against the installed package; see isTiledGroup's own comment in
-    // panelUtils.ts), so `group.panels` is reliably `[]` at the exact
-    // moment this hook's onDidAddGroup listener fires. Omitting it here
-    // pins isTiledGroup to reading the group's own location rather than a
-    // panels-derived fallback that would mask a regression back to that
-    // broken timing assumption. Pass "floating" to exercise the
-    // onDidAddGroup skip-floating path (useLayoutPresentation.ts).
-    // `width`/`height`/`id` default to values the pane-skew tests below
-    // override explicitly — every pre-existing call site only ever reads
-    // `.header.hidden`, so these defaults are inert for them. `setSize`
-    // writes back into `width`/`height` the same way `mockGroup` in
-    // panelUtils.test.ts does, mirroring the real dockview-core
-    // GridviewPanel/GridviewPanelApi relationship (see that helper's own
-    // comment).
     addGroup: (
       locationType: "grid" | "floating" = "grid",
       options: { id?: string; width?: number; height?: number } = {},
     ) => {
-      let width = options.width ?? 0;
-      let height = options.height ?? 0;
-      const group = {
-        id: options.id ?? `group-${groups.length + 1}`,
-        header: { hidden: false },
-        api: {
-          location: { type: locationType },
-          get width() {
-            return width;
-          },
-          get height() {
-            return height;
-          },
-          setSize: vi.fn((event: { width?: number; height?: number }) => {
-            if (event.width !== undefined) width = event.width;
-            if (event.height !== undefined) height = event.height;
-          }),
-        },
-      };
+      const group = mockGroup(options.id ?? `group-${groups.length + 1}`, locationType, options);
       groups.push(group);
       return group;
     },
-    fireRemoveGroup: () => removeGroupListeners.forEach((cb) => cb()),
+    fireRemoveGroup: () => removed.fire(),
     removeGroupDispose,
     fireMaximizedGroupChange: (group: { header: { hidden: boolean } }) =>
-      maximizedGroupListeners.forEach((cb) =>
-        cb({ group: group as unknown as DockviewGroupPanel }),
-      ),
+      maximized.fire({ group: group as unknown as DockviewGroupPanel }),
     fireAddGroup: (group: { header: { hidden: boolean } }) =>
-      addGroupListeners.forEach((cb) => cb(group as unknown as DockviewGroupPanel)),
+      added.fire(group as unknown as DockviewGroupPanel),
   };
 }
+
+// The window at `tier`, plus a fresh mock grid.
+function setupAt(tier: StubWidth, apiOptions?: Parameters<typeof makeMockApi>[0]) {
+  return { media: stubBreakpointMedia(tier), ...makeMockApi(apiOptions) };
+}
+
+// The hook as most tests mount it: "auto" layoutMode, a fresh setLayoutTier
+// spy (handed back for the assertions), and any extra params; `rerender`
+// takes params to change.
+function renderPresentation(
+  dockviewApi: DockviewApi | null,
+  over: Partial<Parameters<typeof useLayoutPresentation>[0]> = {},
+) {
+  const setLayoutTier = vi.fn();
+  const view = renderHook(
+    (props: Partial<Parameters<typeof useLayoutPresentation>[0]>) =>
+      useLayoutPresentation({ dockviewApi, layoutMode: "auto", setLayoutTier, ...over, ...props }),
+    { initialProps: {} },
+  );
+  return { ...view, setLayoutTier };
+}
+
+// Two tiled 500x600 groups side by side: the 50/50 split the fold tests snapshot.
+function addHalves(addGroup: ReturnType<typeof makeMockApi>["addGroup"]) {
+  return {
+    left: addGroup("grid", { id: "left", width: 500, height: 600 }),
+    right: addGroup("grid", { id: "right", width: 500, height: 600 }),
+  };
+}
+
+// The active panel the phone tests expect maximized: a tiled one.
+const GRID_PANEL = { id: "session-1", api: { location: { type: "grid" } } };
+
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -193,28 +224,19 @@ afterEach(() => {
 describe("useLayoutPresentation", () => {
   describe("breakpoint detection effect", () => {
     it("sets layoutTier to phone and maximizes the active group when already phone on mount", () => {
-      stubBreakpointMedia("phone");
-      const activePanel = { id: "session-1", api: { location: { type: "grid" } } };
-      const { api } = makeMockApi({ activePanel });
-      const setLayoutTier = vi.fn();
+      const { api } = setupAt("phone", { activePanel: GRID_PANEL });
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      const { setLayoutTier } = renderPresentation(api);
 
       expect(setLayoutTier).toHaveBeenCalledWith("phone");
-      expect(api.maximizeGroup).toHaveBeenCalledWith(activePanel);
+      expect(api.maximizeGroup).toHaveBeenCalledWith(GRID_PANEL);
     });
 
     it("sets layoutTier to desktop and exits any maximized group when desktop on mount", () => {
-      stubBreakpointMedia("desktop");
-      const { api } = makeMockApi();
+      const { api } = setupAt("desktop");
       vi.mocked(api.hasMaximizedGroup).mockReturnValue(true);
-      const setLayoutTier = vi.fn();
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      const { setLayoutTier } = renderPresentation(api);
 
       expect(setLayoutTier).toHaveBeenCalledWith("desktop");
       expect(api.exitMaximizedGroup).toHaveBeenCalledTimes(1);
@@ -224,14 +246,10 @@ describe("useLayoutPresentation", () => {
     // different behavior to: never maximizes, and (via the shared
     // "not phone" branch) restores every header rather than hiding any.
     it("sets layoutTier to tablet and neither maximizes nor hides any header on mount", () => {
-      stubBreakpointMedia("tablet");
-      const { api, addGroup } = makeMockApi();
+      const { api, addGroup } = setupAt("tablet");
       const group = addGroup();
-      const setLayoutTier = vi.fn();
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      const { setLayoutTier } = renderPresentation(api);
 
       expect(setLayoutTier).toHaveBeenCalledWith("tablet");
       expect(api.maximizeGroup).not.toHaveBeenCalled();
@@ -240,30 +258,18 @@ describe("useLayoutPresentation", () => {
 
     it("still updates layoutTier when dockviewApi is null, but never calls applyLayoutPresentation", () => {
       stubBreakpointMedia("phone");
-      const setLayoutTier = vi.fn();
 
       // Should not throw despite there being no api to apply presentation to.
-      expect(() =>
-        renderHook(() =>
-          useLayoutPresentation({ dockviewApi: null, layoutMode: "auto", setLayoutTier }),
-        ),
-      ).not.toThrow();
+      let view: ReturnType<typeof renderPresentation> | undefined;
+      expect(() => (view = renderPresentation(null))).not.toThrow();
 
-      expect(setLayoutTier).toHaveBeenCalledWith("phone");
+      expect(view?.setLayoutTier).toHaveBeenCalledWith("phone");
     });
 
     it("re-applies presentation when dockviewApi transitions from null to non-null on the same tier", () => {
-      stubBreakpointMedia("phone");
-      const { api } = makeMockApi({
-        activePanel: { id: "session-1", api: { location: { type: "grid" } } },
-      });
-      const setLayoutTier = vi.fn();
+      const { api } = setupAt("phone", { activePanel: GRID_PANEL });
 
-      const { rerender } = renderHook(
-        ({ dockviewApi }: { dockviewApi: DockviewApi | null }) =>
-          useLayoutPresentation({ dockviewApi, layoutMode: "auto", setLayoutTier }),
-        { initialProps: { dockviewApi: null as DockviewApi | null } },
-      );
+      const { rerender } = renderPresentation(null);
       expect(api.maximizeGroup).not.toHaveBeenCalled();
 
       // dockviewApi becomes ready (e.g. DockviewReact's onReady firing after
@@ -276,19 +282,14 @@ describe("useLayoutPresentation", () => {
     });
 
     it("flips layoutTier and re-applies presentation on a live phone-to-tablet crossing", () => {
-      const media = stubBreakpointMedia("phone");
-      const { api, addGroup } = makeMockApi();
+      const { media, api, addGroup } = setupAt("phone");
       const group = addGroup();
-      const setLayoutTier = vi.fn();
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      const { setLayoutTier } = renderPresentation(api);
       expect(group.header.hidden).toBe(true);
       setLayoutTier.mockClear();
 
-      media.setTier("tablet");
-      media.phone.dispatchEvent(new Event("change"));
+      media.cross("tablet", "phone");
 
       expect(setLayoutTier).toHaveBeenCalledWith("tablet");
       // applyLayoutPresentation restores every header once the tier is no
@@ -302,41 +303,30 @@ describe("useLayoutPresentation", () => {
     // exercises the hide-and-maximize path again from a clean (non-desktop)
     // starting tier.
     it("flips layoutTier and hides tiled headers again on a live tablet-to-phone crossing", () => {
-      const media = stubBreakpointMedia("tablet");
-      const activePanel = { id: "session-1", api: { location: { type: "grid" } } };
-      const { api, addGroup } = makeMockApi({ activePanel });
+      const { media, api, addGroup } = setupAt("tablet", { activePanel: GRID_PANEL });
       const group = addGroup();
-      const setLayoutTier = vi.fn();
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      const { setLayoutTier } = renderPresentation(api);
       expect(group.header.hidden).toBe(false);
       setLayoutTier.mockClear();
 
-      media.setTier("phone");
-      media.phone.dispatchEvent(new Event("change"));
+      media.cross("phone", "phone");
 
       expect(setLayoutTier).toHaveBeenCalledWith("phone");
       expect(group.header.hidden).toBe(true);
-      expect(api.maximizeGroup).toHaveBeenCalledWith(activePanel);
+      expect(api.maximizeGroup).toHaveBeenCalledWith(GRID_PANEL);
     });
 
     it("flips layoutTier and un-hides headers on a live phone-to-desktop crossing", () => {
-      const media = stubBreakpointMedia("phone");
-      const { api, addGroup } = makeMockApi();
+      const { media, api, addGroup } = setupAt("phone");
       vi.mocked(api.hasMaximizedGroup).mockReturnValue(true);
       const group = addGroup();
       group.header.hidden = true;
-      const setLayoutTier = vi.fn();
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      const { setLayoutTier } = renderPresentation(api);
       setLayoutTier.mockClear();
 
-      media.setTier("desktop");
-      media.desktop.dispatchEvent(new Event("change"));
+      media.cross("desktop", "desktop");
 
       expect(setLayoutTier).toHaveBeenCalledWith("desktop");
       expect(api.exitMaximizedGroup).toHaveBeenCalledTimes(1);
@@ -351,11 +341,8 @@ describe("useLayoutPresentation", () => {
       const matchMediaSpy = vi.fn((query: string) => new FakeMediaQueryList(query, false));
       vi.stubGlobal("matchMedia", matchMediaSpy);
       const { api } = makeMockApi();
-      const setLayoutTier = vi.fn();
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "tablet", setLayoutTier }),
-      );
+      const { setLayoutTier } = renderPresentation(api, { layoutMode: "tablet" });
 
       expect(setLayoutTier).toHaveBeenCalledWith("tablet");
       // resolveLayoutTier itself never calls matchMedia for a non-"auto"
@@ -365,15 +352,9 @@ describe("useLayoutPresentation", () => {
     });
 
     it("re-resolves the tier when the layoutMode override itself changes, without any width change", () => {
-      stubBreakpointMedia("phone");
-      const { api } = makeMockApi();
-      const setLayoutTier = vi.fn();
+      const { api } = setupAt("phone");
 
-      const { rerender } = renderHook(
-        ({ layoutMode }: { layoutMode: LayoutMode }) =>
-          useLayoutPresentation({ dockviewApi: api, layoutMode, setLayoutTier }),
-        { initialProps: { layoutMode: "auto" } },
-      );
+      const { rerender, setLayoutTier } = renderPresentation(api);
       expect(setLayoutTier).toHaveBeenLastCalledWith("phone");
 
       rerender({ layoutMode: "desktop" });
@@ -389,32 +370,25 @@ describe("useLayoutPresentation", () => {
     // restore should redistribute the CURRENT total back to the snapshotted
     // 50/50 proportions rather than leaving the skew in place.
     it("restores tiled group widths to their pre-fold proportions on a phone-to-tablet crossing", async () => {
-      const media = stubBreakpointMedia("tablet");
-      const { api, addGroup } = makeMockApi();
-      const left = addGroup("grid", { id: "left", width: 500, height: 600 });
-      const right = addGroup("grid", { id: "right", width: 500, height: 600 });
-      const setLayoutTier = vi.fn();
+      const { media, api, addGroup } = setupAt("tablet");
+      const { left, right } = addHalves(addGroup);
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      renderPresentation(api);
 
       // Enter phone — the hook snapshots {left: 0.5, right: 0.5} just before
       // this. Standing in for dockview's own hide-cache clamp (the actual
       // bug's mechanism, verified against the installed dockview-core —
       // see panelUtils.ts's own comment), simulate the skew directly: total
       // width unchanged at 1000, but now 100/900 instead of 500/500.
-      media.setTier("phone");
-      media.phone.dispatchEvent(new Event("change"));
+      media.cross("phone", "phone");
       left.api.setSize({ width: 100 });
       right.api.setSize({ width: 900 });
       left.api.setSize.mockClear();
       right.api.setSize.mockClear();
 
       // Exit back to tablet — the restore is deferred one rAF past this.
-      media.setTier("tablet");
-      media.phone.dispatchEvent(new Event("change"));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      media.cross("tablet", "phone");
+      await nextFrame();
 
       // Only the non-last group gets an explicit corrective setSize (see
       // restoreTiledGroupWidths's own comment on why) — asserting on `left`
@@ -427,49 +401,34 @@ describe("useLayoutPresentation", () => {
     // #3010 — the two halves (800-1099px) are a one-pane presentation like
     // the phone, inside the tablet tier.
     it("presents the halves as one pane, and folds and unfolds keeping the snapshot", async () => {
-      const media = stubBreakpointMedia("tablet");
-      const { api, addGroup } = makeMockApi();
-      const left = addGroup("grid", { id: "left", width: 500, height: 600 });
-      const right = addGroup("grid", { id: "right", width: 500, height: 600 });
-      const setLayoutTier = vi.fn();
+      const { media, api, addGroup } = setupAt("tablet");
+      const { left, right } = addHalves(addGroup);
       const onUnfold = vi.fn();
       const preferPanel = vi.fn(() => null);
-      renderHook(() =>
-        useLayoutPresentation({
-          dockviewApi: api,
-          layoutMode: "auto",
-          setLayoutTier,
-          onUnfold,
-          preferPanel,
-        }),
-      );
+      const { setLayoutTier } = renderPresentation(api, { onUnfold, preferPanel });
       expect(left.header.hidden).toBe(false);
 
       // Into the halves (1100 -> 900px): one pane, headers hidden, the
       // proportions snapshotted.
-      media.setTier("halves");
-      media.railsHalves.dispatchEvent(new Event("change"));
+      media.cross("halves", "railsHalves");
       expect(left.header.hidden).toBe(true);
       expect(preferPanel).toHaveBeenLastCalledWith("halves");
       expect(setLayoutTier).toHaveBeenLastCalledWith("tablet");
 
       // Fold to the phone and back: both one-pane, no restore in between.
-      media.setTier("phone");
-      media.phone.dispatchEvent(new Event("change"));
+      media.cross("phone", "phone");
       expect(preferPanel).toHaveBeenLastCalledWith("phone");
-      media.setTier("halves");
-      media.phone.dispatchEvent(new Event("change"));
+      media.cross("halves", "phone");
       expect(preferPanel).toHaveBeenLastCalledWith("halves");
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await nextFrame();
       expect(onUnfold).not.toHaveBeenCalled();
 
       // Back to a grid width: the snapshot from leaving the grid restores.
       left.api.setSize({ width: 100 });
       right.api.setSize({ width: 900 });
       left.api.setSize.mockClear();
-      media.setTier("tablet");
-      media.railsHalves.dispatchEvent(new Event("change"));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      media.cross("tablet", "railsHalves");
+      await nextFrame();
       expect(left.header.hidden).toBe(false);
       expect(left.api.setSize).toHaveBeenCalledWith({ width: 500 });
       expect(onUnfold).toHaveBeenCalledTimes(1);
@@ -478,105 +437,59 @@ describe("useLayoutPresentation", () => {
     it("does not call onUnfold when no width snapshot was taken (opened at phone width)", async () => {
       // Mounted already at phone, so no snapshot was ever taken: the proportions
       // can't be trusted, so the #1426 save suspension must stay.
-      const media = stubBreakpointMedia("phone");
-      const { api } = makeMockApi();
+      const { media, api } = setupAt("phone");
       const onUnfold = vi.fn();
 
-      renderHook(() =>
-        useLayoutPresentation({
-          dockviewApi: api,
-          layoutMode: "auto",
-          setLayoutTier: vi.fn(),
-          onUnfold,
-        }),
-      );
-      media.setTier("tablet");
-      media.phone.dispatchEvent(new Event("change"));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      renderPresentation(api, { onUnfold });
+      media.cross("tablet", "phone");
+      await nextFrame();
       expect(onUnfold).not.toHaveBeenCalled();
     });
 
     it("calls onUnfold, after the widths are restored, on a tablet -> phone -> tablet fold cycle", async () => {
-      const media = stubBreakpointMedia("tablet");
-      const { api, addGroup } = makeMockApi();
-      addGroup("grid", { id: "left", width: 500, height: 600 });
-      addGroup("grid", { id: "right", width: 500, height: 600 });
+      const { media, api, addGroup } = setupAt("tablet");
+      addHalves(addGroup);
       const onUnfold = vi.fn();
 
-      renderHook(() =>
-        useLayoutPresentation({
-          dockviewApi: api,
-          layoutMode: "auto",
-          setLayoutTier: vi.fn(),
-          onUnfold,
-        }),
-      );
-      media.setTier("phone");
-      media.phone.dispatchEvent(new Event("change"));
-      media.setTier("tablet");
-      media.phone.dispatchEvent(new Event("change"));
+      renderPresentation(api, { onUnfold });
+      media.cross("phone", "phone");
+      media.cross("tablet", "phone");
       expect(onUnfold).not.toHaveBeenCalled(); // deferred one frame
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await nextFrame();
       expect(onUnfold).toHaveBeenCalledTimes(1);
     });
 
     it("does not call onUnfold when the restore no-ops because the pane count changed while folded", async () => {
-      const media = stubBreakpointMedia("tablet");
-      const { api, addGroup } = makeMockApi();
-      addGroup("grid", { id: "left", width: 500, height: 600 });
-      addGroup("grid", { id: "right", width: 500, height: 600 });
+      const { media, api, addGroup } = setupAt("tablet");
+      addHalves(addGroup);
       const onUnfold = vi.fn();
 
-      renderHook(() =>
-        useLayoutPresentation({
-          dockviewApi: api,
-          layoutMode: "auto",
-          setLayoutTier: vi.fn(),
-          onUnfold,
-        }),
-      );
-      media.setTier("phone");
-      media.phone.dispatchEvent(new Event("change"));
+      renderPresentation(api, { onUnfold });
+      media.cross("phone", "phone");
       addGroup("grid", { id: "third", width: 300, height: 600 });
-      media.setTier("tablet");
-      media.phone.dispatchEvent(new Event("change"));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      media.cross("tablet", "phone");
+      await nextFrame();
       expect(onUnfold).not.toHaveBeenCalled();
     });
 
     it("does not call onUnfold on a tablet <-> desktop crossing", async () => {
-      const media = stubBreakpointMedia("tablet");
-      const { api } = makeMockApi();
+      const { media, api } = setupAt("tablet");
       const onUnfold = vi.fn();
 
-      renderHook(() =>
-        useLayoutPresentation({
-          dockviewApi: api,
-          layoutMode: "auto",
-          setLayoutTier: vi.fn(),
-          onUnfold,
-        }),
-      );
-      media.setTier("desktop");
-      media.desktop.dispatchEvent(new Event("change"));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      renderPresentation(api, { onUnfold });
+      media.cross("desktop", "desktop");
+      await nextFrame();
       expect(onUnfold).not.toHaveBeenCalled();
     });
 
     it("does not snapshot or restore on a tablet-to-desktop crossing that never touched phone", async () => {
-      const media = stubBreakpointMedia("tablet");
-      const { api, addGroup } = makeMockApi();
-      const left = addGroup("grid", { id: "left", width: 500, height: 600 });
-      const right = addGroup("grid", { id: "right", width: 500, height: 600 });
-      const setLayoutTier = vi.fn();
+      const { media, api, addGroup } = setupAt("tablet");
+      const { left, right } = addHalves(addGroup);
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      renderPresentation(api);
 
-      media.setTier("desktop");
-      media.desktop.dispatchEvent(new Event("change"));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      media.cross("desktop", "desktop");
+      await nextFrame();
 
       expect(left.api.setSize).not.toHaveBeenCalled();
       expect(right.api.setSize).not.toHaveBeenCalled();
@@ -586,21 +499,13 @@ describe("useLayoutPresentation", () => {
       // No prior tier to snapshot FROM — the very first onChange() call on
       // mount must not be mistaken for a tablet/desktop-to-phone crossing
       // (prevTierRef's own comment in the hook).
-      const media = stubBreakpointMedia("phone");
-      const { api, addGroup } = makeMockApi({
-        activePanel: { id: "session-1", api: { location: { type: "grid" } } },
-      });
-      const left = addGroup("grid", { id: "left", width: 500, height: 600 });
-      const right = addGroup("grid", { id: "right", width: 500, height: 600 });
-      const setLayoutTier = vi.fn();
+      const { media, api, addGroup } = setupAt("phone", { activePanel: GRID_PANEL });
+      const { left, right } = addHalves(addGroup);
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      renderPresentation(api);
 
-      media.setTier("tablet");
-      media.phone.dispatchEvent(new Event("change"));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      media.cross("tablet", "phone");
+      await nextFrame();
 
       // Nothing was ever snapshotted, so exiting phone must not redistribute
       // anything either, however the two groups' widths happen to compare.
@@ -609,13 +514,9 @@ describe("useLayoutPresentation", () => {
     });
 
     it("removes every boundary-query change listener on unmount", () => {
-      const media = stubBreakpointMedia("phone");
-      const { api } = makeMockApi();
-      const setLayoutTier = vi.fn();
+      const { media, api } = setupAt("phone");
 
-      const { unmount } = renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      const { unmount, setLayoutTier } = renderPresentation(api);
       unmount();
       setLayoutTier.mockClear();
 
@@ -630,53 +531,38 @@ describe("useLayoutPresentation", () => {
   });
 
   describe("header-sync effect", () => {
-    it("hides a group's header on onDidMaximizedGroupChange while phone", () => {
-      stubBreakpointMedia("phone");
-      const { api, addGroup, fireMaximizedGroupChange } = makeMockApi();
-      const setLayoutTier = vi.fn();
-      const group = addGroup();
-
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
-      fireMaximizedGroupChange(group);
-
-      expect(group.header.hidden).toBe(true);
-    });
-
-    it("un-hides a group's header on onDidMaximizedGroupChange while desktop", () => {
-      stubBreakpointMedia("desktop");
-      const { api, addGroup, fireMaximizedGroupChange } = makeMockApi();
-      const setLayoutTier = vi.fn();
-      const group = addGroup();
-      group.header.hidden = true;
-
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
-      fireMaximizedGroupChange(group);
-
-      expect(group.header.hidden).toBe(false);
-    });
-
+    // Each case: the tier, whether the group's header starts hidden, and
+    // whether it is hidden once dockview reports the group maximized.
     // Tablet tier plan, PR 4 — tablet shares desktop's "not phone" behavior
     // here too: a group that somehow gets maximized (e.g. a direct
     // dockviewApi.maximizeGroup() call elsewhere) still doesn't have its
     // header hidden on tablet.
-    it("un-hides a group's header on onDidMaximizedGroupChange while tablet", () => {
-      stubBreakpointMedia("tablet");
-      const { api, addGroup, fireMaximizedGroupChange } = makeMockApi();
-      const setLayoutTier = vi.fn();
-      const group = addGroup();
-      group.header.hidden = true;
+    for (const [title, tier, startsHidden, hidden] of [
+      ["hides a group's header on onDidMaximizedGroupChange while phone", "phone", false, true],
+      [
+        "un-hides a group's header on onDidMaximizedGroupChange while desktop",
+        "desktop",
+        true,
+        false,
+      ],
+      [
+        "un-hides a group's header on onDidMaximizedGroupChange while tablet",
+        "tablet",
+        true,
+        false,
+      ],
+    ] as const) {
+      it(title, () => {
+        const { api, addGroup, fireMaximizedGroupChange } = setupAt(tier);
+        const group = addGroup();
+        group.header.hidden = startsHidden;
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
-      fireMaximizedGroupChange(group);
+        renderPresentation(api);
+        fireMaximizedGroupChange(group);
 
-      expect(group.header.hidden).toBe(false);
-    });
+        expect(group.header.hidden).toBe(hidden);
+      });
+    }
 
     // Dockview exits the maximize when a group is removed, which on the phone
     // left the whole grid on screen after the open pane closed.
@@ -686,6 +572,17 @@ describe("useLayoutPresentation", () => {
         api: { location: { type: "grid" }, setActive: vi.fn() },
         group: { api: { location: { type: "grid" } } },
       });
+
+      // The mock grid on `width` with session-2 as the panel dockview made
+      // active, the hook mounted, and the mount's own maximize forgotten.
+      function mountWithNextActive(width: StubWidth) {
+        stubBreakpointMedia(width);
+        const next = tiledPanel("session-2");
+        const mock = makeMockApi({ activePanel: next });
+        const { unmount } = renderPresentation(mock.api);
+        vi.mocked(mock.api.maximizeGroup).mockClear();
+        return { ...mock, next, unmount };
+      }
 
       // Real dockview, so the premise is pinned too: it does drop the
       // maximize when a group is removed (three groups, as two leave one).
@@ -718,13 +615,7 @@ describe("useLayoutPresentation", () => {
           position: { referencePanel: first, direction: "below" },
         });
         expect(real.groups).toHaveLength(3);
-        renderHook(() =>
-          useLayoutPresentation({
-            dockviewApi: real as unknown as DockviewApi,
-            layoutMode: "auto",
-            setLayoutTier: vi.fn(),
-          }),
-        );
+        renderPresentation(real as unknown as DockviewApi);
         expect(open.api.isActive).toBe(true);
         expect(open.group.api.isMaximized()).toBe(true);
 
@@ -745,9 +636,7 @@ describe("useLayoutPresentation", () => {
         const next = tiledPanel("session-2");
         const { api, fireRemoveGroup } = makeMockApi({ activePanel: next });
         (api as unknown as { panels: unknown[] }).panels = [next];
-        renderHook(() =>
-          useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier: vi.fn() }),
-        );
+        renderPresentation(api);
         (api.maximizeGroup as ReturnType<typeof vi.fn>).mockClear();
 
         fireRemoveGroup();
@@ -759,13 +648,7 @@ describe("useLayoutPresentation", () => {
       });
 
       it("leaves a group that is still maximized alone", async () => {
-        stubBreakpointMedia("phone");
-        const next = tiledPanel("session-2");
-        const { api, fireRemoveGroup } = makeMockApi({ activePanel: next });
-        renderHook(() =>
-          useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier: vi.fn() }),
-        );
-        (api.maximizeGroup as ReturnType<typeof vi.fn>).mockClear();
+        const { api, fireRemoveGroup } = mountWithNextActive("phone");
         (api.hasMaximizedGroup as ReturnType<typeof vi.fn>).mockReturnValue(true);
 
         fireRemoveGroup();
@@ -775,13 +658,7 @@ describe("useLayoutPresentation", () => {
       });
 
       it.each(["tablet", "desktop", "halves"] as const)("does nothing on %s", async (width) => {
-        stubBreakpointMedia(width);
-        const next = tiledPanel("session-2");
-        const { api, fireRemoveGroup } = makeMockApi({ activePanel: next });
-        renderHook(() =>
-          useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier: vi.fn() }),
-        );
-        (api.maximizeGroup as ReturnType<typeof vi.fn>).mockClear();
+        const { api, fireRemoveGroup } = mountWithNextActive(width);
 
         fireRemoveGroup();
         await Promise.resolve();
@@ -790,13 +667,7 @@ describe("useLayoutPresentation", () => {
       });
 
       it("does nothing once unmounted, and drops its listener", async () => {
-        stubBreakpointMedia("phone");
-        const next = tiledPanel("session-2");
-        const { api, fireRemoveGroup, removeGroupDispose } = makeMockApi({ activePanel: next });
-        const { unmount } = renderHook(() =>
-          useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier: vi.fn() }),
-        );
-        (api.maximizeGroup as ReturnType<typeof vi.fn>).mockClear();
+        const { api, fireRemoveGroup, removeGroupDispose, unmount } = mountWithNextActive("phone");
 
         fireRemoveGroup();
         unmount();
@@ -807,12 +678,7 @@ describe("useLayoutPresentation", () => {
       });
 
       it("logs, rather than throws, when dockview refuses the maximize", async () => {
-        stubBreakpointMedia("phone");
-        const next = tiledPanel("session-2");
-        const { api, fireRemoveGroup } = makeMockApi({ activePanel: next });
-        renderHook(() =>
-          useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier: vi.fn() }),
-        );
+        const { api, fireRemoveGroup } = mountWithNextActive("phone");
         (api.maximizeGroup as ReturnType<typeof vi.fn>).mockImplementation(() => {
           throw new Error("nope");
         });
@@ -826,72 +692,49 @@ describe("useLayoutPresentation", () => {
       });
     });
 
-    it("hides a newly added group's header via onDidAddGroup while phone", () => {
-      stubBreakpointMedia("phone");
-      const { api, addGroup, fireAddGroup } = makeMockApi();
-      const setLayoutTier = vi.fn();
-      const group = addGroup();
-
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
-      fireAddGroup(group);
-
-      expect(group.header.hidden).toBe(true);
-    });
-
-    it("leaves a newly added group's header visible via onDidAddGroup while tablet", () => {
-      stubBreakpointMedia("tablet");
-      const { api, addGroup, fireAddGroup } = makeMockApi();
-      const setLayoutTier = vi.fn();
-      const group = addGroup();
-
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
-      fireAddGroup(group);
-
-      expect(group.header.hidden).toBe(false);
-    });
-
+    // Each case: the tier, the new group's location, and whether its header
+    // is hidden once dockview reports the group added.
     // Independent code review — onDidAddGroup fires for a newly created
     // floating group too (e.g. desktopPositioning's `{floating: ...}`
     // branch), and hiding a floating group's header removes its only drag
     // handle and close button, so this path needs the same isTiledGroup
     // check applyLayoutPresentation uses.
-    it("leaves a newly added floating group's header visible via onDidAddGroup while phone", () => {
-      stubBreakpointMedia("phone");
-      const { api, addGroup, fireAddGroup } = makeMockApi();
-      const setLayoutTier = vi.fn();
-      const group = addGroup("floating");
+    for (const [title, tier, location, hidden] of [
+      ["hides a newly added group's header via onDidAddGroup while phone", "phone", "grid", true],
+      [
+        "leaves a newly added group's header visible via onDidAddGroup while tablet",
+        "tablet",
+        "grid",
+        false,
+      ],
+      [
+        "leaves a newly added floating group's header visible via onDidAddGroup while phone",
+        "phone",
+        "floating",
+        false,
+      ],
+    ] as const) {
+      it(title, () => {
+        const { api, addGroup, fireAddGroup } = setupAt(tier);
+        const group = addGroup(location);
 
-      renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
-      fireAddGroup(group);
+        renderPresentation(api);
+        fireAddGroup(group);
 
-      expect(group.header.hidden).toBe(false);
-    });
+        expect(group.header.hidden).toBe(hidden);
+      });
+    }
 
     it("does not subscribe to group events when dockviewApi is null", () => {
       stubBreakpointMedia("desktop");
-      const setLayoutTier = vi.fn();
 
-      expect(() =>
-        renderHook(() =>
-          useLayoutPresentation({ dockviewApi: null, layoutMode: "auto", setLayoutTier }),
-        ),
-      ).not.toThrow();
+      expect(() => renderPresentation(null)).not.toThrow();
     });
 
     it("disposes both group-event subscriptions on unmount", () => {
-      stubBreakpointMedia("desktop");
-      const { api } = makeMockApi();
-      const setLayoutTier = vi.fn();
+      const { api } = setupAt("desktop");
 
-      const { unmount } = renderHook(() =>
-        useLayoutPresentation({ dockviewApi: api, layoutMode: "auto", setLayoutTier }),
-      );
+      const { unmount } = renderPresentation(api);
       const maximizedDisposable = vi.mocked(api.onDidMaximizedGroupChange).mock.results[0]
         .value as { dispose: ReturnType<typeof vi.fn> };
       const addedDisposable = vi.mocked(api.onDidAddGroup).mock.results[0].value as {
@@ -905,16 +748,10 @@ describe("useLayoutPresentation", () => {
     });
 
     it("re-subscribes group events when dockviewApi changes identity", () => {
-      stubBreakpointMedia("desktop");
-      const { api: api1 } = makeMockApi();
+      const { api: api1 } = setupAt("desktop");
       const { api: api2 } = makeMockApi();
-      const setLayoutTier = vi.fn();
 
-      const { rerender } = renderHook(
-        ({ dockviewApi }: { dockviewApi: DockviewApi }) =>
-          useLayoutPresentation({ dockviewApi, layoutMode: "auto", setLayoutTier }),
-        { initialProps: { dockviewApi: api1 } },
-      );
+      const { rerender } = renderPresentation(api1);
       expect(api1.onDidMaximizedGroupChange).toHaveBeenCalledTimes(1);
 
       rerender({ dockviewApi: api2 });

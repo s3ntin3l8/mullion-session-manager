@@ -42,8 +42,8 @@
       "dir": "frontend/src/hooks",
       "stem": "useLayoutPresentation",
       "prodCode": 120,
-      "testCode": 701,
-      "note": "701 test code lines across 1 suite against a 120-line hook; #3734 tracks bringing this family back into balance."
+      "testCode": 524,
+      "note": "#3734 deduplicated the suite's setup (one matchMedia table, shared mount/render helpers, the per-tier header cases as tables) from 701 to 524 test code lines against a 120-line hook (5.84x -> 4.37x) without dropping a case or an assertion. #3734 tracks the rest."
     },
     {
       "dir": "src/routes",
