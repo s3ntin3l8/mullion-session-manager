@@ -272,7 +272,7 @@ export function buildMullionLinks(args: BuildMullionLinksArgs): MullionLinks {
     fill(entry, list);
     entry.task = task;
     entry.taskOwned = isTaskBranch(pr.headBranch) || task?.branchName === pr.headBranch;
-    entry.preview = previews.find((p) => p.branch === pr.headBranch) ?? null;
+    entry.preview = previews.find((p) => p.branch === (pr.previewBranch ?? pr.headBranch)) ?? null;
     entry.reviewRun = prReviewLink(pr, args.reviewRuns);
     out.byPr.set(pr.number, entry);
   }

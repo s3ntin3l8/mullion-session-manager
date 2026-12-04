@@ -14,6 +14,7 @@ import { listActiveSessionsWithProject } from "./project-records.js";
 import {
   allocateHostPreviewPort,
   ensureHostBranch,
+  fetchHostForkPreviewBranch,
   isHostRejection,
   resolveHostDockControls,
   type HostGitResult,
@@ -306,17 +307,23 @@ const reservedPorts = new Map<string, Set<number>>();
 // still each allocate a port and spawn a dev server.
 const inflight = new Map<string, Promise<PreviewSummary>>();
 
+interface BranchPreviewOptions {
+  fastForward?: boolean;
+  forkPullRequest?: number;
+}
+
 /**
  * The (project, branch) preview, started if nothing serves it. Idempotent per
  * (project, branch): a live bound session is returned as is. `fastForward`
  * (a PR's head branch) also fast-forwards an existing local branch from
- * origin. Throws BranchPreviewError for every refusal a caller should surface.
+ * origin. A fork PR instead refreshes its dedicated preview ref. Throws
+ * BranchPreviewError for every refusal a caller should surface.
  */
 export function getOrCreateBranchPreview(
   app: FastifyInstance,
   projectId: number,
   branch: string,
-  opts: { fastForward?: boolean } = {},
+  opts: BranchPreviewOptions = {},
 ): Promise<PreviewSummary> {
   const key = `${projectId}\0${branch}`;
   const pending = inflight.get(key);
@@ -332,7 +339,7 @@ async function createBranchPreview(
   app: FastifyInstance,
   projectId: number,
   branch: string,
-  opts: { fastForward?: boolean },
+  opts: BranchPreviewOptions,
 ): Promise<PreviewSummary> {
   const [project] = app.db.select().from(projects).where(eq(projects.id, projectId)).all();
   if (!project) throw new BranchPreviewError("unknown_project", `Unknown project ${projectId}`);
@@ -340,10 +347,23 @@ async function createBranchPreview(
   // the dev server all live there.
   const hostId = project.hostId;
 
-  // A PR's head branch is brought up to origin first (best effort), so a
-  // stale local copy doesn't serve old code — a live preview with
-  // worktreeRefresh then follows it too.
-  if (opts.fastForward) {
+  // Refresh before looking up a live preview so worktreeRefresh can follow
+  // the newest local tip. A fork fetch must succeed before we serve its ref.
+  if (opts.forkPullRequest !== undefined) {
+    const fetched = await fetchHostForkPreviewBranch(
+      app,
+      hostId,
+      project.cwd,
+      opts.forkPullRequest,
+    );
+    if (!fetched.ok) throw hostFailure(fetched, `fetch pull request #${opts.forkPullRequest}`);
+    if (!fetched.value) {
+      throw new BranchPreviewError(
+        "start_failed",
+        `Could not fetch the head of pull request #${opts.forkPullRequest} from origin`,
+      );
+    }
+  } else if (opts.fastForward) {
     await ensureBranch(app, hostId, project.cwd, branch, { fastForward: true });
   }
 
@@ -375,7 +395,10 @@ async function createBranchPreview(
     );
   }
 
-  if (!(await ensureBranch(app, hostId, project.cwd, branch))) {
+  if (
+    opts.forkPullRequest === undefined &&
+    !(await ensureBranch(app, hostId, project.cwd, branch))
+  ) {
     throw new BranchPreviewError("unknown_branch", `No branch ${branch} here or on origin`);
   }
   await clearStaleWorktree(

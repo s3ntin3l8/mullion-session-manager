@@ -327,6 +327,37 @@ describe("branch previews (issues #2016/#2018)", () => {
     expect(create).toHaveBeenCalledTimes(3);
   });
 
+  it("fetches a fork PR head into its own branch and follows a force-push on reuse", async () => {
+    const { cwd, origin } = repo();
+    const base = git(cwd, "rev-parse", "main").trim();
+    git(cwd, "commit", "--quiet", "--allow-empty", "-m", "fork head");
+    const head = git(cwd, "rev-parse", "HEAD").trim();
+    git(cwd, "push", "--quiet", "origin", "HEAD:refs/pull/62/head", "feat/x:refs/heads/feat/x");
+    writeDock(cwd, [{ id: "dev", title: "Dev", command: "npm run dev" }]);
+    const projectId = insertProject(app, cwd);
+    const create = fakeCreate(app);
+    const open = () =>
+      getOrCreateBranchPreview(app, projectId, "mullion/pr-62", { forkPullRequest: 62 });
+    const previewRef = "refs/heads/mullion/pr-62";
+
+    const first = await open();
+    expect(first.branch).toBe("mullion/pr-62");
+    expect(create.mock.calls[0][1].worktree).toEqual({ branch: "mullion/pr-62" });
+    expect(git(cwd, "rev-parse", previewRef).trim()).toBe(head);
+    expect(git(cwd, "rev-parse", "refs/heads/feat/x").trim()).toBe(base);
+    expect(git(origin, "rev-parse", "refs/heads/feat/x").trim()).toBe(base);
+
+    fakeLiveness("alive");
+    git(origin, "update-ref", "refs/pull/62/head", base);
+    const reused = await open();
+    expect(reused).toMatchObject({ slug: first.slug, sessionId: first.sessionId });
+    expect(git(cwd, "rev-parse", previewRef).trim()).toBe(base);
+    expect(create).toHaveBeenCalledTimes(1);
+
+    git(origin, "update-ref", "-d", "refs/pull/62/head");
+    await expect(open()).rejects.toMatchObject({ code: "start_failed" });
+  });
+
   it("shares one create between concurrent requests for the same branch", async () => {
     const { cwd } = repo();
     writeDock(cwd, [{ id: "dev", title: "Dev", command: "npm run dev" }]);

@@ -73,6 +73,7 @@ const MUTATING_INTERNAL_POSTS = [
   // A branch preview's prep (#3428): ensure-branch may fetch a ref into the
   // repo, clear-stale force-removes a worktree. (preview-port only probes.)
   "/internal/git-ensure-branch",
+  "/internal/git-fetch-fork-preview-branch",
   "/internal/worktree-clear-stale",
   // Restart/stop/start change containers and check-update pulls an image.
   "/internal/docker-compose-action",

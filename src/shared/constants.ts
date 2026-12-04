@@ -255,6 +255,11 @@ export function isDropDisposition(value: unknown): value is DropDisposition {
   return typeof value === "string" && (DROP_DISPOSITIONS as readonly string[]).includes(value);
 }
 
+/** Local branch reserved for a fork PR preview. */
+export function forkPreviewBranch(prNumber: number): string {
+  return `mullion/pr-${prNumber}`;
+}
+
 /** How long the server keeps a template scaffold preview. Shared with the
  * Scaffold panel so the two cannot drift (a panel that outlives the server
  * offers Apply on a 400; one that expires early discards a live preview). */

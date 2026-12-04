@@ -134,7 +134,12 @@ export function PrRow({
               }
               onClick={() =>
                 void branchPreview.open(
-                  { kind: "pr", number: pr.number, branch: pr.headBranch },
+                  {
+                    kind: "pr",
+                    number: pr.number,
+                    branch: pr.headBranch,
+                    previewBranch: pr.previewBranch,
+                  },
                   links?.preview,
                 )
               }

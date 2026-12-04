@@ -6,6 +6,8 @@ import net from "node:net";
 import { execFileSync } from "node:child_process";
 import { gitEnv } from "../../src/services/git-env.js";
 import { dockPreviewWorktreePath } from "../../src/services/git-worktree.js";
+import { createGitClient } from "../../src/services/remote-host-git.js";
+import type { GitRequest } from "../../src/services/remote-host-git.js";
 import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 import { agentAuth } from "../helpers/agent-identity.js";
 
@@ -93,6 +95,24 @@ describe("agent routes for a remote branch preview (#3428)", () => {
       }
       expect((await post("/internal/git-ensure-branch", { cwd })).statusCode).toBe(400);
     });
+  });
+
+  it("fetches a fork PR on the agent and validates the PR number and checkout", async () => {
+    const url = "/internal/git-fetch-fork-preview-branch";
+    git(cwd, "push", "--quiet", "origin", "main:refs/pull/62/head");
+    const request: GitRequest = async (path, init) => {
+      expect(path).toBe(url);
+      expect(init?.method).toBe("POST");
+      const res = await post(path, JSON.parse(String(init?.body)));
+      expect(res.statusCode).toBe(200);
+      return res.json();
+    };
+    await expect(createGitClient({ request }).fetchForkPreviewBranch(cwd, 62)).resolves.toBe(true);
+    expect(git(cwd, "rev-parse", "refs/heads/mullion/pr-62")).toBe(
+      git(cwd, "rev-parse", "refs/heads/main"),
+    );
+    expect((await post(url, { cwd, prNumber: 62.5 })).statusCode).toBe(400);
+    expect((await post(url, { cwd: path.dirname(root), prNumber: 62 })).statusCode).toBe(400);
   });
 
   describe("POST /internal/worktree-clear-stale", () => {

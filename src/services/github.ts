@@ -7,6 +7,7 @@
 // independently testable).
 
 import { githubApiBase, githubApiFetch, GitHubApiError } from "./github-fetch.js";
+import { forkPreviewBranch } from "../shared/constants.js";
 import type {
   GitHubCiStatus,
   GitHubIssueOrPr,
@@ -815,7 +816,7 @@ interface GitHubPullApiItem {
   title: string;
   html_url: string;
   user: { login: string } | null;
-  head: { sha: string; ref: string };
+  head: { sha: string; ref: string; repo?: { full_name: string } | null };
   base: { ref: string };
   draft?: boolean;
   updated_at?: string;
@@ -865,7 +866,10 @@ async function fetchOpenPRs(token: string, owner: string, repo: string): Promise
   }
 
   const items = (await res.json()) as GitHubPullApiItem[];
+  const baseRepo = `${owner}/${repo}`.toLowerCase();
   return items.map((item) => {
+    const headRepo = item.head.repo;
+    const isFork = headRepo === null || (headRepo && headRepo.full_name.toLowerCase() !== baseRepo);
     const pr: PROrWithChecks = {
       number: item.number,
       title: item.title,
@@ -873,6 +877,7 @@ async function fetchOpenPRs(token: string, owner: string, repo: string): Promise
       author: item.user?.login ?? null,
       headSha: item.head.sha,
       headBranch: item.head.ref,
+      ...(isFork && { previewBranch: forkPreviewBranch(item.number) }),
       baseBranch: item.base.ref,
       ciStatus: null,
       actionsRuns: [],

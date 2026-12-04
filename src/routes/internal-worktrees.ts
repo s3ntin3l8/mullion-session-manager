@@ -12,6 +12,7 @@ import {
   clearOrphanedTaskWorktree,
   clearStalePreviewWorktree,
   ensureLocalBranch,
+  fetchForkPreviewBranch,
   previewWorktreePathWithin,
   commitWipChanges,
   resyncStaleWorktree,
@@ -61,6 +62,7 @@ import {
   setupLogQuerySchema,
   bundleSyncRemoveSchema,
   gitEnsureBranchSchema,
+  gitFetchForkPreviewBranchSchema,
   worktreeClearStaleSchema,
   previewPortSchema,
 } from "./internal-schemas.js";
@@ -82,6 +84,7 @@ import type {
   RunSetupBody,
   BundleSyncRemoveBody,
   GitEnsureBranchBody,
+  GitFetchForkPreviewBranchBody,
   WorktreeClearStaleBody,
   PreviewPortBody,
 } from "./internal-schemas.js";
@@ -665,6 +668,17 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       return { ok: await ensureLocalBranch(resolvedCwd, branch, { fastForward }) };
+    },
+  );
+
+  app.post<{ Body: GitFetchForkPreviewBranchBody }>(
+    "/internal/git-fetch-fork-preview-branch",
+    { ...INTERNAL_RATE_LIMIT, schema: gitFetchForkPreviewBranchSchema },
+    async (request, reply) => {
+      const { cwd, prNumber } = request.body;
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return { ok: await fetchForkPreviewBranch(resolvedCwd, prNumber) };
     },
   );
 

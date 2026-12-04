@@ -652,6 +652,15 @@ export function createGitClient({ request }: GitClientDeps) {
       return result.ok;
     },
 
+    async fetchForkPreviewBranch(cwd: string, prNumber: number): Promise<boolean> {
+      const result = await request<{ ok: boolean }>(
+        "/internal/git-fetch-fork-preview-branch",
+        jsonPost({ cwd, prNumber }),
+        GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS,
+      );
+      return result.ok;
+    },
+
     /** Issue #3428 — clears a branch preview's leftover dock-preview worktree
      * on this agent's checkout — mirrors /internal/worktree-clear-stale's
      * `{cwd, path}` -> ClearStalePreviewWorktreeResult. A force-remove (two
