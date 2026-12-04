@@ -123,7 +123,9 @@ for (const surface of APPROVAL_SURFACES) {
 // keep their own copy, or the "one source" is only true on paper.
 const protocol = read("src/cli/review-protocol.mjs");
 for (const [label, file] of [
-  ["src/mcp/tools.mjs", "src/mcp/tools.mjs"],
+  // The MCP review tools moved out of tools.mjs into tools-review.mjs (issue
+  // #3689); the wording they carry moved with them.
+  ["src/mcp/tools-review.mjs", "src/mcp/tools-review.mjs"],
   // The CLI's review command moved out of core.mjs into core-review.mjs
   // (issue #3688); the wording it carries moved with it.
   ["src/cli/core-review.mjs", "src/cli/core-review.mjs"],

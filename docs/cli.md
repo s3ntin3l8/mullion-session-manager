@@ -698,10 +698,10 @@ takes a run id and does not look at the project.
   `MULLION_AUTH_TOKEN` set) is a separate, full-scope use of the same
   binary.
 
-28 tools total (`src/mcp/tools.mjs`'s `TOOLS` array). Four
+52 tools total (`src/mcp/tools.mjs`'s `TOOLS` array). Four
 (`promote_to_worktree`, `report_status`, `use_browser`, `browser_action`) are **hook-socket**
 tools, a different transport — see [`docs/agent-hooks.md`](agent-hooks.md).
-The other 24 each thinly wrap a control-socket op —
+The other 48 each thinly wrap a control-socket op —
 [`docs/socket-api.md`](socket-api.md#ops)'s canonical Ops table is the
 single list of which op each one wraps and at which scope, rather than
 duplicating that list here. Two of those 24

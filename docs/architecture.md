@@ -614,8 +614,9 @@ export`/`import --standalone`, re-keying the imported session to the
     update surface).
 - `src/mcp/` — the MCP server Mullion exposes over the same control socket
   the `mullion` CLI uses: `server.mjs` (the MCP protocol handler),
-  `client.mjs` (control-socket client), `tools.mjs` (21 tool definitions
-  spanning session/project/preview/browser control, device control
+  `client.mjs` (control-socket client), `tools.mjs` (the `TOOLS` registry;
+  the tool definitions live in the `tools-*.mjs` and `*-tools.mjs` modules
+  beside it, spanning session/project/preview/browser control, device control
   (`list_devices`/`use_device`/`device_action`/`start_device`/`stop_device`/
   `delete_device`), and a project's DB-authored tooling
   (`get_project_tooling`/`set_project_tooling`) — `list_previews`/

@@ -918,7 +918,7 @@ export class MullionClient {
   }
 
   /** `projectId`/`url` are mutually exclusive, same as `mullion preview
-   * create` — self-guarding (not just validated by the caller, tools.mjs)
+   * create` — self-guarding (not just validated by the caller, tools-projects.mjs)
    * so this method is safe to call directly from anywhere, not only through
    * the create_preview tool's own handler. */
   async createPreview({ projectId, url }) {
