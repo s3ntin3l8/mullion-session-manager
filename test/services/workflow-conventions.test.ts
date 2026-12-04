@@ -73,15 +73,53 @@ describe("buildWorkflowConventionsText", () => {
     expect(text).not.toContain("Task Master");
   });
 
-  it("the deferredWork fragment asks for a repo-style title, an epic link and blocked_by", () => {
-    // Agents file most of a repo's issues. Without this sentence they invent
-    // title types, coin scope synonyms, and leave issues floating outside
-    // any epic. Portable wording again: GitHub features, no Mullion-only name.
+  // Issue #2225 — the title/scope/epic/blocked_by ask moved out of
+  // deferredWork's `tracked-issue` option into its own issueFiling question.
+  it("the tracked-issue fragment no longer carries the issue-filing ask", () => {
     const text = buildWorkflowConventionsText({ deferredWork: "tracked-issue" });
-    expect(text).toContain("reusing its existing scope names");
-    expect(text).toContain("sub-issue to the matching open epic");
-    expect(text).toContain("`blocked_by`");
-    expect(text).not.toContain("Task Master");
+    expect(text).toContain("File a tracked issue");
+    expect(text).toContain("link it from the PR");
+    expect(text).not.toContain("existing scope names");
+    expect(text).not.toContain("matching open epic");
+    expect(text).not.toContain("`blocked_by`");
+  });
+
+  describe("issueFiling question", () => {
+    it("sits right after deferredWork", () => {
+      const ids = WORKFLOW_CONVENTION_QUESTIONS.map((q) => q.id);
+      expect(ids.indexOf("issueFiling")).toBe(ids.indexOf("deferredWork") + 1);
+    });
+
+    it("repo-conventions asks for a repo-style title, an epic link and blocked_by", () => {
+      // Agents file most of a repo's issues. Without this sentence they
+      // invent title types, coin scope synonyms, and leave issues floating
+      // outside any epic.
+      const text = buildWorkflowConventionsText({ issueFiling: "repo-conventions" });
+      expect(text).toContain("existing scope names");
+      expect(text).toContain("matching open epic");
+      expect(text).toContain("`blocked_by`");
+    });
+
+    it("freeform adds nothing — no empty bullet", () => {
+      expect(buildWorkflowConventionsText({ issueFiling: "freeform" })).toBe("");
+      expect(
+        buildWorkflowConventionsText({ branching: "branch-pr", issueFiling: "freeform" }),
+      ).toBe("- Never commit directly to the default branch. Always branch and open a PR.");
+    });
+  });
+
+  // The deferredWork and issueFiling text is injected into EVERY project's
+  // sessions and committed into scaffolded repos, so it must not name a
+  // Mullion-only feature — on a repo without Task Master it would read as
+  // broken advice. GitHub features are fine.
+  it.each(["deferredWork", "issueFiling"])("every %s fragment is portable", (questionId) => {
+    const question = WORKFLOW_CONVENTION_QUESTIONS.find((q) => q.id === questionId);
+    expect(question).toBeDefined();
+    for (const option of question?.options ?? []) {
+      expect(option.fragment).not.toContain("Task Master");
+      expect(option.fragment).not.toContain("Manual: true");
+      expect(option.fragment).not.toMatch(/\bmullion\b/i);
+    }
   });
 
   it("silently skips a question with no answer, rather than defaulting it", () => {
@@ -100,10 +138,15 @@ describe("buildWorkflowConventionsText", () => {
     expect(buildWorkflowConventionsText({ notARealQuestion: "whatever" })).toBe("");
   });
 
-  it("produces every option's fragment across the full v1 question set with no crash or empty fragment", () => {
+  it("produces every option's fragment across the full v1 question set, treating an empty fragment as 'say nothing'", () => {
     for (const question of WORKFLOW_CONVENTION_QUESTIONS) {
       for (const option of question.options) {
         const text = buildWorkflowConventionsText({ [question.id]: option.id });
+        // An empty fragment (issueFiling's `freeform`) is "say nothing".
+        if (option.fragment === "") {
+          expect(text).toBe("");
+          continue;
+        }
         const indented = option.fragment
           .split("\n")
           .map((line) => (line === "" ? line : `  ${line}`))
@@ -120,7 +163,8 @@ describe("buildWorkflowConventionsText", () => {
   // you start work on a branch" question). Pinning the id list here so a
   // future edit that silently drops, renames, or reorders one of them
   // fails a test instead of just shrinking or reshuffling the wizard.
-  it("covers the eleven v1+worktrees question axes, in order", () => {
+  // Issue #2225 added `issueFiling` as a twelfth, right after `deferredWork`.
+  it("covers the twelve question axes, in order", () => {
     expect(WORKFLOW_CONVENTION_QUESTIONS.map((q) => q.id)).toEqual([
       "branching",
       "branchBase",
@@ -131,6 +175,7 @@ describe("buildWorkflowConventionsText", () => {
       "codeReview",
       "reviewFeedback",
       "deferredWork",
+      "issueFiling",
       "postMergeCleanup",
       "prePushChecks",
     ]);
@@ -209,6 +254,9 @@ describe("buildWorkflowConventionsText", () => {
     const text = buildWorkflowConventionsText(answers);
     const bullets = text.split("\n").filter((line) => line.startsWith("- "));
     expect(bullets).toHaveLength(WORKFLOW_CONVENTION_QUESTIONS.length);
+    for (const question of WORKFLOW_CONVENTION_QUESTIONS) {
+      expect(text).toContain(question.options[0].fragment.split("\n")[0]);
+    }
     // No blank line separates two bullets.
     expect(text).not.toMatch(/\n\n- /);
   });

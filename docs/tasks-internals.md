@@ -319,11 +319,19 @@ forgot `Manual: true`), not the only path.
 pickup": its description triggers on _any_ issue filed from a Mullion-hosted
 session, and it now also covers the Conventional Commits title and the
 repo's scope vocabulary, attaching the issue to an open epic as a
-sub-issue, and setting `blocked_by` with the REST command. The
-`deferredWork` convention (`workflow-conventions.ts`) carries a portable
-version of the same ask so a session sees it at start-up once the
-workflow wizard has been re-run (an existing install keeps its stored text
-until then).
+sub-issue, and setting `blocked_by` with the REST command. The workflow
+wizard's `issueFiling` question (`workflow-conventions.ts`, right after
+`deferredWork`) carries a portable version of the same ask: its
+`repo-conventions` answer adds it, `freeform` adds nothing. It is its own
+question, not part of `deferredWork`'s `tracked-issue` answer, because it
+governs every issue an agent files, not only deferrals. A session sees it at
+start-up once `issueFiling` is answered `repo-conventions`. **Side effect of
+the split (issue #2225):** an install whose stored text is still exactly the
+wizard's output is re-derived on read (`refreshGeneratedConventions`, see
+`docs/agent-context.md`), and its new `issueFiling` answer starts empty, so a
+`tracked-issue` install loses the title/scope/epic/`blocked_by` sentence until
+the operator answers the new question in the wizard. Hand-edited text keeps
+what it has.
 
 ### `Manual: true` is the exception, not the default
 
