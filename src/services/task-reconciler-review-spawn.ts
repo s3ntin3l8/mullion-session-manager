@@ -275,7 +275,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           headSha !== null &&
           (await holdForUnpushedHead(app, task, headSha, now, {
             backoff: draftPrRetryBackoff,
-            push: () => maybeOpenDraftPR(app, task, project),
+            push: (compared) => maybeOpenDraftPR(app, task, project, compared),
           }))
         ) {
           app.db

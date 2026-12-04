@@ -1357,6 +1357,8 @@ export const tasks = sqliteTable(
         // the worker was asked to commit and did not. Cleared when a later
         // auto-approve finds the tree clean.
         "dirty-worktree",
+        // Review dispatch is held while the worktree and PR heads diverge.
+        "head-diverged",
       ],
     }),
     // `ci-unfixable` — the worker was returned for a red check and declared, in

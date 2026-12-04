@@ -52,6 +52,7 @@
 // (task-reconciler.ts) never separately records a sync error itself, since
 // this module already does for every reason that deserves one.
 import type { FastifyInstance } from "fastify";
+import type { ComparedPush } from "./git-push.js";
 import type { tasks, projects } from "../db/schema.js";
 import { resolveGitHubToken, resolveWorkflowWriteToken } from "./github-integration.js";
 import type { GitHubRepoRef } from "./git-remote.js";
@@ -493,6 +494,7 @@ async function pushForPromotion(
   // Issue #1724 — the host that holds the task's worktree; see
   // preparePromotion's own comment.
   worktreeHostId: string = project.hostId,
+  compared?: ComparedPush,
 ): Promise<PromoteFailure | null> {
   // Issue #1724 — the branch lives in the task's WORKTREE, so it is pushed
   // from the host that holds it.
@@ -502,6 +504,7 @@ async function pushForPromotion(
     task.worktreePath!,
     task.branchName!,
     token,
+    ...(compared ? [compared] : []),
   );
   if (!pushResult.ok) {
     const detail =
@@ -721,6 +724,7 @@ export async function openDraftPRForTask(
   project: ProjectRow,
   // Issue #1724 — the worktree's host; see preparePromotion's own comment.
   worktreeHostId?: string,
+  compared?: ComparedPush,
 ): Promise<PromoteOutcome> {
   const prepared = await preparePromotion(app, task, project, worktreeHostId);
   if (!prepared.ok) return prepared.outcome;
@@ -733,6 +737,7 @@ export async function openDraftPRForTask(
       project,
       pushToken ?? token,
       worktreeHostId,
+      compared,
     );
     if (pushFailure) return pushFailure;
     // #782 — this branch makes NO other GitHub call today (it returns

@@ -323,8 +323,15 @@ export async function resolveDefaultBaseRefForPicker(cwd: string): Promise<strin
  * best-effort posture.
  */
 export async function resolveCommitSha(cwd: string, ref: string): Promise<string | null> {
-  if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return null;
-  const sha = await runGit(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  if (!isSafeAbsolutePath(cwd)) return null;
+  // Use the checkout's .git directory or gitfile to prevent parent discovery.
+  const sha = await runGit(cwd, [
+    "--git-dir=.git",
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    `${ref}^{commit}`,
+  ]);
   return sha ? sha.trim() : null;
 }
 
@@ -335,8 +342,27 @@ export async function resolveCommitSha(cwd: string, ref: string): Promise<string
  * safe to throw away, so "couldn't tell" must read as "no".
  */
 export async function isAncestorOf(cwd: string, commit: string, base: string): Promise<boolean> {
-  if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return false;
-  return (await runGit(cwd, ["merge-base", "--is-ancestor", commit, base])) !== null;
+  if (!isSafeAbsolutePath(cwd)) return false;
+  return (
+    (await runGit(cwd, ["--git-dir=.git", "merge-base", "--is-ancestor", commit, base])) !== null
+  );
+}
+
+/** Resolve the tree object of a pinned commit. A missing tree fails closed. */
+export async function resolveTreeSha(cwd: string, commit: string): Promise<string | null> {
+  if (!isSafeAbsolutePath(cwd)) return null;
+  // Bind the lookup to the checkout's .git directory or gitfile so Git
+  // cannot discover and read a parent repository.
+  const tree = await runGit(cwd, [
+    "--git-dir=.git",
+    "--no-replace-objects",
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "--end-of-options",
+    `${commit}^{tree}`,
+  ]);
+  return tree?.trim() || null;
 }
 
 /** Parses `git worktree list --porcelain`'s blank-line-separated blocks. The

@@ -96,3 +96,19 @@ describe("a review that is still inconclusive after its re-arm", () => {
     expect(screen.getAllByTestId("review-inconclusive-needs-human")).toHaveLength(1);
   });
 });
+
+it("shows the diverged head hold on the reviewing card", () => {
+  tasks = [
+    makeTask({
+      id: 1,
+      status: "reviewing",
+      reviewPhase: "head-diverged",
+      needsHumanReason: "head-diverged",
+    }),
+  ];
+  render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Needs a human: the worktree and pull request heads have diverged",
+  );
+  expect(screen.queryByText("Waiting for the review to start")).toBeNull();
+});

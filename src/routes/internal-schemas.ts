@@ -500,6 +500,8 @@ export const reviewGateSchema = {
 // the field into a second dict entry.
 type FieldSchema = Record<string, unknown>;
 
+const fullCommitSha = { type: "string", pattern: "^[a-f0-9]{40}(?:[a-f0-9]{24})?$" };
+
 const GIT_FIELD_DEFS = {
   cwd: { type: "string", minLength: 1 },
   worktreePath: { type: "string", minLength: 1 },
@@ -510,6 +512,8 @@ const GIT_FIELD_DEFS = {
   seed: { type: "string", minLength: 1 },
   name: { type: "string", minLength: 1 },
   token: { type: "string", minLength: 1 },
+  expectedRemoteSha: fullCommitSha,
+  sourceSha: fullCommitSha,
   // Managed clones are https-only (git-clone.ts); the service re-checks.
   url: { type: "string", minLength: 1, maxLength: 2048 },
   force: { type: "boolean" },
@@ -871,6 +875,10 @@ export const gitRepairSchema = schemaFor({
 // and is only ever echoed back redacted, via pushBranch's own redact().
 export const gitPushSchema = schemaFor({
   required: ["cwd", "branch", "token"],
+});
+
+export const gitPushComparedSchema = schemaFor({
+  required: ["cwd", "branch", "token", "expectedRemoteSha", "sourceSha"],
 });
 
 export interface GitCloneBody {

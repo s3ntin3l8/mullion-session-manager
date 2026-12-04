@@ -1,5 +1,5 @@
 import { formatRelativeUntil } from "./relativeTime.js";
-import type { ApprovalState } from "../../src/shared/types.js";
+import type { ApprovalState, ReviewPhase } from "../../src/shared/types.js";
 export type { ApprovalState } from "../../src/shared/types.js";
 
 // Why Task Master's automatic review loop stopped and is waiting on a human —
@@ -20,7 +20,8 @@ export type NeedsHumanReason =
   | "review-inconclusive"
   | "rate-limited"
   | "worker-not-started"
-  | "dirty-worktree";
+  | "dirty-worktree"
+  | "head-diverged";
 
 /** The review-loop reasons that name a parked CI check — red, or (#3604
  * `ci-cancelled`) cancelled and not re-run (`ciHoldNote` carries the check
@@ -122,6 +123,8 @@ export function needsHumanText(
     // was stopped rather than held for days; the card adds the reset time.
     case "rate-limited":
       return "provider quota exhausted";
+    case "head-diverged":
+      return "the worktree and pull request heads have diverged";
     case "dirty-worktree":
       return "Uncommitted changes in the worktree — commit or discard them";
     default:
@@ -148,7 +151,7 @@ export function approvalStateText(state: ApprovalState, rounds: number): string 
 // exist, i.e. the review was cleared by an auto-rebase rather than never run.
 // Null when the task is not in either waiting phase.
 export function reviewPhaseText(
-  phase: "rebasing" | "awaiting-review" | "no-reviewer" | null | undefined,
+  phase: ReviewPhase | null | undefined,
   reReviewAt: number | null | undefined,
   hadReview: boolean,
 ): string | null {
@@ -158,6 +161,7 @@ export function reviewPhaseText(
     const when = reReviewAt ? ` ${formatRelativeUntil(reReviewAt)} at the latest` : "";
     return `${hadReview ? "Reviewed, then conflicted with main — " : "Conflicted with main — "}auto-rebasing; re-review starts${when}`;
   }
+  if (phase === "head-diverged") return `Needs a human: ${needsHumanText(phase)}`;
   if (phase === "awaiting-review") return "Waiting for the review to start";
   if (phase === "no-reviewer") {
     return "No review agent is configured for this task — nothing will start a review, so a human reviews it";

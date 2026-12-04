@@ -17,7 +17,9 @@ import type { FastifyInstance } from "fastify";
 import { getGitStatus, isGitRepo, type GitStatus } from "./git-status.js";
 import { listBranches, resolveDefaultBaseRefWithFetch, resolveCommitSha } from "./git-refs.js";
 import type { GitBranchInfo } from "../shared/types.js";
-import { pushBranch, type PushResult } from "./git-push.js";
+import { pushBranch } from "./git-push.js";
+import type { PushResult, ComparedPush } from "./git-push.js";
+import type { BranchHeadComparison } from "./git-diff.js";
 import { parseGitRemote, parseRemoteUrl, type GitHubRepoRef } from "./git-remote.js";
 import { cloneCheckout, type CloneResult } from "./git-clone.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -270,6 +272,16 @@ export async function resolveHostBaseRef(
   return viaGit(app, hostId, (client) => client.git.baseRef(cwd));
 }
 
+export function compareHostBranchToCommit(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  branch: string,
+  sha: string,
+): Promise<HostGitResult<BranchHeadComparison>> {
+  return viaGit(app, hostId, (client) => client.git.compareBranchToCommit(cwd, branch, sha));
+}
+
 /**
  * Pushes `branch` from `cwd` to `origin`, on whichever host owns `cwd` —
  * `pushBranch` locally, `/internal/git-push` remotely. `cwd` must be the
@@ -285,12 +297,15 @@ export async function pushHostBranch(
   cwd: string,
   branch: string,
   token: string,
+  compared?: ComparedPush,
 ): Promise<HostGitResult<PushResult>> {
   if (hostId === LOCAL_HOST_ID) {
-    const value = await pushBranch(cwd, branch, token);
+    const value = await pushBranch(cwd, branch, token, ...(compared ? [compared] : []));
     return { ok: true, value };
   }
-  return viaGit(app, hostId, (client) => client.git.pushBranch(cwd, branch, token));
+  return viaGit(app, hostId, (client) =>
+    client.git.pushBranch(cwd, branch, token, ...(compared ? [compared] : [])),
+  );
 }
 
 /**

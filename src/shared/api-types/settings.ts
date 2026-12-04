@@ -36,6 +36,9 @@ export type LayoutMode = "auto" | "phone" | "tablet" | "desktop";
 
 export type ApprovalState = "awaiting-human" | "auto-pending";
 
+/** The reason review dispatch is pending. */
+export type ReviewPhase = "rebasing" | "awaiting-review" | "no-reviewer" | "head-diverged";
+
 export interface ResolvedTaskMasterConfig {
   enabled: boolean;
   autoClaimPaused: boolean;

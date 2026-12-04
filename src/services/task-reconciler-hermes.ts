@@ -185,11 +185,11 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
         // does not match (a failed push, a dirty tree, a tip that is not
         // the PR's) would be reviewed as the old head and the round
         // reported as "no progress" (#3639). Hold, retrying the push when
-        // the branch is ahead, until the two heads match.
+        // the branch is ahead or its tree matches, until the two heads match.
         if (
           await holdForUnpushedHead(app, task, headSha, now, {
             backoff: draftPrRetryBackoff,
-            push: () => maybeOpenDraftPR(app, task, project),
+            push: (compared) => maybeOpenDraftPR(app, task, project, compared),
           })
         ) {
           releaseClaim();

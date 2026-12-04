@@ -1,6 +1,7 @@
 import { spawn as spawnChild, spawnSync } from "node:child_process";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
+import { isAncestorOf, resolveCommitSha, resolveTreeSha } from "./git-refs.js";
 import { isGitRepo } from "./git-status.js";
 import { GIT_KILL_ESCALATION_MS, runGitStdout } from "./git-run.js";
 // GitDiffStats now physically lives in src/shared/types.ts (hand-mirrored
@@ -416,4 +417,43 @@ export function clearGitDiffStatsCacheForTests(): void {
   inFlight.clear();
   fileDiffInFlight.clear();
   baseRefCache.clear();
+}
+
+export interface BranchHeadComparison {
+  /** True only when the PR head is a strict ancestor of the worktree's tip. */
+  ahead: boolean;
+  /** True when both commits resolve to the same tree object. */
+  sameTree: boolean;
+  /** The tip that was compared, for logging; null when it could not be read. */
+  tip: string | null;
+  /**
+   * True only when the tip is known to carry commits the pull request does
+   * not: it is ahead, or the two commits both exist and neither contains the
+   * other (diverged). A tip that is behind the PR, or that cannot be compared
+   * (the PR commit is not in this checkout — a human push or "Update branch"
+   * this worktree has not fetched), is false. Holding those cannot make the
+   * heads meet (#3639 review).
+   */
+  carriesCommits: boolean;
+}
+
+/** Compare the branch ref sent by the push, even when the worktree HEAD is detached. */
+export async function compareBranchToCommit(
+  cwd: string,
+  branch: string,
+  prHeadSha: string,
+): Promise<BranchHeadComparison> {
+  const tip = await resolveCommitSha(cwd, `refs/heads/${branch}`);
+  const result = { ahead: false, tip, carriesCommits: false, sameTree: false };
+  if (!tip) return result;
+  const tipTree = await resolveTreeSha(cwd, tip);
+  const prTree = tip === prHeadSha ? tipTree : await resolveTreeSha(cwd, prHeadSha);
+  result.sameTree = tipTree !== null && tipTree === prTree;
+  if (tip === prHeadSha) return result;
+
+  const ahead = await isAncestorOf(cwd, prHeadSha, tip);
+  if (ahead) return { ...result, ahead, carriesCommits: true };
+  // An unfetched PR head cannot distinguish a behind tip from a diverged one.
+  if (!(await resolveCommitSha(cwd, prHeadSha))) return result;
+  return { ...result, carriesCommits: !(await isAncestorOf(cwd, tip, prHeadSha)) };
 }

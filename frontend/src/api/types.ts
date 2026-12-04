@@ -39,6 +39,7 @@ import type {
   DockControl,
   IssueTriageState,
   RelayReviewState,
+  ReviewPhase,
   ReviewSummary,
   ReviewSummaryEntry,
   ResourceSeverity,
@@ -1537,7 +1538,7 @@ export interface Task {
   // fresh reviewer is held back until `reReviewAt` (epoch ms); `awaiting-review`
   // = no reviewer yet and nothing holding it back; `no-reviewer` = no review agent
   // resolves for this task, so nothing will start one. `null` otherwise.
-  reviewPhase: "rebasing" | "awaiting-review" | "no-reviewer" | null;
+  reviewPhase: ReviewPhase | null;
   reReviewAt: number | null;
   // How many auto-rebase workers this task has had.
   rebaseAttempts: number;

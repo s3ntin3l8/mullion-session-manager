@@ -8,6 +8,7 @@ import { projects, tasks } from "../db/schema.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { createRetryBackoff } from "./task-retry-backoff.js";
+import type { ComparedPush } from "./git-push.js";
 import { openDraftPRForTask } from "./task-promote.js";
 import { isGitHubRateLimited } from "./github-fetch.js";
 import { autoApproveRetryBackoff, skipSweepIfGitHubRateLimited } from "./task-reconciler-shared.js";
@@ -27,8 +28,10 @@ async function maybeOpenDraftPR(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
+  compared?: ComparedPush,
 ): Promise<string | null> {
-  const result = await openDraftPRForTask(app, task, project, resolveTaskWorkerHost(app, task));
+  const hostId = resolveTaskWorkerHost(app, task);
+  const result = await openDraftPRForTask(app, task, project, hostId, compared);
   if (!result.ok && result.reason === "push-forbidden") {
     // Permanent until the operator fixes the App installation: say so at warn
     // (it is not a routine skip) and wait the full ceiling before trying again.

@@ -3,7 +3,12 @@ import path from "node:path";
 import { parseGitRemote } from "../services/git-remote.js";
 import { readGitBranch } from "../services/git-branch.js";
 import { getGitStatus, getGitStatusFailure, isGitRepo } from "../services/git-status.js";
-import { getDiffStats, getDefaultBaseRef, getFileDiff } from "../services/git-diff.js";
+import {
+  compareBranchToCommit,
+  getDiffStats,
+  getDefaultBaseRef,
+  getFileDiff,
+} from "../services/git-diff.js";
 import { workflowChangeStillMatches } from "../services/git-workflow-approval.js";
 import {
   getCommitDetail,
@@ -19,6 +24,7 @@ import {
   resolveDefaultBaseRefWithFetch,
   resolveDefaultBaseRefForPicker,
   resolveCommitSha,
+  isPlainBranchName,
 } from "../services/git-refs.js";
 import { runGitFetch } from "../services/git-fetch.js";
 import { inspectGitClone, planRepair, repairGitClone } from "../services/git-doctor.js";
@@ -33,6 +39,7 @@ import {
 } from "../services/git-branch-ops.js";
 import type { GitBranchOpResult } from "../services/git-branch-ops.js";
 import { pushBranch } from "../services/git-push.js";
+import type { ComparedPush } from "../services/git-push.js";
 import { cloneCheckout } from "../services/git-clone.js";
 import { listTrackedLockfiles, LOCKFILES } from "../services/tracked-lockfiles.js";
 import {
@@ -42,6 +49,7 @@ import {
   gitRebaseSchema,
   gitBranchPullSchema,
   gitPushSchema,
+  gitPushComparedSchema,
   gitCloneSchema,
   gitLockfilesSchema,
   gitRepairSchema,
@@ -539,6 +547,21 @@ export function registerGitRoutes(app: FastifyInstance): void {
     },
   );
 
+  const fullCommitSha = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
+  app.get<{ Querystring: { cwd?: string; branch?: string; sha?: string } }>(
+    "/internal/git-compare-branch",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, branch, sha } = request.query;
+      if (!cwd || !branch || !isPlainBranchName(branch) || !sha || !fullCommitSha.test(sha)) {
+        return reply.badRequest("cwd, a branch and a full commit SHA are required");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return compareBranchToCommit(resolvedCwd, branch, sha);
+    },
+  );
+
   // #484 — pushes a task's branch to `origin` on THIS agent's own
   // filesystem, for a remote-hosted task's promotion. `cwd` is always the
   // task's worktree path (under `<project.cwd>/.mullion-worktrees/`, so
@@ -557,6 +580,19 @@ export function registerGitRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       return await pushBranch(resolvedCwd, branch, token);
+    },
+  );
+
+  // A distinct route makes older agents refuse a compared push instead of
+  // dropping the expected SHAs and falling back to a refreshed lease.
+  app.post<{ Body: GitPushBody & ComparedPush }>(
+    "/internal/git-push-compared",
+    { ...INTERNAL_RATE_LIMIT, schema: gitPushComparedSchema },
+    async (request, reply) => {
+      const { cwd, branch, token, expectedRemoteSha, sourceSha } = request.body;
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return pushBranch(resolvedCwd, branch, token, { expectedRemoteSha, sourceSha });
     },
   );
 
