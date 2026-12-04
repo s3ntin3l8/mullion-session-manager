@@ -145,7 +145,7 @@ These scheduled and on-demand workflows keep the images current without a local 
   pull request description or in the issue it closes. The visual-check comment then sorts the changed scenes into
   expected, unexpected and expected-but-unchanged; an unexpected change needs a reason in the pull request or a fix.
 - **Base cache:** every push to `main` renders that commit once and caches it as the base, and a pull request whose
-  merge base is cached renders only its own side. That run also checks the commit against its parent: a changed scene that the merged PR neither showed in its visual check nor declared in `visual-expect` is drift, flagged by a red `drift` check on the commit and a comment on the PR. Every report is published on the repository's GitHub Pages site (`pr-<n>/`, `main/`), and the PR comment shows the changed shots with a link to it.
+  merge base is cached renders only its own side. That run also checks the commit against its parent: a changed scene that the merged PR neither showed in its visual check nor declared in `visual-expect` is drift, flagged by a red `drift` check on the commit and a comment on the PR. Every report from a branch in this repository is published on its GitHub Pages site (`pr-<n>/`, `main/`), and the PR comment shows the changed shots with a link to it.
 - **Parallel scenes:** `"workers": 3` in `visual/scenes.json` renders three shots at once against the one demo. Each
   parallel scene gets a workspace of its own (`beforeScene` creates it and answers the page's workspace list with it
   alone). A scene whose steps make a session print or clear its attention (opening or releasing a session), or whose
