@@ -1,13 +1,13 @@
 import { describe, it, expect, vi } from "vitest";
+import { GitHubWriteScopeError } from "../../src/services/github-write.js";
 import {
-  GitHubWriteScopeError,
   listWorkflows,
   findReleasePleaseWorkflow,
   dispatchWorkflow,
   findReleasePullRequest,
   detectReleaseWorkflow,
   invalidateReleaseWorkflowCache,
-} from "../../src/services/github-write.js";
+} from "../../src/services/github-release.js";
 import { GitHubRateLimitError } from "../../src/services/github-fetch.js";
 import {
   fetchMock,
