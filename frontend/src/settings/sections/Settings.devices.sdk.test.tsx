@@ -1,287 +1,18 @@
 // @vitest-environment jsdom
 // Settings -> Devices: the SDK system images section (list, filters,
 // install and its license flow) and the New-AVD name validation. Split out
-// of Settings.devices.test.tsx (#3699), whose fake backend and setup this
-// file carries.
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { SERVER_INFO_FIXTURE } from "../../test/serverInfoFixture.js";
+// of Settings.devices.test.tsx (#3699); both run against the fake backend in
+// test/devicesBackend.ts.
+import { describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
-import type { Device, SystemImage } from "../../api/index.js";
-import { jsonResponse } from "../../test/jsonResponse.js";
-import { mockFetch } from "../../test/mockFetch.js";
-import { resetStore } from "../../test/resetStore.js";
 import * as dd from "../../test/dropdown.js";
-
-// Issue #1326 — same fake-in-memory-backend shape as Settings.bridges.test.tsx:
-// exercises Settings -> Devices against a fake GET/POST/DELETE /api/devices
-// backend (through the real `devices` store slice, not a mocked one), so the
-// component/store/api wiring the plan's own risk list calls out is what's
-// under test here, not a hand-picked mock. The fake backend mirrors the
-// hard-delete rework: DELETE removes the row, POST /:id/stop keeps it
-// killed, POST /:id/start brings it back.
-// Mock WebSocket for the install/license WS hooks.
-class MockWebSocket {
-  static instances: MockWebSocket[] = [];
-  url: string;
-  readyState = 0;
-  sent: string[] = [];
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
-  onerror: (() => void) | null = null;
-  onclose: (() => void) | null = null;
-
-  constructor(url: string) {
-    this.url = url;
-    MockWebSocket.instances.push(this);
-  }
-  triggerOpen() {
-    this.readyState = 1;
-    this.onopen?.();
-  }
-  triggerMessage(data: string) {
-    this.onmessage?.({ data });
-  }
-  triggerClose() {
-    this.readyState = 3;
-    this.onclose?.();
-  }
-  send(data: string) {
-    this.sent.push(data);
-  }
-  close() {
-    this.triggerClose();
-  }
-}
+import { createDevicesBackend, MockWebSocket } from "../../test/devicesBackend.js";
 
 describe("Settings -> Devices (issue #1326)", () => {
-  let devicesDb: Device[];
-  let devicesShouldFail: boolean;
-  let deviceEnabled: boolean;
-  let createCounter: number;
-  let discoveredDb: Array<Record<string, unknown>>;
-  let pairAndConnectCalls: unknown[];
-  let avdsDb: string[];
-  let avdsShouldFail: boolean;
-  let avdsRefreshShouldFailAfterCreate: boolean;
-  let avdCreateWarning: string | null;
-  let systemImagesDb: SystemImage[];
-  let deviceProfilesDb: string[];
-  let avdCreateCalls: unknown[];
-  let availableImagesDb: Array<{
-    packagePath: string;
-    apiLevel: string;
-    tag: string;
-    tagDisplay: string;
-    abi: string;
-    installed: boolean;
-  }>;
-  let availableImagesShouldFail: boolean;
-  let fetchMock: ReturnType<typeof vi.fn>;
-  let unexpectedCalls: string[];
-
-  beforeEach(() => {
-    devicesDb = [];
-    devicesShouldFail = false;
-    deviceEnabled = true;
-    createCounter = 0;
-    discoveredDb = [];
-    pairAndConnectCalls = [];
-    // Seeded with one AVD by default so the picker isn't empty in tests
-    // that don't specifically exercise the empty-AVDs state.
-    avdsDb = ["pixel_7"];
-    avdsShouldFail = false;
-    avdsRefreshShouldFailAfterCreate = false;
-    avdCreateWarning = null;
-    systemImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-      },
-    ];
-    deviceProfilesDb = ["pixel_6"];
-    avdCreateCalls = [];
-    availableImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tag: "google_apis",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-        installed: true,
-      },
-    ];
-    availableImagesShouldFail = false;
-
-    ({ fetchMock, unexpectedCalls } = mockFetch({
-      "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
-      "GET /api/hosts": () => jsonResponse(200, []),
-      "GET /api/projects": () => jsonResponse(200, []),
-      "GET /api/sessions": () => jsonResponse(200, []),
-      "GET /api/devices": () =>
-        devicesShouldFail
-          ? jsonResponse(500, { message: "internal error" })
-          : jsonResponse(200, devicesDb),
-      // Deliberately unconditional on `deviceEnabled`, unlike the POST
-      // routes below — the real backend does gate these too (see
-      // test/routes/avds.test.ts for that coverage), but this file's own
-      // "create surfaces DEVICE_ENABLED=false" test needs the picker
-      // populated to even reach a POST /api/devices attempt.
-      "GET /api/avds": () =>
-        avdsShouldFail
-          ? jsonResponse(400, { message: "DEVICE_AVDMANAGER_PATH is not configured." })
-          : jsonResponse(200, { avds: avdsDb }),
-      "GET /api/system-images": () => jsonResponse(200, { systemImages: systemImagesDb }),
-      "GET /api/device-profiles": () => jsonResponse(200, { deviceProfiles: deviceProfilesDb }),
-      "POST /api/avds": ({ init }) => {
-        if (!deviceEnabled) {
-          return jsonResponse(400, {
-            message: "Device panel is disabled — set DEVICE_ENABLED=true.",
-          });
-        }
-        const body = JSON.parse(init?.body as string) as {
-          name: string;
-          systemImage: string;
-          deviceProfile: string;
-        };
-        avdCreateCalls.push(body);
-        avdsDb = [...avdsDb, body.name];
-        // Simulates creation succeeding but the picker's own post-create
-        // refresh failing — a separate failure mode from creation itself.
-        if (avdsRefreshShouldFailAfterCreate) avdsShouldFail = true;
-        return jsonResponse(201, {
-          name: body.name,
-          ...(avdCreateWarning ? { warning: avdCreateWarning } : {}),
-        });
-      },
-      "POST /api/devices": ({ init }) => {
-        if (!deviceEnabled) {
-          return jsonResponse(400, {
-            message: "Device panel is disabled — set DEVICE_ENABLED=true.",
-          });
-        }
-        const body = JSON.parse(init?.body as string) as {
-          kind?: "physical";
-          avdName?: string;
-          address?: string;
-          name?: string;
-        };
-        createCounter += 1;
-        const isPhysical = body.kind === "physical";
-        const device: Device = {
-          id: createCounter,
-          hostId: "local",
-          projectId: null,
-          name: body.name ?? null,
-          platform: "android",
-          kind: isPhysical ? "physical" : "emulator",
-          avdName: isPhysical ? null : (body.avdName ?? null),
-          serial: isPhysical ? (body.address ?? null) : null,
-          status: "active",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          live: null,
-        };
-        devicesDb = [...devicesDb, device];
-        return jsonResponse(201, device);
-      },
-      "GET /api/devices/hosts": () => jsonResponse(200, []),
-      "GET /api/devices/discovered": () => jsonResponse(200, discoveredDb),
-      // Mirrors routes/devices.ts's own pair-and-connect handler (issue
-      // #1378): inserts a physical row at the resolved connect address.
-      "POST /api/devices/pair-and-connect": ({ init }) => {
-        if (!deviceEnabled) {
-          return jsonResponse(400, {
-            message: "Device panel is disabled — set DEVICE_ENABLED=true.",
-          });
-        }
-        const body = JSON.parse(init?.body as string) as {
-          discoveryId?: string;
-          connectAddress?: string;
-          name?: string;
-        };
-        pairAndConnectCalls.push(body);
-        const cached = discoveredDb.find((d) => d.id === body.discoveryId);
-        createCounter += 1;
-        const device: Device = {
-          id: createCounter,
-          hostId: "local",
-          projectId: null,
-          name: body.name ?? null,
-          platform: "android",
-          kind: "physical",
-          avdName: null,
-          serial: body.connectAddress ?? (cached?.connectAddress as string | undefined) ?? null,
-          status: "active",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          live: null,
-        };
-        devicesDb = [...devicesDb, device];
-        return jsonResponse(201, device);
-      },
-      "DELETE /api/devices/:id": ({ params }) => {
-        const id = Number(params.id);
-        if (!devicesDb.some((d) => d.id === id)) return jsonResponse(404, { message: "not found" });
-        // Mirrors routes/devices.ts's own DELETE handler: two-phase (teardown,
-        // then REMOVE the row). The row is GONE from the list afterwards —
-        // the hard-delete rework is exactly what makes the delete test below
-        // possible.
-        devicesDb = devicesDb.filter((d) => d.id !== id);
-        return jsonResponse(204);
-      },
-      "POST /api/devices/:id/stop": ({ params }) => {
-        const id = Number(params.id);
-        if (!devicesDb.some((d) => d.id === id)) return jsonResponse(404, { message: "not found" });
-        // Mirrors routes/devices.ts's /stop: flips `status` to "killed",
-        // keeps the row (that's the reversible half of the lifecycle).
-        devicesDb = devicesDb.map((d) =>
-          d.id === id ? { ...d, status: "killed", live: null } : d,
-        );
-        return jsonResponse(204);
-      },
-      "POST /api/devices/:id/start": ({ params }) => {
-        const id = Number(params.id);
-        const existing = devicesDb.find((d) => d.id === id);
-        if (!existing) return jsonResponse(404, { message: "not found" });
-        // Mirrors routes/devices.ts's /start: flips back to active (the real
-        // server also (re)spawns behind it, which this fake doesn't model —
-        // `live` stays null either way for a row that never connected).
-        const updated: Device = { ...existing, status: "active" };
-        devicesDb = devicesDb.map((d) => (d.id === id ? updated : d));
-        return jsonResponse(200, updated);
-      },
-      "PATCH /api/devices/:id": ({ params, init }) => {
-        const id = Number(params.id);
-        const existing = devicesDb.find((d) => d.id === id);
-        if (!existing) return jsonResponse(404, { message: "not found" });
-        const body = JSON.parse(init?.body as string) as { address?: string };
-        // Mirrors routes/devices.ts's own PATCH handler: rewrites `serial`
-        // in place, keeps `id`/`name`/`status`/`createdAt` unchanged.
-        const updated: Device = { ...existing, serial: body.address ?? existing.serial };
-        devicesDb = devicesDb.map((d) => (d.id === id ? updated : d));
-        return jsonResponse(200, updated);
-      },
-      "GET /api/system-images/available": () =>
-        availableImagesShouldFail
-          ? jsonResponse(500, { message: "sdkmanager not found" })
-          : jsonResponse(200, { systemImages: availableImagesDb }),
-    }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    resetStore({ devices: [] });
-
-    // Mock WebSocket for the system image install and SDK license hooks.
-    MockWebSocket.instances = [];
-    vi.stubGlobal("WebSocket", MockWebSocket);
-  });
-
-  afterEach(() => {
-    expect(unexpectedCalls).toEqual([]);
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
+  const backend = createDevicesBackend();
+  backend.install();
 
   // ---------------------------------------------------------------------------
   // SDK system images section
@@ -312,7 +43,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("shows available images error when the fetch fails", async () => {
-    availableImagesShouldFail = true;
+    backend.availableImagesShouldFail = true;
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -322,7 +53,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("filter tabs switch between All / Not installed / Installed", async () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-35;google_apis;x86_64",
         apiLevel: "35",
@@ -377,7 +108,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   // Shared fixture for the variant/API/search filter tests: one Play image,
   // one Google APIs image (different API level), both not installed.
   const twoVariantImages = () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-36;google_apis_playstore;x86_64",
         apiLevel: "36",
@@ -505,7 +236,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("empty filter state shows correct message when no images match", async () => {
-    availableImagesDb = [];
+    backend.availableImagesDb = [];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -515,7 +246,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("installing an image opens the WS connection and shows progress", async () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-35;google_apis;x86_64",
         apiLevel: "35",
@@ -553,7 +284,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("install done shows completion message", async () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-35;google_apis;x86_64",
         apiLevel: "35",
@@ -583,7 +314,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   // reopening the form. Keep the previously selected image when it's still
   // present; fall back to the first entry when it isn't.
   it("install done refreshes the New-AVD system image dropdown without dropping the selection", async () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-36;google_apis_playstore;x86_64",
         apiLevel: "36",
@@ -608,8 +339,8 @@ describe("Settings -> Devices (issue #1326)", () => {
     act(() => installWs.triggerOpen());
 
     // Backend now has the new image on disk; done triggers the refetch.
-    systemImagesDb = [
-      ...systemImagesDb,
+    backend.systemImagesDb = [
+      ...backend.systemImagesDb,
       {
         packagePath: "system-images;android-36;google_apis_playstore;x86_64",
         apiLevel: "36",
@@ -629,7 +360,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("install done falls back to the first image when the previous selection vanished", async () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-36;google_apis;x86_64",
         apiLevel: "36",
@@ -654,7 +385,7 @@ describe("Settings -> Devices (issue #1326)", () => {
     act(() => installWs.triggerOpen());
 
     // Previous selection is no longer installed — only the new image remains.
-    systemImagesDb = [
+    backend.systemImagesDb = [
       {
         packagePath: "system-images;android-36;google_apis;x86_64",
         apiLevel: "36",
@@ -669,7 +400,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("empty-state copy points at the SDK system images section when none are installed", async () => {
-    systemImagesDb = [];
+    backend.systemImagesDb = [];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -728,7 +459,7 @@ describe("Settings -> Devices (issue #1326)", () => {
 
   it("empty-state copy points at the cmdline-tools install when no device profiles are known", async () => {
     const user = userEvent.setup();
-    deviceProfilesDb = [];
+    backend.deviceProfilesDb = [];
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
     await user.click(await screen.findByText("Create an emulator"));
@@ -801,7 +532,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("install error shows the error message", async () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-35;google_apis;x86_64",
         apiLevel: "35",
@@ -828,7 +559,7 @@ describe("Settings -> Devices (issue #1326)", () => {
     expect(await screen.findByText("Package not found")).toBeInTheDocument();
   });
   it("license modal appears on license rejection error from install", async () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-35;google_apis;x86_64",
         apiLevel: "35",
@@ -867,7 +598,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("clicking 'Accept licenses' in modal opens the license WS", async () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-35;google_apis;x86_64",
         apiLevel: "35",
@@ -917,7 +648,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("license accept done closes modal and triggers install retry", async () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-35;google_apis;x86_64",
         apiLevel: "35",
@@ -971,7 +702,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("non-license install error does not open the license modal", async () => {
-    availableImagesDb = [
+    backend.availableImagesDb = [
       {
         packagePath: "system-images;android-35;google_apis;x86_64",
         apiLevel: "35",
