@@ -74,13 +74,6 @@
       "note": "2820 test code lines across 14 suites against a 530-line route module; #3734 tracks bringing this family back into balance."
     },
     {
-      "dir": "src/mcp",
-      "stem": "server",
-      "prodCode": 211,
-      "testCode": 1013,
-      "note": "1013 test code lines across 2 suites against a 211-line MCP server module; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "src/plugins",
       "stem": "hooks",
       "prodCode": 519,
