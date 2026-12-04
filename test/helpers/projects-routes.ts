@@ -105,7 +105,7 @@ export function mockProjectsSpawn(actual: typeof ChildProcess) {
  * suite whose tests each build and close their own app does not depend on
  * the rows an earlier test left behind, and passes under
  * `--sequence.shuffle`. It relies on the previous test's app being closed
- * (buildTestApp), which closes the connection the file is deleted under.
+ * (buildTestApp), which closes the connection the file is replaced under.
  *
  * `suiteSlug` keeps each suite's database file apart from its siblings'.
  */
@@ -118,10 +118,26 @@ export function useProjectsDb(suiteSlug: string, opts: { perTest?: boolean } = {
   });
 
   if (opts.perTest) {
+    // Migrate once into a template and copy it per test: re-running the
+    // whole drizzle chain for every test costs ~100 ms each.
+    const template = `${tmpDb}.template`;
+    beforeAll(async () => {
+      const { ensureDb, closeDb } = await import("../../src/db/client.js");
+      // getDb() returns an already-open connection as is, so close any
+      // first: otherwise the migration would land in that database instead.
+      closeDb();
+      fs.rmSync(template, { force: true });
+      ensureDb(`file:${template}`);
+      closeDb();
+    });
     beforeEach(async () => {
       const { closeDb } = await import("../../src/db/client.js");
       closeDb();
-      for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(tmpDb + suffix, { force: true });
+      for (const suffix of ["-wal", "-shm"]) fs.rmSync(tmpDb + suffix, { force: true });
+      fs.copyFileSync(template, tmpDb);
+    });
+    afterAll(() => {
+      for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(template + suffix, { force: true });
     });
   }
 
