@@ -2058,6 +2058,14 @@ some other way must be noticed:
   never once archived. An issue a human already closed is not commented on. The
   flag re-asserts its `mergeError` when "Merge now" on a still-closed PR blanked
   it, without announcing again.
+- **Rows left by the pre-#2503 issue-closed settle.** Before #2503, an issue
+  closed by a hand-merged PR moved its never-claimed task straight to `done`
+  with `prNumber` set and no `mergedAt` (no branch, worktree, session or claim),
+  so the board kept showing "PR open — needs merge". That is exactly the shape
+  the re-poll above reads, so it is also the heal for those rows: the first poll
+  after the grace records `mergedAt` and archives the task, which clears the
+  badge. There is no separate heal sweep (#2504);
+  `test/services/task-merged-heal.test.ts` pins the legacy row.
 
 ### Merge on approve
 
