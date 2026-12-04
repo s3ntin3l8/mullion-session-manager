@@ -580,8 +580,8 @@ waiting on a background shell job`, #3111). The shell-tail helpers live in `task
 A finished worker whose worktree cannot be read at the deadline (its host is
 briefly unreachable, so the commits-past-base verdict is `unknown`) is neither
 salvaged nor failed at once (#2459): with Task Master enabled, the budget failure
-is deferred and the task stays `in_progress`, for up to 3 consecutive reconcile ticks
-(`UNKNOWN_VERDICT_DEFER_TICKS` in `task-budget-salvage.ts`, counted per claim in a
+is deferred and the task stays `in_progress` across the first two consecutive unreadable
+reconcile ticks and fails on the third (`UNKNOWN_VERDICT_DEFER_TICKS` in `task-budget-salvage.ts`, counted per claim in a
 capped in-memory map). A readable verdict on a later tick ends the deferral (`ahead`
 is salvaged, `none` fails with the plain reason). If the worktree is still unreadable
 on the third tick, the task fails with `budget exceeded after N minutes — the

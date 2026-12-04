@@ -69,9 +69,13 @@ const { closeDb, getDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { resetUnknownVerdictWarningsForTests } =
   await import("../../src/services/commits-past-base.js");
-const { bumpUnknownVerdict, resetBudgetSalvageDeferralsForTests, UNKNOWN_VERDICT_DEFER_TICKS } =
-  await import("../../src/services/task-budget-salvage.js");
-const { tasks } = await import("../../src/db/schema.js");
+const {
+  bumpUnknownVerdict,
+  evaluateBudgetSalvage,
+  resetBudgetSalvageDeferralsForTests,
+  UNKNOWN_VERDICT_DEFER_TICKS,
+} = await import("../../src/services/task-budget-salvage.js");
+const { sessions, tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 const tmpDb = path.join(os.tmpdir(), `task-budget-salvage-${process.pid}.db`);
@@ -243,6 +247,34 @@ describe("#2459 — the budget gate defers an unreadable worktree, bounded", () 
     const seen = await ticks([unreachable(), unreachable(), gitStatus("abcdef1")]);
     expect(seen.map((s) => s.status)).toEqual(["in_progress", "in_progress", "reviewing"]);
     expect(seen[2].failureReason).toBeNull();
+  });
+
+  it("a resolved verdict that does not fail the task still ends the unknown spell", async () => {
+    // In production a resolved 'none' can leave the task in_progress (the
+    // rate-limit grace gate); the next unknown spell must then start at 1,
+    // not carry on from the count before the resolved tick.
+    const app = await buildApp();
+    try {
+      const task = getTask(app, await overBudgetTask(app));
+      const nowMs = Date.now();
+      expect(bumpUnknownVerdict(task, nowMs)).toBe(1);
+      expect(bumpUnknownVerdict(task, nowMs)).toBe(2);
+      mockResolveHostGitStatus.mockResolvedValue(gitStatus(BASE_SHA));
+      const session = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId!)).get();
+      const decision = await evaluateBudgetSalvage({
+        app,
+        task,
+        hostId: "local",
+        liveInfo: fakeInfo({ lastTurnEndedAt: nowMs - MIN }) as never,
+        dbStatus: session!.status,
+        taskMasterEnabled: true,
+        nowMs,
+      });
+      expect(decision).toEqual({ salvage: false, defer: false, failureSuffix: "" });
+      expect(bumpUnknownVerdict(task, nowMs)).toBe(1);
+    } finally {
+      await app.close();
+    }
   });
 
   it("still salvages 'ahead' and still fails 'none' (resolved verdicts are unchanged)", async () => {
