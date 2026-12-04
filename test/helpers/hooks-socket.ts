@@ -90,10 +90,21 @@ export function waitForLine(socket: net.Socket): Promise<string> {
   });
 }
 
-/** Each suite's afterEach: closes the test's app, then sweeps the session
- * state files it left behind. */
+/** Each suite's afterEach: resets the stored settings, closes the test's app,
+ * then sweeps the session state files it left behind. */
 export async function closeHooksApp(app: { close(): Promise<unknown> } | null): Promise<void> {
-  if (app) await app.close();
+  if (app) {
+    // Every `it()` in a suite shares one DB (test/setup.ts isolates per file,
+    // not per test), so a test's `PATCH /api/settings` (say,
+    // `sessions.injectAgentGuide: false`) would otherwise leak into whichever
+    // test runs next and relies on the defaults (#3793). Deleting the row
+    // puts every setting back to its default, as test/helpers/sessions-routes.ts
+    // does for its suites.
+    const { getDb } = await import("../../src/db/client.js");
+    const { settings } = await import("../../src/db/schema.js");
+    getDb().delete(settings).run();
+    await app.close();
+  }
   // A8 fix (pty-manager.ts) — Session.kill() now flushes its state file
   // synchronously (instead of relying on a 5s debounce timer that a fast
   // test never gave time to fire), so app.close() -> killAll() -> kill()
