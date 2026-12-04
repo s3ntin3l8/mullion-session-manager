@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import * as pty from "node-pty";
 import { gitEnv } from "../../scripts/git-env.mjs";
 import { parseSttySize, ptySizeFile } from "../../scripts/demo/geometry.mjs";
 import {
@@ -187,6 +188,36 @@ describe("agentTranscriptScript", () => {
     expect(out).toContain("sized line");
     // No tty here, so stty fails: the file exists but holds no size.
     expect(parseSttySize(readFileSync(ptySizeFile(releaseFile), "utf8"))).toBeNull();
+  });
+
+  it("on a tty, prints nothing until a client attaches (SIGWINCH), then all of it (#3772)", async () => {
+    // dtach's master drops what a program prints before the backend's client
+    // attaches; the attach (and the redraw nudge after it) arrive as SIGWINCH.
+    const file = path.join(dir, "gated.sh");
+    writeFileSync(file, agentTranscriptScript({ lines: ["first line", "second line"] }), {
+      mode: 0o755,
+    });
+    const term = pty.spawn(file, [], {
+      cols: 80,
+      rows: 24,
+      cwd: dir,
+      env: { PATH: pinnedPath(), TERM: "dumb" },
+    });
+    let out = "";
+    term.onData((d) => (out += d));
+    try {
+      await new Promise((r) => setTimeout(r, 1_000));
+      expect(out).toBe("");
+      term.resize(81, 24);
+      const deadline = Date.now() + SPAWN_WAIT_MS;
+      while (!out.includes("second line") && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(out).toContain("first line\r\n");
+      expect(out).toContain("second line");
+    } finally {
+      term.kill("SIGKILL");
+    }
   });
 
   it("writes keepalives faster than the backend's 2 s idle threshold", () => {

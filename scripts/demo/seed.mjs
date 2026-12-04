@@ -107,6 +107,33 @@ export const KEEPALIVE_INTERVAL_S = 1;
 // latch, not from the output going quiet.
 export const IDLE_KEEPALIVE_INTERVAL_S = 8;
 
+// The longest a script waits for its first client before it prints anyway
+// (see attachGate). Only a fallback: a seeded session is attached right after
+// it starts, so the wait normally ends within a second.
+const ATTACH_GATE_TIMEOUT_S = 10;
+
+// Every script waits for its first client before printing anything (#3772).
+// dtach starts the script under its master (`dtach -n`) and the backend
+// attaches its client (`dtach -a`) a moment later; the master throws away
+// whatever the program prints while no client is attached, so the backend's
+// scrollback never sees it. A script that printed straight away lost its
+// `clear` and, on a slow attach, its first line too, and the demo rendered
+// the transcript one row higher on some starts than on others.
+//
+// The signal is SIGWINCH, which reaches the script only through an attached
+// client: dtach's `-r winch` redraw on attach, then the backend's spawn-time
+// redraw nudge (a resize dip and restore, redraw-nudge.ts) a few hundred ms
+// later, so a script whose trap was installed after the attach still sees one.
+// Only on a tty: run from a pipe (the tests, by hand) it prints at once.
+const attachGate =
+  `if [ -t 1 ]; then\n` +
+  `  attached=\n` +
+  `  trap 'attached=1' WINCH\n` +
+  `  waited=0\n` +
+  `  while [ -z "$attached" ] && [ "$waited" -lt ${ATTACH_GATE_TIMEOUT_S * 20} ]; do sleep 0.05; waited=$((waited + 1)); done\n` +
+  `  trap - WINCH\n` +
+  `fi\n`;
+
 // `releaseFile`, when given, holds the transcript until that file exists. dtach
 // starts this script the instant the session is created, before any client
 // has attached, and a client's terminal-fit resize only affects output
@@ -161,7 +188,7 @@ export function agentTranscriptScript({
   const keepalive = exitAfter
     ? "exit 0"
     : `while :; do printf '\\033[0m'; sleep ${idle ? IDLE_KEEPALIVE_INTERVAL_S : KEEPALIVE_INTERVAL_S}; done`;
-  return `#!/usr/bin/env bash\nset -u\nclear\n${hold}${lead}${body}${hook}\n${keepalive}\n`;
+  return `#!/usr/bin/env bash\nset -u\n${attachGate}clear\n${hold}${lead}${body}${hook}\n${keepalive}\n`;
 }
 
 /**
