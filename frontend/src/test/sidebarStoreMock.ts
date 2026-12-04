@@ -42,6 +42,14 @@ export const store = {} as SidebarStoreState;
 
 let workspaceCounter = 0;
 
+// Issue #1892 — selectors read `store` (so a test can still reassign
+// `store.hosts` and rerender). setState patches `hosts` and bumps an epoch so
+// a health update re-renders subscribers without a parent rerender. The
+// snapshot is the epoch, a number: getSnapshot must stay referentially stable
+// between updates, and several selectors here allocate.
+let storeEpoch = 0;
+const storeListeners = new Set<() => void>();
+
 export const setWorkspacePinnedProjects = vi.fn(async (id: number, ids: number[]) => {
   store.workspaces = store.workspaces.map((w) =>
     w.id === id ? { ...w, pinnedProjectIds: ids } : w,
@@ -116,14 +124,6 @@ export function storeState() {
     reportError,
   };
 }
-
-// Issue #1892 — selectors read `store` (so a test can still reassign
-// `store.hosts` and rerender). setState patches `hosts` and bumps an epoch so
-// a health update re-renders subscribers without a parent rerender. The
-// snapshot is the epoch, a number: getSnapshot must stay referentially stable
-// between updates, and several selectors here allocate.
-let storeEpoch = 0;
-const storeListeners = new Set<() => void>();
 
 function subscribeStore(listener: () => void) {
   storeListeners.add(listener);
