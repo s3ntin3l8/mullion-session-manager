@@ -577,6 +577,15 @@ force-failed. The budget applies again once that window has elapsed.
 A worker that finished behind a shell tail with no commits is not salvaged either; its
 failure reason says so (`budget exceeded after N minutes; the worker had no commits and was
 waiting on a background shell job`, #3111). The shell-tail helpers live in `task-turn-signals.ts`.
+A finished worker whose worktree cannot be read at the deadline (its host is
+briefly unreachable, so the commits-past-base verdict is `unknown`) is neither
+salvaged nor failed at once (#2459): with Task Master enabled, the budget failure
+is deferred and the task stays `in_progress` across the first two consecutive unreadable
+reconcile ticks and fails on the third (`UNKNOWN_VERDICT_DEFER_TICKS` in `task-budget-salvage.ts`, counted per claim in a
+capped in-memory map). A readable verdict on a later tick ends the deferral (`ahead`
+is salvaged, `none` fails with the plain reason). If the worktree is still unreadable
+on the third tick, the task fails with `budget exceeded after N minutes — the
+worktree's commits could not be verified, so a Retry may recover work`.
 
 ### Continuation nudge
 

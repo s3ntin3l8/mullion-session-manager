@@ -450,7 +450,7 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
             // failure so the normal handoff below moves it to reviewing
             // (checkReviewingGate re-verifies the commits there).
             let salvage = false;
-            let heldNoCommits = false;
+            let failureSuffix = ""; // #3111 / #2459 — why, beyond the budget
             if (now > deadline && task.status === "in_progress") {
               const liveInfo = liveMap[String(session.id)];
               if (liveInfo) {
@@ -465,15 +465,12 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
                   taskMasterEnabled: resolvedTaskMaster.enabled,
                   nowMs: now.getTime(),
                 });
-                salvage = decision.salvage;
-                heldNoCommits = decision.heldNoCommits;
+                // #2459 — the worktree could not be read: stay in_progress.
+                if (decision.defer) continue;
+                ({ salvage, failureSuffix } = decision);
               }
             }
-            const failureReason = `budget exceeded after ${budgetMinutes} minutes${
-              heldNoCommits
-                ? "; the worker had no commits and was waiting on a background shell job"
-                : ""
-            }`;
+            const failureReason = `budget exceeded after ${budgetMinutes} minutes${failureSuffix}`;
             // #2930 — a worker inside rate-limit grace is not failed for the
             // budget. Parking it until the provider reset is #2940, not this.
             if (
