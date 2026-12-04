@@ -497,7 +497,8 @@ describe("Settings -> Storage", () => {
         }),
       );
       render(<StorageSection />);
-      expect(await screen.findByText("freed 2.0 GiB: stopped early")).toBeInTheDocument();
+      // A note is prose that wraps; a bare figure stays on one line.
+      expect(await screen.findByText("freed 2.0 GiB: stopped early")).toHaveClass("has-note");
     });
 
     const running = (steps: CleanupStepState[]) =>

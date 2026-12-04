@@ -125,7 +125,11 @@ export interface HolderScan {
 const COMMAND_MAX_CHARS = 120;
 // Own-user helpers whose descriptors are never listable (non-dumpable) and that
 // can't be opencode; without this every systemd host reports "can't tell".
-const UNLISTABLE_HELPERS = new Set(["(sd-pam)"]);
+// sshd's per-connection process runs as the logged-in user for as long as an
+// SSH login is open (`sshd` before OpenSSH 9.8, `sshd-session` from 9.8, plus
+// `sshd-auth` from 10.0), and ssh-agent makes itself non-dumpable to keep its
+// keys private.
+const UNLISTABLE_HELPERS = new Set(["(sd-pam)", "sshd", "sshd-session", "sshd-auth", "ssh-agent"]);
 
 const readProc = (file: string) => fs.readFile(file, "utf8").catch(() => null);
 
