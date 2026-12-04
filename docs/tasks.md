@@ -316,7 +316,9 @@ waiting for a free concurrency slot. It never holds a session; see the
   always gets the retry prompt and drops the carried approval and the
   round's prompt; so does a park resume that had to move to another host,
   since the stored prompt names the old host's paths. A Reject, "Start
-  fresh" and a fresh claim drop the stored prompt too.
+  fresh" and a fresh claim drop the stored prompt too. A park during a
+  Reject's own spell does not yet replay the human's feedback: it resumes
+  with the retry prompt (`#3841`).
 
 - **`in_progress → reviewing`** fires once the worker's turn has genuinely
   ended and the branch has commits past its base — see

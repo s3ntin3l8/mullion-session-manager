@@ -68,6 +68,7 @@ import {
 import { resolveOpenCodeModel, resolveWorkerSpawnModels } from "./task-model-resolve.js";
 import { commandAgentBin, commandIsOpencode } from "./hook-adapters/index.js";
 import { codexTrustHold, CODEX_TRUST_HOLD_DETAIL } from "./task-codex-trust-hold.js";
+import { parkResumeSeed } from "./task-rate-limit-park.js";
 export { CODEX_TRUST_HOLD_DETAIL };
 import { syncTaskTransition } from "./task-github-sync.js";
 import { broadcastTaskEvent } from "./task-events.js";
@@ -1467,14 +1468,8 @@ export async function dispatchQueuedRetry(
     return { ok: false, reason: "not-queued" };
   }
   const branchName = reservation.branchName;
-  // #3809 — a rate-limit park interrupted an auto-return round: resume THAT
-  // round (its stored seed, its carried approval), not a generic retry. Only
-  // on the host the round ran on: the stored seed names that host's worktree
-  // and sessions-dir paths, so a re-placed resume falls back to the retry
-  // prompt and a fresh review, which is today's behaviour. The marker stays
-  // on the row either way; the round's end (or the next spell) clears it.
-  const resumeSeed = decision.kind === "replace" ? null : reservation.resumeSeedPrompt || null;
-  const roundResume = resumeSeed ? {} : { approvalCarriedAt: null, resumeSeedPrompt: null };
+  // #3809 — a park resume replays its interrupted round; see parkResumeSeed.
+  const { resumeSeed, roundResume } = parkResumeSeed(app, taskId, command, decision, reservation);
   recordTaskTransition(app, {
     taskId,
     projectId: project.id,

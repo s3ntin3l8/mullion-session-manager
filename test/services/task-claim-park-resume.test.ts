@@ -9,6 +9,7 @@ import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
+import type * as RetryHost from "../../src/services/task-retry-host.js";
 import { eq } from "drizzle-orm";
 import { gitEnv } from "../../src/services/git-env.js";
 import { deriveTaskBranchName } from "../../src/services/git-worktree.js";
@@ -39,6 +40,24 @@ vi.mock("node:child_process", async (importOriginal) => {
     }),
   };
 });
+// A re-placed resume: the test below flips `replaceRetry.on` so the retry's
+// host decision says "replace" (onto the same host, checked out from origin).
+const replaceRetry = vi.hoisted(() => ({ on: false, calls: 0 }));
+vi.mock("../../src/services/task-retry-host.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof RetryHost>();
+  return {
+    ...actual,
+    decideRetryHost: async (...args: Parameters<typeof actual.decideRetryHost>) => {
+      if (!replaceRetry.on) return actual.decideRetryHost(...args);
+      replaceRetry.calls += 1;
+      return {
+        kind: "replace" as const,
+        hostId: args[1].originalHostId,
+        placement: { needsCheckout: false } as never,
+      };
+    },
+  };
+});
 vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
 }));
@@ -49,7 +68,8 @@ const { tasks, sessions, projects } = await import("../../src/db/schema.js");
 const { enqueueTask, dispatchQueuedRetry } = await import("../../src/services/task-claim.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { autoReturnTask } = await import("../../src/services/task-reconciler-auto-return.js");
-const { parkRateLimitedTask } = await import("../../src/services/task-rate-limit-park.js");
+const { parkRateLimitedTask, parkResumeSeed } =
+  await import("../../src/services/task-rate-limit-park.js");
 const { waitForTaskRunning } = await import("../helpers/retry-task.js");
 const { createWorktree } = await import("../../src/services/git-worktree.js");
 const rateLimitReset = await import("../../src/services/rate-limit-reset.js");
@@ -128,7 +148,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       await app.close();
     };
     cleanups.push(cleanup);
-    return { app, id: row.id, project, load, lastPrompt };
+    return { app, id: row.id, project, cwd, load, lastPrompt };
   }
 
   /** The round's worker hits its quota: park it, then claim it back and resume. */
@@ -198,6 +218,51 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
 
     expect(ctx.lastPrompt()).toBe(seed);
     expect(ctx.load().approvalCarriedAt).toBeNull();
+  });
+
+  it("a park resume re-placed onto another host gets the retry prompt and drops the marker", async () => {
+    const ctx = await setup("park-replaced");
+    const seed = "SUGGESTIONS ROUND: names the old host's paths";
+    await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
+      reason: "suggestions",
+      seedPrompt: seed,
+    });
+    expect(ctx.load().approvalCarriedAt).not.toBeNull();
+    // A re-placed resume checks the branch out from origin on a host that has
+    // no checkout of it: give the repo an origin holding the branch, and drop
+    // this host's own checkout.
+    const { branchName, worktreePath } = ctx.load();
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), "task-park-resume-origin-"));
+    git(bare, ["init", "--bare"]);
+    git(ctx.cwd, ["remote", "add", "origin", bare]);
+    git(ctx.cwd, ["push", "--no-verify", "origin", branchName!]);
+    git(ctx.cwd, ["worktree", "remove", "--force", worktreePath!]);
+    replaceRetry.on = true;
+    try {
+      await parkAndResume(ctx);
+    } finally {
+      replaceRetry.on = false;
+      fs.rmSync(bare, { recursive: true, force: true });
+    }
+
+    expect(replaceRetry.calls).toBeGreaterThan(0);
+    expect(ctx.lastPrompt()).toContain("This is a retry");
+    expect(ctx.lastPrompt()).not.toContain(seed);
+    expect(ctx.load()).toMatchObject({ resumeSeedPrompt: null, approvalCarriedAt: null });
+  });
+
+  it("a replayed seed on an agent with no initial-prompt channel is logged, not dropped silently", () => {
+    const warn = vi.fn();
+    const app = { log: { warn } } as never;
+    const reservation = { resumeSeedPrompt: "ROUND" };
+
+    expect(parkResumeSeed(app, 1, "bash", { kind: "original" }, reservation)).toEqual({
+      resumeSeed: "ROUND",
+      roundResume: {},
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    parkResumeSeed(app, 1, "claude", { kind: "original" }, reservation);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it("a failed-task Retry gets the retry prompt, drops the marker and the carried approval", async () => {
