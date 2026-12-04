@@ -27,9 +27,11 @@ import {
   clearStalePreviewWorktree,
   commitWipChanges,
   ensureLocalBranch,
+  fetchForkPreviewBranch,
   resyncStaleWorktree,
   type ClearStalePreviewWorktreeResult,
   type CommitWipChangesResult,
+  type FetchForkPreviewBranchResult,
   type ResyncStaleWorktreeResult,
 } from "./git-worktree.js";
 import { allocatePreviewPort } from "./preview-port.js";
@@ -449,6 +451,18 @@ export async function ensureHostBranch(
     return { ok: true, value: await ensureLocalBranch(cwd, branch, opts) };
   }
   return viaGit(app, hostId, (client) => client.git.ensureBranch(cwd, branch, opts));
+}
+
+export async function fetchHostForkPreviewBranch(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  prNumber: number,
+): Promise<HostGitResult<FetchForkPreviewBranchResult>> {
+  if (hostId === LOCAL_HOST_ID) {
+    return { ok: true, value: await fetchForkPreviewBranch(cwd, prNumber) };
+  }
+  return viaGit(app, hostId, (client) => client.git.fetchForkPreviewBranch(cwd, prNumber));
 }
 
 /**

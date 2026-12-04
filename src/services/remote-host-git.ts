@@ -15,6 +15,7 @@ import type {
   CommitWipChangesResult,
   ResyncStaleWorktreeResult,
   CreateWorktreeResult,
+  FetchForkPreviewBranchResult,
   PruneWorktreesResult,
   RemoveIfCleanResult,
   RemoveListedWorktreeResult,
@@ -650,6 +651,14 @@ export function createGitClient({ request }: GitClientDeps) {
         GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS,
       );
       return result.ok;
+    },
+
+    fetchForkPreviewBranch(cwd: string, prNumber: number): Promise<FetchForkPreviewBranchResult> {
+      return request(
+        "/internal/git-fetch-fork-preview-branch",
+        jsonPost({ cwd, prNumber }),
+        GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /** Issue #3428 — clears a branch preview's leftover dock-preview worktree

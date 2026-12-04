@@ -517,7 +517,9 @@ Starting one:
    request is refused (`409 no_preview_control`). Discovered Docker Compose
    services never count — they don't follow `PORT`.
 2. Makes sure the branch exists locally, fetching `refs/heads/<branch>`
-   from `origin` when it doesn't (a PR's head branch you never checked out).
+   from `origin` when it doesn't. For a fork PR, it fetches GitHub's
+   `refs/pull/<number>/head` from `origin` (the base repository) into the local
+   `mullion/pr-<number>` branch.
 3. Allocates a free loopback port and starts the control as a dock session
    in a `.mullion-worktrees/dock-preview-*` worktree of the branch, with
    `PORT=<port>` in its environment. **The control's command must listen on
@@ -558,11 +560,19 @@ under its row: a running one with **Open** (its session), an exited one with
 its exit code and a **Why it exited** disclosure (its saved output, and the
 no-recipe hint).
 
-`POST /api/previews {kind: "project", projectId, branch}` is the API;
-`POST /api/projects/:id/github/prs/:number/preview` resolves a PR's head
-branch first. Both are idempotent per (project, branch): reuse is decided
-from the database row and the bound session's live state, so it survives a
-Mullion restart. A dead session is restarted under the same slug; a
+`POST /api/previews {kind: "project", projectId, branch}` starts a branch preview.
+`POST /api/projects/:id/github/prs/:number/preview` uses the PR's head
+branch for a same-repo PR and `mullion/pr-<number>` for a fork PR. Reopening
+a fork PR preview fetches the pull ref again, including after a force-push.
+With `worktreeRefresh` enabled, a running preview follows the updated local
+ref on its next refresh tick. A fork PR is untrusted code, and its setup
+recipe and preview command run on the project's host. The reserved local
+`mullion/pr-<number>` branch remains in branch lists after the PR closes
+and can be deleted when the preview is no longer needed.
+
+Both endpoints reuse previews by (project, branch)
+using the database row and the bound session's live state, so reuse survives
+a Mullion restart. A dead session is restarted under the same slug. A
 `dock-preview-*` worktree it left behind is recut from the branch's tip, and
 one that a different live session is still running in is refused
 (`409 worktree_busy`). The first open usually lands before the dev server
@@ -592,6 +602,7 @@ checkout or its ports go to the agent:
 | ---------------------------------------- | --------------------------------------------------------------------------- |
 | Read the preview control (`dock.json`)   | `GET /internal/dock`                                                        |
 | Make the branch exist (and fast-forward) | `POST /internal/git-ensure-branch {cwd, branch, fastForward}` (mutating)    |
+| Fetch a fork PR's head                   | `POST /internal/git-fetch-fork-preview-branch {cwd, prNumber}` (mutating)   |
 | Clear a dead preview's worktree          | `POST /internal/worktree-clear-stale {cwd, path}` (mutating)                |
 | Pick a free loopback port                | `POST /internal/preview-port {taken}` (read-only: probes, reserves nothing) |
 
@@ -619,10 +630,8 @@ outside its `PROJECTS_ROOTS`), and `409 host_unsupported` for an agent build
 without these routes, whose message says to update that host. The proxy then reaches the bound port through the session's host, as
 described under "Multi-host previews" below.
 
-Not yet supported, refused with a code the UI explains:
-
-- A **fork's** pull request (`409 fork_unsupported`) — its head branch isn't
-  on `origin` ([#2058](https://github.com/s3ntin3l8/mullion-session-manager/issues/2058)).
+Fork PR previews require an agent that supports fetching the pull ref. Older
+agents return `409 host_unsupported` on an updated primary.
 
 ## Multi-host previews
 

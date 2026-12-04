@@ -201,6 +201,17 @@ describe("ciFetched from the real run lookups", () => {
     resetGitHubRateLimitForTests();
   });
 
+  it("reports the dedicated preview branch for a fork PR and for a deleted fork", async () => {
+    const pulls = [
+      { ...PULL_OK, head: { ...PULL_OK.head, repo: { full_name: "owner/repo" } } },
+      { ...PULL_FAIL, head: { ...PULL_FAIL.head, repo: { full_name: "fork/repo" } } },
+      { ...PULL_PENDING, head: { ...PULL_PENDING.head, repo: null } },
+    ];
+    vi.stubGlobal("fetch", mockGithubApi({ pulls }));
+    const { prs } = await getRepoPRsStatus("tok", "owner", "repo");
+    expect(prs.map((pr) => pr.previewBranch)).toEqual([undefined, "mullion/pr-2", "mullion/pr-3"]);
+  });
+
   it("is true for a real answer, even an empty one, and false when the lookup failed", async () => {
     vi.stubGlobal("fetch", mockGithubApi({ pulls: [PULL_OK], headRuns: {} }));
     const answered = await getRepoPRsStatus("tok", "ci-owner", "ok-repo");

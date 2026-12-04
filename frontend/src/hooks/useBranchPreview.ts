@@ -15,15 +15,15 @@ import { useDashboardStore } from "../store/index.js";
  * would only proxy to a 503, so a branch preview is started. Anything else asks
  * the backend for the branch preview: that call is idempotent and returns a
  * live one unchanged, but also restarts one whose dock session has died, so
- * it is made even when the links index already knows the preview. A PR's
- * start always goes through its own route, which also refuses a fork's head.
+ * it is made even when the links index already knows the preview. Fork PRs
+ * always start through the PR route, which refreshes their dedicated branch.
  * Every path lands in the dock's browser pane through the store intent, so the
  * GitHub view works the same wherever it is shown.
  */
 
 export type BranchPreviewTarget =
   | { kind: "branch"; branch: string; isCurrent?: boolean }
-  | { kind: "pr"; number: number; branch: string };
+  | { kind: "pr"; number: number; branch: string; previewBranch?: string };
 
 const REFUSALS: Record<string, string> = {
   no_preview_control:
@@ -73,7 +73,8 @@ export function useBranchPreview(projectId: number) {
   const open = useCallback(
     async (target: BranchPreviewTarget, existing: Preview | null | undefined) => {
       const { requestOpenPreview, refreshPreviews, reportError } = useDashboardStore.getState();
-      if (existing && existing.upstreamPort == null && hasDevServer) {
+      const forkBranch = target.kind === "pr" ? target.previewBranch : undefined;
+      if (forkBranch === undefined && existing && existing.upstreamPort == null && hasDevServer) {
         requestOpenPreview({ projectId, slug: existing.slug, branch: target.branch });
         return;
       }
@@ -92,7 +93,9 @@ export function useBranchPreview(projectId: number) {
         api
           .listDockSetups(projectId)
           // A poll answering after the start returned must not turn it back on.
-          .then((runs) => !done && mark(runs.some((r) => r.branch === target.branch)))
+          .then(
+            (runs) => !done && mark(runs.some((r) => r.branch === (forkBranch ?? target.branch))),
+          )
           .catch(() => {
             // Only the label is lost; the start goes on.
           });

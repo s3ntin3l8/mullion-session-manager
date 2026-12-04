@@ -14,6 +14,7 @@ import { getGitStatus } from "./git-status.js";
 import { listWorktrees } from "./git-refs.js";
 import { copyWorktreeIncludeFromMain } from "./worktree-include.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
+import { forkPreviewBranch } from "../shared/constants.js";
 
 // Worktree *creation* (issue #271) — the missing half of git-refs.ts's
 // read-only listWorktrees()/listBranches(). Mullion shipped and removed
@@ -494,6 +495,33 @@ export async function ensureLocalBranch(
     `refs/heads/${branch}:refs/heads/${branch}`,
   ]);
   return fetched.code === 0 || local.code === 0;
+}
+
+export type FetchForkPreviewBranchResult = { ok: true } | { ok: false; detail?: string };
+
+/** GitHub keeps fork PR heads on the base repo. Force-update the preview ref
+ * so a detached preview worktree can follow a rewritten PR head. */
+export async function fetchForkPreviewBranch(
+  cwd: string,
+  prNumber: number,
+): Promise<FetchForkPreviewBranchResult> {
+  if (!Number.isSafeInteger(prNumber) || prNumber < 1) return { ok: false };
+  const pullRef = `refs/pull/${prNumber}/head`;
+  const result = await runGit(cwd, [
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--refmap=",
+    "origin",
+    `+${pullRef}:refs/heads/${forkPreviewBranch(prNumber)}`,
+  ]);
+  if (result.code === 0) return { ok: true };
+  // Fetch stderr can include credentials from the remote URL or its helpers.
+  if (result.stderr.includes(`fatal: couldn't find remote ref ${pullRef}`)) {
+    return { ok: false, detail: `Origin did not advertise ${pullRef}` };
+  }
+  if (result.code === null) return { ok: false, detail: "git fetch did not complete" };
+  return { ok: false };
 }
 
 /**

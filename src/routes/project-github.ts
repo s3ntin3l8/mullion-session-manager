@@ -68,6 +68,7 @@ import {
   updatePullRequestBranch,
 } from "../services/github-write.js";
 import { getPrDetail, invalidatePrDetail } from "../services/github-pr-detail.js";
+import { forkPreviewBranch } from "../shared/constants.js";
 import {
   BranchPreviewError,
   getOrCreateBranchPreview,
@@ -711,7 +712,15 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
         // can say so and offer a verdict only to the human's own account.
         // Per repo, not per PR, so it stays out of the cached detail.
         const writeIdentity = await describeSidebarWriteIdentity(app, ctx.repoRef);
-        return { ...detail, ciStatus, ciKnown, actionsRuns, prPhase, writeIdentity };
+        return {
+          ...detail,
+          ...(detail.isCrossRepository === true && { previewBranch: forkPreviewBranch(number) }),
+          ciStatus,
+          ciKnown,
+          actionsRuns,
+          prPhase,
+          writeIdentity,
+        };
       } catch (err) {
         if (!(err instanceof GitHubApiError)) throw err;
         if (err.statusCode === 404) return reply.notFound("Pull request not found");
@@ -951,10 +960,8 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
     },
   );
 
-  // Issue #2018 — starts (or reuses) the branch preview of a PR's head branch,
-  // resolved the way /handoff above resolves it. A fork's head branch is not
-  // on `origin`, so it is refused rather than half-fetched. 404 with previews
-  // off (no PREVIEW_BASE_HOST), same as POST /api/previews itself.
+  // Starts or reuses the preview of a PR's head. Fork PRs use a dedicated
+  // branch fetched from GitHub's pull ref. 404 with previews off, like POST /api/previews.
   app.post<{ Params: { id: string; number: string } }>(
     "/api/projects/:id/github/prs/:number/preview",
     { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
@@ -966,7 +973,7 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
       });
       if (!ctx) return;
       const number = Number(request.params.number);
-      if (!Number.isInteger(number) || number < 1) return reply.badRequest("Invalid PR number");
+      if (!Number.isSafeInteger(number) || number < 1) return reply.badRequest("Invalid PR number");
       let detail;
       try {
         detail = await getPrDetail(ctx.token, ctx.repoRef.owner, ctx.repoRef.repo, number);
@@ -977,17 +984,15 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
           .code(502)
           .send({ message: "GitHub pull request unavailable", statusCode: 502 });
       }
-      if (detail.isCrossRepository === true) {
-        return reply.code(409).send({
-          statusCode: 409,
-          code: "fork_unsupported",
-          message: "Previewing a pull request from a fork is not supported yet",
-        });
-      }
       try {
-        const preview = await getOrCreateBranchPreview(app, projectId, detail.headBranch, {
-          fastForward: true,
-        });
+        const preview =
+          detail.isCrossRepository === true
+            ? await getOrCreateBranchPreview(app, projectId, forkPreviewBranch(number), {
+                forkPullRequest: number,
+              })
+            : await getOrCreateBranchPreview(app, projectId, detail.headBranch, {
+                fastForward: true,
+              });
         reply.code(201);
         return preview;
       } catch (err) {

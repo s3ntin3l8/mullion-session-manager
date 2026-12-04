@@ -958,6 +958,7 @@ export interface GitHubPrDetail {
   bodyHtml: string;
   baseBranch: string;
   headBranch: string;
+  previewBranch?: string;
   headSha: string;
   createdAt: string;
   updatedAt: string;

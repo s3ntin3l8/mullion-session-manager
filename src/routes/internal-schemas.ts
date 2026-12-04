@@ -616,6 +616,7 @@ const GIT_FIELD_DEFS = {
   // dock-preview worktree to clear, re-guarded agent-side; `taken` is the
   // primary's per-host port inventory, bounded like every array here.
   fastForward: { type: "boolean" },
+  prNumber: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
   path: { type: "string", minLength: 1 },
   taken: {
     type: "array",
@@ -1005,6 +1006,13 @@ export const gitEnsureBranchSchema = schemaFor({
   required: ["cwd", "branch"],
   optional: ["fastForward"],
 });
+
+export interface GitFetchForkPreviewBranchBody {
+  cwd: string;
+  prNumber: number;
+}
+
+export const gitFetchForkPreviewBranchSchema = schemaFor({ required: ["cwd", "prNumber"] });
 
 export interface WorktreeClearStaleBody {
   cwd: string;

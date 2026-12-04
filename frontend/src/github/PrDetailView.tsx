@@ -809,7 +809,12 @@ export function PrDetailView({
               disabled={branchPreview.starting.has(`pr:${pr.number}`)}
               onClick={() =>
                 void branchPreview.open(
-                  { kind: "pr", number: pr.number, branch: pr.headBranch },
+                  {
+                    kind: "pr",
+                    number: pr.number,
+                    branch: pr.headBranch,
+                    previewBranch: pr.previewBranch,
+                  },
                   entry?.preview,
                 )
               }

@@ -205,6 +205,8 @@ export interface PROrWithChecks {
   author: string | null;
   headSha: string;
   headBranch: string;
+  /** Local branch the preview uses for a fork PR. */
+  previewBranch?: string;
   baseBranch: string;
   ciStatus: GitHubCiStatus;
   /**

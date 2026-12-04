@@ -718,7 +718,7 @@ describe("projects route", () => {
         fs.rmSync(projectCwd, { recursive: true, force: true });
       });
 
-      it("PR preview starts the head branch's preview, refusing forks and previews-off (#2018)", async () => {
+      it("PR preview starts the head branch's preview when previews are enabled (#2018)", async () => {
         const branchPreview = await import("../../src/services/branch-preview.js");
         const start = vi.spyOn(branchPreview, "getOrCreateBranchPreview").mockResolvedValue({
           slug: "s1",
@@ -756,13 +756,6 @@ describe("projects route", () => {
         expect(refused.statusCode).toBe(409);
         expect(refused.json()).toMatchObject({ code: "no_preview_control" });
 
-        mockGithub(gqlPr(62, { isCrossRepository: true }));
-        const fork = await app.inject({
-          method: "POST",
-          url: `/api/projects/${id}/github/prs/62/preview`,
-        });
-        expect(fork.statusCode).toBe(409);
-        expect(fork.json()).toMatchObject({ code: "fork_unsupported" });
         expect(start).toHaveBeenCalledTimes(2);
 
         mockGithub(null as unknown as Record<string, unknown>);
@@ -773,6 +766,54 @@ describe("projects route", () => {
         expect(missing.statusCode).toBe(404);
         start.mockRestore();
         fs.rmSync(projectCwd, { recursive: true, force: true });
+      });
+
+      it("keys a fork PR preview by PR number", async () => {
+        const branchPreview = await import("../../src/services/branch-preview.js");
+        const start = vi.spyOn(branchPreview, "getOrCreateBranchPreview").mockResolvedValue({
+          slug: "s2",
+          kind: "project",
+          projectId: 1,
+          externalUrl: null,
+          sessionId: 9,
+          upstreamPort: 4321,
+          createdAt: new Date(0),
+          branch: "mullion/pr-62",
+        });
+        mockGithub(gqlPr(62, { isCrossRepository: true }));
+        const app = await buildTestApp();
+        const { projectCwd, id } = await connectedProject(app);
+        app.config.PREVIEW_BASE_HOST = "preview.example.com";
+        try {
+          const detail = await app.inject({
+            method: "GET",
+            url: `/api/projects/${id}/github/prs/62`,
+          });
+          expect(detail.json()).toMatchObject({ previewBranch: "mullion/pr-62" });
+
+          const res = await app.inject({
+            method: "POST",
+            url: `/api/projects/${id}/github/prs/62/preview`,
+          });
+          expect(res.statusCode).toBe(201);
+          expect(res.json()).toMatchObject({ branch: "mullion/pr-62" });
+          expect(start).toHaveBeenCalledTimes(1);
+          expect(start.mock.calls[0].slice(1)).toEqual([
+            id,
+            "mullion/pr-62",
+            { forkPullRequest: 62 },
+          ]);
+
+          const invalid = await app.inject({
+            method: "POST",
+            url: `/api/projects/${id}/github/prs/9007199254740992/preview`,
+          });
+          expect(invalid.statusCode).toBe(400);
+          expect(start).toHaveBeenCalledTimes(1);
+        } finally {
+          start.mockRestore();
+          fs.rmSync(projectCwd, { recursive: true, force: true });
+        }
       });
     });
   });

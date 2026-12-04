@@ -102,7 +102,38 @@ describe("PrRow preview action (#2018)", () => {
     expect(api.createPrPreview).not.toHaveBeenCalled();
   });
 
-  it("says why a fork's PR can't be previewed", async () => {
+  it("starts a fork PR preview when the base checkout has a same-named branch preview", async () => {
+    useDashboardStore.setState({
+      projects: [makeProject({ id: 1, devServerUrl: "http://localhost:5173" })],
+    });
+    const checkout = {
+      slug: "checkout",
+      kind: "project" as const,
+      projectId: 1,
+      externalUrl: null,
+      createdAt: "",
+      branch: PR.headBranch,
+      upstreamPort: null,
+    };
+    vi.mocked(api.createPrPreview).mockResolvedValue({ slug: "fork-preview" } as never);
+    render(
+      <PrRow
+        pr={{ ...PR, previewBranch: "mullion/pr-42" }}
+        projectId={1}
+        links={entry(checkout)}
+        onOpen={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Open preview" }));
+    await waitFor(() =>
+      expect(useDashboardStore.getState().openPreviewRequest).toMatchObject({
+        slug: "fork-preview",
+      }),
+    );
+    expect(api.createPrPreview).toHaveBeenCalledWith(1, 42);
+  });
+
+  it("explains the fork refusal from an older server", async () => {
     const { ApiError } = await import("../api/client.js");
     vi.mocked(api.createPrPreview).mockRejectedValue(new ApiError("fork", 409, "fork_unsupported"));
     render(<PrRow pr={PR} projectId={1} links={undefined} onOpen={vi.fn()} />);
