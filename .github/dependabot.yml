@@ -10,8 +10,8 @@ updates:
           - "*"
 
   # The visual-kit image the screenshots and visual checks render in (visual/Dockerfile).
-  # Pinned to an exact release on purpose: the renderer is part of the baselines, so a
-  # bump is a reviewed PR (run `make visual-baseline` on it if the shots move).
+  # Pinned to an exact release on purpose: the renderer's browser and fonts are part of every
+  # shot, so a bump is a reviewed PR; its visual-check comment shows what moved.
   - package-ecosystem: "docker"
     directory: "/visual"
     schedule:

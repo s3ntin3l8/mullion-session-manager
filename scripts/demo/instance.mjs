@@ -27,7 +27,7 @@ import { seedDemo } from "./seed.mjs";
 
 /**
  * The version the demo reports instead of the checkout's (MULLION_DEMO_VERSION): it is
- * printed in the toolbar, so a real one would change every screenshot and visual baseline
+ * printed in the toolbar, so a real one would change every screenshot and visual-check shot
  * at each release. The fake GitHub's release tag is derived from it, so the update banner
  * stays one minor ahead.
  */
@@ -197,7 +197,7 @@ export async function startDemo({
       MULLION_GITHUB_API_URL: githubUrl,
       // Registers the demo-only fixture routes the seed uses (src/routes/demo-fixtures.ts).
       MULLION_DEMO: "true",
-      // The toolbar prints the version: a fixed one keeps screenshots and baselines the same across releases.
+      // The toolbar prints the version: a fixed one keeps screenshots and check shots the same across releases.
       MULLION_DEMO_VERSION: DEMO_VERSION,
       // The default 300 requests a minute per address is a real deployment's abuse
       // guard. A renderer that loads the app dozens of times and polls for
