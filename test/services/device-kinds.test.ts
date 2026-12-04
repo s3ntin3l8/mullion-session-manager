@@ -161,7 +161,6 @@ describe("androidUnavailableReason", () => {
       androidUnavailableReason(
         fakeApp({
           deviceKinds: ["physical"],
-          deviceEmulatorEnabled: false,
           deviceEmulatorUnavailableMessage: message,
         }),
       ),
