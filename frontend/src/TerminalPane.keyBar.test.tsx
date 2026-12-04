@@ -249,7 +249,7 @@ describe("TerminalPane key-bar handle: arrows, sticky Ctrl, paste, copy view", (
     expect(onConsumed).toHaveBeenCalledTimes(1);
   });
 
-  it("key-bar keys, Ctrl+C and pastes are never modified by an armed Ctrl", async () => {
+  it("key-bar keys and pastes bypass locked Ctrl and leave it armed", async () => {
     stubFakeWebSocket(true);
     renderPane();
     await waitFor(() => expect(fakeSocket.readyState).toBe(1));
@@ -258,7 +258,7 @@ describe("TerminalPane key-bar handle: arrows, sticky Ctrl, paste, copy view", (
     term.input.mockImplementation((d: string) => onData(d));
     term.paste.mockImplementation((d: string) => onData(d));
     const onConsumed = vi.fn();
-    handle.setCtrlModifier("once", onConsumed);
+    handle.setCtrlModifier("locked", onConsumed);
 
     handle.sendInput("a");
     Object.defineProperty(navigator, "clipboard", {

@@ -124,11 +124,11 @@ export function MobileKeyBar({ sessionId }: MobileKeyBarProps) {
   const [pressedKey, setPressedKey] = useState<string | null>(null);
   const voice = useVoiceControls(sessionId);
 
-  // Push the sticky-Ctrl state to the terminal; a one-shot modifier reports
-  // back through onConsumed once the next key has used it. Keyed on the live
-  // handle, so a remounted TerminalPane gets the current state re-applied;
-  // switching session (or unmounting) disarms it on the terminal it was
-  // armed on.
+  // Ctrl cycles off → once → locked → off and applies only to soft-keyboard
+  // characters. A key-bar key is sent plain and releases one-shot Ctrl.
+  // The dictation mic and file picker leave Ctrl armed through insertion.
+  // The terminal reports the release through onConsumed. A remounted
+  // terminal gets the current mode, and cleanup disarms the previous handle.
   const inputHandle = useTerminalInputHandle(sessionId);
   useEffect(() => {
     inputHandle?.setCtrlModifier(ctrlMode, () => setCtrlMode("off"));
