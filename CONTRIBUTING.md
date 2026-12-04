@@ -153,7 +153,8 @@ These scheduled and on-demand workflows keep the images current without a local 
   scenes render afterwards, one at a time in file order, and reset the workspaces as before. A new scene that opens a
   session needs `serial`, and so does a scene that shows what a serial scene changes (it must stay after its writer).
   `make visual-check REPEAT=2` proves only that the timing is stable: both captures share one order, so it cannot
-  catch a reader left out of `serial`. Compare a `"workers": 1` render with the `"workers": 3` one for that.
+  catch a reader left out of `serial`. For that, render once as committed, set `"workers": 1` in `visual/scenes.json`
+  (there is no command-line switch for it), render again, compare the two, and revert.
 - **`/update-baselines`**: comment it on a pull request (write access, branch in this repository) and CI regenerates
   `visual/baselines/` and pushes one commit of the images that really changed to that branch, then replies with the list.
   Forks, closed PRs and commenters without write access are refused with a reply. Two ordinary outcomes also
