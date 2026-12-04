@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import type { Task } from "./api/types.js";
 import {
   TASK_STEPS,
   isQuotaExhausted,
   isRateLimitParked,
   quotaExhaustedText,
+  rateLimitParkPhase,
+  rateLimitParkStripText,
   rateLimitResumeText,
   reviewRunState,
   blockerIsTask,
@@ -192,34 +195,95 @@ describe("reviewRunState", () => {
     expect(run({ reviewRunId: "a", reviewRunUnsent: true })).toBe("unsent"));
 });
 
-describe("rate-limit park (#2940)", () => {
+describe("rate-limit park (#2940, #3810)", () => {
   const soon = () => new Date(Date.now() + 90 * 60_000).toISOString();
+  const past = () => new Date(Date.now() - 1000).toISOString();
   const parked = (over: Partial<Task> = {}) =>
     task({
       status: "ready",
-      failureReason: "rate limited; held until the provider reset",
+      failureReason: RATE_LIMIT_PARK_REASON,
       rateLimitUntil: soon(),
       ...over,
     });
 
-  it("reads as parked only while the reset is ahead", () => {
-    expect(isRateLimitParked(parked())).toBe(true);
+  it("counts down while the reset is ahead", () => {
+    const t = parked();
+    expect(rateLimitParkPhase(t)).toBe("waiting");
+    expect(isRateLimitParked(t)).toBe(true);
+    expect(rateLimitParkStripText(t)).toMatch(/^Rate limited · resumes in \d+(m|h)$/);
+    expect(taskStatusBadge(t)).toEqual({ label: "RATE LIMITED", tone: "warn" });
+    expect(taskNextStep(t).lead).toMatch(/usage limit\. Resumes automatically in /);
+  });
+
+  it("stays parked after the reset, not an ordinary READY task", () => {
+    const t = parked({ rateLimitUntil: past() });
+    expect(rateLimitParkPhase(t)).toBe("reset-passed");
+    expect(isRateLimitParked(t)).toBe(true);
+    expect(rateLimitParkStripText(t)).toBe("Rate limited · reset passed, waiting to resume");
+    expect(taskStatusBadge(t)).toEqual({ label: "RATE LIMITED", tone: "warn" });
+    expect(taskNextStep(t).lead).toBe(
+      "Hit the provider's usage limit. The reset has passed; waiting for a free slot to resume.",
+    );
+    expect(taskNextStep(t).lead).not.toMatch(/^Queued\./);
+  });
+
+  it("drops the park once the task was claimed and resumed", () => {
+    const claimed = parked({ status: "claimed", rateLimitUntil: past(), failureReason: null });
+    expect(isRateLimitParked(claimed)).toBe(false);
+    expect(rateLimitParkStripText(claimed)).toBeNull();
+    expect(taskStatusBadge(claimed).label).toBe("QUEUED");
+    // A claim clears both fields; a lingering park reason on a non-ready row
+    // is still not a park.
+    expect(isRateLimitParked(parked({ status: "in_progress" }))).toBe(false);
     expect(
-      isRateLimitParked(parked({ rateLimitUntil: new Date(Date.now() - 1000).toISOString() })),
+      isRateLimitParked(parked({ status: "claimed", failureReason: RATE_LIMIT_PARK_REASON })),
     ).toBe(false);
+    // Waiting for a slot after a claim: claimed, a dispatch reason, a leftover reset.
+    expect(
+      isRateLimitParked(
+        parked({
+          status: "claimed",
+          failureReason: "could not resolve the base ref on host mac: ECONNREFUSED",
+          rateLimitUntil: past(),
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("does not call a stale reset a park when the reason is no longer the park", () => {
+    // A prior park that was claimed and failed again: the reset may linger,
+    // the reason does not. Waiting for a slot is not "parked".
+    const waiting = parked({
+      failureReason: "could not resolve the base ref on host mac: ECONNREFUSED",
+      rateLimitUntil: past(),
+    });
+    expect(isRateLimitParked(waiting)).toBe(false);
+    expect(rateLimitParkStripText(waiting)).toBeNull();
+    expect(taskStatusBadge(waiting).label).toBe("READY");
+    expect(taskNextStep(waiting).lead).toMatch(/^Queued\. A worker starts it/);
     expect(isRateLimitParked(parked({ failureReason: null }))).toBe(false);
     expect(isRateLimitParked(parked({ rateLimitUntil: null }))).toBe(false);
     expect(isRateLimitParked(parked({ status: "failed" }))).toBe(false);
+    expect(isRateLimitParked(parked({ rateLimitUntil: "not-a-date" }))).toBe(false);
   });
 
-  it("badges and explains a parked task instead of calling it plain READY", () => {
-    const t = parked();
-    expect(taskStatusBadge(t)).toEqual({ label: "RATE LIMITED", tone: "warn" });
-    expect(taskNextStep(t).lead).toMatch(/usage limit\. Resumes automatically in /);
-    // After the reset it falls back to the ordinary ready copy.
-    const stale = parked({ rateLimitUntil: new Date(Date.now() - 1000).toISOString() });
-    expect(taskStatusBadge(stale).label).toBe("READY");
-    expect(taskNextStep(stale).lead).toMatch(/^Queued\./);
+  it("does not promise a start auto-claim will not make", () => {
+    const paused = { autoClaimPaused: true };
+    expect(taskNextStep(task(), paused).lead).toBe(
+      "Queued. Auto-claim is paused, so it will not start by itself.",
+    );
+    expect(taskNextStep(parked(), paused).lead).toMatch(/will not start by itself/);
+    expect(taskNextStep(parked(), paused).lead).not.toMatch(/Resumes automatically/);
+    expect(taskNextStep(parked({ rateLimitUntil: past() }), paused).lead).toBe(
+      "Hit the provider's usage limit. The reset has passed, but auto-claim is paused, so it will not start by itself.",
+    );
+    const blocker = { owner: "o", repo: "r", number: 7, title: "b", htmlUrl: null };
+    const blocked = taskNextStep(task({ blockedState: "blocked", blockers: [blocker] }), paused);
+    expect(blocked.lead).toBe("Blocked until");
+    expect(blocked.tail).toMatch(/will not start by itself/);
+    expect(blocked.tail).not.toMatch(/Starts automatically/);
+    // Already claimed: pause does not stop dispatch, so the copy stays.
+    expect(taskNextStep(task({ status: "claimed" }), paused).lead).toMatch(/free slot/);
   });
 
   it("words the resume time relative to now", () => {

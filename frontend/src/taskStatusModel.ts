@@ -1,3 +1,4 @@
+import { RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import type { Task, TaskBlocker } from "./api/types.js";
 import { reviewPhaseText } from "./needsHuman.js";
 import { formatRelativeUntil } from "./relativeTime.js";
@@ -28,18 +29,51 @@ export function taskStepIndex(task: Pick<Task, "status">): number | null {
   }
 }
 
+/** Which half of a rate-limit park the card is showing. */
+export type RateLimitParkPhase = "waiting" | "reset-passed";
+
+type RateLimitParkTask = Pick<Task, "status" | "rateLimitUntil" | "failureReason">;
+
 /**
- * #2940 — a worker that hit the provider's usage limit is parked: the task goes
- * back to `ready` with `rateLimitUntil` set and is claimed again after that
- * reset. True only while the reset is still ahead, so a stale reason on a task
- * that is merely waiting for a slot reads as a normal queued task.
+ * #2940 / #3810 — a worker that hit the provider's usage limit is parked:
+ * `ready`, with the park reason and `rateLimitUntil`. "waiting" while the
+ * reset is still ahead; "reset-passed" once it has passed and the task has
+ * not been claimed again. The park reason is the guard: a past
+ * `rateLimitUntil` on a task that was claimed and failed again (a different
+ * reason, or no longer `ready`) is not a park. Does not read `resumeQueued`
+ * — that column is not on `GET /api/tasks`.
  */
-export function isRateLimitParked(
-  task: Pick<Task, "status" | "rateLimitUntil" | "failureReason">,
+export function rateLimitParkPhase(
+  task: RateLimitParkTask,
   now: number = Date.now(),
-): boolean {
-  if (task.status !== "ready" || !task.failureReason || !task.rateLimitUntil) return false;
-  return Date.parse(task.rateLimitUntil) > now;
+): RateLimitParkPhase | null {
+  if (task.status !== "ready" || task.failureReason !== RATE_LIMIT_PARK_REASON) return null;
+  if (!task.rateLimitUntil) return null;
+  const until = Date.parse(task.rateLimitUntil);
+  if (!Number.isFinite(until)) return null;
+  return until > now ? "waiting" : "reset-passed";
+}
+
+/** True for either half of a park (badge and strip). */
+export function isRateLimitParked(task: RateLimitParkTask, now: number = Date.now()): boolean {
+  return rateLimitParkPhase(task, now) !== null;
+}
+
+/**
+ * Card strip for a park; null when the task is not one. The waiting line is
+ * today's countdown; after the reset the line stays, without pretending the
+ * countdown is still running.
+ */
+export function rateLimitParkStripText(
+  task: RateLimitParkTask,
+  now: number = Date.now(),
+): string | null {
+  const phase = rateLimitParkPhase(task, now);
+  if (!phase || !task.rateLimitUntil) return null;
+  if (phase === "waiting") {
+    return `Rate limited · resumes ${rateLimitResumeText(task.rateLimitUntil)}`;
+  }
+  return "Rate limited · reset passed, waiting to resume";
 }
 
 /** "in 2h" until a parked task's provider reset; "any moment" once it is reached. */
@@ -138,28 +172,64 @@ export interface NextStep {
   tail?: string;
 }
 
-export function taskNextStep(task: Task): NextStep {
-  if (isRateLimitParked(task) && task.rateLimitUntil) {
-    return {
-      lead: `Hit the provider's usage limit. Resumes automatically ${rateLimitResumeText(task.rateLimitUntil)}.`,
-    };
+/** Settings the next-step sentence has to respect. Kept off the Task so the
+ * model stays a pure function; the block that renders it reads the store. */
+export interface TaskNextStepOptions {
+  /** Settings → Task Master "Pause auto-claim". A ready task will not be
+   * claimed until it is off; the copy must not promise that start. Already
+   * claimed tasks still dispatch, so their copy is unchanged. */
+  autoClaimPaused?: boolean;
+}
+
+function rateLimitParkNextLead(
+  until: string,
+  phase: RateLimitParkPhase,
+  autoClaimPaused: boolean,
+): string {
+  const when = rateLimitResumeText(until);
+  if (phase === "waiting") {
+    return autoClaimPaused
+      ? `Hit the provider's usage limit. The reset is ${when}, but auto-claim is paused, so it will not start by itself.`
+      : `Hit the provider's usage limit. Resumes automatically ${when}.`;
+  }
+  return autoClaimPaused
+    ? "Hit the provider's usage limit. The reset has passed, but auto-claim is paused, so it will not start by itself."
+    : "Hit the provider's usage limit. The reset has passed; waiting for a free slot to resume.";
+}
+
+export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextStep {
+  const paused = opts.autoClaimPaused === true;
+  const parkPhase = rateLimitParkPhase(task);
+  if (parkPhase && task.rateLimitUntil) {
+    return { lead: rateLimitParkNextLead(task.rateLimitUntil, parkPhase, paused) };
   }
   switch (task.status) {
     case "backlog":
       return { lead: "Parked. Move it to Ready to queue it, or start it now." };
     case "ready": {
       if (task.blockedState === "blocked" && task.blockers.length > 0) {
+        const more = task.blockers.length > 1 ? ` (+${task.blockers.length - 1} more)` : "";
+        if (paused) {
+          return {
+            lead: "Blocked until",
+            blocker: task.blockers[0],
+            tail: `is done${more}. Auto-claim is paused, so it will not start by itself.`,
+          };
+        }
         return {
           lead: "Starts automatically when",
           blocker: task.blockers[0],
-          tail:
-            task.blockers.length > 1 ? `is done (+${task.blockers.length - 1} more).` : "is done.",
+          tail: more ? `is done${more}.` : "is done.",
         };
       }
       if (task.blockedState === "unresolved") {
         return { lead: "Checking what this task depends on before it can start." };
       }
-      return { lead: "Queued. A worker starts it as soon as a slot is free." };
+      return {
+        lead: paused
+          ? "Queued. Auto-claim is paused, so it will not start by itself."
+          : "Queued. A worker starts it as soon as a slot is free.",
+      };
     }
     case "claimed":
       if (task.failureReason) return { lead: `Waiting: ${task.failureReason}` };

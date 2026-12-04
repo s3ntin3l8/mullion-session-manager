@@ -288,3 +288,13 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 // its id here and nothing else widens the set.
 export const OPT_IN_IDS = ["docker-volumes", "android-system-images"] as const;
 export type OptInId = (typeof OPT_IN_IDS)[number];
+
+// ---------------------------------------------------------------------------
+// task-rate-limit-park.ts — RATE_LIMIT_PARK_REASON (#2940, #3810)
+// ---------------------------------------------------------------------------
+//
+// The failureReason `parkRateLimitedTask` writes when it parks a rate-limited
+// worker `ready`. The card treats a past `rateLimitUntil` as still parked only
+// while this reason is still on the row: a claim clears it, so a later failure
+// that happens to carry a stale reset is not a park. One string, both sides.
+export const RATE_LIMIT_PARK_REASON = "rate limited; held until the provider reset";
