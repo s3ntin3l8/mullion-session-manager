@@ -34,9 +34,9 @@
     {
       "dir": "src/services",
       "stem": "task-reconciler",
-      "prodCode": 2572,
+      "prodCode": 2729,
       "testCode": 18541,
-      "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3686 splits the module and #3702 splits the oversized task test files, but neither reduces the total, so #3734 tracks bringing the suite down with them."
+      "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3686 split the module into `task-reconciler-*.ts` siblings (same family; 2,729 production code lines after the split, 6.79×, the rise being the new modules' import blocks) and #3702 splits the oversized task test files, but neither reduces the test total, so #3734 tracks bringing the suite down with them."
     },
     {
       "dir": "src/routes",
