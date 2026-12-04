@@ -471,6 +471,20 @@ Two extra conditions close real gaps a plain "finished" signal left open:
   OPEN — advances normally — whenever it can't be determined (no `baseSha`
   recorded, an unreachable worktree).
 
+  **A rate-limited round is measured from the commit it started from
+  (`#3807`).** When `lastRateLimitAt` postdates `claimedAt` — this round's
+  turn ended in a rate limit, not a stamp left by an earlier round — the
+  gate compares the worktree HEAD with that commit instead of `baseSha`:
+  `lastReviewedHeadSha` for a review or CI fix-up (`lastAutoReturnReason`
+  of `review` or `ci`), otherwise `baseSha`. A previous round's commit is
+  not progress, so a fix-up that added nothing fails with the rate-limit
+  reason once grace has elapsed rather than advancing. The comparison reads
+  the worktree, never the pull request head, so a human push that only
+  moved the PR is not the worker's. An unreadable worktree still fails
+  open. A fix-up with no recorded `lastReviewedHeadSha` falls back to
+  `baseSha` for the same reason — guessing would either fail a worker that
+  may have committed or treat the previous commit as progress.
+
   **Runs for every host now, not just the local one (`#1100`).** Before
   `#1100`, the check fell back to "advance anyway" unconditionally for every
   remote-hosted task, because the salvage commit the `* → failed` path
@@ -3121,3 +3135,28 @@ not during it. Parking until the provider reset is a separate follow-up.
 Independent of `staleErrorSeconds` —
 the durable task-row anchor decouples the grace window from the session's
 TTL.
+
+A turn that ends right after a `stop_failure` reads as `finished`: a
+following `progress: done` clears `errorState` and latches
+`lastTurnEndedAt`, and `api_error` no longer outranks it. `decideInProgressRateLimit`
+used to return fallthrough for every `finished` status before the grace
+check, so that turn was handed to review with no new commit (`#3807`, task
+1833223). It no longer does, when the rate limit belongs to this round
+(`lastRateLimitAt` postdates `claimedAt`, or the session is still a live
+`api_error` / `rate_limit`) and the worktree has no commits since the round
+started — the same comparison as the no-commits gate above. It parks when a
+reset is known; otherwise it stays in `in_progress` until the window
+elapses, and the gate then fails it with the rate-limit reason instead of
+advancing a fix-up on an older commit. A stale `lastRateLimitAt` from an
+earlier round does not block a genuinely finished turn. A worker that
+committed since the round started — before the limit or after it — still
+advances.
+
+If a rate-limited round still reaches `reviewing`, `detectReviewStall`
+skips it when `lastRateLimitAt` postdates `claimedAt` and does not postdate
+`reviewingAt` (a stamp after the handoff is the review agent's, written to
+the same column, not the worker's). The round is not labelled `no-progress`,
+and `wantsAutoReturn` is false for the same predicate, so no auto-return
+round is spent. A live `api_error` / `rate_limit` still holds even when the
+worker already committed: the turn has not ended, and that commit advances
+once the turn reads as finished.

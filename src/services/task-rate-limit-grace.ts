@@ -106,3 +106,39 @@ export function isTaskInRateLimitGrace(
   const graceMs = graceMinutes * 60_000;
   return Date.now() - task.lastRateLimitAt.getTime() < graceMs;
 }
+
+/**
+ * True when this worker spell's turn ended in a rate limit.
+ *
+ * `lastRateLimitAt` is never cleared, so a stamp from an earlier round is
+ * still on the row. The signal is "this round", not "the task ever saw one":
+ * the stamp must postdate `claimedAt`, which every fresh spell resets.
+ */
+export function roundEndedInRateLimit(task: {
+  lastRateLimitAt: Date | null;
+  claimedAt: Date | null;
+}): boolean {
+  return (
+    task.lastRateLimitAt !== null &&
+    task.claimedAt !== null &&
+    task.lastRateLimitAt.getTime() > task.claimedAt.getTime()
+  );
+}
+
+/**
+ * The worker spell that just handed this task to review ended in a rate limit.
+ *
+ * Narrower than `roundEndedInRateLimit`: the review agent writes the same
+ * column, and a quota blip during the review itself lands after `reviewingAt`
+ * (stamped at the handoff). That stamp must not suppress a real auto-return
+ * of a round the worker actually finished. A null `reviewingAt` has no later
+ * stamp to exclude.
+ */
+export function handedOffRoundEndedInRateLimit(task: {
+  lastRateLimitAt: Date | null;
+  claimedAt: Date | null;
+  reviewingAt: Date | null;
+}): boolean {
+  if (!roundEndedInRateLimit(task) || task.lastRateLimitAt === null) return false;
+  return task.reviewingAt === null || task.lastRateLimitAt.getTime() <= task.reviewingAt.getTime();
+}

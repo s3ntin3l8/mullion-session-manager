@@ -43,6 +43,7 @@ import { resolveRepoRef } from "./host-git.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import { getPRsStatus } from "./github.js";
 import {
+  handedOffRoundEndedInRateLimit,
   isRateLimitGraceActive,
   isTaskInRateLimitGrace,
   recordRateLimitEvent,
@@ -555,6 +556,11 @@ async function ingestReviewOutcome(
   // still be told WHY it's stuck (see cappedNote below) rather than
   // silently doing nothing, which was the pre-#756 behavior once a
   // task had already spent its one round.
+  // #3807 — a worker round that ended in a rate limit must not spend another
+  // auto-return. detectReviewStall skips the same round so it is not labelled
+  // no-progress; this gate is what stops the spend, because a skipped stall
+  // (null) would otherwise auto-return.
+  const rateLimitedHandoff = handedOffRoundEndedInRateLimit(task);
   const wantsAutoReturn =
     finished &&
     parsed !== null &&
@@ -562,7 +568,8 @@ async function ingestReviewOutcome(
     resolvedTaskMaster.enabled &&
     task.worktreePath !== null &&
     task.agentCommand !== null &&
-    commandSupportsSeed(task.agentCommand);
+    commandSupportsSeed(task.agentCommand) &&
+    !rateLimitedHandoff;
   const maxRounds = resolveMaxAutoReturnRounds(project, resolvedTaskMaster.maxAutoReturnRounds);
   const capReached = task.autoReturnRounds >= maxRounds;
   // A loop that has stopped converging asks a human rather than

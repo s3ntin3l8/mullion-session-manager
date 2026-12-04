@@ -6,6 +6,7 @@ import { resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber } from "./github-write.js";
 import type { ParsedReviewFindings } from "./task-prompt.js";
+import { handedOffRoundEndedInRateLimit } from "./task-rate-limit-grace.js";
 import { openRefsOfRenderedRound } from "./task-review-signals.js";
 import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
 
@@ -46,6 +47,12 @@ export async function detectReviewStall(
     task.lastReviewVerdictAt !== null &&
     task.claimedAt.getTime() > task.lastReviewVerdictAt.getTime();
   if (!workerReturnedSinceVerdict) return null;
+
+  // #3807 — a round whose worker turn ended in a rate limit never had quota.
+  // It is not a worker that ignored the feedback, so neither stall signal
+  // applies (and the caller must not spend an auto-return round on it). A
+  // stamp written after the handoff is the review agent's, not this round's.
+  if (handedOffRoundEndedInRateLimit(task)) return null;
 
   const blocks = task.reviewFindings?.split(/\n\n(?=## Round )/);
   const previousOpen = openRefsOfRenderedRound(blocks?.[blocks.length - 1]);
