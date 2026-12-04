@@ -12,7 +12,7 @@
 //
 // A module-level export (rather than defined inline in projectsRoute's
 // closure, where it originally lived) specifically so it's unit-testable
-// with fully controlled promises — see test/routes/projects-docker.test.ts.
+// with fully controlled promises — see test/routes/project-docker.test.ts.
 // The check-then-create race this exists to close (findActiveStackSession's
 // select, then createSessionRecord's insert) is a single-microtask-wide
 // window in a synchronous-SQLite codebase, which two `app.inject()` calls

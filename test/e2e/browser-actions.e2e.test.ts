@@ -317,7 +317,7 @@ describe("browser automation — all 20 actions against a real page (issue #407)
 
   // Issue #382 (3.11) — the `frame` field, against a REAL iframe (a
   // genuinely separate Playwright Frame/document), not the mocked FakeFrame
-  // in test/routes/browser-automation.test.ts. This is the only suite that
+  // in test/routes/browser-automation-frame.test.ts. This is the only suite that
   // can prove ref-tagging and locator resolution actually work inside a
   // real iframe's own document tree. Not itself a nested (iframe-in-iframe)
   // scenario — that's the documented v1 gap, not something this suite

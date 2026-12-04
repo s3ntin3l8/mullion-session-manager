@@ -371,7 +371,7 @@ describe("preview proxy plugin — HMR websocket (issue #28, phase 3)", () => {
     });
 
     it("rate-limits repeated failed upgrade attempts (429) — the WS transport's own branch, not just the HTTP one (security review, PR #427)", async () => {
-      // The HTTP-path test in preview-proxy.test.ts already exercises
+      // The HTTP-path test in preview-proxy-auth.test.ts already exercises
       // isPreviewAuthRateLimited() itself (the 30-attempt threshold,
       // per-IP isolation, authenticated-client-unaffected behavior) — this
       // test's only job is proving the WS dispatcher's own call site
