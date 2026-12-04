@@ -327,8 +327,6 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       );
       expect(row.rateLimitMessage).toBe(AGY("5h"));
       expect(sessionStatus(app, sessionId)).toBe("killed");
-
-      await app.close();
     });
 
     it("fails an idle in-grace worker when the agy reset is 102h16m12s", async () => {
@@ -341,8 +339,6 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       expect(row.failureReason).toContain("Individual quota reached");
       expect(row.failureReason).toContain("24h park limit");
       expect(sessionStatus(app, sessionId)).toBe("killed");
-
-      await app.close();
     });
   });
 

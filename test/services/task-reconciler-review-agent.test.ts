@@ -379,7 +379,6 @@ describe("reconcileTasks — review agent", () => {
         expect(createSessionSpy).not.toHaveBeenCalled();
       } finally {
         await setTaskMaster(app, "inherit");
-        await app.close();
       }
     });
 
@@ -399,7 +398,6 @@ describe("reconcileTasks — review agent", () => {
         expect(row.reviewSessionId).not.toBeNull();
       } finally {
         await setTaskMaster(app, "inherit");
-        await app.close();
       }
     });
 

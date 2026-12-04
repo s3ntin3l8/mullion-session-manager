@@ -717,7 +717,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
         url: "/api/settings",
         payload: { taskMaster: { enabled: "inherit" } },
       });
-      await app.close();
     }
   });
 

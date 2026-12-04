@@ -974,7 +974,6 @@ describe("reconcileTasks — review round cap and re-arm", () => {
           url: "/api/settings",
           payload: { taskMaster: { enabled: "inherit" } },
         });
-        await app.close();
       }
     });
   });

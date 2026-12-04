@@ -464,7 +464,6 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
       expect(mockGetPullRequestByNumber).not.toHaveBeenCalled();
     } finally {
       await setEnabled("inherit");
-      await app.close();
     }
   });
 
@@ -509,7 +508,6 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
       expect(mockGetPullRequestByNumber).not.toHaveBeenCalled();
     } finally {
       resetGitHubRateLimitForTests();
-      await app.close();
     }
   });
 });
