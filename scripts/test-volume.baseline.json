@@ -40,13 +40,6 @@
     },
     {
       "dir": "src/routes",
-      "stem": "enrollment",
-      "prodCode": 126,
-      "testCode": 812,
-      "note": "812 test code lines across 4 suites against a 126-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "src/routes",
       "stem": "sessions",
       "prodCode": 1092,
       "testCode": 6423,
