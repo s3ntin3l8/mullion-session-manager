@@ -22,7 +22,7 @@
       "stem": "DockMonitor",
       "prodCode": 385,
       "testCode": 3088,
-      "note": "#3699 split `frontend/src/dock/DockMonitor.test.tsx` (2,875 code lines) into DockMonitor.test/.docker/.worktree/.a11y (the `.branchPicker` suite folded into `.worktree`), with the shared fake backend moved to `frontend/src/test/dockMonitorHarness.tsx`; that moves code between the family's files without shrinking it, so #3734 tracks bringing the family itself back into balance."
+      "note": "#3699 split `frontend/src/dock/DockMonitor.test.tsx` (2,875 code lines) into DockMonitor.test/.docker/.worktree/.a11y (the `.branchPicker` suite folded into `.worktree`), with the shared fake backend moved out of the family to `frontend/src/test/dockMonitorHarness.tsx` (~75 code lines) and the per-file imports, mocks and wrappers it needs coming back in, so the family's test code only fell from 3,096 to 3,088; #3734 tracks bringing the family itself back into balance."
     },
     {
       "dir": "src/services",
