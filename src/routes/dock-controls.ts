@@ -99,7 +99,8 @@ export async function dockControlsRoute(app: FastifyInstance) {
     async (request, reply) => {
       const { id, controlId } = request.params;
       const result = await startDockControl(app, id, controlId, request.body ?? {}, launch);
-      if (result.ok) reply.code(201);
+      // #3051 — a Docker log monitor already running is handed back, not restarted.
+      if (result.ok) reply.code(result.value.reused ? 200 : 201);
       return send(reply, result);
     },
   );

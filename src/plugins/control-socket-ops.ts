@@ -30,7 +30,7 @@ import type {
   ReplyPayload,
   Route,
 } from "./control-socket-core.js";
-import { findRunningDockSession } from "../services/dock-control.js";
+import { findRunningControlSession } from "../services/dock-control.js";
 import { dockConfigOps } from "./control-socket-dock-config.js";
 import { setupRecipeOps } from "./control-socket-setup-recipe.js";
 import { taskOps } from "./control-socket-tasks.js";
@@ -159,15 +159,16 @@ async function waitOutputFor({ app, conn, body, reply }: OpContext, id: string):
 
 /** #3049 — the running session of a dock control of the caller's own project,
  * from `body.dockControlId`. The project is pinned like every `docks.*` op
- * (resolveTargetProjectId); no running session is a 404, same as an unknown one. */
-function resolveDockSessionId(
+ * (resolveTargetProjectId); no running session is a 404, same as an unknown one.
+ * #3051: a Docker log monitor's session is found by its `docker-logs:` name. */
+async function resolveDockSessionId(
   ctx: OpContext,
-): { ok: true; id: string } | { ok: false; reply: ReplyPayload } {
+): Promise<{ ok: true; id: string } | { ok: false; reply: ReplyPayload }> {
   const project = resolveTargetProjectId(ctx.app, ctx.conn, ctx.body);
   if (!project.ok) return project;
   const controlId = extractIdField(ctx.body, "dockControlId");
   if (controlId === null) return { ok: false, reply: bad(400, "'dockControlId' is required") };
-  const row = findRunningDockSession(ctx.app, Number(project.id), controlId);
+  const row = await findRunningControlSession(ctx.app, Number(project.id), controlId);
   return row
     ? { ok: true, id: String(row.id) }
     : { ok: false, reply: bad(404, "Dock control is not running") };
@@ -364,7 +365,7 @@ export const OPS: Record<string, OpSpec> = {
   "docks.wait_for_output": {
     scopes: ["full", "session"],
     handler: async (ctx) => {
-      const target = resolveDockSessionId(ctx);
+      const target = await resolveDockSessionId(ctx);
       if (!target.ok) {
         ctx.reply(target.reply);
         return;
@@ -1505,8 +1506,9 @@ export const OPS: Record<string, OpSpec> = {
   // #2494 — an agent may list/start/stop the dock controls of its OWN project
   // (never another's, never previews/devices). At session scope the project
   // comes from the session record (onProject → resolveTargetProjectId); an
-  // unknown or docker-sourced control is the same 404 the service gives a
-  // missing one. Full scope names the project explicitly, as before.
+  // unknown control is a 404. #3051: that includes the project's Docker log
+  // monitors, but never a Compose stack action (also a 404). Full scope names
+  // the project explicitly, as before.
   "docks.list": routeOp(
     ["full", "session"],
     onProject((id) => ({ method: "GET", url: `/api/projects/${enc(id)}/dock/controls` })),
@@ -1526,8 +1528,8 @@ export const OPS: Record<string, OpSpec> = {
   // #3049 — the running control's terminal screen as plain text.
   "docks.logs": routeOp(
     ["full", "session"],
-    pinned((ctx) => {
-      const target = resolveDockSessionId(ctx);
+    pinned(async (ctx) => {
+      const target = await resolveDockSessionId(ctx);
       return target.ok
         ? { method: "GET", url: `/api/sessions/${enc(target.id)}/scrollback?mode=rendered` }
         : target.reply;
