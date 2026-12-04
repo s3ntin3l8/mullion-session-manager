@@ -1,14 +1,30 @@
 // @vitest-environment jsdom
 // #3357 — the dock monitor row is a container with one keyboard control.
 // A sibling of DockMonitor.test.tsx: that file is past the line ceiling.
+// The "Dock > P10" suite below moved here from it (#3699): it mounts the
+// full <Dock> through the fake backend in ../test/dockMonitorHarness.tsx.
+import {
+  mockTerminalPaneFactory,
+  PROJECT,
+  DEV_LAUNCH,
+  dockByProject,
+  installDockHarness,
+} from "../test/dockMonitorHarness.js";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DockMonitor } from "./DockMonitor.js";
-import type { DockControl } from "../api/index.js";
+import type { DockControl, GitBranchesResult, Session } from "../api/index.js";
 import type { CustomSelectOption } from "../ui/CustomSelect.js";
-import type { Session } from "../api/index.js";
 import { expectNameHasVisibleText, expectNoNestedInteractive } from "../test/a11y.js";
+import { Dock } from "../Dock.js";
+import { useDashboardStore } from "../store/index.js";
+import { DEFAULT_SETTINGS } from "../api/index.js";
+import { makeSession } from "../test/fixtures.js";
+
+// xterm.js can't run in jsdom; see mockTerminalPaneFactory's own comment. The
+// harness is imported before ../Dock.js, so the factory can reference it.
+vi.mock("../TerminalPane.js", () => mockTerminalPaneFactory());
 
 const CONTROL: DockControl = { id: "dev", title: "Dev server", command: "npm run dev" };
 
@@ -128,5 +144,207 @@ describe("DockMonitor accessibility (#3357)", () => {
     expect(open).toHaveAccessibleName("running, web, edge, logs on, pin");
     expectNameHasVisibleText(open, row.querySelector(".dock-monitor-name")!);
     expectNameHasVisibleText(screen.getByRole("button", { name: "web, log streaming logs on" }));
+  });
+});
+
+describe("Dock", () => {
+  installDockHarness();
+
+  // P10 — the monitor header was a bare <div onClick> with no keyboard
+  // support, on top of U8's separate "one unconfirmed click kills a running
+  // dev server" finding. Same role="button"/tabIndex/Enter-Space pattern as
+  // Sidebar.tsx's SessionRow/ProjectHeader.
+  describe("P10 — keyboard accessibility", () => {
+    // The single-worktree shape `resolveSelectedValue`'s `mainCheckout`
+    // needs to resolve `control.cwd`-less launches against the project's
+    // own checkout path — without it, `gitBranchesByProject` has no entry
+    // for this project (the "not yet fetched" state) and the launched
+    // session's cwd falls back to `control.cwd` (unset for these fixtures),
+    // i.e. no `cwd` key at all. Explicit here (rather than relying on the
+    // "worktree selector" describe block's own MULTI_WORKTREE/MAIN_WORKTREE
+    // consts, out of scope from this describe block) since a previous
+    // version of this suite let this leak in from whichever earlier test
+    // happened to run first — a real cross-test isolation bug resetStore()
+    // (test/resetStore.ts) now catches instead of silently passing.
+    const SINGLE_WORKTREE: GitBranchesResult = {
+      branches: [{ name: "main", isCurrent: true }],
+      worktrees: [{ path: "/home/x/mullion", branch: "main", isMain: true }],
+      remoteBranches: [],
+    };
+
+    it("is a focusable role=button that starts a monitor on Enter", async () => {
+      dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
+      const createSession = vi.fn().mockResolvedValue({});
+      useDashboardStore.setState({
+        projects: [PROJECT],
+        sessions: [],
+        createSession,
+        deleteSession: vi.fn().mockResolvedValue(undefined),
+        gitBranchesByProject: { 1: SINGLE_WORKTREE },
+        settings: {
+          ...DEFAULT_SETTINGS,
+          sessions: { ...DEFAULT_SETTINGS.sessions, confirmBeforeKill: false },
+        },
+      });
+      const user = userEvent.setup();
+      const { container } = render(
+        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
+      );
+      await screen.findByText("Dev server");
+      // Dock master-detail rework — role/tabIndex moved from
+      // `.dock-monitor-header` up to `.dock-monitor` itself (DockMonitor.
+      // tsx's own comment on why: a valid listbox needs `option` as a
+      // direct child; this settled on plain `role="button"` instead, but
+      // kept the relocation).
+      const row = container.querySelector(".dock-monitor") as HTMLElement;
+      expect(row.querySelector(".dock-monitor-open")?.tagName).toBe("BUTTON");
+      expect(row).not.toHaveAttribute("role");
+
+      (row.querySelector(".dock-monitor-open") as HTMLElement).focus();
+      await user.keyboard("{Enter}");
+
+      expect(createSession).toHaveBeenCalledWith(1, "npm run dev", {
+        cwd: "/home/x/mullion",
+        ...DEV_LAUNCH,
+      });
+    });
+
+    it("starts a monitor on Space too", async () => {
+      dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
+      const createSession = vi.fn().mockResolvedValue({});
+      useDashboardStore.setState({
+        projects: [PROJECT],
+        sessions: [],
+        createSession,
+        deleteSession: vi.fn().mockResolvedValue(undefined),
+        gitBranchesByProject: { 1: SINGLE_WORKTREE },
+        settings: {
+          ...DEFAULT_SETTINGS,
+          sessions: { ...DEFAULT_SETTINGS.sessions, confirmBeforeKill: false },
+        },
+      });
+      const user = userEvent.setup();
+      const { container } = render(
+        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
+      );
+      await screen.findByText("Dev server");
+      const row = container.querySelector(".dock-monitor-open") as HTMLElement;
+
+      row.focus();
+      await user.keyboard(" ");
+
+      expect(createSession).toHaveBeenCalledWith(1, "npm run dev", {
+        cwd: "/home/x/mullion",
+        ...DEV_LAUNCH,
+      });
+    });
+
+    it("does not double-fire the header's own action when the worktree selector's own trigger is clicked", async () => {
+      dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
+      const createSession = vi.fn().mockResolvedValue({});
+      const deleteSession = vi.fn().mockResolvedValue(undefined);
+      const MULTI: GitBranchesResult = {
+        branches: [
+          { name: "main", isCurrent: false },
+          { name: "feature-x", isCurrent: true },
+        ],
+        worktrees: [
+          { path: "/home/x/mullion", branch: "main", isMain: true },
+          {
+            path: "/home/x/mullion/.mullion-worktrees/feature-x",
+            branch: "feature-x",
+            isMain: false,
+          },
+        ],
+        remoteBranches: [],
+      };
+      useDashboardStore.setState({
+        projects: [PROJECT],
+        sessions: [
+          makeSession({
+            id: 99,
+            command: "npm run dev",
+            cwd: "/home/x/mullion",
+            kind: "dock",
+            activity: "idle",
+            sessionStatus: "idle",
+            sessionStatusSeverity: "dormant",
+          }),
+        ],
+        createSession,
+        deleteSession,
+        gitBranchesByProject: { 1: MULTI },
+        settings: {
+          ...DEFAULT_SETTINGS,
+          sessions: { ...DEFAULT_SETTINGS.sessions, confirmBeforeKill: false },
+        },
+      });
+      const user = userEvent.setup();
+      const { container } = render(
+        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
+      );
+      await waitFor(() => expect(screen.getByText("on")).toBeInTheDocument());
+
+      const wrapper = container.querySelector(".dock-monitor-worktree-select") as HTMLElement;
+      const trigger = wrapper.querySelector(".custom-select-trigger") as HTMLButtonElement;
+      await user.click(trigger);
+
+      // A click on the worktree picker's own trigger must not ALSO kill the
+      // running monitor via the header's onClick.
+      expect(deleteSession).not.toHaveBeenCalled();
+    });
+
+    it("Hermes review — a click on the worktree selector's own trigger does not ALSO select that row", async () => {
+      // Two running monitors so adopt-on-empty (Dock.tsx) has something to
+      // pick besides the one under test — with only one row, "did clicking
+      // its own selector select it" is indistinguishable from "it was
+      // already the sole adopted row." "a" sorts first alphabetically among
+      // the discovered controls' own ids, so it's the one adopt-on-empty
+      // picks.
+      dockByProject[1] = [
+        { id: "a", title: "A server", command: "npm run a" },
+        { id: "b", title: "B server", command: "npm run b" },
+      ];
+      const MULTI: GitBranchesResult = {
+        branches: [
+          { name: "main", isCurrent: false },
+          { name: "feature-x", isCurrent: true },
+        ],
+        worktrees: [
+          { path: "/home/x/mullion", branch: "main", isMain: true },
+          {
+            path: "/home/x/mullion/.mullion-worktrees/feature-x",
+            branch: "feature-x",
+            isMain: false,
+          },
+        ],
+        remoteBranches: [],
+      };
+      useDashboardStore.setState({
+        projects: [PROJECT],
+        sessions: [
+          makeSession({ id: 10, command: "npm run a", kind: "dock" }),
+          makeSession({ id: 20, command: "npm run b", kind: "dock" }),
+        ],
+        gitBranchesByProject: { 1: MULTI },
+      });
+      const user = userEvent.setup();
+      render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+      await screen.findByText("A server");
+      await screen.findByText("B server");
+      await waitFor(() => {
+        expect(screen.getByTestId("terminal-pane")).toHaveAttribute("data-session-id", "10");
+      });
+
+      // Click "B server"'s own worktree-selector trigger — not its row body.
+      const bRow = screen.getByText("B server").closest(".dock-monitor") as HTMLElement;
+      const trigger = bRow.querySelector(".custom-select-trigger") as HTMLButtonElement;
+      await user.click(trigger);
+
+      // Still showing "A"'s session — the click didn't bubble into
+      // selecting "B"'s row.
+      expect(screen.getByTestId("terminal-pane")).toHaveAttribute("data-session-id", "10");
+      expect(bRow).not.toHaveClass("dock-monitor--selected");
+    });
   });
 });
