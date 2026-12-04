@@ -73,7 +73,7 @@ const DIRTY: GitBranchOpResult = {
  * --show-current-patch` dies (128, "No rebase in progress?") only when no
  * rebase of either backend is under way; it exits 0 with a stopped patch
  * and 1 without one. */
-async function operationInProgress(cwd: string): Promise<boolean> {
+export async function operationInProgress(cwd: string): Promise<boolean> {
   const rebase = await runGit(cwd, ["rebase", "--show-current-patch"]);
   if (rebase.code === 0 || rebase.code === 1) return true;
   for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {

@@ -20,6 +20,7 @@ import type { GitBranchInfo } from "../shared/types.js";
 import { pushBranch } from "./git-push.js";
 import type { PushResult, ComparedPush } from "./git-push.js";
 import type { BranchHeadComparison } from "./git-diff.js";
+import { readWorktreeTipState, type WorktreeTipState } from "./worktree-tip-state.js";
 import { parseGitRemote, parseRemoteUrl, type GitHubRepoRef } from "./git-remote.js";
 import { cloneCheckout, type CloneResult } from "./git-clone.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -280,6 +281,25 @@ export function compareHostBranchToCommit(
   sha: string,
 ): Promise<HostGitResult<BranchHeadComparison>> {
   return viaGit(app, hostId, (client) => client.git.compareBranchToCommit(cwd, branch, sha));
+}
+
+/**
+ * HEAD, `branch`'s tip, a stopped rebase/merge and the files changed against
+ * the repo's default base (no fetch) for the worktree at `cwd`, on whichever
+ * host owns it (issue #2135) — `readWorktreeTipState` locally,
+ * `/internal/git-worktree/tip-state` remotely. An agent that predates the
+ * route is `unsupported`, distinct from `unreachable`.
+ */
+export async function resolveHostWorktreeTipState(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  branch: string,
+): Promise<HostGitResult<WorktreeTipState>> {
+  if (hostId === LOCAL_HOST_ID) {
+    return { ok: true, value: await readWorktreeTipState(cwd, branch) };
+  }
+  return viaGit(app, hostId, (client) => client.git.worktreeTipState(cwd, branch));
 }
 
 /**

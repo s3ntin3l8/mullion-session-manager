@@ -12,6 +12,7 @@ import { tasks, type projects } from "../db/schema.js";
 import { clearMergeNeedsHumanReason, mergeRecordedSet } from "./task-merge-human.js";
 import { getDiffStats, getDefaultBaseRef } from "./git-diff.js";
 import { resolveCommitSha } from "./git-refs.js";
+import { resolveHostWorktreeTipState } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import {
@@ -44,8 +45,10 @@ const CLOSED_WITHOUT_MERGE_REASON = "PR closed without merging";
  *  - a worktree whose HEAD is not the task branch's tip. A rebase stopped on a
  *    conflict leaves HEAD detached at the new base, where the diff is empty
  *    although the worker's commits only survive on the branch ref.
- * A remote-hosted worktree is not checked (no route reports the branch tip),
- * so it reads as "not superseded": a closed PR there ends `failed`, the safe
+ * A remote-hosted worktree is read through /internal/git-worktree/tip-state
+ * (issue #2135) under the same rule, plus no rebase or merge stopped mid-way;
+ * an unreachable host, an agent that predates the route, or any partial
+ * answer reads as "not superseded": a closed PR there ends `failed`, the safe
  * direction.
  */
 export async function branchHasNothingToMerge(
@@ -53,7 +56,10 @@ export async function branchHasNothingToMerge(
   task: TaskRow,
 ): Promise<boolean> {
   if (!task.worktreePath || !task.branchName) return false;
-  if (resolveTaskWorkerHost(app, task) !== LOCAL_HOST_ID) return false;
+  const hostId = resolveTaskWorkerHost(app, task);
+  if (hostId !== LOCAL_HOST_ID) {
+    return remoteBranchHasNothingToMerge(app, hostId, task.worktreePath, task.branchName);
+  }
   try {
     const base = getDefaultBaseRef(task.worktreePath);
     if (base === null) return false;
@@ -67,6 +73,28 @@ export async function branchHasNothingToMerge(
   } catch {
     return false;
   }
+}
+
+/** `branchHasNothingToMerge` for a worktree on a remote host (issue #2135).
+ * Every comparison is strict, so a missing or null field is never evidence. */
+async function remoteBranchHasNothingToMerge(
+  app: FastifyInstance,
+  hostId: string,
+  worktreePath: string,
+  branchName: string,
+): Promise<boolean> {
+  const result = await resolveHostWorktreeTipState(app, hostId, worktreePath, branchName);
+  if (!result.ok || typeof result.value !== "object" || result.value === null) return false;
+  const { headSha, branchSha, operationInProgress, baseRef, filesChanged } = result.value;
+  return (
+    typeof headSha === "string" &&
+    headSha.length > 0 &&
+    headSha === branchSha &&
+    operationInProgress === false &&
+    typeof baseRef === "string" &&
+    baseRef.length > 0 &&
+    filesChanged === 0
+  );
 }
 
 /**
