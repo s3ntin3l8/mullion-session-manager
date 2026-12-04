@@ -1394,9 +1394,12 @@ export const tasks = sqliteTable(
     // #3807 — the commit the current worker spell was seeded against. Written
     // by autoReturnTask when the round is seeded, and by Reject and a human
     // Retry when a human starts the next spell (neither clears
-    // lastAutoReturnReason). Retry writes it at dispatch, from the resumed
-    // worktree, because the failed spell may have committed past the
-    // previous baseline.
+    // lastAutoReturnReason). A Retry that resumes a branch writes it at
+    // dispatch, from the resumed worktree and before the session is spawned,
+    // because the failed spell may have committed past the previous
+    // baseline. A branchless Retry and Start fresh clear it: those discard
+    // the checkout, and a fresh claim at baseSha must not inherit the
+    // abandoned spell's head.
     // Not by ingest, the inconclusive flag, or a human-push re-arm: those
     // rewrite lastReviewedHeadSha (the head a review covered, or a later
     // push), so that column is not a round-start baseline on the reading

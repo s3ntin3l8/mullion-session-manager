@@ -34,8 +34,9 @@ type TaskRow = typeof tasks.$inferSelect;
 
 /** A re-seeded round (`lastAutoReturnReason` set) starts from a known head.
  * A human reject and a human Retry do not clear that reason, so each stays
- * a seeded round; both snapshot `roundStartHeadSha` instead. A first attempt
- * (`lastAutoReturnReason` null) does not. */
+ * a seeded round. Reject and a Retry that resumes a branch snapshot
+ * `roundStartHeadSha`; a branchless Retry and Start fresh clear it. A first
+ * attempt (`lastAutoReturnReason` null) does not snapshot. */
 function isSeededRound(task: { lastAutoReturnReason: string | null }): boolean {
   return task.lastAutoReturnReason !== null;
 }
@@ -46,8 +47,11 @@ function isSeededRound(task: { lastAutoReturnReason: string | null }): boolean {
  * A recorded `roundStartHeadSha` is the head this spell started from,
  * frozen by `autoReturnTask`, by Reject, or by a human Retry's dispatch
  * (neither human path clears `lastAutoReturnReason`; a retried spell may
- * have committed past the previous baseline, so Retry reads the resumed
- * worktree rather than inheriting that column). `lastReviewedHeadSha` is not
+ * have committed past the previous baseline, so a Retry that resumes a
+ * branch reads that worktree rather than inheriting the column). A
+ * branchless Retry and Start fresh clear it: the checkout is gone, and a
+ * fresh claim at `baseSha` must not inherit the abandoned head.
+ * `lastReviewedHeadSha` is not
  * that baseline: ingest, the inconclusive flag and a human-push re-arm
  * rewrite it for the same head, so a committed round whose review was
  * first ingested as inconclusive would compare HEAD to itself and look

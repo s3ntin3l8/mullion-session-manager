@@ -181,9 +181,26 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
     const { app, cwd, id, load } = await setup(95);
     (app.config as { MULLION_TASK_MAX_CONCURRENT: number }).MULLION_TASK_MAX_CONCURRENT = 0;
 
-    app.db.update(tasks).set({ branchName: null }).where(eq(tasks.id, id)).run();
+    // #3807 — a branchless reset never reaches dispatchQueuedRetry, so the
+    // abandoned spell's head must be cleared here. Leaving it makes a fresh
+    // claim at baseSha look ahead of a commit the new tree can never match.
+    // The reason stays: only autoReturnTask writes it.
+    app.db
+      .update(tasks)
+      .set({
+        branchName: null,
+        lastAutoReturnReason: "review",
+        roundStartHeadSha: "aaaaaaaa",
+      })
+      .where(eq(tasks.id, id))
+      .run();
     expect(await enqueueRetry(app, id)).toMatchObject({ ok: true });
-    expect(load()).toMatchObject({ status: "ready", resumeQueued: false });
+    expect(load()).toMatchObject({
+      status: "ready",
+      resumeQueued: false,
+      lastAutoReturnReason: "review",
+      roundStartHeadSha: null,
+    });
 
     expect(await enqueueRetry(app, id)).toMatchObject({ ok: false, reason: "not-failed" });
     expect(await enqueueRetry(app, 999999)).toMatchObject({ ok: false, reason: "not-found" });

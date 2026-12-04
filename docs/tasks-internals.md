@@ -480,11 +480,16 @@ Two extra conditions close real gaps a plain "finished" signal left open:
   the head the spell was seeded against. `autoReturnTask` freezes it
   when it seeds; Reject and a human Retry freeze it too, to the worktree
   head. Reject falls back to `lastReviewedHeadSha` when that cannot be
-  read. Retry records null instead: the failed spell may have committed
-  past the reviewed head, and writing it would look like progress. Neither
-  clears `lastAutoReturnReason`. Retry writes the snapshot at dispatch,
-  once the resumed worktree is known, so it does not inherit the previous
-  spell's start. The
+  read. When that read fails, Retry records null instead of falling back
+  to `lastReviewedHeadSha`: the failed spell may have committed past the
+  reviewed head, and writing it would look like progress. Neither clears
+  `lastAutoReturnReason`. A Retry that resumes a branch writes the
+  snapshot at dispatch, once the resumed worktree exists and before the
+  session is spawned, so it does not inherit the previous spell's start
+  and a commit made before the read returns is not folded into the
+  baseline. A branchless Retry and Start fresh clear the column instead:
+  those discard the checkout, and a fresh claim at `baseSha` must not
+  inherit the abandoned spell's head. The
   reading side does not use `lastReviewedHeadSha`: ingest, the
   inconclusive flag and a human-push re-arm rewrite that column for the
   head a review covered or a later push, so a committed round whose

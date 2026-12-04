@@ -646,6 +646,13 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
       await vi.waitFor(() => {
         expect(getTask(app, task.id).retryHostId).toBe(mac);
       });
+      // #3807 — the abandoned spell's head is not the fresh claim's start.
+      // Leaving it makes a rate-limited turn that added nothing look ahead.
+      app.db
+        .update(tasks)
+        .set({ roundStartHeadSha: "abandoned", lastAutoReturnReason: "review" })
+        .where(eq(tasks.id, task.id))
+        .run();
 
       const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/start-fresh` });
       expect(res.statusCode).toBe(202);
@@ -654,6 +661,8 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
       expect(row.status).toBe("claimed");
       expect(row.resumeQueued).toBe(false);
       expect(row.retryHostId).toBeNull();
+      expect(row.roundStartHeadSha).toBeNull();
+      expect(row.lastAutoReturnReason).toBe("review");
       // A NEW claim derives its own branch and worktree path — the preserved
       // branch stays on the host that holds it.
       expect(row.branchName).not.toBeNull();

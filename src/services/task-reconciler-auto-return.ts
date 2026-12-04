@@ -53,17 +53,22 @@ export { DEFAULT_MAX_AUTO_RETURN_ROUNDS, resolveMaxAutoReturnRounds };
  * short hash still matches the same commit. A caller-supplied head (or the
  * row's `lastReviewedHeadSha`) is the fallback when the worktree cannot be
  * read — failing open to "unknown" only when neither is available.
+ *
+ * `hostId`, when set, is the host to read instead of `resolveTaskWorkerHost`.
+ * The retry dispatch snapshots before the new session exists; a re-placed
+ * retry's previous worker session names the host the branch was abandoned on.
  */
 export async function resolveRoundStartHeadSha(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   supplied?: string | null,
+  hostId?: string,
 ): Promise<string | null> {
   const fallback = supplied !== undefined ? supplied : task.lastReviewedHeadSha;
   if (!task.worktreePath) return fallback;
   try {
-    const hostId = resolveTaskWorkerHost(app, task);
-    const status = await resolveHostGitStatus(app, hostId, task.worktreePath);
+    const resolvedHost = hostId ?? resolveTaskWorkerHost(app, task);
+    const status = await resolveHostGitStatus(app, resolvedHost, task.worktreePath);
     const hash = status.ok && status.value.isRepo ? (status.value.status?.hash ?? null) : null;
     return hash ?? fallback;
   } catch (err) {

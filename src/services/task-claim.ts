@@ -1548,19 +1548,28 @@ export async function dispatchQueuedRetry(
   // with no new commit would then compare the worktree to that older
   // commit, look ahead, and be handed to review. Reject snapshots the
   // baseline in its own status write; a retry cannot, because the
-  // reservation is a sync transaction and the worktree this spell runs in
-  // is only known once resume has landed. A clean failure removes the
+  // reservation is a sync transaction and the checkout this spell runs in
+  // does not exist until resume lands. A clean failure removes the
   // previous checkout, so a read before resume falls back to
   // lastReviewedHeadSha — stale when the failed spell committed past the
-  // reviewed head. The new session names the host, so a re-placed retry is
-  // read where the worktree now is, not on the previous session's host.
-  async function spellStartHead(sessionId: number, worktreePath: string): Promise<string | null> {
+  // reviewed head. The snapshot is taken once resume has landed and before
+  // the session is spawned: the worker can commit the moment the session
+  // is live, and a read after that folds that commit into the baseline.
+  // It is read on workerHostId (the host the checkout was just resumed on).
+  // The new session does not exist yet, and a re-placed retry's previous
+  // worker session names the host the branch was abandoned on.
+  async function spellStartHead(worktreePath: string): Promise<string | null> {
     // supplied null: an unreadable worktree records "unknown", not
     // lastReviewedHeadSha. That column is the head the last review covered;
     // the failed spell may have committed past it, and writing it would
     // make an empty retry look ahead. Null fails open (a seeded round with
     // no recorded head is not compared to baseSha).
-    return resolveRoundStartHeadSha(app, { ...task, sessionId, worktreePath }, null);
+    return resolveRoundStartHeadSha(
+      app,
+      { ...task, sessionId: null, worktreePath },
+      null,
+      workerHostId,
+    );
   }
 
   // Issue #1724 — the task's worktree was cut on the host its WORKER was
@@ -1644,6 +1653,12 @@ export async function dispatchQueuedRetry(
           : `Could not check out ${branchName} into a fresh worktree — it may no longer exist, or is already checked out elsewhere`,
       };
     }
+
+    // #3807 — the checkout exists from this moment; the worker does not.
+    // Snapshot before createSessionRecord so a commit the worker makes
+    // before a post-spawn git-status RPC returns is not folded into the
+    // baseline. Both patches below write this same value.
+    const roundStartHeadSha = await spellStartHead(worktree.path);
 
     // No `worktree:` intent here (unlike claimTask's createSessionRecord
     // call) — the worktree above already exists on disk; `cwd` is used
@@ -1736,7 +1751,6 @@ export async function dispatchQueuedRetry(
           ? app.db.select().from(sessions).where(eq(sessions.id, result.sessionId)).get()
           : undefined;
       if (kept !== undefined) {
-        const roundStartHeadSha = await spellStartHead(kept.id, worktree.path);
         const keptPatch: Partial<typeof tasks.$inferInsert> = {
           status: "in_progress",
           startedAt: new Date(),
@@ -1792,9 +1806,8 @@ export async function dispatchQueuedRetry(
 
     // The row is already `in_progress` (reserved above, which is what holds the
     // concurrency slot); this commits the session it now has. roundStartHeadSha
-    // is snapshotted here, next to the worktree, not in the reservation: the
-    // read is async and the checkout this spell starts from did not exist yet.
-    const roundStartHeadSha = await spellStartHead(result.row.id, worktree.path);
+    // was snapshotted above, once the checkout existed and before this spawn —
+    // not in the reservation, where the checkout did not exist yet.
     const patch: Partial<typeof tasks.$inferInsert> = {
       status: "in_progress",
       startedAt: new Date(),
