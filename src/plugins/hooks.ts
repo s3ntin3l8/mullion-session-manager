@@ -1066,7 +1066,7 @@ export const hooksPlugin = fp(async (app: FastifyInstance) => {
     });
     // Any gate/promote still pending at shutdown would otherwise leak its
     // timer past process lifetime (harmless once the process exits, but
-    // real inside a single long-lived test run — see hooks.test.ts). Gates
+    // real inside a single long-lived test run — see hooks-gates.test.ts). Gates
     // are already resolved and removed by the loop above; this remains for
     // promotes (untouched by issue #844) and as a defensive no-op for gates.
     for (const forSession of pendingGates.values()) {

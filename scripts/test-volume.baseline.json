@@ -98,8 +98,8 @@
       "dir": "src/plugins",
       "stem": "hooks",
       "prodCode": 519,
-      "testCode": 2453,
-      "note": "#3704 splits `test/plugins/hooks.test.ts` (1,566 code lines), the largest suite in this family."
+      "testCode": 2447,
+      "note": "#3704 split `test/plugins/hooks.test.ts` (1,566 code lines) into hooks.test.ts, hooks-gates and hooks-session-start, with the shared real-socket fixture in `test/helpers/hooks-socket.ts`; all the same family, so the split moved code between files, not out of the family (the ratio fell only by the setup the suites now share). The family's suites are the hook socket's own protocol, gate, session-start, delivery and agent-host paths."
     },
     {
       "dir": "src/routes",

@@ -105,7 +105,7 @@ describe("hook delivery protocol (issue #3174)", () => {
   afterEach(async () => {
     if (app) await app.close();
     app = null;
-    // The same state-file sweep test/plugins/hooks.test.ts does: a session's
+    // The same state-file sweep test/helpers/hooks-socket.ts does: a session's
     // state file outlives the app that wrote it, and the next buildApp()
     // would restore the previous test's session 1 instead of starting clean.
     if (process.env.SESSIONS_DIR && fs.existsSync(process.env.SESSIONS_DIR)) {
