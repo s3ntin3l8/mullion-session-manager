@@ -87,7 +87,10 @@ export function stubVirtualizerLayout() {
 
 /** Registers the suites' beforeEach/afterEach: a fresh store (one project,
  * nothing else) and a fresh workspace per test, and every stubbed global
- * undone afterwards. */
+ * undone afterwards. Call it at module top level, where the Sidebar suites
+ * always declared these hooks (unlike the devices suites, whose
+ * `backend.install()` sits inside their `describe`): either way the shared
+ * hooks run before a suite's own nested ones. */
 export function installSidebarStore() {
   beforeEach(() => {
     resetSidebarStore(PROJECT);
