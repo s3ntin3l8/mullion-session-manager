@@ -50,6 +50,7 @@ const { enqueueTask, dispatchQueuedRetry } = await import("../../src/services/ta
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { autoReturnTask } = await import("../../src/services/task-reconciler-auto-return.js");
 const { parkRateLimitedTask } = await import("../../src/services/task-rate-limit-park.js");
+const { waitForTaskRunning } = await import("../helpers/retry-task.js");
 const { createWorktree } = await import("../../src/services/git-worktree.js");
 const rateLimitReset = await import("../../src/services/rate-limit-reset.js");
 const sessionLifecycle = await import("../../src/services/session-lifecycle.js");
@@ -153,10 +154,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(load()).toMatchObject({ failureReason: null, rateLimitUntil: null });
     // …and the queued resume is started (by the sweep, or by this call).
     if (load().status === "claimed") await dispatchQueuedRetry(app, id);
-    await vi.waitFor(() => {
-      const row = load();
-      if (row.status !== "in_progress" || row.sessionId === null) throw new Error("not running");
-    });
+    await waitForTaskRunning(app, id);
   }
 
   it("a park during a suggestions round resumes with the suggestions text and keeps the approval", async () => {
@@ -209,6 +207,10 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       reason: "suggestions",
       seedPrompt: seed,
     });
+    // Parked and resumed (the marker survives that claim), then the resumed
+    // worker fails: a human Retry follows.
+    await parkAndResume(ctx);
+    expect(ctx.load().resumeSeedPrompt).toBe(seed);
     ctx.app.db
       .update(tasks)
       .set({ status: "failed", completedAt: new Date(), failureReason: "session exited" })
@@ -218,9 +220,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect((await enqueueRetry(ctx.app, ctx.id)).ok).toBe(true);
     expect(ctx.load().resumeSeedPrompt).toBeNull();
     if (ctx.load().status === "claimed") await dispatchQueuedRetry(ctx.app, ctx.id);
-    await vi.waitFor(() => {
-      if (ctx.load().sessionId === null || ctx.load().status !== "in_progress") throw new Error();
-    });
+    await waitForTaskRunning(ctx.app, ctx.id);
 
     expect(ctx.lastPrompt()).toContain("This is a retry");
     expect(ctx.lastPrompt()).not.toContain(seed);

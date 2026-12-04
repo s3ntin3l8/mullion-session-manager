@@ -1474,12 +1474,6 @@ Ansible role), not in this repo.
 
 ## Seed delivery
 
-A park resume (`#3809`) delivers the interrupted round's stored prompt
-(`resumeSeedPrompt`) through this same argv channel, verbatim: it was built
-for the same worktree on the same host, so nothing in it is rebuilt. A resume
-re-placed onto another host does not replay it (its paths name the old host)
-and gets the retry prompt instead.
-
 **A claim/retry/review spawn delivers its prompt as the agent's own
 initial-turn argv** (e.g. `claude -- '<prompt>'`, `agy -i='<prompt>'`,
 `opencode --prompt '<prompt>'`), appended to the spawned command line at
@@ -1512,6 +1506,12 @@ live against both. agy uses `-i=<value>` rather than a space-separated
 (interactive, no `-p`) spawn shape accepts a leading-hyphen value fine
 either way — the equals form only matters for a print-mode invocation Task
 Master doesn't use today; kept anyway since it's strictly more robust.
+
+A park resume (`#3809`) delivers the interrupted round's stored prompt
+(`resumeSeedPrompt`) through this same argv channel, verbatim: it was built
+for the same worktree on the same host, so nothing in it is rebuilt. A resume
+re-placed onto another host does not replay it (its paths name the old host)
+and gets the retry prompt instead.
 
 Not every agent can receive an initial prompt this way (only adapters that
 declare an `initialPromptArgs` argv form — Claude Code, Codex, agy, and
