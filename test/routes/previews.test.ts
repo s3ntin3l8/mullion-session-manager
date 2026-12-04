@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -20,7 +20,37 @@ import { verifyPreviewToken } from "../../src/services/preview-auth.js";
 
 const tmpDb = path.join(os.tmpdir(), `previews-test-${process.pid}.db`);
 
-async function createProject(app: Awaited<ReturnType<typeof buildApp>>) {
+type App = Awaited<ReturnType<typeof buildApp>>;
+
+const postPreview = (app: App, payload: Record<string, unknown>) =>
+  app.inject({ method: "POST", url: "/api/previews", payload });
+
+/** The `branch` GET /api/previews/:slug reports. */
+async function branchOf(app: App, slug: string) {
+  return (await app.inject({ method: "GET", url: `/api/previews/${slug}` })).json().branch;
+}
+
+/** A new project's preview slug. */
+async function projectPreviewSlug(app: App) {
+  const projectId = await createProject(app);
+  return (await postPreview(app, { kind: "project", projectId })).json().slug as string;
+}
+
+/** Stubs the branch-preview start to answer `feat/x` on port 4000 for `projectId`. */
+function stubBranchPreview(projectId: number) {
+  return vi.spyOn(branchPreviewModule, "getOrCreateBranchPreview").mockResolvedValue({
+    slug: "b1",
+    kind: "project",
+    projectId,
+    externalUrl: null,
+    sessionId: 3,
+    upstreamPort: 4000,
+    createdAt: new Date(0),
+    branch: "feat/x",
+  });
+}
+
+async function createProject(app: App) {
   const res = await app.inject({
     method: "POST",
     url: "/api/projects",
@@ -48,68 +78,42 @@ describe("previews route (issue #28)", () => {
     delete process.env.PREVIEW_BASE_HOST;
   });
 
+  // One app per test, as before (the DB file is shared by the describe).
+  let app: App;
+  beforeEach(async () => {
+    app = await buildApp();
+  });
+  afterEach(async () => {
+    await app.close();
+  });
+
   it("creates a project preview with a slug", async () => {
-    const app = await buildApp();
     const projectId = await createProject(app);
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "project", projectId },
-    });
+    const res = await postPreview(app, { kind: "project", projectId });
     expect(res.statusCode).toBe(201);
     const body = res.json();
     expect(body).toMatchObject({ kind: "project", projectId, externalUrl: null });
     expect(typeof body.slug).toBe("string");
     expect(body.slug.length).toBeGreaterThan(0);
-
-    await app.close();
   });
 
   it("upserts by projectId — reopening the same project's preview reuses its slug", async () => {
-    const app = await buildApp();
     const projectId = await createProject(app);
 
-    const first = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "project", projectId },
-    });
-    const second = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "project", projectId },
-    });
+    const first = await postPreview(app, { kind: "project", projectId });
+    const second = await postPreview(app, { kind: "project", projectId });
     expect(second.statusCode).toBe(201);
     expect(second.json().slug).toBe(first.json().slug);
-
-    await app.close();
   });
 
   describe("branch previews (#2016)", () => {
     afterEach(() => vi.restoreAllMocks());
 
     it("starts a branch preview when `branch` is given, and maps refusals to their code", async () => {
-      const app = await buildApp();
       const projectId = await createProject(app);
-      const summary = {
-        slug: "b1",
-        kind: "project" as const,
-        projectId,
-        externalUrl: null,
-        sessionId: 3,
-        upstreamPort: 4000,
-        createdAt: new Date(0),
-        branch: "feat/x",
-      };
-      const start = vi
-        .spyOn(branchPreviewModule, "getOrCreateBranchPreview")
-        .mockResolvedValue(summary);
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/previews",
-        payload: { kind: "project", projectId, branch: "feat/x" },
-      });
+      const start = stubBranchPreview(projectId);
+      const res = await postPreview(app, { kind: "project", projectId, branch: "feat/x" });
       expect(res.statusCode).toBe(201);
       expect(res.json()).toMatchObject({ slug: "b1", branch: "feat/x", upstreamPort: 4000 });
       expect(start.mock.calls[0].slice(1)).toEqual([projectId, "feat/x"]);
@@ -117,11 +121,7 @@ describe("previews route (issue #28)", () => {
       start.mockRejectedValueOnce(
         new branchPreviewModule.BranchPreviewError("host_unsupported", "update the host"),
       );
-      const refused = await app.inject({
-        method: "POST",
-        url: "/api/previews",
-        payload: { kind: "project", projectId, branch: "feat/x" },
-      });
+      const refused = await postPreview(app, { kind: "project", projectId, branch: "feat/x" });
       expect(refused.statusCode).toBe(409);
       expect(refused.json()).toMatchObject({
         code: "host_unsupported",
@@ -129,24 +129,14 @@ describe("previews route (issue #28)", () => {
       });
 
       start.mockRejectedValueOnce(new Error("boom"));
-      const crashed = await app.inject({
-        method: "POST",
-        url: "/api/previews",
-        payload: { kind: "project", projectId, branch: "feat/x" },
-      });
+      const crashed = await postPreview(app, { kind: "project", projectId, branch: "feat/x" });
       expect(crashed.statusCode).toBe(500);
 
-      const empty = await app.inject({
-        method: "POST",
-        url: "/api/previews",
-        payload: { kind: "project", projectId, branch: "" },
-      });
+      const empty = await postPreview(app, { kind: "project", projectId, branch: "" });
       expect(empty.statusCode).toBe(400);
-      await app.close();
     });
 
     it("reports a branch preview's own branch, never the checkout's", async () => {
-      const app = await buildApp();
       const projectId = await createProject(app);
       const [session] = app.db
         .insert(sessions)
@@ -162,65 +152,58 @@ describe("previews route (issue #28)", () => {
       // Nothing to derive: no live-status round trip for a branch preview.
       expect(live).not.toHaveBeenCalled();
       expect(() => upsertBranchPreview(app, projectId, "")).toThrow();
-      await app.close();
     });
   });
 
   it("rate-limits creating previews like the PR preview route (30/min)", async () => {
-    const app = await buildApp();
     const projectId = await createProject(app);
-    vi.spyOn(branchPreviewModule, "getOrCreateBranchPreview").mockResolvedValue({
-      slug: "b1",
-      kind: "project",
-      projectId,
-      externalUrl: null,
-      sessionId: 3,
-      upstreamPort: 4000,
-      createdAt: new Date(0),
-      branch: "feat/x",
-    } as never);
-    const post = () =>
-      app.inject({
-        method: "POST",
-        url: "/api/previews",
-        payload: { kind: "project", projectId, branch: "feat/x" },
-      });
+    stubBranchPreview(projectId);
+    const post = () => postPreview(app, { kind: "project", projectId, branch: "feat/x" });
     for (let i = 0; i < 30; i++) expect((await post()).statusCode).toBe(201);
     expect((await post()).statusCode).toBe(429);
     vi.restoreAllMocks();
-    await app.close();
   });
 
-  it("404s creating a preview for an unknown projectId", async () => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "project", projectId: 999999 },
-    });
-    expect(res.statusCode).toBe(404);
-    await app.close();
-  });
-
-  it("rejects a project preview missing projectId", async () => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "project" },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
+  it.each<[string, "POST" | "GET" | "DELETE", string, Record<string, unknown> | undefined, number]>(
+    [
+      [
+        "404s creating a preview for an unknown projectId",
+        "POST",
+        "/api/previews",
+        { kind: "project", projectId: 999999 },
+        404,
+      ],
+      [
+        "rejects a project preview missing projectId",
+        "POST",
+        "/api/previews",
+        { kind: "project" },
+        400,
+      ],
+      [
+        "rejects a malformed external url",
+        "POST",
+        "/api/previews",
+        { kind: "external", url: "not-a-url" },
+        400,
+      ],
+      [
+        "rejects a non-http(s) external url",
+        "POST",
+        "/api/previews",
+        { kind: "external", url: "ftp://example.com" },
+        400,
+      ],
+      ["404s resolving an unknown slug", "GET", "/api/previews/does-not-exist", undefined, 404],
+      ["404s deleting an unknown slug", "DELETE", "/api/previews/does-not-exist", undefined, 404],
+    ],
+  )("%s", async (_title, method, url, payload, status) => {
+    const res = await app.inject({ method, url, payload });
+    expect(res.statusCode).toBe(status);
   });
 
   it("creates, resolves, and deletes an external preview", async () => {
-    const app = await buildApp();
-
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "external", url: "https://example.com/path" },
-    });
+    const created = await postPreview(app, { kind: "external", url: "https://example.com/path" });
     expect(created.statusCode).toBe(201);
     const { slug } = created.json();
     expect(created.json()).toMatchObject({
@@ -238,59 +221,15 @@ describe("previews route (issue #28)", () => {
 
     const afterDelete = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
     expect(afterDelete.statusCode).toBe(404);
-
-    await app.close();
-  });
-
-  it("rejects a malformed external url", async () => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "external", url: "not-a-url" },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
-  });
-
-  it("rejects a non-http(s) external url", async () => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "external", url: "ftp://example.com" },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
-  });
-
-  it("404s resolving an unknown slug", async () => {
-    const app = await buildApp();
-    const res = await app.inject({ method: "GET", url: "/api/previews/does-not-exist" });
-    expect(res.statusCode).toBe(404);
-    await app.close();
-  });
-
-  it("404s deleting an unknown slug", async () => {
-    const app = await buildApp();
-    const res = await app.inject({ method: "DELETE", url: "/api/previews/does-not-exist" });
-    expect(res.statusCode).toBe(404);
-    await app.close();
   });
 
   it("lists all previews and leaves get/delete working (create -> list -> get/delete round trip)", async () => {
-    const app = await buildApp();
     const projectId = await createProject(app);
 
-    const projectPreview = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "project", projectId },
-    });
-    const externalPreview = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "external", url: "https://example.com/list-test" },
+    const projectPreview = await postPreview(app, { kind: "project", projectId });
+    const externalPreview = await postPreview(app, {
+      kind: "external",
+      url: "https://example.com/list-test",
     });
 
     const listed = await app.inject({ method: "GET", url: "/api/previews" });
@@ -311,100 +250,62 @@ describe("previews route (issue #28)", () => {
 
     const afterDelete = await app.inject({ method: "GET", url: "/api/previews" });
     expect(afterDelete.json().map((r: { slug: string }) => r.slug)).not.toContain(slug);
-
-    await app.close();
   });
 
   describe("POST /api/previews/:slug/token (issue #383)", () => {
     it("mints a bootstrap token for a known slug", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/previews",
-        payload: { kind: "project", projectId },
-      });
-      const { slug } = created.json();
+      const slug = await projectPreviewSlug(app);
 
       const res = await app.inject({ method: "POST", url: `/api/previews/${slug}/token` });
       expect(res.statusCode).toBe(200);
       expect(typeof res.json().token).toBe("string");
       expect(res.json().token.length).toBeGreaterThan(0);
-
-      await app.close();
     });
 
     it("404s for an unknown slug", async () => {
-      const app = await buildApp();
       const res = await app.inject({
         method: "POST",
         url: "/api/previews/does-not-exist/token",
       });
       expect(res.statusCode).toBe(404);
-      await app.close();
     });
   });
 
   describe("GET /api/previews/:slug/open (issue #1316)", () => {
     it("redirects to the preview root with no token when PREVIEW_AUTH_REQUIRED is off", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/previews",
-        payload: { kind: "project", projectId },
-      });
-      const { slug } = created.json();
+      const slug = await projectPreviewSlug(app);
 
       const res = await app.inject({ method: "GET", url: `/api/previews/${slug}/open` });
       expect(res.statusCode).toBe(302);
       expect(res.headers.location).toBe(`http://preview-${slug}.preview.example.com/`);
-      await app.close();
     });
 
     it("404s for an unknown slug", async () => {
-      const app = await buildApp();
       const res = await app.inject({ method: "GET", url: "/api/previews/does-not-exist/open" });
       expect(res.statusCode).toBe(404);
-      await app.close();
     });
   });
 
   it("orders results newest first (desc by createdAt)", async () => {
-    const app = await buildApp();
-
     // Insert directly with explicit, well-separated createdAt values so the
     // ordering assertion doesn't depend on two real-time inserts landing in
     // different seconds (the column has second-level precision).
-    app.db
-      .insert(previews)
-      .values({
-        slug: "older-preview",
-        kind: "external",
-        externalUrl: "https://example.com/older",
-        createdAt: new Date("2020-01-01T00:00:00Z"),
-      })
-      .run();
-    app.db
-      .insert(previews)
-      .values({
-        slug: "newer-preview",
-        kind: "external",
-        externalUrl: "https://example.com/newer",
-        createdAt: new Date("2021-01-01T00:00:00Z"),
-      })
-      .run();
+    const external = (name: string, createdAt: string) => ({
+      slug: `${name}-preview`,
+      kind: "external" as const,
+      externalUrl: `https://example.com/${name}`,
+      createdAt: new Date(createdAt),
+    });
+    app.db.insert(previews).values(external("older", "2020-01-01T00:00:00Z")).run();
+    app.db.insert(previews).values(external("newer", "2021-01-01T00:00:00Z")).run();
 
     const listed = await app.inject({ method: "GET", url: "/api/previews" });
     expect(listed.statusCode).toBe(200);
     const slugs = listed.json().map((r: { slug: string }) => r.slug);
     expect(slugs.indexOf("newer-preview")).toBeLessThan(slugs.indexOf("older-preview"));
-
-    await app.close();
   });
 
   it("carries the project checkout's branch, and null for external or remote (A6)", async () => {
-    const app = await buildApp();
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "previews-branch-"));
     fs.mkdirSync(path.join(cwd, ".git"));
     fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/feat/links\n");
@@ -415,23 +316,14 @@ describe("previews route (issue #28)", () => {
     });
     const projectId = created.json().id as number;
 
-    const preview = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "project", projectId },
-    });
+    const preview = await postPreview(app, { kind: "project", projectId });
     // Create responses skip the branch lookup (the pane only needs the slug).
     expect(preview.json().branch).toBeUndefined();
     const slug = preview.json().slug as string;
 
-    const one = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-    expect(one.json().branch).toBe("feat/links");
+    expect(await branchOf(app, slug)).toBe("feat/links");
 
-    const external = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "external", url: "https://example.com/x" },
-    });
+    const external = await postPreview(app, { kind: "external", url: "https://example.com/x" });
     expect(external.json().branch).toBeUndefined();
 
     const list = await app.inject({ method: "GET", url: "/api/previews" });
@@ -441,34 +333,30 @@ describe("previews route (issue #28)", () => {
 
     // A detached HEAD is not a branch a consumer could link to.
     fs.writeFileSync(path.join(cwd, ".git", "HEAD"), `${"a".repeat(40)}\n`);
-    const detached = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-    expect(detached.json().branch).toBeNull();
+    expect(await branchOf(app, slug)).toBeNull();
 
     // A remote-hosted project's cwd is not readable here.
     fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/feat/links\n");
     app.db.update(projects).set({ hostId: "remote-1" }).where(eq(projects.id, projectId)).run();
-    const remote = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-    expect(remote.json().branch).toBeNull();
+    expect(await branchOf(app, slug)).toBeNull();
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   describe("branch follows the session serving the preview (A7, #2007)", () => {
     afterEach(() => vi.restoreAllMocks());
 
-    // Answers for whichever session ids the route asks about.
-    function fakeLive(liveBranch: string | null) {
+    function fakeLiveStatus(liveStatus: (ids: string[]) => Promise<unknown>) {
       vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue({
-        liveStatus: vi
-          .fn()
-          .mockImplementation(async (ids: string[]) =>
-            Object.fromEntries(ids.map((id) => [id, { liveBranch }])),
-          ),
+        liveStatus: vi.fn().mockImplementation(liveStatus),
       } as unknown as ReturnType<typeof sessionBackendModule.resolveBackend>);
     }
 
-    async function setup(app: Awaited<ReturnType<typeof buildApp>>) {
+    // Answers for whichever session ids the route asks about.
+    const fakeLive = (liveBranch: string | null) =>
+      fakeLiveStatus(async (ids) => Object.fromEntries(ids.map((id) => [id, { liveBranch }])));
+
+    async function setup(app: App) {
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "previews-session-"));
       fs.mkdirSync(path.join(cwd, ".git"));
       fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main-checkout\n");
@@ -487,7 +375,6 @@ describe("previews route (issue #28)", () => {
     }
 
     it("prefers the bound session's live branch, then its worktree, then the checkout", async () => {
-      const app = await buildApp();
       const { cwd, projectId, sessionId } = await setup(app);
       fakeLive("feat/live");
 
@@ -495,14 +382,11 @@ describe("previews route (issue #28)", () => {
       const bound = getOrCreateProjectPreview(app, projectId, sessionId);
       expect(bound.sessionId).toBe(sessionId);
       const slug = bound.slug;
-      const viaLive = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-      expect(viaLive.json().branch).toBe("feat/live");
+      expect(await branchOf(app, slug)).toBe("feat/live");
 
       // No live branch yet: the session's tracked worktree wins over the checkout.
       vi.restoreAllMocks();
-      vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue({
-        liveStatus: vi.fn().mockResolvedValue({}),
-      } as unknown as ReturnType<typeof sessionBackendModule.resolveBackend>);
+      fakeLiveStatus(async () => ({}));
       trackLocalPreviewWorktree(sessionId, {
         worktreePath: path.join(cwd, "wt"),
         branch: "feat/worktree",
@@ -510,35 +394,29 @@ describe("previews route (issue #28)", () => {
         parentCwd: cwd,
         projectId,
       });
-      const viaWorktree = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-      expect(viaWorktree.json().branch).toBe("feat/worktree");
+      expect(await branchOf(app, slug)).toBe("feat/worktree");
 
       deletePreviewWorktree(sessionId);
-      const viaCheckout = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-      expect(viaCheckout.json().branch).toBe("main-checkout");
+      expect(await branchOf(app, slug)).toBe("main-checkout");
 
       // A throwing backend (unreachable host) degrades to the checkout.
       vi.restoreAllMocks();
-      vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue({
-        liveStatus: vi.fn().mockRejectedValue(new Error("down")),
-      } as unknown as ReturnType<typeof sessionBackendModule.resolveBackend>);
-      const unreachable = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-      expect(unreachable.json().branch).toBe("main-checkout");
+      fakeLiveStatus(async () => {
+        throw new Error("down");
+      });
+      expect(await branchOf(app, slug)).toBe("main-checkout");
 
       fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("ignores a session of another project and unbinds when the session is deleted", async () => {
-      const app = await buildApp();
       const a = await setup(app);
       const b = await setup(app);
       fakeLive("feat/live");
 
       const res = getOrCreateProjectPreview(app, a.projectId, b.sessionId);
       expect(res.sessionId).toBeNull();
-      const unbound = await app.inject({ method: "GET", url: `/api/previews/${res.slug}` });
-      expect(unbound.json().branch).toBe("main-checkout");
+      expect(await branchOf(app, res.slug)).toBe("main-checkout");
 
       const bound = getOrCreateProjectPreview(app, a.projectId, a.sessionId);
       expect(bound.sessionId).toBe(a.sessionId);
@@ -553,11 +431,9 @@ describe("previews route (issue #28)", () => {
 
       fs.rmSync(a.cwd, { recursive: true, force: true });
       fs.rmSync(b.cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("resolves a remote-hosted project's branch through the host client, null on failure", async () => {
-      const app = await buildApp();
       const { cwd, projectId } = await setup(app);
       app.db.update(projects).set({ hostId: "remote-1" }).where(eq(projects.id, projectId)).run();
       const slug = getOrCreateProjectPreview(app, projectId).slug;
@@ -565,8 +441,7 @@ describe("previews route (issue #28)", () => {
       const spy = vi
         .spyOn(hostGitModule, "resolveHostGitBranch")
         .mockResolvedValue({ ok: true, value: "feat/remote" });
-      const ok = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-      expect(ok.json().branch).toBe("feat/remote");
+      expect(await branchOf(app, slug)).toBe("feat/remote");
       expect(spy).toHaveBeenCalledWith(expect.anything(), "remote-1", cwd);
 
       // A detached HEAD (7-char SHA from the agent) is not a branch.
@@ -577,19 +452,16 @@ describe("previews route (issue #28)", () => {
         await import("../../src/services/remote-host-client.js"),
         "getRemoteHostClient",
       ).mockReturnValue({ git: { branch: async () => "abc1234" } } as never);
-      const detachedRemote = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-      expect(detachedRemote.json().branch).toBeNull();
+      expect(await branchOf(app, slug)).toBeNull();
       vi.restoreAllMocks();
       vi.spyOn(hostGitModule, "resolveHostGitBranch").mockResolvedValue({
         ok: false,
         reason: "unreachable",
         detail: "x",
       });
-      const down = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-      expect(down.json().branch).toBeNull();
+      expect(await branchOf(app, slug)).toBeNull();
 
       fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
   });
 });
@@ -618,7 +490,7 @@ describe("GET /api/previews/:slug/open with PREVIEW_AUTH_REQUIRED=true (issue #1
     delete process.env.MULLION_AUTH_TOKEN;
   });
 
-  async function createAuthedProjectPreview(app: Awaited<ReturnType<typeof buildApp>>) {
+  async function createAuthedProjectPreview(app: App) {
     const created = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -719,11 +591,7 @@ describe("previews route with PREVIEW_BASE_HOST unset (default, feature opt-in)"
 
   it("registers no preview routes", async () => {
     const app = await buildApp();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "external", url: "https://example.com" },
-    });
+    const res = await postPreview(app, { kind: "external", url: "https://example.com" });
     expect(res.statusCode).toBe(404);
 
     const listRes = await app.inject({ method: "GET", url: "/api/previews" });

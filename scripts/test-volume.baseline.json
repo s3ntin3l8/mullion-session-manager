@@ -49,8 +49,8 @@
       "dir": "src/routes",
       "stem": "previews",
       "prodCode": 218,
-      "testCode": 1250,
-      "note": "1250 test code lines across 3 suites against a 218-line route module; #3734 tracks bringing this family back into balance."
+      "testCode": 1056,
+      "note": "1056 test code lines across 3 suites against a 218-line route module (1250 before #3734's first pass deduplicated them); #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
