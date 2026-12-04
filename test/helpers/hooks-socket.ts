@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
+import type { getDb } from "../../src/db/client.js";
+import { settings } from "../../src/db/schema.js";
 
 // The shared fixture of the hooksPlugin suites (test/plugins/hooks.test.ts and
 // the hooks-*.test.ts suites split out of it, #3704): a real listening hook
@@ -90,10 +92,34 @@ export function waitForLine(socket: net.Socket): Promise<string> {
   });
 }
 
-/** Each suite's afterEach: closes the test's app, then sweeps the session
- * state files it left behind. */
-export async function closeHooksApp(app: { close(): Promise<unknown> } | null): Promise<void> {
-  if (app) await app.close();
+/** Each suite's afterEach: resets the stored settings, closes the test's app,
+ * then sweeps the session state files it left behind. */
+export async function closeHooksApp(
+  app: { close(): Promise<unknown>; db?: ReturnType<typeof getDb> } | null,
+): Promise<void> {
+  try {
+    if (app) {
+      // Every `it()` in a suite shares one DB (test/setup.ts isolates per
+      // file, not per test), so a test's `PATCH /api/settings` (say,
+      // `sessions.injectAgentGuide: false`) would otherwise leak into
+      // whichever test runs next and relies on the defaults (#3793).
+      // Deleting the row puts every setting back to its default, as
+      // test/helpers/sessions-routes.ts does for its suites. It goes through
+      // the app's own connection (an app without a DB has nothing to reset),
+      // and the `finally`s keep a failed reset from skipping the close or
+      // the sweep.
+      try {
+        app.db?.delete(settings).run();
+      } finally {
+        await app.close();
+      }
+    }
+  } finally {
+    sweepSessionStateFiles();
+  }
+}
+
+function sweepSessionStateFiles(): void {
   // A8 fix (pty-manager.ts) — Session.kill() now flushes its state file
   // synchronously (instead of relying on a 5s debounce timer that a fast
   // test never gave time to fire), so app.close() -> killAll() -> kill()
