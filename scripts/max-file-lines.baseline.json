@@ -48,7 +48,7 @@
     "test/plugins/preview-proxy.test.ts": 1240,
     "test/routes/browser-automation.test.ts": 1341,
     "test/routes/project-setup.test.ts": 1483,
-    "test/routes/projects-docker.test.ts": 1221,
+    "test/routes/projects-docker.test.ts": 1177,
     "test/routes/webhooks.test.ts": 1740,
     "test/scripts/install.test.ts": 1381,
     "test/services/device-manager.test.ts": 1500,

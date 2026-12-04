@@ -9,14 +9,13 @@ import path from "node:path";
 import fs from "node:fs";
 
 import { seedHostResponse } from "../helpers/hosts.js";
+import { buildTestApp } from "../helpers/app.js";
 
 // Session creation spawns a real OS process (systemd-run) via PtyManager;
 // only `systemd-run` is faked — see mockProjectsSpawn's doc comment in
 // test/helpers/projects-routes.ts for why nothing broader is.
 vi.mock("node-pty", () => plainNodePtyMock());
 vi.mock("node:child_process", async (orig) => mockProjectsSpawn(await orig()));
-
-const { buildApp } = await import("../../src/app.js");
 
 describe("projects route", () => {
   useProjectsDb("placement");
@@ -25,7 +24,7 @@ describe("projects route", () => {
   // session land right now, and why?" It is the same decision the spawn
   // path makes, so the answer cannot drift from what would happen.
   it("previews the placement of an existing project", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-preview-"));
     const created = await app.inject({
       method: "POST",
@@ -55,12 +54,11 @@ describe("projects route", () => {
     expect(Array.isArray(body.considered)).toBe(true);
     expect(body.fellBack).toBe(false);
 
-    await app.close();
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("excludes a host without the CLI of the previewed launch command (#2240)", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-preview-cli-"));
     const host = await seedHostResponse(app, {
       name: "no-claude",
@@ -116,12 +114,11 @@ describe("projects route", () => {
       hostId,
     );
 
-    await app.close();
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("previews a PINNED project as pinned, without scoring anything", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-preview-"));
     const created = await app.inject({
       method: "POST",
@@ -139,7 +136,6 @@ describe("projects route", () => {
     expect(preview.json().hostId).toBe("local");
     expect(preview.json().considered).toEqual([]);
 
-    await app.close();
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
@@ -148,7 +144,7 @@ describe("projects route", () => {
     // AUTO?" — which is usually NOT the stored mode (turning the mode on is
     // the point of the control). Without the override the answer would be
     // about the stored mode: the opposite of what the user is asking.
-    const app = await buildApp();
+    const app = await buildTestApp();
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-preview-"));
     const created = await app.inject({
       method: "POST",
@@ -174,12 +170,11 @@ describe("projects route", () => {
     expect(Array.isArray(asked.json().considered)).toBe(true);
     expect(asked.json().considered.length).toBeGreaterThan(0);
 
-    await app.close();
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("rejects a GET preview for a mode outside the shared vocabulary", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-preview-"));
     const created = await app.inject({
       method: "POST",
@@ -194,19 +189,17 @@ describe("projects route", () => {
     });
     expect(res.statusCode).toBe(400);
 
-    await app.close();
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("404s a preview for a project that does not exist", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const res = await app.inject({ method: "GET", url: "/api/projects/999999/placement-preview" });
     expect(res.statusCode).toBe(404);
-    await app.close();
   });
 
   it("previews a project that does not exist YET (the create modal's question)", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const res = await app.inject({
       method: "POST",
       url: "/api/projects/placement-preview",
@@ -215,28 +208,25 @@ describe("projects route", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().placement).toBe("auto");
     expect(typeof res.json().hostId).toBe("string");
-    await app.close();
   });
 
   it("404s a preview for a host that is not registered", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const res = await app.inject({
       method: "POST",
       url: "/api/projects/placement-preview",
       payload: { hostId: "no-such-host", placement: "auto" },
     });
     expect(res.statusCode).toBe(404);
-    await app.close();
   });
 
   it("rejects a POST preview for a mode outside the shared vocabulary", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const res = await app.inject({
       method: "POST",
       url: "/api/projects/placement-preview",
       payload: { hostId: "local", placement: "whatever" },
     });
     expect(res.statusCode).toBe(400);
-    await app.close();
   });
 });

@@ -8,14 +8,13 @@ import path from "node:path";
 import fs from "node:fs";
 
 import { base, checkout, addHost, useSameRepoCheckouts } from "../helpers/same-repo-checkouts.js";
+import { buildTestApp } from "../helpers/app.js";
 
 // Session creation spawns a real OS process (systemd-run) via PtyManager;
 // only `systemd-run` is faked — see mockProjectsSpawn's doc comment in
 // test/helpers/projects-routes.ts for why nothing broader is.
 vi.mock("node-pty", () => plainNodePtyMock());
 vi.mock("node:child_process", async (orig) => mockProjectsSpawn(await orig()));
-
-const { buildApp } = await import("../../src/app.js");
 
 describe("projects route", () => {
   useProjectsDb("duplicate-prevention");
@@ -26,7 +25,7 @@ describe("projects route", () => {
     useSameRepoCheckouts();
 
     it("POST answers 409 DUPLICATE_PROJECT for the same origin, before creating any directory", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const first = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -55,11 +54,10 @@ describe("projects route", () => {
       });
       expect(noDir.statusCode).toBe(409);
       expect(fs.existsSync(missing)).toBe(false);
-      await app.close();
     });
 
     it("POST does not treat two repos on one forge with different ports as duplicates", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const first = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -86,11 +84,10 @@ describe("projects route", () => {
       expect(third.statusCode).toBe(409);
       expect(third.json().message).toContain("allowDuplicate");
       expect(third.json().existingHostId).toBe("local");
-      await app.close();
     });
 
     it("POST create for a remote hostId makes no discovery call (the check is local-only)", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const hostId = await addHost(app, "box-nonet");
       const fetchSpy = vi.spyOn(globalThis, "fetch");
       try {
@@ -106,11 +103,10 @@ describe("projects route", () => {
       } finally {
         fetchSpy.mockRestore();
       }
-      await app.close();
     });
 
     it("POST with allowDuplicate:true creates the second project", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -122,11 +118,10 @@ describe("projects route", () => {
         payload: { name: "dup-2", cwd: checkout("two"), allowDuplicate: true },
       });
       expect(res.statusCode).toBe(201);
-      await app.close();
     });
 
     it("POST 409s when the new cwd is mapped in another project's hostCwds", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const hostId = await addHost(app, "box-dup");
       const first = await app.inject({
         method: "POST",
@@ -145,11 +140,10 @@ describe("projects route", () => {
       });
       expect(res.statusCode).toBe(409);
       expect(res.json().existingProjectId).toBe(first.json().id);
-      await app.close();
     });
 
     it("PATCH 409s when the new cwd duplicates another project, ignores itself, and allowDuplicate overrides", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const a = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -197,11 +191,10 @@ describe("projects route", () => {
         payload: { allowDuplicate: true },
       });
       expect(only.statusCode).toBe(400);
-      await app.close();
     });
 
     it("PATCH 409s when a hostCwds entry is another project's path", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const hostId = await addHost(app, "box-patch");
       const a = await app.inject({
         method: "POST",
@@ -220,13 +213,12 @@ describe("projects route", () => {
       });
       expect(res.statusCode).toBe(409);
       expect(res.json().existingProjectId).toBe(a.json().id);
-      await app.close();
     });
 
     it("discover reports matchedProject for an origin match and counts a hostCwds path as registered", async () => {
       const prev = process.env.PROJECTS_ROOTS;
       process.env.PROJECTS_ROOTS = base;
-      const app = await buildApp();
+      const app = await buildTestApp();
       const existing = await app.inject({
         method: "POST",
         url: "/api/projects",
@@ -252,7 +244,6 @@ describe("projects route", () => {
       });
       expect(byName.home.matchedProject.reason).toBe("path");
       expect(byName.unrelated.matchedProject).toBeUndefined();
-      await app.close();
       if (prev === undefined) delete process.env.PROJECTS_ROOTS;
       else process.env.PROJECTS_ROOTS = prev;
     });

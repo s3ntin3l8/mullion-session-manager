@@ -21,8 +21,6 @@ import { seedHostResponse } from "../helpers/hosts.js";
 vi.mock("node-pty", () => plainNodePtyMock());
 vi.mock("node:child_process", async (orig) => mockProjectsSpawn(await orig()));
 
-const { buildApp } = await import("../../src/app.js");
-
 describe("projects route", () => {
   useProjectsDb("launchers");
 
@@ -102,7 +100,7 @@ describe("projects route", () => {
 
   describe("multi-host (issue #26)", () => {
     it("503s actions/dock for a project on an unreachable remote host", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const host = await seedHostResponse(app, {
         name: "box-3",
         baseUrl: "http://127.0.0.1:1",
@@ -128,8 +126,6 @@ describe("projects route", () => {
 
       const dock = await app.inject({ method: "GET", url: `/api/projects/${projectId}/dock` });
       expect(dock.statusCode).toBe(503);
-
-      await app.close();
     });
   });
 });

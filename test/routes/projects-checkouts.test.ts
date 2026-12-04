@@ -6,14 +6,13 @@ import { plainNodePtyMock } from "../helpers/mock-pty.js";
 import { mockProjectsSpawn, useProjectsDb } from "../helpers/projects-routes.js";
 
 import { checkout, addHost, useSameRepoCheckouts } from "../helpers/same-repo-checkouts.js";
+import { buildTestApp } from "../helpers/app.js";
 
 // Session creation spawns a real OS process (systemd-run) via PtyManager;
 // only `systemd-run` is faked — see mockProjectsSpawn's doc comment in
 // test/helpers/projects-routes.ts for why nothing broader is.
 vi.mock("node-pty", () => plainNodePtyMock());
 vi.mock("node:child_process", async (orig) => mockProjectsSpawn(await orig()));
-
-const { buildApp } = await import("../../src/app.js");
 
 describe("projects route", () => {
   useProjectsDb("checkouts");
@@ -24,7 +23,7 @@ describe("projects route", () => {
     useSameRepoCheckouts();
 
     it("POST /:id/host-checkouts attaches a path as operator-set and refuses bad input", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const hostId = await addHost(app, "box-attach");
       const p = await app.inject({
         method: "POST",
@@ -92,7 +91,6 @@ describe("projects route", () => {
         payload: { hostId, cwd: "/srv/nobody" },
       });
       expect(missing.statusCode).toBe(404);
-      await app.close();
     });
   });
 });

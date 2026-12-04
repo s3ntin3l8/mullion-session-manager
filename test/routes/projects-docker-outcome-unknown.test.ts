@@ -8,6 +8,7 @@ import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { projects, sessions } from "../../src/db/schema.js";
+import { buildTestApp } from "../helpers/app.js";
 
 vi.mock("node-pty", () => ({
   spawn: vi.fn(() => ({
@@ -80,7 +81,6 @@ vi.mock("../../src/services/docker-service-detect.js", () => ({
   reconstructConfigHash: vi.fn(async () => null),
 }));
 
-const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const lifecycle = await import("../../src/services/session-lifecycle.js");
 
@@ -99,7 +99,7 @@ describe("Docker stack action with an unknown spawn outcome (#2637)", () => {
   });
 
   it("hands back the kept session as reused instead of reporting a failure", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const [project] = app.db
       .insert(projects)
       .values({ name: "p", cwd: "/home/user/sanctuary" })
@@ -130,6 +130,5 @@ describe("Docker stack action with an unknown spawn outcome (#2637)", () => {
     expect(res.statusCode).toBe(201);
     expect(res.json()).toMatchObject({ sessionId: kept.id, reused: true });
     expect(create).toHaveBeenCalledTimes(1);
-    await app.close();
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll, onTestFinished } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -10,6 +10,7 @@ import { projects, sessions } from "../../src/db/schema.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 import { pairedAgentEnv } from "../helpers/agent-identity.js";
+import { buildTestApp } from "../helpers/app.js";
 
 // Issue #73 — GET /api/projects/:id/dock merging in discovered Compose
 // services, and the two docker/check-update + docker/update routes.
@@ -175,7 +176,6 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   };
 });
 
-const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { createKeyedLock } = await import("../../src/routes/project-docker.js");
 
@@ -201,7 +201,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
   // /api/projects now requires a real, existing directory. Matches the
   // direct-insert precedent in webhooks.test.ts for the same reason.
   function createProject(
-    app: Awaited<ReturnType<typeof buildApp>>,
+    app: Awaited<ReturnType<typeof buildTestApp>>,
     overrides: { cwd?: string; hostId?: string } = {},
   ): number {
     const [row] = app.db
@@ -219,7 +219,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
   describe("GET /api/projects/:id/dock", () => {
     it("merges discovered Docker services under configured dock.json controls", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({ method: "GET", url: `/api/projects/${projectId}/dock` });
@@ -227,8 +227,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(res.json()).toEqual([
         expect.objectContaining({ id: "docker:sanctuary:web", source: "docker" }),
       ]);
-
-      await app.close();
     });
 
     it("a manual dock.json control with the same id overrides the discovered one", async () => {
@@ -249,7 +247,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       );
       discoveredServices = [fixtureService({ workingDir: projectCwd })];
 
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app, { cwd: projectCwd });
 
       const res = await app.inject({ method: "GET", url: `/api/projects/${projectId}/dock` });
@@ -263,7 +261,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       // The manual control must not carry the discovered source/docker fields.
       expect(res.json()[0].source).toBeUndefined();
 
-      await app.close();
       process.env.CRS_CONFIG_DIR = previousConfigDir;
       fs.rmSync(configDir, { recursive: true, force: true });
       fs.rmSync(projectCwd, { recursive: true, force: true });
@@ -271,7 +268,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
 
     it("settings.dock.dockerServices=false suppresses all discovered controls", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const patch = await app.inject({
@@ -290,7 +287,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         url: "/api/settings",
         payload: { dock: { dockerServices: true } },
       });
-      await app.close();
     });
   });
 
@@ -299,7 +295,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       discoveredServices = [fixtureService()];
       pullSucceeds = true;
       latestImageId = "sha256:different000000000000000000000000000000000000000000000000000";
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -313,15 +309,13 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         latestImageId,
         imageRef: "ghcr.io/s3ntin3l8/sanctuary:edge",
       });
-
-      await app.close();
     });
 
     it("reports updateAvailable:false when the image id is unchanged", async () => {
       discoveredServices = [fixtureService()];
       pullSucceeds = true;
       latestImageId = fixtureService().imageId;
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -331,13 +325,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       });
       expect(res.json()).toMatchObject({ updateAvailable: false });
       expect(res.json().reason).toBeUndefined();
-
-      await app.close();
     });
 
     it("returns reason:'build-only' without attempting a pull", async () => {
       discoveredServices = [fixtureService({ buildable: true, pullable: false })];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -347,14 +339,12 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ updateAvailable: false, reason: "build-only" });
-
-      await app.close();
     });
 
     it("returns reason:'pull-failed' (200, not 5xx) when the pull fails", async () => {
       discoveredServices = [fixtureService()];
       pullSucceeds = false;
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -364,13 +354,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ updateAvailable: false, reason: "pull-failed" });
-
-      await app.close();
     });
 
     it("404s for a controlId not owned by this project", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -379,13 +367,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: { controlId: "docker:some-other-project:web" },
       });
       expect(res.statusCode).toBe(404);
-
-      await app.close();
     });
 
     it("400s on a missing controlId rather than 500ing", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -394,13 +380,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: {},
       });
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("404s (a true kill-switch, not just visibility) when dockerServices is off, even for a valid controlId", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
       await app.inject({
         method: "PATCH",
@@ -420,14 +404,13 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         url: "/api/settings",
         payload: { dock: { dockerServices: true } },
       });
-      await app.close();
     });
   });
 
   describe("POST /api/projects/:id/docker/update", () => {
     it("spawns a kind:dock session with the pull+up command and returns an ephemeral control", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -460,8 +443,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
           kind: "dock",
         }),
       ]);
-
-      await app.close();
     });
 
     it("reconstructs the stack's own -f/--env-file flags rather than a bare -p/--project-directory", async () => {
@@ -475,7 +456,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
           envFile: "/home/user/pocket-portfolio-tracker/.env.prod",
         }),
       ];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app, { cwd: "/home/user/pocket-portfolio-tracker" });
 
       const res = await app.inject({
@@ -496,13 +477,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(
         command.match(/--env-file '\/home\/user\/pocket-portfolio-tracker\/\.env\.prod'/g),
       ).toHaveLength(2);
-
-      await app.close();
     });
 
     it("rejects a build-only service", async () => {
       discoveredServices = [fixtureService({ buildable: true, pullable: false })];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -511,8 +490,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: { controlId: "docker:sanctuary:web" },
       });
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     // Issue #1243 — the previously-impossible shape: a service with BOTH a
@@ -522,7 +499,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
     // exclude one another the way they did when both read one boolean.
     it("accepts a service that is both buildable and pullable", async () => {
       discoveredServices = [fixtureService({ buildable: true, pullable: true })];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -531,13 +508,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: { controlId: "docker:sanctuary:web" },
       });
       expect(res.statusCode).toBe(201);
-
-      await app.close();
     });
 
     it("404s for a controlId not owned by this project", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -546,13 +521,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: { controlId: "docker:some-other-project:web" },
       });
       expect(res.statusCode).toBe(404);
-
-      await app.close();
     });
 
     it("400s on a missing controlId rather than 500ing", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -561,13 +534,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: {},
       });
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("404s (a true kill-switch, not just visibility) when dockerServices is off, even for a valid controlId", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
       await app.inject({
         method: "PATCH",
@@ -587,13 +558,12 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         url: "/api/settings",
         payload: { dock: { dockerServices: true } },
       });
-      await app.close();
     });
 
     it("reports willRecreate:true when the on-disk config hash no longer matches the running container's", async () => {
       discoveredServices = [fixtureService({ configHash: "hash-old" })];
       reconstructedHash = "hash-new";
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -604,13 +574,12 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(res.json().willRecreate).toBe(true);
 
       reconstructedHash = "hash-current";
-      await app.close();
     });
 
     it("reports willRecreate:false when the on-disk config hash still matches", async () => {
       discoveredServices = [fixtureService({ configHash: "hash-current" })];
       reconstructedHash = "hash-current";
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -619,14 +588,12 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: { controlId: "docker:sanctuary:web" },
       });
       expect(res.json().willRecreate).toBe(false);
-
-      await app.close();
     });
 
     it("reports willRecreate:null (advisory only, never blocks) when the hash can't be reconstructed", async () => {
       discoveredServices = [fixtureService()];
       reconstructedHash = null;
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -638,7 +605,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(res.json().willRecreate).toBeNull();
 
       reconstructedHash = "hash-current";
-      await app.close();
     });
 
     it("reports willRecreate:null (not a spurious true) when the recorded config-hash label was never set", async () => {
@@ -648,7 +614,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       // as "can't tell," not "yes, will recreate."
       discoveredServices = [fixtureService({ configHash: "" })];
       reconstructedHash = "some-real-hash";
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -660,7 +626,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(res.json().willRecreate).toBeNull();
 
       reconstructedHash = "hash-current";
-      await app.close();
     });
   });
 
@@ -680,7 +645,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         if (flag === "restartSucceeds") restartSucceeds = true;
         if (flag === "stopSucceeds") stopSucceeds = true;
         if (flag === "startSucceeds") startSucceeds = true;
-        const app = await buildApp();
+        const app = await buildTestApp();
         const projectId = await createProject(app);
 
         const { getComposeServices } = await import("../../src/services/docker-service-detect.js");
@@ -694,8 +659,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         expect(res.statusCode).toBe(200);
         expect(res.json()).toEqual({ success: true });
         expect(vi.mocked(getComposeServices)).toHaveBeenCalledWith(true);
-
-        await app.close();
       });
 
       it(`${actionPath}: returns {success:false} without forcing a refresh when the action fails`, async () => {
@@ -703,7 +666,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         if (flag === "restartSucceeds") restartSucceeds = false;
         if (flag === "stopSucceeds") stopSucceeds = false;
         if (flag === "startSucceeds") startSucceeds = false;
-        const app = await buildApp();
+        const app = await buildTestApp();
         const projectId = await createProject(app);
 
         const { getComposeServices } = await import("../../src/services/docker-service-detect.js");
@@ -721,12 +684,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         restartSucceeds = true;
         stopSucceeds = true;
         startSucceeds = true;
-        await app.close();
       });
 
       it(`${actionPath}: 404s for a controlId not owned by this project`, async () => {
         discoveredServices = [fixtureService()];
-        const app = await buildApp();
+        const app = await buildTestApp();
         const projectId = await createProject(app);
 
         const res = await app.inject({
@@ -735,8 +697,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
           payload: { controlId: "docker:some-other-project:web" },
         });
         expect(res.statusCode).toBe(404);
-
-        await app.close();
       });
     }
   });
@@ -751,7 +711,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
     for (const { path: actionPath, idPrefix, titlePrefix } of cases) {
       it(`${actionPath}: spawns a kind:dock session and returns an ephemeral control`, async () => {
         discoveredServices = [fixtureService()];
-        const app = await buildApp();
+        const app = await buildTestApp();
         const projectId = await createProject(app);
 
         const res = await app.inject({
@@ -767,13 +727,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
           title: `${titlePrefix} sanctuary`,
           source: "docker",
         });
-
-        await app.close();
       });
 
       it(`${actionPath}: 404s for a controlId not owned by this project`, async () => {
         discoveredServices = [fixtureService()];
-        const app = await buildApp();
+        const app = await buildTestApp();
         const projectId = await createProject(app);
 
         const res = await app.inject({
@@ -782,8 +740,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
           payload: { controlId: "docker:some-other-project:web" },
         });
         expect(res.statusCode).toBe(404);
-
-        await app.close();
       });
     }
 
@@ -791,7 +747,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       discoveredServices = [
         fixtureService({ configFiles: ["/home/user/sanctuary/docker-compose.yml"] }),
       ];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -803,14 +759,12 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(command).toContain("restart");
       expect(command).not.toContain("up -d");
       expect(command).not.toContain("pull");
-
-      await app.close();
     });
 
     it("apply: command runs `up -d` and reports willRecreate", async () => {
       discoveredServices = [fixtureService({ configHash: "hash-old" })];
       reconstructedHash = "hash-new";
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -824,7 +778,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(body.willRecreate).toBe(true);
 
       reconstructedHash = "hash-current";
-      await app.close();
     });
   });
 
@@ -834,7 +787,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         fixtureService({ buildable: true, pullable: false, configHash: "hash-old" }),
       ];
       reconstructedHash = "hash-new";
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -850,12 +803,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(body.willRecreate).toBe(true);
 
       reconstructedHash = "hash-current";
-      await app.close();
     });
 
     it("rejects a service that has a registry image (use pull-restart instead)", async () => {
       discoveredServices = [fixtureService({ buildable: false, pullable: true })];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -864,13 +816,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: { controlId: "docker:sanctuary:web" },
       });
       expect(res.statusCode).toBe(400);
-
-      await app.close();
     });
 
     it("404s for a controlId not owned by this project", async () => {
       discoveredServices = [fixtureService({ buildable: true, pullable: false })];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -879,8 +829,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: { controlId: "docker:some-other-project:web" },
       });
       expect(res.statusCode).toBe(404);
-
-      await app.close();
     });
 
     // Issue #1243 — the mirror-image guard now reads `buildable`, not the
@@ -891,7 +839,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
     // "independently gated" guarantee).
     it("accepts a service that is both buildable and pullable", async () => {
       discoveredServices = [fixtureService({ buildable: true, pullable: true })];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -900,8 +848,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: { controlId: "docker:sanctuary:web" },
       });
       expect(res.statusCode).toBe(201);
-
-      await app.close();
     });
   });
 
@@ -915,7 +861,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
   describe("stack-wide action session identity (issue #73 follow-up, 5a)", () => {
     it("a second stack action on the SAME compose project reuses the first session rather than starting a concurrent one", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       // Issue #1232 — findActiveStackSession now cross-checks
       // `app.pty.isMasterAliveState` (a three-way, not `isMasterAlive`'s
       // plain boolean), so this stack of tests mocks that instead.
@@ -950,8 +896,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         url: `/api/sessions?projectId=${projectId}&kind=dock`,
       });
       expect(sessionsRes.json()).toHaveLength(1);
-
-      await app.close();
     });
 
     // Issue #1182, integration-level sanity check — the actual regression
@@ -970,7 +914,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
     // test above).
     it("two CONCURRENT stack actions on the same compose project resolve to exactly one created session", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("alive");
       const projectId = await createProject(app);
 
@@ -1002,13 +946,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         url: `/api/sessions?projectId=${projectId}&kind=dock`,
       });
       expect(sessionsRes.json()).toHaveLength(1);
-
-      await app.close();
     });
 
     it("the docker/update route (pull-and-restart) shares the SAME identity as the four stack/* routes", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("alive");
       const projectId = await createProject(app);
 
@@ -1028,8 +970,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       const restartBody = restart.json();
       expect(restartBody.sessionId).toBe(updateBody.sessionId);
       expect(restartBody.reused).toBe(true);
-
-      await app.close();
     });
 
     it("stack actions on DIFFERENT compose projects never block each other", async () => {
@@ -1042,7 +982,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
           workingDir: "/home/user/sanctuary",
         }),
       ];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const web = await app.inject({
@@ -1057,13 +997,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       });
       expect(api.json().reused).toBeUndefined();
       expect(api.json().sessionId).not.toBe(web.json().sessionId);
-
-      await app.close();
     });
 
     it("starts a genuinely new session once the reused one's DB row is no longer active", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const first = await app.inject({
@@ -1086,8 +1024,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       });
       expect(second.json().reused).toBeUndefined();
       expect(second.json().sessionId).not.toBe(firstSessionId);
-
-      await app.close();
     });
 
     it("starts a genuinely new session when the reused one's PROCESS has already died, even if the DB row is still 'active' (Hermes review)", async () => {
@@ -1111,7 +1047,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       // treats "unknown" as live, so this test has to answer with the
       // CONFIRMED-dead variant to still exercise the "starts fresh" branch.
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const isMasterAliveState = vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("alive");
       const projectId = await createProject(app);
 
@@ -1133,8 +1069,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       });
       expect(second.json().reused).toBeUndefined();
       expect(second.json().sessionId).not.toBe(firstSessionId);
-
-      await app.close();
     });
 
     it("never leaks the internal ok:true discriminant onto the wire (Hermes review)", async () => {
@@ -1159,7 +1093,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
           workingDir: "/home/user/sanctuary",
         }),
       ];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       // No willRecreate (restart/stop's own response shape).
@@ -1179,13 +1113,11 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         payload: { controlId: "docker:pocket-dev:api" },
       });
       expect(update.json()).not.toHaveProperty("ok");
-
-      await app.close();
     });
 
     it("the created session is named docker-stack:<composeProject> and name-locked", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -1205,8 +1137,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
           nameLocked: true,
         }),
       ]);
-
-      await app.close();
     });
 
     it("dock log-streaming resize fix, issue #1112 — the ephemeral control carries composeProject as a real field", async () => {
@@ -1218,7 +1148,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       // the first place, so it would land in groupDockerControls'
       // `ungrouped` instead of grouping with its own stack.
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const res = await app.inject({
@@ -1228,8 +1158,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       });
 
       expect(res.json().control).toEqual(expect.objectContaining({ composeProject: "sanctuary" }));
-
-      await app.close();
     });
   });
 
@@ -1249,7 +1177,10 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
   // (session-reconciler.test.ts's own documented fix for the identical
   // gotcha).
   describe("DB-level stack-identity guard, out-of-lock duplicate (issue #1223)", () => {
-    function insertActiveStackRow(app: Awaited<ReturnType<typeof buildApp>>, projectId: number) {
+    function insertActiveStackRow(
+      app: Awaited<ReturnType<typeof buildTestApp>>,
+      projectId: number,
+    ) {
       const [row] = app.db
         .insert(sessions)
         .values({
@@ -1267,7 +1198,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
 
     it("reconciles a stale out-of-lock duplicate: flips it to exited, retries, and starts a NEW session", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       // Simulates a second process (or any caller bypassing withStackLock)
@@ -1309,7 +1240,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(activeStackSessions[0]?.id).toBe(body.sessionId);
 
       expect(isMasterAliveState).toHaveBeenCalled();
-      await app.close();
     });
 
     it("an out-of-lock duplicate whose process is genuinely still alive is reused via the conflict handler, no thrown error", async () => {
@@ -1327,7 +1257,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       // conflict handler's own (second) call answers `"alive"`, confirming
       // the row is genuinely alive after all.
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const staleRow = insertActiveStackRow(app, projectId);
@@ -1366,8 +1296,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         .all()
         .filter((s) => s.name === "docker-stack:sanctuary");
       expect(stackRows).toHaveLength(1);
-
-      await app.close();
     });
 
     // Issue #1232 — a listOwnedScopes timeout (or any other momentary
@@ -1379,7 +1307,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
     // revisits a row once it leaves `status: "active"`.
     it("an unverifiable liveness answer in the conflict handler bails out with a 502, never marks the row exited", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app);
 
       const staleRow = insertActiveStackRow(app, projectId);
@@ -1419,8 +1347,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         .all()
         .filter((s) => s.name === "docker-stack:sanctuary");
       expect(stackRows).toHaveLength(1);
-
-      await app.close();
     });
   });
 
@@ -1432,7 +1358,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
   describe("findActiveStackSession — unverifiable liveness (issue #1232)", () => {
     it("treats an existing active row as reused when its liveness is unverifiable, not as dead", async () => {
       discoveredServices = [fixtureService()];
-      const app = await buildApp();
+      const app = await buildTestApp();
       vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("alive");
       const projectId = await createProject(app);
 
@@ -1463,8 +1389,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         url: `/api/sessions?projectId=${projectId}&kind=dock`,
       });
       expect(sessionsRes.json()).toHaveLength(1);
-
-      await app.close();
     });
   });
 
@@ -1477,6 +1401,9 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       agent.passthrough = true;
       const AGENT_TOKEN = "test-agent-token";
       const agentCwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-docker-agent-repo-"));
+      // onTestFinished runs its callbacks in reverse, so registering the removal
+      // before either buildTestApp() makes it run after both apps are closed.
+      onTestFinished(() => fs.rmSync(agentCwd, { recursive: true, force: true }));
       fs.mkdirSync(path.join(agentCwd, ".crs"));
       fs.writeFileSync(
         path.join(agentCwd, ".crs", "dock.json"),
@@ -1500,7 +1427,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
         process.env[key] = agentEnv[key as keyof typeof agentEnv];
       }
       discoveredServices = [fixtureService({ workingDir: agentCwd })];
-      const agentApp = await buildApp();
+      const agentApp = await buildTestApp();
       for (const key of Object.keys(agentEnv)) {
         if (prevEnv[key] === undefined) delete process.env[key];
         else process.env[key] = prevEnv[key];
@@ -1509,7 +1436,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       const address = agentApp.server.address();
       const agentPort = typeof address === "object" && address ? address.port : 0;
 
-      const app = await buildApp();
+      const app = await buildTestApp();
       const hostRes = await seedHostResponse(app, {
         name: "real-remote",
         baseUrl: `http://127.0.0.1:${agentPort}`,
@@ -1535,9 +1462,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(restart.json()).toEqual({ success: true });
 
       agent.passthrough = false;
-      await app.close();
-      await agentApp.close();
-      fs.rmSync(agentCwd, { recursive: true, force: true });
     });
   });
 });
