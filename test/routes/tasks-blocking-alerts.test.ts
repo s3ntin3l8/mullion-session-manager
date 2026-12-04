@@ -1,11 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterAll, beforeEach, vi } from "vitest";
 import { plainNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import { buildTestApp } from "../helpers/app.js";
 import { createTaskGitRepo, createTaskProject, git } from "../helpers/task-retry-fixture.js";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
+import { GET } from "../helpers/inject.js";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
 
@@ -19,11 +17,8 @@ vi.mock("node:child_process", async (importOriginal) => {
   return mockChildProcessSpawn(actual, { passthrough: ["git"] });
 });
 
-const { closeDb } = await import("../../src/db/client.js");
 const { tasks, integrations } = await import("../../src/db/schema.js");
 const { resetCodeScanningCache } = await import("../../src/services/code-scanning.js");
-
-const tmpDb = path.join(os.tmpdir(), `tasks-blocking-alerts-test-${process.pid}.db`);
 
 type App = Awaited<ReturnType<typeof buildTestApp>>;
 
@@ -104,17 +99,12 @@ describe("GET /api/tasks/:id/blocking-alerts", () => {
       .run();
   }
 
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
-
+  // test/setup.ts gives the file its own database.
   afterAll(() => {
     vi.unstubAllGlobals();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
   });
+
+  const alerts = (id: number, query = "") => GET(app, `/api/tasks/${id}/blocking-alerts${query}`);
 
   beforeEach(async () => {
     app = await buildTestApp();
@@ -154,7 +144,7 @@ describe("GET /api/tasks/:id/blocking-alerts", () => {
 
   it("returns trimmed alert, sliced snippet, ordered priors and canDismiss ok", async () => {
     const id = addTask();
-    const r = await app.inject({ method: "GET", url: `/api/tasks/${id}/blocking-alerts` });
+    const r = await alerts(id);
     expect(r.statusCode).toBe(200);
     const [e] = r.json().alerts;
     expect(e.alert).toEqual({
@@ -215,7 +205,7 @@ describe("GET /api/tasks/:id/blocking-alerts", () => {
             )
           : prev(url))(handler);
     const id = addTask();
-    const r = await app.inject({ method: "GET", url: `/api/tasks/${id}/blocking-alerts` });
+    const r = await alerts(id);
     const [e] = r.json().alerts;
     expect(e.priorDismissals.dismissals).toHaveLength(5);
     expect(e.priorDismissals.otherPathCount).toBe(3);
@@ -224,24 +214,20 @@ describe("GET /api/tasks/:id/blocking-alerts", () => {
 
   it("404s a task that is not blocked-threads, or has no alert number", async () => {
     const a = addTask({ needsHumanReason: "rebase-exhausted" });
-    expect(
-      (await app.inject({ method: "GET", url: `/api/tasks/${a}/blocking-alerts` })).statusCode,
-    ).toBe(404);
+    expect((await alerts(a)).statusCode).toBe(404);
     const b = addTask({
       mergeBlockedThreads: JSON.stringify({
         total: 1,
         threads: [{ author: "someone", alert: null }],
       }),
     });
-    expect(
-      (await app.inject({ method: "GET", url: `/api/tasks/${b}/blocking-alerts` })).statusCode,
-    ).toBe(404);
+    expect((await alerts(b)).statusCode).toBe(404);
     expect(calls).toHaveLength(0);
   });
 
   it("only fetches alert numbers stored on the task", async () => {
     const id = addTask();
-    await app.inject({ method: "GET", url: `/api/tasks/${id}/blocking-alerts?n=99` });
+    await alerts(id, "?n=99");
     expect(calls.some((c) => /alerts\/99/.test(c.url))).toBe(false);
     expect(calls.some((c) => /alerts\/7\b/.test(c.url))).toBe(true);
   });
@@ -258,7 +244,7 @@ describe("GET /api/tasks/:id/blocking-alerts", () => {
     });
     const prev = handler;
     handler = (url) => (url.includes("/alerts/8") ? res(500, {}) : prev(url));
-    const r = await app.inject({ method: "GET", url: `/api/tasks/${id}/blocking-alerts` });
+    const r = await alerts(id);
     expect(r.statusCode).toBe(200);
     const [a, b] = r.json().alerts;
     expect(a.alert.rule.id).toBe("js/path-injection");
@@ -270,7 +256,7 @@ describe("GET /api/tasks/:id/blocking-alerts", () => {
   it("canDismiss: no account token", async () => {
     app.db.delete(integrations).run();
     const id = addTask();
-    const r = await app.inject({ method: "GET", url: `/api/tasks/${id}/blocking-alerts` });
+    const r = await alerts(id);
     expect(r.json().alerts[0].canDismiss).toEqual({
       ok: false,
       reason: "Connect a GitHub account in Settings to dismiss alerts.",
@@ -281,7 +267,7 @@ describe("GET /api/tasks/:id/blocking-alerts", () => {
   it("canDismiss: classic scopes lacking repo/security_events", async () => {
     connect("read:user,gist");
     const id = addTask();
-    const r = await app.inject({ method: "GET", url: `/api/tasks/${id}/blocking-alerts` });
+    const r = await alerts(id);
     const c = r.json().alerts[0].canDismiss;
     expect(c.ok).toBe(false);
     expect(c.reason).toContain("security_events");
@@ -290,17 +276,17 @@ describe("GET /api/tasks/:id/blocking-alerts", () => {
   it("canDismiss: security_events alone is enough; empty scopes (fine-grained PAT) is unknown → ok", async () => {
     connect("security_events");
     const id = addTask();
-    let r = await app.inject({ method: "GET", url: `/api/tasks/${id}/blocking-alerts` });
+    let r = await alerts(id);
     expect(r.json().alerts[0].canDismiss).toEqual({ ok: true });
     connect(null, "pat");
-    r = await app.inject({ method: "GET", url: `/api/tasks/${id}/blocking-alerts` });
+    r = await alerts(id);
     expect(r.json().alerts[0].canDismiss).toEqual({ ok: true });
   });
 
   it("canDismiss: the alert GET being forbidden", async () => {
     const id = addTask();
     handler = () => res(403, { message: "Resource not accessible" });
-    const r = await app.inject({ method: "GET", url: `/api/tasks/${id}/blocking-alerts` });
+    const r = await alerts(id);
     const [e] = r.json().alerts;
     expect(e.error).toBeTruthy();
     expect(e.canDismiss).toEqual({
@@ -312,7 +298,7 @@ describe("GET /api/tasks/:id/blocking-alerts", () => {
 
   it("leaves the row untouched", async () => {
     const id = addTask();
-    await app.inject({ method: "GET", url: `/api/tasks/${id}/blocking-alerts` });
+    await alerts(id);
     const [row] = app.db.select().from(tasks).where(eq(tasks.id, id)).all();
     expect(row.needsHumanReason).toBe("blocked-threads");
   });

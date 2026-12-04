@@ -16,12 +16,12 @@
 //
 // It lives in its own file because tasks.test.ts is pinned by the
 // max-file-lines ratchet and must not grow.
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
+import { describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
+import { createTaskProject } from "../helpers/tasks-routes-harness.js";
+import { GET } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 
 vi.mock("node-pty", () => ({
   spawn: vi.fn(() => ({
@@ -50,38 +50,13 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
 const { tasks } = await import("../../src/db/schema.js");
 
-const tmpDb = path.join(os.tmpdir(), `tasks-retry-host-id-test-${process.pid}.db`);
-
 describe("tasks.retryHostId on the GET paths (#3194)", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
-
-  afterAll(async () => {
-    await closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-  });
-
   it("exposes retryHostId on GET /api/tasks and GET /api/tasks/:id", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
 
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "demo-retry-host",
-        cwd: "/tmp/demo-retry-host",
-      },
-    });
-    const projectId = project.json().id;
+    const projectId = await createTaskProject(app, "/tmp/demo-retry-host", "demo-retry-host");
 
     const [row] = app.db
       .insert(tasks)
@@ -95,13 +70,11 @@ describe("tasks.retryHostId on the GET paths (#3194)", () => {
       .returning({ id: tasks.id })
       .all();
 
-    const listRes = await app.inject({ method: "GET", url: "/api/tasks" });
+    const listRes = await GET(app, "/api/tasks");
     const listed = (listRes.json() as { id: number }[]).find((t) => t.id === row.id);
     expect(listed).toMatchObject({ retryHostId: "macbook-host-id" });
 
-    const singleRes = await app.inject({ method: "GET", url: `/api/tasks/${row.id}` });
+    const singleRes = await GET(app, `/api/tasks/${row.id}`);
     expect(singleRes.json()).toMatchObject({ retryHostId: "macbook-host-id" });
-
-    await app.close();
   });
 });

@@ -10,51 +10,53 @@ import {
   createGitRepo,
   createGitRepoWithRemote,
   connectPat,
+  createTaskProject,
+  insertTaskRow,
+  readTaskRow,
+  createSessionId,
+  stubResolveBackend,
   setupTasksRouteTestLifecycle,
+  type TestApp,
 } from "../helpers/tasks-routes-harness.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { spawn as childProcessSpawn } from "node:child_process";
-import { tasks } from "../../src/db/schema.js";
+import { tasks, sessions } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { GET, POST, PATCH } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());
 
-const { buildApp } = await import("../../src/app.js");
+type TaskValues = Parameters<typeof insertTaskRow>[1];
 
 describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
   setupTasksRouteTestLifecycle("tasks-approve-reject-route-test");
 
-  async function createProjectAndReviewingTask(app: Awaited<ReturnType<typeof buildApp>>) {
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "approve-reject-p",
-        cwd: "/tmp/approve-reject",
-      },
-    });
-    const projectId = project.json().id;
-    const { tasks } = await import("../../src/db/schema.js");
-    const [row] = app.db
-      .insert(tasks)
-      .values({ projectId, title: "under review", status: "reviewing" })
-      .returning()
-      .all();
-    return row;
+  async function createProjectAndReviewingTask(app: TestApp) {
+    const projectId = await createTaskProject(app, "/tmp/approve-reject", "approve-reject-p");
+    return insertTaskRow(app, { projectId, title: "under review", status: "reviewing" });
+  }
+
+  const approve = (app: TestApp, id: number, query = "") =>
+    POST(app, `/api/tasks/${id}/approve${query}`);
+  const reject = (app: TestApp, id: number, payload: object) =>
+    POST(app, `/api/tasks/${id}/reject`, payload);
+  const taskJson = async (app: TestApp, id: number) => (await GET(app, `/api/tasks/${id}`)).json();
+
+  async function appWithReviewingTask() {
+    const app = await buildTestApp();
+    return { app, task: await createProjectAndReviewingTask(app) };
   }
 
   it("POST /api/tasks/:id/approve transitions reviewing -> done and records the promoted PR's url", async () => {
-    const app = await buildApp();
-    const task = await createProjectAndReviewingTask(app);
+    const { app, task } = await appWithReviewingTask();
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
+    const res = await approve(app, task.id);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       status: "done",
@@ -62,59 +64,42 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     });
     expect(res.json().completedAt).not.toBeNull();
     expect(taskPromoteMocks.promoteTaskToPR).toHaveBeenCalledTimes(1);
-
-    await app.close();
   });
 
   it("POST /api/tasks/:id/approve leaves mergeRequestedAt null when the project's mergeOnApprove is off (default)", async () => {
-    const app = await buildApp();
-    const task = await createProjectAndReviewingTask(app);
+    const { app, task } = await appWithReviewingTask();
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
+    const res = await approve(app, task.id);
     expect(res.statusCode).toBe(200);
     expect(res.json().mergeRequestedAt).toBeNull();
-
-    await app.close();
   });
 
   it("POST /api/tasks/:id/approve sets mergeRequestedAt when the project's mergeOnApprove is on", async () => {
-    const app = await buildApp();
-    const task = await createProjectAndReviewingTask(app);
-    await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${task.projectId}`,
-      payload: { mergeOnApprove: true },
-    });
+    const { app, task } = await appWithReviewingTask();
+    await PATCH(app, `/api/projects/${task.projectId}`, { mergeOnApprove: true });
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
+    const res = await approve(app, task.id);
     expect(res.statusCode).toBe(200);
     expect(res.json().mergeRequestedAt).not.toBeNull();
-
-    await app.close();
   });
 
   it("POST /api/tasks/:id/approve leaves the task in reviewing (409, no local write) when promotion fails", async () => {
-    const app = await buildApp();
-    const task = await createProjectAndReviewingTask(app);
+    const { app, task } = await appWithReviewingTask();
     taskPromoteMocks.promoteTaskToPR.mockResolvedValue({
       ok: false,
       reason: "dirty-tree",
       detail: "Worktree has uncommitted changes",
     });
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
+    const res = await approve(app, task.id);
     expect(res.statusCode).toBe(409);
     expect(res.json().message).toContain("uncommitted changes");
 
-    const check = await app.inject({ method: "GET", url: `/api/tasks/${task.id}` });
-    expect(check.json()).toMatchObject({ status: "reviewing", prUrl: null });
-
-    await app.close();
+    expect(await taskJson(app, task.id)).toMatchObject({ status: "reviewing", prUrl: null });
   });
 
   it("POST /api/tasks/:id/approve maps a held workflow change to a 409 with a machine-readable code", async () => {
-    const app = await buildApp();
-    const task = await createProjectAndReviewingTask(app);
+    const { app, task } = await appWithReviewingTask();
     taskPromoteMocks.promoteTaskToPR.mockResolvedValue({
       ok: false,
       reason: "workflow-approval-required",
@@ -122,55 +107,40 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
         "This branch changes .github/workflows/ci.yml — approve the workflow change to push it",
     });
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
+    const res = await approve(app, task.id);
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({
       code: "workflow-approval-required",
       message: expect.stringContaining("ci.yml"),
     });
-    const check = await app.inject({ method: "GET", url: `/api/tasks/${task.id}` });
-    expect(check.json().status).toBe("reviewing");
-
-    await app.close();
+    expect((await taskJson(app, task.id)).status).toBe("reviewing");
   });
 
   describe("POST /api/tasks/:id/approve-workflow-change", () => {
     const SHA = "a".repeat(40);
-    const post = (app: Awaited<ReturnType<typeof buildApp>>, id: number, body: unknown) =>
-      app.inject({
-        method: "POST",
-        url: `/api/tasks/${id}/approve-workflow-change`,
-        payload: body as object,
-      });
+    const post = (app: TestApp, id: number, body: unknown) =>
+      POST(app, `/api/tasks/${id}/approve-workflow-change`, body as object);
 
     it("rejects a body whose sha is not a full commit id", async () => {
-      const app = await buildApp();
-      const task = await createProjectAndReviewingTask(app);
+      const { app, task } = await appWithReviewingTask();
       expect((await post(app, task.id, { sha: "abc" })).statusCode).toBe(400);
       expect((await post(app, task.id, {})).statusCode).toBe(400);
-      await app.close();
     });
 
     it("404s for an unknown task", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       expect((await post(app, 999999, { sha: SHA })).statusCode).toBe(404);
-      await app.close();
     });
 
     it("409s when no workflow change is waiting", async () => {
-      const app = await buildApp();
-      const task = await createProjectAndReviewingTask(app);
+      const { app, task } = await appWithReviewingTask();
       const res = await post(app, task.id, { sha: SHA });
       expect(res.statusCode).toBe(409);
       expect(res.json().message).toContain("No workflow change");
-      await app.close();
     });
 
     it("approves the head commit the operator was shown, and refuses once the branch moves", async () => {
-      const app = await buildApp();
-      const task = await createProjectAndReviewingTask(app);
-      const { tasks } = await import("../../src/db/schema.js");
-      const { eq } = await import("drizzle-orm");
+      const { app, task } = await appWithReviewingTask();
 
       const wt = fs.mkdtempSync(path.join(os.tmpdir(), "approve-wf-wt-"));
       git(wt, ["init", "-b", "main"]);
@@ -202,63 +172,48 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
       const ok = await post(app, task.id, { sha: head });
       expect(ok.statusCode).toBe(200);
       expect(ok.json()).toEqual({ ok: true, sha: head });
-      const row = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
+      const row = await readTaskRow(app, task.id);
       expect(row.workflowApprovedSha).toBe(head);
       expect(row.workflowChange).toBeNull();
 
       fs.rmSync(wt, { recursive: true, force: true });
-      await app.close();
     });
   });
 
-  it("POST /api/tasks/:id/approve maps push-failed to a 502, task stays reviewing", async () => {
-    const app = await buildApp();
-    const task = await createProjectAndReviewingTask(app);
-    taskPromoteMocks.promoteTaskToPR.mockResolvedValue({
-      ok: false,
-      reason: "push-failed",
-      detail: "git push exited 128",
-    });
+  for (const [title, reason, expectedStatus, detail] of [
+    [
+      "POST /api/tasks/:id/approve maps push-failed to a 502, task stays reviewing",
+      "push-failed",
+      502,
+      "git push exited 128",
+    ],
+    ...(
+      [
+        ["no-worktree", 502],
+        ["no-token", 400],
+        ["no-repo", 502],
+        ["pr-create-failed", 502],
+        ["remote-not-supported", 501],
+      ] as const
+    ).map(([reason, status]): [string, string, number, string] => [
+      `POST /api/tasks/:id/approve maps promotion reason ${reason} to HTTP ${status}`,
+      reason,
+      status,
+      `stub: ${reason}`,
+    ]),
+  ] satisfies [string, string, number, string][]) {
+    it(title, async () => {
+      const { app, task } = await appWithReviewingTask();
+      taskPromoteMocks.promoteTaskToPR.mockResolvedValue({ ok: false, reason, detail });
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
-    expect(res.statusCode).toBe(502);
-
-    const check = await app.inject({ method: "GET", url: `/api/tasks/${task.id}` });
-    expect(check.json().status).toBe("reviewing");
-
-    await app.close();
-  });
-
-  it.each([
-    ["no-worktree", 502],
-    ["no-token", 400],
-    ["no-repo", 502],
-    ["pr-create-failed", 502],
-    ["remote-not-supported", 501],
-  ] as const)(
-    "POST /api/tasks/:id/approve maps promotion reason %s to HTTP %i",
-    async (reason, expectedStatus) => {
-      const app = await buildApp();
-      const task = await createProjectAndReviewingTask(app);
-      taskPromoteMocks.promoteTaskToPR.mockResolvedValue({
-        ok: false,
-        reason,
-        detail: `stub: ${reason}`,
-      });
-
-      const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
+      const res = await approve(app, task.id);
       expect(res.statusCode).toBe(expectedStatus);
-
-      const check = await app.inject({ method: "GET", url: `/api/tasks/${task.id}` });
-      expect(check.json().status).toBe("reviewing");
-
-      await app.close();
-    },
-  );
+      expect((await taskJson(app, task.id)).status).toBe("reviewing");
+    });
+  }
 
   it("POST /api/tasks/:id/approve 409s and surfaces the PR url when the task left reviewing between promotion succeeding and the local write", async () => {
-    const app = await buildApp();
-    const task = await createProjectAndReviewingTask(app);
+    const { app, task } = await appWithReviewingTask();
     taskPromoteMocks.promoteTaskToPR.mockImplementation(async () => {
       // Simulates a concurrent reject landing after promoteTaskToPR
       // already pushed + opened a real PR but before this handler's own
@@ -272,41 +227,47 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
       return { ok: true, prUrl: "https://github.com/test-owner/test-repo/pull/2", prNumber: 2 };
     });
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
+    const res = await approve(app, task.id);
 
     expect(res.statusCode).toBe(409);
     expect(res.json().message).toContain("https://github.com/test-owner/test-repo/pull/2");
-
-    const check = await app.inject({ method: "GET", url: `/api/tasks/${task.id}` });
-    expect(check.json().status).toBe("in_progress");
-
-    await app.close();
+    expect((await taskJson(app, task.id)).status).toBe("in_progress");
   });
 
   it("POST /api/tasks/:id/approve 409s on a task not in reviewing", async () => {
-    const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "not-reviewing-p",
-        cwd: "/tmp/not-reviewing",
-      },
-    });
-    const { tasks } = await import("../../src/db/schema.js");
-    const [row] = app.db
-      .insert(tasks)
-      .values({ projectId: project.json().id, title: "still backlog", status: "backlog" })
-      .returning()
-      .all();
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/not-reviewing", "not-reviewing-p");
+    const row = await insertTaskRow(app, { projectId, title: "still backlog", status: "backlog" });
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${row.id}/approve` });
-    expect(res.statusCode).toBe(409);
-
-    await app.close();
+    expect((await approve(app, row.id)).statusCode).toBe(409);
   });
+
+  // The tracking-epic tests below share one setup: a GitHub-linked reviewing
+  // task in a project with an acme/<repo> remote, a stubbed PAT, and a spied
+  // createComment.
+  async function epicTask(
+    repo: string,
+    token: string,
+    name: string,
+    values: Omit<TaskValues, "projectId" | "htmlUrl" | "status"> & { issueNumber: number },
+    commentUrl = "x",
+  ) {
+    const cwd = createGitRepoWithRemote("acme", repo);
+    const app = await buildTestApp();
+    await connectPat(app, token);
+    const projectId = await createTaskProject(app, cwd, name);
+    const task = await insertTaskRow(app, {
+      projectId,
+      htmlUrl: `https://github.com/acme/${repo}/issues/${values.issueNumber}`,
+      status: "reviewing",
+      ...values,
+    });
+    const githubWrite = await import("../../src/services/github-write.js");
+    const createCommentSpy = vi
+      .spyOn(githubWrite, "createComment")
+      .mockResolvedValue({ id: 1, htmlUrl: commentUrl });
+    return { app, task, createCommentSpy };
+  }
 
   // #1020 — advisory-only tracking-epic guard. A tracking epic
   // (subIssueTotal > 0) with outstanding OPEN children (total - completed
@@ -316,37 +277,15 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
   // to (the route returns 409, the UI confirms, and the second call uses
   // ?force=true to bypass the warning).
   it("POST /api/tasks/:id/approve 409s with a tracking-epic warning when the underlying issue is a tracking epic with open sub-issues, and posts a heads-up comment on the issue", async () => {
-    const cwd = createGitRepoWithRemote("acme", "widgets-1020-warn");
-    const app = await buildApp();
-    await connectPat(app, "ghp_1020_warn");
-    const projectId = (
-      await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, createDir: true, name: "epic-warn-p", cwd },
-      })
-    ).json().id;
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        issueNumber: 1020,
-        title: "Big epic",
-        htmlUrl: "https://github.com/acme/widgets-1020-warn/issues/1020",
-        status: "reviewing",
-        subIssueTotal: 5,
-        subIssueCompleted: 2,
-      })
-      .returning()
-      .all();
+    const { app, task, createCommentSpy } = await epicTask(
+      "widgets-1020-warn",
+      "ghp_1020_warn",
+      "epic-warn-p",
+      { issueNumber: 1020, title: "Big epic", subIssueTotal: 5, subIssueCompleted: 2 },
+      "https://github.com/acme/widgets-1020-warn/issues/1020#issuecomment-1",
+    );
 
-    const githubWrite = await import("../../src/services/github-write.js");
-    const createCommentSpy = vi.spyOn(githubWrite, "createComment").mockResolvedValue({
-      id: 1,
-      htmlUrl: "https://github.com/acme/widgets-1020-warn/issues/1020#issuecomment-1",
-    });
-
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
+    const res = await approve(app, task.id);
 
     expect(res.statusCode).toBe(409);
     const body = res.json();
@@ -360,47 +299,23 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     expect(commentArgs[4]).toMatch(/3 open/);
     expect(taskPromoteMocks.promoteTaskToPR).not.toHaveBeenCalled();
     // Task stayed in reviewing.
-    const check = await app.inject({ method: "GET", url: `/api/tasks/${task.id}` });
-    expect(check.json().status).toBe("reviewing");
-
-    createCommentSpy.mockRestore();
-    await app.close();
+    expect((await taskJson(app, task.id)).status).toBe("reviewing");
   });
 
   it("POST /api/tasks/:id/approve?force=true proceeds with the close when the human confirms despite the tracking-epic warning", async () => {
-    const cwd = createGitRepoWithRemote("acme", "widgets-1020-force");
-    const app = await buildApp();
-    await connectPat(app, "ghp_1020_force");
-    const projectId = (
-      await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, createDir: true, name: "epic-force-p", cwd },
-      })
-    ).json().id;
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
+    const { app, task, createCommentSpy } = await epicTask(
+      "widgets-1020-force",
+      "ghp_1020_force",
+      "epic-force-p",
+      {
         issueNumber: 1021,
         title: "Big epic (force-confirmed)",
-        htmlUrl: "https://github.com/acme/widgets-1020-force/issues/1021",
-        status: "reviewing",
         subIssueTotal: 5,
         subIssueCompleted: 2,
-      })
-      .returning()
-      .all();
+      },
+    );
 
-    const githubWrite = await import("../../src/services/github-write.js");
-    const createCommentSpy = vi
-      .spyOn(githubWrite, "createComment")
-      .mockResolvedValue({ id: 1, htmlUrl: "x" });
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/tasks/${task.id}/approve?force=true`,
-    });
+    const res = await approve(app, task.id, "?force=true");
 
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe("done");
@@ -409,127 +324,61 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     // prompt a confirmation, and the human just confirmed. A second
     // comment would just clutter the issue.
     expect(createCommentSpy).not.toHaveBeenCalled();
-
-    createCommentSpy.mockRestore();
-    await app.close();
   });
 
-  it("POST /api/tasks/:id/approve does not warn when subIssueTotal is zero (a leaf task)", async () => {
-    const cwd = createGitRepoWithRemote("acme", "widgets-1020-leaf");
-    const app = await buildApp();
-    await connectPat(app, "ghp_1020_leaf");
-    const projectId = (
-      await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, createDir: true, name: "epic-leaf-p", cwd },
-      })
-    ).json().id;
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        issueNumber: 1022,
-        title: "Leaf task",
-        htmlUrl: "https://github.com/acme/widgets-1020-leaf/issues/1022",
-        status: "reviewing",
-        subIssueTotal: 0,
-        subIssueCompleted: 0,
-      })
-      .returning()
-      .all();
-
-    const githubWrite = await import("../../src/services/github-write.js");
-    const createCommentSpy = vi
-      .spyOn(githubWrite, "createComment")
-      .mockResolvedValue({ id: 1, htmlUrl: "x" });
-
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
-
-    expect(res.statusCode).toBe(200);
-    expect(taskPromoteMocks.promoteTaskToPR).toHaveBeenCalledTimes(1);
-    expect(createCommentSpy).not.toHaveBeenCalled();
-
-    createCommentSpy.mockRestore();
-    await app.close();
-  });
-
-  it("POST /api/tasks/:id/approve treats null subIssueTotal as 0 (untracked legacy row)", async () => {
-    const cwd = createGitRepoWithRemote("acme", "widgets-1020-null");
-    const app = await buildApp();
-    await connectPat(app, "ghp_1020_null");
-    const projectId = (
-      await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, createDir: true, name: "epic-null-p", cwd },
-      })
-    ).json().id;
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
+  for (const [title, slug, values] of [
+    [
+      "POST /api/tasks/:id/approve does not warn when subIssueTotal is zero (a leaf task)",
+      "leaf",
+      { issueNumber: 1022, title: "Leaf task", subIssueTotal: 0, subIssueCompleted: 0 },
+    ],
+    [
+      "POST /api/tasks/:id/approve treats null subIssueTotal as 0 (untracked legacy row)",
+      "null",
+      {
         issueNumber: 1023,
         title: "Legacy task with no sub-issue counts",
-        htmlUrl: "https://github.com/acme/widgets-1020-null/issues/1023",
-        status: "reviewing",
         subIssueTotal: null,
         subIssueCompleted: null,
-      })
-      .returning()
-      .all();
+      },
+    ],
+  ] as const) {
+    it(title, async () => {
+      const { app, task, createCommentSpy } = await epicTask(
+        `widgets-1020-${slug}`,
+        `ghp_1020_${slug}`,
+        `epic-${slug}-p`,
+        values,
+      );
 
-    const githubWrite = await import("../../src/services/github-write.js");
-    const createCommentSpy = vi
-      .spyOn(githubWrite, "createComment")
-      .mockResolvedValue({ id: 1, htmlUrl: "x" });
-
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
-
-    expect(res.statusCode).toBe(200);
-    expect(taskPromoteMocks.promoteTaskToPR).toHaveBeenCalledTimes(1);
-    expect(createCommentSpy).not.toHaveBeenCalled();
-
-    createCommentSpy.mockRestore();
-    await app.close();
-  });
+      expect((await approve(app, task.id)).statusCode).toBe(200);
+      expect(taskPromoteMocks.promoteTaskToPR).toHaveBeenCalledTimes(1);
+      expect(createCommentSpy).not.toHaveBeenCalled();
+    });
+  }
 
   it("POST /api/tasks/:id/reject transitions reviewing -> in_progress and records feedback", async () => {
-    const app = await buildApp();
-    const task = await createProjectAndReviewingTask(app);
+    const { app, task } = await appWithReviewingTask();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/tasks/${task.id}/reject`,
-      payload: { feedback: "needs another pass" },
-    });
+    const res = await reject(app, task.id, { feedback: "needs another pass" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       status: "in_progress",
       failureReason: "needs another pass",
     });
-
-    await app.close();
   });
 
   it("POST /api/tasks/:id/reject works with no feedback", async () => {
-    const app = await buildApp();
-    const task = await createProjectAndReviewingTask(app);
+    const { app, task } = await appWithReviewingTask();
 
     // An empty object, not an entirely absent body — the schema declares
     // a body shape (albeit with no required properties), and Fastify's
     // validator expects some JSON body to validate against when a route
     // declares one, same as every other optional-fields PATCH/POST body
     // in this file.
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/tasks/${task.id}/reject`,
-      payload: {},
-    });
+    const res = await reject(app, task.id, {});
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ status: "in_progress" });
-
-    await app.close();
   });
 
   // Issue #1038 — Reject is the escape hatch a capped, genuinely
@@ -537,37 +386,18 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
   // same write, or the board would keep claiming "needs a human" on a
   // task a human has, in fact, just acted on.
   it("POST /api/tasks/:id/reject clears a stale cap-announced marker", async () => {
-    const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "reject-clears-cap-p",
-        cwd: "/tmp",
-      },
+    const app = await buildTestApp();
+    const row = await insertTaskRow(app, {
+      projectId: await createTaskProject(app, "/tmp", "reject-clears-cap-p"),
+      title: "capped and announced",
+      status: "reviewing",
+      autoReturnRounds: 2,
+      autoReturnCapAnnouncedAt: new Date(),
+      needsHumanReason: "ci-unfixable",
+      ciHoldNote: "test-merge — dependency-audit fails on base",
     });
-    const { tasks } = await import("../../src/db/schema.js");
-    const [row] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "capped and announced",
-        status: "reviewing",
-        autoReturnRounds: 2,
-        autoReturnCapAnnouncedAt: new Date(),
-        needsHumanReason: "ci-unfixable",
-        ciHoldNote: "test-merge — dependency-audit fails on base",
-      })
-      .returning()
-      .all();
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/tasks/${row.id}/reject`,
-      payload: {},
-    });
+    const res = await reject(app, row.id, {});
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       status: "in_progress",
@@ -575,8 +405,6 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
       needsHumanReason: null,
       ciHoldNote: null,
     });
-
-    await app.close();
   });
 
   // Independent review, PR #480 — before this, approve/reject had NO
@@ -587,23 +415,16 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
   it("403s approve when Task Master is disabled (independent review, PR #480)", async () => {
     process.env.MULLION_TASK_MASTER_ENABLED = "false";
     try {
-      const app = await buildApp();
-      const task = await createProjectAndReviewingTask(app);
+      const { app, task } = await appWithReviewingTask();
 
-      const approve = await app.inject({
-        method: "POST",
-        url: `/api/tasks/${task.id}/approve`,
-      });
-      expect(approve.statusCode).toBe(403);
+      expect((await approve(app, task.id)).statusCode).toBe(403);
       expect(taskPromoteMocks.promoteTaskToPR).not.toHaveBeenCalled();
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
+      const listed = await GET(app, "/api/tasks");
       const stillReviewing = (listed.json() as { id: number; status: string }[]).find(
         (t) => t.id === task.id,
       );
       expect(stillReviewing?.status).toBe("reviewing");
-
-      await app.close();
     } finally {
       process.env.MULLION_TASK_MASTER_ENABLED = "true";
     }
@@ -612,86 +433,59 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
   it("still resolves a reviewing task via reject when Task Master is disabled — the escape hatch from a stranded reviewing task (Hermes review, PR #480, fourth pass)", async () => {
     process.env.MULLION_TASK_MASTER_ENABLED = "false";
     try {
-      const app = await buildApp();
-      const task = await createProjectAndReviewingTask(app);
+      const { app, task } = await appWithReviewingTask();
 
-      const reject = await app.inject({
-        method: "POST",
-        url: `/api/tasks/${task.id}/reject`,
-        payload: { feedback: "needs another pass" },
-      });
-      expect(reject.statusCode).toBe(200);
-      expect(reject.json()).toMatchObject({
+      const res = await reject(app, task.id, { feedback: "needs another pass" });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
         status: "in_progress",
         failureReason: "needs another pass",
       });
-
-      await app.close();
     } finally {
       process.env.MULLION_TASK_MASTER_ENABLED = "true";
     }
   });
 
   it("404s for an unknown task on both approve and reject", async () => {
-    const app = await buildApp();
-    const approve = await app.inject({ method: "POST", url: "/api/tasks/999999/approve" });
-    const reject = await app.inject({
-      method: "POST",
-      url: "/api/tasks/999999/reject",
-      payload: {},
-    });
-    expect(approve.statusCode).toBe(404);
-    expect(reject.statusCode).toBe(404);
-    await app.close();
+    const app = await buildTestApp();
+    const approved = await approve(app, 999999);
+    const rejected = await reject(app, 999999, {});
+    expect(approved.statusCode).toBe(404);
+    expect(rejected.statusCode).toBe(404);
   });
 
-  it("POST /api/tasks/:id/reject re-seeds a fresh session in the same worktree when the previous session already exited", async () => {
-    const app = await buildApp();
+  // A git-repo project whose previous session (running `command`) already
+  // exited — the starting point of every local reject-reseed test below.
+  async function projectWithExitedSession(name: string, command: string) {
+    const app = await buildTestApp();
     const cwd = createGitRepo();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "reject-reseed-p", cwd },
-    });
-    const projectId = project.json().id;
-
-    const sessionRes = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash" },
-    });
-    const oldSessionId = sessionRes.json().id;
-    const { sessions } = await import("../../src/db/schema.js");
-    const { eq } = await import("drizzle-orm");
+    const projectId = await createTaskProject(app, cwd, name);
+    const oldSessionId = await createSessionId(app, { projectId, command });
     app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, oldSessionId)).run();
+    return { app, cwd, projectId, oldSessionId };
+  }
 
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "under review",
-        status: "reviewing",
-        sessionId: oldSessionId,
-        worktreePath: cwd,
-        branchName: "main",
-        agentCommand: "bash",
-      })
-      .returning()
-      .all();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/tasks/${task.id}/reject`,
-      payload: { feedback: "please fix the tests" },
+  it("POST /api/tasks/:id/reject re-seeds a fresh session in the same worktree when the previous session already exited", async () => {
+    const { app, cwd, projectId, oldSessionId } = await projectWithExitedSession(
+      "reject-reseed-p",
+      "bash",
+    );
+    const task = await insertTaskRow(app, {
+      projectId,
+      title: "under review",
+      status: "reviewing",
+      sessionId: oldSessionId,
+      worktreePath: cwd,
+      branchName: "main",
+      agentCommand: "bash",
     });
+
+    const res = await reject(app, task.id, { feedback: "please fix the tests" });
 
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe("in_progress");
     expect(res.json().sessionId).not.toBe(oldSessionId);
     expect(res.json().sessionId).not.toBeNull();
-
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("re-seeds with the worker preamble and the task spec, and never states a stale budget deadline", async () => {
@@ -702,47 +496,25 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     // call site (routes/tasks.ts), the one place where branchName and
     // worktreePath are two independently-typed strings a future edit
     // could silently swap.
-    const app = await buildApp();
-    const cwd = createGitRepo();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "reject-reseed-content-p", cwd },
-    });
-    const projectId = project.json().id;
-
-    const sessionRes = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "claude" },
-    });
-    const oldSessionId = sessionRes.json().id;
-    const { sessions } = await import("../../src/db/schema.js");
-    const { eq } = await import("drizzle-orm");
-    app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, oldSessionId)).run();
+    const { app, cwd, projectId, oldSessionId } = await projectWithExitedSession(
+      "reject-reseed-content-p",
+      "claude",
+    );
 
     const staleClaimedAt = new Date(Date.now() - 200 * 60_000);
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "under review",
-        body: "the widget explodes",
-        status: "reviewing",
-        sessionId: oldSessionId,
-        worktreePath: cwd,
-        branchName: "mullion/task-reject-content",
-        agentCommand: "claude",
-        claimedAt: staleClaimedAt,
-      })
-      .returning()
-      .all();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/tasks/${task.id}/reject`,
-      payload: { feedback: "please fix the tests" },
+    const task = await insertTaskRow(app, {
+      projectId,
+      title: "under review",
+      body: "the widget explodes",
+      status: "reviewing",
+      sessionId: oldSessionId,
+      worktreePath: cwd,
+      branchName: "mullion/task-reject-content",
+      agentCommand: "claude",
+      claimedAt: staleClaimedAt,
     });
+
+    const res = await reject(app, task.id, { feedback: "please fix the tests" });
 
     expect(res.statusCode).toBe(200);
     expect(res.json().sessionId).not.toBe(oldSessionId);
@@ -762,7 +534,7 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     // claimedAt was reset rather than left stale.
     expect(spawnedArg).toMatch(/Budget: \d+ minutes/);
 
-    const [reloaded] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+    const reloaded = await readTaskRow(app, task.id);
     // The regression this test guards: reject moves reviewing ->
     // in_progress, which re-enters the reconciler's budget-enforced pool
     // (task-reconciler.ts measures the deadline from claimedAt). Leaving
@@ -771,9 +543,6 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     // in review, while the prompt above claims a fresh window.
     expect(reloaded.claimedAt).not.toBeNull();
     expect(reloaded.claimedAt!.getTime()).toBeGreaterThan(staleClaimedAt.getTime());
-
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("POST /api/tasks/:id/reject fails the task explicitly when the re-seed spawn fails (issue #987)", async () => {
@@ -787,64 +556,27 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     // forever (issue #987), so this now fails the task explicitly instead,
     // 200ing with the OLD (unreseeded) sessionId left in place as an
     // honest record of which session actually ran.
-    const app = await buildApp();
-    const cwd = createGitRepo();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "reject-spawn-fail-p", cwd },
-    });
-    const projectId = project.json().id;
-
+    //
     // The initial (source) session must actually spawn for real — only
     // installed AFTER it exists does the mock start failing `spawn`, or
     // it would break session creation itself, not just the re-seed.
-    const sessionRes = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "claude" },
+    const { app, cwd, projectId, oldSessionId } = await projectWithExitedSession(
+      "reject-spawn-fail-p",
+      "claude",
+    );
+    await stubResolveBackend({ spawn: () => Promise.reject(new Error("host unreachable")) });
+
+    const task = await insertTaskRow(app, {
+      projectId,
+      title: "under review",
+      status: "reviewing",
+      sessionId: oldSessionId,
+      worktreePath: cwd,
+      branchName: "main",
+      agentCommand: "claude",
     });
-    const oldSessionId = sessionRes.json().id;
-    const { sessions } = await import("../../src/db/schema.js");
-    const { eq } = await import("drizzle-orm");
-    app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, oldSessionId)).run();
 
-    const sessionBackendModule = await import("../../src/services/session-backend.js");
-    const realResolveBackend = sessionBackendModule.resolveBackend;
-    const resolveBackendSpy = vi
-      .spyOn(sessionBackendModule, "resolveBackend")
-      .mockImplementation((appArg, hostId) => {
-        const real = realResolveBackend(appArg, hostId);
-        return new Proxy(real, {
-          get(target, prop, receiver) {
-            if (prop === "spawn") {
-              return () => Promise.reject(new Error("host unreachable"));
-            }
-            const value = Reflect.get(target, prop, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        });
-      });
-
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "under review",
-        status: "reviewing",
-        sessionId: oldSessionId,
-        worktreePath: cwd,
-        branchName: "main",
-        agentCommand: "claude",
-      })
-      .returning()
-      .all();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/tasks/${task.id}/reject`,
-      payload: { feedback: "please fix the tests" },
-    });
+    const res = await reject(app, task.id, { feedback: "please fix the tests" });
 
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe("failed");
@@ -852,10 +584,6 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     // Re-seed spawn failed — the OLD sessionId is left in place, not
     // silently nulled or 500ing the whole reject request.
     expect(res.json().sessionId).toBe(oldSessionId);
-
-    resolveBackendSpy.mockRestore();
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   // Independent post-Hermes review, PR #538 — the reject-flow re-seed
@@ -866,34 +594,13 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
   // adapter supports it locally.
   it("does not trust seedDelivered:true for a remote host that never confirms the re-seed prompt was applied (version skew)", async () => {
     const sessionBackendModule = await import("../../src/services/session-backend.js");
+    // Every other member is fakeSessionBackend's inert default.
     const fakeBackend = fakeSessionBackend({
-      spawn: vi.fn().mockResolvedValue({}),
-      liveStatus: vi.fn().mockResolvedValue({}),
-      liveness: vi.fn().mockResolvedValue({}),
-      compareWorktreePaths: vi.fn().mockResolvedValue([]),
-      terminate: vi.fn().mockResolvedValue(undefined),
-      getScrollback: vi.fn().mockResolvedValue(Buffer.alloc(0)),
-      getRenderedScrollback: vi.fn().mockResolvedValue(""),
-      getTranscript: vi.fn().mockResolvedValue({ ok: false, status: 404, error: "not running" }),
-      uploadImage: vi.fn().mockResolvedValue({ path: "/remote/upload" }),
-      resolveReviewGate: vi.fn().mockResolvedValue(false),
       acknowledgeAttention: vi.fn().mockResolvedValue(true),
-      prompt: vi.fn().mockResolvedValue({ ok: true, outputOffset: 0 }),
-      waitOutput: vi.fn().mockResolvedValue({ notRunning: true }),
-      createWorktree: vi.fn().mockResolvedValue(null),
-      checkoutBranchWorktree: vi.fn().mockResolvedValue(null),
-      resumeTaskWorktree: vi.fn().mockResolvedValue(null),
-      stashSeed: vi.fn().mockResolvedValue(undefined),
-      resolvePendingPromote: vi.fn().mockResolvedValue(false),
-      removeWorktreeIfClean: vi.fn().mockResolvedValue({ removed: false, reason: "not-a-repo" }),
-      pruneWorktrees: vi.fn().mockResolvedValue({ removed: [], skipped: [] }),
-      clearOrphanedTaskWorktree: vi.fn().mockResolvedValue({ cleared: true }),
     });
-    const resolveBackendSpy = vi
-      .spyOn(sessionBackendModule, "resolveBackend")
-      .mockReturnValue(fakeBackend);
+    vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue(fakeBackend);
 
-    const app = await buildApp();
+    const app = await buildTestApp();
     const warnSpy = vi.spyOn(app.log, "warn");
 
     const host = await seedHostResponse(app, {
@@ -902,41 +609,33 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
       token: "t",
     });
     const hostId = host.json().id as string;
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "reject-skew-p", cwd: "/remote/project", hostId },
+    const project = await POST(app, "/api/projects", {
+      allowDuplicate: true,
+      name: "reject-skew-p",
+      cwd: "/remote/project",
+      hostId,
     });
     const projectId = project.json().id;
 
     // A real (FK-valid) but non-"active" prior session — reseedIfSessionExited
     // only checks its status, never spawns through it directly.
-    const { sessions } = await import("../../src/db/schema.js");
     const [oldSession] = app.db
       .insert(sessions)
       .values({ projectId, command: "claude", status: "exited" })
       .returning()
       .all();
 
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "under review",
-        status: "reviewing",
-        sessionId: oldSession.id,
-        worktreePath: "/remote/project/.mullion-worktrees/mullion-task-x",
-        branchName: "mullion/task-x",
-        agentCommand: "claude",
-      })
-      .returning()
-      .all();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/tasks/${task.id}/reject`,
-      payload: { feedback: "please fix the tests" },
+    const task = await insertTaskRow(app, {
+      projectId,
+      title: "under review",
+      status: "reviewing",
+      sessionId: oldSession.id,
+      worktreePath: "/remote/project/.mullion-worktrees/mullion-task-x",
+      branchName: "mullion/task-x",
+      agentCommand: "claude",
     });
+
+    const res = await reject(app, task.id, { feedback: "please fix the tests" });
 
     expect(res.statusCode).toBe(200);
     expect(res.json().sessionId).not.toBeNull();
@@ -948,54 +647,25 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
       expect.objectContaining({ taskId: task.id, hostId }),
       expect.stringContaining("possible version skew"),
     );
-
-    resolveBackendSpy.mockRestore();
-    await app.close();
   });
 
   it("POST /api/tasks/:id/approve cleans up the worktree once promotion succeeds (6.8/#283), but not when it fails", async () => {
-    const sessionBackendModule = await import("../../src/services/session-backend.js");
-    const realResolveBackend = sessionBackendModule.resolveBackend;
     const removeWorktreeIfCleanMock = vi.fn().mockResolvedValue({ removed: true });
-    const resolveBackendSpy = vi
-      .spyOn(sessionBackendModule, "resolveBackend")
-      .mockImplementation((appArg, hostId) => {
-        const real = realResolveBackend(appArg, hostId);
-        return new Proxy(real, {
-          get(target, prop, receiver) {
-            if (prop === "removeWorktreeIfClean") return removeWorktreeIfCleanMock;
-            const value = Reflect.get(target, prop, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        });
-      });
+    await stubResolveBackend({ removeWorktreeIfClean: removeWorktreeIfCleanMock });
 
-    const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "approve-cleanup-p",
-        cwd: "/tmp/approve-cleanup",
-      },
-    });
-    const projectId = project.json().id;
-    const [task] = app.db
-      .insert(tasks)
-      .values({
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/approve-cleanup", "approve-cleanup-p");
+    const reviewing = (n: number, title: string) =>
+      insertTaskRow(app, {
         projectId,
-        title: "under review",
+        title,
         status: "reviewing",
-        worktreePath: "/tmp/approve-cleanup/.mullion-worktrees/mullion-task-1",
-        branchName: "mullion/task-1",
-      })
-      .returning()
-      .all();
+        worktreePath: `/tmp/approve-cleanup/.mullion-worktrees/mullion-task-${n}`,
+        branchName: `mullion/task-${n}`,
+      });
+    const task = await reviewing(1, "under review");
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
-    expect(res.statusCode).toBe(200);
+    expect((await approve(app, task.id)).statusCode).toBe(200);
     expect(removeWorktreeIfCleanMock).toHaveBeenCalledWith(
       "/tmp/approve-cleanup/.mullion-worktrees/mullion-task-1",
       "/tmp/approve-cleanup",
@@ -1007,22 +677,8 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
       reason: "dirty-tree",
       detail: "x",
     });
-    const [task2] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "under review 2",
-        status: "reviewing",
-        worktreePath: "/tmp/approve-cleanup/.mullion-worktrees/mullion-task-2",
-        branchName: "mullion/task-2",
-      })
-      .returning()
-      .all();
-    const failedRes = await app.inject({ method: "POST", url: `/api/tasks/${task2.id}/approve` });
-    expect(failedRes.statusCode).toBe(409);
+    const task2 = await reviewing(2, "under review 2");
+    expect((await approve(app, task2.id)).statusCode).toBe(409);
     expect(removeWorktreeIfCleanMock).not.toHaveBeenCalled();
-
-    resolveBackendSpy.mockRestore();
-    await app.close();
   });
 });

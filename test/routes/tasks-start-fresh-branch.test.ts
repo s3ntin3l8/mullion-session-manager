@@ -21,6 +21,9 @@ import { execFileSync } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
 import { gitEnv } from "../../src/services/git-env.js";
+import { createTaskProject, type TestApp } from "../helpers/tasks-routes-harness.js";
+import { POST } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 
 vi.mock("node-pty", () => ({
   spawn: vi.fn(() => ({
@@ -49,15 +52,12 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
 }));
 
-const { buildApp } = await import("../../src/app.js");
-const { closeDb, getDb } = await import("../../src/db/client.js");
+const { getDb } = await import("../../src/db/client.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
 const { deriveTaskBranchName, deriveWorktreePath } =
   await import("../../src/services/git-worktree.js");
 const { tasks, projects, sessions } = await import("../../src/db/schema.js");
-
-const tmpDb = path.join(os.tmpdir(), `tasks-start-fresh-branch-test-${process.pid}.db`);
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnv() });
@@ -89,16 +89,11 @@ function branchTipSubject(cwd: string, branch: string): string {
 
 describe("a 'Start fresh' claim does not collide with the branch it abandoned (#3229)", () => {
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
     process.env.MULLION_TASK_MAX_CONCURRENT = "5";
   });
 
-  afterAll(async () => {
-    await closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
+  afterAll(() => {
     delete process.env.MULLION_TASK_MASTER_ENABLED;
     delete process.env.MULLION_TASK_MAX_CONCURRENT;
   });
@@ -114,19 +109,8 @@ describe("a 'Start fresh' claim does not collide with the branch it abandoned (#
     getDb().delete(projects).run();
   });
 
-  async function createProject(app: Awaited<ReturnType<typeof buildApp>>, cwd: string) {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "start-fresh-p", cwd },
-    });
-    return res.json().id as number;
-  }
-
-  function getTask(app: Awaited<ReturnType<typeof buildApp>>, taskId: number) {
-    const [row] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
-    return row;
-  }
+  const getTask = (app: TestApp, taskId: number) =>
+    app.db.select().from(tasks).where(eq(tasks.id, taskId)).all()[0];
 
   async function waitFor(predicate: () => boolean, { timeoutMs = 10000 } = {}): Promise<void> {
     const deadline = Date.now() + timeoutMs;
@@ -142,9 +126,9 @@ describe("a 'Start fresh' claim does not collide with the branch it abandoned (#
    * offered against.
    */
   async function setupWaitingRetry() {
-    const app = await buildApp();
+    const app = (await buildTestApp()) as TestApp;
     const cwd = createGitRepo();
-    const projectId = await createProject(app, cwd);
+    const projectId = await createTaskProject(app, cwd, "start-fresh-p");
     const [task] = app.db
       .insert(tasks)
       .values({
@@ -183,10 +167,7 @@ describe("a 'Start fresh' claim does not collide with the branch it abandoned (#
   it("claims on a branch of its own, and leaves the abandoned branch (and its commits) alone", async () => {
     const { app, cwd, task, abandoned } = await setupWaitingRetry();
     try {
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/tasks/${task.id}/start-fresh`,
-      });
+      const res = await POST(app, `/api/tasks/${task.id}/start-fresh`);
       expect(res.statusCode).toBe(202);
 
       // The abandoned branch is recorded on the ROW, not only in the
@@ -216,7 +197,6 @@ describe("a 'Start fresh' claim does not collide with the branch it abandoned (#
       expect(fs.existsSync(deriveWorktreePath(cwd, row.branchName as string))).toBe(true);
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     }
   });
 
@@ -231,10 +211,7 @@ describe("a 'Start fresh' claim does not collide with the branch it abandoned (#
       expect(fs.existsSync(worktreePath)).toBe(false);
       expect(branchExists(cwd, abandoned)).toBe(true);
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/tasks/${task.id}/start-fresh`,
-      });
+      const res = await POST(app, `/api/tasks/${task.id}/start-fresh`);
       expect(res.statusCode).toBe(202);
 
       await dispatchQueuedTasks(app);
@@ -248,7 +225,6 @@ describe("a 'Start fresh' claim does not collide with the branch it abandoned (#
       expect(branchTipSubject(cwd, abandoned)).toBe("worker work");
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     }
   });
 });

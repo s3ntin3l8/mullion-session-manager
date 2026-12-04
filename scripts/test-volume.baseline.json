@@ -46,13 +46,6 @@
       "note": "1056 test code lines across 3 suites against a 218-line route module (1250 before #3734's first pass deduplicated them); #3734 tracks bringing this family back into balance."
     },
     {
-      "dir": "src/routes",
-      "stem": "tasks",
-      "prodCode": 1188,
-      "testCode": 6775,
-      "note": "6775 test code lines across 25 suites against a 1188-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "frontend/src",
       "stem": "BrowserHandoff",
       "prodCode": 28,

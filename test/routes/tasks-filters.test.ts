@@ -4,114 +4,77 @@ import {
   mockChildProcessFactory,
   mockTaskPromoteFactory,
   setupTasksRouteTestLifecycle,
+  createTaskProject,
 } from "../helpers/tasks-routes-harness.js";
+import { tasks, sessions } from "../../src/db/schema.js";
+import { GET, PATCH, POST } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());
 
-const { buildApp } = await import("../../src/app.js");
+type App = Awaited<ReturnType<typeof buildTestApp>>;
+type TaskInsert = typeof tasks.$inferInsert;
+
+const insertTask = (app: App, values: TaskInsert) =>
+  app.db.insert(tasks).values(values).returning().all()[0];
+const getTask = (app: App, id: number) => GET(app, `/api/tasks/${id}`);
+async function listedApprovalState(app: App, taskId: number) {
+  const list = await GET(app, "/api/tasks");
+  return list.json().find((t: { id: number }) => t.id === taskId).approvalState;
+}
 
 describe("GET /api/tasks filters (6.2/#215)", () => {
   setupTasksRouteTestLifecycle("tasks-filters-route-test");
 
   it("filters by status", async () => {
-    const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "filter-status-p",
-        cwd: "/tmp/filter-status",
-      },
-    });
-    const projectId = project.json().id;
-    const { tasks } = await import("../../src/db/schema.js");
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/filter-status", "filter-status-p");
     app.db.insert(tasks).values({ projectId, title: "a", status: "backlog" }).run();
     app.db.insert(tasks).values({ projectId, title: "b", status: "ready" }).run();
 
-    const res = await app.inject({ method: "GET", url: "/api/tasks?status=ready" });
+    const res = await GET(app, "/api/tasks?status=ready");
     expect(res.statusCode).toBe(200);
     const rows = res.json() as { projectId: number; status: string }[];
     expect(rows.filter((t) => t.projectId === projectId)).toHaveLength(1);
     expect(rows.every((t) => t.status === "ready")).toBe(true);
-
-    await app.close();
   });
 
   it("filters by projectId", async () => {
-    const app = await buildApp();
-    const projectA = (
-      await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "filter-project-a",
-          cwd: "/tmp/filter-project-a",
-        },
-      })
-    ).json().id;
-    const projectB = (
-      await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "filter-project-b",
-          cwd: "/tmp/filter-project-b",
-        },
-      })
-    ).json().id;
-    const { tasks } = await import("../../src/db/schema.js");
+    const app = await buildTestApp();
+    const projectA = await createTaskProject(app, "/tmp/filter-project-a", "filter-project-a");
+    const projectB = await createTaskProject(app, "/tmp/filter-project-b", "filter-project-b");
     app.db.insert(tasks).values({ projectId: projectA, title: "a" }).run();
     app.db.insert(tasks).values({ projectId: projectB, title: "b" }).run();
 
-    const res = await app.inject({ method: "GET", url: `/api/tasks?projectId=${projectA}` });
+    const res = await GET(app, `/api/tasks?projectId=${projectA}`);
     expect(res.statusCode).toBe(200);
     const rows = res.json() as { projectId: number; title: string }[];
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ projectId: projectA, title: "a" });
-
-    await app.close();
   });
 
   it("400s on an invalid status filter value", async () => {
-    const app = await buildApp();
-    const res = await app.inject({ method: "GET", url: "/api/tasks?status=not-a-status" });
+    const app = await buildTestApp();
+    const res = await GET(app, "/api/tasks?status=not-a-status");
     expect(res.statusCode).toBe(400);
-    await app.close();
   });
 
   it("GET /api/tasks/:id returns a single task", async () => {
-    const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "get-one-p", cwd: "/tmp/get-one" },
-    });
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/tasks",
-      payload: { projectId: project.json().id, title: "single" },
-    });
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/get-one", "get-one-p");
+    const created = await POST(app, "/api/tasks", { projectId: projectId, title: "single" });
 
-    const res = await app.inject({ method: "GET", url: `/api/tasks/${created.json().id}` });
+    const res = await GET(app, `/api/tasks/${created.json().id}`);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ title: "single" });
-
-    await app.close();
   });
 
   it("GET /api/tasks/:id 404s for an unknown id", async () => {
-    const app = await buildApp();
-    const res = await app.inject({ method: "GET", url: "/api/tasks/999999" });
+    const app = await buildTestApp();
+    const res = await GET(app, "/api/tasks/999999");
     expect(res.statusCode).toBe(404);
-    await app.close();
   });
 
   // Hermes review, PR #818 — TASK_ROW_COLUMNS (this file) previously
@@ -125,33 +88,19 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
   // the GET read path. Covers both GET /api/tasks and GET /api/tasks/:id
   // so a future TASK_ROW_COLUMNS edit can't silently drop them again.
   it("GET /api/tasks and GET /api/tasks/:id include mergeRequestedAt/mergeError/releaseRequestedAt/releaseError", async () => {
-    const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "row-columns-p",
-        cwd: "/tmp/row-columns",
-      },
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/row-columns", "row-columns-p");
+    const row = insertTask(app, {
+      projectId: projectId,
+      title: "row-columns",
+      status: "done",
+      mergeRequestedAt: new Date(),
+      mergeError: "conflicts with main",
+      releaseRequestedAt: new Date(),
+      releaseError: "no open release-please PR yet",
     });
-    const { tasks } = await import("../../src/db/schema.js");
-    const [row] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "row-columns",
-        status: "done",
-        mergeRequestedAt: new Date(),
-        mergeError: "conflicts with main",
-        releaseRequestedAt: new Date(),
-        releaseError: "no open release-please PR yet",
-      })
-      .returning()
-      .all();
 
-    const listRes = await app.inject({ method: "GET", url: "/api/tasks" });
+    const listRes = await GET(app, "/api/tasks");
     const listed = (
       listRes.json() as Array<{
         id: number;
@@ -166,13 +115,11 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
     expect(listed?.mergeRequestedAt).not.toBeNull();
     expect(listed?.releaseRequestedAt).not.toBeNull();
 
-    const detailRes = await app.inject({ method: "GET", url: `/api/tasks/${row.id}` });
+    const detailRes = await getTask(app, row.id);
     expect(detailRes.json()).toMatchObject({
       mergeError: "conflicts with main",
       releaseError: "no open release-please PR yet",
     });
-
-    await app.close();
   });
 
   // #761 — prTitle was written by task-reconciler.ts and read by
@@ -181,39 +128,23 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
   // Deliberately reads the GET path, not a POST/insert's own row, since
   // TASK_ROW_COLUMNS is what a `.returning()` bypasses entirely.
   it("GET /api/tasks and GET /api/tasks/:id include prTitle", async () => {
-    const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "pr-title-p",
-        cwd: "/tmp/pr-title-columns",
-      },
-    });
-    const { tasks } = await import("../../src/db/schema.js");
-    const [row] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "pr-title-columns",
-        status: "reviewing",
-        prTitle: "fix(tasks): stop it exploding on Tuesdays",
-      })
-      .returning()
-      .all();
-
-    const listRes = await app.inject({ method: "GET", url: "/api/tasks" });
-    const listed = (listRes.json() as Array<{ id: number }>).find((t) => t.id === row.id);
-    expect(listed).toMatchObject({ prTitle: "fix(tasks): stop it exploding on Tuesdays" });
-
-    const detailRes = await app.inject({ method: "GET", url: `/api/tasks/${row.id}` });
-    expect(detailRes.json()).toMatchObject({
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/pr-title-columns", "pr-title-p");
+    const row = insertTask(app, {
+      projectId: projectId,
+      title: "pr-title-columns",
+      status: "reviewing",
       prTitle: "fix(tasks): stop it exploding on Tuesdays",
     });
 
-    await app.close();
+    const listRes = await GET(app, "/api/tasks");
+    const listed = (listRes.json() as Array<{ id: number }>).find((t) => t.id === row.id);
+    expect(listed).toMatchObject({ prTitle: "fix(tasks): stop it exploding on Tuesdays" });
+
+    const detailRes = await getTask(app, row.id);
+    expect(detailRes.json()).toMatchObject({
+      prTitle: "fix(tasks): stop it exploding on Tuesdays",
+    });
   });
 
   // #2234 — withApprovalState (routes/tasks.ts): an approving verdict whose
@@ -238,49 +169,30 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
       // resolveTaskMasterConfig reads the env at request time; the describe
       // block's default is on (top-level beforeAll), so restore it after.
       if (opts.taskMasterEnabled === false) process.env.MULLION_TASK_MASTER_ENABLED = "false";
-      const app = await buildApp();
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "approval-state",
-          cwd: "/tmp/approval-state",
-        },
-      });
-      const projectId = res.json().id as number;
-      await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${projectId}`,
-        payload: { autoApprove: opts.autoApprove },
-      });
-      const { tasks, sessions } = await import("../../src/db/schema.js");
+      const app = await buildTestApp();
+      const projectId = await createTaskProject(app, "/tmp/approval-state", "approval-state");
+      await PATCH(app, `/api/projects/${projectId}`, { autoApprove: opts.autoApprove });
       const [session] = app.db
         .insert(sessions)
         .values({ projectId, command: "claude", status: "exited" })
         .returning()
         .all();
       const withReview = opts.withReviewSession !== false;
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "t",
-          status: opts.status ?? "reviewing",
-          reviewSessionId: withReview ? session.id : null,
-          reviewFindingsIngestedSessionId: opts.ingested && withReview ? session.id : null,
-          lastReviewVerdict: opts.verdict,
-          prNumber: opts.prNumber === undefined ? 12 : opts.prNumber,
-          rebaseStartedAt: opts.rebaseStartedAt ?? null,
-          rebaseAttempts: opts.rebaseStartedAt ? 1 : 0,
-          worktreePath: opts.worktreePath === undefined ? "/tmp/wt-x" : opts.worktreePath,
-          reviewAgent: opts.reviewAgent === undefined ? "claude" : opts.reviewAgent,
-          reviewRunId: opts.reviewRunId ?? null,
-          lastReviewUnfinished: opts.lastReviewUnfinished ?? null,
-        })
-        .returning()
-        .all();
+      const row = insertTask(app, {
+        projectId,
+        title: "t",
+        status: opts.status ?? "reviewing",
+        reviewSessionId: withReview ? session.id : null,
+        reviewFindingsIngestedSessionId: opts.ingested && withReview ? session.id : null,
+        lastReviewVerdict: opts.verdict,
+        prNumber: opts.prNumber === undefined ? 12 : opts.prNumber,
+        rebaseStartedAt: opts.rebaseStartedAt ?? null,
+        rebaseAttempts: opts.rebaseStartedAt ? 1 : 0,
+        worktreePath: opts.worktreePath === undefined ? "/tmp/wt-x" : opts.worktreePath,
+        reviewAgent: opts.reviewAgent === undefined ? "claude" : opts.reviewAgent,
+        reviewRunId: opts.reviewRunId ?? null,
+        lastReviewUnfinished: opts.lastReviewUnfinished ?? null,
+      });
       return { app, taskId: row.id };
     }
 
@@ -296,9 +208,8 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         withReviewSession: false,
         reviewRunId: id,
       });
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
+      const res = await getTask(app, taskId);
       expect(res.json().reviewRunUnsent).toBe(want);
-      await app.close();
     });
 
     it("reports reviewPhase=rebasing with a re-review time after an auto-rebase cleared the review", async () => {
@@ -311,7 +222,7 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         withReviewSession: false,
         rebaseStartedAt: started,
       });
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
+      const res = await getTask(app, taskId);
       const body = res.json();
       expect(body.approvalState).toBeNull();
       expect(body.reviewPhase).toBe("rebasing");
@@ -321,7 +232,6 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
       // reviewer-resolution input does not.
       expect(body.rebaseStartedAt).toBe(started.toISOString());
       expect(body).not.toHaveProperty("projectDefaultReviewAgent");
-      await app.close();
     });
 
     it("reports no-reviewer when no review agent resolves, and nothing when Task Master is off", async () => {
@@ -332,10 +242,7 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         withReviewSession: false,
         reviewAgent: "none",
       });
-      const res = await noReviewer.app.inject({
-        method: "GET",
-        url: `/api/tasks/${noReviewer.taskId}`,
-      });
+      const res = await getTask(noReviewer.app, noReviewer.taskId);
       expect(res.json()).toMatchObject({ reviewPhase: "no-reviewer", reReviewAt: null });
       await noReviewer.app.close();
 
@@ -347,9 +254,8 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
           withReviewSession: false,
           taskMasterEnabled: false,
         });
-        const offRes = await off.app.inject({ method: "GET", url: `/api/tasks/${off.taskId}` });
+        const offRes = await getTask(off.app, off.taskId);
         expect(offRes.json().reviewPhase).toBeNull();
-        await off.app.close();
       } finally {
         process.env.MULLION_TASK_MASTER_ENABLED = "true";
       }
@@ -362,9 +268,8 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         ingested: false,
         withReviewSession: false,
       });
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
+      const res = await getTask(app, taskId);
       expect(res.json()).toMatchObject({ reviewPhase: "awaiting-review", reReviewAt: null });
-      await app.close();
     });
 
     it("is awaiting-human for an ingested approving verdict on a manual-approve project", async () => {
@@ -373,14 +278,10 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         verdict: "approved-with-suggestions",
         ingested: true,
       });
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
+      const res = await getTask(app, taskId);
       expect(res.json().approvalState).toBe("awaiting-human");
       expect(res.json()).not.toHaveProperty("projectAutoApprove");
-      const list = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect(list.json().find((t: { id: number }) => t.id === taskId).approvalState).toBe(
-        "awaiting-human",
-      );
-      await app.close();
+      expect(await listedApprovalState(app, taskId)).toBe("awaiting-human");
     });
 
     it("is auto-pending when the project auto-approves", async () => {
@@ -389,10 +290,9 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         verdict: "approved",
         ingested: true,
       });
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
+      const res = await getTask(app, taskId);
       expect(res.json().approvalState).toBe("auto-pending");
       expect(res.json()).not.toHaveProperty("lastReviewUnfinished");
-      await app.close();
     });
 
     it("is awaiting-human, not auto-pending, when the approving review did not finish (#3348)", async () => {
@@ -402,15 +302,11 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         ingested: true,
         lastReviewUnfinished: true,
       });
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
+      const res = await getTask(app, taskId);
       expect(res.json().approvalState).toBe("awaiting-human");
       expect(res.json()).not.toHaveProperty("lastReviewUnfinished");
       expect(res.json()).not.toHaveProperty("projectAutoApprove");
-      const list = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect(list.json().find((t: { id: number }) => t.id === taskId).approvalState).toBe(
-        "awaiting-human",
-      );
-      await app.close();
+      expect(await listedApprovalState(app, taskId)).toBe("awaiting-human");
     });
 
     it("is awaiting-human, not auto-pending, when the sweep can't act: no PR yet", async () => {
@@ -420,9 +316,8 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         ingested: true,
         prNumber: null,
       });
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
+      const res = await getTask(app, taskId);
       expect(res.json().approvalState).toBe("awaiting-human");
-      await app.close();
     });
 
     it("is awaiting-human, not auto-pending, when Task Master is off", async () => {
@@ -433,13 +328,9 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
           ingested: true,
           taskMasterEnabled: false,
         });
-        const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
+        const res = await getTask(app, taskId);
         expect(res.json().approvalState).toBe("awaiting-human");
-        const list = await app.inject({ method: "GET", url: "/api/tasks" });
-        expect(list.json().find((t: { id: number }) => t.id === taskId).approvalState).toBe(
-          "awaiting-human",
-        );
-        await app.close();
+        expect(await listedApprovalState(app, taskId)).toBe("awaiting-human");
       } finally {
         process.env.MULLION_TASK_MASTER_ENABLED = "true";
       }
@@ -451,15 +342,10 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         verdict: "approved",
         ingested: true,
       });
-      const res = await app.inject({
-        method: "PATCH",
-        url: `/api/tasks/${taskId}`,
-        payload: { boardOrder: 3 },
-      });
+      const res = await PATCH(app, `/api/tasks/${taskId}`, { boardOrder: 3 });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ approvalState: "awaiting-human", boardOrder: 3 });
       expect(res.json()).not.toHaveProperty("projectAutoApprove");
-      await app.close();
     });
 
     it.each([
@@ -478,9 +364,8 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
           status,
           withReviewSession,
         });
-        const res = await app.inject({ method: "GET", url: `/api/tasks/${taskId}` });
+        const res = await getTask(app, taskId);
         expect(res.json().approvalState).toBeNull();
-        await app.close();
       },
     );
   });
@@ -491,133 +376,47 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
   // wants Conventional Commits titles, a PR exists, and the title that
   // would actually be used isn't Conventional-Commits-shaped.
   describe("prTitleFallback", () => {
-    async function projectWithFlag(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      cwd: string,
-      conventionalCommitTitles: boolean,
-    ) {
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, createDir: true, name: cwd, cwd: `/tmp/${cwd}` },
+    const UNCONVENTIONAL = "[T2-7b] OTG: fail stage on BLAKE3 mismatch";
+    const PR_URL = "https://github.com/o/r/pull/1";
+    for (const c of [
+      {
+        title: "is true when the flag is on, a PR is open, and neither title is conventional",
+        ...{ cwd: "pr-title-fallback-true", flag: true, taskTitle: UNCONVENTIONAL },
+        ...{ status: "reviewing", prUrl: PR_URL, prTitle: null, want: true },
+      },
+      {
+        title: "is false when the issue title is already conventional, even with prTitle null",
+        ...{ cwd: "pr-title-fallback-issue-ok", flag: true },
+        taskTitle: "fix(tasks): stop it exploding on Tuesdays",
+        ...{ status: "reviewing", prUrl: PR_URL, prTitle: null, want: false },
+      },
+      {
+        title: "is false when the worker supplied a usable prTitle",
+        ...{ cwd: "pr-title-fallback-worker-ok", flag: true, taskTitle: UNCONVENTIONAL },
+        ...{ status: "reviewing", prUrl: PR_URL, want: false },
+        prTitle: "fix(sync): fail the stage on a BLAKE3 mismatch",
+      },
+      {
+        title: "is false when the project has the flag off",
+        ...{ cwd: "pr-title-fallback-flag-off", flag: false, taskTitle: UNCONVENTIONAL },
+        ...{ status: "reviewing", prUrl: PR_URL, prTitle: null, want: false },
+      },
+      {
+        title: "is false when no PR has been opened yet",
+        ...{ cwd: "pr-title-fallback-no-pr", flag: true, taskTitle: UNCONVENTIONAL },
+        ...{ status: "in_progress", prUrl: null, prTitle: null, want: false },
+      },
+    ] as const) {
+      it(c.title, async () => {
+        const app = await buildTestApp();
+        const projectId = await createTaskProject(app, `/tmp/${c.cwd}`, c.cwd);
+        await PATCH(app, `/api/projects/${projectId}`, { conventionalCommitTitles: c.flag });
+        const { status, prUrl, prTitle } = c;
+        const row = insertTask(app, { projectId, title: c.taskTitle, status, prUrl, prTitle });
+
+        const res = await getTask(app, row.id);
+        expect(res.json()).toMatchObject({ prTitleFallback: c.want });
       });
-      const projectId = res.json().id as number;
-      await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${projectId}`,
-        payload: { conventionalCommitTitles },
-      });
-      return projectId;
     }
-
-    it("is true when the flag is on, a PR is open, and neither title is conventional", async () => {
-      const app = await buildApp();
-      const projectId = await projectWithFlag(app, "pr-title-fallback-true", true);
-      const { tasks } = await import("../../src/db/schema.js");
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "[T2-7b] OTG: fail stage on BLAKE3 mismatch",
-          status: "reviewing",
-          prUrl: "https://github.com/o/r/pull/1",
-          prTitle: null,
-        })
-        .returning()
-        .all();
-
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${row.id}` });
-      expect(res.json()).toMatchObject({ prTitleFallback: true });
-
-      await app.close();
-    });
-
-    it("is false when the issue title is already conventional, even with prTitle null", async () => {
-      const app = await buildApp();
-      const projectId = await projectWithFlag(app, "pr-title-fallback-issue-ok", true);
-      const { tasks } = await import("../../src/db/schema.js");
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "fix(tasks): stop it exploding on Tuesdays",
-          status: "reviewing",
-          prUrl: "https://github.com/o/r/pull/1",
-          prTitle: null,
-        })
-        .returning()
-        .all();
-
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${row.id}` });
-      expect(res.json()).toMatchObject({ prTitleFallback: false });
-
-      await app.close();
-    });
-
-    it("is false when the worker supplied a usable prTitle", async () => {
-      const app = await buildApp();
-      const projectId = await projectWithFlag(app, "pr-title-fallback-worker-ok", true);
-      const { tasks } = await import("../../src/db/schema.js");
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "[T2-7b] OTG: fail stage on BLAKE3 mismatch",
-          status: "reviewing",
-          prUrl: "https://github.com/o/r/pull/1",
-          prTitle: "fix(sync): fail the stage on a BLAKE3 mismatch",
-        })
-        .returning()
-        .all();
-
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${row.id}` });
-      expect(res.json()).toMatchObject({ prTitleFallback: false });
-
-      await app.close();
-    });
-
-    it("is false when the project has the flag off", async () => {
-      const app = await buildApp();
-      const projectId = await projectWithFlag(app, "pr-title-fallback-flag-off", false);
-      const { tasks } = await import("../../src/db/schema.js");
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "[T2-7b] OTG: fail stage on BLAKE3 mismatch",
-          status: "reviewing",
-          prUrl: "https://github.com/o/r/pull/1",
-          prTitle: null,
-        })
-        .returning()
-        .all();
-
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${row.id}` });
-      expect(res.json()).toMatchObject({ prTitleFallback: false });
-
-      await app.close();
-    });
-
-    it("is false when no PR has been opened yet", async () => {
-      const app = await buildApp();
-      const projectId = await projectWithFlag(app, "pr-title-fallback-no-pr", true);
-      const { tasks } = await import("../../src/db/schema.js");
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "[T2-7b] OTG: fail stage on BLAKE3 mismatch",
-          status: "in_progress",
-          prUrl: null,
-          prTitle: null,
-        })
-        .returning()
-        .all();
-
-      const res = await app.inject({ method: "GET", url: `/api/tasks/${row.id}` });
-      expect(res.json()).toMatchObject({ prTitleFallback: false });
-
-      await app.close();
-    });
   });
 });
