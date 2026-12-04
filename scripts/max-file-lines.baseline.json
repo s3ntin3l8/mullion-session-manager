@@ -44,7 +44,7 @@
     "test/routes/project-setup.test.ts": 386,
     "test/scripts/install.test.ts": 296,
     "test/services/remote-host-client.test.ts": 97,
-    "test/routes/projects-docker.test.ts": 472
+    "test/routes/projects-docker.test.ts": 449
   },
   "files": {
     "frontend/src/api/types.ts": 903,
