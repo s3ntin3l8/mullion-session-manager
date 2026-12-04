@@ -64,14 +64,6 @@ describe("skills routes", () => {
     delete process.env.DATABASE_URL;
   });
 
-  function writeSkill(dir: string, name: string, description: string) {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(
-      path.join(dir, "SKILL.md"),
-      `---\nname: ${name}\ndescription: ${description}\n---\n`,
-    );
-  }
-
   // Issue #885 — writes a single loose `.md` file (a subagent/command),
   // rather than writeSkill's own SKILL.md-in-a-subdirectory shape.
   function writeAgentOrCommandFile(
@@ -85,6 +77,10 @@ describe("skills routes", () => {
       path.join(dir, fileName),
       `---\nname: ${name}\ndescription: ${description}\n---\n`,
     );
+  }
+
+  function writeSkill(dir: string, name: string, description: string) {
+    writeAgentOrCommandFile(dir, "SKILL.md", name, description);
   }
 
   async function createProject() {
@@ -453,6 +449,36 @@ describe("skills routes", () => {
       return { agentApp, port: address.port };
     }
 
+    // A primary with a remote host bound to the agent over the test channel,
+    // and a project on that host. `channelToken` overrides the token the
+    // channel presents (the agent's own by default).
+    async function remoteProject(
+      agentApp: Awaited<ReturnType<typeof buildApp>>,
+      port: number,
+      name: string,
+      channelToken?: string,
+    ) {
+      const primary = await buildApp();
+      const token = channelToken ?? "skills-remote-token";
+      const host = await seedHostResponse(primary, {
+        name: `${name}-host`,
+        baseUrl: `http://127.0.0.1:${port}`,
+        token,
+      });
+      connectTestChannel(
+        primary,
+        agentApp,
+        host.json().id,
+        channelToken === undefined ? {} : { token },
+      );
+      const project = await primary.inject({
+        method: "POST",
+        url: "/api/projects",
+        payload: { allowDuplicate: true, name, cwd: projectCwd, hostId: host.json().id },
+      });
+      return { primary, projectId: project.json().id as number };
+    }
+
     it("proxies a remote-hosted project's skills through /internal/skills", async () => {
       // The agent process's own HOME is this SAME redirected fakeHome (set
       // in beforeEach), since buildApp's os.homedir() calls happen in this
@@ -479,27 +505,11 @@ describe("skills routes", () => {
       );
       const { agentApp, port } = await startAgent(os.tmpdir());
 
-      const primary = await buildApp();
-      const host = await seedHostResponse(primary, {
-        name: "skills-remote-host",
-        baseUrl: `http://127.0.0.1:${port}`,
-        token: "skills-remote-token",
-      });
-      connectTestChannel(primary, agentApp, host.json().id);
-      const project = await primary.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          name: "skills-remote",
-          cwd: projectCwd,
-          hostId: host.json().id,
-        },
-      });
+      const { primary, projectId } = await remoteProject(agentApp, port, "skills-remote");
 
       const res = await primary.inject({
         method: "GET",
-        url: `/api/projects/${project.json().id}/skills`,
+        url: `/api/projects/${projectId}/skills`,
       });
       expect(res.statusCode).toBe(200);
       const rows = res.json() as Array<{ name: string; kind?: string }>;
@@ -520,27 +530,11 @@ describe("skills routes", () => {
       );
       const { agentApp, port } = await startAgent(os.tmpdir());
 
-      const primary = await buildApp();
-      const host = await seedHostResponse(primary, {
-        name: "skills-remote-toggle-host",
-        baseUrl: `http://127.0.0.1:${port}`,
-        token: "skills-remote-token",
-      });
-      connectTestChannel(primary, agentApp, host.json().id);
-      const project = await primary.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          name: "skills-remote-toggle",
-          cwd: projectCwd,
-          hostId: host.json().id,
-        },
-      });
+      const { primary, projectId } = await remoteProject(agentApp, port, "skills-remote-toggle");
 
       const putRes = await primary.inject({
         method: "PUT",
-        url: `/api/projects/${project.json().id}/skills`,
+        url: `/api/projects/${projectId}/skills`,
         payload: { agent: "codex", name: "remote-toggle-skill", enabled: false },
       });
       expect(putRes.statusCode).toBe(200);
@@ -559,29 +553,16 @@ describe("skills routes", () => {
     it("folds the agent's 401 (wrong token) into 503, not a raw 401", async () => {
       const { agentApp, port } = await startAgent(os.tmpdir());
 
-      const primary = await buildApp();
-      const host = await seedHostResponse(primary, {
-        name: "skills-wrong-token-host",
-        baseUrl: `http://127.0.0.1:${port}`,
-        token: "a-completely-different-token",
-      });
-      connectTestChannel(primary, agentApp, host.json().id, {
-        token: "a-completely-different-token",
-      });
-      const project = await primary.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          name: "skills-wrong-token",
-          cwd: projectCwd,
-          hostId: host.json().id,
-        },
-      });
+      const { primary, projectId } = await remoteProject(
+        agentApp,
+        port,
+        "skills-wrong-token",
+        "a-completely-different-token",
+      );
 
       const res = await primary.inject({
         method: "GET",
-        url: `/api/projects/${project.json().id}/skills`,
+        url: `/api/projects/${projectId}/skills`,
       });
       expect(res.statusCode).toBe(503);
       expect(res.json().message).toBe("Host rejected the request — re-pair it in Settings → Hosts");

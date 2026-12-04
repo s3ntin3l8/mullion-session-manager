@@ -198,13 +198,6 @@
       "prodCode": 75,
       "testCode": 415,
       "note": "415 test code lines across 1 suite against a 75-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "src/routes",
-      "stem": "skills",
-      "prodCode": 125,
-      "testCode": 503,
-      "note": "503 test code lines across 1 suite against a 125-line route module; #3734 tracks bringing this family back into balance."
     }
   ]
 }
