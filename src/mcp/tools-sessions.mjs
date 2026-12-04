@@ -1,0 +1,659 @@
+// The MCP tools for sessions and the child sessions a session spawns: listing,
+// spawning, waiting on, prompting, messaging, killing and reading them. Split out
+// of tools.mjs (issue #3689); the registry (TOOLS) stays there.
+
+import { CONFIRM_NOTE, confirmKillChild } from "./confirm.mjs";
+import { WAIT_TIMEOUT_PROP, normalizeWaitArgs, waitDefaultNote } from "./tools-wait.mjs";
+
+const listSessions = {
+  name: "list_sessions",
+  description:
+    "List Mullion sessions, optionally filtered by project or kind. Read-only. From inside a " +
+    "session it shows your own project's sessions, plus another project's only when your " +
+    "project is a coordinator ('This project coordinates') that reaches it and that project " +
+    "accepts it; other projects are simply absent. `command` and `env` are omitted there.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      projectId: { type: "string", description: "Filter to sessions of this project." },
+      kind: {
+        type: "string",
+        enum: ["terminal", "dock"],
+        description: "Filter to sessions of this kind.",
+      },
+    },
+  },
+  async handler(args, client) {
+    const result = await client.listSessions({ projectId: args?.projectId, kind: args?.kind });
+    return JSON.stringify(result);
+  },
+};
+
+const spawnChildSession = {
+  name: "spawn_child_session",
+  description:
+    "Spawn a real child session (its own terminal, own PTY) of the calling session, in the " +
+    "same project by default — or in another project with 'project', when the calling " +
+    "session's project is a coordinator (list_spawn_targets). It works from inside a " +
+    "normal agent session (session scope) — it does not require full scope. Your own " +
+    "project's dock (start_dock_session/stop_dock_session) is session-reachable too. A hard cap on " +
+    "live children per parent applies (settings.sessions.maxChildSessionsPerParent).",
+  inputSchema: {
+    type: "object",
+    required: ["command"],
+    properties: {
+      command: {
+        type: "string",
+        description:
+          "Shell command line to run, e.g. 'claude', 'bash'. Do NOT bake prompt text into " +
+          "this string — use 'initialPrompt' below instead. Some agent CLIs (opencode in " +
+          "particular) take a bare positional as a start directory, not a prompt, and will " +
+          "fail to launch if you append prompt text here.",
+      },
+      name: { type: "string", description: "Optional cosmetic label for the new session." },
+      project: {
+        type: "string",
+        description:
+          "Spawn the child in this OTHER project (a project id, or an exact project name) " +
+          "instead of the calling session's own. Refused (403) unless the calling session's " +
+          "project is a coordinator ('This project coordinates' in Edit project). A project it " +
+          "may not use (unknown, outside its target list, or refusing coordinators) is the same " +
+          "403; a name shared by several usable projects is a 409 (pass the id). " +
+          "'cwd', 'isolate', 'host' and 'platform' then refer to THAT project (its directory, " +
+          "its checkouts on other hosts). The child is still your child: children, wait, " +
+          "prompt and kill work on it as for any other.",
+      },
+      cwd: {
+        type: "string",
+        description:
+          "Optional working directory override. Must resolve inside the project's own " +
+          "directory, OR be another directory git already lists as a worktree of the " +
+          "project's own repo (e.g. a sibling '.mullion-worktrees/<name>' checkout) — " +
+          "local projects only. Anything else is rejected. Cannot be combined with " +
+          "'isolate'.",
+      },
+      host: {
+        type: "string",
+        description:
+          "Run the child on this host (a host id) instead of wherever placement would put " +
+          "it. The project must have a checkout on that host (its 'hostCwds' map) and the " +
+          "host must be online and not drained, otherwise the spawn is refused (409) — it " +
+          "never silently falls back to another host. Mutually exclusive with 'platform'.",
+      },
+      platform: {
+        type: "string",
+        enum: [
+          "darwin",
+          "linux",
+          "win32",
+          "freebsd",
+          "openbsd",
+          "netbsd",
+          "sunos",
+          "aix",
+          "android",
+          "haiku",
+          "cygwin",
+        ],
+        description:
+          "Run the child on any eligible host of this platform ('darwin', 'linux' or " +
+          "'win32') — e.g. 'darwin' for Xcode/iOS work. Same rules as 'host': refused (409) " +
+          "when no eligible host of that platform has the project. Mutually exclusive with " +
+          "'host'.",
+      },
+      isolate: {
+        type: "boolean",
+        description:
+          "Give the child its own fresh git worktree (a new 'mullion/child-…' branch off the " +
+          "default base ref), cut on the host the child runs on. Use it with 'host'/'platform' " +
+          "so the remote child works on its own branch and pushes it. Cannot be combined " +
+          "with 'cwd'.",
+      },
+      initialPrompt: {
+        type: "string",
+        description:
+          "Optional first-turn prompt to submit to the child once it launches, delivered via " +
+          "the agent CLI's own flag (e.g. opencode's '--prompt', Claude Code/Codex's " +
+          "'-- <prompt>', agy's '-i='). Only takes effect when 'command' matches a known " +
+          "agent CLI — the result's 'initialPromptApplied' field tells you whether it was " +
+          "actually delivered; a plain shell command (e.g. 'bash') still launches, just " +
+          "without the prompt.",
+      },
+      kind: {
+        type: "string",
+        enum: ["terminal", "dock"],
+        description:
+          "Defaults to 'terminal'. Only takes effect for a full-scope caller — silently " +
+          "ignored from inside a normal agent session (session scope).",
+      },
+      skipPermissions: {
+        type: "boolean",
+        description:
+          "Append the agent's skip-permissions flag. From inside a normal agent session " +
+          "(session scope) this can only ever NARROW: a child is never more permissive " +
+          "than the session that spawned it. Leave it out and the child inherits your " +
+          "posture exactly; pass true and the child gets it only if your own session " +
+          "already runs with permissions skipped; pass false and the child is narrowed " +
+          "to prompts-on.",
+      },
+      parentSessionId: {
+        type: "string",
+        description:
+          "The session to spawn a child of. Defaults to the calling session — normally " +
+          "leave this unset. A session-scoped caller may only name its own session id here " +
+          "(anything else is rejected); a full-scope caller may name any session.",
+      },
+      model: {
+        type: "string",
+        description:
+          "Optional model override for the child session: opencode's provider/model, or " +
+          "the bare --model value for a Claude Code, Codex, or agy command. When omitted " +
+          "and parentSessionId is set, inherits the parent session's model (opencode only). " +
+          "Ignored for any other command. An invalid value is rejected.",
+      },
+      smallModel: {
+        type: "string",
+        description:
+          "Optional small_model override for the child session. opencode: a provider/model " +
+          "string; when omitted and parentSessionId is set, inherits the parent session's " +
+          "smallModel. Claude Code: a FULL model id (e.g. claude-haiku-5-5) — an alias such " +
+          "as haiku, sonnet or opus is rejected with a 400, because it becomes " +
+          "ANTHROPIC_DEFAULT_HAIKU_MODEL, which the haiku alias itself resolves to. " +
+          "Ignored for any other command.",
+      },
+      open: {
+        type: "string",
+        enum: ["right", "below"],
+        description:
+          "Ask the dashboard to open the child's terminal panel next to yours ('right' of, " +
+          "or 'below', your panel) so the human sees it without hunting. Only a hint: it " +
+          "takes effect when the human has your panel open in their current workspace, and " +
+          "is dropped otherwise (about a minute after the spawn).",
+      },
+    },
+  },
+  async handler(args, client) {
+    if (args?.open !== undefined && args.open !== "right" && args.open !== "below") {
+      throw new Error("open must be 'right' or 'below'");
+    }
+    const result = await client.spawnChildSession({
+      command: args?.command,
+      name: args?.name,
+      project: args?.project,
+      cwd: args?.cwd,
+      host: args?.host,
+      platform: args?.platform,
+      isolate: args?.isolate,
+      kind: args?.kind,
+      initialPrompt: args?.initialPrompt,
+      skipPermissions: args?.skipPermissions,
+      parentSessionId: args?.parentSessionId,
+      model: args?.model,
+      smallModel: args?.smallModel,
+      open: args?.open,
+    });
+    return JSON.stringify(result);
+  },
+};
+
+// Issue #2110 — the discovery half of a cross-project spawn: a coordinator
+// cannot call list_projects (full scope only), so this returns just the
+// projects it may name in spawn_child_session's 'project'.
+const listSpawnTargets = {
+  name: "list_spawn_targets",
+  description:
+    "List the other projects this session may spawn a child in (id, name, host). Only " +
+    "available when the calling session's project is a coordinator ('This project " +
+    "coordinates' in Edit project) — otherwise it is refused (403). Pass an id or name " +
+    "from here as spawn_child_session's 'project'.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      sessionId: {
+        type: "string",
+        description:
+          "Session whose project's targets to list. Defaults to the calling session — " +
+          "normally leave this unset.",
+      },
+    },
+  },
+  async handler(args, client) {
+    const result = await client.listSpawnTargets(args?.sessionId);
+    return JSON.stringify(result);
+  },
+};
+
+const listChildSessions = {
+  name: "list_child_sessions",
+  description:
+    "List the child sessions the calling session spawned (live and exited) with their derived " +
+    "status (e.g. working, finished, awaiting_permission, exited). Works from inside a normal " +
+    "agent session (session scope). Use it after spawn_child_session to see what each child is " +
+    "doing; read a child's output with get_scrollback.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      sessionId: {
+        type: "string",
+        description:
+          "The parent session whose children to list. Defaults to the calling session; naming " +
+          "another session's id requires full scope (MULLION_AUTH_TOKEN).",
+      },
+    },
+  },
+  async handler(args, client) {
+    const result = await client.listChildSessions(args?.sessionId);
+    return JSON.stringify(result);
+  },
+};
+
+function waitForSessionDescription(host) {
+  return (
+    "Block (server-side) until a child session you spawned needs attention — finished its turn, " +
+    "is waiting on a permission/plan/question, hit an error, or exited — or until the timeout. " +
+    "Returns {status, severity, detail, timedOut, eventSeq}. Prefer this to polling " +
+    `list_child_sessions. ${waitDefaultNote(host)} Pass the previous result's eventSeq as afterSeq ` +
+    "to ignore a status you've already seen. Session scope may only wait on its own children."
+  );
+}
+
+function validateWaitForSessionArgs(args) {
+  if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
+    throw new Error("sessionId is required");
+  }
+  // Same local check as the CLI's --after-seq (saves a round trip and the
+  // server's raw 400).
+  if (
+    args.afterSeq !== undefined &&
+    (typeof args.afterSeq !== "number" || !Number.isInteger(args.afterSeq) || args.afterSeq < 0)
+  ) {
+    throw new Error("afterSeq must be a non-negative integer");
+  }
+}
+
+const waitForSession = {
+  name: "wait_for_session",
+  description: waitForSessionDescription(undefined),
+  descriptionFor: waitForSessionDescription,
+  inputSchema: {
+    type: "object",
+    required: ["sessionId"],
+    properties: {
+      sessionId: { type: "string", description: "The child session id to wait on." },
+      until: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Statuses (e.g. 'finished', 'awaiting_permission', 'exited') and/or severities " +
+          "('done','blocked','waiting','failed','gone','busy','dormant') to stop at. Default: " +
+          "done, blocked, waiting, failed, gone.",
+      },
+      timeoutSeconds: WAIT_TIMEOUT_PROP,
+      afterSeq: {
+        type: "number",
+        description: "Only match once the session has emitted an event newer than this seq.",
+      },
+    },
+  },
+  // Answered as an MCP task where the client declares the extension
+  // (tasks.mjs): the task's whole timeout, without the per-call cap.
+  task: {
+    timeoutMs: (args, ctx) => {
+      validateWaitForSessionArgs(args);
+      return normalizeWaitArgs(args, { ...ctx, task: true }).timeoutMs;
+    },
+  },
+  async handler(args, client, ctx) {
+    validateWaitForSessionArgs(args);
+    const { until, timeoutMs } = normalizeWaitArgs(args, ctx);
+    const result = await client.waitForSession({
+      sessionId: args.sessionId,
+      until,
+      timeoutMs,
+      afterSeq: args.afterSeq,
+      signal: ctx?.signal,
+    });
+    return JSON.stringify(result);
+  },
+};
+
+function waitForOutputDescription(host) {
+  return (
+    "Block (server-side) until a child session you spawned prints some text, or the timeout. " +
+    "Returns {matched, text, line, outputOffset} on a match, {matched:false, timedOut:true} or " +
+    "{matched:false, gone:true} (the child exited). `match` is a literal substring unless " +
+    "regex:true (then no backreferences/lookarounds or nested quantifiers; max 256 chars). It " +
+    "matches the RENDERED view of the output (the last 64 KiB of raw output replayed through a terminal emulator, so a TUI's in-place repaints resolve to what a person would read; text/line are that rendered text, last 16 KiB window). To catch output a prompt_session just " +
+    "provoked, pass that call's outputOffset as afterOffset (taken after the prompt was typed and " +
+    "submitted, so the typed echo is excluded; with submit:false the echo is still inside the window) — otherwise only output from now on counts. A TUI " +
+    "may redraw the submitted prompt into its transcript: also pass that reply's afterSeq, and for a CLI that emits hook events " +
+    "(Claude Code) the window then starts once the child began answering, so a marker the prompt contains no longer matches the echo. " +
+    "Without afterSeq, or for a CLI with no hook events (or before its first one arrived), do not use a marker the prompt " +
+    "itself contains (ask for e.g. 'print the word DONE reversed', then match the reversed form). " +
+    `${waitDefaultNote(host)} Session scope may only wait on its own children.`
+  );
+}
+
+const waitForOutput = {
+  name: "wait_for_output",
+  description: waitForOutputDescription(undefined),
+  descriptionFor: waitForOutputDescription,
+  inputSchema: {
+    type: "object",
+    required: ["sessionId", "match"],
+    properties: {
+      sessionId: { type: "string", description: "The child session id to watch." },
+      match: { type: "string", description: "Text to wait for (max 256 chars)." },
+      regex: { type: "boolean", description: "Treat `match` as a regular expression." },
+      afterOffset: {
+        type: "number",
+        description: "A previous prompt_session/wait_for_output outputOffset to start from.",
+      },
+      afterSeq: {
+        type: "number",
+        description:
+          "The prompt_session reply's afterSeq: with it, the match window starts where the child began answering (its first turn_start/progress hook), so a marker the prompt itself contains does not match its redrawn echo.",
+      },
+      timeoutSeconds: WAIT_TIMEOUT_PROP,
+    },
+  },
+  async handler(args, client, ctx) {
+    if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
+      throw new Error("sessionId is required");
+    }
+    if (typeof args.match !== "string" || args.match.length === 0) {
+      throw new Error("match is required");
+    }
+    if (args.regex !== undefined && typeof args.regex !== "boolean") {
+      throw new Error("regex must be a boolean");
+    }
+    if (
+      args.afterOffset !== undefined &&
+      (typeof args.afterOffset !== "number" ||
+        !Number.isInteger(args.afterOffset) ||
+        args.afterOffset < 0)
+    ) {
+      throw new Error("afterOffset must be a non-negative integer");
+    }
+    if (
+      args.afterSeq !== undefined &&
+      (typeof args.afterSeq !== "number" || !Number.isInteger(args.afterSeq) || args.afterSeq < 0)
+    ) {
+      throw new Error("afterSeq must be a non-negative integer");
+    }
+    const { timeoutMs } = normalizeWaitArgs(args, ctx);
+    const result = await client.waitForOutput({
+      sessionId: args.sessionId,
+      match: args.match,
+      regex: args.regex,
+      timeoutMs,
+      afterOffset: args.afterOffset,
+      afterSeq: args.afterSeq,
+      signal: ctx?.signal,
+    });
+    return JSON.stringify(result);
+  },
+};
+
+function promptSessionDescription(host) {
+  return (
+    "Type a prompt into a child session you spawned (Claude Code, Codex or opencode) and submit " +
+    "it as a new turn — the way to give a worker a follow-up after spawn_child_session. With " +
+    "wait:true it then blocks server-side until the child's turn ends (finished, or it needs a " +
+    "permission/plan/question answer, errored, or exited) and returns the wait result alongside " +
+    "{delivered, submitted, outputOffset, afterSeq} (pass outputOffset and afterSeq to wait_for_output as afterOffset/afterSeq). " +
+    `For the wait: ${waitDefaultNote(host, { again: "call wait_for_session to keep waiting" })} ` +
+    "Refused with 409 `agent_blocked` while the child is waiting on a dialog (typing would " +
+    "answer it — resolve that first), 409 `agent_busy` if you pass wait:true while the child is " +
+    "mid-turn (prompt without wait to queue the message, or wait_for_session first), and 501 for " +
+    "a shell or unsupported agent. Session scope " +
+    "may only prompt its own children. Text is limited to 32 KB; control characters are dropped."
+  );
+}
+
+const promptSession = {
+  name: "prompt_session",
+  description: promptSessionDescription(undefined),
+  descriptionFor: promptSessionDescription,
+  inputSchema: {
+    type: "object",
+    required: ["sessionId", "text"],
+    properties: {
+      sessionId: { type: "string", description: "The child session id to prompt." },
+      text: { type: "string", description: "The prompt to submit (max 32 KB)." },
+      submit: {
+        type: "boolean",
+        description: "Press Enter after typing (default true). false only pastes the text.",
+      },
+      wait: {
+        type: "boolean",
+        description: "Block until the child's turn ends (default false). Requires submit.",
+      },
+      until: {
+        type: "array",
+        items: { type: "string" },
+        description: "With wait: statuses/severities to stop at (see wait_for_session).",
+      },
+      timeoutSeconds: {
+        type: "number",
+        description: "With wait: max seconds to wait (max 3600; default as for wait_for_session).",
+      },
+    },
+  },
+  async handler(args, client, ctx) {
+    if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
+      throw new Error("sessionId is required");
+    }
+    if (typeof args.text !== "string" || args.text.trim().length === 0) {
+      throw new Error("text is required");
+    }
+    if (args.submit !== undefined && typeof args.submit !== "boolean") {
+      throw new Error("submit must be a boolean");
+    }
+    if (args.wait !== undefined && typeof args.wait !== "boolean") {
+      throw new Error("wait must be a boolean");
+    }
+    if (args.wait === true && args.submit === false) {
+      throw new Error("wait cannot be combined with submit:false");
+    }
+    const result = await client.promptSession({
+      sessionId: args.sessionId,
+      text: args.text,
+      submit: args.submit,
+      wait: args.wait === true ? normalizeWaitArgs(args, ctx) : undefined,
+      signal: ctx?.signal,
+    });
+    return JSON.stringify(result);
+  },
+};
+
+const messageSession = {
+  name: "message_session",
+  description:
+    "Send a note to an already RUNNING top-level session in ANOTHER project (not your own " +
+    "child: use prompt_session for those). Allowed only when your project is a coordinator " +
+    "that can reach that project AND that project accepts messages from yours (both are " +
+    "operator settings in Edit project; accepting messages is off by default); anything else " +
+    "is one 403 with no hint which. The text is queued, not typed: it is delivered, prefixed " +
+    '"Message from session <id> (project ...)", once the target is idle and not on a dialog, or ' +
+    "it expires (ttlSeconds, default 600, max 3600). Returns { messageId, status: queued } at " +
+    "once; with wait:true holds until it is delivered, refused or expired. Poll " +
+    "get_message_status for the outcome. Limits: 8 KB, 10 messages per minute, 8 waiting per " +
+    "target. It cannot change the target's permissions.",
+  inputSchema: {
+    type: "object",
+    required: ["sessionId", "text"],
+    properties: {
+      sessionId: {
+        type: "string",
+        description: "The target session id (top-level, other project).",
+      },
+      text: { type: "string", description: "The note (max 8 KB)." },
+      ttlSeconds: {
+        type: "integer",
+        minimum: 1,
+        maximum: 3600,
+        description: "How long to keep trying (default 600).",
+      },
+      wait: { type: "boolean", description: "Block until delivered, refused or expired." },
+    },
+  },
+  async handler(args, client) {
+    if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
+      throw new Error("sessionId is required");
+    }
+    if (typeof args.text !== "string" || args.text.trim().length === 0) {
+      throw new Error("text is required");
+    }
+    return JSON.stringify(await client.messageSession(args));
+  },
+};
+
+const getMessageStatus = {
+  name: "get_message_status",
+  description:
+    "The delivery status of a message you sent with message_session: queued, delivered, " +
+    "expired or refused (with the reason). Only the sender can ask; a message the primary " +
+    "has forgotten (after a restart, or an hour after it finished) is a 404.",
+  inputSchema: {
+    type: "object",
+    required: ["messageId"],
+    properties: { messageId: { type: "string", description: "The id message_session returned." } },
+  },
+  async handler(args, client) {
+    if (typeof args?.messageId !== "string" || args.messageId.length === 0) {
+      throw new Error("messageId is required");
+    }
+    return JSON.stringify(await client.messageStatus(args.messageId));
+  },
+};
+
+const killChildSession = {
+  name: "kill_child_session",
+  description:
+    "Kill a child session the calling session spawned. Session scope may only name its own " +
+    "children — naming itself, a sibling or an unrelated session is rejected with 403." +
+    CONFIRM_NOTE,
+  inputSchema: {
+    type: "object",
+    required: ["sessionId"],
+    properties: {
+      sessionId: { type: "string", description: "The child session id to kill." },
+    },
+  },
+  async handler(args, client, ctx) {
+    if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
+      throw new Error("sessionId is required");
+    }
+    await confirmKillChild(ctx, client, args.sessionId);
+    await client.killChildSession(args.sessionId);
+    return JSON.stringify({ killed: args.sessionId });
+  },
+};
+
+const getScrollback = {
+  name: "get_scrollback",
+  description:
+    'Get a session\'s terminal output as readable text. By default (mode "rendered") the ' +
+    "terminal stream is replayed through a terminal emulator, so a full-screen agent CLI " +
+    "(Claude Code, Codex, opencode...) comes back as what was on screen — scrolled-off lines, " +
+    "then the visible screen — instead of cursor-movement escapes and spinner frames. Pass " +
+    'mode "raw" for the undecoded byte stream (escape sequences included). Omit sessionId to ' +
+    "get the calling session's own scrollback; a child session the caller spawned (see " +
+    "list_child_sessions) can be named too, from inside a normal agent session. Any other " +
+    "session's id requires full scope (MULLION_AUTH_TOKEN). Caveat: a full-screen agent CLI " +
+    "that runs on the alternate screen keeps no history there, so you get its last screen " +
+    "(plus what the shell printed before it started), and raw mode shows partial repaints as " +
+    "dropped or merged characters. To read what an agent CLI did or said, including tool " +
+    "results, use get_session_transcript; keep get_scrollback for plain shells and for what " +
+    "is on screen now.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      sessionId: {
+        type: "string",
+        description: "The session id to read. Defaults to the calling session.",
+      },
+      mode: {
+        type: "string",
+        enum: ["rendered", "raw"],
+        description: "rendered (default): the screen as plain text. raw: the byte stream.",
+      },
+    },
+  },
+  async handler(args, client) {
+    if (args?.mode !== undefined && args.mode !== "rendered" && args.mode !== "raw") {
+      throw new Error('mode must be "rendered" or "raw"');
+    }
+    if (args?.mode === "raw") {
+      // sessions.scrollback's raw result is `{ b64 }` (control-socket.ts) —
+      // decode it here, the same Buffer.from(result.b64, "base64") step
+      // `mullion session logs` (src/cli/core-session.mjs) does.
+      const result = await client.getScrollback(args?.sessionId);
+      const b64 = typeof result?.b64 === "string" ? result.b64 : "";
+      return Buffer.from(b64, "base64").toString("utf8");
+    }
+    const result = await client.getScrollback(args?.sessionId, "rendered");
+    return typeof result?.text === "string" ? result.text : "";
+  },
+};
+
+const getSessionTranscript = {
+  name: "get_session_transcript",
+  description:
+    "Read what a session said, as plain text: the ordered conversation (user turns, assistant " +
+    "replies, and a one-line summary per tool call and result) from the agent CLI's own " +
+    "transcript. Use this instead of get_scrollback to read a child's reply: the terminal " +
+    "stream of a full-screen agent CLI is spinner repaints. Pass afterSeq (the previous " +
+    "page's nextSeq) to read only what came after, e.g. after prompt_session + wait_for_session. " +
+    "Returns { entries: [{ seq, role: user|assistant|tool, text, ts }], nextSeq, more }; when " +
+    "more is true, call again with afterSeq = nextSeq. Omit sessionId for the calling session; " +
+    "a child the caller spawned can be named. Claude Code and Codex sessions only; other CLIs " +
+    "answer not-supported.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      sessionId: {
+        type: "string",
+        description: "The session id to read. Defaults to the calling session.",
+      },
+      afterSeq: {
+        type: "integer",
+        minimum: 0,
+        description: "Return only entries after this cursor (a previous page's nextSeq).",
+      },
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: 500,
+        description: "Most entries to return (default 50).",
+      },
+      tools: {
+        type: "boolean",
+        description: "Include tool calls and results in full instead of a one-line summary.",
+      },
+    },
+  },
+  async handler(args, client) {
+    const query = {};
+    if (args?.afterSeq !== undefined) query.afterSeq = args.afterSeq;
+    if (args?.limit !== undefined) query.limit = args.limit;
+    if (args?.tools === true) query.tools = true;
+    return JSON.stringify(await client.getSessionTranscript(args?.sessionId, query));
+  },
+};
+
+export {
+  listSessions,
+  spawnChildSession,
+  listSpawnTargets,
+  listChildSessions,
+  waitForSession,
+  waitForOutput,
+  promptSession,
+  messageSession,
+  getMessageStatus,
+  killChildSession,
+  getScrollback,
+  getSessionTranscript,
+};

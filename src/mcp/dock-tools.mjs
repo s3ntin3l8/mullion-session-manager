@@ -1,6 +1,6 @@
 // MCP tools for an agent session's own project's dock controls (#2494, #3049).
-// A factory so it can borrow tools.mjs's wait-argument normaliser without a
-// circular import.
+// A factory so it can borrow the wait-argument normaliser (tools-wait.mjs)
+// without a circular import.
 export function createDockTools({ normalizeWaitArgs, waitDefaultNote, waitTimeoutProp }) {
   function waitForDockOutputDescription(host) {
     return (

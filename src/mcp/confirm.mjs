@@ -4,8 +4,9 @@
 // blocked on a human (its Elicitation hook, attention-detect.ts; no other
 // adapter registers one).
 //
-// Which tools ask, and when, is decided in the tool handlers (tools.mjs,
-// dock-config-tools.mjs, task-tools.mjs) through `confirmDestructive` below:
+// Which tools ask, and when, is decided in the tool handlers
+// (tools-sessions.mjs, tools-devices.mjs, dock-config-tools.mjs, task-tools.mjs)
+// through `confirmDestructive` below:
 // it asks ONLY when all of these hold, and otherwise does nothing at all (no
 // extra control-socket call), so the tool behaves exactly as before:
 //   - the launching adapter set MULLION_MCP_CONFIRM=1 (`ctx.confirm`): the

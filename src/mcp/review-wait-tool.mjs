@@ -1,6 +1,6 @@
 // wait_for_review (the `reviews.wait` op): a server-side wait until a
 // requested review lands on its pull request. A factory, like dock-tools.mjs,
-// so it shares tools.mjs's wait helpers without importing tools.mjs back.
+// so it shares the wait helpers (tools-wait.mjs) its caller passes in.
 import {
   REVIEW_PROTOCOL_NOTE,
   REVIEW_REPO_NOTE,
