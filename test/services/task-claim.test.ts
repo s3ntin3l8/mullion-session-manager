@@ -93,21 +93,22 @@ describe("claimTask", () => {
   afterEach(async () => {
     // The DB file is shared by the whole file, and a task a test leaves
     // `claimed` would be dispatched by the next test's opportunistic sweep
-    // (#3789), so no task row outlives its test. Deleted before the close,
-    // which closes the DB connection.
+    // (#3789), so no task row outlives its test. Deleted once, before any
+    // close: every app shares the one getDb() connection, and the first
+    // close closes it.
     const closeErrors: unknown[] = [];
+    try {
+      [...openApps][0]?.db.delete(tasks).run();
+    } catch (err) {
+      closeErrors.push(err);
+    }
     for (const app of openApps) {
-      try {
-        app.db.delete(tasks).run();
-      } catch (err) {
-        closeErrors.push(err);
-      }
       await app.close().catch((err: unknown) => closeErrors.push(err));
     }
     openApps.clear();
     vi.restoreAllMocks();
     mockSyncTaskTransition.mockClear();
-    if (closeErrors.length > 0) throw closeErrors[0];
+    if (closeErrors.length > 0) throw new AggregateError(closeErrors, "app cleanup failed");
   });
 
   async function createProject(app: Awaited<ReturnType<typeof buildApp>>, cwd: string) {
