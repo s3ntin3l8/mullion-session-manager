@@ -1,8 +1,8 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { forceRemoveCheckout } from "./checkout-removal.js";
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
-import { sessions, tasks } from "../db/schema.js";
+import { projects as projectsTable, sessions, tasks } from "../db/schema.js";
 import type { SessionInfo } from "./pty-manager.js";
 // createSessionRecord is pure business logic filed under services/
 // (session-lifecycle.ts) precisely so a service can reuse it directly.
@@ -370,6 +370,42 @@ async function holdRateLimitedRebase(
   );
   await stopRebaseWorkerSession(app, task.id, session, "rate-limited");
   return true;
+}
+
+/**
+ * Holds the in-flight rebase worker of every `reviewing` task still inside its
+ * REBASE_ATTEMPT_STALE_MS window when its provider rate-limited it. A `done`
+ * task's worker is judged every tick (attemptMerge → attemptAutoRebase settles
+ * first), but a `reviewing` task that has no review yet is reached only by the
+ * reviewer passes, which skip it until the window lapses: a rate-limited worker
+ * sat there for up to 30 minutes before it was stopped and the retry parked
+ * until the reset. Only the durable read (a stop_failure or Codex rollout that
+ * states the limit): no live lookup, and rapid exits stay with the judges that
+ * already own them, so nothing else about an in-window attempt changes.
+ */
+export async function holdRateLimitedReviewingRebases(app: FastifyInstance): Promise<void> {
+  const now = Date.now();
+  const rows = app.db
+    .select({ task: tasks, project: projectsTable, session: sessions })
+    .from(tasks)
+    .innerJoin(projectsTable, eq(tasks.projectId, projectsTable.id))
+    .innerJoin(sessions, eq(tasks.sessionId, sessions.id))
+    .where(
+      and(
+        eq(tasks.status, "reviewing"),
+        eq(projectsTable.autoApprove, true),
+        isNotNull(tasks.rebaseSpawnHeadSha),
+        gt(tasks.rebaseStartedAt, new Date(now - REBASE_ATTEMPT_STALE_MS)),
+      ),
+    )
+    .all();
+  for (const { task, project, session } of rows) {
+    try {
+      await holdRateLimitedRebase(app, task, project, session, null);
+    } catch (err) {
+      app.log.warn({ err, taskId: task.id }, "task auto-rebase: in-flight rate-limit read failed");
+    }
+  }
 }
 
 /**

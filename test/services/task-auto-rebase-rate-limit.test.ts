@@ -160,7 +160,12 @@ describe("a rebase worker its provider rate-limited", () => {
 
   async function rebaseTask(
     name: string,
-    opts: { attempts?: number; aborted?: number; info?: Record<string, unknown> } = {},
+    opts: {
+      attempts?: number;
+      aborted?: number;
+      info?: Record<string, unknown>;
+      reviewing?: boolean;
+    } = {},
   ) {
     mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
     mockResolveGitHubToken.mockResolvedValue("tok");
@@ -208,12 +213,12 @@ describe("a rebase worker its provider rate-limited", () => {
       .values({
         projectId,
         title: "conflicted",
-        status: "done",
+        status: opts.reviewing ? "reviewing" : "done",
         claimedAt: new Date(),
         completedAt: new Date(),
         prNumber: 9,
         prUrl: "https://github.com/o/r/pull/9",
-        mergeRequestedAt: new Date(),
+        mergeRequestedAt: opts.reviewing ? null : new Date(),
         branchName: "mullion/task-x",
         agentCommand: "codex",
         sessionId: session.id,
@@ -271,6 +276,28 @@ describe("a rebase worker its provider rate-limited", () => {
     expect(app.db.select().from(sessions).where(eq(sessions.id, session.id)).get()!.status).toBe(
       "killed",
     );
+  });
+
+  // A reviewing task with no review yet is skipped by the reviewer passes while
+  // its rebase is inside the window; the in-flight judge must still hold it.
+  it("holds a reviewing task's rate-limited rebase inside the attempt window", async () => {
+    const { app, task, session, spawnedAt, terminate, stopFailure } = await rebaseTask(
+      "p-rl-reviewing",
+      { reviewing: true },
+    );
+    const { message, reset } = codexTimeOnly(90 * 60_000);
+    stopFailure(message, spawnedAt.getTime() + 20_000);
+
+    await reconcileTasks(app);
+
+    const row = getTask(app, task.id);
+    expect(row.status).toBe("reviewing");
+    expect(row.rebaseStartedAt).toBeNull();
+    expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS - 1);
+    expect(row.rapidExitRetryAfter?.getTime()).toBe(reset.getTime() + 60_000);
+    expect(row.rateLimitMessage).toBe(message);
+    expect(row.reviewSessionId).toBeNull();
+    expect(terminate).toHaveBeenCalledWith(String(session.id));
   });
 
   it("respawns once the reset has passed, clearing the rate-limit marker", async () => {

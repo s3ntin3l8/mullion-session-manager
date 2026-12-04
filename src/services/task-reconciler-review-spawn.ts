@@ -15,7 +15,7 @@ import { resolveCliModel, resolveOpenCodeModel } from "./task-model-resolve.js";
 import { resolveReviewerSmallModel } from "./task-model-patch.js";
 import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
 import { spawnReviewAgentNow } from "./task-review-spawn.js";
-import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
+import { REBASE_ATTEMPT_STALE_MS, holdRateLimitedReviewingRebases } from "./task-auto-rebase.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
 
@@ -102,6 +102,11 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
   // same reasoning as the transition-site comment above) and picks up its
   // reviewer normally on the next tick once re-enabled.
   if (!resolvedTaskMaster.enabled) return;
+
+  // This pass (and processHermesDispatch after it) skips a task whose rebase
+  // worker is inside its window, so a rate-limited worker is judged here
+  // rather than once the window lapses.
+  await holdRateLimitedReviewingRebases(app);
 
   const now = Date.now();
 

@@ -169,6 +169,10 @@ const TASK_ROW_COLUMNS = {
   // Auto-rebase attempt marker (task-reconciler.ts's attemptAutoRebase): the
   // PR sidebar reads it to say a done task's conflicts are already owned.
   rebaseStartedAt: tasks.rebaseStartedAt,
+  // The rebase retry's hold (a rate-limited or rapidly-exited rebase worker):
+  // read only to derive `reviewPhase`, so the card says the rebase waits for
+  // the quota rather than "waiting for the review to start".
+  rapidExitRetryAfter: tasks.rapidExitRetryAfter,
   releaseRequestedAt: tasks.releaseRequestedAt,
   releaseError: tasks.releaseError,
   assignee: tasks.assignee,

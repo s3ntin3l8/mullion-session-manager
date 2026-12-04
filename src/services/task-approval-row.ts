@@ -15,6 +15,8 @@ import { REBASE_ATTEMPT_STALE_MS } from "./task-reconciler.js";
 export function withApprovalState<
   T extends ApprovalStateRow & {
     rebaseStartedAt: Date | null;
+    rapidExitRetryAfter?: Date | null;
+    rateLimitMessage?: string | null;
     worktreePath: string | null;
     reviewAgent: string | null;
     body: string | null;

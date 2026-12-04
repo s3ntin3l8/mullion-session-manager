@@ -1537,7 +1537,9 @@ export interface Task {
   // auto-rebase worker is (or was just) resolving a merge conflict and the
   // fresh reviewer is held back until `reReviewAt` (epoch ms); `awaiting-review`
   // = no reviewer yet and nothing holding it back; `no-reviewer` = no review agent
-  // resolves for this task, so nothing will start one. `null` otherwise.
+  // resolves for this task, so nothing will start one; `rebase-rate-limited` =
+  // the rebase worker hit its provider's usage limit and the retry waits until
+  // `reReviewAt`. `null` otherwise.
   reviewPhase: ReviewPhase | null;
   reReviewAt: number | null;
   // How many auto-rebase workers this task has had.
