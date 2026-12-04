@@ -86,6 +86,22 @@ function fakeAppWithPty(): FastifyInstance {
   } as unknown as FastifyInstance;
 }
 
+/** A plain (non-control) event frame for session 5, as an agent sends it. */
+const attentionFrame = (seq: number) =>
+  JSON.stringify({ seq, sessionId: 5, kind: "attention", ts: 0, payload: {} });
+
+/** Relays "remote-host" into a browser socket (open by default) over a fresh upstream mock. */
+function startRelay(browser: { readyState?: number; bufferedAmount?: number } = {}) {
+  const app = fakeApp();
+  const browserSocket = new MockSocket();
+  browserSocket.readyState = browser.readyState ?? MockSocket.OPEN;
+  browserSocket.bufferedAmount = browser.bufferedAmount ?? 0;
+  const upstream = new MockSocket();
+  openEventsStreamMock.mockReturnValue(upstream);
+  const returned = relayRemoteEventsHost(app, browserSocket as unknown as WebSocket, "remote-host");
+  return { app, browserSocket, upstream, returned };
+}
+
 describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
   beforeEach(() => {
     openEventsStreamMock.mockReset();
@@ -93,36 +109,16 @@ describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
   });
 
   it("opens the upstream with the cursors:true opt-in flag", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.OPEN;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
-
-    relayRemoteEventsHost(fakeApp(), browserSocket as unknown as WebSocket, "remote-host");
+    startRelay();
 
     expect(openEventsStreamMock).toHaveBeenCalledWith({ cursors: true });
   });
 
   it("relays an upstream event message into the browser socket, explicitly forwarding isBinary", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.OPEN;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
-
-    const returned = relayRemoteEventsHost(
-      fakeApp(),
-      browserSocket as unknown as WebSocket,
-      "remote-host",
-    );
+    const { browserSocket, upstream, returned } = startRelay();
     expect(returned).toBe(upstream);
 
-    const wireEvent = JSON.stringify({
-      seq: 1,
-      sessionId: 5,
-      kind: "attention",
-      ts: 0,
-      payload: {},
-    });
+    const wireEvent = attentionFrame(1);
     // Real `ws` "message" events always deliver a Buffer (never a bare
     // string) plus an explicit boolean isBinary — emitting anything else
     // here would let this test pass without actually exercising the
@@ -135,25 +131,14 @@ describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
   });
 
   it("drops an upstream event once the browser socket's own send buffer is over the backpressure threshold", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.OPEN;
-    browserSocket.bufferedAmount = 4 * 1024 * 1024 + 1;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
-
-    relayRemoteEventsHost(fakeApp(), browserSocket as unknown as WebSocket, "remote-host");
+    const { browserSocket, upstream } = startRelay({ bufferedAmount: 4 * 1024 * 1024 + 1 });
     upstream.emit("message", Buffer.from("{}"), false);
 
     expect(browserSocket.sendSpy).not.toHaveBeenCalled();
   });
 
   it("does not forward an upstream message once the browser socket has closed", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.CLOSED;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
-
-    relayRemoteEventsHost(fakeApp(), browserSocket as unknown as WebSocket, "remote-host");
+    const { browserSocket, upstream } = startRelay({ readyState: MockSocket.CLOSED });
     upstream.emit("message", Buffer.from("{}"), false);
 
     expect(browserSocket.sendSpy).not.toHaveBeenCalled();
@@ -181,13 +166,7 @@ describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
   });
 
   it("logs, without closing the browser socket, when the upstream itself errors", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.OPEN;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
-    const app = fakeApp();
-
-    relayRemoteEventsHost(app, browserSocket as unknown as WebSocket, "remote-host");
+    const { app, browserSocket, upstream } = startRelay();
     upstream.emit("error", new Error("connection reset"));
 
     // Unlike proxyToRemoteAttach (a 1:1 relationship where one host's
@@ -203,20 +182,9 @@ describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
   });
 
   it("still forwards a plain event frame completely unparsed, byte-for-byte — no regression on the hot path", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.OPEN;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
+    const { browserSocket, upstream } = startRelay();
 
-    relayRemoteEventsHost(fakeApp(), browserSocket as unknown as WebSocket, "remote-host");
-
-    const wireEvent = JSON.stringify({
-      seq: 9,
-      sessionId: 5,
-      kind: "attention",
-      ts: 0,
-      payload: {},
-    });
+    const wireEvent = attentionFrame(9);
     const buf = Buffer.from(wireEvent);
     upstream.emit("message", buf, false);
 
@@ -229,11 +197,6 @@ describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
   });
 
   it("re-emits a remote cursors frame tagged with hostId, filtered to sessions this host owns", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.OPEN;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
-
     // session 5 belongs to remote-host, session 6 belongs to a DIFFERENT
     // host despite being reported in remote-host's own cursors frame — the
     // exact numeric-session-id-collision hazard this filter exists for.
@@ -244,7 +207,7 @@ describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
       ]),
     );
 
-    relayRemoteEventsHost(fakeApp(), browserSocket as unknown as WebSocket, "remote-host");
+    const { browserSocket, upstream } = startRelay();
 
     const cursorsFrame = JSON.stringify({
       type: "cursors",
@@ -266,13 +229,9 @@ describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
   });
 
   it("relays a remote seen frame for a session OWNED by this host", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.OPEN;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
     resolveSessionHostIdsMock.mockReturnValue(new Map([[5, "remote-host"]]));
 
-    relayRemoteEventsHost(fakeApp(), browserSocket as unknown as WebSocket, "remote-host");
+    const { browserSocket, upstream } = startRelay();
 
     const seenFrame = JSON.stringify({ type: "seen", sessionId: 5, seq: 4 });
     upstream.emit("message", Buffer.from(seenFrame), false);
@@ -285,12 +244,7 @@ describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
   });
 
   it("drops a malformed cursors-prefixed frame without forwarding or throwing", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.OPEN;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
-
-    relayRemoteEventsHost(fakeApp(), browserSocket as unknown as WebSocket, "remote-host");
+    const { browserSocket, upstream } = startRelay();
 
     // Starts with the cursors prefix but isn't valid JSON past that point.
     const garbage = Buffer.from('{"type":"cursors", not valid json');
@@ -299,12 +253,7 @@ describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
   });
 
   it("drops a malformed seen-prefixed frame without forwarding or throwing", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.OPEN;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
-
-    relayRemoteEventsHost(fakeApp(), browserSocket as unknown as WebSocket, "remote-host");
+    const { browserSocket, upstream } = startRelay();
 
     const garbage = Buffer.from('{"type":"seen", not valid json');
     expect(() => upstream.emit("message", garbage, false)).not.toThrow();
@@ -312,14 +261,10 @@ describe("relayRemoteEventsHost (issue #166's multi-host twin)", () => {
   });
 
   it("silently drops a remote seen frame for a session NOT owned by this host", () => {
-    const browserSocket = new MockSocket();
-    browserSocket.readyState = MockSocket.OPEN;
-    const upstream = new MockSocket();
-    openEventsStreamMock.mockReturnValue(upstream);
     // session 5 actually belongs to a different host than the one reporting it.
     resolveSessionHostIdsMock.mockReturnValue(new Map([[5, "some-other-host"]]));
 
-    relayRemoteEventsHost(fakeApp(), browserSocket as unknown as WebSocket, "remote-host");
+    const { browserSocket, upstream } = startRelay();
 
     const seenFrame = JSON.stringify({ type: "seen", sessionId: 5, seq: 4 });
     upstream.emit("message", Buffer.from(seenFrame), false);

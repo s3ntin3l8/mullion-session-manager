@@ -23,6 +23,9 @@ async function createProject(app: Awaited<ReturnType<typeof buildApp>>, cwd: str
   return res.json().id as number;
 }
 
+const getEvents = (app: Awaited<ReturnType<typeof buildApp>>, query = "") =>
+  app.inject({ method: "GET", url: `/api/events${query}` });
+
 describe("GET /api/events", () => {
   beforeAll(() => {
     fs.rmSync(tmpDb, { force: true });
@@ -47,7 +50,7 @@ describe("GET /api/events", () => {
       { seq: 1, sessionId: session.id, kind: "status_change", ts: Date.now(), payload: {} },
     ]);
 
-    const res = await app.inject({ method: "GET", url: "/api/events" });
+    const res = await getEvents(app);
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toMatch(/^application\/json/);
     expect(res.json()).toEqual({ persistenceEnabled: false, events: [], nextCursor: null });
@@ -85,7 +88,7 @@ describe("GET /api/events", () => {
     // whatever the previous `it` inserted, since this file's tmpDb
     // accumulates across its — same style as test/routes/settings.test.ts —
     // so scope every assertion below by this test's own session ids/kind).
-    const bySession = await app.inject({ method: "GET", url: `/api/events?sessionId=${s1.id}` });
+    const bySession = await getEvents(app, `?sessionId=${s1.id}`);
     expect(bySession.statusCode).toBe(200);
     const bySessionBody = bySession.json();
     expect(bySessionBody.persistenceEnabled).toBe(true);
@@ -94,16 +97,13 @@ describe("GET /api/events", () => {
       true,
     );
 
-    const byKind = await app.inject({
-      method: "GET",
-      url: `/api/events?sessionId=${s1.id}&kind=status_change`,
-    });
+    const byKind = await getEvents(app, `?sessionId=${s1.id}&kind=status_change`);
     expect(byKind.json().events).toHaveLength(2);
 
-    const byWindow = await app.inject({
-      method: "GET",
-      url: `/api/events?sessionId=${s1.id}&since=${base + 500}&until=${base + 1500}`,
-    });
+    const byWindow = await getEvents(
+      app,
+      `?sessionId=${s1.id}&since=${base + 500}&until=${base + 1500}`,
+    );
     expect(byWindow.json().events.map((e: { seq: number }) => e.seq)).toEqual([2]);
 
     // Payload round-trips as a real object, not a string.
@@ -129,7 +129,7 @@ describe("GET /api/events", () => {
 
   it("rejects a non-integer sessionId querystring value with a 400", async () => {
     const app = await buildApp();
-    const res = await app.inject({ method: "GET", url: "/api/events?sessionId=not-a-number" });
+    const res = await getEvents(app, "?sessionId=not-a-number");
     expect(res.statusCode).toBe(400);
     await app.close();
   });

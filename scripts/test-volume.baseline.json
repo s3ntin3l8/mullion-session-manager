@@ -144,13 +144,6 @@
       "note": "#3690 split the module into projects-*.ts (same family) and #3701 split `test/routes/projects.test.ts` to follow it (one suite per route module, the CRUD module's tests across projects.test.ts, projects-update and projects-webhooks/-duplicate-prevention; all the same family, so the ratio did not move); #3705 takes `test/routes/projects-docker.test.ts` (1,221 code lines)."
     },
     {
-      "dir": "src/routes",
-      "stem": "events",
-      "prodCode": 167,
-      "testCode": 747,
-      "note": "747 test code lines across 4 suites against a 167-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "frontend/src/session-row",
       "stem": "GitLine",
       "prodCode": 74,
