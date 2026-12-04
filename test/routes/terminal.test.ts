@@ -363,7 +363,7 @@ describe("terminal route (/ws/terminal)", () => {
       cols: 80,
       rows: 24,
       minCols: 40,
-      minRows: 10,
+      minRows: 4,
     });
 
     pty.emitData("hello from pty");
@@ -424,7 +424,7 @@ describe("terminal route (/ws/terminal)", () => {
 
   // Issue: small panes/floating windows ignoring input — pty-manager.ts's
   // Session.resize() floors every resize at MIN_TERMINAL_COLS/ROWS
-  // (currently 40x10, issue #676), but until now nothing told the client
+  // (currently 40x4, issue #676), but until now nothing told the client
   // when that happened: TerminalPane.tsx kept sending the terminal's own
   // (too-small) fitted size and had no way to learn the pty actually applied
   // something bigger, so its own xterm grid silently drifted from what the
@@ -454,7 +454,7 @@ describe("terminal route (/ws/terminal)", () => {
       cols: 80,
       rows: 24,
       minCols: 40,
-      minRows: 10,
+      minRows: 4,
     });
 
     ws.close();
@@ -477,15 +477,15 @@ describe("terminal route (/ws/terminal)", () => {
     // too-small resize at spawn time already did (pty-manager-terminal-io.test.ts) —
     // never the raw below-floor request.
     await waitUntil(() => pty.resizeSpy.mock.calls.length > 0);
-    expect(pty.resizeSpy).toHaveBeenCalledWith(40, 10);
+    expect(pty.resizeSpy).toHaveBeenCalledWith(40, 4);
 
     await waitUntil(() => messages.length > 2);
     expect(JSON.parse(messages[2].toString("utf8"))).toEqual({
       type: "geometry",
       cols: 40,
-      rows: 10,
+      rows: 4,
       minCols: 40,
-      minRows: 10,
+      minRows: 4,
     });
 
     ws.close();

@@ -496,16 +496,8 @@ describe("Dock", () => {
     });
 
     it("dock master-detail rework — the column's one log pane carries an inline min-width/min-height (on .dock-log-pane itself, not its body) derived from the user's live terminal settings", async () => {
-      // Confirmed live (pre-rework): without an explicit floor on the right
-      // element, every dock terminal was permanently below pty-manager.ts's
-      // MIN_TERMINAL_ROWS (10) on any dock height (a real GeometryMessage
-      // echo read {"cols":63,"rows":10,"minCols":40,"minRows":10} — rows
-      // floored exactly at the minimum), which latches TerminalPane's
-      // cappedBelowFloor permanently true and skips applyClampedFit() from
-      // ever running. The floor has to be applied to `.dock-log-pane`
-      // itself, not `.dock-log-pane-body` — the same review-caught bug this
-      // test's predecessor pinned for `.dock-monitor`/`.dock-monitor-body`,
-      // now on the box that actually holds the terminal post-rework.
+      // The pane itself must reserve room for the server's minimum grid
+      // because the body can be clipped by the pane's overflow.
       dockByProject[1] = [dockerControl()];
       const runningSession = makeSession({
         id: 42,
@@ -526,13 +518,11 @@ describe("Dock", () => {
       const pane = await screen.findByTestId("terminal-pane");
       const body = pane.closest(".dock-log-pane-body") as HTMLElement;
       const logPane = body.closest(".dock-log-pane") as HTMLElement;
-      // dockMonitorMinWidthPx(14, 4) === 364, dockMonitorMinHeightPx(14, 4)
-      // === 201 — the BODY-only number, not the full 231 the old
-      // .dock-monitor floor used: `.dock-log-pane` has no 28px header of
-      // its own to add back in. See dockHelpers.test.ts's own worked
-      // derivations for both.
+      // dockMonitorMinWidthPx(14, 4) === 364 and the body-only
+      // dockMonitorMinHeightPx(14, 4) === 88. See the worked derivations
+      // in dockHelpers.test.ts.
       expect(logPane.style.minWidth).toBe("364px");
-      expect(logPane.style.minHeight).toBe("201px");
+      expect(logPane.style.minHeight).toBe("88px");
       // The body itself carries no inline min-height/min-width of its own —
       // the pane's own explicit floor is what has to force room for it, per
       // the mechanism this test's own header comment documents.

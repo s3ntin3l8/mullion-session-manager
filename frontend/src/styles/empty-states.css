@@ -1589,9 +1589,9 @@
    full, Chrome-measured derivation; nothing about the NUMBER changed here,
    only which element carries it.
 
-   Height floor (`dockMonitorMinHeightPx`, dockHelpers.ts, 201px at
+   Height floor (`dockMonitorMinHeightPx`, dockHelpers.ts, 88px at
    defaults) is deliberately the BODY-only number, not
-   `dockMonitorFullMinHeightPx` (231px, header + body + border) — this box
+   `dockMonitorFullMinHeightPx` (118px, header + body + border) — this box
    has no 28px header of its own to add back in, unlike a monitor card. See
    dockHelpers.ts's own doc comment on dockMonitorMinHeightPx for why using
    the wrong one of these two is easy to get backwards. */

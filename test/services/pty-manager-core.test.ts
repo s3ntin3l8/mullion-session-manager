@@ -574,9 +574,9 @@ describe("PtyManager", () => {
     await waitForSpawn(session);
 
     expect(fakePtyChildren[1].cols).toBe(40);
-    expect(fakePtyChildren[1].rows).toBe(10);
+    expect(fakePtyChildren[1].rows).toBe(4);
     expect(session.toInfo().cols).toBe(40);
-    expect(session.toInfo().rows).toBe(10);
+    expect(session.toInfo().rows).toBe(4);
   });
 
   // getScrollback() always prepends a screen-mode preamble (see pty-manager.ts)

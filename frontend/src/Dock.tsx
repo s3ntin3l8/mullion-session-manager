@@ -41,15 +41,11 @@ import { useDockUnavailableReason } from "./lib/useDockUnavailableReason.js";
 // specifically to avoid.
 const DOCK_CHROME_PX = 85;
 // dockLogPaneComfortHeightPx(14, 4) (dockHelpers.ts) + DOCK_CHROME_PX — a
-// genuinely readable log pane by default, not merely a non-clipping one.
-// dockMonitorMinHeightPx (also dockHelpers.ts) is the SEPARATE, smaller hard
-// floor `.dock-log-pane`'s own CSS min-height enforces regardless of this
-// default — see that function's own doc comment for why conflating the two
-// would silently ship every new user a 10-row log pane forever (the server
-// clamps UP to MIN_TERMINAL_ROWS, it never clamps down).
+// comfortable by default. The separate `dockMonitorMinHeightPx`
+// keeps `.dock-log-pane` tall enough for the server's four-row minimum.
 const DEFAULT_DOCK_HEIGHT = dockLogPaneComfortHeightPx(14, 4) + DOCK_CHROME_PX;
 const DOCK_MIN_HEIGHT = 120;
-// Must equal .dockview-container's min-height in styles.css — the resize
+// Must equal .dockview-container's default min-height in sidebar.css — the resize
 // drag's clamp and the CSS floor have to agree, or the CSS floor silently
 // wins and the drag looks like it stopped responding partway through.
 const GRID_MIN_HEIGHT = 160;

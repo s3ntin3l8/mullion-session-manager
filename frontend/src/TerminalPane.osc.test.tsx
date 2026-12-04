@@ -220,7 +220,7 @@ describe("TerminalPane terminal query replies during scrollback replay", () => {
   function sendGeometryFrame(): void {
     for (const handler of fakeSocket._messageHandlers) {
       handler({
-        data: JSON.stringify({ type: "geometry", cols: 80, rows: 24, minCols: 40, minRows: 10 }),
+        data: JSON.stringify({ type: "geometry", cols: 80, rows: 24, minCols: 40, minRows: 4 }),
       });
     }
   }
@@ -308,7 +308,7 @@ describe("TerminalPane OSC 52 clipboard write", () => {
   function sendGeometryFrame(): void {
     for (const handler of fakeSocket._messageHandlers) {
       handler({
-        data: JSON.stringify({ type: "geometry", cols: 80, rows: 24, minCols: 40, minRows: 10 }),
+        data: JSON.stringify({ type: "geometry", cols: 80, rows: 24, minCols: 40, minRows: 4 }),
       });
     }
   }
