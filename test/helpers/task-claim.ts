@@ -1,9 +1,4 @@
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { execFileSync } from "node:child_process";
 import { vi } from "vitest";
-import { gitEnv } from "../../src/services/git-env.js";
 import type { SessionBackend } from "../../src/services/session-backend.js";
 import { nullTaskFileReads } from "./null-task-file-reads.js";
 import { inertBranchOps } from "./inert-branch-ops.js";
@@ -57,15 +52,5 @@ export function fakeSessionBackend(overrides: Partial<SessionBackend>): SessionB
   };
 }
 
-export function git(cwd: string, args: string[]) {
-  execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() });
-}
-
-export function createGitRepo(): string {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "task-claim-test-repo-"));
-  git(cwd, ["init", "-b", "main"]);
-  fs.writeFileSync(path.join(cwd, "a.txt"), "a");
-  git(cwd, ["add", "-A"]);
-  git(cwd, ["commit", "-m", "initial", "--no-verify"]);
-  return cwd;
-}
+// The one-commit fixture repo; the shared copy lives in git-fixture-repo.ts.
+export { fixtureGit as git, createGitRepo } from "./git-fixture-repo.js";

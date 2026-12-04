@@ -398,6 +398,9 @@ describe("promoteTaskToPR", () => {
 describe("openDraftPRForTask", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The workflow gate is consulted here too; reset it so these tests do not
+    // depend on an earlier describe having set it (order-independent).
+    mockEvaluateWorkflowGate.mockResolvedValue({ kind: "clear" });
     mockGetToken.mockReturnValue("ghp_token");
     mockResolveRepoRef.mockResolvedValue({ owner: "test-owner", repo: "test-repo" });
     mockCreatePullRequest.mockResolvedValue({
