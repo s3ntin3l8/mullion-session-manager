@@ -296,6 +296,20 @@ describe("MobileKeyBar", () => {
     expect(ctrl).not.toHaveClass("once");
   });
 
+  it.each(["Paste", "Copy text", "Ctrl+C"])("releases one-shot Ctrl after %s", async (key) => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, "readText").mockResolvedValue("echo hi");
+    renderConnectedKeyBar();
+    await openMoreKeys(user);
+    const ctrl = screen.getByRole("button", { name: "Ctrl" });
+    await user.click(ctrl);
+    expect(ctrl).toHaveAccessibleName("Ctrl (next key)");
+
+    await user.click(screen.getByRole("button", { name: key }));
+
+    expect(ctrl).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("sends Ctrl+C for a soft-keyboard c and releases one-shot Ctrl", async () => {
     const user = userEvent.setup();
     const onData = renderConnectedKeyBar();

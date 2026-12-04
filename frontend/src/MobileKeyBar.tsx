@@ -126,6 +126,7 @@ export function MobileKeyBar({ sessionId }: MobileKeyBarProps) {
 
   // Ctrl cycles off → once → locked → off and applies only to soft-keyboard
   // characters. A key-bar key is sent plain and releases one-shot Ctrl.
+  // The dictation mic and file picker leave Ctrl armed through insertion.
   // The terminal reports the release through onConsumed. A remounted
   // terminal gets the current mode, and cleanup disarms the previous handle.
   const inputHandle = useTerminalInputHandle(sessionId);
