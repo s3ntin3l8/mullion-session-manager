@@ -4,6 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type { SessionLiveness } from "../../src/services/session-process.js";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { seedHostResponse } from "../helpers/hosts.js";
 
 // Session creation still spawns real OS processes (systemd-run, dtach) via
@@ -62,10 +63,24 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileExitedSessions } = await import("../../src/services/session-reconciler.js");
-const { hosts, sessions } = await import("../../src/db/schema.js");
+const gitWorktreeModule = await import("../../src/services/git-worktree.js");
+const { hosts, projects, sessions, tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
+type App = Awaited<ReturnType<typeof buildApp>>;
+
+/** Writes `values` onto session `id`'s row. */
+function setSession(app: App, id: number, values: Partial<typeof sessions.$inferInsert>) {
+  app.db.update(sessions).set(values).where(eq(sessions.id, id)).run();
+}
+
+function sessionRow(app: App, id: number) {
+  return app.db.select().from(sessions).where(eq(sessions.id, id)).get();
+}
+
 const tmpDb = path.join(os.tmpdir(), `session-reconciler-test-${process.pid}.db`);
+// The sessions dir a #1771 install has moved away from (named by its trail).
+const MOVED_SESSIONS_DIR = path.join(os.tmpdir(), "mullion-moved-sessions-dir");
 
 describe("reconcileExitedSessions", () => {
   beforeAll(() => {
@@ -95,14 +110,38 @@ describe("reconcileExitedSessions", () => {
   // per-id check. Every test below stubs the batch method uniformly (every
   // id "alive" or every id "dead") — issue #1265's TOTAL tri-state map,
   // answering every id in whatever batch it's called with identically.
-  function mockMasterAlive(app: Awaited<ReturnType<typeof buildApp>>, alive: boolean) {
+  function mockMasterAlive(app: App, alive: boolean) {
     return vi
       .spyOn(app.pty, "isMasterAliveStateBatch")
-      .mockImplementation(async (ids: string[]) => {
-        const result: Record<string, SessionLiveness> = Object.create(null);
-        for (const id of ids) result[id] = alive ? "alive" : "dead";
-        return result;
+      .mockImplementation(async (ids: string[]) => livenessOf(ids, alive ? "alive" : "dead"));
+  }
+
+  /** A TOTAL liveness map: every requested id answered with `state`. */
+  function livenessOf(ids: string[], state: SessionLiveness) {
+    const result: Record<string, SessionLiveness> = Object.create(null);
+    for (const id of ids) result[id] = state;
+    return result;
+  }
+
+  /**
+   * Spies on resolveBackend so the backend it returns (for `onlyHost`, or for
+   * every host when unset) answers each prop in `overrides` with the given
+   * value, and everything else with the real backend's own member.
+   */
+  async function overrideBackend(overrides: Record<string, unknown>, onlyHost?: string) {
+    const sessionBackendModule = await import("../../src/services/session-backend.js");
+    const realResolveBackend = sessionBackendModule.resolveBackend;
+    return vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation((appArg, hostId) => {
+      const real = realResolveBackend(appArg, hostId);
+      if (onlyHost !== undefined && hostId !== onlyHost) return real;
+      return new Proxy(real, {
+        get(target, prop, receiver) {
+          if (typeof prop === "string" && Object.hasOwn(overrides, prop)) return overrides[prop];
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
       });
+    });
   }
 
   // Every app in this file binds the SAME hooks.sock path (SESSIONS_DIR is
@@ -113,7 +152,7 @@ describe("reconcileExitedSessions", () => {
   // to the FILE, not to the test: it is registered here and closed in the
   // afterEach below, whatever the test did. No test closes its own app —
   // there is exactly one close per test, and it happens either way.
-  let openApp: Awaited<ReturnType<typeof buildApp>> | undefined;
+  let openApp: App | undefined;
 
   async function openTestApp() {
     const app = await buildApp();
@@ -124,10 +163,7 @@ describe("reconcileExitedSessions", () => {
   // Rows are created already older than the new-session grace (#2602) unless
   // a test asks for a fresh one, so the existing cases keep exercising the
   // flip itself.
-  async function createSession(
-    app: Awaited<ReturnType<typeof buildApp>>,
-    opts: { ageMs?: number } = {},
-  ) {
+  async function createSession(app: App, opts: { ageMs?: number } = {}) {
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -139,15 +175,17 @@ describe("reconcileExitedSessions", () => {
       payload: { projectId: project.json().id, command: "bash" },
     });
     const id = created.json().id as number;
-    app.db
-      .update(sessions)
-      .set({ createdAt: new Date(Date.now() - (opts.ageMs ?? 60_000)) })
-      .where(eq(sessions.id, id))
-      .run();
+    setSession(app, id, { createdAt: new Date(Date.now() - (opts.ageMs ?? 60_000)) });
     return id;
   }
 
-  async function statusOf(app: Awaited<ReturnType<typeof buildApp>>, id: number) {
+  /** A file-owned app (see openTestApp) with one session created in it. */
+  async function openWithSession(opts: { ageMs?: number } = {}) {
+    const app = await openTestApp();
+    return { app, sessionId: await createSession(app, opts) };
+  }
+
+  async function statusOf(app: App, id: number) {
     const res = await app.inject({ method: "GET", url: "/api/sessions" });
     return (res.json() as Array<{ id: number; status: string }>).find((s) => s.id === id)?.status;
   }
@@ -164,17 +202,12 @@ describe("reconcileExitedSessions", () => {
   });
 
   it("leaves an active session alone when its scope is still alive", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     mockMasterAlive(app, true);
 
     await reconcileExitedSessions(app);
 
-    const res = await app.inject({ method: "GET", url: "/api/sessions" });
-    const row = (res.json() as Array<{ id: number; status: string }>).find(
-      (s) => s.id === sessionId,
-    );
-    expect(row?.status).toBe("active");
+    expect(await statusOf(app, sessionId)).toBe("active");
   });
 
   // Issue #1770 — the END-TO-END assertion, with the real liveness path
@@ -185,87 +218,70 @@ describe("reconcileExitedSessions", () => {
   // the liveness read "dead" — and the reconciler's destructive branch
   // flipped the row to "exited" and tore the session down while the scope
   // kept running.
-  it("leaves a session alone whose scope lives in a compat dir of the owned set (#1770)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
-
-    // The dirs this instance may own scopes in: the current one plus every
-    // compat root an earlier release shipped for the same configured path.
-    const { resolveSessionsDirs } = await import("../../src/plugins/pty.js");
-    const owned = resolveSessionsDirs(app.config.SESSIONS_DIR).owned;
-    const current = path.resolve(app.config.SESSIONS_DIR);
-    const compat = owned.find((dir) => dir !== current);
-    expect(compat).toBeDefined();
+  // The second row is the CONTROL for the first: the same listing, but with the
+  // scope's socket in a dir this instance does NOT own. The row flips to
+  // "exited" — which proves the first row is not passing vacuously (that
+  // the real liveness path ran at all, and that the compat dir is what makes
+  // the difference).
+  it.each<[string, (app: App) => Promise<string>, string]>([
+    [
+      "leaves a session alone whose scope lives in a compat dir of the owned set (#1770)",
+      async (app) => {
+        // The dirs this instance may own scopes in: the current one plus every
+        // compat root an earlier release shipped for the same configured path.
+        const { resolveSessionsDirs } = await import("../../src/plugins/pty.js");
+        const owned = resolveSessionsDirs(app.config.SESSIONS_DIR).owned;
+        const current = path.resolve(app.config.SESSIONS_DIR);
+        const compat = owned.find((dir) => dir !== current);
+        expect(compat).toBeDefined();
+        return compat as string;
+      },
+      "active",
+    ],
+    [
+      "exits a session whose scope is outside every owned dir (the control for #1770)",
+      async () => "/some-other-instance",
+      "exited",
+    ],
+  ])("%s", async (_title, socketDir, expected) => {
+    const { app, sessionId } = await openWithSession();
+    const dir = await socketDir(app);
 
     // A scope created before the move: the old instance id in the unit name,
     // the socket in the OLD dir.
-    listUnitsOut = `crs-session-oldinst-${sessionId}.scope loaded active running /usr/bin/dtach -n ${compat}/${sessionId}.sock /usr/bin/zsh -lc bash\n`;
+    listUnitsOut = `crs-session-oldinst-${sessionId}.scope loaded active running /usr/bin/dtach -n ${dir}/${sessionId}.sock /usr/bin/zsh -lc bash\n`;
 
     await reconcileExitedSessions(app);
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions" });
-    const row = (res.json() as Array<{ id: number; status: string }>).find(
-      (s) => s.id === sessionId,
-    );
-    expect(row?.status).toBe("active");
-  });
-
-  // The CONTROL for the #1770 test above: the same listing, but with the
-  // scope's socket in a dir this instance does NOT own. The row flips to
-  // "exited" — which proves the previous test is not passing vacuously (that
-  // the real liveness path ran at all, and that the compat dir is what makes
-  // the difference).
-  it("exits a session whose scope is outside every owned dir (the control for #1770)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
-
-    listUnitsOut = `crs-session-oldinst-${sessionId}.scope loaded active running /usr/bin/dtach -n /some-other-instance/${sessionId}.sock /usr/bin/zsh -lc bash\n`;
-
-    await reconcileExitedSessions(app);
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions" });
-    const row = (res.json() as Array<{ id: number; status: string }>).find(
-      (s) => s.id === sessionId,
-    );
-    expect(row?.status).toBe("exited");
+    expect(await statusOf(app, sessionId)).toBe(expected);
   });
 
   // #3588 — a dock session that exited on its own keeps its last output and
   // exit code on its row, read from the host before the scope is torn down.
   it("keeps a dock session's last output and exit code when it exits on its own", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     const plain = await createSession(app);
-    app.db
-      .update(sessions)
-      .set({ kind: "dock", dockControlId: "dev" })
-      .where(eq(sessions.id, sessionId))
-      .run();
+    setSession(app, sessionId, { kind: "dock", dockControlId: "dev" });
     // A docker-logs session is `kind: "dock"` too, and its output is not kept.
-    app.db.update(sessions).set({ kind: "dock" }).where(eq(sessions.id, plain)).run();
+    setSession(app, plain, { kind: "dock" });
     mockMasterAlive(app, false);
-    const sessionBackend = await import("../../src/services/session-backend.js");
-    const real = sessionBackend.resolveBackend(app, "local");
     const scrollback = vi.fn(
       async () => "\x1b[32mstarting\x1b[0m\nError: Cannot find module 'tsx'\n\n",
     );
-    vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue(
-      Object.assign(Object.create(real), {
-        getRenderedScrollback: scrollback,
-        liveStatus: vi.fn(async (ids: string[]) =>
-          Object.fromEntries(ids.map((id) => [id, { exitCode: 1 }])),
-        ),
-      }) as ReturnType<typeof sessionBackend.resolveBackend>,
-    );
+    await overrideBackend({
+      getRenderedScrollback: scrollback,
+      liveStatus: vi.fn(async (ids: string[]) =>
+        Object.fromEntries(ids.map((id) => [id, { exitCode: 1 }])),
+      ),
+    });
 
     await reconcileExitedSessions(app);
 
-    const row = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+    const row = sessionRow(app, sessionId);
     expect(row?.status).toBe("exited");
     expect(row?.lastOutput).toBe("starting\nError: Cannot find module 'tsx'");
     expect(row?.lastExitCode).toBe(1);
     // Only a dev server's output is kept.
-    const other = app.db.select().from(sessions).where(eq(sessions.id, plain)).get();
+    const other = sessionRow(app, plain);
     expect(other?.status).toBe("exited");
     expect(other?.lastOutput).toBeNull();
     expect(scrollback).toHaveBeenCalledTimes(1);
@@ -280,29 +296,37 @@ describe("reconcileExitedSessions", () => {
   // liveness read "dead" — and the reconciler's destructive branch flipped
   // the row to "exited" and tore the session down while the scope kept
   // running.
-  it("leaves a session alone whose scope lives in a dir this install has moved away from (#1771)", async () => {
+  // The second row is the CONTROL for the first: the same install root, the same
+  // trail, but the scope's socket sits in a dir the trail does NOT name.
+  // The row flips to "exited" — which proves the first row is not passing
+  // vacuously, and that the TRAIL is what makes the difference.
+  it.each([
+    [
+      "leaves a session alone whose scope lives in a dir this install has moved away from (#1771)",
+      MOVED_SESSIONS_DIR,
+      "active",
+    ],
+    [
+      "exits a session whose scope is outside every dir the trail names (the control for #1771)",
+      "/some-other-instance",
+      "exited",
+    ],
+  ])("%s", async (_title, socketDir, expected) => {
     // An install root whose trail names the dir the scope still lives in.
     const installRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-home-"));
-    const movedDir = path.join(os.tmpdir(), "mullion-moved-sessions-dir");
     fs.writeFileSync(
       path.join(installRoot, "sessions-dirs.json"),
-      JSON.stringify({ dirs: [movedDir] }),
+      JSON.stringify({ dirs: [MOVED_SESSIONS_DIR] }),
     );
     const previousHome = process.env.MULLION_HOME;
     process.env.MULLION_HOME = installRoot;
     try {
-      const app = await openTestApp();
-      const sessionId = await createSession(app);
+      const { app, sessionId } = await openWithSession();
 
-      listUnitsOut = `crs-session-oldinst-${sessionId}.scope loaded active running /usr/bin/dtach -n ${movedDir}/${sessionId}.sock /usr/bin/zsh -lc bash\n`;
+      listUnitsOut = `crs-session-oldinst-${sessionId}.scope loaded active running /usr/bin/dtach -n ${socketDir}/${sessionId}.sock /usr/bin/zsh -lc bash\n`;
 
       await reconcileExitedSessions(app);
-
-      const res = await app.inject({ method: "GET", url: "/api/sessions" });
-      const row = (res.json() as Array<{ id: number; status: string }>).find(
-        (s) => s.id === sessionId,
-      );
-      expect(row?.status).toBe("active");
+      expect(await statusOf(app, sessionId)).toBe(expected);
     } finally {
       // The trail file and the env var are this test's own; the app itself
       // belongs to the file (the afterEach closes it).
@@ -312,47 +336,6 @@ describe("reconcileExitedSessions", () => {
     }
   });
 
-  // The CONTROL for the #1771 test above: the same install root, the same
-  // trail, but the scope's socket sits in a dir the trail does NOT name.
-  // The row flips to "exited" — which proves the test above is not passing
-  // vacuously, and that the TRAIL is what makes the difference.
-  it("exits a session whose scope is outside every dir the trail names (the control for #1771)", async () => {
-    const installRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-home-"));
-    const movedDir = path.join(os.tmpdir(), "mullion-moved-sessions-dir");
-    fs.writeFileSync(
-      path.join(installRoot, "sessions-dirs.json"),
-      JSON.stringify({ dirs: [movedDir] }),
-    );
-    const previousHome = process.env.MULLION_HOME;
-    process.env.MULLION_HOME = installRoot;
-    try {
-      const app = await openTestApp();
-      const sessionId = await createSession(app);
-
-      listUnitsOut = `crs-session-oldinst-${sessionId}.scope loaded active running /usr/bin/dtach -n /some-other-instance/${sessionId}.sock /usr/bin/zsh -lc bash\n`;
-
-      await reconcileExitedSessions(app);
-
-      const res = await app.inject({ method: "GET", url: "/api/sessions" });
-      const row = (res.json() as Array<{ id: number; status: string }>).find(
-        (s) => s.id === sessionId,
-      );
-      expect(row?.status).toBe("exited");
-    } finally {
-      if (previousHome === undefined) delete process.env.MULLION_HOME;
-      else process.env.MULLION_HOME = previousHome;
-      fs.rmSync(installRoot, { recursive: true, force: true });
-    }
-  });
-
-  // Perf audit finding B8(2), trust-rule regression — isMasterAliveStateBatch
-  // resolves "unknown" for every id (not "dead") on a systemctl spawn/parse
-  // failure (see its own doc comment in session-process.ts). This pins that
-  // a local session's row is left alone in that case — the reconciler's
-  // `liveness !== "dead"` skip branch must treat "the batch call itself
-  // failed" exactly like "a reachable host's response omitted this key,"
-  // not like "confirmed dead." Getting this wrong would mass-exit every
-  // active local session on a single transient systemctl error.
   // Issue #1722 / roadmap 8.8 — the reconciler asks the SESSION's host for
   // liveness, not its project's.
   //
@@ -363,13 +346,12 @@ describe("reconcileExitedSessions", () => {
   // give), the reconciler would flip a perfectly healthy session's row to
   // "exited" and tear it down. The host must come from the row.
   it("asks the SESSION's host for liveness, not its project's (issue #1722)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     // A remote host that is not reachable from here (a closed port): the
     // reconciler must SKIP it entirely rather than treat it as dead.
     app.db.insert(hosts).values({ id: "remote-b", name: "remote-b" }).run();
     // The session lives on remote-b; its project lives here.
-    app.db.update(sessions).set({ hostId: "remote-b" }).where(eq(sessions.id, sessionId)).run();
+    setSession(app, sessionId, { hostId: "remote-b" });
 
     // This host reports "not alive" — correctly: it does not have the
     // session. That is the answer that must NOT be allowed to flip the row.
@@ -377,28 +359,17 @@ describe("reconcileExitedSessions", () => {
 
     await reconcileExitedSessions(app);
 
-    const [row] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
-    expect(row?.status).toBe("active");
+    expect(sessionRow(app, sessionId)?.status).toBe("active");
   });
 
-  it("leaves an active session alone when the batch liveness check itself fails (total map, every id explicitly unknown)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
-    vi.spyOn(app.pty, "isMasterAliveStateBatch").mockImplementation(async (ids: string[]) => {
-      const result: Record<string, SessionLiveness> = Object.create(null);
-      for (const id of ids) result[id] = "unknown";
-      return result;
-    });
-
-    await reconcileExitedSessions(app);
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions" });
-    const row = (res.json() as Array<{ id: number; status: string }>).find(
-      (s) => s.id === sessionId,
-    );
-    expect(row?.status).toBe("active");
-  });
-
+  // Perf audit finding B8(2), trust-rule regression — isMasterAliveStateBatch
+  // resolves "unknown" for every id (not "dead") on a systemctl spawn/parse
+  // failure (see its own doc comment in session-process.ts). This pins that
+  // a local session's row is left alone in that case — the reconciler's
+  // `liveness !== "dead"` skip branch must treat "the batch call itself
+  // failed" exactly like "a reachable host's response omitted this key,"
+  // not like "confirmed dead." Getting this wrong would mass-exit every
+  // active local session on a single transient systemctl error.
   // Issue #1265 — isMasterAliveStateBatch's own contract is TOTAL (every
   // requested id always present), but this reconciler consumes it through a
   // `SessionBackend` seam a duck-typed stub or a version-skewed remote agent
@@ -406,38 +377,36 @@ describe("reconcileExitedSessions", () => {
   // in that case too, not just when the value is the well-formed "unknown" —
   // there's no exhaustive switch to fall through, so an unrecognized/absent
   // value fails safe rather than needing its own explicit branch.
-  it("leaves an active session alone when the liveness map itself omits the id (non-total stub, defensive fallback)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
-    vi.spyOn(app.pty, "isMasterAliveStateBatch").mockResolvedValue(Object.create(null));
+  it.each<[string, (ids: string[]) => Record<string, SessionLiveness>, string]>([
+    [
+      "leaves an active session alone when the batch liveness check itself fails (total map, every id explicitly unknown)",
+      (ids) => livenessOf(ids, "unknown"),
+      "active",
+    ],
+    [
+      "leaves an active session alone when the liveness map itself omits the id (non-total stub, defensive fallback)",
+      () => Object.create(null),
+      "active",
+    ],
+    [
+      "flips an active session to exited once its scope is no longer alive",
+      (ids) => livenessOf(ids, "dead"),
+      "exited",
+    ],
+  ])("%s", async (_title, liveness, expected) => {
+    const { app, sessionId } = await openWithSession();
+    vi.spyOn(app.pty, "isMasterAliveStateBatch").mockImplementation(async (ids: string[]) =>
+      liveness(ids),
+    );
 
     await reconcileExitedSessions(app);
 
-    const res = await app.inject({ method: "GET", url: "/api/sessions" });
-    const row = (res.json() as Array<{ id: number; status: string }>).find(
-      (s) => s.id === sessionId,
-    );
-    expect(row?.status).toBe("active");
-  });
-
-  it("flips an active session to exited once its scope is no longer alive", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
-    mockMasterAlive(app, false);
-
-    await reconcileExitedSessions(app);
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions" });
-    const row = (res.json() as Array<{ id: number; status: string }>).find(
-      (s) => s.id === sessionId,
-    );
-    expect(row?.status).toBe("exited");
+    expect(await statusOf(app, sessionId)).toBe(expected);
   });
 
   // #2602 — a just-created session's scope does not exist yet.
   it("does not flip a row younger than the grace, even when the listing lacks its scope", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app, { ageMs: 1_000 });
+    const { app, sessionId } = await openWithSession({ ageMs: 1_000 });
     mockMasterAlive(app, false);
 
     await reconcileExitedSessions(app);
@@ -446,16 +415,11 @@ describe("reconcileExitedSessions", () => {
   });
 
   it("does not flip when a first dead reading is followed by an alive re-read", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     const spy = vi
       .spyOn(app.pty, "isMasterAliveStateBatch")
-      .mockImplementationOnce(async (ids: string[]) =>
-        Object.fromEntries(ids.map((i) => [i, "dead"])),
-      )
-      .mockImplementation(async (ids: string[]) =>
-        Object.fromEntries(ids.map((i) => [i, "alive"])),
-      );
+      .mockImplementationOnce(async (ids: string[]) => livenessOf(ids, "dead"))
+      .mockImplementation(async (ids: string[]) => livenessOf(ids, "alive"));
 
     await reconcileExitedSessions(app);
 
@@ -464,15 +428,10 @@ describe("reconcileExitedSessions", () => {
   });
 
   it("does not flip when the re-read is unknown", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     vi.spyOn(app.pty, "isMasterAliveStateBatch")
-      .mockImplementationOnce(async (ids: string[]) =>
-        Object.fromEntries(ids.map((i) => [i, "dead"])),
-      )
-      .mockImplementation(async (ids: string[]) =>
-        Object.fromEntries(ids.map((i) => [i, "unknown"])),
-      );
+      .mockImplementationOnce(async (ids: string[]) => livenessOf(ids, "dead"))
+      .mockImplementation(async (ids: string[]) => livenessOf(ids, "unknown"));
 
     await reconcileExitedSessions(app);
 
@@ -481,19 +440,14 @@ describe("reconcileExitedSessions", () => {
 
   // The observed ordering: row inserted, reconcile tick, scope appears after.
   it("regression: a tick before the scope exists leaves the row active and the task alive (#2602)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app, { ageMs: 0 });
+    const { app, sessionId } = await openWithSession({ ageMs: 0 });
     mockMasterAlive(app, false);
 
     await reconcileExitedSessions(app); // scope not there yet
     expect(await statusOf(app, sessionId)).toBe("active");
 
     // Past the grace, with the scope now there: still active.
-    app.db
-      .update(sessions)
-      .set({ createdAt: new Date(Date.now() - 60_000) })
-      .where(eq(sessions.id, sessionId))
-      .run();
+    setSession(app, sessionId, { createdAt: new Date(Date.now() - 60_000) });
     mockMasterAlive(app, true); // scope appears
     await reconcileExitedSessions(app);
     expect(await statusOf(app, sessionId)).toBe("active");
@@ -507,8 +461,7 @@ describe("reconcileExitedSessions", () => {
   // reconciler's explicit discardPendingSeed() call, independent of
   // whatever kill() itself does or doesn't clear.
   it("discards a stashed seed once a session is confirmed exited (B9)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     app.pty.stashSeed(String(sessionId), "some initial prompt");
     mockMasterAlive(app, false);
 
@@ -527,8 +480,7 @@ describe("reconcileExitedSessions", () => {
   // Issue #1964 — a session that exited on its own gets the same chance to have
   // its isolated worktree reclaimed as one that was killed.
   it("tries to reclaim an exited session's own worktree (#1964)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     mockMasterAlive(app, false);
     const reclaimModule = await import("../../src/services/session-worktree-reclaim.js");
     const reclaim = vi
@@ -541,11 +493,8 @@ describe("reconcileExitedSessions", () => {
   });
 
   it("flips the row to exited BEFORE cleanupPreviewWorktree resolves, not after (A9)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     mockMasterAlive(app, false);
-
-    const gitWorktreeModule = await import("../../src/services/git-worktree.js");
     let resolveCleanup!: (value: boolean) => void;
     const cleanupPromise = new Promise<boolean>((resolve) => {
       resolveCleanup = resolve;
@@ -553,9 +502,6 @@ describe("reconcileExitedSessions", () => {
     const cleanupSpy = vi
       .spyOn(gitWorktreeModule, "cleanupPreviewWorktree")
       .mockReturnValue(cleanupPromise);
-
-    const { sessions } = await import("../../src/db/schema.js");
-    const { eq } = await import("drizzle-orm");
 
     const reconcilePromise = reconcileExitedSessions(app);
 
@@ -576,11 +522,7 @@ describe("reconcileExitedSessions", () => {
     // loaded runner gets seconds instead of microseconds.
     const deadline = Date.now() + 5_000;
     for (;;) {
-      [row] = app.db
-        .select({ status: sessions.status })
-        .from(sessions)
-        .where(eq(sessions.id, sessionId))
-        .all();
+      row = sessionRow(app, sessionId);
       if (row?.status === "exited" && cleanupSpy.mock.calls.length > 0) break;
       if (Date.now() > deadline) break;
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -593,15 +535,11 @@ describe("reconcileExitedSessions", () => {
 
     resolveCleanup(true);
     await reconcilePromise;
-    cleanupSpy.mockRestore();
   });
 
   it("closes a bound target browser once its session flips to exited (#182)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
-    const { sessions } = await import("../../src/db/schema.js");
-    const { eq } = await import("drizzle-orm");
-    const [row] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
+    const { app, sessionId } = await openWithSession();
+    const row = sessionRow(app, sessionId)!;
     const { recordSessionBrowserBinding } = await import("../../src/services/session-browsers.js");
     const target = {
       projectId: row.projectId,
@@ -619,42 +557,43 @@ describe("reconcileExitedSessions", () => {
   });
 
   describe("Task Master (6.2/#215, issue #282)", () => {
-    async function createTask(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      projectId: number,
-      sessionId: number,
+    /** A session and a task in `status` on it (with `worktreePath`, when given). */
+    async function sessionWithTask(
+      app: App,
       status: "claimed" | "in_progress" | "reviewing",
-      issueNumber: number | null = null,
+      {
+        issueNumber = null,
+        worktreePath,
+      }: { issueNumber?: number | null; worktreePath?: string } = {},
     ) {
-      const { tasks } = await import("../../src/db/schema.js");
-      const [row] = app.db
+      const sessionId = await createSession(app);
+      const { projectId } = sessionRow(app, sessionId)!;
+      const [task] = app.db
         .insert(tasks)
         .values({ projectId, title: "t", status, sessionId, issueNumber, claimedAt: new Date() })
         .returning()
         .all();
-      return row.id;
+      if (worktreePath) {
+        app.db.update(tasks).set({ worktreePath }).where(eq(tasks.id, task.id)).run();
+      }
+      return { sessionId, projectId, taskId: task.id };
     }
 
-    async function getProjectId(app: Awaited<ReturnType<typeof buildApp>>, sessionId: number) {
-      const { sessions } = await import("../../src/db/schema.js");
-      const { eq } = await import("drizzle-orm");
-      const [row] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
-      return row.projectId;
+    async function taskRow(app: App, taskId: number) {
+      const res = await app.inject({ method: "GET", url: "/api/tasks" });
+      return (res.json() as { id: number; status: string; failureReason: string | null }[]).find(
+        (t) => t.id === taskId,
+      );
     }
 
     it("flips a claimed task to failed when its session exits before completion", async () => {
       const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "claimed");
+      const { taskId } = await sessionWithTask(app, "claimed");
       mockMasterAlive(app, false);
 
       await reconcileExitedSessions(app);
 
-      const res = await app.inject({ method: "GET", url: "/api/tasks" });
-      const row = (
-        res.json() as { id: number; status: string; failureReason: string | null }[]
-      ).find((t) => t.id === taskId);
+      const row = await taskRow(app, taskId);
       expect(row?.status).toBe("failed");
       expect(row?.failureReason).toContain("session exited");
     });
@@ -670,45 +609,24 @@ describe("reconcileExitedSessions", () => {
     // failed / delete the worktree out from under an in-flight re-seed.
     it("does not fail a claimed task or touch its worktree while its scope is deactivating (issue #973/#988)", async () => {
       const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "claimed");
-      const { tasks } = await import("../../src/db/schema.js");
-      const { eq } = await import("drizzle-orm");
-      app.db
-        .update(tasks)
-        .set({ worktreePath: "/tmp/.mullion-worktrees/mullion-task-988" })
-        .where(eq(tasks.id, taskId))
-        .run();
+      const { sessionId, taskId } = await sessionWithTask(app, "claimed", {
+        worktreePath: "/tmp/.mullion-worktrees/mullion-task-988",
+      });
       // Mimics what isMasterAliveStateBatch() itself now reports for a
       // deactivating scope — "alive" — rather than re-deriving the
       // systemctl state string here.
       mockMasterAlive(app, true);
 
-      const sessionBackendModule = await import("../../src/services/session-backend.js");
-      const realResolveBackend = sessionBackendModule.resolveBackend;
       const removeWorktreeIfCleanMock = vi.fn();
-      const resolveBackendSpy = vi
-        .spyOn(sessionBackendModule, "resolveBackend")
-        .mockImplementation((appArg, hostId) => {
-          const real = realResolveBackend(appArg, hostId);
-          return new Proxy(real, {
-            get(target, prop, receiver) {
-              if (prop === "removeWorktreeIfClean") return removeWorktreeIfCleanMock;
-              const value = Reflect.get(target, prop, receiver);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          });
-        });
+
+      await overrideBackend({
+        removeWorktreeIfClean: removeWorktreeIfCleanMock,
+      });
 
       await reconcileExitedSessions(app);
 
-      const res = await app.inject({ method: "GET", url: "/api/tasks" });
-      const row = (res.json() as { id: number; status: string }[]).find((t) => t.id === taskId);
-      expect(row?.status).toBe("claimed");
+      expect((await taskRow(app, taskId))?.status).toBe("claimed");
       expect(removeWorktreeIfCleanMock).not.toHaveBeenCalled();
-
-      resolveBackendSpy.mockRestore();
       // Unlike every other test in this describe block, this one
       // deliberately leaves the session "active" and the task "claimed" —
       // that's the whole point. reconcileExitedSessions() scans the shared
@@ -719,8 +637,7 @@ describe("reconcileExitedSessions", () => {
       // test's assertions. Every other test here naturally clears its own
       // candidacy by failing/completing the row; this one has to do it
       // explicitly.
-      const { sessions } = await import("../../src/db/schema.js");
-      app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, sessionId)).run();
+      setSession(app, sessionId, { status: "killed" });
     });
 
     // Issue #988's residual gap, on top of #973/#1001 above — even with the
@@ -740,30 +657,19 @@ describe("reconcileExitedSessions", () => {
     // re-seed (task 258971's incident, PR #136).
     it("backs off the task-failure/worktree-removal block when another writer wins the race to flip the session first (issue #988)", async () => {
       const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "in_progress");
-      const { tasks, sessions } = await import("../../src/db/schema.js");
-      const { eq } = await import("drizzle-orm");
-      app.db
-        .update(tasks)
-        .set({ worktreePath: "/tmp/.mullion-worktrees/mullion-task-988-residual" })
-        .where(eq(tasks.id, taskId))
-        .run();
+      const { sessionId, taskId } = await sessionWithTask(app, "in_progress", {
+        worktreePath: "/tmp/.mullion-worktrees/mullion-task-988-residual",
+      });
 
       vi.spyOn(app.pty, "isMasterAliveStateBatch").mockImplementation(async (ids: string[]) => {
         // Mimics task-reseed.ts's own kill-CAS landing while this exact
         // liveness check is in flight — after this pass's SELECT already
         // read the row as "active", before this pass's own flip-to-exited
         // write runs.
-        app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, sessionId)).run();
-        const result: Record<string, SessionLiveness> = Object.create(null);
-        for (const id of ids) result[id] = "dead";
-        return result;
+        setSession(app, sessionId, { status: "killed" });
+        return livenessOf(ids, "dead");
       });
 
-      const sessionBackendModule = await import("../../src/services/session-backend.js");
-      const realResolveBackend = sessionBackendModule.resolveBackend;
       // mockResolvedValue, not a bare vi.fn() — matches removeWorktreeIfClean's
       // real Promise<RemoveIfCleanResult> return shape (see the "cleans up
       // the worktree..." test above), so a regression that lets this get
@@ -771,42 +677,25 @@ describe("reconcileExitedSessions", () => {
       // below rather than an unrelated TypeError from session-reconciler.ts
       // awaiting `undefined`.
       const removeWorktreeIfCleanMock = vi.fn().mockResolvedValue({ removed: true });
-      const resolveBackendSpy = vi
-        .spyOn(sessionBackendModule, "resolveBackend")
-        .mockImplementation((appArg, hostId) => {
-          const real = realResolveBackend(appArg, hostId);
-          return new Proxy(real, {
-            get(target, prop, receiver) {
-              if (prop === "removeWorktreeIfClean") return removeWorktreeIfCleanMock;
-              const value = Reflect.get(target, prop, receiver);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          });
-        });
+
+      await overrideBackend({
+        removeWorktreeIfClean: removeWorktreeIfCleanMock,
+      });
 
       await reconcileExitedSessions(app);
 
-      const [sessionRow] = app.db
-        .select({ status: sessions.status })
-        .from(sessions)
-        .where(eq(sessions.id, sessionId))
-        .all();
-      expect(sessionRow?.status).toBe("killed");
+      expect(sessionRow(app, sessionId)?.status).toBe("killed");
 
-      const res = await app.inject({ method: "GET", url: "/api/tasks" });
-      const row = (res.json() as { id: number; status: string }[]).find((t) => t.id === taskId);
-      expect(row?.status).toBe("in_progress");
+      expect((await taskRow(app, taskId))?.status).toBe("in_progress");
       expect(removeWorktreeIfCleanMock).not.toHaveBeenCalled();
       expect(mockSyncTaskTransition).not.toHaveBeenCalled();
-
-      resolveBackendSpy.mockRestore();
     });
 
     it("syncs the failed transition to GitHub for a linked task, with the freshly-updated row and its project", async () => {
       const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "claimed", 77);
+      const { projectId, taskId } = await sessionWithTask(app, "claimed", {
+        issueNumber: 77,
+      });
       mockMasterAlive(app, false);
 
       await reconcileExitedSessions(app);
@@ -821,34 +710,17 @@ describe("reconcileExitedSessions", () => {
 
     it("cleans up the worktree once a claimed task's session-death flips it to failed (6.8/#283), only when one was recorded", async () => {
       const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "claimed");
-      const { tasks } = await import("../../src/db/schema.js");
-      const { eq } = await import("drizzle-orm");
-      app.db
-        .update(tasks)
-        .set({ worktreePath: "/tmp/.mullion-worktrees/mullion-task-1" })
-        .where(eq(tasks.id, taskId))
-        .run();
+      const { projectId } = await sessionWithTask(app, "claimed", {
+        worktreePath: "/tmp/.mullion-worktrees/mullion-task-1",
+      });
       mockMasterAlive(app, false);
       const forgetSpy = vi.spyOn(app.browser, "forgetCheckout");
 
-      const sessionBackendModule = await import("../../src/services/session-backend.js");
-      const realResolveBackend = sessionBackendModule.resolveBackend;
       const removeWorktreeIfCleanMock = vi.fn().mockResolvedValue({ removed: true });
-      const resolveBackendSpy = vi
-        .spyOn(sessionBackendModule, "resolveBackend")
-        .mockImplementation((appArg, hostId) => {
-          const real = realResolveBackend(appArg, hostId);
-          return new Proxy(real, {
-            get(target, prop, receiver) {
-              if (prop === "removeWorktreeIfClean") return removeWorktreeIfCleanMock;
-              const value = Reflect.get(target, prop, receiver);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          });
-        });
+
+      await overrideBackend({
+        removeWorktreeIfClean: removeWorktreeIfCleanMock,
+      });
 
       await reconcileExitedSessions(app);
 
@@ -862,8 +734,6 @@ describe("reconcileExitedSessions", () => {
         "local",
         "/tmp/.mullion-worktrees/mullion-task-1",
       );
-
-      resolveBackendSpy.mockRestore();
     });
 
     // Issue #3193 — a task whose worker was placed on a remote host keeps its
@@ -872,16 +742,12 @@ describe("reconcileExitedSessions", () => {
     // agent does not have.
     it("removes a task's worktree with the worker host's mapped project path, not the primary's cwd (#3193)", async () => {
       const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "claimed");
+      const { sessionId, projectId, taskId } = await sessionWithTask(app, "claimed");
       const remoteHostId = "remote-cwd-mapped";
       const remoteCwd = "/Users/bjoern/Projects/branchdam-mobile";
       const worktreePath = `${remoteCwd}/.mullion-worktrees/mullion-task-1`;
-
-      const { hosts, projects, tasks } = await import("../../src/db/schema.js");
       app.db.insert(hosts).values({ id: remoteHostId, name: remoteHostId }).run();
-      app.db.update(sessions).set({ hostId: remoteHostId }).where(eq(sessions.id, sessionId)).run();
+      setSession(app, sessionId, { hostId: remoteHostId });
       app.db
         .update(projects)
         .set({ hostCwds: JSON.stringify({ [remoteHostId]: remoteCwd }) })
@@ -890,30 +756,23 @@ describe("reconcileExitedSessions", () => {
       app.db.update(tasks).set({ worktreePath }).where(eq(tasks.id, taskId)).run();
       mockMasterAlive(app, false);
 
-      const sessionBackendModule = await import("../../src/services/session-backend.js");
-      const realResolveBackend = sessionBackendModule.resolveBackend;
       const removeWorktreeIfCleanMock = vi.fn().mockResolvedValue({ removed: true });
-      const resolveBackendSpy = vi
-        .spyOn(sessionBackendModule, "resolveBackend")
-        .mockImplementation((appArg, hostId) => {
-          const real = realResolveBackend(appArg, hostId);
-          if (hostId !== remoteHostId) return real;
-          return new Proxy(real, {
-            get(target, prop, receiver) {
-              if (prop === "liveness") return async () => ({ [sessionId]: "dead" });
-              if (prop === "removeWorktreeIfClean") return removeWorktreeIfCleanMock;
-              const value = Reflect.get(target, prop, receiver);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          });
-        });
+
+      await overrideBackend(
+        {
+          liveness: async () => ({ [sessionId]: "dead" }),
+
+          removeWorktreeIfClean: removeWorktreeIfCleanMock,
+        },
+
+        remoteHostId,
+      );
 
       await reconcileExitedSessions(app);
 
       // The mapped path as the parent cwd, never the primary's "/tmp".
       expect(removeWorktreeIfCleanMock).toHaveBeenCalledWith(worktreePath, remoteCwd);
       expect(removeWorktreeIfCleanMock.mock.calls[0][1]).not.toBe("/tmp");
-      resolveBackendSpy.mockRestore();
     });
 
     // A host with no mapped path cannot be holding this project's worktree.
@@ -921,36 +780,26 @@ describe("reconcileExitedSessions", () => {
     // a guessed path the agent there will reject (the #3193 incident).
     it("skips the worktree removal with a warning when the worker host has no mapped project path (#3193)", async () => {
       const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "claimed");
+      const { sessionId, taskId } = await sessionWithTask(app, "claimed");
       const remoteHostId = "remote-cwd-unmapped";
       const worktreePath = `/Users/bjoern/Projects/unknown/.mullion-worktrees/mullion-task-2`;
-
-      const { hosts, tasks } = await import("../../src/db/schema.js");
       app.db.insert(hosts).values({ id: remoteHostId, name: remoteHostId }).run();
-      app.db.update(sessions).set({ hostId: remoteHostId }).where(eq(sessions.id, sessionId)).run();
+      setSession(app, sessionId, { hostId: remoteHostId });
       // Deliberately no hostCwds entry for remoteHostId.
       app.db.update(tasks).set({ worktreePath }).where(eq(tasks.id, taskId)).run();
       mockMasterAlive(app, false);
 
-      const sessionBackendModule = await import("../../src/services/session-backend.js");
-      const realResolveBackend = sessionBackendModule.resolveBackend;
       const removeWorktreeIfCleanMock = vi.fn().mockResolvedValue({ removed: true });
-      const resolveBackendSpy = vi
-        .spyOn(sessionBackendModule, "resolveBackend")
-        .mockImplementation((appArg, hostId) => {
-          const real = realResolveBackend(appArg, hostId);
-          if (hostId !== remoteHostId) return real;
-          return new Proxy(real, {
-            get(target, prop, receiver) {
-              if (prop === "liveness") return async () => ({ [sessionId]: "dead" });
-              if (prop === "removeWorktreeIfClean") return removeWorktreeIfCleanMock;
-              const value = Reflect.get(target, prop, receiver);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          });
-        });
+
+      await overrideBackend(
+        {
+          liveness: async () => ({ [sessionId]: "dead" }),
+
+          removeWorktreeIfClean: removeWorktreeIfCleanMock,
+        },
+
+        remoteHostId,
+      );
       const warnSpy = vi.spyOn(app.log, "warn");
 
       await reconcileExitedSessions(app);
@@ -960,14 +809,11 @@ describe("reconcileExitedSessions", () => {
         expect.objectContaining({ hostId: remoteHostId }),
         expect.stringContaining("no path for this project on that host"),
       );
-      resolveBackendSpy.mockRestore();
     });
 
     it("still calls syncTaskTransition for a local task (no issueNumber) — the local/GitHub-linked distinction is syncTaskTransition's own job, not duplicated here", async () => {
       const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "claimed");
+      const { taskId } = await sessionWithTask(app, "claimed");
       mockMasterAlive(app, false);
 
       await reconcileExitedSessions(app);
@@ -975,20 +821,6 @@ describe("reconcileExitedSessions", () => {
       expect(mockSyncTaskTransition).toHaveBeenCalledTimes(1);
       const [, syncedTask] = mockSyncTaskTransition.mock.calls[0];
       expect(syncedTask).toMatchObject({ id: taskId, issueNumber: null });
-    });
-
-    it("flips an in_progress task to failed the same way", async () => {
-      const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "in_progress");
-      mockMasterAlive(app, false);
-
-      await reconcileExitedSessions(app);
-
-      const res = await app.inject({ method: "GET", url: "/api/tasks" });
-      const row = (res.json() as { id: number; status: string }[]).find((t) => t.id === taskId);
-      expect(row?.status).toBe("failed");
     });
 
     // A9 — the session/task flips used to be gated on `cleanupPreviewWorktree`
@@ -1005,59 +837,34 @@ describe("reconcileExitedSessions", () => {
     // again. This is the regression guard for that.
     it("still flips the task to failed even when cleanupPreviewWorktree fails (A9 — no longer gated on cleanup success)", async () => {
       const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "claimed");
+      const { sessionId, taskId } = await sessionWithTask(app, "claimed");
       mockMasterAlive(app, false);
-
-      const gitWorktreeModule = await import("../../src/services/git-worktree.js");
-      const cleanupSpy = vi
-        .spyOn(gitWorktreeModule, "cleanupPreviewWorktree")
-        .mockResolvedValue(false);
+      vi.spyOn(gitWorktreeModule, "cleanupPreviewWorktree").mockResolvedValue(false);
 
       await reconcileExitedSessions(app);
 
-      const sessionRes = await app.inject({ method: "GET", url: "/api/sessions" });
-      const sessionRow = (sessionRes.json() as Array<{ id: number; status: string }>).find(
-        (s) => s.id === sessionId,
-      );
-      expect(sessionRow?.status).toBe("exited");
+      expect(await statusOf(app, sessionId)).toBe("exited");
 
-      const taskRes = await app.inject({ method: "GET", url: "/api/tasks" });
-      const taskRow = (taskRes.json() as { id: number; status: string }[]).find(
-        (t) => t.id === taskId,
-      );
-      expect(taskRow?.status).toBe("failed");
-
-      cleanupSpy.mockRestore();
+      expect((await taskRow(app, taskId))?.status).toBe("failed");
     });
 
-    it("does not fail a reviewing task whose session exits — the turn is already over", async () => {
+    it.each<[string, "claimed" | "in_progress" | "reviewing", boolean, string]>([
+      ["flips an in_progress task to failed the same way", "in_progress", false, "failed"],
+      [
+        "does not fail a reviewing task whose session exits — the turn is already over",
+        "reviewing",
+        false,
+        "reviewing",
+      ],
+      ["does not fail the task when the session is still alive", "claimed", true, "claimed"],
+    ])("%s", async (_title, status, alive, expected) => {
       const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "reviewing");
-      mockMasterAlive(app, false);
+      const { taskId } = await sessionWithTask(app, status);
+      mockMasterAlive(app, alive);
 
       await reconcileExitedSessions(app);
 
-      const res = await app.inject({ method: "GET", url: "/api/tasks" });
-      const row = (res.json() as { id: number; status: string }[]).find((t) => t.id === taskId);
-      expect(row?.status).toBe("reviewing");
-    });
-
-    it("does not fail the task when the session is still alive", async () => {
-      const app = await openTestApp();
-      const sessionId = await createSession(app);
-      const projectId = await getProjectId(app, sessionId);
-      const taskId = await createTask(app, projectId, sessionId, "claimed");
-      mockMasterAlive(app, true);
-
-      await reconcileExitedSessions(app);
-
-      const res = await app.inject({ method: "GET", url: "/api/tasks" });
-      const row = (res.json() as { id: number; status: string }[]).find((t) => t.id === taskId);
-      expect(row?.status).toBe("claimed");
+      expect((await taskRow(app, taskId))?.status).toBe(expected);
     });
   });
 
@@ -1065,8 +872,7 @@ describe("reconcileExitedSessions", () => {
   // stop + token/state/agent-guide files), not just kill()ed, or those
   // files leak forever.
   it("terminates a local session (removing its token/state files) once the row flips to exited (H7)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     const id = String(sessionId);
     const terminateSpy = vi.spyOn(app.pty, "terminate");
     const sessionsDir = (app.pty as unknown as { sessionsDir: string }).sessionsDir;
@@ -1080,18 +886,12 @@ describe("reconcileExitedSessions", () => {
   });
 
   it("does not terminate when it lost the CAS to another writer (H7)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     const terminateSpy = vi.spyOn(app.pty, "terminate");
-    const gitWorktreeModule = await import("../../src/services/git-worktree.js");
     // The row is flipped by the other writer while liveness is in flight.
     vi.spyOn(app.pty, "isMasterAliveStateBatch").mockImplementation(async (ids: string[]) => {
-      const { sessions } = await import("../../src/db/schema.js");
-      const { eq } = await import("drizzle-orm");
-      app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, sessionId)).run();
-      const result: Record<string, SessionLiveness> = Object.create(null);
-      for (const id of ids) result[id] = "dead";
-      return result;
+      setSession(app, sessionId, { status: "killed" });
+      return livenessOf(ids, "dead");
     });
     vi.spyOn(gitWorktreeModule, "cleanupPreviewWorktree").mockResolvedValue(true);
 
@@ -1104,8 +904,7 @@ describe("reconcileExitedSessions", () => {
   // instance's own unit prefix whose socket lives under a different dir is
   // "unknown", never "dead" — so it is never terminated.
   it("never terminates a session whose this-instance unit has a socket outside sessionsDir (H7)", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     const id = String(sessionId);
     const { deriveInstanceId } = await import("../../src/services/session-process.js");
     const sessionsDir = (app.pty as unknown as { sessionsDir: string }).sessionsDir;
@@ -1116,11 +915,7 @@ describe("reconcileExitedSessions", () => {
     await reconcileExitedSessions(app);
 
     expect(terminateSpy).not.toHaveBeenCalledWith(id);
-    const res = await app.inject({ method: "GET", url: "/api/sessions" });
-    const row = (res.json() as Array<{ id: number; status: string }>).find(
-      (s) => s.id === sessionId,
-    );
-    expect(row?.status).toBe("active");
+    expect(await statusOf(app, sessionId)).toBe("active");
   });
 
   // M6 — one row throwing must not abort the rest of the tick.
@@ -1129,7 +924,6 @@ describe("reconcileExitedSessions", () => {
     const first = await createSession(app);
     const second = await createSession(app);
     mockMasterAlive(app, false);
-    const gitWorktreeModule = await import("../../src/services/git-worktree.js");
     const real = gitWorktreeModule.cleanupPreviewWorktree;
     vi.spyOn(gitWorktreeModule, "cleanupPreviewWorktree").mockImplementation(async (id, log) => {
       if (id === first) throw new Error("boom");
@@ -1137,15 +931,11 @@ describe("reconcileExitedSessions", () => {
     });
 
     await expect(reconcileExitedSessions(app)).resolves.toBeUndefined();
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions" });
-    const rows = res.json() as Array<{ id: number; status: string }>;
-    expect(rows.find((s) => s.id === second)?.status).toBe("exited");
+    expect(await statusOf(app, second)).toBe("exited");
   });
 
   it("does not touch an already-killed session", async () => {
-    const app = await openTestApp();
-    const sessionId = await createSession(app);
+    const { app, sessionId } = await openWithSession();
     await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` });
 
     const isMasterAliveSpy = mockMasterAlive(app, false);
@@ -1161,14 +951,45 @@ describe("reconcileExitedSessions", () => {
       expect(call[0]).not.toContain(String(sessionId));
     }
 
-    const res = await app.inject({ method: "GET", url: "/api/sessions" });
-    const row = (res.json() as Array<{ id: number; status: string }>).find(
-      (s) => s.id === sessionId,
-    );
-    expect(row?.status).toBe("killed");
+    expect(await statusOf(app, sessionId)).toBe("killed");
   });
 
   describe("multi-host (issue #26)", () => {
+    /** A project on `hostId` with one session per entry in `rows` (extra column values). */
+    async function remoteSessions(
+      app: App,
+      hostId: string,
+      rows: Array<{ createdAt?: Date }> = [{}],
+      name = "p",
+    ) {
+      const project = await app.inject({
+        method: "POST",
+        url: "/api/projects",
+        payload: { allowDuplicate: true, name, cwd: "/x", hostId },
+      });
+      return app.db
+        .insert(sessions)
+        .values(rows.map((row) => ({ projectId: project.json().id, command: "bash", ...row })))
+        .returning()
+        .all();
+    }
+
+    /** A fake agent answering the bulk liveness call, on a new host channel named `name`. */
+    async function connectAgent(
+      app: App,
+      name: string,
+      liveness: (req: FastifyRequest, reply: FastifyReply) => unknown,
+    ) {
+      const Fastify = (await import("fastify")).default;
+      const agent = Fastify();
+      agent.post("/internal/sessions/liveness", liveness);
+      await agent.ready();
+      const { connectTestChannel } = await import("../helpers/hosts.js");
+      const host = await seedHostResponse(app, { name, token: "t" });
+      connectTestChannel(app, agent, host.json().id);
+      return { agent, hostId: host.json().id as string };
+    }
+
     it("skips an unreachable remote host's sessions entirely, never flipping them to exited", async () => {
       const app = await openTestApp();
       // A local session, alive, alongside a remote one on an unreachable
@@ -1183,28 +1004,15 @@ describe("reconcileExitedSessions", () => {
         baseUrl: "http://127.0.0.1:1",
         token: "t",
       });
-      const remoteProject = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, name: "remote-p", cwd: "/x", hostId: badHost.json().id },
-      });
-      const { sessions } = await import("../../src/db/schema.js");
-      const [remoteRow] = app.db
-        .insert(sessions)
-        .values({ projectId: remoteProject.json().id, command: "bash" })
-        .returning()
-        .all();
+      const [remoteRow] = await remoteSessions(app, badHost.json().id, [{}], "remote-p");
 
       await reconcileExitedSessions(app);
-
-      const res = await app.inject({ method: "GET", url: "/api/sessions" });
-      const rows = res.json() as Array<{ id: number; status: string }>;
       // Local session still reconciles (still active — its scope reports
       // alive above), and the remote one is left untouched at "active"
       // rather than being wrongly flipped to "exited" for a host that's
       // merely unreachable right now.
-      expect(rows.find((s) => s.id === localSessionId)?.status).toBe("active");
-      expect(rows.find((s) => s.id === remoteRow.id)?.status).toBe("active");
+      expect(await statusOf(app, localSessionId)).toBe("active");
+      expect(await statusOf(app, remoteRow.id)).toBe("active");
     });
 
     it("does not exit a session a reachable host's liveness response omits (Hermes review, PR #34)", async () => {
@@ -1219,48 +1027,20 @@ describe("reconcileExitedSessions", () => {
       // session; this one only cares about the remote group below.
       mockMasterAlive(app, true);
       let omittedId: string | null = null;
-      const Fastify = (await import("fastify")).default;
-      const agent = Fastify();
-      agent.post("/internal/sessions/liveness", async (req) => {
+      const { agent, hostId } = await connectAgent(app, "partial-liveness", async (req) => {
         const { ids } = req.body as { ids: string[] };
         return Object.fromEntries(
           ids.filter((id) => id !== omittedId).map((id) => [id, true] as const),
         );
       });
-      await agent.ready();
-
-      const { connectTestChannel } = await import("../helpers/hosts.js");
-      const host = await seedHostResponse(app, {
-        name: "partial-liveness",
-        token: "t",
-      });
-      connectTestChannel(app, agent, host.json().id);
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, name: "p", cwd: "/x", hostId: host.json().id },
-      });
-      const { sessions } = await import("../../src/db/schema.js");
-      const [omitted] = app.db
-        .insert(sessions)
-        .values({ projectId: project.json().id, command: "bash" })
-        .returning()
-        .all();
-      const [included] = app.db
-        .insert(sessions)
-        .values({ projectId: project.json().id, command: "bash" })
-        .returning()
-        .all();
+      const [omitted, included] = await remoteSessions(app, hostId, [{}, {}]);
       omittedId = String(omitted.id);
 
       await reconcileExitedSessions(app);
-
-      const res = await app.inject({ method: "GET", url: "/api/sessions" });
-      const rows = res.json() as Array<{ id: number; status: string }>;
       // Omitted key -> "unknown," must be skipped, never treated as "not
       // alive" -> exited (the exact landmine this fix closes).
-      expect(rows.find((s) => s.id === omitted.id)?.status).toBe("active");
-      expect(rows.find((s) => s.id === included.id)?.status).toBe("active");
+      expect(await statusOf(app, omitted.id)).toBe("active");
+      expect(await statusOf(app, included.id)).toBe("active");
 
       // server.close()'s callback otherwise hangs until every keep-alive
       // connection closes on its own — fetch()'s undici client holds one
@@ -1278,43 +1058,18 @@ describe("reconcileExitedSessions", () => {
       const app = await openTestApp();
       mockMasterAlive(app, true);
 
-      const Fastify = (await import("fastify")).default;
-      const agent = Fastify();
-      agent.post("/internal/sessions/liveness", async (req) => {
+      const { agent, hostId } = await connectAgent(app, "confirmed-dead", async (req) => {
         const { ids } = req.body as { ids: string[] };
         return Object.fromEntries(ids.map((id) => [id, false] as const));
       });
-      await agent.ready();
-
-      const { connectTestChannel } = await import("../helpers/hosts.js");
-      const host = await seedHostResponse(app, {
-        name: "confirmed-dead",
-        token: "t",
-      });
-      connectTestChannel(app, agent, host.json().id);
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, name: "p", cwd: "/x", hostId: host.json().id },
-      });
-      const { sessions } = await import("../../src/db/schema.js");
-      const [remoteRow] = app.db
-        .insert(sessions)
-        .values({
-          projectId: project.json().id,
-          command: "bash",
-          createdAt: new Date(Date.now() - 60_000),
-        })
-        .returning()
-        .all();
+      const [remoteRow] = await remoteSessions(app, hostId, [
+        { createdAt: new Date(Date.now() - 60_000) },
+      ]);
 
       await reconcileExitedSessions(app);
-
-      const res = await app.inject({ method: "GET", url: "/api/sessions" });
-      const rows = res.json() as Array<{ id: number; status: string }>;
       // The row flip itself is unconditional on hostId — only the
       // kill()/discardPendingSeed side effects above it are local-only.
-      expect(rows.find((s) => s.id === remoteRow.id)?.status).toBe("exited");
+      expect(await statusOf(app, remoteRow.id)).toBe("exited");
 
       await agent.close();
     });
@@ -1329,13 +1084,7 @@ describe("reconcileExitedSessions", () => {
         baseUrl: "http://127.0.0.1:1",
         token: "t",
       });
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, name: "p", cwd: "/x", hostId: host.json().id },
-      });
-      const { sessions } = await import("../../src/db/schema.js");
-      app.db.insert(sessions).values({ projectId: project.json().id, command: "bash" }).run();
+      await remoteSessions(app, host.json().id);
 
       const warnSpy = vi.spyOn(app.log, "warn");
       const unreachable = () =>
@@ -1367,30 +1116,10 @@ describe("reconcileExitedSessions", () => {
       // bug (always 400s) is a fundamentally different situation from a
       // network blip — it'll recur every cycle rather than resolve on its
       // own — so the warn log should say so distinctly.
-      const Fastify = (await import("fastify")).default;
-      const agent = Fastify();
-      agent.post("/internal/sessions/liveness", async (_req, reply) =>
+      const { agent, hostId } = await connectAgent(app, "buggy-liveness", async (_req, reply) =>
         reply.code(400).send("bad request"),
       );
-      await agent.ready();
-
-      const { connectTestChannel } = await import("../helpers/hosts.js");
-      const host = await seedHostResponse(app, {
-        name: "buggy-liveness",
-        token: "t",
-      });
-      connectTestChannel(app, agent, host.json().id);
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, name: "p", cwd: "/x", hostId: host.json().id },
-      });
-      const { sessions } = await import("../../src/db/schema.js");
-      const [row] = app.db
-        .insert(sessions)
-        .values({ projectId: project.json().id, command: "bash" })
-        .returning()
-        .all();
+      const [row] = await remoteSessions(app, hostId);
 
       const warnSpy = vi.spyOn(app.log, "warn");
       await reconcileExitedSessions(app);
@@ -1399,10 +1128,7 @@ describe("reconcileExitedSessions", () => {
         expect.anything(),
         expect.stringContaining("rejected the liveness request"),
       );
-
-      const res = await app.inject({ method: "GET", url: "/api/sessions" });
-      const rows = res.json() as Array<{ id: number; status: string }>;
-      expect(rows.find((s) => s.id === row.id)?.status).toBe("active");
+      expect(await statusOf(app, row.id)).toBe("active");
 
       await agent.close();
     });
