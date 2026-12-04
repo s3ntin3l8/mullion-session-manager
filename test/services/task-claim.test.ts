@@ -55,7 +55,7 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: mockSyncTaskTransition,
 }));
 
-const { buildApp } = await import("../../src/app.js");
+const { buildApp: buildRealApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/task-claim.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
@@ -65,6 +65,16 @@ const placementModule = await import("../../src/services/placement.js");
 const hostGitModule = await import("../../src/services/host-git.js");
 
 const tmpDb = path.join(os.tmpdir(), `task-claim-test-${process.pid}.db`);
+
+// Issue #3789 — every app a test builds is closed by afterEach, not by the
+// test's last line: a failed assertion would otherwise skip the close and
+// leave its hooks.sock bound, failing every later buildApp() in the file.
+const openApps = new Set<Awaited<ReturnType<typeof buildRealApp>>>();
+async function buildApp() {
+  const app = await buildRealApp();
+  openApps.add(app);
+  return app;
+}
 
 describe("claimTask", () => {
   beforeAll(() => {
@@ -80,9 +90,24 @@ describe("claimTask", () => {
     delete process.env.MULLION_TASK_MAX_CONCURRENT;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // The DB file is shared by the whole file, and a task a test leaves
+    // `claimed` would be dispatched by the next test's opportunistic sweep
+    // (#3789), so no task row outlives its test. Deleted before the close,
+    // which closes the DB connection.
+    const closeErrors: unknown[] = [];
+    for (const app of openApps) {
+      try {
+        app.db.delete(tasks).run();
+      } catch (err) {
+        closeErrors.push(err);
+      }
+      await app.close().catch((err: unknown) => closeErrors.push(err));
+    }
+    openApps.clear();
     vi.restoreAllMocks();
     mockSyncTaskTransition.mockClear();
+    if (closeErrors.length > 0) throw closeErrors[0];
   });
 
   async function createProject(app: Awaited<ReturnType<typeof buildApp>>, cwd: string) {
@@ -159,7 +184,6 @@ describe("claimTask", () => {
     expect(getTask(app, task.id)).toMatchObject({ status: "ready", worktreePath: null });
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("refuses an auto-claim outright when the resolved agent has no seed-delivery channel — no spawn, no reservation left behind", async () => {
@@ -193,7 +217,6 @@ describe("claimTask", () => {
     expect(row.sessionId).toBeNull();
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("still claims manually (auto: false) with a no-seed-channel agent, marking seedDelivered false", async () => {
@@ -223,7 +246,6 @@ describe("claimTask", () => {
     expect(args[args.length - 1]).toBe("gemini");
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("delivers the task prompt as the agent's initial-prompt argv, not via stashSeed (SessionStart's additionalContext never starts a turn)", async () => {
@@ -258,7 +280,6 @@ describe("claimTask", () => {
     expect(spawnedArg).toContain("Nobody may be watching this session");
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   // Task-claim queueing (rate-limit-storm fix) — the old single sync
@@ -302,7 +323,6 @@ describe("claimTask", () => {
     expect(dispatchedProject).toMatchObject({ id: projectId });
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("stamps baseSha with the resolved commit SHA the worktree actually branched from (#491)", async () => {
@@ -321,7 +341,6 @@ describe("claimTask", () => {
     expect(row.baseSha).toBe(expectedSha);
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   // #9 — named and locked at spawn time so the worker session reads as
@@ -343,7 +362,6 @@ describe("claimTask", () => {
     expect(session).toMatchObject({ name: `Task #${task.id} · worker`, nameLocked: true });
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   // Issue #1722 / roadmap 8.8 — the session records the host it was
@@ -368,7 +386,6 @@ describe("claimTask", () => {
     expect(session?.hostId).toBe("local");
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   // Task Master — the opencode adapter denies the superpowers skills that
@@ -413,7 +430,6 @@ describe("claimTask", () => {
 
     createSpy.mockRestore();
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   // Hermes review, PR #966 — same version-skew safety net for `taskId`
@@ -503,7 +519,6 @@ describe("claimTask", () => {
     );
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("releases the reservation back to claimed (not ready) when worktree creation fails, recording a failureReason", async () => {
@@ -532,7 +547,6 @@ describe("claimTask", () => {
     );
 
     fs.rmSync(notARepo, { recursive: true, force: true });
-    await app.close();
   });
 
   it("nulls out a stale seedDelivered on release, so a released (still-claimed) task never carries a prior attempt's value forward", async () => {
@@ -556,14 +570,12 @@ describe("claimTask", () => {
     expect(row.seedDelivered).toBeNull();
 
     fs.rmSync(notARepo, { recursive: true, force: true });
-    await app.close();
   });
 
   it("404s cleanly for an unknown task id", async () => {
     const app = await buildApp();
     const outcome = await claimAndDispatch(app, 999999, { auto: false });
     expect(outcome).toEqual({ ok: false, reason: "not-found" });
-    await app.close();
   });
 
   // Issue #1724 — a placement that names a host the project has no path on
@@ -622,7 +634,6 @@ describe("claimTask", () => {
     );
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("releases the reservation when something throws mid-spawn (not just a documented {ok:false} failure)", async () => {
@@ -658,7 +669,6 @@ describe("claimTask", () => {
     expect(row.failureReason).toContain("boom");
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("nulls out a stale baseSha on release, so a released task never carries a prior attempt's value forward (#491)", async () => {
@@ -692,7 +702,6 @@ describe("claimTask", () => {
     expect(row.baseSha).toBeNull();
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   describe("orphan-clearing before create (6.8/#283)", () => {
@@ -725,7 +734,6 @@ describe("claimTask", () => {
       if (outcome.ok) expect(outcome.session.cwd).toBe(leftover!.path);
 
       fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("refuses the claim (releasing the reservation) when the leftover worktree at the deterministic path is dirty", async () => {
@@ -760,7 +768,6 @@ describe("claimTask", () => {
       expect(fs.existsSync(leftover.path)).toBe(true);
 
       fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("stamps status/worktreePath/branchName into the row at dispatch's reservation time, before the worktree exists on disk (independent review, PR #476)", async () => {
@@ -804,7 +811,6 @@ describe("claimTask", () => {
 
       spy.mockRestore();
       fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     // Task-claim queueing (rate-limit-storm fix) — dispatchClaimedTask's
@@ -829,7 +835,6 @@ describe("claimTask", () => {
       expect(row.branchName).toBe(deriveTaskBranchName(task));
 
       fs.rmSync(notARepo, { recursive: true, force: true });
-      await app.close();
     });
   });
 
@@ -890,8 +895,6 @@ describe("claimTask", () => {
     expect(fakeBackend.clearOrphanedTaskWorktree).toHaveBeenCalled();
     expect(fakeBackend.createWorktree).toHaveBeenCalled();
     expect(fakeBackend.spawn).toHaveBeenCalled();
-
-    await app.close();
   });
 
   it("#484 — resolves a real base ref/SHA for a remote-hosted claim via host-git.ts, not the literal HEAD fallback", async () => {
@@ -949,8 +952,6 @@ describe("claimTask", () => {
     const noCopy = { copyWorktreeInclude: false };
     const asked = ["/remote/project", "deadbeefcafe", branchName, branchName, noCopy];
     expect(fakeBackend.createWorktree).toHaveBeenCalledWith(...asked);
-
-    await app.close();
   });
 
   it("Hermes review, PR #538 — does not trust seedDelivered:true for a remote host that never confirms the prompt was applied (version skew)", async () => {
@@ -1013,8 +1014,6 @@ describe("claimTask", () => {
       expect.objectContaining({ taskId: task.id, hostId: "remote-host-1" }),
       expect.stringContaining("possible version skew"),
     );
-
-    await app.close();
   });
 
   describe("lazy checkout materialization", () => {
@@ -1070,7 +1069,6 @@ describe("claimTask", () => {
 
       clearMaterializeJobsForTests();
       fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("takes the failed-attempt path (not a hold) when the clone job failed", async () => {
@@ -1100,7 +1098,6 @@ describe("claimTask", () => {
 
       clearMaterializeJobsForTests();
       fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
   });
 });
