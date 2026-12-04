@@ -1530,6 +1530,9 @@ export async function tasksRoute(app: FastifyInstance) {
           // A human sent it back: whatever approval a suggestions round was
           // carrying no longer covers the work, so the next finish re-reviews.
           approvalCarriedAt: null,
+          // #3809 — the reject's own feedback drives this spell: a park
+          // during it must not resume with an earlier auto-return's seed.
+          resumeSeedPrompt: null,
         },
         { whenStatus: "reviewing" },
       );

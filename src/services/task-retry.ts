@@ -131,6 +131,9 @@ export async function enqueueRetry(
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
       approvalCarriedAt: null,
+      // #3809 — a failed-task Retry is a spell of its own, resumed with the
+      // retry prompt: the interrupted round's seed must not be replayed.
+      resumeSeedPrompt: null,
       prUrl: null,
       prNumber: null,
       // Review fix (#1015) — resuming a failed task must un-hide it, or it

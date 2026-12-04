@@ -250,6 +250,8 @@ export async function handoffInProgressWorker(args: {
       // The round is over either way: its stored seed prompt must not outlive
       // it and be replayed into an unrelated round.
       suggestionsSeedPrompt: null,
+      // #3809 — same for the park-resume marker of every round reason.
+      resumeSeedPrompt: null,
       // The backoff stamp is shared with the rebase consumer: a round that
       // ends must not leave it to delay a later auto-rebase.
       rapidExitRetryAfter: null,

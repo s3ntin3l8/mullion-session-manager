@@ -91,6 +91,8 @@ export async function startFreshTask(
         // makes an empty rate-limited turn look ahead (HEAD can never match
         // that commit). Park-resume does not come through here.
         roundStartHeadSha: null,
+        // #3809 — nor is the abandoned branch's round the new claim's.
+        resumeSeedPrompt: null,
         abandonedBranches:
           abandoned.length > 0 ? serializeAbandonedBranches(abandoned) : current.abandonedBranches,
       })

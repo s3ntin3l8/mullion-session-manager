@@ -101,6 +101,7 @@ export async function returnSuggestionsRoundOnBudget(
       // and the seed prompt must not be replayed into a later round.
       rapidExitRetryAfter: null,
       suggestionsSeedPrompt: null,
+      resumeSeedPrompt: null,
     })
     .where(and(eq(tasks.id, task.id), inArray(tasks.status, ["claimed", "in_progress"])))
     .run();
