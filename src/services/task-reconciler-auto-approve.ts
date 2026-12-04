@@ -55,7 +55,7 @@ import { isRedCheckConclusion, actionsRunIdFromCheckUrl } from "./github.js";
 import { isGitHubRateLimited } from "./github-fetch.js";
 import { holdRedCiWithoutProgress, releaseGreenRedCiPark } from "./task-ci-return-hold.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
-import { ciAllowsAutoApprovalOrRecover } from "./task-ci-approval-gate.js";
+import { ciAllowsAutoApprovalOrRecover, LOST_RUN_WORKFLOWS } from "./task-ci-approval-gate.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { PERMANENT_FAILURE_ATTEMPTS, permanentFailureTaskIds } from "./task-reconciler-draft-pr.js";
@@ -94,15 +94,11 @@ import {
 //      sweep simply wins.
 // Anything else — no review agent configured (never ingests a verdict at
 // all), "changes-requested", "inconclusive", an unfinished Hermes review,
-// CI red/still running/absent — leaves the task in "reviewing" for a human,
-// exactly today's behavior...
-// EXCEPT one case #755 now closes: a red check (required or not — see
-// `attemptReturnRedCiToWorker`) returns the task to the worker
-// automatically, same as a "changes-requested" review round — even for a
-// project with no review agent configured at all (gate 2 would otherwise
-// never pass for those) and even when the verdict is "inconclusive" (gate 3
-// would otherwise never pass). See `attemptReturnRedCiToWorker`'s own doc
-// comment for why that check runs BEFORE gates 2/3, not folded into gate 4.
+// or CI still running/absent — can leave the task in "reviewing".
+// A red check (#755) or an eligible failed workflow with no red check (#3805)
+// can return the task to the worker or park it for a human. This runs before
+// gates 2/3 so it also covers projects without a review agent and tasks with
+// an "inconclusive" verdict. See `attemptReturnRedCiToWorker` for the conditions.
 //
 // Gate 4 deliberately has NO deadline, unlike resolveReviewCi's own
 // wait-then-proceed-anyway posture for spawning the reviewer in the first
@@ -130,16 +126,16 @@ import {
  * so red-required-CI-plus-either-of-those would otherwise stall in
  * "reviewing" forever, exactly the failure class #755 exists to close.
  *
- * Matches by CHECK RUN name
- * (`fetchCheckRunsForHead`) — NOT `current.runs`, which is Workflow Run
- * data from a different GitHub API namespace that never overlaps with the
- * required set (fresh-review finding; see `fetchCheckRunsForHead`'s own
- * doc comment for the full story). A red NON-required check (codecov/patch,
+ * Check conclusions come from `fetchCheckRunsForHead`. A red non-required check (codecov/patch,
  * this repo's own `test-e2e`) now counts too: the merge sweep holds on an
  * `unstable` PR (attemptMerge's `case "unstable"`), so leaving it unfixed
  * strands the task, and a red check is work to fix whether or not branch
  * protection requires it. Branch protection is therefore not read here at
  * all — an unreadable required-checks list can no longer stall this gate.
+ * #3805 — a failed workflow can have no red check run (e.g. validation
+ * failed before GitHub created jobs). Return those failures too, except for
+ * the known lost workflows that the approval gate handles and held workflows
+ * awaiting approval to run.
  *
  * Shares `autoReturnTask`'s round counter/cap with every other trigger
  * (#756's model). When the cap is already spent, posts one PR comment
@@ -213,21 +209,34 @@ async function attemptReturnRedCiToWorker(
   // because "no red checks" and "couldn't ask" are different answers: the
   // old empty-list answer stood the red-CI return down silently, and an
   // unanswered lookup now says so. The stand-down itself is unchanged.
-  const checkRuns = await readPrCheckRuns(
+  const checkRuns = (current.checkRuns ??= await readPrCheckRuns(
     app,
     task,
     token,
     current.repoRef,
     current.headSha,
     "red-ci-return",
-  );
-  const allCheckRuns = checkRuns.ok ? checkRuns.runs : [];
-  current.checkRuns = checkRuns;
+  ));
+  if (!checkRuns.ok) return false;
+  const allCheckRuns = checkRuns.runs;
   // `isRedCheckConclusion` is the one definition of "red" (a bare `failure`,
   // but also `timed_out` and `action_required`, which GitHub's merge gate
   // blocks on just the same) — see its own doc comment.
   const redChecks = allCheckRuns.filter((c) => isRedCheckConclusion(c.conclusion));
-  if (redChecks.length === 0) return false;
+  // On a workflow run, action_required can mean GitHub is waiting for
+  // someone to approve the run. Leave it waiting without spending a round.
+  const failedWorkflows =
+    redChecks.length === 0 && current.status === "failure"
+      ? current.runs.filter(
+          (r) =>
+            r.conclusion !== "action_required" &&
+            isRedCheckConclusion(r.conclusion) &&
+            !LOST_RUN_WORKFLOWS.includes(r.name),
+        )
+      : [];
+  const workflowOnly = failedWorkflows.length > 0;
+  if (redChecks.length === 0 && !workflowOnly) return false;
+  const failures = workflowOnly ? failedWorkflows : redChecks;
 
   // #1035 — BEFORE the auto-return-cap check: if the only failing required
   // check is a title-lint one, self-heal the title instead of burning a
@@ -236,12 +245,14 @@ async function attemptReturnRedCiToWorker(
   // failed, so the existing #755 contract for non-title-lint failures is
   // unchanged. Short-circuit on success: caller (`attemptAutoApprove`) must
   // not fall through to its own approve gates for this tick.
-  const pr = await getPullRequestByNumber(
-    token,
-    current.repoRef.owner,
-    current.repoRef.repo,
-    task.prNumber!,
-  ).catch(() => null);
+  const pr = workflowOnly
+    ? null
+    : await getPullRequestByNumber(
+        token,
+        current.repoRef.owner,
+        current.repoRef.repo,
+        task.prNumber!,
+      ).catch(() => null);
   if (
     pr !== null &&
     (await attemptSelfHealPrTitle(app, task, current.repoRef, token, pr.title, allCheckRuns))
@@ -275,8 +286,9 @@ async function attemptReturnRedCiToWorker(
         repoRef: current.repoRef,
         failedRunIds,
         mergeableState: current.mergeableState,
+        workflowOnly,
       },
-      redChecks,
+      failures,
     );
   }
 
@@ -311,7 +323,7 @@ async function attemptReturnRedCiToWorker(
     // the diff, so it stays a plain COMMENT regardless of a reviewer App
     // being configured.
     await postReviewFindingsComment(app, task, project, {
-      body: `A CI check is failing on this task's PR (${neutraliseCiHoldCommentText(redChecks.map((c) => c.name).join(", "))}), but it has already reached its automatic round cap (${maxRounds}) — it needs a human to take it from here.`,
+      body: `A ${workflowOnly ? "CI workflow" : "CI check"} is failing on this task's PR (${neutraliseCiHoldCommentText(failures.map((c) => c.name).join(", "))}), but it has already reached its automatic round cap (${maxRounds}) — it needs a human to take it from here.`,
     });
     return true;
   }
@@ -346,6 +358,7 @@ async function attemptReturnRedCiToWorker(
     budgetMinutes: resolvedTaskMaster.budgetMinutes,
     ci: { headSha: current.headSha, status: current.status, runs: current.runs },
     failingChecks: redChecks.map((c) => ({ name: c.name, detail: c.detail, url: c.url })),
+    failingWorkflows: failedWorkflows,
     commitTitlePath,
     ciUnfixablePath: taskCiUnfixablePath(sessionsDir, task.id, current.headSha),
     agentCommand: task.agentCommand,

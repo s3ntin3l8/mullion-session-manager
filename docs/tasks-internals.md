@@ -2755,16 +2755,18 @@ once **all** of the following hold:
      `skipped` or `neutral`);
    - a `failure` is only overridden when every failed workflow is one of
      the known lost-run workflows (`LOST_RUN_WORKFLOWS`: CodeQL, Dependency
-     Review; a workflow that fails validation also creates no check run, and must
-     keep holding) AND a check run on the head backs the green: GitHub answered,
+     Review) AND a check run on the head backs the green: GitHub answered,
      there are check runs, and the latest run of each check name satisfies the
      merge gate (`success`, `skipped` or `neutral`).
 
    A superseded cancelled run does not block a newer passing run of the same
    name. Anything else — any other failed workflow, a red, running or cancelled
    latest check run, an unreadable list, no token, no check runs — still holds
-   it. A `null` aggregate is the same answer `computeCiStatus` gives for "no
-   workflow runs" and for a head whose every run was cancelled or skipped
+   approval. A failed workflow outside the known lost-run list can fail before
+   GitHub creates a check run. Once the check-run lookup answers, the red-CI
+   return handles that failure before auto-approve, sending the worker back or
+   parking the task for a human (`#3805`). `computeCiStatus` gives a `null`
+   aggregate when there are no workflow runs or every run was cancelled or skipped
    (`#3609`). That is never an approval, even when every latest check is
    green. When the lookup answered (`runsAnswered !== false`) and a latest
    check is cancelled, the refusal is `check-run-cancelled` (with
@@ -2881,11 +2883,21 @@ cleared on the next tick.) The trigger is a red Actions run (the coarse
 signal for a red check from another app, which never turns the Actions status
 red. Either way the task's check runs are then read
 (`fetchCheckRunsForHead`, `github.ts`, `GET /commits/{sha}/check-runs`) and
-the worker is returned only if one has a red conclusion
+the worker is returned if one has a red conclusion
 (`isRedCheckConclusion`: anything other than `success`, `skipped`,
 `cancelled` or `neutral`, so `timed_out`, `action_required`, `stale` and
-`startup_failure` count too). "Red" is not the same question as "does this
-check satisfy GitHub's merge gate" — a `cancelled` check is not red but does
+`startup_failure` count too). If GitHub answers with no red check run and the
+Actions aggregate is `failure`, a failed workflow outside the known lost-run
+list also triggers a return (`#3805`). The worker's prompt names the failed
+workflow runs and gives the worker the same `ci-unfixable` declaration path.
+When the worker returns on the same head and CI still has no red check run to
+retry, Mullion parks the task as `ci-still-red`, or as `ci-unfixable` if the
+worker declared the failure unfixable. The round cap applies to workflow
+failures too. An unreadable check-run list leaves CI unknown until GitHub
+answers.
+
+"Red" is not the same question as "does this check satisfy GitHub's merge
+gate" — a `cancelled` check is not red but does
 not satisfy the gate either, which is what `isPassingCheckConclusion`
 (`success`, `skipped`, `neutral`) answers; see "A CANCELLED check is not a
 provider stall" above. An `unstable` PR

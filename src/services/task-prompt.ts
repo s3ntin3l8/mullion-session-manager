@@ -1645,14 +1645,11 @@ export function buildReviewPrompt(opts: {
 }
 
 /**
- * The red-CI auto-return's prompt (`task-reconciler.ts`'s `attemptAutoApprove`,
- * #755) — sent when a REQUIRED check fails on a task's PR after it reached
- * "reviewing". Reuses `renderCiSummary` (the same rendering the review
- * agent's own prompt gets) rather than fetching and summarizing Actions
- * logs itself: the worker has a shell and the actual worktree, and can run
- * `gh run view --log-failed` far more precisely than Mullion could
- * pre-digest for it. Always carries the task spec, same reasoning as
- * `buildRejectPrompt`/`buildReviewFeedbackPrompt`: this only runs once
+ * The red-CI auto-return prompt (`attemptReturnRedCiToWorker`, #755),
+ * sent when a check or workflow fails on a task's PR after it reached
+ * "reviewing". The worker gets the check details or failed workflow links
+ * and can inspect the run in GitHub Actions. Like `buildRejectPrompt` and
+ * `buildReviewFeedbackPrompt`, it carries the task spec. The return runs once
  * `reseedTaskIfSessionExited` decides the previous session is gone, so it
  * may be a completely fresh one with no memory of the task.
  */
@@ -1662,6 +1659,8 @@ export function buildCiFailurePrompt(
     /** The red check runs on the head, required or not — Actions runs are in
      * `ci`, but a check from another app (codecov/patch) is only here. */
     failingChecks?: { name: string; detail?: string; url?: string }[];
+    /** Failed Actions runs that triggered the return when no check run was red. */
+    failingWorkflows?: ReviewCiInfo["runs"];
     /** Set when the task's approval is carried through this fix (no
      * re-review): where the worker writes a line to ask for one anyway. */
     rereviewRequestPath?: string;
@@ -1687,28 +1686,38 @@ export function buildCiFailurePrompt(
   // determined ... review the diff without it" above a failing-check list
   // would tell the worker to ignore the one thing it was returned for.
   const hasFailingChecks = opts.failingChecks !== undefined && opts.failingChecks.length > 0;
-  const actionsSummary =
-    hasFailingChecks && opts.ci.status === "success"
+  const failingWorkflows = opts.failingWorkflows ?? [];
+  const workflowOnly = failingWorkflows.length > 0;
+  const actionsSummary = workflowOnly
+    ? `Failed workflow runs on this PR's head commit ${opts.ci.headSha.slice(0, 7)}:\n${failingWorkflows
+        .map((run) => `- ${run.name} — ${run.conclusion} — ${run.htmlUrl}`)
+        .join("\n")}`
+    : hasFailingChecks && opts.ci.status === "success"
       ? `All GitHub Actions runs on this PR's head commit ${opts.ci.headSha.slice(0, 7)} are green; the failing check below is from another app.`
       : hasFailingChecks && opts.ci.status === null
         ? `GitHub Actions gave no signal for this PR's head commit ${opts.ci.headSha.slice(0, 7)}; the failing check below is the one to fix.`
         : renderCiSummary(opts.ci);
+  const failureKind = workflowOnly ? "workflow" : "check";
   const failure =
-    `A CI check failed on this task's PR after it reached review.\n\n${actionsSummary}\n\n${checks}` +
-    "Pull the latest changes, read the failing check's log, and fix it — then commit and finish " +
-    "again. Mullion pushes the branch itself when you do; do not `git push`." +
+    `A CI ${failureKind} failed on this task's PR after it reached review.\n\n${actionsSummary}\n\n${checks}` +
+    (workflowOnly
+      ? "Pull the latest changes and inspect the failed run in GitHub Actions for validation or startup errors. Fix the cause if this PR can address it, then commit and finish again. "
+      : "Pull the latest changes, read the failing check's log, and fix it — then commit and finish again. ") +
+    "Mullion pushes the branch itself when you do; do not `git push`." +
     (opts.ciUnfixablePath
       ? "\n\nSome failures cannot be fixed from this PR: an upstream advisory with no patched " +
         "release, an outside service that is down, a check that is red on the base branch too. " +
         "For those, do not push a workaround and do not disable, skip or loosen the check. " +
-        `Write one short paragraph naming the check and saying why to ${opts.ciUnfixablePath} ` +
+        `Write one short paragraph naming the ${failureKind} and saying why to ${opts.ciUnfixablePath} ` +
         "(outside the worktree, so it does not dirty it), then finish your turn. Mullion will " +
         "stop re-running it and tell a human exactly what you wrote. Use this only when no " +
         "change to this PR could fix the check. A flaky run is not unfixable: when the failure " +
         "is in code your diff does not touch and looks like the runner, not the code (empty " +
         "output, a lost or cancelled runner, console or network errors from the machine), " +
-        "finish without a change and without writing that file. Mullion re-runs the failed " +
-        "jobs itself and only then asks a human."
+        "finish without a change and without writing that file. " +
+        (workflowOnly
+          ? "Mullion parks the task for a human if the workflow still fails on this commit."
+          : "Mullion re-runs the failed jobs itself and only then asks a human.")
       : "") +
     (opts.rereviewRequestPath
       ? "\n\nThis work was already reviewed and approved, and a fix for CI is not " +

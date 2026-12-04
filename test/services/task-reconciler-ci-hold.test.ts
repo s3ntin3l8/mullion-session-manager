@@ -110,10 +110,13 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
-const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
+const { reconcileTasks, resetAutoApproveBackoff } =
+  await import("../../src/services/task-reconciler.js");
+const reviewGate = await import("../../src/services/task-review-gate.js");
 const { holdRedCiWithoutProgress, resetCiRerunSettleForTests } =
   await import("../../src/services/task-ci-return-hold.js");
-const { taskCiUnfixablePath } = await import("../../src/services/task-prompt.js");
+const taskPrompt = await import("../../src/services/task-prompt.js");
+const { taskCiUnfixablePath } = taskPrompt;
 const { HostUnreachableError } = await import("../../src/services/remote-host-errors.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -273,6 +276,110 @@ describe("red CI on a head the worker was already returned for", () => {
     expect(mockRerunFailedJobs).not.toHaveBeenCalled();
 
     await app.close();
+  });
+
+  describe("a failed workflow with no red check run (#3805)", () => {
+    const startupFailure = {
+      ...mockPr(),
+      prState: "open",
+      repoRef: { owner: "o", repo: "r" },
+      status: "failure",
+      runs: [
+        {
+          name: "Visual check",
+          conclusion: "startup_failure",
+          htmlUrl: "https://github.com/o/r/actions/runs/4242",
+        },
+      ],
+      runsAnswered: true,
+      checkRuns: { ok: true, runs: [] },
+    } satisfies NonNullable<Awaited<ReturnType<typeof reviewGate.fetchCurrentCiStatus>>>;
+
+    let app: Awaited<ReturnType<typeof buildApp>>;
+    const mockCi = () => vi.spyOn(reviewGate, "fetchCurrentCiStatus");
+
+    beforeEach(async () => {
+      app = await buildApp();
+      mockCi().mockResolvedValue(startupFailure);
+    });
+
+    afterEach(async () => {
+      mockCi().mockRestore();
+      await app.close();
+    });
+
+    it("keeps a workflow awaiting run approval in review without spending a round", async () => {
+      const taskId = await createCandidate(app);
+      mockCi().mockResolvedValueOnce({
+        ...startupFailure,
+        runs: [{ ...startupFailure.runs[0], conclusion: "action_required" }],
+      });
+
+      await reconcileTasks(app);
+
+      expect(getTask(app, taskId)).toMatchObject({
+        status: "reviewing",
+        autoReturnRounds: 0,
+        ciReturnHeadSha: null,
+        needsHumanReason: null,
+      });
+      expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
+    });
+
+    it("waits for a readable check list, returns the worker, then parks on the same head", async () => {
+      const taskId = await createCandidate(app);
+      mockCi().mockResolvedValueOnce({ ...startupFailure, checkRuns: undefined });
+      mockFetchCheckRunsForHead.mockRejectedValueOnce(new Error("GitHub timed out"));
+      const prompt = vi.spyOn(taskPrompt, "buildCiFailurePrompt");
+      try {
+        await reconcileTasks(app);
+        expect(getTask(app, taskId)).toMatchObject({ status: "reviewing", autoReturnRounds: 0 });
+
+        resetAutoApproveBackoff(taskId);
+        await reconcileTasks(app);
+        expect(getTask(app, taskId)).toMatchObject({
+          status: "in_progress",
+          lastAutoReturnReason: "ci",
+          ciReturnHeadSha: HEAD_SHA,
+        });
+        expect(prompt.mock.results[0]?.value).toContain(
+          "Visual check — startup_failure — https://github.com/o/r/actions/runs/4242",
+        );
+
+        app.db.update(tasks).set({ status: "reviewing" }).where(eq(tasks.id, taskId)).run();
+        resetAutoApproveBackoff(taskId);
+        await reconcileTasks(app);
+        expect(getTask(app, taskId)).toMatchObject({
+          status: "reviewing",
+          autoReturnRounds: 1,
+          needsHumanReason: "ci-still-red",
+          ciHoldNote: "Visual check",
+        });
+        expect(mockRerunFailedJobs).not.toHaveBeenCalled();
+      } finally {
+        prompt.mockRestore();
+      }
+    });
+
+    it("marks the task as needing a human when its rounds are spent", async () => {
+      const taskId = await createCandidate(app, { autoReturnRounds: 1 });
+      app.db
+        .update(projects)
+        .set({ maxAutoReturnRounds: 1 })
+        .where(eq(projects.id, getTask(app, taskId).projectId))
+        .run();
+
+      await reconcileTasks(app);
+
+      expect(getTask(app, taskId)).toMatchObject({ status: "reviewing", needsHumanReason: "cap" });
+      expect(mockCreatePullRequestReview).toHaveBeenCalledWith(
+        "tok",
+        "o",
+        "r",
+        9,
+        expect.objectContaining({ body: expect.stringContaining("Visual check") }),
+      );
+    });
   });
 
   it("re-runs the failed jobs instead of returning the worker again", async () => {
