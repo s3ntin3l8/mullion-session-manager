@@ -74,6 +74,7 @@ import { broadcastTaskEvent } from "./task-events.js";
 import { buildWorkerPrompt, taskCommitTitlePath } from "./task-prompt.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
+import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
 import { claimTargets, quarantinedTarget } from "./runway-quarantine.js";
 
 // Shared by dispatchClaimedTask's and dispatchQueuedRetry's identical "cap" branches (Hermes
@@ -1541,6 +1542,27 @@ export async function dispatchQueuedRetry(
     }
   }
 
+  // #3807 — the head this spell starts from. enqueueRetry leaves
+  // lastAutoReturnReason and the previous spell's roundStartHeadSha in
+  // place (a failed fix-up is still a seeded round). A rate-limited turn
+  // with no new commit would then compare the worktree to that older
+  // commit, look ahead, and be handed to review. Reject snapshots the
+  // baseline in its own status write; a retry cannot, because the
+  // reservation is a sync transaction and the worktree this spell runs in
+  // is only known once resume has landed. A clean failure removes the
+  // previous checkout, so a read before resume falls back to
+  // lastReviewedHeadSha — stale when the failed spell committed past the
+  // reviewed head. The new session names the host, so a re-placed retry is
+  // read where the worktree now is, not on the previous session's host.
+  async function spellStartHead(sessionId: number, worktreePath: string): Promise<string | null> {
+    // supplied null: an unreadable worktree records "unknown", not
+    // lastReviewedHeadSha. That column is the head the last review covered;
+    // the failed spell may have committed past it, and writing it would
+    // make an empty retry look ahead. Null fails open (a seeded round with
+    // no recorded head is not compared to baseSha).
+    return resolveRoundStartHeadSha(app, { ...task, sessionId, worktreePath }, null);
+  }
+
   // Issue #1724 — the task's worktree was cut on the host its WORKER was
   // placed on, which is not necessarily the project's own host. So the
   // retry resumes it THERE, from the project root as it is there — the
@@ -1714,6 +1736,7 @@ export async function dispatchQueuedRetry(
           ? app.db.select().from(sessions).where(eq(sessions.id, result.sessionId)).get()
           : undefined;
       if (kept !== undefined) {
+        const roundStartHeadSha = await spellStartHead(kept.id, worktree.path);
         const keptPatch: Partial<typeof tasks.$inferInsert> = {
           status: "in_progress",
           startedAt: new Date(),
@@ -1730,6 +1753,9 @@ export async function dispatchQueuedRetry(
           autoReturnCapAnnouncedAt: null,
           ...CLEARED_NEEDS_HUMAN,
           approvalCarriedAt: null,
+          // #3807 — same baseline as the success patch below. An adopted
+          // spawn is still this spell's start.
+          roundStartHeadSha,
         };
         const adopted = app.db
           .update(tasks)
@@ -1765,7 +1791,10 @@ export async function dispatchQueuedRetry(
     );
 
     // The row is already `in_progress` (reserved above, which is what holds the
-    // concurrency slot); this commits the session it now has.
+    // concurrency slot); this commits the session it now has. roundStartHeadSha
+    // is snapshotted here, next to the worktree, not in the reservation: the
+    // read is async and the checkout this spell starts from did not exist yet.
+    const roundStartHeadSha = await spellStartHead(result.row.id, worktree.path);
     const patch: Partial<typeof tasks.$inferInsert> = {
       status: "in_progress",
       startedAt: new Date(),
@@ -1775,6 +1804,7 @@ export async function dispatchQueuedRetry(
       model: model ?? null,
       smallModel: smallModel ?? null,
       seedDelivered,
+      roundStartHeadSha,
       // Issue #1038 — a give-up on a capped, announced "reviewing" task
       // lands on "failed" without clearing this (give-up's own write only
       // touches status/failureReason/completedAt), so a retry from there is

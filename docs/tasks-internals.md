@@ -478,9 +478,13 @@ Two extra conditions close real gaps a plain "finished" signal left open:
   A re-seeded round (`lastAutoReturnReason` of `review`, `ci`,
   `suggestions`, `pr-comment` or `conflict`) uses `roundStartHeadSha`,
   the head the spell was seeded against. `autoReturnTask` freezes it
-  when it seeds; Reject freezes it too, to the worktree head (or
-  `lastReviewedHeadSha` when that cannot be read), because a human
-  reject starts a spell without clearing `lastAutoReturnReason`. The
+  when it seeds; Reject and a human Retry freeze it too, to the worktree
+  head. Reject falls back to `lastReviewedHeadSha` when that cannot be
+  read. Retry records null instead: the failed spell may have committed
+  past the reviewed head, and writing it would look like progress. Neither
+  clears `lastAutoReturnReason`. Retry writes the snapshot at dispatch,
+  once the resumed worktree is known, so it does not inherit the previous
+  spell's start. The
   reading side does not use `lastReviewedHeadSha`: ingest, the
   inconclusive flag and a human-push re-arm rewrite that column for the
   head a review covered or a later push, so a committed round whose
@@ -1149,7 +1153,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   exactly what the auto-approve gate reads — so the task proceeds to the CI /
   auto-approve gates on the carried verdict. A suggestions round whose turn
   ended in a rate limit (`#3807`) and whose worktree head did not move past
-  `roundStartHeadSha` (the head the spell was seeded against — auto-return or Reject — not
+  `roundStartHeadSha` (the head the spell was seeded against — auto-return, Reject or Retry — not
   `lastReviewedHeadSha`) does not take that transition: it stays in `in_progress`
   (parked until a known reset, otherwise until grace elapses and the gate
   fails it with the rate-limit reason). The

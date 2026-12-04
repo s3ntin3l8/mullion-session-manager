@@ -1392,8 +1392,11 @@ export const tasks = sqliteTable(
     // that needs resetting on every resume path.
     lastReviewedHeadSha: text("last_reviewed_head_sha"),
     // #3807 — the commit the current worker spell was seeded against. Written
-    // by autoReturnTask when the round is seeded, and by Reject when a human
-    // starts the next spell (that path does not clear lastAutoReturnReason).
+    // by autoReturnTask when the round is seeded, and by Reject and a human
+    // Retry when a human starts the next spell (neither clears
+    // lastAutoReturnReason). Retry writes it at dispatch, from the resumed
+    // worktree, because the failed spell may have committed past the
+    // previous baseline.
     // Not by ingest, the inconclusive flag, or a human-push re-arm: those
     // rewrite lastReviewedHeadSha (the head a review covered, or a later
     // push), so that column is not a round-start baseline on the reading

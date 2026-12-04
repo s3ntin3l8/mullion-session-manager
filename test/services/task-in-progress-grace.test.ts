@@ -468,6 +468,49 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     await app.close();
   });
 
+  // A failed fix-up was retried. enqueueRetry leaves lastAutoReturnReason
+  // set; dispatchQueuedRetry snapshots roundStartHeadSha to the resumed
+  // worktree, which may be past the previous spell's start and past
+  // lastReviewedHeadSha. A rate-limited turn with no new commit must stay
+  // out of reviewing and must not be labelled no-progress. Comparing to
+  // lastReviewedHeadSha (or baseSha) would call the failed spell's commit
+  // progress and hand the unchanged head to review.
+  it("keeps a retried fix-up with a rate-limit stop and no new commit out of reviewing", async () => {
+    const app = await buildApp();
+    await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
+    });
+    const claimedAt = new Date(Date.now() - 60_000);
+    const { taskId } = await createSessionAndTaskWithBase(app, "in_progress", claimedAt);
+    const spellHead = "bbbbbbb";
+    app.db
+      .update(tasks)
+      .set({
+        lastAutoReturnReason: "review",
+        roundStartHeadSha: spellHead,
+        lastReviewedHeadSha: "reviewed-before-commit",
+        lastRateLimitAt: new Date(claimedAt.getTime() + 1_000),
+        autoReturnRounds: 1,
+        approvalCarriedAt: null,
+        prUrl: null,
+        prNumber: null,
+      })
+      .where(eq(tasks.id, taskId))
+      .run();
+    finished(app);
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus(spellHead, true));
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, taskId);
+    expect(row.status).toBe("in_progress");
+    expect(row.needsHumanReason).not.toBe("no-progress");
+    expect(row.autoReturnRounds).toBe(1);
+    await app.close();
+  });
+
   it("completes a suggestions round that agreed with nothing and was not rate-limited", async () => {
     const { app, taskId } = await suggestionsRound({ rateLimited: false });
     finished(app);

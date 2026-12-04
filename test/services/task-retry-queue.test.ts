@@ -218,4 +218,49 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
     fs.rmSync(cwd, { recursive: true, force: true });
     await app.close();
   });
+
+  it("snapshots the resumed worktree head as the round start, not the previous spell's", async () => {
+    const { app, cwd, id, load } = await setup(97);
+    (app.config as { MULLION_TASK_MAX_CONCURRENT: number }).MULLION_TASK_MAX_CONCURRENT = 1000;
+
+    // The failed spell committed past the head the last review covered and
+    // past the previous round's start. Inheriting either column would make
+    // a rate-limited retry with no new commit look ahead.
+    const worktreePath = load().worktreePath as string;
+    fs.writeFileSync(path.join(worktreePath, "b.txt"), "b");
+    git(worktreePath, ["add", "-A"]);
+    git(worktreePath, ["commit", "-m", "failed spell committed", "--no-verify"]);
+    const head = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: worktreePath,
+      encoding: "utf8",
+      env: gitEnv(),
+    }).trim();
+
+    app.db
+      .update(tasks)
+      .set({
+        lastAutoReturnReason: "review",
+        roundStartHeadSha: "aaaaaaaa",
+        lastReviewedHeadSha: "reviewed",
+        autoReturnRounds: 1,
+      })
+      .where(eq(tasks.id, id))
+      .run();
+
+    expect((await enqueueRetry(app, id)).ok).toBe(true);
+    // Queued, not snapshotted: the reservation is sync and the checkout
+    // this spell starts from is not known until dispatch resumes it.
+    expect(load().roundStartHeadSha).toBe("aaaaaaaa");
+    expect(load().lastAutoReturnReason).toBe("review");
+
+    expect((await dispatchQueuedRetry(app, id)).ok).toBe(true);
+    const row = load();
+    // git status records a 7-char hash; a fallback to lastReviewedHeadSha
+    // or the previous spell's start would land one of those two instead.
+    expect(row.roundStartHeadSha).toBe(head.slice(0, 7));
+    expect(row.lastAutoReturnReason).toBe("review");
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+    await app.close();
+  });
 });

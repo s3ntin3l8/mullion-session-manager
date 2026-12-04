@@ -33,8 +33,8 @@ import { PARKABLE_RATE_LIMIT_STATUSES, parkRateLimitedTask } from "./task-rate-l
 type TaskRow = typeof tasks.$inferSelect;
 
 /** A re-seeded round (`lastAutoReturnReason` set) starts from a known head.
- * A human reject does not clear that reason, so it stays a seeded round;
- * Reject snapshots `roundStartHeadSha` instead. A first attempt
+ * A human reject and a human Retry do not clear that reason, so each stays
+ * a seeded round; both snapshot `roundStartHeadSha` instead. A first attempt
  * (`lastAutoReturnReason` null) does not. */
 function isSeededRound(task: { lastAutoReturnReason: string | null }): boolean {
   return task.lastAutoReturnReason !== null;
@@ -44,8 +44,10 @@ function isSeededRound(task: { lastAutoReturnReason: string | null }): boolean {
  * The commit "did this round add anything?" compares the worktree HEAD to.
  *
  * A recorded `roundStartHeadSha` is the head this spell started from,
- * frozen by `autoReturnTask` or by Reject (a human reject starts a spell
- * without clearing `lastAutoReturnReason`). `lastReviewedHeadSha` is not
+ * frozen by `autoReturnTask`, by Reject, or by a human Retry's dispatch
+ * (neither human path clears `lastAutoReturnReason`; a retried spell may
+ * have committed past the previous baseline, so Retry reads the resumed
+ * worktree rather than inheriting that column). `lastReviewedHeadSha` is not
  * that baseline: ingest, the inconclusive flag and a human-push re-arm
  * rewrite it for the same head, so a committed round whose review was
  * first ingested as inconclusive would compare HEAD to itself and look
@@ -66,9 +68,10 @@ export function roundStartCompareSha(task: {
   baseSha: string | null;
 }): string | null {
   // Prefer a recorded head even when this is not a seeded round: Reject of
-  // a first attempt snapshots the worktree, and ignoring that column would
-  // compare the new spell to baseSha and treat the previous commit as
-  // progress. A seeded round with nothing recorded must not guess baseSha.
+  // a first attempt, and a Retry of one, snapshot the worktree, and
+  // ignoring that column would compare the new spell to baseSha and treat
+  // the previous commit as progress. A seeded round with nothing recorded
+  // must not guess baseSha.
   if (task.roundStartHeadSha) return task.roundStartHeadSha;
   if (isSeededRound(task)) return null;
   return task.baseSha;

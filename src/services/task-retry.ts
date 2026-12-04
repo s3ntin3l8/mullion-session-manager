@@ -118,6 +118,13 @@ export async function enqueueRetry(
       startedAt: null,
       sessionId: null,
       // Stale "needs a human" markers from the failed run (give-up from review).
+      // #3807 — lastAutoReturnReason and roundStartHeadSha stay. Only
+      // autoReturnTask writes the reason, so a failed fix-up is still a
+      // seeded round; clearing it would make the next spell compare to
+      // baseSha and treat the failed spell's commit as progress. The baseline
+      // itself is snapshotted at dispatch (dispatchQueuedRetry), once the
+      // resumed worktree is known — a failed spell may have committed past
+      // the previous round's start, so inheriting that column is the bug.
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
       approvalCarriedAt: null,
