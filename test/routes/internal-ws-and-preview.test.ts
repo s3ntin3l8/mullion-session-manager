@@ -676,6 +676,9 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
     });
     try {
       expect(await pickLoopbackHost(1)).toBe("127.0.0.1");
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(connect).toHaveBeenNthCalledWith(1, expect.objectContaining({ host: "127.0.0.1" }));
+      expect(connect).toHaveBeenNthCalledWith(2, expect.objectContaining({ host: "::1" }));
     } finally {
       connect.mockRestore();
     }
