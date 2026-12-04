@@ -486,6 +486,9 @@ it — only the hard-limit `StopFailure` above supplies a park time. The sweep
 touches only sessions whose adapter reports the `claude-code` transcript
 format, dedupes the matched line exactly like the Codex sweep dedupes its
 `turn_id`, and never latches `hooksProven` from its own synthesized event.
+Like the Codex rollout sweep it only sees sessions live in this process's
+`PtyManager`; the hard-limit read is central `session_events`, so a remote-host
+Claude worker still gets the hard-limit park but not the soft-triggered grace.
 
 **The `--bare` caveat:** Claude Code's `--bare` flag ("Minimal mode: skip
 hooks, LSP, plugin credentials") disables every integration described above.

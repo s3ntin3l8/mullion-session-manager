@@ -3120,8 +3120,11 @@ Code that is `errorDetails`, not the `"rate_limit"` classification token in
 "resets 1:40pm (Europe/Berlin)" are each parsed relative to the event's own
 timestamp (a time-only reset read later would roll a day forward), and a
 missing/unparseable/expired reset leaves the task on the grace-only path
-rather than inventing a time. A soft Claude Code usage limit states no reset,
-so it records `lastRateLimitAt` and gets grace, never a park.
+rather than inventing a time. The read walks the recent `stop_failure` rows
+newest-first and uses the newest one that states a reset, so a later
+reset-less event — the synthesized soft-limit signal below — cannot hide the
+hard limit's park time. A soft Claude Code usage limit states no reset, so it
+records `lastRateLimitAt` and gets grace, never a park.
 
 Independent of `staleErrorSeconds` —
 the durable task-row anchor decouples the grace window from the session's

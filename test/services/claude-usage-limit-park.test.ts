@@ -92,4 +92,70 @@ describe("reconcileTasks — a Claude Code reset parks the worker (#3806)", () =
 
     await app.close();
   });
+
+  it("keeps the hard limit's park time when a newer soft-limit event states no reset", async () => {
+    const app = await buildApp();
+    await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
+    });
+    vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+    const { taskId, sessionId } = await createSessionAndTaskWithBase(app, "in_progress");
+    app.db.update(tasks).set({ lastRateLimitAt: new Date() }).where(eq(tasks.id, taskId)).run();
+
+    // A whole-minute event time with a reset 20 minutes on: parsed against the
+    // event's own timestamp, that is the exact instant the task must park to.
+    const eventAt = Math.floor((Date.now() - 60_000) / 60_000) * 60_000;
+    const reset = new Date(eventAt + 20 * 60_000);
+    const clock = new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    })
+      .format(reset)
+      .replace(/\s+/g, "")
+      .toLowerCase();
+    const hardLimit = `You've hit your 5-hour limit · resets ${clock} (UTC)`;
+    const softSentence =
+      "Usage limit reached; a short grace allowance remains, then this turn is cut off without warning.";
+
+    // The hard event first, so the soft-limit sweep's synthesized reset-less
+    // event lands under a NEWER id and would be the newest row.
+    app.db
+      .insert(sessionEvents)
+      .values({
+        sessionId,
+        seq: 1,
+        kind: "stop_failure",
+        ts: eventAt,
+        payload: JSON.stringify({ error: "rate_limit", errorDetails: hardLimit }),
+      })
+      .run();
+    app.db
+      .insert(sessionEvents)
+      .values({
+        sessionId,
+        seq: 2,
+        kind: "stop_failure",
+        ts: Date.now(),
+        payload: JSON.stringify({ error: softSentence, errorDetails: softSentence }),
+      })
+      .run();
+    app.db.update(sessions).set({ command: "claude" }).where(eq(sessions.id, sessionId)).run();
+    vi.spyOn(app.pty, "get").mockReturnValue({
+      toInfo: () => fakeInfo(),
+    } as never);
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, taskId);
+    expect(row.status).toBe("ready");
+    expect(row.rateLimitMessage).toBe(hardLimit);
+    expect(row.rateLimitUntil?.getTime()).toBe(reset.getTime());
+
+    await app.close();
+  });
 });

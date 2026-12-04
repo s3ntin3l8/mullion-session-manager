@@ -42,43 +42,51 @@ function readStopFailureMessage(payload: unknown): string | null {
   return text ?? detail;
 }
 
-/** The session's latest persisted `stop_failure` event: its human-readable
- * text and when it fired. agy states its reset there ("Resets in 102h16m12s",
- * relative to `at`); every CLI's text is what the card quotes. Read from
- * `session_events`, which outlives the session's in-memory error state. */
-export function readStopFailure(
+/** A persisted `stop_failure` event: its human-readable text and when it fired. */
+interface StopFailureEvent {
+  message: string | null;
+  at: number;
+}
+
+/** How many recent `stop_failure` rows the reset read scans. A synthesized
+ * soft-limit event (#3806) can be written after the hard limit's event that
+ * states the reset, so the newest row alone is not enough. */
+const STOP_FAILURE_SCAN_LIMIT = 20;
+
+/** The session's persisted `stop_failure` events, newest first. agy states its
+ * reset in the text ("Resets in 102h16m12s", relative to `at`); every CLI's
+ * text is what the card quotes. Read from `session_events`, which outlives the
+ * session's in-memory error state. */
+function recentStopFailures(
   app: FastifyInstance,
   sessionId: number,
-): { message: string | null; at: number } | null {
-  const event = app.db
+  limit: number,
+): StopFailureEvent[] {
+  const events = app.db
     .select()
     .from(sessionEvents)
     .where(and(eq(sessionEvents.sessionId, sessionId), eq(sessionEvents.kind, "stop_failure")))
     .orderBy(desc(sessionEvents.id))
-    .limit(1)
-    .get();
-  if (!event) return null;
-  try {
-    return { message: readStopFailureMessage(JSON.parse(event.payload ?? "{}")), at: event.ts };
-  } catch {
-    return { message: null, at: event.ts };
-  }
+    .limit(limit)
+    .all();
+  return events.map((event) => {
+    try {
+      return { message: readStopFailureMessage(JSON.parse(event.payload ?? "{}")), at: event.ts };
+    } catch {
+      return { message: null, at: event.ts };
+    }
+  });
+}
+
+/** The session's latest persisted `stop_failure` event. */
+export function readStopFailure(app: FastifyInstance, sessionId: number): StopFailureEvent | null {
+  return recentStopFailures(app, sessionId, 1)[0] ?? null;
 }
 
 export function formatResetUtc(reset: Date): string {
   return reset.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-/**
- * When the session's provider quota returns, if it said so: a future reset
- * parsed from its latest stop_failure event (Codex's "try again at …",
- * anchored to the event's own time; agy's "Resets in …"; Claude Code's
- * "resets 1:40pm (Europe/Berlin)"), else from the live Codex rollout. `reset`
- * is null when there is none, or it is already past.
- * Read from `session_events`, so it outlives the session's in-memory error
- * state (which `staleErrorSeconds` clears) — the auto-rebase hold depends on
- * that (task-auto-rebase.ts).
- */
 /** What a reset read found. */
 export interface RateLimitResetRead {
   reset: Date | null;
@@ -87,17 +95,47 @@ export interface RateLimitResetRead {
   failure: { message: string | null; at: number } | null;
 }
 
+/**
+ * When the session's provider quota returns, if it said so: a future reset
+ * parsed from the newest recent stop_failure event that states one (Codex's
+ * "try again at …", anchored to the event's own time; agy's "Resets in …";
+ * Claude Code's "resets 1:40pm (Europe/Berlin)"), else from the live Codex
+ * rollout. A newer reset-less event, such as the synthesized soft-limit
+ * signal, does not hide an earlier stated reset. `reset` is null when there is
+ * none, or it is already past.
+ * Read from `session_events`, so it outlives the session's in-memory error
+ * state (which `staleErrorSeconds` clears) — the auto-rebase hold depends on
+ * that (task-auto-rebase.ts).
+ */
 export function readRateLimitReset(app: FastifyInstance, sessionId: number): RateLimitResetRead {
-  const failure = readStopFailure(app, sessionId);
-  const at = failure ? new Date(failure.at) : null;
-  const reset =
-    (at
-      ? (parseCodexResetTime(failure!.message, at) ??
-        parseRelativeResetDuration(failure!.message, at) ??
-        parseClaudeCodeResetTime(failure!.message, at))
-      : null) ?? readRolloutReset(app, sessionId);
+  // Walk newest-first for the newest event that actually states a reset. A
+  // synthesized soft-limit event (#3806) is reset-less and can be written
+  // after the hard-limit event that named the reset, so returning only the
+  // newest row would mask the park time for the rest of the session.
+  const failures = recentStopFailures(app, sessionId, STOP_FAILURE_SCAN_LIMIT);
+  let failure = failures[0] ?? null;
+  let reset: Date | null = null;
+  for (const candidate of failures) {
+    const parsed = parseStopFailureReset(candidate);
+    if (parsed === null) continue;
+    failure = candidate;
+    reset = parsed;
+    break;
+  }
+  if (reset === null) reset = readRolloutReset(app, sessionId);
   const ahead = reset !== null && reset.getTime() > Date.now();
   return { reset: ahead ? reset : null, expired: reset !== null && !ahead, failure };
+}
+
+/** The reset a single event states, anchored to the event's own timestamp. */
+function parseStopFailureReset(failure: StopFailureEvent): Date | null {
+  if (failure.message === null) return null;
+  const at = new Date(failure.at);
+  return (
+    parseCodexResetTime(failure.message, at) ??
+    parseRelativeResetDuration(failure.message, at) ??
+    parseClaudeCodeResetTime(failure.message, at)
+  );
 }
 
 function readRolloutReset(app: FastifyInstance, sessionId: number): Date | null {

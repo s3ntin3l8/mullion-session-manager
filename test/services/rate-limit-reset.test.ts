@@ -99,6 +99,9 @@ describe("readStopFailure (#3806)", () => {
   });
 });
 
+const SOFT_LIMIT_SENTENCE =
+  "Usage limit reached; a short grace allowance remains, then this turn is cut off without warning.";
+
 describe("readRateLimitReset reads Claude Code's reset (#3806)", () => {
   it("parses the reset out of the live errorDetails text", async () => {
     const { app, session } = await setupSession();
@@ -110,15 +113,64 @@ describe("readRateLimitReset reads Claude Code's reset (#3806)", () => {
     expect(read.reset!.getTime()).toBeGreaterThan(Date.now());
   });
 
+  it("anchors the reset to the event's own timestamp, not the read time", async () => {
+    const { app, session } = await setupSession();
+    // The exact incident: the event fired 11:49:16Z and named 1:40pm in
+    // Berlin (12:40Z). Read a minute later, the reset is exactly that instant;
+    // anchored to the read time instead it would only look right by luck.
+    vi.useFakeTimers();
+    try {
+      const eventAt = Date.parse("2026-12-04T11:49:16Z");
+      vi.setSystemTime(new Date("2026-12-04T11:50:00Z"));
+      stopFailure(app, session.id, LIVE_PAYLOAD, eventAt);
+
+      expect(readRateLimitReset(app, session.id).reset?.toISOString()).toBe(
+        "2026-12-04T12:40:00.000Z",
+      );
+
+      // Read after that clock time, the event's reset is already past. A read-
+      // time anchor would roll it to tomorrow and wrongly park.
+      vi.setSystemTime(new Date("2026-12-04T13:05:00Z"));
+      const later = readRateLimitReset(app, session.id);
+      expect(later.reset).toBeNull();
+      expect(later.expired).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not invent a reset for the soft usage-limit sentence", async () => {
     const { app, session } = await setupSession();
-    const sentence =
-      "Usage limit reached; a short grace allowance remains, then this turn is cut off without warning.";
-    stopFailure(app, session.id, { error: sentence, errorDetails: sentence });
+    stopFailure(app, session.id, { error: SOFT_LIMIT_SENTENCE, errorDetails: SOFT_LIMIT_SENTENCE });
 
     const read = readRateLimitReset(app, session.id);
-    expect(read.failure?.message).toBe(sentence);
+    expect(read.failure?.message).toBe(SOFT_LIMIT_SENTENCE);
     expect(read.reset).toBeNull();
     expect(read.expired).toBe(false);
+  });
+
+  it("finds the hard limit's reset when a newer soft-limit event masks it", async () => {
+    const { app, session } = await setupSession();
+    vi.useFakeTimers();
+    try {
+      const eventAt = Date.parse("2026-12-04T11:49:18Z");
+      vi.setSystemTime(new Date("2026-12-04T11:50:00Z"));
+      // The hard limit states the reset; the soft-limit sweep then writes its
+      // reset-less synthesized event under a newer id (it was detected on a
+      // later tick even though the sentence appeared first).
+      stopFailure(app, session.id, LIVE_PAYLOAD, eventAt);
+      stopFailure(app, session.id, {
+        error: SOFT_LIMIT_SENTENCE,
+        errorDetails: SOFT_LIMIT_SENTENCE,
+      });
+
+      const read = readRateLimitReset(app, session.id);
+      // The newer reset-less row did not replace the stated park time.
+      expect(read.failure?.message).toBe(LIVE_PAYLOAD.errorDetails);
+      expect(read.reset?.toISOString()).toBe("2026-12-04T12:40:00.000Z");
+      expect(read.expired).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
