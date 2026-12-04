@@ -42,7 +42,9 @@ function serving(
           ? String(init.contentLength)
           : null,
     },
-    arrayBuffer: async () => body.slice().buffer,
+    body: (async function* () {
+      yield body.slice();
+    })(),
   }));
 }
 
@@ -134,6 +136,45 @@ describe("ensurePinnedFile", () => {
     const fetchImpl = serving(PAYLOAD, { contentLength: 50 * 1024 * 1024 });
     await expect(ensurePinnedFile(path.join(dir, "scrcpy-server"), PIN, fetchImpl)).rejects.toThrow(
       /declares/,
+    );
+  });
+
+  it("sweeps a stale temp file a crash left behind, and only that", async () => {
+    const stale = path.join(dir, ".scrcpy-server-0123456789ab.part");
+    const fresh = path.join(dir, ".scrcpy-server-ba9876543210.part");
+    const other = path.join(dir, "keep.part");
+    for (const f of [stale, fresh, other]) fs.writeFileSync(f, "x");
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    fs.utimesSync(stale, old, old);
+    fs.utimesSync(other, old, old);
+    await ensurePinnedFile(path.join(dir, "scrcpy-server"), PIN, serving(PAYLOAD));
+    expect(fs.readdirSync(dir).sort()).toEqual(
+      [".scrcpy-server-ba9876543210.part", "keep.part", "scrcpy-server"].sort(),
+    );
+  });
+
+  it("stops reading a body once it passes the cap, with no content-length", async () => {
+    let chunksRead = 0;
+    const fetchImpl = vi.fn<FetchLike>(async () => ({
+      ok: true,
+      status: 200,
+      body: (async function* () {
+        for (let i = 0; i < 100; i++) {
+          chunksRead++;
+          yield new Uint8Array(1024 * 1024);
+        }
+      })(),
+    }));
+    await expect(ensurePinnedFile(path.join(dir, "scrcpy-server"), PIN, fetchImpl)).rejects.toThrow(
+      /more than/,
+    );
+    expect(chunksRead).toBeLessThan(10);
+  });
+
+  it("refuses a response with no body", async () => {
+    const fetchImpl = vi.fn<FetchLike>(async () => ({ ok: true, status: 200, body: null }));
+    await expect(ensurePinnedFile(path.join(dir, "scrcpy-server"), PIN, fetchImpl)).rejects.toThrow(
+      /no body/,
     );
   });
 

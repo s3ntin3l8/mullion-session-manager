@@ -165,6 +165,21 @@ describe("detectAndroidSdk", () => {
     expect(config.DEVICE_ADB_PATH).toBe(path.join(named, "platform-tools/adb"));
   });
 
+  it("does not record a tool that is present but not executable", () => {
+    const sdk = fakeSdk(path.join(tmp, "sdk"));
+    fs.mkdirSync(path.join(sdk, "emulator"));
+    fs.writeFileSync(path.join(sdk, "emulator/emulator"), "", { mode: 0o644 });
+    const config = emptyConfig();
+    detectAndroidSdk(config, {
+      platform: "linux",
+      homeDir: path.join(tmp, "nohome"),
+      androidHome: sdk,
+      androidSdkRoot: "",
+    });
+    expect(config.DEVICE_EMULATOR_PATH).toBe("");
+    expect(config.DEVICE_ADB_PATH).toBe(path.join(sdk, "platform-tools/adb"));
+  });
+
   it("does not accept an adb that is not executable", () => {
     const root = path.join(tmp, "sdk");
     fs.mkdirSync(path.join(root, "platform-tools"), { recursive: true });

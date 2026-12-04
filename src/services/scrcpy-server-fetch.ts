@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
@@ -17,7 +17,7 @@ import path from "node:path";
  *
  * Fetched lazily, on the first Android stream start rather than at boot, so a
  * host that boots offline is not blocked. Written atomically (a temp file in
- * the same directory, then rename), reused afterwards once its digest checks
+ * the same directory, then rename; a temp file a crash left behind is swept), reused afterwards once its digest checks
  * out again, and concurrent starts share one in-flight download.
  */
 export const SCRCPY_SERVER_VERSION = "3.3.3";
@@ -37,7 +37,8 @@ export type FetchLike = (
   ok: boolean;
   status: number;
   headers?: { get(name: string): string | null };
-  arrayBuffer(): Promise<ArrayBuffer>;
+  /** The response body as chunks (a fetch Response's `body` is one). */
+  body: AsyncIterable<Uint8Array> | null;
 }>;
 
 /** The whole download, headers and body: a device start waits on it, so a
@@ -65,6 +66,52 @@ async function holdsPinned(file: string, pin: PinnedAsset): Promise<boolean> {
   }
 }
 
+/** Reads `body` into memory, refusing it as soon as it passes MAX_BYTES, so
+ * the cap bounds memory even with no (or a dishonest) content-length. */
+async function readCapped(
+  body: AsyncIterable<Uint8Array> | null,
+  url: string,
+): Promise<Uint8Array> {
+  if (!body) throw new Error(`GET ${url} returned no body`);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for await (const chunk of body) {
+    total += chunk.byteLength;
+    if (total > MAX_BYTES) {
+      throw new Error(`GET ${url} returned more than ${MAX_BYTES} bytes — not the pinned asset`);
+    }
+    chunks.push(chunk);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/** Removes temp files an earlier download left behind when the process died
+ * between write and rename: they carry a random suffix, so nothing else would
+ * ever reuse or remove them. Only this module's own `.<name>-<hex>.part`. */
+async function sweepStaleParts(dir: string, name: string): Promise<void> {
+  const pattern = new RegExp(
+    `^\\.${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-[0-9a-f]{12}\\.part$`,
+  );
+  const entries = await readdir(dir).catch(() => [] as string[]);
+  // Older than any download can run, so never another process's live write.
+  const cutoff = Date.now() - 2 * DOWNLOAD_TIMEOUT_MS;
+  await Promise.all(
+    entries
+      .filter((e) => pattern.test(e))
+      .map(async (e) => {
+        const file = path.join(dir, e);
+        const st = await stat(file).catch(() => null);
+        if (st && st.mtimeMs < cutoff) await unlink(file).catch(() => {});
+      }),
+  );
+}
+
 async function download(dest: string, pin: PinnedAsset, fetchImpl: FetchLike): Promise<string> {
   if (await holdsPinned(dest, pin)) return dest;
   const res = await fetchImpl(pin.url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
@@ -73,10 +120,7 @@ async function download(dest: string, pin: PinnedAsset, fetchImpl: FetchLike): P
   if (declared > MAX_BYTES) {
     throw new Error(`GET ${pin.url} declares ${declared} bytes — not the pinned asset`);
   }
-  const body = new Uint8Array(await res.arrayBuffer());
-  if (body.byteLength > MAX_BYTES) {
-    throw new Error(`GET ${pin.url} returned ${body.byteLength} bytes — not the pinned asset`);
-  }
+  const body = await readCapped(res.body, pin.url);
   const digest = sha256(body);
   if (digest !== pin.sha256) {
     throw new Error(
@@ -85,6 +129,9 @@ async function download(dest: string, pin: PinnedAsset, fetchImpl: FetchLike): P
   }
   const dir = path.dirname(dest);
   await mkdir(dir, { recursive: true });
+  await sweepStaleParts(dir, path.basename(dest));
+  // Only bytes whose sha256 equals the pinned constant reach the disk: the
+  // network data written below is the verified release, nothing else.
   // A dotfile in the same directory, so the rename is atomic and a reader
   // never sees a partial file under the real name.
   const tmp = path.join(dir, `.${path.basename(dest)}-${randomBytes(6).toString("hex")}.part`);

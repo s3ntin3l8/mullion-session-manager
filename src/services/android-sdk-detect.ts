@@ -125,7 +125,9 @@ export function detectAndroidSdk(
   for (const [key, rel] of SDK_PATHS) {
     if (config[key].trim() !== "") continue;
     const target = rel === "" ? winner.dir : path.join(winner.dir, rel);
-    if (!exists(target)) continue;
+    // A binary must be runnable, not merely present: a non-executable one
+    // recorded here would only fail later, at spawn. The root just has to exist.
+    if (rel === "" ? !exists(target) : !isExecutableFile(target)) continue;
     config[key] = target;
     filled.push(key);
   }

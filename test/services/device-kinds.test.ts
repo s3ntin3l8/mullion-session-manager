@@ -149,6 +149,24 @@ describe("androidUnavailableReason", () => {
     ).toEqual({ android: ANDROID_NOT_CONFIGURED_MESSAGE, androidShort: "Android not set up" });
   });
 
+  it("says where SDK detection looked when it ran and found nothing", () => {
+    const androidSdkDetection = {
+      searched: [
+        { label: "ANDROID_HOME", dir: "/sdk" },
+        { label: "~/Library/Android/sdk", dir: "/Users/me/Library/Android/sdk" },
+      ],
+      root: null,
+      filled: [],
+    };
+    expect(
+      androidUnavailableReason(
+        fakeApp({ deviceKinds: [], deviceEmulatorEnabled: false, androidSdkDetection }),
+      ).android,
+    ).toBe(
+      "Android devices are not configured — no Android SDK found in ANDROID_HOME or ~/Library/Android/sdk; set DEVICE_ADB_PATH.",
+    );
+  });
+
   it("names DEVICE_EMULATOR_PATH when only phones can pair", () => {
     expect(androidUnavailableReason(fakeApp({}, { DEVICE_EMULATOR_PATH: " " }))).toEqual({
       androidEmulator: ANDROID_EMULATOR_NOT_CONFIGURED_REASON,

@@ -137,7 +137,7 @@ export function androidUnavailableReason(app: FastifyInstance): AndroidUnavailab
     return { android: app.devicePanelUnavailableMessage, androidShort: "device panel off" };
   }
   if (!app.deviceKinds.includes("physical")) {
-    return { android: ANDROID_NOT_CONFIGURED_MESSAGE, androidShort: "Android not set up" };
+    return { android: androidNotConfiguredMessage(app), androidShort: "Android not set up" };
   }
   // Panel off and Android unconfigured are handled above, so what is left is a
   // platform without emulator support (deviceKinds then lacks "emulator").
