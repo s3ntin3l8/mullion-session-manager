@@ -151,13 +151,6 @@
       "note": "747 test code lines across 4 suites against a 167-line route module; #3734 tracks bringing this family back into balance."
     },
     {
-      "dir": "src/routes",
-      "stem": "settings",
-      "prodCode": 28,
-      "testCode": 445,
-      "note": "445 test code lines across 1 suite against a 28-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "frontend/src/session-row",
       "stem": "GitLine",
       "prodCode": 74,

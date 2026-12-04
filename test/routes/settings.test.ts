@@ -13,6 +13,11 @@ import {
 
 const tmpDb = path.join(os.tmpdir(), `settings-test-${process.pid}.db`);
 
+type App = Awaited<ReturnType<typeof buildApp>>;
+const patchSettings = (app: App, payload: object) =>
+  app.inject({ method: "PATCH", url: "/api/settings", payload });
+const getSettings = (app: App) => app.inject({ method: "GET", url: "/api/settings" });
+
 describe("settings route", () => {
   beforeAll(() => {
     fs.rmSync(tmpDb, { force: true });
@@ -29,37 +34,25 @@ describe("settings route", () => {
     const app = await buildApp();
     expect(DEFAULT_SETTINGS.sessions.gitIdentity).toEqual({ name: "", email: "" });
 
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { sessions: { gitIdentity: { name: "Ada" } } },
-    });
-    let res = await app.inject({ method: "GET", url: "/api/settings" });
+    await patchSettings(app, { sessions: { gitIdentity: { name: "Ada" } } });
+    let res = await getSettings(app);
     expect(res.json().sessions.gitIdentity).toEqual({ name: "Ada", email: "" });
 
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { sessions: { gitIdentity: { email: "ada@example.com" } } },
-    });
-    res = await app.inject({ method: "GET", url: "/api/settings" });
+    await patchSettings(app, { sessions: { gitIdentity: { email: "ada@example.com" } } });
+    res = await getSettings(app);
     expect(res.json().sessions.gitIdentity).toEqual({ name: "Ada", email: "ada@example.com" });
 
     const prefill = await app.inject({ method: "GET", url: "/api/settings/git-identity-default" });
     expect(prefill.statusCode).toBe(200);
     expect(prefill.json()).toEqual({ name: expect.any(String), email: expect.any(String) });
 
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { sessions: { gitIdentity: { name: "", email: "" } } },
-    });
+    await patchSettings(app, { sessions: { gitIdentity: { name: "", email: "" } } });
     await app.close();
   });
 
   it("returns DEFAULT_SETTINGS before any row exists", async () => {
     const app = await buildApp();
-    const res = await app.inject({ method: "GET", url: "/api/settings" });
+    const res = await getSettings(app);
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toMatch(/^application\/json/);
     expect(res.json()).toEqual(DEFAULT_SETTINGS);
@@ -71,8 +64,7 @@ describe("settings route", () => {
       WORKFLOW_CONVENTION_QUESTIONS.map((q) => [q.id, q.options[0].id]),
     );
     const generated = buildWorkflowConventionsText(answers);
-    const patch = (app: Awaited<ReturnType<typeof buildApp>>, sessions: object) =>
-      app.inject({ method: "PATCH", url: "/api/settings", payload: { sessions } });
+    const patch = (app: App, sessions: object) => patchSettings(app, { sessions });
 
     it("snapshots wizard output, follows the generator, and leaves hand edits alone", async () => {
       const app = await buildApp();
@@ -116,11 +108,7 @@ describe("settings route", () => {
   it("deep-merges a partial nested PATCH onto defaults, leaving siblings untouched", async () => {
     const app = await buildApp();
 
-    const patched = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { terminal: { fontSize: 18 } },
-    });
+    const patched = await patchSettings(app, { terminal: { fontSize: 18 } });
     expect(patched.statusCode).toBe(200);
     expect(patched.headers["content-type"]).toMatch(/^application\/json/);
     const body = patched.json();
@@ -131,7 +119,7 @@ describe("settings route", () => {
     // Top-level siblings of `terminal` must survive untouched too.
     expect(body.theme).toBe(DEFAULT_SETTINGS.theme);
 
-    const fetched = await app.inject({ method: "GET", url: "/api/settings" });
+    const fetched = await getSettings(app);
     expect(fetched.json().terminal.fontSize).toBe(18);
 
     await app.close();
@@ -142,30 +130,22 @@ describe("settings route", () => {
   // lands, and the stale key is dropped rather than stored.
   it("accepts and drops a tabletPaneCap from an older client", async () => {
     const app = await buildApp();
-    const patched = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { tabletPaneCap: 3, layoutMode: "tablet" },
-    });
+    const patched = await patchSettings(app, { tabletPaneCap: 3, layoutMode: "tablet" });
     expect(patched.statusCode).toBe(200);
     expect(patched.json().layoutMode).toBe("tablet");
     expect(patched.json()).not.toHaveProperty("tabletPaneCap");
-    const fetched = await app.inject({ method: "GET", url: "/api/settings" });
+    const fetched = await getSettings(app);
     expect(fetched.json()).not.toHaveProperty("tabletPaneCap");
-    await app.inject({ method: "PATCH", url: "/api/settings", payload: { layoutMode: "auto" } });
+    await patchSettings(app, { layoutMode: "auto" });
     await app.close();
   });
 
   it("round-trips a runway provider map with list targets, replacing it wholesale (#2054)", async () => {
     const app = await buildApp();
 
-    const patched = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: {
-        runway: {
-          providerMap: { minimax: ["mcode", "opencode/minimax-coding-plan"], xai: "opencode/xai" },
-        },
+    const patched = await patchSettings(app, {
+      runway: {
+        providerMap: { minimax: ["mcode", "opencode/minimax-coding-plan"], xai: "opencode/xai" },
       },
     });
     expect(patched.statusCode).toBe(200);
@@ -173,7 +153,7 @@ describe("settings route", () => {
     expect(patched.json().runway.providerMap).toEqual(expected);
 
     // Persisted, and reloaded through the merge that used to clamp the keys.
-    const fetched = await app.inject({ method: "GET", url: "/api/settings" });
+    const fetched = await getSettings(app);
     expect(fetched.json().runway.providerMap).toEqual(expected);
 
     await app.close();
@@ -182,16 +162,8 @@ describe("settings route", () => {
   it("replaces arrays outright rather than merging element-wise", async () => {
     const app = await buildApp();
 
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { projectRoots: ["~/work", "~/fun"] },
-    });
-    const cleared = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { projectRoots: [] },
-    });
+    await patchSettings(app, { projectRoots: ["~/work", "~/fun"] });
+    const cleared = await patchSettings(app, { projectRoots: [] });
     expect(cleared.json().projectRoots).toEqual([]);
 
     await app.close();
@@ -210,18 +182,12 @@ describe("settings route", () => {
   it("sets then clears an opencode.implementerModel patch (null -> string -> null)", async () => {
     const app = await buildApp();
 
-    const set = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { opencode: { implementerModel: "anthropic/claude-sonnet-4-5" } },
+    const set = await patchSettings(app, {
+      opencode: { implementerModel: "anthropic/claude-sonnet-4-5" },
     });
     expect(set.json().opencode.implementerModel).toBe("anthropic/claude-sonnet-4-5");
 
-    const cleared = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { opencode: { implementerModel: null } },
-    });
+    const cleared = await patchSettings(app, { opencode: { implementerModel: null } });
     expect(cleared.json().opencode.implementerModel).toBeNull();
     // Siblings untouched by either patch.
     expect(cleared.json().opencode.reviewerModel).toBeNull();
@@ -237,11 +203,7 @@ describe("settings route", () => {
   it("rejects a numeric opencode.implementerModel patch, leaving the field null", async () => {
     const app = await buildApp();
 
-    const res = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { opencode: { implementerModel: 42 } },
-    });
+    const res = await patchSettings(app, { opencode: { implementerModel: 42 } });
     expect(res.json().opencode.implementerModel).toBeNull();
 
     await app.close();
@@ -250,16 +212,8 @@ describe("settings route", () => {
   it("accumulates across independent PATCHes to different nested fields", async () => {
     const app = await buildApp();
 
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { theme: "light" },
-    });
-    const second = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { sessions: { hideEndedSessions: true } },
-    });
+    await patchSettings(app, { theme: "light" });
+    const second = await patchSettings(app, { sessions: { hideEndedSessions: true } });
 
     expect(second.json()).toMatchObject({
       theme: "light",
@@ -279,17 +233,13 @@ describe("settings route", () => {
   it("persists dock.autoAttachDockerLogs through PATCH and reads it back via GET", async () => {
     const app = await buildApp();
 
-    const patched = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { dock: { autoAttachDockerLogs: true } },
-    });
+    const patched = await patchSettings(app, { dock: { autoAttachDockerLogs: true } });
     expect(patched.statusCode).toBe(200);
     expect(patched.json().dock.autoAttachDockerLogs).toBe(true);
     // Siblings of autoAttachDockerLogs inside dock must survive untouched.
     expect(patched.json().dock.dockerServices).toBe(DEFAULT_SETTINGS.dock.dockerServices);
 
-    const fetched = await app.inject({ method: "GET", url: "/api/settings" });
+    const fetched = await getSettings(app);
     expect(fetched.json().dock.autoAttachDockerLogs).toBe(true);
 
     await app.close();
@@ -310,17 +260,13 @@ describe("settings route", () => {
   it("falls back to the default reconcile interval instead of persisting a busy-loop value", async () => {
     const app = await buildApp();
 
-    const res = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { sessions: { reconcileIntervalSeconds: 0 } },
-    });
+    const res = await patchSettings(app, { sessions: { reconcileIntervalSeconds: 0 } });
     expect(res.statusCode).toBe(200);
     expect(res.json().sessions.reconcileIntervalSeconds).toBe(
       DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds,
     );
 
-    const fetched = await app.inject({ method: "GET", url: "/api/settings" });
+    const fetched = await getSettings(app);
     expect(fetched.json().sessions.reconcileIntervalSeconds).toBe(
       DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds,
     );
@@ -331,11 +277,7 @@ describe("settings route", () => {
   it("falls back to the default idle threshold when patched with a non-number", async () => {
     const app = await buildApp();
 
-    const res = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { notifications: { idleThresholdSeconds: "soon" } },
-    });
+    const res = await patchSettings(app, { notifications: { idleThresholdSeconds: "soon" } });
     expect(res.statusCode).toBe(200);
     expect(res.json().notifications.idleThresholdSeconds).toBe(
       DEFAULT_SETTINGS.notifications.idleThresholdSeconds,
@@ -349,7 +291,7 @@ describe("settings route", () => {
   it("defaults sessions.workflowConventionsText to an empty string", async () => {
     const app = await buildApp();
 
-    const res = await app.inject({ method: "GET", url: "/api/settings" });
+    const res = await getSettings(app);
     expect(res.json().sessions.workflowConventionsText).toBe("");
     expect(DEFAULT_SETTINGS.sessions.workflowConventionsText).toBe("");
 
@@ -359,17 +301,15 @@ describe("settings route", () => {
   it("round-trips sessions.workflowConventionsText through PATCH and a subsequent GET", async () => {
     const app = await buildApp();
 
-    const patched = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { sessions: { workflowConventionsText: "Always branch, never commit to main." } },
+    const patched = await patchSettings(app, {
+      sessions: { workflowConventionsText: "Always branch, never commit to main." },
     });
     expect(patched.statusCode).toBe(200);
     expect(patched.json().sessions.workflowConventionsText).toBe(
       "Always branch, never commit to main.",
     );
 
-    const fetched = await app.inject({ method: "GET", url: "/api/settings" });
+    const fetched = await getSettings(app);
     expect(fetched.json().sessions.workflowConventionsText).toBe(
       "Always branch, never commit to main.",
     );
@@ -380,16 +320,8 @@ describe("settings route", () => {
   it("clearing sessions.workflowConventionsText back to an empty string round-trips too", async () => {
     const app = await buildApp();
 
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { sessions: { workflowConventionsText: "some text" } },
-    });
-    const cleared = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { sessions: { workflowConventionsText: "" } },
-    });
+    await patchSettings(app, { sessions: { workflowConventionsText: "some text" } });
+    const cleared = await patchSettings(app, { sessions: { workflowConventionsText: "" } });
     expect(cleared.json().sessions.workflowConventionsText).toBe("");
 
     await app.close();
@@ -408,7 +340,7 @@ describe("settings route", () => {
   describe("sessions.workflowConventionAnswers (issue #1203)", () => {
     it("defaults to every WORKFLOW_CONVENTION_QUESTIONS id mapped to an empty string", async () => {
       const app = await buildApp();
-      const res = await app.inject({ method: "GET", url: "/api/settings" });
+      const res = await getSettings(app);
       const answers = res.json().sessions.workflowConventionAnswers;
       expect(Object.keys(answers).sort()).toEqual(
         [...WORKFLOW_CONVENTION_QUESTIONS.map((q) => q.id)].sort(),
@@ -420,15 +352,13 @@ describe("settings route", () => {
     it("a real answer actually persists through PATCH and a subsequent GET — the deepMerge regression guard", async () => {
       const app = await buildApp();
 
-      const patched = await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { sessions: { workflowConventionAnswers: { branching: "branch-pr" } } },
+      const patched = await patchSettings(app, {
+        sessions: { workflowConventionAnswers: { branching: "branch-pr" } },
       });
       expect(patched.statusCode).toBe(200);
       expect(patched.json().sessions.workflowConventionAnswers.branching).toBe("branch-pr");
 
-      const fetched = await app.inject({ method: "GET", url: "/api/settings" });
+      const fetched = await getSettings(app);
       expect(fetched.json().sessions.workflowConventionAnswers.branching).toBe("branch-pr");
       // Every other question's answer is untouched by this partial patch.
       expect(fetched.json().sessions.workflowConventionAnswers.branchBase).toBe("");
@@ -439,16 +369,12 @@ describe("settings route", () => {
     it("patching multiple answers at once persists all of them", async () => {
       const app = await buildApp();
 
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: {
-          sessions: {
-            workflowConventionAnswers: { branching: "branch-pr", worktrees: "worktree" },
-          },
+      await patchSettings(app, {
+        sessions: {
+          workflowConventionAnswers: { branching: "branch-pr", worktrees: "worktree" },
         },
       });
-      const fetched = await app.inject({ method: "GET", url: "/api/settings" });
+      const fetched = await getSettings(app);
       expect(fetched.json().sessions.workflowConventionAnswers).toMatchObject({
         branching: "branch-pr",
         worktrees: "worktree",
@@ -468,12 +394,8 @@ describe("settings route", () => {
   it("round-trips terminal.voice through PATCH and a subsequent GET", async () => {
     const app = await buildApp();
 
-    const patched = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: {
-        terminal: { voice: { enabled: false, hotkeyEnabled: false, lang: "de-DE" } },
-      },
+    const patched = await patchSettings(app, {
+      terminal: { voice: { enabled: false, hotkeyEnabled: false, lang: "de-DE" } },
     });
     expect(patched.statusCode).toBe(200);
     expect(patched.json().terminal.voice).toEqual({
@@ -487,7 +409,7 @@ describe("settings route", () => {
     // Siblings of `voice` inside `terminal` must survive untouched.
     expect(patched.json().terminal.clipboardKeys).toEqual(DEFAULT_SETTINGS.terminal.clipboardKeys);
 
-    const fetched = await app.inject({ method: "GET", url: "/api/settings" });
+    const fetched = await getSettings(app);
     expect(fetched.json().terminal.voice).toEqual({
       enabled: false,
       hotkeyEnabled: false,
@@ -508,22 +430,18 @@ describe("settings route", () => {
     // This describe block shares one DB across its `it`s (see the top-level
     // beforeAll), so `voice.enabled` may already have been flipped by an
     // earlier test — read it fresh rather than assuming DEFAULT_SETTINGS.
-    const before = await app.inject({ method: "GET", url: "/api/settings" });
+    const before = await getSettings(app);
     const enabledBefore = before.json().terminal.voice.enabled;
 
-    const patched = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: {
-        terminal: { voice: { hotkey: "Ctrl+Shift+Comma" } },
-      },
+    const patched = await patchSettings(app, {
+      terminal: { voice: { hotkey: "Ctrl+Shift+Comma" } },
     });
     expect(patched.statusCode).toBe(200);
     expect(patched.json().terminal.voice.hotkey).toBe("Ctrl+Shift+Comma");
     // Siblings of `hotkey` inside `voice` must survive untouched.
     expect(patched.json().terminal.voice.enabled).toBe(enabledBefore);
 
-    const fetched = await app.inject({ method: "GET", url: "/api/settings" });
+    const fetched = await getSettings(app);
     expect(fetched.json().terminal.voice.hotkey).toBe("Ctrl+Shift+Comma");
 
     await app.close();
@@ -550,14 +468,10 @@ describe("settings route: live runtime overrides", () => {
     const reconfigureHeartbeat = vi.fn();
     app.reconfigureHostHeartbeat = reconfigureHeartbeat;
 
-    const res = await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: {
-        github: { pollQuietSeconds: 90 },
-        hosts: { heartbeatSeconds: 0 },
-        server: { logLevel: "debug" },
-      },
+    const res = await patchSettings(app, {
+      github: { pollQuietSeconds: 90 },
+      hosts: { heartbeatSeconds: 0 },
+      server: { logLevel: "debug" },
     });
     expect(res.statusCode).toBe(200);
 
@@ -567,11 +481,7 @@ describe("settings route: live runtime overrides", () => {
     expect(app.log.level).toBe("debug");
 
     // Back to inherit restores the env defaults.
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { github: { pollQuietSeconds: -1 }, server: { logLevel: "inherit" } },
-    });
+    await patchSettings(app, { github: { pollQuietSeconds: -1 }, server: { logLevel: "inherit" } });
     expect(app.githubActivityTracker?.getIntervalFor("nobody/nothing")).toBe(
       app.config.GITHUB_POLL_INTERVAL_QUIET * 1000,
     );
@@ -582,11 +492,7 @@ describe("settings route: live runtime overrides", () => {
 
   it("applies a saved log level at boot", async () => {
     const first = await buildApp();
-    await first.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { server: { logLevel: "warn" } },
-    });
+    await patchSettings(first, { server: { logLevel: "warn" } });
     await first.close();
 
     const app = await buildApp();
