@@ -101,7 +101,7 @@ export function resolveOpenCodeConfigPath(): string {
 /** `undefined`/`null` default to `{}` (no permission block is normal, same
  * as a genuinely missing config.json). Any OTHER non-plain-object shape
  * (array, string, number, boolean) refuses rather than silently discarding
- * or mangling it — see isPlainObject's header comment. */
+ * or mangling it — see the comment above. */
 function coercePermissionValue(
   filePath: string,
   value: unknown,
