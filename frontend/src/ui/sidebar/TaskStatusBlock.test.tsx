@@ -4,6 +4,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TaskStatusBlock } from "./TaskStatusBlock.js";
 import { makeTask } from "../../test/fixtures.js";
+import { useDashboardStore } from "../../store/index.js";
 import kitCss from "../../styles/sidebar-kit.css?raw";
 import prCss from "../../styles/github-pr.css?raw";
 
@@ -32,6 +33,22 @@ describe("TaskStatusBlock slots", () => {
     rerender(<TaskStatusBlock task={makeTask({ status: "ready" })} onOpenTask={onOpenTask} />);
     await userEvent.click(screen.getByRole("button", { name: "Open task →" }));
     expect(onOpenTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a ready task will not start by itself while auto-claim is paused", () => {
+    const previous = useDashboardStore.getState().settings;
+    useDashboardStore.setState({
+      settings: {
+        ...previous,
+        taskMaster: { ...previous.taskMaster, autoClaimPaused: true },
+      },
+    });
+    try {
+      render(<TaskStatusBlock task={makeTask({ status: "ready" })} />);
+      expect(screen.getByText(/will not start by itself/)).toBeInTheDocument();
+    } finally {
+      useDashboardStore.setState({ settings: previous });
+    }
   });
 });
 
