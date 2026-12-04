@@ -36,7 +36,8 @@
     "test/routes/webhooks.test.ts": 382,
     "test/routes/browser-automation.test.ts": 337,
     "test/mcp/client.test.ts": 718,
-    "test/plugins/preview-proxy.test.ts": 535
+    "test/plugins/preview-proxy.test.ts": 535,
+    "test/services/device-manager.test.ts": 781
   },
   "files": {
     "frontend/src/api/types.ts": 903,
@@ -51,7 +52,6 @@
     "test/routes/project-setup.test.ts": 1483,
     "test/routes/projects-docker.test.ts": 1177,
     "test/scripts/install.test.ts": 1381,
-    "test/services/device-manager.test.ts": 1500,
     "test/services/git-worktree.test.ts": 1367,
     "test/services/hermes-review.test.ts": 1300,
     "test/services/remote-host-client.test.ts": 1412,
