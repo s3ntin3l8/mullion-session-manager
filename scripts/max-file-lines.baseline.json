@@ -26,7 +26,10 @@
     "test/services/task-claim.test.ts": 753,
     "test/services/task-promote.test.ts": 676,
     "test/services/task-prompt.test.ts": 861,
-    "test/services/task-reconciler.test.ts": 690
+    "test/services/task-reconciler.test.ts": 690,
+    "test/services/github-integration.test.ts": 761,
+    "test/services/github-write.test.ts": 678,
+    "test/routes/review-relay.test.ts": 631
   },
   "files": {
     "frontend/src/api/types.ts": 903,
@@ -46,13 +49,10 @@
     "test/routes/browser-automation.test.ts": 1341,
     "test/routes/project-setup.test.ts": 1483,
     "test/routes/projects-docker.test.ts": 1221,
-    "test/routes/review-relay.test.ts": 2070,
     "test/routes/webhooks.test.ts": 1740,
     "test/scripts/install.test.ts": 1381,
     "test/services/device-manager.test.ts": 1500,
     "test/services/git-worktree.test.ts": 1367,
-    "test/services/github-integration.test.ts": 1207,
-    "test/services/github-write.test.ts": 1774,
     "test/services/hermes-review.test.ts": 1300,
     "test/services/remote-host-client.test.ts": 1412,
     "test/services/scaffold-generate.test.ts": 1809
