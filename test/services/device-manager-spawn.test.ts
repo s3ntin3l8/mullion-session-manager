@@ -40,15 +40,10 @@ const mockAdbClose = vi.fn(async () => {});
 // why a plain Error class here isn't enough on its own.
 class MockAlreadyConnectedError extends Error {}
 
-let mockWirelessConnectAlreadyConnected = false;
-let mockWirelessConnectError: Error | null = null;
 const mockWirelessPair = vi.fn(async () => {});
-const mockWirelessConnect = vi.fn(async (address: string) => {
-  if (mockWirelessConnectAlreadyConnected) {
-    throw new MockAlreadyConnectedError(`already connected to ${address}`);
-  }
-  if (mockWirelessConnectError) throw mockWirelessConnectError;
-});
+// No spawn test drives a failing connect (those cases live in
+// device-manager.test.ts), so this mock always succeeds.
+const mockWirelessConnect = vi.fn(async () => {});
 const mockWirelessDisconnect = vi.fn(async () => {});
 
 // Test-only injection points for the "scope dies while spawn() is between
@@ -326,8 +321,6 @@ beforeEach(() => {
   mockController.injectText.mockClear();
   mockController.resetVideo.mockClear();
   mockController.setClipboard.mockClear();
-  mockWirelessConnectAlreadyConnected = false;
-  mockWirelessConnectError = null;
   mockWirelessPair.mockClear();
   mockWirelessConnect.mockClear();
   mockWirelessDisconnect.mockClear();
