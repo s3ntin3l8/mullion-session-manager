@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
 import type { SessionInfo } from "./pty-manager.js";
 import { promptLiveTaskWorker } from "./task-reseed.js";
-import { isTaskInRateLimitGrace } from "./task-rate-limit-grace.js";
+import { isTaskInRateLimitGrace, roundEndedInRateLimit } from "./task-rate-limit-grace.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { broadcastTaskEvent } from "./task-events.js";
 
@@ -140,7 +140,14 @@ function evaluateNudgeGuard(
   if (info === null || info.workFinishedAt === null || info.errorState === "api_error") {
     return { action: "stop" };
   }
-  if (isTaskInRateLimitGrace(task, resolveTaskMasterConfig(app).rateLimitGraceMinutes)) {
+  // A round that ended in a rate limit keeps its own grace and, once that
+  // window elapses, the rate-limit failure. Nudging it asks a worker with no
+  // quota to continue. The grace check alone misses a finished turn whose
+  // window has already elapsed (#3807).
+  if (
+    isTaskInRateLimitGrace(task, resolveTaskMasterConfig(app).rateLimitGraceMinutes) ||
+    roundEndedInRateLimit(task)
+  ) {
     return { action: "stop" };
   }
 

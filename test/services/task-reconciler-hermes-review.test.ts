@@ -657,51 +657,54 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           },
         );
 
-        it("after three refused pushes records the sync error and still does not review the old head", async () => {
-          const app = await buildApp();
-          const taskId = await heldTask(app);
-          pinTip("tip-dirty", "ahead");
-          mockOpenDraftPRForTask.mockResolvedValue({
-            ok: false,
-            reason: "dirty-tree",
-            detail: "uncommitted changes",
-          });
+        it.each(["ahead", "diverged"] as const)(
+          "bounds same-tree retries and reports refused pushes for a %s tip",
+          async (relation) => {
+            const app = await buildApp();
+            const taskId = await heldTask(app);
+            pinTip("tip-dirty", relation, "tree-a");
+            mockOpenDraftPRForTask.mockResolvedValue({
+              ok: false,
+              reason: "dirty-tree",
+              detail: "uncommitted changes",
+            });
 
-          for (let i = 0; i < 3; i++) {
+            for (let i = 0; i < 3; i++) {
+              resetDraftPrRetryBackoff(taskId);
+              await reconcileTasks(app);
+            }
             resetDraftPrRetryBackoff(taskId);
             await reconcileTasks(app);
-          }
-          resetDraftPrRetryBackoff(taskId);
-          await reconcileTasks(app);
 
-          expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(4);
-          expect((await getTask(app, taskId)).githubSyncError).toContain("could not be pushed");
-          expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+            expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(relation === "ahead" ? 4 : 3);
+            expect((await getTask(app, taskId)).githubSyncError).toContain("could not be pushed");
+            expect(mockDispatchTaskReview).not.toHaveBeenCalled();
 
-          // A human pushes the tip while the automatic retry is held.
-          mockGetPullRequestByNumber.mockResolvedValue({
-            number: 9,
-            htmlUrl: "https://x/pull/9",
-            nodeId: "n",
-            draft: true,
-            headSha: "tip-dirty",
-          });
-          mockFetchRunsForHead.mockResolvedValue([
-            {
-              name: "CI",
-              status: "completed",
-              conclusion: "success",
-              htmlUrl: "https://x/1",
+            // A human pushes the tip while the automatic retry is held.
+            mockGetPullRequestByNumber.mockResolvedValue({
+              number: 9,
+              htmlUrl: "https://x/pull/9",
+              nodeId: "n",
+              draft: true,
               headSha: "tip-dirty",
-            },
-          ]);
-          await reconcileTasks(app);
+            });
+            mockFetchRunsForHead.mockResolvedValue([
+              {
+                name: "CI",
+                status: "completed",
+                conclusion: "success",
+                htmlUrl: "https://x/1",
+                headSha: "tip-dirty",
+              },
+            ]);
+            await reconcileTasks(app);
 
-          expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
-          expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("tip-dirty");
-          expect((await getTask(app, taskId)).githubSyncError).toBeNull();
-          await app.close();
-        });
+            expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
+            expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("tip-dirty");
+            expect((await getTask(app, taskId)).githubSyncError).toBeNull();
+            await app.close();
+          },
+        );
 
         it("does not hold when the branch tip cannot be read", async () => {
           const app = await buildApp();

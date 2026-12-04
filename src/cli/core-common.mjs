@@ -50,6 +50,31 @@ async function requestOwnSessionFallback(client, op, body, io, missingIdMessage,
     return client.request(op, buildRetryBody(ownId));
   }
 }
+/** #1570 — the project counterpart of requestOwnSessionFallback, for an op
+ * that defaults to the caller's own project (resolveTargetProjectId): on the
+ * exact "'projectId' is required" 400 of a full-scope connection, resolves
+ * the project from `MULLION_SESSION_ID`'s own session row and retries ONCE
+ * with it, plus whatever `buildRetryBody(ownSessionId, projectId)` returns
+ * (mcp/client.mjs's requestOwnProject is the MCP twin). A failed lookup
+ * rethrows the original error rather than masking it. */
+async function requestOwnProjectFallback(client, op, body, io, buildRetryBody) {
+  try {
+    return await client.request(op, body);
+  } catch (err) {
+    if (!isMissingIdError(err, "'projectId' is required")) throw err;
+    const ownId = resolveOwnSessionId(io.env);
+    if (ownId === undefined) throw err;
+    let session;
+    try {
+      session = await client.request("sessions.get", { sessionId: ownId });
+    } catch {
+      throw err;
+    }
+    const projectId = session?.projectId;
+    if (projectId === undefined || projectId === null) throw err;
+    return client.request(op, buildRetryBody(ownId, String(projectId)));
+  }
+}
 function requireOne(args, label) {
   const value = args[0];
   if (value === undefined) throw new CliUsageError(`${label} is required`);
@@ -61,3 +86,4 @@ export { readStdin };
 export { requireOne };
 export { withSessionId };
 export { requestOwnSessionFallback };
+export { requestOwnProjectFallback };

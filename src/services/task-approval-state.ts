@@ -22,8 +22,8 @@ export interface ApprovalStateRow {
 
 // #2234 — an approving review whose findings are in leaves the task waiting
 // on an approval. `awaiting-human` = a human has to Approve. `auto-pending` =
-// the approve sweep (task-reconciler.ts's processAutoApprovals) will take it,
-// so it applies that sweep's own gates: the project auto-approves, the task
+// the approve sweep (task-reconciler-auto-approve.ts's processAutoApprovals)
+// will take it, so it applies that sweep's own gates: the project auto-approves, the task
 // has a PR number, and Task Master is enabled. If the project auto-approves
 // but a gate fails (no PR yet, Task Master off) the sweep will never act, so
 // the honest state is `awaiting-human`, not a promise the machine won't keep.
@@ -70,9 +70,9 @@ export interface ReviewPhaseContext {
 
 /**
  * The spawn pass's own eligibility for a task, as ONE predicate:
- * `processPendingReviewSpawns` (task-reconciler.ts) asks it before starting a
- * reviewer, and `deriveReviewPhase` asks it before announcing one is coming, so
- * the two cannot drift. Task Master on, a worktree to review in, and a review
+ * `processPendingReviewSpawns` (task-reconciler-review-spawn.ts) asks it
+ * before starting a reviewer, and `deriveReviewPhase` asks it before
+ * announcing one is coming, so the two cannot drift. Task Master on, a worktree to review in, and a review
  * agent that resolves. (The rebase hold-back and the CI wait are timing, not
  * eligibility, and stay with their own callers.)
  */

@@ -15,6 +15,7 @@
     "paths": [
       "src/services/task-review-handle.ts",
       "src/services/task-reconciler.ts",
+      "src/services/task-reconciler-*.ts",
       "src/services/hermes-task-review.ts",
       "src/routes/tasks.ts",
       "src/db/schema.ts",
@@ -26,6 +27,7 @@
     "ref": ".claude/skills/mullion-review-invariants/references/task-reconcile-loop.md",
     "paths": [
       "src/services/task-reconciler.ts",
+      "src/services/task-reconciler-*.ts",
       "src/services/task-reseed.ts",
       "src/services/task-claim.ts",
       "src/routes/tasks.ts",
@@ -38,6 +40,7 @@
     "paths": [
       "src/services/task-auto-rebase.ts",
       "src/services/task-reconciler.ts",
+      "src/services/task-reconciler-*.ts",
       "src/services/task-reseed.ts",
       "src/services/task-claim.ts",
       "src/services/git-worktree.ts",
@@ -50,6 +53,7 @@
     "paths": [
       "src/services/task-auto-rebase.ts",
       "src/services/task-reconciler.ts",
+      "src/services/task-reconciler-*.ts",
       "src/services/task-retry-backoff.ts",
       "src/services/task-approve.ts",
       "src/services/task-reseed.ts",

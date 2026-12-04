@@ -129,6 +129,9 @@ MCP tools. It is **never** enough for **full-scope** ops:
 | `dock start/stop/list` (`docks.*`)                                                                       | full or session; own project only                                         |
 | `dock config get/set` / `get_dock_config` / `set_dock_config`                                            | full or session; own project only                                         |
 | `project setup` / `get_setup_recipe` / `set_setup_recipe`                                                | full or session; own project only                                         |
+| `file read/write/ls` / `read_project_file` / `write_project_file`                                        | full or session; own project; no `.env`/`.env.*` at session scope         |
+| `list_project_files` / `search_project_files`                                                            | full or session; own project only                                         |
+| `files.mkdir` / `files.delete` (socket only)                                                             | **full only**                                                             |
 | `agents list`                                                                                            | **full only**                                                             |
 | `device list/get/action/start/terminate/discovered`                                                      | full or session                                                           |
 | `device create` (an emulator)                                                                            | full or session                                                           |
@@ -319,6 +322,16 @@ edits the project's `.crs/dock.json` on your host, the file the dock reads. If
 you work in a separate git worktree that file is not inside your worktree, so it
 will not show up in your worktree's diff. It is validated exactly like
 Settings → Dock and refuses to overwrite an unparseable file.
+
+To read or write a file in your own project through Mullion rather than your
+shell, use `mullion file read <path>`, `mullion file write <path>` (content on
+stdin; `--create` for a new file) and `mullion file ls [<path>]`, or the MCP
+tools `read_project_file`, `write_project_file`, `list_project_files` and
+`search_project_files`. Paths are relative to your session's working directory;
+the 1 MiB text limit and containment are the file editor panel's. **Dotenv files
+are refused** at session scope: any path whose basename is `.env` or starts with
+`.env.` gets a 403, while `.env.example` and `.env.sample` are allowed. Creating
+directories and deleting stay with the operator (full scope only).
 
 If a control (or a branch preview) dies in a fresh worktree because its
 dependencies are missing, set the project's **setup recipe**, the command Mullion

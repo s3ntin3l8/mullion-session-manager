@@ -1,4 +1,3 @@
-import type { ReviewPhase } from "../../../src/shared/types.js";
 // Local (frontend-only) API response/request shapes — split out of the
 // former flat frontend/src/api.ts (PR 22 of the refactoring roadmap). The
 // types that used to be hand-mirrored 1:1 copies of a backend declaration
@@ -40,6 +39,7 @@ import type {
   DockControl,
   IssueTriageState,
   RelayReviewState,
+  ReviewPhase,
   ReviewSummary,
   ReviewSummaryEntry,
   ResourceSeverity,

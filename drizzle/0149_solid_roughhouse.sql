@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `round_start_head_sha` text;

@@ -11,8 +11,8 @@ import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 
-// Pushes tried for one branch tip before the card says the push is stuck.
-// Counting stops the silence; it does not release the review. Reviewing the
+// Refused pushes for one tip before the card says the push is stuck and
+// automatic same-tree retries stop. The review stays held. Reviewing the
 // PR's earlier head is what parked a worker that had committed as
 // `no-progress` (#3639). The workflow approval gate is exempt, since a human
 // is the only thing that can clear it.
@@ -129,7 +129,10 @@ export async function holdForUnpushedHead(
       `${PUSH_HOLD_ERROR_PREFIX}${held.pushes} attempts. The review is held until the pull request carries that head. Clean the worktree or fix the push.`,
     );
   }
-  if (deps.backoff.shouldAttempt(task.id, now)) {
+  if (
+    (ahead || held.pushes < UNPUSHED_HEAD_MAX_PUSHES) &&
+    deps.backoff.shouldAttempt(task.id, now)
+  ) {
     deps.backoff.record(task.id, now);
     const failure = await deps.push(
       ahead ? undefined : { expectedRemoteSha: prHeadSha, sourceSha: tip },

@@ -119,6 +119,18 @@ async function attachReady(endpoint: string) {
   return { client, seen };
 }
 
+/** Serves ECHO_PROGRAM on a fresh endpoint, stopped after the test; returns the endpoint. */
+function startMaster() {
+  const endpoint = tmpEndpoint();
+  const master = serve(endpoint, process.execPath, ECHO_PROGRAM, {
+    token: TOKEN,
+    onExit: () => {},
+    log: () => {},
+  });
+  cleanups.push(() => master.stop());
+  return endpoint;
+}
+
 describe("serve (the master)", () => {
   it("serves the program to a client — input, output, resize — and ends with it", async () => {
     const endpoint = tmpEndpoint();
@@ -149,13 +161,7 @@ describe("serve (the master)", () => {
   it.skipIf(process.platform === "win32")(
     "applies a client's resize to the terminal",
     async () => {
-      const endpoint = tmpEndpoint();
-      const master = serve(endpoint, process.execPath, ECHO_PROGRAM, {
-        token: TOKEN,
-        onExit: () => {},
-        log: () => {},
-      });
-      cleanups.push(() => master.stop());
+      const endpoint = startMaster();
       const { client, seen } = await attachReady(endpoint);
       client.resize(100, 30);
       await sleep(100);
@@ -166,13 +172,7 @@ describe("serve (the master)", () => {
   );
 
   it("fans output out to every attached client", async () => {
-    const endpoint = tmpEndpoint();
-    const master = serve(endpoint, process.execPath, ECHO_PROGRAM, {
-      token: TOKEN,
-      onExit: () => {},
-      log: () => {},
-    });
-    cleanups.push(() => master.stop());
+    const endpoint = startMaster();
     const a = await attachReady(endpoint);
     const b = attachPtyHost(endpoint, { cols: 80, rows: 24 }, TOKEN);
     let bOutput = "";
@@ -219,13 +219,7 @@ describe("serve (the master)", () => {
   });
 
   it("drops a client that sends a malformed frame, and keeps serving the rest", async () => {
-    const endpoint = tmpEndpoint();
-    const master = serve(endpoint, process.execPath, ECHO_PROGRAM, {
-      token: TOKEN,
-      onExit: () => {},
-      log: () => {},
-    });
-    cleanups.push(() => master.stop());
+    const endpoint = startMaster();
     const good = await attachReady(endpoint);
     const bad = net.connect(endpoint);
     const closed = new Promise<void>((r) => bad.on("close", () => r()));
@@ -242,13 +236,7 @@ describe("serve (the master)", () => {
 describe("serve — the session token", () => {
   /** A master on a fresh endpoint, with one authenticated client ready. */
   async function servedWithClient() {
-    const endpoint = tmpEndpoint();
-    const master = serve(endpoint, process.execPath, ECHO_PROGRAM, {
-      token: TOKEN,
-      onExit: () => {},
-      log: () => {},
-    });
-    cleanups.push(() => master.stop());
+    const endpoint = startMaster();
     return { endpoint, good: await attachReady(endpoint) };
   }
 
@@ -437,40 +425,23 @@ describe("probeEndpoint", () => {
     // A connection that never answers either way.
     const hung = Object.assign(new EventEmitter(), { destroy: vi.fn() });
     const spy = vi.spyOn(net, "connect").mockReturnValue(hung as unknown as net.Socket);
-    try {
-      expect(await probeEndpoint(tmpEndpoint(), 50)).toBe("unknown");
-      expect(hung.destroy).toHaveBeenCalled();
-    } finally {
-      spy.mockRestore();
-    }
+    cleanups.push(() => spy.mockRestore());
+    expect(await probeEndpoint(tmpEndpoint(), 50)).toBe("unknown");
+    expect(hung.destroy).toHaveBeenCalled();
   });
 
   it("answers unknown for an error that does not prove the endpoint free", async () => {
     const failing = Object.assign(new EventEmitter(), { destroy: vi.fn() });
     const spy = vi.spyOn(net, "connect").mockReturnValue(failing as unknown as net.Socket);
-    try {
-      const answer = probeEndpoint(tmpEndpoint());
-      failing.emit("error", Object.assign(new Error("denied"), { code: "EACCES" }));
-      expect(await answer).toBe("unknown");
-    } finally {
-      spy.mockRestore();
-    }
+    cleanups.push(() => spy.mockRestore());
+    const answer = probeEndpoint(tmpEndpoint());
+    failing.emit("error", Object.assign(new Error("denied"), { code: "EACCES" }));
+    expect(await answer).toBe("unknown");
   });
 });
 
 // Issue #2168 - masters outlive the release that started them.
 describe("serve - protocol compatibility", () => {
-  function startMaster() {
-    const endpoint = tmpEndpoint();
-    const master = serve(endpoint, process.execPath, ECHO_PROGRAM, {
-      token: TOKEN,
-      onExit: () => {},
-      log: () => {},
-    });
-    cleanups.push(() => master.stop());
-    return endpoint;
-  }
-
   /** A hand-rolled client sending exactly the v1 handshake: HELLO, then RESIZE. */
   async function v1Client(endpoint: string) {
     await waitServing(endpoint);

@@ -33,6 +33,7 @@ import type {
 import { findRunningControlSession } from "../services/dock-control.js";
 import { dockConfigOps } from "./control-socket-dock-config.js";
 import { setupRecipeOps } from "./control-socket-setup-recipe.js";
+import { fileOps } from "./control-socket-files.js";
 import { taskOps } from "./control-socket-tasks.js";
 import { readOps } from "./control-socket-reads.js";
 import { reviewWaitOps } from "./control-socket-review-wait.js";
@@ -220,6 +221,7 @@ const onField = (key: string, fn: (id: string, ctx: OpContext) => Route | ReplyP
 export const OPS: Record<string, OpSpec> = {
   ...dockConfigOps,
   ...setupRecipeOps,
+  ...fileOps,
   ...taskOps,
   ...readOps,
   ...reviewWaitOps,

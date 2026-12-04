@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { sessions, tasks } from "../db/schema.js";
+import { RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
 import { killSession } from "./session-lifecycle.js";
 import { formatResetUtc, readSessionRateLimitReset } from "./rate-limit-reset.js";
 import { failReviewingGate } from "./task-gate-failure.js";
@@ -11,8 +12,6 @@ import { isTaskInRateLimitGrace } from "./task-rate-limit-grace.js";
 import { recordTaskTransition } from "./task-state.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { getProjectById } from "./project-store.js";
-
-const PARK_REASON = "rate limited; held until the provider reset";
 
 /** Statuses where the turn is already over, so a park cannot kill a live
  * one. `deriveSessionStatus` checks `compacting`, `subagent`, `background`
@@ -69,8 +68,10 @@ export async function parkRateLimitedTask(
   const row = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
   if (!row) return false;
 
-  const { reset, failure } = await readSessionRateLimitReset(app, row);
-  const message = failure?.message ?? task.rateLimitMessage;
+  const { reset, failure, resetFailure } = await readSessionRateLimitReset(app, row);
+  // Quote the event that stated the reset when one did: a newer reset-less
+  // soft-limit signal must not replace the text that explains the park.
+  const message = (resetFailure ?? failure)?.message ?? task.rateLimitMessage;
   if (reset === null) return false;
 
   if (row.status === "active") {
@@ -114,7 +115,7 @@ export async function parkRateLimitedTask(
       rateLimitUntil: reset,
       rateLimitMessage: message,
       resumeQueued: task.branchName !== null,
-      failureReason: PARK_REASON,
+      failureReason: RATE_LIMIT_PARK_REASON,
     })
     .where(and(eq(tasks.id, task.id), eq(tasks.status, "in_progress")))
     .run();
@@ -139,7 +140,7 @@ export async function parkRateLimitedTask(
         ...task,
         status: "ready",
         sessionId: null,
-        failureReason: PARK_REASON,
+        failureReason: RATE_LIMIT_PARK_REASON,
         rateLimitUntil: reset,
       },
       project,

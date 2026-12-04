@@ -68,6 +68,17 @@ describe("automation tokens (issue #3440)", () => {
     };
   }
 
+  // POST /api/host-pairings presenting an automation token as its bearer.
+  function mintWith(token: string, payload: Record<string, unknown> = {}, remoteAddress?: string) {
+    return app.inject({
+      method: "POST",
+      url: "/api/host-pairings",
+      headers: { host: "primary.test:4000", authorization: `Bearer ${token}` },
+      ...(remoteAddress === undefined ? {} : { remoteAddress }),
+      payload,
+    });
+  }
+
   it("enforces enroll vs repair scopes, records mintedByTokenId/requireApproval/lastUsedAt, and redeems via /api/internal/pair", async () => {
     const enrollToken = await createToken({
       label: "ansible-enroll",
@@ -79,16 +90,7 @@ describe("automation tokens (issue #3440)", () => {
     expect(enrollToken.state).toBe("active");
 
     // Enroll token mints a new-host pairing code (no hostId).
-    const mintRes = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${enrollToken.token}`,
-      },
-      remoteAddress: "10.1.2.3",
-      payload: { label: "worker-01" },
-    });
+    const mintRes = await mintWith(enrollToken.token, { label: "worker-01" }, "10.1.2.3");
     expect(mintRes.statusCode).toBe(200);
     const minted = mintRes.json() as { id: string; code: string };
 
@@ -122,15 +124,7 @@ describe("automation tokens (issue #3440)", () => {
     const hostId = redeemRes.json().host_id as string;
 
     // Enroll-only token with hostId gets 403.
-    const forbiddenRepair = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${enrollToken.token}`,
-      },
-      payload: { hostId },
-    });
+    const forbiddenRepair = await mintWith(enrollToken.token, { hostId });
     expect(forbiddenRepair.statusCode).toBe(403);
 
     // Repair-only token is the reverse: 403 without hostId, 200 with hostId.
@@ -138,27 +132,10 @@ describe("automation tokens (issue #3440)", () => {
       label: "ansible-repair",
       scopes: ["repair"],
     });
-    const forbiddenEnroll = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${repairToken.token}`,
-      },
-      payload: { label: "should-fail" },
-    });
+    const forbiddenEnroll = await mintWith(repairToken.token, { label: "should-fail" });
     expect(forbiddenEnroll.statusCode).toBe(403);
 
-    const repairMint = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${repairToken.token}`,
-      },
-      remoteAddress: "10.1.2.4",
-      payload: { hostId },
-    });
+    const repairMint = await mintWith(repairToken.token, { hostId }, "10.1.2.4");
     expect(repairMint.statusCode).toBe(200);
   });
 
@@ -191,16 +168,7 @@ describe("automation tokens (issue #3440)", () => {
     });
     expect(badSource.statusCode).toBe(401);
 
-    const goodSource = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${cidrToken.token}`,
-      },
-      remoteAddress: "10.20.1.5",
-      payload: {},
-    });
+    const goodSource = await mintWith(cidrToken.token, {}, "10.20.1.5");
     expect(goodSource.statusCode).toBe(200);
 
     // Automation token is rejected on every other route.
@@ -230,16 +198,7 @@ describe("automation tokens (issue #3440)", () => {
       headers: operatorHeaders,
     });
     expect(revokeRes.statusCode).toBe(204);
-    const afterRevoke = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${cidrToken.token}`,
-      },
-      remoteAddress: "10.20.1.5",
-      payload: {},
-    });
+    const afterRevoke = await mintWith(cidrToken.token, {}, "10.20.1.5");
     expect(afterRevoke.statusCode).toBe(401);
 
     // Expired token gets 401.
@@ -249,15 +208,7 @@ describe("automation tokens (issue #3440)", () => {
       .set({ expiresAt: new Date(Date.now() - 60_000) })
       .where(eq(automationTokens.id, expToken.id))
       .run();
-    const afterExpire = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${expToken.token}`,
-      },
-      payload: {},
-    });
+    const afterExpire = await mintWith(expToken.token);
     expect(afterExpire.statusCode).toBe(401);
   });
 
@@ -273,16 +224,7 @@ describe("automation tokens (issue #3440)", () => {
     }) as typeof process.stdout.write);
 
     const tok = await createToken({ label: "audit-token", scopes: ["enroll"] });
-    const mintRes = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${tok.token}`,
-      },
-      remoteAddress: "10.9.8.7",
-      payload: {},
-    });
+    const mintRes = await mintWith(tok.token, {}, "10.9.8.7");
     expect(mintRes.statusCode).toBe(200);
 
     const listRes = await app.inject({
@@ -319,42 +261,15 @@ describe("automation tokens (issue #3440)", () => {
     const tokenB = await createToken({ label: "victim-b", scopes: ["enroll"] });
 
     for (let i = 0; i < 20; i++) {
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/host-pairings",
-        headers: {
-          host: "primary.test:4000",
-          authorization: `Bearer ${tokenA.token}`,
-        },
-        remoteAddress: "10.0.0.10",
-        payload: {},
-      });
+      const res = await mintWith(tokenA.token, {}, "10.0.0.10");
       expect(res.statusCode).toBe(200);
     }
 
-    const blockedA = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${tokenA.token}`,
-      },
-      remoteAddress: "10.0.0.10",
-      payload: {},
-    });
+    const blockedA = await mintWith(tokenA.token, {}, "10.0.0.10");
     expect(blockedA.statusCode).toBe(429);
 
     // Same IP, different token: not blocked.
-    const allowedB = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${tokenB.token}`,
-      },
-      remoteAddress: "10.0.0.10",
-      payload: {},
-    });
+    const allowedB = await mintWith(tokenB.token, {}, "10.0.0.10");
     expect(allowedB.statusCode).toBe(200);
   });
 
@@ -387,15 +302,7 @@ describe("automation tokens (issue #3440)", () => {
   it("revoking an automation token also revokes pending pairing codes it minted and exposes minted_by_token_id", async () => {
     const tok = await createToken({ label: "leaked-tok", scopes: ["enroll"] });
 
-    const redeemedMint = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${tok.token}`,
-      },
-      payload: { label: "already-redeemed" },
-    });
+    const redeemedMint = await mintWith(tok.token, { label: "already-redeemed" });
     expect(redeemedMint.statusCode).toBe(200);
     const redeemedCode = (redeemedMint.json() as { code: string }).code;
 
@@ -410,15 +317,7 @@ describe("automation tokens (issue #3440)", () => {
     });
     expect(pairRes.statusCode).toBe(200);
 
-    const pendingMint = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: {
-        host: "primary.test:4000",
-        authorization: `Bearer ${tok.token}`,
-      },
-      payload: { label: "still-pending" },
-    });
+    const pendingMint = await mintWith(tok.token, { label: "still-pending" });
     expect(pendingMint.statusCode).toBe(200);
     const pendingBody = pendingMint.json() as { id: string; code: string };
 

@@ -471,6 +471,43 @@ Two extra conditions close real gaps a plain "finished" signal left open:
   OPEN — advances normally — whenever it can't be determined (no `baseSha`
   recorded, an unreachable worktree).
 
+  **A rate-limited round is measured from the commit it started from
+  (`#3807`).** When `lastRateLimitAt` postdates `claimedAt` — this round's
+  turn ended in a rate limit, not a stamp left by an earlier round — the
+  gate compares the worktree HEAD with that commit instead of `baseSha`.
+  A re-seeded round (`lastAutoReturnReason` of `review`, `ci`,
+  `suggestions`, `pr-comment` or `conflict`) uses `roundStartHeadSha`,
+  the head the spell was seeded against. `autoReturnTask` freezes it
+  when it seeds; Reject and a human Retry freeze it too, to the worktree
+  head. Reject falls back to `lastReviewedHeadSha` when that cannot be
+  read. When that read fails, Retry records null instead of falling back
+  to `lastReviewedHeadSha`: the failed spell may have committed past the
+  reviewed head, and writing it would look like progress. Neither clears
+  `lastAutoReturnReason`. A Retry that resumes a branch writes the
+  snapshot at dispatch, once the resumed worktree exists and before the
+  session is spawned, so it does not inherit the previous spell's start
+  and a commit made before the read returns is not folded into the
+  baseline. A branchless Retry and Start fresh clear the column instead:
+  those discard the checkout, and a fresh claim at `baseSha` must not
+  inherit the abandoned spell's head. The
+  reading side does not use `lastReviewedHeadSha`: ingest, the
+  inconclusive flag and a human-push re-arm rewrite that column for the
+  head a review covered or a later push, so a committed round whose
+  review was first ingested as inconclusive would compare HEAD to itself
+  and look empty, and a human-push head written there would make an
+  empty round look ahead. A first attempt with no recorded head uses
+  `baseSha`. A previous round's commit is not progress, so a round that
+  added nothing fails with the rate-limit reason once grace has elapsed
+  rather than advancing — including a suggestions round, which must not
+  complete on the approval it carried. The comparison reads the
+  worktree, never the pull request head, so a human push that only
+  moved the PR is not the worker's. An unreadable worktree still fails
+  open. A re-seeded round with no recorded `roundStartHeadSha` is not
+  compared to `baseSha` by the in_progress sweep — that would treat the
+  previous commit as progress — so the sweep answers unknown and fails
+  open. The reviewing gate, once grace has elapsed, does fall back to
+  `baseSha`: it must not invent a "no commits" failure.
+
   **Runs for every host now, not just the local one (`#1100`).** Before
   `#1100`, the check fell back to "advance anyway" unconditionally for every
   remote-hosted task, because the salvage commit the `* → failed` path
@@ -845,8 +882,9 @@ reviewing` transition itself — `task-reconciler.ts`'s
   unreadable tip, or a PR commit absent from the checkout still reviews the
   PR head. Older agents retain their existing HEAD-log comparison.
   After `UNPUSHED_HEAD_MAX_PUSHES` (3) refused pushes for a tip, the card
-  records a sync error and retries continue on backoff. Workflow approval
-  refusals do not count, and approving resets the backoff. Once the heads
+  records a sync error. Ahead-tip retries continue on backoff, while
+  same-tree retries stop for that tip. Workflow approval refusals do not
+  count, and approving resets the backoff. Once the heads
   match, the next dispatch clears any stale head-hold text and reviews that
   commit.
 
@@ -972,7 +1010,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
 
   A missing file is treated as **inconclusive**, not "no findings" and not
   "approved" — but not on the very first tick that observes it missing.
-  `task-reconciler.ts`'s `processReviewingTasks` only accepts a missing file
+  `task-reconciler-review-ingest.ts`'s `processReviewingTasks` only accepts a missing file
   as genuinely absent once the review session has either `exited` (nothing
   more can ever be written) or been alive past `REVIEW_FINDINGS_GRACE_MS`
   (30 minutes — a real review commonly runs the repo's own verification
@@ -1120,7 +1158,16 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   of nulling them**: no review agent is respawned, and
   `reviewFindingsIngestedSessionId` still equals `reviewSessionId`, which is
   exactly what the auto-approve gate reads — so the task proceeds to the CI /
-  auto-approve gates on the carried verdict. A fresh review's ingest, a human
+  auto-approve gates on the carried verdict. A suggestions round whose turn
+  ended in a rate limit (`#3807`) and whose worktree head did not move past
+  `roundStartHeadSha` (the head the spell was seeded against — auto-return, Reject or Retry — not
+  `lastReviewedHeadSha`) does not take that transition: it stays in `in_progress`
+  (parked until a known reset, otherwise until grace elapses and the gate
+  fails it with the rate-limit reason). The
+  signal is the rate limit, not elapsed time — the 60 s rapid-exit guard does
+  not cover a quota-limited CLI that takes longer to wind down. A round that
+  committed, or that finished without a rate limit (the worker agreed with
+  nothing), still completes on the carried verdict. A fresh review's ingest, a human
   Reject, and Retry all clear the marker. **Escape hatch:** the suggestions
   prompt names a file (`taskRereviewRequestPath`, keyed by the ingested verdict's
   timestamp, outside the worktree) the worker writes a reason to when its fix
@@ -2034,7 +2081,7 @@ behind `main` merges as it is; GitHub reports `mergeable_state: "behind"` only
 under a `strict` rule, which makes the `behind` row below dormant.
 Approving instead sets
 `tasks.mergeRequestedAt` (the durable _intent_), and a reconciler sweep
-(`processMergeRequests`, task-reconciler.ts) lands the merge asynchronously,
+(`processMergeRequests`, task-reconciler-merge.ts) lands the merge asynchronously,
 once GitHub allows it:
 
 | PR state (`mergeable_state`)     | Sweep action                                                                                                                      |
@@ -2588,7 +2635,7 @@ only ever fires downstream of a task PR actually merging, so it requires
 `mergeOnApprove` too; with `mergeOnApprove` off, no task PR ever merges
 through Mullion and this setting is a no-op.
 
-A second reconciler sweep, `processReleaseRequests` (task-reconciler.ts, runs
+A second reconciler sweep, `processReleaseRequests` (task-reconciler-release.ts, runs
 every tick right after `processMergeRequests`), groups every task with
 `releaseRequestedAt` set **by project** and, once no task on that project has
 landed for **10 minutes** (`RELEASE_QUIET_MS` — a quiet window, not a "wait
@@ -2668,7 +2715,10 @@ once **all** of the following hold:
    (`reviewFindingsIngestedSessionId === reviewSessionId` — the _latest_
    round's verdict, not a stale one from an earlier round).
    A suggestions round that carried its approval (see above) keeps both
-   pointers, so it passes this gate on the verdict it already earned.
+   pointers, so it passes this gate on the verdict it already earned —
+   unless the suggestions turn ended in a rate limit without moving the
+   worktree head (`#3807`), in which case it never returns to `reviewing`
+   and this gate does not run on an unapplied approval.
 3. That round's verdict (`tasks.lastReviewVerdict`, written alongside
    ingestion by `processReviewingTasks`) is approving (`isApprovingVerdict`),
    **and its review has landed on GitHub** (`tasks.reviewPostPending` is
@@ -2707,16 +2757,18 @@ once **all** of the following hold:
      `skipped` or `neutral`);
    - a `failure` is only overridden when every failed workflow is one of
      the known lost-run workflows (`LOST_RUN_WORKFLOWS`: CodeQL, Dependency
-     Review; a workflow that fails validation also creates no check run, and must
-     keep holding) AND a check run on the head backs the green: GitHub answered,
+     Review) AND a check run on the head backs the green: GitHub answered,
      there are check runs, and the latest run of each check name satisfies the
      merge gate (`success`, `skipped` or `neutral`).
 
    A superseded cancelled run does not block a newer passing run of the same
    name. Anything else — any other failed workflow, a red, running or cancelled
    latest check run, an unreadable list, no token, no check runs — still holds
-   it. A `null` aggregate is the same answer `computeCiStatus` gives for "no
-   workflow runs" and for a head whose every run was cancelled or skipped
+   approval. A failed workflow outside the known lost-run list can fail before
+   GitHub creates a check run. Once the check-run lookup answers, the red-CI
+   return handles that failure before auto-approve, sending the worker back or
+   parking the task for a human (`#3805`). `computeCiStatus` gives a `null`
+   aggregate when there are no workflow runs or every run was cancelled or skipped
    (`#3609`). That is never an approval, even when every latest check is
    green. When the lookup answered (`runsAnswered !== false`) and a latest
    check is cancelled, the refusal is `check-run-cancelled` (with
@@ -2833,11 +2885,21 @@ cleared on the next tick.) The trigger is a red Actions run (the coarse
 signal for a red check from another app, which never turns the Actions status
 red. Either way the task's check runs are then read
 (`fetchCheckRunsForHead`, `github.ts`, `GET /commits/{sha}/check-runs`) and
-the worker is returned only if one has a red conclusion
+the worker is returned if one has a red conclusion
 (`isRedCheckConclusion`: anything other than `success`, `skipped`,
 `cancelled` or `neutral`, so `timed_out`, `action_required`, `stale` and
-`startup_failure` count too). "Red" is not the same question as "does this
-check satisfy GitHub's merge gate" — a `cancelled` check is not red but does
+`startup_failure` count too). If GitHub answers with no red check run and the
+Actions aggregate is `failure`, a failed workflow outside the known lost-run
+list also triggers a return (`#3805`). The worker's prompt names the failed
+workflow runs and gives the worker the same `ci-unfixable` declaration path.
+When the worker returns on the same head and CI still has no red check run to
+retry, Mullion parks the task as `ci-still-red`, or as `ci-unfixable` if the
+worker declared the failure unfixable. The round cap applies to workflow
+failures too. An unreadable check-run list leaves CI unknown until GitHub
+answers.
+
+"Red" is not the same question as "does this check satisfy GitHub's merge
+gate" — a `cancelled` check is not red but does
 not satisfy the gate either, which is what `isPassingCheckConclusion`
 (`success`, `skipped`, `neutral`) answers; see "A CANCELLED check is not a
 provider stall" above. An `unstable` PR
@@ -3026,7 +3088,10 @@ was posted as part of. When _every_ new comment in a round belongs to an
 (comments rendered as the suggestions), no round spent, allowed on a task at
 its cap, and the approval carried (see
 [Review agent mechanics](#review-agent-mechanics)) so the worker's return does
-not trigger a re-review. Requiring Task Master's own approval keeps an external
+not trigger a re-review. A return that ended in a rate limit without moving
+the worktree head does not complete that carry (`#3807`); it is held, and
+parked when a reset is known, on the rate-limit signal rather than the 60 s
+rapid-exit guard. Requiring Task Master's own approval keeps an external
 `APPROVED` review from resuming a changes-requested task past its cap. A reply
 under such a review is its own `COMMENTED` review, so it — and any batch that
 mixes the two — takes the ordinary `pr-comment` path below.
@@ -3118,7 +3183,57 @@ Max 1440 minutes (24h): quotas can be weekly/monthly. `0` opts out (fail
 immediately, the pre-grace behavior). While `lastRateLimitAt` is still
 inside this window, the per-task time budget does not force-fail the
 worker (#2930); the budget is the backstop again once grace has elapsed,
-not during it. Parking until the provider reset is a separate follow-up.
+not during it.
+
+Parking until the provider's reset is `parkRateLimitedTask`
+(`task-rate-limit-park.ts`): when the latest `stop_failure` that states a reset
+names a future one, the worker is killed and the task goes `ready` with
+`rateLimitUntil` set. The reset text comes from that event's human-readable
+field — for Claude Code that is `errorDetails`, not the `"rate_limit"`
+classification token in `error`. Codex's "try again at …", agy's "Resets in …",
+and Claude Code's "resets 1:40pm (Europe/Berlin)" are each parsed relative to
+the event's own timestamp (a time-only reset read later would roll a day
+forward), and a missing/unparseable/expired reset leaves the task on the
+grace-only path rather than inventing a time. The read walks the recent
+`stop_failure` rows newest-first for the newest one that states a reset, so a
+later reset-less event — the synthesized soft-limit signal below — cannot hide
+the hard limit's park time; `expired` still describes only the latest event, so
+an older passed reset cannot make a newer reset-less failure look expired. A
+soft Claude Code usage limit states no reset, so it records `lastRateLimitAt`
+and gets grace, never a park.
+
 Independent of `staleErrorSeconds` —
 the durable task-row anchor decouples the grace window from the session's
 TTL.
+
+A turn that ends right after a `stop_failure` reads as `finished`: a
+following `progress: done` clears `errorState` and latches
+`lastTurnEndedAt`, and `api_error` no longer outranks it. `decideInProgressRateLimit`
+used to return fallthrough for every `finished` status before the grace
+check, so that turn was handed to review with no new commit (`#3807`, task
+1833223). It no longer does, when the rate limit belongs to this round
+(`lastRateLimitAt` postdates `claimedAt`, or the session is still a live
+`api_error` / `rate_limit`) and the worktree has no commits since the round
+started — the same comparison as the no-commits gate above. It parks when a
+reset is known; otherwise it stays in `in_progress` until the window
+elapses, and the gate then fails it with the rate-limit reason instead of
+advancing a fix-up on an older commit. A stale `lastRateLimitAt` from an
+earlier round does not block a genuinely finished turn. A worker that
+committed since the round started — before the limit or after it — still
+advances.
+
+If a rate-limited round still reaches `reviewing`, an auto-return is
+suppressed only when that round added no commits since it started — the
+same worktree comparison against `roundStartHeadSha`, not the stamp and
+not `lastReviewedHeadSha`. A later ingest of the same head (an inconclusive
+pass that records the worker's commit, then late findings) must not make
+that committed round look empty. A worker that committed and whose turn
+then ended in a rate limit advances, and a changes-requested review of
+that head auto-returns exactly as today; the stamp-vs-`reviewingAt` test
+by itself also matches that round and would leave it in `reviewing` with
+ingested findings, no auto-return and no reason for a human.
+`detectReviewStall` skips the same empty round, so it is not labelled
+`no-progress`. A stamp after `reviewingAt` is the review agent's, written
+to the same column, and does not suppress anything. A live `api_error` /
+`rate_limit` still holds even when the worker already committed: the turn
+has not ended, and that commit advances once the turn reads as finished.

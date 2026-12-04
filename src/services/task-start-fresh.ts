@@ -86,6 +86,11 @@ export async function startFreshTask(
         // claim derives its own branch name and worktree path.
         branchName: null,
         worktreePath: null,
+        // #3807 — the abandoned branch's head is not the next spell's start.
+        // A fresh claim cuts a new worktree at baseSha; inheriting that head
+        // makes an empty rate-limited turn look ahead (HEAD can never match
+        // that commit). Park-resume does not come through here.
+        roundStartHeadSha: null,
         abandonedBranches:
           abandoned.length > 0 ? serializeAbandonedBranches(abandoned) : current.abandonedBranches,
       })

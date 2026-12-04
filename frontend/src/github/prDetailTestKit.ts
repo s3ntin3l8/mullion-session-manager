@@ -95,3 +95,21 @@ export function stub(
   vi.stubGlobal("fetch", fn);
   return fn;
 }
+
+// The review relay's state for the PR (issue #1630) — its own endpoint, so
+// it needs its own stub. `states` may hold one state for every PR, or one
+// per PR number (so a test can tell two PRs apart).
+export function stubReview(state: unknown, detail: GitHubPrDetail = PR) {
+  const byPr =
+    typeof state === "object" && state !== null && !("state" in state)
+      ? (state as Record<string, unknown>)
+      : null;
+  return vi.fn((url: string, _init?: RequestInit) => {
+    const match = /\/github\/prs\/(\d+)\/review/.exec(String(url));
+    if (match) {
+      const per = byPr ? byPr[match[1]] : state;
+      return Promise.resolve(jsonResponse(200, per));
+    }
+    return Promise.resolve(jsonResponse(200, detail));
+  });
+}

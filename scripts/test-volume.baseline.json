@@ -4,13 +4,6 @@
   "prodFloor": 100,
   "families": [
     {
-      "dir": "src/plugins",
-      "stem": "auth",
-      "prodCode": 89,
-      "testCode": 1073,
-      "note": "1073 test code lines across 1 suite against a 89-line plugin; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "src/routes",
       "stem": "browser",
       "prodCode": 625,
@@ -21,8 +14,8 @@
       "dir": "frontend/src/dock",
       "stem": "DockMonitor",
       "prodCode": 385,
-      "testCode": 3096,
-      "note": "#3699 splits `frontend/src/dock/DockMonitor.test.tsx` (2,875 code lines); the sibling suites already split off beside it (`.a11y`, `.branchPicker`) are part of this family too."
+      "testCode": 3088,
+      "note": "#3699 split `frontend/src/dock/DockMonitor.test.tsx` (2,875 code lines) into DockMonitor.test/.docker/.worktree/.a11y (the `.branchPicker` suite folded into `.worktree`), with the shared fake backend moved out of the family to `frontend/src/test/dockMonitorHarness.tsx` (~75 code lines) and the per-file imports, mocks and wrappers it needs coming back in, so the family's test code only fell from 3,096 to 3,088; #3734 tracks bringing the family itself back into balance."
     },
     {
       "dir": "src/services",
@@ -37,13 +30,6 @@
       "prodCode": 2572,
       "testCode": 18541,
       "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3686 splits the module and #3702 splits the oversized task test files, but neither reduces the total, so #3734 tracks bringing the suite down with them."
-    },
-    {
-      "dir": "src/routes",
-      "stem": "enrollment",
-      "prodCode": 126,
-      "testCode": 812,
-      "note": "812 test code lines across 4 suites against a 126-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
@@ -81,13 +67,6 @@
       "note": "564 test code lines across 1 suite against a 28-line component; #3734 tracks bringing this family back into balance."
     },
     {
-      "dir": "src/routes",
-      "stem": "bundle-sync",
-      "prodCode": 87,
-      "testCode": 561,
-      "note": "561 test code lines across 1 suite against a 87-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "src/services",
       "stem": "session-reconciler",
       "prodCode": 184,
@@ -119,8 +98,8 @@
       "dir": "src/plugins",
       "stem": "hooks",
       "prodCode": 519,
-      "testCode": 2453,
-      "note": "#3704 splits `test/plugins/hooks.test.ts` (1,566 code lines), the largest suite in this family."
+      "testCode": 2447,
+      "note": "#3704 split `test/plugins/hooks.test.ts` (1,566 code lines) into hooks.test.ts, hooks-gates and hooks-session-start, with the shared real-socket fixture in `test/helpers/hooks-socket.ts`; all the same family, so the split moved code between files, not out of the family (the ratio fell only by the setup the suites now share). The family's suites are the hook socket's own protocol, gate, session-start, delivery and agent-host paths."
     },
     {
       "dir": "src/routes",
@@ -140,22 +119,8 @@
       "dir": "src/routes",
       "stem": "projects",
       "prodCode": 1403,
-      "testCode": 6168,
+      "testCode": 6111,
       "note": "#3690 split the module into projects-*.ts (same family) and #3701 split `test/routes/projects.test.ts` to follow it (one suite per route module, the CRUD module's tests across projects.test.ts, projects-update and projects-webhooks/-duplicate-prevention; all the same family, so the ratio did not move); #3705 takes `test/routes/projects-docker.test.ts` (1,221 code lines)."
-    },
-    {
-      "dir": "src/routes",
-      "stem": "events",
-      "prodCode": 167,
-      "testCode": 747,
-      "note": "747 test code lines across 4 suites against a 167-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "src/routes",
-      "stem": "settings",
-      "prodCode": 28,
-      "testCode": 445,
-      "note": "445 test code lines across 1 suite against a 28-line route module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "frontend/src/session-row",
@@ -179,32 +144,11 @@
       "note": "1014 test code lines across 1 suite against a 236-line hook; #3734 tracks bringing this family back into balance."
     },
     {
-      "dir": "src/pty-host",
-      "stem": "pty-host",
-      "prodCode": 19,
-      "testCode": 425,
-      "note": "425 test code lines across 1 suite against a 19-line PTY host module; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "src/routes",
       "stem": "terminal",
       "prodCode": 241,
       "testCode": 1018,
       "note": "1018 test code lines across 4 suites against a 241-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "src/routes",
-      "stem": "automation-tokens",
-      "prodCode": 75,
-      "testCode": 415,
-      "note": "415 test code lines across 1 suite against a 75-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "src/routes",
-      "stem": "skills",
-      "prodCode": 125,
-      "testCode": 503,
-      "note": "503 test code lines across 1 suite against a 125-line route module; #3734 tracks bringing this family back into balance."
     }
   ]
 }
