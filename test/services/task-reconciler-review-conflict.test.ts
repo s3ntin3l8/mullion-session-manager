@@ -62,6 +62,8 @@ type App = TestApp;
 
 const DIRTY = { mergeable: false, mergeableState: "dirty" };
 const UNKNOWN = { mergeable: null, mergeableState: "unknown" };
+const PARKED_NOTE =
+  "Conflicts with main — no worker to send it back to, needs manual resolution (Mullion will not retry automatically)";
 
 async function createReviewingTask(
   app: App,
@@ -98,6 +100,23 @@ async function createReviewingTask(
   return row.id;
 }
 
+/** A dirty PR, an app and a reviewing task; auto-rebase answers `rebase` when given. */
+async function dirtyTask(
+  agent: "codex" | "hermes",
+  opts: Parameters<typeof createReviewingTask>[2] = {},
+  rebase?: string,
+) {
+  mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
+  if (rebase) mockAttemptAutoRebase.mockResolvedValue(rebase);
+  const app = await openApp();
+  return { app, taskId: await createReviewingTask(app, agent, opts) };
+}
+
+/** One reconcile tick, then the task's row. */
+async function tick(app: TestApp, taskId: number) {
+  await reconcileTasks(app);
+  return getTask(app, taskId);
+}
 describe.each([
   {
     agent: "codex" as const,
@@ -139,9 +158,7 @@ describe.each([
   });
 
   it("does not dispatch a review for a dirty PR; it hands the task to auto-rebase", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent);
+    const { app, taskId } = await dirtyTask(agent);
 
     await reconcileTasks(app);
 
@@ -155,9 +172,7 @@ describe.each([
   });
 
   it("dirty past the CI wait deadline still gets no review", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, {
+    const { app, taskId } = await dirtyTask(agent, {
       task: { reviewingAt: new Date(Date.now() - 60 * 60_000) },
     });
 
@@ -168,9 +183,7 @@ describe.each([
   });
 
   it("leaves a task whose rebase worker is still running alone", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, {
+    const { app, taskId } = await dirtyTask(agent, {
       task: { rebaseStartedAt: new Date(), rebaseAttempts: 1 },
     });
 
@@ -182,9 +195,7 @@ describe.each([
   });
 
   it("sends the task back to its worker once auto-rebase has given up, spending no round", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, {
+    const { app, taskId } = await dirtyTask(agent, {
       task: { rebaseAttempts: MAX_REBASE_ATTEMPTS, inconclusiveReviewRearmCount: 1 },
     });
 
@@ -206,10 +217,7 @@ describe.each([
   });
 
   it("sends the task back to its worker when auto-rebase declines before reaching the cap", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    mockAttemptAutoRebase.mockResolvedValue("declined");
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, { task: { rebaseAttempts: 0 } });
+    const { app, taskId } = await dirtyTask(agent, { task: { rebaseAttempts: 0 } }, "declined");
 
     await reconcileTasks(app);
 
@@ -225,10 +233,7 @@ describe.each([
   });
 
   it("leaves the task reviewing while a rebase is waiting", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    mockAttemptAutoRebase.mockResolvedValue("waiting");
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, { task: { rebaseAttempts: 0 } });
+    const { app, taskId } = await dirtyTask(agent, { task: { rebaseAttempts: 0 } }, "waiting");
 
     await reconcileTasks(app);
 
@@ -240,10 +245,7 @@ describe.each([
   });
 
   it("parks a task whose blocking session cannot be stopped, once", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    mockAttemptAutoRebase.mockResolvedValue("blocked");
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, { task: { rebaseAttempts: 0 } });
+    const { app, taskId } = await dirtyTask(agent, { task: { rebaseAttempts: 0 } }, "blocked");
 
     await reconcileTasks(app);
     await reconcileTasks(app);
@@ -257,11 +259,8 @@ describe.each([
   });
 
   it("parks the task after one failed return instead of retrying every tick", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    mockAttemptAutoRebase.mockResolvedValue("declined");
     mockReseedTaskIfSessionExited.mockResolvedValue(false);
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, { task: { rebaseAttempts: 0 } });
+    const { app, taskId } = await dirtyTask(agent, { task: { rebaseAttempts: 0 } }, "declined");
 
     await reconcileTasks(app);
     await reconcileTasks(app);
@@ -274,12 +273,13 @@ describe.each([
   });
 
   it("parks once even when the row already carries a review-loop needs-human reason", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    mockAttemptAutoRebase.mockResolvedValue("blocked");
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, {
-      task: { rebaseAttempts: 0, needsHumanReason: "no-progress" },
-    });
+    const { app, taskId } = await dirtyTask(
+      agent,
+      {
+        task: { rebaseAttempts: 0, needsHumanReason: "no-progress" },
+      },
+      "blocked",
+    );
 
     await reconcileTasks(app);
     await reconcileTasks(app);
@@ -289,17 +289,17 @@ describe.each([
   });
 
   it("rebases again once a human reject cleared the reason of a parked task", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    mockAttemptAutoRebase.mockResolvedValue("spawned");
-    const app = await openApp();
-    await createReviewingTask(app, agent, {
-      task: {
-        rebaseAttempts: 0,
-        needsHumanReason: null,
-        mergeError:
-          "Conflicts with main — no worker to send it back to, needs manual resolution (Mullion will not retry automatically)",
+    const { app } = await dirtyTask(
+      agent,
+      {
+        task: {
+          rebaseAttempts: 0,
+          needsHumanReason: null,
+          mergeError: PARKED_NOTE,
+        },
       },
-    });
+      "spawned",
+    );
 
     await reconcileTasks(app);
     await reconcileTasks(app);
@@ -308,15 +308,12 @@ describe.each([
   });
 
   it("re-parks a lifted park at the attempt cap without rebasing again", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, {
+    const { app, taskId } = await dirtyTask(agent, {
       task: {
         rebaseAttempts: MAX_REBASE_ATTEMPTS,
         needsHumanReason: null,
         lastAutoReturnReason: "conflict",
-        mergeError:
-          "Conflicts with main — no worker to send it back to, needs manual resolution (Mullion will not retry automatically)",
+        mergeError: PARKED_NOTE,
       },
     });
 
@@ -329,17 +326,17 @@ describe.each([
   });
 
   it("drops the stale park note when a lifted park is retried", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    mockAttemptAutoRebase.mockResolvedValue("spawned");
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, {
-      task: {
-        rebaseAttempts: 0,
-        needsHumanReason: null,
-        mergeError:
-          "Conflicts with main — no worker to send it back to, needs manual resolution (Mullion will not retry automatically)",
+    const { app, taskId } = await dirtyTask(
+      agent,
+      {
+        task: {
+          rebaseAttempts: 0,
+          needsHumanReason: null,
+          mergeError: PARKED_NOTE,
+        },
       },
-    });
+      "spawned",
+    );
 
     await reconcileTasks(app);
 
@@ -348,12 +345,13 @@ describe.each([
   });
 
   it("stops rebasing a task already parked after a conflict return", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    mockAttemptAutoRebase.mockResolvedValue("declined");
-    const app = await openApp();
-    await createReviewingTask(app, agent, {
-      task: { rebaseAttempts: 0, lastAutoReturnReason: "conflict" },
-    });
+    const { app } = await dirtyTask(
+      agent,
+      {
+        task: { rebaseAttempts: 0, lastAutoReturnReason: "conflict" },
+      },
+      "declined",
+    );
 
     await reconcileTasks(app);
     await reconcileTasks(app);
@@ -363,25 +361,22 @@ describe.each([
   });
 
   it("parks a task whose worker agent cannot take a seed prompt", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    mockAttemptAutoRebase.mockResolvedValue("declined");
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, {
-      task: { rebaseAttempts: 0, agentCommand: "gemini" },
-    });
+    const { app, taskId } = await dirtyTask(
+      agent,
+      {
+        task: { rebaseAttempts: 0, agentCommand: "gemini" },
+      },
+      "declined",
+    );
 
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
+    const row = await tick(app, taskId);
     expect(row.status).toBe("reviewing");
     expect(row.needsHumanReason).toBe("rebase-exhausted");
     expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
   });
 
   it("sends the task back directly when the project has auto-rebase off", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, { autoApprove: false });
+    const { app, taskId } = await dirtyTask(agent, { autoApprove: false });
 
     await reconcileTasks(app);
 
@@ -393,15 +388,11 @@ describe.each([
   });
 
   it("parks a task for a human when its worker was already sent back for a conflict", async () => {
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-    const app = await openApp();
-    const taskId = await createReviewingTask(app, agent, {
+    const { app, taskId } = await dirtyTask(agent, {
       task: { rebaseAttempts: MAX_REBASE_ATTEMPTS, lastAutoReturnReason: "conflict" },
     });
 
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
+    const row = await tick(app, taskId);
     expect(row.status).toBe("reviewing");
     expect(row.needsHumanReason).toBe("rebase-exhausted");
     expect(row.mergeError).toContain("already sent back once");

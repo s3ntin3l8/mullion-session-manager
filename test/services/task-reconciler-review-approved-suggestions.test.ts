@@ -60,6 +60,66 @@ const {
 
 describe("reconcileTasks — approved-with-suggestions", () => {
   setupReconcilerTestLifecycle("task-reconciler-review-approved-suggestions");
+
+  // GitHub resolves o/r with a token, and PR #9 is open at sha-head.
+  function githubAnswers() {
+    mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+    mockResolveGitHubToken.mockResolvedValue("tok");
+    mockGetPullRequestByNumber.mockResolvedValue({
+      number: 9,
+      htmlUrl: "https://github.com/o/r/pull/9",
+      nodeId: "PR_node9",
+      draft: false,
+      headSha: "sha-head",
+    });
+  }
+
+  // An app with a codex-reviewed task whose review session has finished.
+  async function inReview() {
+    const app = await openApp();
+    return { app, ...(await claimIntoReviewing(app, "codex")) };
+  }
+
+  // A reviewing task in a fresh project, with a worker session and a review
+  // session whose turn has finished.
+  async function reviewedTask(
+    app: TestApp,
+    name: string,
+    values: Partial<typeof tasks.$inferInsert> & { title: string },
+  ) {
+    const project = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { allowDuplicate: true, createDir: true, name, cwd: "/tmp" },
+    });
+    const projectId = project.json().id as number;
+    const newSession = async () =>
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/sessions",
+          payload: { projectId, command: "bash" },
+        })
+      ).json().id as number;
+    const workerSessionId = await newSession();
+    const reviewSessionId = await newSession();
+    const [task] = app.db
+      .insert(tasks)
+      .values({
+        projectId,
+        status: "reviewing",
+        sessionId: workerSessionId,
+        reviewSessionId,
+        worktreePath: "/tmp",
+        agentCommand: "claude",
+        claimedAt: new Date(),
+        ...values,
+      })
+      .returning()
+      .all();
+    mockFinishedSessionIds(app, reviewSessionId);
+    return { task, projectId, workerSessionId, reviewSessionId };
+  }
   describe("approved-with-suggestions", () => {
     const SUGGESTIONS_JSON = JSON.stringify({
       verdict: "approved",
@@ -68,8 +128,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     });
 
     it("returns the task to the worker without spending a round, carrying the approval", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId, reviewSessionId } = await inReview();
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
 
       await reconcileTasks(app);
@@ -86,8 +145,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     });
 
     it("skips the re-review when the worker returns: same review session, approval kept", async () => {
-      const app = await openApp();
-      const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, reviewSessionId } = await inReview();
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
       await reconcileTasks(app);
       const returned = await getTask(app, taskId);
@@ -110,8 +168,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     });
 
     it("re-reviews when the worker asks for it by writing the re-review request file", async () => {
-      const app = await openApp();
-      const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, reviewSessionId } = await inReview();
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
       await reconcileTasks(app);
       const returned = await getTask(app, taskId);
@@ -139,8 +196,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     });
 
     it("still returns the suggestions on a task that has used every round it had", async () => {
-      const app = await openApp();
-      const { taskId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId } = await inReview();
       await setTask(app, taskId, { autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS });
       writeFindings(app, taskId, DEFAULT_MAX_AUTO_RETURN_ROUNDS, SUGGESTIONS_JSON);
 
@@ -154,8 +210,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     });
 
     it("does not return an all-suggestions review whose worker can't take a seeded prompt", async () => {
-      const app = await openApp();
-      const { taskId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId } = await inReview();
       await setTask(app, taskId, { agentCommand: "bash" });
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
 
@@ -253,8 +308,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     });
 
     it("a re-review after an approval ignores dispositions for the earlier optional suggestions", async () => {
-      const app = await openApp();
-      const { taskId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId } = await inReview();
       await setTask(app, taskId, { lastReviewVerdict: "approved-with-suggestions" });
       writeFindings(
         app,
@@ -275,8 +329,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     });
 
     it("a human Reject clears the carried approval so the next finish is reviewed", async () => {
-      const app = await openApp();
-      const { taskId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId } = await inReview();
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
       await reconcileTasks(app);
       // Back in reviewing with the approval carried…
@@ -310,8 +363,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   it("does not get budget-killed by the same tick's own budget check after an auto-return (issue #1357)", async () => {
     process.env.MULLION_TASK_BUDGET_MINUTES = "1";
     try {
-      const app = await openApp();
-      const { taskId, workerSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId } = await inReview();
       // Simulate a task that has sat in "reviewing" long enough for its
       // original claimedAt to already be outside the (tightened) budget
       // window by the time a real verdict finally lands — exactly what
@@ -342,16 +394,13 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.sessionId).not.toBe(workerSessionId);
       expect(row.claimedAt).not.toBeNull();
       expect(row.claimedAt!.getTime()).toBeGreaterThan(longAgo.getTime());
-
-      await app.close();
     } finally {
       process.env.MULLION_TASK_BUDGET_MINUTES = "120";
     }
   });
 
   it("does not re-ingest (or re-comment) an already-processed review session's output on a later tick", async () => {
-    const app = await openApp();
-    const { taskId } = await claimIntoReviewing(app, "codex");
+    const { app, taskId } = await inReview();
 
     await reconcileTasks(app);
     const afterFirst = await getTask(app, taskId);
@@ -370,37 +419,10 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // just a renamed constant.
   it("does not auto-return once the round cap is reached — findings are still captured", async () => {
     const app = await openApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-bounded", cwd: "/tmp" },
+    const { task, workerSessionId } = await reviewedTask(app, "p-bounded", {
+      title: "already at the round cap",
+      autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
     });
-    const workerSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const reviewSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "already at the round cap",
-        status: "reviewing",
-        sessionId: workerSession.json().id,
-        reviewSessionId: reviewSession.json().id,
-        autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
-        worktreePath: "/tmp",
-        agentCommand: "claude",
-        claimedAt: new Date(),
-      })
-      .returning()
-      .all();
-    mockFinishedSessionIds(app, reviewSession.json().id);
     writeFindings(
       app,
       task.id,
@@ -414,7 +436,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(row.status).toBe("reviewing");
     expect(row.autoReturnRounds).toBe(DEFAULT_MAX_AUTO_RETURN_ROUNDS);
     expect(row.reviewFindings).toContain("arriving after the cap");
-    expect(row.sessionId).toBe(workerSession.json().id);
+    expect(row.sessionId).toBe(workerSessionId);
     // Issue #1038 — the ground-truth "the machine actually stopped"
     // signal, set in the same durable write as the findings above.
     expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
@@ -424,8 +446,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // NOT at the cap must never set the announcement, or the board would
   // claim "needs a human" on a task that's still genuinely mid-cycle.
   it("does not set the cap-announced marker on a round below the cap", async () => {
-    const app = await openApp();
-    const { taskId } = await claimIntoReviewing(app, "codex");
+    const { app, taskId } = await inReview();
     writeFindings(app, taskId, 0, "Fix the null check on line 42.");
 
     await reconcileTasks(app);
@@ -444,8 +465,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // of that feature's own dedicated tests (which seed the baseline
   // directly rather than going through this ingest path).
   it("records the PR's cached head SHA on the ingest write", async () => {
-    const app = await openApp();
-    const { taskId } = await claimIntoReviewing(app, "codex");
+    const { app, taskId } = await inReview();
     await setTask(app, taskId, { prNumber: 9 });
     mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
     setRepoPRsStatus("o", "r", {
@@ -488,47 +508,12 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // one," which isn't true for a clean verdict) — only the DB marker.
   it("sets the cap-announced marker on a capped task's clean final verdict, with no cap-reached comment posted", async () => {
     const app = await openApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-bounded-clean", cwd: "/tmp" },
+    const { task } = await reviewedTask(app, "p-bounded-clean", {
+      title: "already at the round cap, final review is clean",
+      autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
+      prNumber: 9,
     });
-    const workerSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const reviewSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "already at the round cap, final review is clean",
-        status: "reviewing",
-        sessionId: workerSession.json().id,
-        reviewSessionId: reviewSession.json().id,
-        autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
-        worktreePath: "/tmp",
-        agentCommand: "claude",
-        prNumber: 9,
-        claimedAt: new Date(),
-      })
-      .returning()
-      .all();
-    mockFinishedSessionIds(app, reviewSession.json().id);
-    mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
-    mockResolveGitHubToken.mockResolvedValue("tok");
-    mockGetPullRequestByNumber.mockResolvedValue({
-      number: 9,
-      htmlUrl: "https://github.com/o/r/pull/9",
-      nodeId: "PR_node9",
-      draft: false,
-      headSha: "sha-head",
-    });
+    githubAnswers();
     writeFindings(
       app,
       task.id,
@@ -566,47 +551,12 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // one only asserts DB state; this one asserts the actual GitHub call.
   it("includes the round-cap note in the review body even when findings are posted as inline anchors", async () => {
     const app = await openApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-bounded-anchored", cwd: "/tmp" },
+    const { task } = await reviewedTask(app, "p-bounded-anchored", {
+      title: "already at the round cap, with anchored findings",
+      autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
+      prNumber: 9,
     });
-    const workerSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const reviewSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "already at the round cap, with anchored findings",
-        status: "reviewing",
-        sessionId: workerSession.json().id,
-        reviewSessionId: reviewSession.json().id,
-        autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
-        worktreePath: "/tmp",
-        agentCommand: "claude",
-        prNumber: 9,
-        claimedAt: new Date(),
-      })
-      .returning()
-      .all();
-    mockFinishedSessionIds(app, reviewSession.json().id);
-    mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
-    mockResolveGitHubToken.mockResolvedValue("tok");
-    mockGetPullRequestByNumber.mockResolvedValue({
-      number: 9,
-      htmlUrl: "https://github.com/o/r/pull/9",
-      nodeId: "PR_node9",
-      draft: false,
-      headSha: "sha-head",
-    });
+    githubAnswers();
     writeFindings(
       app,
       task.id,
@@ -647,51 +597,11 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // anchored to anything.
   it("renders the PR review body with a per-section anchor count, not repeated path:line prose", async () => {
     const app = await openApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "p-review-body-anchors",
-        cwd: "/tmp",
-      },
+    const { task } = await reviewedTask(app, "p-review-body-anchors", {
+      title: "a real changes-requested review with a blocker finding",
+      prNumber: 9,
     });
-    const workerSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const reviewSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "a real changes-requested review with a blocker finding",
-        status: "reviewing",
-        sessionId: workerSession.json().id,
-        reviewSessionId: reviewSession.json().id,
-        worktreePath: "/tmp",
-        agentCommand: "claude",
-        prNumber: 9,
-        claimedAt: new Date(),
-      })
-      .returning()
-      .all();
-    mockFinishedSessionIds(app, reviewSession.json().id);
-    mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
-    mockResolveGitHubToken.mockResolvedValue("tok");
-    mockGetPullRequestByNumber.mockResolvedValue({
-      number: 9,
-      htmlUrl: "https://github.com/o/r/pull/9",
-      nodeId: "PR_node9",
-      draft: false,
-      headSha: "sha-head",
-    });
+    githubAnswers();
     writeFindings(
       app,
       task.id,
@@ -750,37 +660,10 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // "reviewing" after the first.
   it("auto-returns for a second round under the default cap", async () => {
     const app = await openApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-second-round", cwd: "/tmp" },
+    const { task } = await reviewedTask(app, "p-second-round", {
+      title: "spending its second round",
+      autoReturnRounds: 1,
     });
-    const workerSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const reviewSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "spending its second round",
-        status: "reviewing",
-        sessionId: workerSession.json().id,
-        reviewSessionId: reviewSession.json().id,
-        autoReturnRounds: 1,
-        worktreePath: "/tmp",
-        agentCommand: "claude",
-        claimedAt: new Date(),
-      })
-      .returning()
-      .all();
-    mockFinishedSessionIds(app, reviewSession.json().id);
     writeFindings(app, task.id, 1, "A second finding, still under the cap.");
 
     await reconcileTasks(app);
@@ -796,39 +679,11 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // a cap of 1 makes THIS task's first round the last one it's allowed.
   it("honors a per-project maxAutoReturnRounds override lower than the default", async () => {
     const app = await openApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-low-cap", cwd: "/tmp" },
+    const { task, projectId } = await reviewedTask(app, "p-low-cap", {
+      title: "capped at one round by project override",
+      autoReturnRounds: 1,
     });
-    const projectId = project.json().id;
     app.db.update(projects).set({ maxAutoReturnRounds: 1 }).where(eq(projects.id, projectId)).run();
-    const workerSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash" },
-    });
-    const reviewSession = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash" },
-    });
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "capped at one round by project override",
-        status: "reviewing",
-        sessionId: workerSession.json().id,
-        reviewSessionId: reviewSession.json().id,
-        autoReturnRounds: 1,
-        worktreePath: "/tmp",
-        agentCommand: "claude",
-        claimedAt: new Date(),
-      })
-      .returning()
-      .all();
-    mockFinishedSessionIds(app, reviewSession.json().id);
     writeFindings(app, task.id, 1, "Blocked by this project's own lower cap.");
 
     await reconcileTasks(app);
@@ -867,8 +722,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   });
 
   it("runs even on a tick with zero claimed/in_progress tasks", async () => {
-    const app = await openApp();
-    const { taskId } = await claimIntoReviewing(app, "codex");
+    const { app, taskId } = await inReview();
     writeFindings(app, taskId, 0, "Should still be picked up.");
     // No other claimed/in_progress task exists at this point — the
     // claimed/in_progress loop's own `rows.length === 0` early return
@@ -881,8 +735,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   });
 
   it("removes the round's findings file from disk once its content is durably ingested", async () => {
-    const app = await openApp();
-    const { taskId } = await claimIntoReviewing(app, "codex");
+    const { app, taskId } = await inReview();
     const findingsPath = taskReviewFindingsPath(path.dirname(app.pty.hookSocketPath), taskId, 0);
     writeFindings(app, taskId, 0, "This file should be gone after ingestion.");
     expect(fs.existsSync(findingsPath)).toBe(true);

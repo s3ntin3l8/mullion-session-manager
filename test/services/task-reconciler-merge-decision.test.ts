@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
   mockPushDeliveryFactory,
@@ -52,6 +53,48 @@ const {
   mockResolveReviewThread,
 } = reconcilerMocks;
 
+/** A done task with a merge pending, whose PR reads back as `pr`. */
+async function pendingMerge(pr: Record<string, unknown> = { mergeableState: "blocked" }) {
+  const app = await openApp();
+  const { taskId } = await createDoneTaskWithPendingMerge(app);
+  mockGetPullRequestByNumber.mockResolvedValue(mockPr(pr));
+  return { app, taskId };
+}
+
+/** The task's recorded merge error, after one reconcile tick. */
+async function mergeErrorAfterTick(app: TestApp, taskId: number) {
+  await reconcileTasks(app);
+  return (await getTask(app, taskId)).mergeError;
+}
+
+/** One review thread with a single comment. */
+function thread(id: string, author: string, body: string, isResolved = false) {
+  return {
+    id,
+    isResolved,
+    comments: [{ author, createdAt: "2026-08-20T10:00:00Z", path: "src/foo.ts", line: 1, body }],
+  };
+}
+
+function threads(list: unknown[], truncated = false) {
+  mockFetchPullRequestReviewThreads.mockResolvedValue({
+    viewerLogin: "mullion-bot[bot]",
+    threads: list,
+    truncated,
+  });
+}
+
+function mullionLogins() {
+  mockResolveMullionReviewLogins.mockResolvedValue(
+    new Set(["mullion-bot[bot]", "mullion-reviewer[bot]"]),
+  );
+}
+
+/** One reconcile tick, then the task's row. */
+async function tick(app: TestApp, taskId: number) {
+  await reconcileTasks(app);
+  return getTask(app, taskId);
+}
 describe("reconcileTasks — merge blocked review decision (#737)", () => {
   setupReconcilerTestLifecycle("task-reconciler-merge-decision");
   beforeEach(() => {
@@ -63,42 +106,31 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
   // review-decision-aware message and the re-assert path.
   describe("blocked -> review decision (#737)", () => {
     it("reports a missing required review distinctly from a red/pending check", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
+      const { app, taskId } = await pendingMerge();
       mockGetPullRequestReviewDecision.mockResolvedValue("REVIEW_REQUIRED");
 
-      await reconcileTasks(app);
+      const mergeError = await mergeErrorAfterTick(app, taskId);
 
       expect(mockMergePullRequest).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.mergeError).toContain("Waiting on a required approving review");
+      expect(mergeError).toContain("Waiting on a required approving review");
     });
 
     it("reports changes-requested distinctly, without re-asserting (no reviewer App configured)", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
+      const { app, taskId } = await pendingMerge();
       mockGetPullRequestReviewDecision.mockResolvedValue("CHANGES_REQUESTED");
       mockResolveReviewerToken.mockResolvedValue(null);
 
-      await reconcileTasks(app);
+      const mergeError = await mergeErrorAfterTick(app, taskId);
 
       expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.mergeError).toContain("Changes were requested on the PR");
+      expect(mergeError).toContain("Changes were requested on the PR");
     });
 
     it("falls back to the generic checks message when the review-decision read itself fails", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
+      const { app, taskId } = await pendingMerge();
       mockGetPullRequestReviewDecision.mockRejectedValue(new Error("GraphQL error"));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
-      expect(row.mergeError).toContain("Required checks");
+      expect(await mergeErrorAfterTick(app, taskId)).toContain("Required checks");
     });
 
     // D1/D3 — a live dry run (2026-08-27) confirmed this exact deadlock:
@@ -111,82 +143,29 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
     // deliberately doesn't have).
     describe("blocked -> unresolved review conversations (D1/D3)", () => {
       it("reports the unresolved-conversation count instead of the generic message", async () => {
-        const app = await openApp();
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-        mockFetchPullRequestReviewThreads.mockResolvedValue({
-          viewerLogin: "mullion-bot[bot]",
-          threads: [
-            {
-              id: "thread-human",
-              isResolved: false,
-              comments: [
-                {
-                  author: "octocat",
-                  createdAt: "2026-08-20T10:00:00Z",
-                  path: "src/foo.ts",
-                  line: 1,
-                  body: "Just a suggestion.",
-                },
-              ],
-            },
-            // Already resolved — must not count toward the total.
-            {
-              id: "thread-resolved",
-              isResolved: true,
-              comments: [
-                {
-                  author: "octocat",
-                  createdAt: "2026-08-19T10:00:00Z",
-                  path: "src/bar.ts",
-                  line: 1,
-                  body: "Already handled.",
-                },
-              ],
-            },
-          ],
-          truncated: false,
-        });
+        const { app, taskId } = await pendingMerge();
+        threads([
+          thread("thread-human", "octocat", "Just a suggestion."),
+          // Already resolved — must not count toward the total.
+          thread("thread-resolved", "octocat", "Already handled.", true),
+        ]);
 
-        await reconcileTasks(app);
+        const mergeError = await mergeErrorAfterTick(app, taskId);
 
-        const row = await getTask(app, taskId);
-        expect(row.mergeError).toBe("Blocked on 1 unresolved review conversation");
+        expect(mergeError).toBe("Blocked on 1 unresolved review conversation");
         // The unresolved thread is a human's — never a candidate to auto-resolve.
         expect(mockResolveReviewThread).not.toHaveBeenCalled();
       });
 
       it("self-heals by resolving Mullion's own stale thread when its last ingested verdict was clean", async () => {
-        const app = await openApp();
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
+        const { app, taskId } = await pendingMerge();
         // Simulates round 2 already coming back clean, but the
         // verdict-time resolve attempt (processReviewingTasks) itself
         // failing (fetch error, truncation, mint failure) — the merge
         // sweep is the backstop that retries it.
         await setTask(app, taskId, { lastReviewVerdict: "clean" });
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-        mockFetchPullRequestReviewThreads.mockResolvedValue({
-          viewerLogin: "mullion-bot[bot]",
-          threads: [
-            {
-              id: "thread-own",
-              isResolved: false,
-              comments: [
-                {
-                  author: "mullion-reviewer[bot]",
-                  createdAt: "2026-08-20T10:00:00Z",
-                  path: "src/foo.ts",
-                  line: 1,
-                  body: "Fix this.",
-                },
-              ],
-            },
-          ],
-          truncated: false,
-        });
-        mockResolveMullionReviewLogins.mockResolvedValue(
-          new Set(["mullion-bot[bot]", "mullion-reviewer[bot]"]),
-        );
+        threads([thread("thread-own", "mullion-reviewer[bot]", "Fix this.")]);
+        mullionLogins();
 
         await reconcileTasks(app);
 
@@ -207,38 +186,15 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
       // corroboration it was ever fixed — exactly the failure mode the
       // "clean verdict" gate exists to prevent.
       it("does NOT self-heal when the task's last ingested verdict was changes-requested", async () => {
-        const app = await openApp();
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
+        const { app, taskId } = await pendingMerge();
         await setTask(app, taskId, { lastReviewVerdict: "changes-requested" });
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-        mockFetchPullRequestReviewThreads.mockResolvedValue({
-          viewerLogin: "mullion-bot[bot]",
-          threads: [
-            {
-              id: "thread-own",
-              isResolved: false,
-              comments: [
-                {
-                  author: "mullion-reviewer[bot]",
-                  createdAt: "2026-08-20T10:00:00Z",
-                  path: "src/foo.ts",
-                  line: 1,
-                  body: "Fix this.",
-                },
-              ],
-            },
-          ],
-          truncated: false,
-        });
-        mockResolveMullionReviewLogins.mockResolvedValue(
-          new Set(["mullion-bot[bot]", "mullion-reviewer[bot]"]),
-        );
+        threads([thread("thread-own", "mullion-reviewer[bot]", "Fix this.")]);
+        mullionLogins();
 
-        await reconcileTasks(app);
+        const mergeError = await mergeErrorAfterTick(app, taskId);
 
         expect(mockResolveReviewThread).not.toHaveBeenCalled();
-        const row = await getTask(app, taskId);
-        expect(row.mergeError).toBe("Blocked on 1 unresolved review conversation");
+        expect(mergeError).toBe("Blocked on 1 unresolved review conversation");
       });
 
       // Independent review, round 3 — a repo requiring BOTH an approval
@@ -249,51 +205,23 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
       // exactly this combination on the generic, misleading message
       // forever.
       it("reports the unresolved-conversation cause even when reviewDecision is APPROVED", async () => {
-        const app = await openApp();
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
+        const { app, taskId } = await pendingMerge();
         mockGetPullRequestReviewDecision.mockResolvedValue("APPROVED");
         mockResolveReviewerToken.mockResolvedValue(null);
-        mockFetchPullRequestReviewThreads.mockResolvedValue({
-          viewerLogin: "mullion-bot[bot]",
-          threads: [
-            {
-              id: "thread-human",
-              isResolved: false,
-              comments: [
-                {
-                  author: "octocat",
-                  createdAt: "2026-08-20T10:00:00Z",
-                  path: "src/foo.ts",
-                  line: 1,
-                  body: "Please also fix this.",
-                },
-              ],
-            },
-          ],
-          truncated: false,
-        });
+        threads([thread("thread-human", "octocat", "Please also fix this.")]);
 
-        await reconcileTasks(app);
-
-        const row = await getTask(app, taskId);
-        expect(row.mergeError).toBe("Blocked on 1 unresolved review conversation");
+        expect(await mergeErrorAfterTick(app, taskId)).toBe(
+          "Blocked on 1 unresolved review conversation",
+        );
       });
 
       it("keeps the generic message when there are no unresolved threads at all", async () => {
-        const app = await openApp();
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-        mockFetchPullRequestReviewThreads.mockResolvedValue({
-          viewerLogin: "mullion-bot[bot]",
-          threads: [],
-          truncated: false,
-        });
+        const { app, taskId } = await pendingMerge();
+        threads([]);
 
-        await reconcileTasks(app);
+        const mergeError = await mergeErrorAfterTick(app, taskId);
 
-        const row = await getTask(app, taskId);
-        expect(row.mergeError).toBe("Required checks are red or still pending");
+        expect(mergeError).toBe("Required checks are red or still pending");
         // Independent review, round 2 — with zero unresolved threads,
         // resolveMullionOwnThreadsIfClean's own cheap pre-filter must
         // skip the reviewer-identity lookup entirely, not just skip
@@ -302,34 +230,24 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
       });
 
       it("fails closed (keeps the generic message) rather than trusting a truncated thread enumeration", async () => {
-        const app = await openApp();
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-        mockFetchPullRequestReviewThreads.mockResolvedValue({
-          viewerLogin: "mullion-bot[bot]",
-          threads: [],
-          truncated: true,
-        });
+        const { app, taskId } = await pendingMerge();
+        threads([], true);
 
-        await reconcileTasks(app);
+        const mergeError = await mergeErrorAfterTick(app, taskId);
 
-        const row = await getTask(app, taskId);
-        expect(row.mergeError).toBe(
+        expect(mergeError).toBe(
           "Blocked on the PR, but its review threads couldn't be fully enumerated",
         );
         expect(mockResolveReviewThread).not.toHaveBeenCalled();
       });
 
       it("keeps the generic message when the thread fetch itself fails", async () => {
-        const app = await openApp();
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
+        const { app, taskId } = await pendingMerge();
         mockFetchPullRequestReviewThreads.mockRejectedValue(new Error("GitHub is down"));
 
-        await reconcileTasks(app);
-
-        const row = await getTask(app, taskId);
-        expect(row.mergeError).toBe("Required checks are red or still pending");
+        expect(await mergeErrorAfterTick(app, taskId)).toBe(
+          "Required checks are red or still pending",
+        );
       });
     });
 
@@ -337,9 +255,7 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
     // (this suite's own createDoneTaskWithPendingMerge), so every case
     // below already satisfies that half of the gate implicitly.
     it("re-asserts an APPROVE from the reviewer identity when a prior approval was dismissed", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
+      const { app, taskId } = await pendingMerge();
       mockGetPullRequestReviewDecision.mockResolvedValue("REVIEW_REQUIRED");
       mockResolveReviewerToken.mockResolvedValue("reviewer_tok");
       mockCreatePullRequestReview.mockResolvedValue({
@@ -347,7 +263,7 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
         htmlUrl: "https://github.com/o/r/pull/9#pullrequestreview-999",
       });
 
-      await reconcileTasks(app);
+      const mergeError = await mergeErrorAfterTick(app, taskId);
 
       expect(mockCreatePullRequestReview).toHaveBeenCalledWith("reviewer_tok", "o", "r", 9, {
         body: expect.any(String),
@@ -355,10 +271,9 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
         event: "APPROVE",
       });
       expect(mockMergePullRequest).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
       // No error recorded — the sweep re-classifies fresh state next tick
       // rather than surfacing a message this tick already knows is stale.
-      expect(row.mergeError).toBeNull();
+      expect(mergeError).toBeNull();
     });
 
     // Hermes review, PR #827 (round 3): the round-2 memoization
@@ -373,9 +288,7 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
     // via `Date.now()`, which fake timers control directly. Scoped tightly
     // to this one test.
     it("does not repost the re-assert APPROVE on the next tick for an unchanged head SHA", async () => {
-      const app = await openApp();
-      await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
+      const { app } = await pendingMerge();
       mockGetPullRequestReviewDecision.mockResolvedValue("REVIEW_REQUIRED");
       mockResolveReviewerToken.mockResolvedValue("reviewer_tok");
       mockCreatePullRequestReview.mockResolvedValue({ id: 999, htmlUrl: "https://x" });
@@ -412,73 +325,55 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
     // the earlier "no reviewer App configured" case above already
     // covered the message; this covers that the identity being available
     // doesn't matter for CHANGES_REQUESTED specifically.
-    it("never re-asserts over CHANGES_REQUESTED even when a reviewer App is configured and working", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-      mockGetPullRequestReviewDecision.mockResolvedValue("CHANGES_REQUESTED");
-      mockResolveReviewerToken.mockResolvedValue("reviewer_tok");
+    //
+    // The next case: still "blocked" on GitHub's mergeable_state despite an
+    // APPROVED review decision (e.g. a required CHECK, not a review, is
+    // what's actually red) — falls through to the generic checks message.
+    it.each([
+      [
+        "never re-asserts over CHANGES_REQUESTED even when a reviewer App is configured and working",
+        "CHANGES_REQUESTED",
+        "reviewer_tok",
+        "Changes were requested on the PR",
+      ],
+      [
+        "does not re-assert when GitHub already reports APPROVED (no spin)",
+        "APPROVED",
+        "reviewer_tok",
+        "Required checks",
+      ],
+      [
+        "does not re-assert, and reports the specific message, when no reviewer App is configured",
+        "REVIEW_REQUIRED",
+        null,
+        "Waiting on a required approving review",
+      ],
+    ])("%s", async (_title, decision, reviewerToken, message) => {
+      const { app, taskId } = await pendingMerge();
+      mockGetPullRequestReviewDecision.mockResolvedValue(decision);
+      mockResolveReviewerToken.mockResolvedValue(reviewerToken);
       mockCreatePullRequestReview.mockResolvedValue({ id: 999, htmlUrl: "https://x" });
 
-      await reconcileTasks(app);
+      const mergeError = await mergeErrorAfterTick(app, taskId);
 
       expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.mergeError).toContain("Changes were requested on the PR");
-    });
-
-    it("does not re-assert when GitHub already reports APPROVED (no spin)", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-      mockGetPullRequestReviewDecision.mockResolvedValue("APPROVED");
-      mockResolveReviewerToken.mockResolvedValue("reviewer_tok");
-
-      await reconcileTasks(app);
-
-      expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      // Still "blocked" on GitHub's mergeable_state despite an APPROVED
-      // review decision (e.g. a required CHECK, not a review, is what's
-      // actually red) — falls through to the generic checks message.
-      expect(row.mergeError).toContain("Required checks");
-    });
-
-    it("does not re-assert, and reports the specific message, when no reviewer App is configured", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-      mockGetPullRequestReviewDecision.mockResolvedValue("REVIEW_REQUIRED");
-      mockResolveReviewerToken.mockResolvedValue(null);
-
-      await reconcileTasks(app);
-
-      expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.mergeError).toContain("Waiting on a required approving review");
+      expect(mergeError).toContain(message);
     });
 
     it("falls back to recording the message when the re-assert attempt itself fails", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
+      const { app, taskId } = await pendingMerge();
       mockGetPullRequestReviewDecision.mockResolvedValue("REVIEW_REQUIRED");
       mockResolveReviewerToken.mockResolvedValue("reviewer_tok");
       mockCreatePullRequestReview.mockRejectedValueOnce(new Error("HTTP 422"));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
-      expect(row.mergeError).toContain("Waiting on a required approving review");
+      expect(await mergeErrorAfterTick(app, taskId)).toContain(
+        "Waiting on a required approving review",
+      );
     });
   });
 
   it("waits with no error recorded while GitHub is still computing mergeability (mergeable: null)", async () => {
-    const app = await openApp();
-    const { taskId } = await createDoneTaskWithPendingMerge(app);
-    mockGetPullRequestByNumber.mockResolvedValue(
-      mockPr({ mergeable: null, mergeableState: "unknown" }),
-    );
+    const { app, taskId } = await pendingMerge({ mergeable: null, mergeableState: "unknown" });
 
     await reconcileTasks(app);
 
@@ -489,9 +384,7 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
   });
 
   it("clears the merge flag idempotently when the PR was already merged out of band", async () => {
-    const app = await openApp();
-    const { taskId } = await createDoneTaskWithPendingMerge(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ merged: true, state: "closed" }));
+    const { app, taskId } = await pendingMerge({ merged: true, state: "closed" });
 
     await reconcileTasks(app);
 
@@ -512,8 +405,7 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
     mockGetPullRequestByNumber.mockResolvedValueOnce(mockPr({ merged: true, state: "closed" }));
 
     await reconcileTasks(app);
-    let row = await getTask(app, taskId);
-    expect(row.mergeRequestedAt).toBeNull();
+    expect((await getTask(app, taskId)).mergeRequestedAt).toBeNull();
 
     // mergedAt cleared too: a merged task never records a merge error
     // (recordMergeError's mergedAt guard), so this re-arm models a fresh,
@@ -521,17 +413,14 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
     await setTask(app, taskId, { mergeRequestedAt: new Date(), mergedAt: null });
     mockGetPullRequestByNumber.mockResolvedValueOnce(mockPr({ mergeableState: "dirty" }));
 
-    await reconcileTasks(app);
+    const mergeError = await mergeErrorAfterTick(app, taskId);
 
     expect(mockGetPullRequestByNumber).toHaveBeenCalledTimes(2);
-    row = await getTask(app, taskId);
-    expect(row.mergeError).toContain("Conflicts with main");
+    expect(mergeError).toContain("Conflicts with main");
   });
 
   it("clears the merge flag and flags a human when the PR was closed (not merged) out of band (#2865)", async () => {
-    const app = await openApp();
-    const { taskId } = await createDoneTaskWithPendingMerge(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ merged: false, state: "closed" }));
+    const { app, taskId } = await pendingMerge({ merged: false, state: "closed" });
 
     await reconcileTasks(app);
 
@@ -542,24 +431,18 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
   });
 
   it("records the failure and keeps retrying when the merge call itself throws (e.g. a 409 head-sha race)", async () => {
-    const app = await openApp();
-    const { taskId } = await createDoneTaskWithPendingMerge(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
+    const { app, taskId } = await pendingMerge({ mergeableState: "clean" });
     mockMergePullRequest.mockRejectedValue(
       new Error("GitHub API error (HTTP 409): Head branch was modified"),
     );
 
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
+    const row = await tick(app, taskId);
     expect(row.mergeRequestedAt).not.toBeNull();
     expect(row.mergeError).toContain("409");
   });
 
   it("backs off after an attempt instead of retrying on every tick", async () => {
-    const app = await openApp();
-    await createDoneTaskWithPendingMerge(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
+    const { app } = await pendingMerge({ mergeableState: "dirty" });
 
     await reconcileTasks(app);
     await reconcileTasks(app);
@@ -570,23 +453,17 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
 
   it("does not attempt a merge while Task Master is disabled", async () => {
     const app = await openApp();
+    const setEnabled = (enabled: string) =>
+      app.inject({ method: "PATCH", url: "/api/settings", payload: { taskMaster: { enabled } } });
     try {
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { enabled: "off" } },
-      });
+      await setEnabled("off");
       await createDoneTaskWithPendingMerge(app);
 
       await reconcileTasks(app);
 
       expect(mockGetPullRequestByNumber).not.toHaveBeenCalled();
     } finally {
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { enabled: "inherit" } },
-      });
+      await setEnabled("inherit");
       await app.close();
     }
   });

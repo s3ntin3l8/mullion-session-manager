@@ -1,18 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
+import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
   restorePassThroughMocks,
   fakeInfo,
@@ -23,18 +13,18 @@ import {
   setTask,
 } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
+vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
+vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
+vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
+vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
+vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
+vi.mock("../../src/services/host-git.js", (io) => h.mockHostGitFactory(io));
+vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
+vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
+vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
+vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { sessions } = await import("../../src/db/schema.js");
@@ -51,6 +41,51 @@ const {
 
 describe("reconcileTasks — review-findings loop", () => {
   setupReconcilerTestLifecycle("task-reconciler-review-findings");
+  // The review session reads as fakeInfo(overrides); every other session as
+  // plain fakeInfo().
+  function mockReviewSessionInfo(
+    app: TestApp,
+    reviewSessionId: number,
+    overrides: Partial<Record<string, unknown>> = {},
+  ) {
+    vi.spyOn(app.pty, "get").mockImplementation(
+      (id: string) =>
+        ({
+          toInfo: () => (String(id) === String(reviewSessionId) ? fakeInfo(overrides) : fakeInfo()),
+        }) as never,
+    );
+  }
+  // Backdates the review session past the findings grace window.
+  async function ageReviewSession(app: TestApp, reviewSessionId: number) {
+    await app.db
+      .update(sessions)
+      .set({ createdAt: new Date(Date.now() - 31 * 60_000) })
+      .where(eq(sessions.id, reviewSessionId));
+  }
+  function setSessionStatus(app: TestApp, id: number, status: "exited" | "killed") {
+    app.db.update(sessions).set({ status }).where(eq(sessions.id, id)).run();
+  }
+  // A review thread of [author, line, body, createdAt] comments on src/foo.ts.
+  function reviewThread(id: string, ...comments: [string, number, string, string?][]) {
+    return {
+      id,
+      isResolved: false,
+      comments: comments.map(([author, line, body, createdAt = "2026-08-20T10:00:00Z"]) => ({
+        author,
+        createdAt,
+        path: "src/foo.ts",
+        line,
+        body,
+      })),
+    };
+  }
+
+  // openApp() + claimIntoReviewing(app, "codex").
+  async function reviewing() {
+    const app = await openApp();
+    return { app, ...(await claimIntoReviewing(app, "codex")) };
+  }
+
   describe("review-findings loop (processReviewingTasks)", () => {
     // Only the given session ids report "finished" — every other id (in
     // particular a worker session freshly re-spawned by THIS SAME
@@ -71,8 +106,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // would catch it — tied here explicitly so a failure points at the
     // right place.
     it("ingests non-empty freeform findings (parsed as changes-requested via the tolerant fallback), appends them, and auto-returns to in_progress exactly once", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId, reviewSessionId } = await reviewing();
       writeFindings(app, taskId, 0, "Fix the null check on line 42.");
 
       await reconcileTasks(app);
@@ -97,8 +131,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // REVIEW_FINDINGS_GRACE_MS is a still-missing file treated as
     // genuinely absent — see that constant's own doc comment.
     it("does NOT ingest a 'finished' review with no findings file yet — still within the grace window", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId } = await reviewing();
       // Deliberately no writeFindings call the review session was just
       // created by claimIntoReviewing above — well within the grace window.
 
@@ -119,8 +152,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // `reviewFindingsIngestedSessionId` immediately and permanently,
     // making the real file (written on tick 2 here) unreadable forever.
     it("ingests the REAL findings file on a later tick, after an earlier tick observed 'finished' with no file yet", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId, reviewSessionId } = await reviewing();
 
       // Tick 1 — "finished", no file yet, still within the grace window:
       // must NOT latch anything (pinned by the test just above too).
@@ -161,39 +193,14 @@ describe("reconcileTasks — review-findings loop", () => {
       });
 
       it("resolves a thread authored by Mullion's own reviewer identity, never a human's", async () => {
-        const app = await openApp();
-        const { taskId } = await claimIntoReviewing(app, "codex");
+        const { app, taskId } = await reviewing();
         await setTask(app, taskId, { prNumber: 9 });
         writeFindings(app, taskId, 0, JSON.stringify({ verdict: "clean", summary: "All good." }));
         mockFetchPullRequestReviewThreads.mockResolvedValue({
           viewerLogin: "mullion-bot[bot]",
           threads: [
-            {
-              id: "thread-own",
-              isResolved: false,
-              comments: [
-                {
-                  author: "mullion-reviewer[bot]",
-                  createdAt: "2026-08-20T10:00:00Z",
-                  path: "src/foo.ts",
-                  line: 1,
-                  body: "Fix this.",
-                },
-              ],
-            },
-            {
-              id: "thread-human",
-              isResolved: false,
-              comments: [
-                {
-                  author: "octocat",
-                  createdAt: "2026-08-20T10:00:00Z",
-                  path: "src/foo.ts",
-                  line: 2,
-                  body: "Also fix this.",
-                },
-              ],
-            },
+            reviewThread("thread-own", ["mullion-reviewer[bot]", 1, "Fix this."]),
+            reviewThread("thread-human", ["octocat", 2, "Also fix this."]),
           ],
           truncated: false,
         });
@@ -210,8 +217,7 @@ describe("reconcileTasks — review-findings loop", () => {
       });
 
       it("does not attempt to resolve anything on a changes-requested verdict", async () => {
-        const app = await openApp();
-        const { taskId } = await claimIntoReviewing(app, "codex");
+        const { app, taskId } = await reviewing();
         await setTask(app, taskId, { prNumber: 9, agentCommand: "codex" });
         writeFindings(
           app,
@@ -231,17 +237,12 @@ describe("reconcileTasks — review-findings loop", () => {
       });
 
       it("does not attempt to resolve anything on an inconclusive verdict (a crashed reviewer confirms nothing)", async () => {
-        const app = await openApp();
-        const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+        const { app, taskId, reviewSessionId } = await reviewing();
         await setTask(app, taskId, { prNumber: 9 });
         // No writeFindings call at all — the grace window elapsing with no
         // file is what produces "inconclusive" (see the dedicated test
         // above this describe block).
-        const { sessions } = await import("../../src/db/schema.js");
-        await app.db
-          .update(sessions)
-          .set({ createdAt: new Date(Date.now() - 31 * 60_000) })
-          .where(eq(sessions.id, reviewSessionId));
+        await ageReviewSession(app, reviewSessionId);
 
         await reconcileTasks(app);
 
@@ -258,33 +259,17 @@ describe("reconcileTasks — review-findings loop", () => {
       // comments[0] alone would dismiss that human objection right along
       // with the original finding.
       it("does not resolve a thread Mullion started if a human later replied inside it", async () => {
-        const app = await openApp();
-        const { taskId } = await claimIntoReviewing(app, "codex");
+        const { app, taskId } = await reviewing();
         await setTask(app, taskId, { prNumber: 9 });
         writeFindings(app, taskId, 0, JSON.stringify({ verdict: "clean", summary: "All good." }));
         mockFetchPullRequestReviewThreads.mockResolvedValue({
           viewerLogin: "mullion-bot[bot]",
           threads: [
-            {
-              id: "thread-contested",
-              isResolved: false,
-              comments: [
-                {
-                  author: "mullion-reviewer[bot]",
-                  createdAt: "2026-08-20T10:00:00Z",
-                  path: "src/foo.ts",
-                  line: 1,
-                  body: "Fix this.",
-                },
-                {
-                  author: "octocat",
-                  createdAt: "2026-08-20T10:05:00Z",
-                  path: "src/foo.ts",
-                  line: 1,
-                  body: "Disagree, this is intentional.",
-                },
-              ],
-            },
+            reviewThread(
+              "thread-contested",
+              ["mullion-reviewer[bot]", 1, "Fix this."],
+              ["octocat", 1, "Disagree, this is intentional.", "2026-08-20T10:05:00Z"],
+            ),
           ],
           truncated: false,
         });
@@ -299,18 +284,13 @@ describe("reconcileTasks — review-findings loop", () => {
     });
 
     it("records an inconclusive entry once the grace window elapses with still no findings file", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId, reviewSessionId } = await reviewing();
       // Deliberately no writeFindings call — the prompt now tells the agent
       // to ALWAYS write the file, so a missing one can no longer be read as
       // a confident "clean" review; it's reported as inconclusive instead,
       // once the review session has been alive long enough that the file
       // genuinely isn't coming.
-      const { sessions } = await import("../../src/db/schema.js");
-      await app.db
-        .update(sessions)
-        .set({ createdAt: new Date(Date.now() - 31 * 60_000) })
-        .where(eq(sessions.id, reviewSessionId));
+      await ageReviewSession(app, reviewSessionId);
 
       await reconcileTasks(app);
 
@@ -332,22 +312,9 @@ describe("reconcileTasks — review-findings loop", () => {
     // at all) the exact dead end this PR exists to fix, just
     // relocated to the 30-minute mark.
     it("does NOT ingest past the grace window while the session is still actively working", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
-      vi.spyOn(app.pty, "get").mockImplementation(
-        (id: string) =>
-          ({
-            toInfo: () =>
-              String(id) === String(reviewSessionId)
-                ? fakeInfo({ activity: "working" })
-                : fakeInfo(),
-          }) as never,
-      );
-      const { sessions } = await import("../../src/db/schema.js");
-      await app.db
-        .update(sessions)
-        .set({ createdAt: new Date(Date.now() - 31 * 60_000) })
-        .where(eq(sessions.id, reviewSessionId));
+      const { app, taskId, workerSessionId, reviewSessionId } = await reviewing();
+      mockReviewSessionInfo(app, reviewSessionId, { activity: "working" });
+      await ageReviewSession(app, reviewSessionId);
 
       await reconcileTasks(app);
 
@@ -364,19 +331,9 @@ describe("reconcileTasks — review-findings loop", () => {
     // "nothing more is coming," but with wording that doesn't falsely
     // claim it "finished" (Hermes review, PR #754's other finding).
     it("ingests past the grace window with a third, non-'finished' wording when the session has gone quiet without ever finishing", async () => {
-      const app = await openApp();
-      const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
-      vi.spyOn(app.pty, "get").mockImplementation(
-        (id: string) =>
-          ({
-            toInfo: () => (String(id) === String(reviewSessionId) ? fakeInfo() : fakeInfo()),
-          }) as never,
-      );
-      const { sessions } = await import("../../src/db/schema.js");
-      await app.db
-        .update(sessions)
-        .set({ createdAt: new Date(Date.now() - 31 * 60_000) })
-        .where(eq(sessions.id, reviewSessionId));
+      const { app, taskId, reviewSessionId } = await reviewing();
+      mockReviewSessionInfo(app, reviewSessionId);
+      await ageReviewSession(app, reviewSessionId);
 
       await reconcileTasks(app);
 
@@ -393,8 +350,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // requesting changes — auto-returning and burning the task's one round
     // on a worker that has nothing to fix.
     it("does NOT auto-return, and stays in reviewing, when the review agent's JSON verdict is clean", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId, reviewSessionId } = await reviewing();
       writeFindings(
         app,
         taskId,
@@ -416,8 +372,7 @@ describe("reconcileTasks — review-findings loop", () => {
     });
 
     it("auto-returns exactly once, and renders anchored findings, when the review agent's JSON verdict is changes-requested", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId, reviewSessionId } = await reviewing();
       writeFindings(
         app,
         taskId,
@@ -453,18 +408,9 @@ describe("reconcileTasks — review-findings loop", () => {
     // "no findings" — only accept it when a findings file actually exists.
     describe("a review session that derives 'exited' instead of 'finished'", () => {
       it("still ingests its findings when the findings file exists", async () => {
-        const app = await openApp();
-        const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+        const { app, taskId, reviewSessionId } = await reviewing();
         writeFindings(app, taskId, 0, "Found via an agent that exited right after its turn.");
-        vi.spyOn(app.pty, "get").mockImplementation(
-          (id: string) =>
-            ({
-              toInfo: () =>
-                String(id) === String(reviewSessionId)
-                  ? fakeInfo({ endedReason: "process-exit", exitCode: 0 })
-                  : fakeInfo(),
-            }) as never,
-        );
+        mockReviewSessionInfo(app, reviewSessionId, { endedReason: "process-exit", exitCode: 0 });
         const [reviewSessionRow] = app.db
           .update(sessions)
           .set({ status: "exited" })
@@ -489,23 +435,10 @@ describe("reconcileTasks — review-findings loop", () => {
       // with no findings file used to leave the task stalled in "reviewing"
       // silently forever, with no comment ever posted at all.
       it("IS ingested as inconclusive when no findings file exists for a killed/crashed session — no more silent-forever stall", async () => {
-        const app = await openApp();
-        const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+        const { app, taskId, reviewSessionId } = await reviewing();
         // Deliberately no writeFindings call.
-        vi.spyOn(app.pty, "get").mockImplementation(
-          (id: string) =>
-            ({
-              toInfo: () =>
-                String(id) === String(reviewSessionId)
-                  ? fakeInfo({ endedReason: "signal", exitCode: null })
-                  : fakeInfo(),
-            }) as never,
-        );
-        app.db
-          .update(sessions)
-          .set({ status: "killed" })
-          .where(eq(sessions.id, reviewSessionId))
-          .run();
+        mockReviewSessionInfo(app, reviewSessionId, { endedReason: "signal", exitCode: null });
+        setSessionStatus(app, reviewSessionId, "killed");
 
         await reconcileTasks(app);
 
@@ -524,8 +457,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // (OpenCode used to be this test's example too, but it gained
     // `initialPromptArgs` — see hook-adapters/opencode.ts.)
     it("records and comments findings but does not auto-return when the worker's agent can't receive a seeded prompt", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId, reviewSessionId } = await reviewing();
       // gemini matches no adapter at all, so no initialPromptArgs — see
       // task-agent-resolve.ts's commandSupportsSeed.
       await setTask(app, taskId, { agentCommand: "gemini" });
@@ -548,23 +480,10 @@ describe("reconcileTasks — review-findings loop", () => {
     // task's one round on a half-written review. Only a genuine "finished"
     // may drive auto-return; "exited" is ingest-and-comment only.
     it("ingests and comments an 'exited' review session's findings but does NOT spend the auto-return round on them", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId, reviewSessionId } = await reviewing();
       writeFindings(app, taskId, 0, "Possibly a partial review — the agent crashed right after.");
-      vi.spyOn(app.pty, "get").mockImplementation(
-        (id: string) =>
-          ({
-            toInfo: () =>
-              String(id) === String(reviewSessionId)
-                ? fakeInfo({ endedReason: "process-exit", exitCode: 1 })
-                : fakeInfo(),
-          }) as never,
-      );
-      app.db
-        .update(sessions)
-        .set({ status: "exited" })
-        .where(eq(sessions.id, reviewSessionId))
-        .run();
+      mockReviewSessionInfo(app, reviewSessionId, { endedReason: "process-exit", exitCode: 1 });
+      setSessionStatus(app, reviewSessionId, "exited");
 
       await reconcileTasks(app);
 
@@ -584,28 +503,15 @@ describe("reconcileTasks — review-findings loop", () => {
     // independent of the verdict, so this can't currently misfire — this
     // test pins that guarantee explicitly rather than leaving it implicit.
     it("ingests and comments a JSON 'clean' verdict from an exited review session, and does not auto-return", async () => {
-      const app = await openApp();
-      const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, workerSessionId, reviewSessionId } = await reviewing();
       writeFindings(
         app,
         taskId,
         0,
         JSON.stringify({ verdict: "clean", summary: "Looked clean right before the crash." }),
       );
-      vi.spyOn(app.pty, "get").mockImplementation(
-        (id: string) =>
-          ({
-            toInfo: () =>
-              String(id) === String(reviewSessionId)
-                ? fakeInfo({ endedReason: "process-exit", exitCode: 0 })
-                : fakeInfo(),
-          }) as never,
-      );
-      app.db
-        .update(sessions)
-        .set({ status: "exited" })
-        .where(eq(sessions.id, reviewSessionId))
-        .run();
+      mockReviewSessionInfo(app, reviewSessionId, { endedReason: "process-exit", exitCode: 0 });
+      setSessionStatus(app, reviewSessionId, "exited");
 
       await reconcileTasks(app);
 
@@ -636,8 +542,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // unrelated session-death detection for that stale session flipped the
     // task straight to "failed" with a misleading reason.
     it("rolls back the spent auto-return round AND status when the re-seed itself fails", async () => {
-      const app = await openApp();
-      const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, reviewSessionId } = await reviewing();
       const originalClaimedAt = (await getTask(app, taskId)).claimedAt;
       writeFindings(app, taskId, 0, "This should not cost the task its one round.");
       mockReseedTaskIfSessionExited.mockResolvedValueOnce(false);
@@ -681,8 +586,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // stays "failed", not resurrected to "reviewing") and must NOT spend
     // the round back onto a task nobody is tracking as "reviewing" anymore.
     it("does not resurrect a task a concurrent transition already moved off in_progress", async () => {
-      const app = await openApp();
-      const { taskId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId } = await reviewing();
       writeFindings(app, taskId, 0, "Findings that already got recorded.");
       mockReseedTaskIfSessionExited.mockImplementationOnce(async () => {
         await setTask(app, taskId, { status: "failed" });

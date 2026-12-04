@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { EventEmitter } from "node:events";
+import { mockChildProcessFactory, mockNodePtyFactory } from "../helpers/task-reconciler-harness.js";
 import { PR_REVIEW_DEFAULTS, repoRefMocks } from "../helpers/pr-review-defaults.js";
 
 const { mockResolveRepoRef, mockResolveGitHubToken, mockGetPullRequestByNumber } = vi.hoisted(
@@ -30,30 +30,8 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getPullRequestByNumber: mockGetPullRequestByNumber,
 }));
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => mockNodePtyFactory());
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");

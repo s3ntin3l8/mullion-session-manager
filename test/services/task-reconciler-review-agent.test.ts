@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import path from "node:path";
 import { seedHostResponse } from "../helpers/hosts.js";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   mockPushDeliveryFactory,
   mockHermesIntegrationFactory,
@@ -42,6 +43,14 @@ const { reconcileTasks } = await import("../../src/services/task-reconciler.js")
 const { tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
+const setTaskMaster = (app: TestApp, enabled: string) =>
+  app.inject({ method: "PATCH", url: "/api/settings", payload: { taskMaster: { enabled } } });
+
+/** One reconcile tick, then the task's row. */
+async function tick(app: TestApp, taskId: number) {
+  await reconcileTasks(app);
+  return getTask(app, taskId);
+}
 describe("reconcileTasks — review agent", () => {
   setupReconcilerTestLifecycle("task-reconciler-review-agent");
   describe("review agent (this phase's binding design)", () => {
@@ -58,9 +67,7 @@ describe("reconcileTasks — review agent", () => {
       );
       mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.reviewSessionId).not.toBe(workerSessionId);
@@ -73,9 +80,7 @@ describe("reconcileTasks — review agent", () => {
       const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "codex");
       mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       const { sessions } = await import("../../src/db/schema.js");
       const [session] = app.db
         .select()
@@ -97,9 +102,7 @@ describe("reconcileTasks — review agent", () => {
       mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       const warnSpy = vi.spyOn(app.log, "warn");
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.reviewSessionId).not.toBe(workerSessionId);
@@ -130,9 +133,7 @@ describe("reconcileTasks — review agent", () => {
       mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       const stashSeedSpy = vi.spyOn(app.pty, "stashSeed");
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.reviewSeedDelivered).toBe(true);
       expect(stashSeedSpy).not.toHaveBeenCalled();
 
@@ -154,16 +155,16 @@ describe("reconcileTasks — review agent", () => {
       expect(spawnedArg).toContain("Task: reviewed task\n\nsome spec'");
     });
 
-    // Independent post-Hermes review, PR #538 — the review agent's spawn
-    // shares the exact version-skew risk claimTask/retryTask already cover
-    // (test/services/task-claim.test.ts): a remote agent build too old to
-    // know about `initialPrompt` silently strips it, so `reviewSeedDelivered`
-    // must not be trusted as `true` just because the resolved agent's
-    // adapter supports it locally.
-    it("does not trust reviewSeedDelivered:true for a remote host that never confirms the review prompt was applied (version skew)", async () => {
-      const app = await openApp();
-      const warnSpy = vi.spyOn(app.log, "warn");
-
+    // A finished worker on a remote host whose project defaults to the codex
+    // review agent, with resolveBackend swapped for a fake. Real (FK-valid)
+    // rows, inserted directly rather than through POST /api/sessions/claim —
+    // no spawn happens during this setup, so resolveBackend can be mocked
+    // afterward with no ordering hazard.
+    async function remoteReviewTask(
+      app: TestApp,
+      name: string,
+      backend: Record<string, unknown> = {},
+    ) {
       const host = await seedHostResponse(app, {
         name: "Remote",
         baseUrl: "http://127.0.0.1:1",
@@ -173,7 +174,7 @@ describe("reconcileTasks — review agent", () => {
       const project = await app.inject({
         method: "POST",
         url: "/api/projects",
-        payload: { allowDuplicate: true, name: "p-review-skew", cwd: "/remote/project", hostId },
+        payload: { allowDuplicate: true, name, cwd: "/remote/project", hostId },
       });
       const projectId = project.json().id;
       await app.inject({
@@ -181,9 +182,6 @@ describe("reconcileTasks — review agent", () => {
         url: `/api/projects/${projectId}`,
         payload: { defaultReviewAgent: "codex" },
       });
-      // Real (FK-valid) rows, inserted directly rather than through
-      // POST /api/sessions/claim — no spawn happens during this setup, so
-      // resolveBackend can be mocked afterward with no ordering hazard.
       const { sessions } = await import("../../src/db/schema.js");
       const [workerSession] = app.db
         .insert(sessions)
@@ -238,14 +236,36 @@ describe("reconcileTasks — review agent", () => {
         removeWorktreeIfClean: vi.fn().mockResolvedValue({ removed: false, reason: "not-a-repo" }),
         pruneWorktrees: vi.fn().mockResolvedValue({ removed: [], skipped: [] }),
         clearOrphanedTaskWorktree: vi.fn().mockResolvedValue({ cleared: true }),
+        ...backend,
       };
       const resolveBackendSpy = vi
         .spyOn(sessionBackendModule, "resolveBackend")
-        .mockReturnValue(fakeBackend);
+        .mockReturnValue(fakeBackend as never);
+      return { hostId, task, fakeBackend, resolveBackendSpy };
+    }
 
-      await reconcileTasks(app);
+    /** A fake spawn() that captures the initial prompt it was given. */
+    function capturingSpawn() {
+      const captured: { prompt?: string } = {};
+      const spawn = vi.fn().mockImplementation((opts: { initialPrompt?: string }) => {
+        captured.prompt = opts.initialPrompt;
+        return Promise.resolve({});
+      });
+      return { captured, spawn };
+    }
 
-      const row = await getTask(app, task.id);
+    // Independent post-Hermes review, PR #538 — the review agent's spawn
+    // shares the exact version-skew risk claimTask/retryTask already cover
+    // (test/services/task-claim.test.ts): a remote agent build too old to
+    // know about `initialPrompt` silently strips it, so `reviewSeedDelivered`
+    // must not be trusted as `true` just because the resolved agent's
+    // adapter supports it locally.
+    it("does not trust reviewSeedDelivered:true for a remote host that never confirms the review prompt was applied (version skew)", async () => {
+      const app = await openApp();
+      const warnSpy = vi.spyOn(app.log, "warn");
+      const { hostId, task, resolveBackendSpy } = await remoteReviewTask(app, "p-review-skew");
+
+      const row = await tick(app, task.id);
       expect(row.status).toBe("reviewing");
       // codex is seed-capable — a naive reviewSeedDelivered:seedCapable
       // would have reported true here despite the remote host never
@@ -266,88 +286,12 @@ describe("reconcileTasks — review agent", () => {
     // findings path is built from THAT value.
     it("embeds the remote host's own sessionsDir in the review agent's findings path (#778)", async () => {
       const app = await openApp();
-
-      const host = await seedHostResponse(app, {
-        name: "Remote",
-        baseUrl: "http://127.0.0.1:1",
-        token: "t",
-      });
-      const hostId = host.json().id as string;
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          name: "p-review-remote-dir",
-          cwd: "/remote/project",
-          hostId,
-        },
-      });
-      const projectId = project.json().id;
-      await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${projectId}`,
-        payload: { defaultReviewAgent: "codex" },
-      });
-      const { sessions } = await import("../../src/db/schema.js");
-      const [workerSession] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash", status: "active" })
-        .returning()
-        .all();
-      const [task] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "reviewed task",
-          body: "some spec",
-          status: "in_progress",
-          sessionId: workerSession.id,
-          claimedAt: new Date(),
-          startedAt: new Date(),
-          worktreePath: "/remote/project",
-        })
-        .returning()
-        .all();
-
-      let capturedInitialPrompt: string | undefined;
-      const sessionBackendModule = await import("../../src/services/session-backend.js");
-      const fakeBackend = {
-        ...inertBackendMembers(),
-        spawn: vi.fn().mockImplementation((opts: { initialPrompt?: string }) => {
-          capturedInitialPrompt = opts.initialPrompt;
-          return Promise.resolve({});
-        }),
-        liveStatus: vi.fn().mockResolvedValue({
-          [String(workerSession.id)]: fakeInfo({ lastTurnEndedAt: Date.now() }),
-        }),
-        liveness: vi.fn().mockResolvedValue({}),
-        compareWorktreePaths: vi.fn().mockResolvedValue([]),
-        terminate: vi.fn().mockResolvedValue(undefined),
-        getScrollback: vi.fn().mockResolvedValue(Buffer.alloc(0)),
-        getRenderedScrollback: vi.fn().mockResolvedValue(""),
-        getTranscript: vi.fn().mockResolvedValue({ ok: false, status: 404, error: "not running" }),
-        uploadImage: vi.fn().mockResolvedValue({ path: "/remote/upload" }),
-        resolveReviewGate: vi.fn().mockResolvedValue(false),
-        acknowledgeAttention: vi.fn().mockResolvedValue(true),
-        prompt: vi.fn().mockResolvedValue({ ok: true, outputOffset: 0 }),
-        waitOutput: vi.fn().mockResolvedValue({ notRunning: true }),
-        createWorktree: vi.fn().mockResolvedValue(null),
-        checkoutBranchWorktree: vi.fn().mockResolvedValue(null),
-        resumeTaskWorktree: vi.fn().mockResolvedValue(null),
-        stashSeed: vi.fn().mockResolvedValue(undefined),
-        resolvePendingPromote: vi.fn().mockResolvedValue(false),
-        removeWorktreeIfClean: vi.fn().mockResolvedValue({ removed: false, reason: "not-a-repo" }),
-        pruneWorktrees: vi.fn().mockResolvedValue({ removed: [], skipped: [] }),
-        clearOrphanedTaskWorktree: vi.fn().mockResolvedValue({ cleared: true }),
-        readTaskReviewFindings: vi.fn().mockResolvedValue(null),
-        deleteTaskReviewFindings: vi.fn().mockResolvedValue(undefined),
-        resolveSessionsDir: vi.fn().mockResolvedValue("/remote/own/sessions-dir"),
-        readTaskCommitTitle: vi.fn().mockResolvedValue(null),
-      };
-      const resolveBackendSpy = vi
-        .spyOn(sessionBackendModule, "resolveBackend")
-        .mockReturnValue(fakeBackend);
+      const { captured, spawn } = capturingSpawn();
+      const { task, fakeBackend, resolveBackendSpy } = await remoteReviewTask(
+        app,
+        "p-review-remote-dir",
+        { spawn, resolveSessionsDir: vi.fn().mockResolvedValue("/remote/own/sessions-dir") },
+      );
 
       await reconcileTasks(app);
 
@@ -355,12 +299,10 @@ describe("reconcileTasks — review agent", () => {
       // seed-capable (codex is) — spawn() itself is what's mocked here, not
       // createSessionRecord's own initialPrompt-vs-stashSeed branching, so
       // this reaches the same prompt-building path buildReviewPrompt uses.
-      expect(capturedInitialPrompt).toBeDefined();
-      expect(capturedInitialPrompt).toContain(
-        `/remote/own/sessions-dir/task-${task.id}.review.0.md`,
-      );
+      expect(captured.prompt).toBeDefined();
+      expect(captured.prompt).toContain(`/remote/own/sessions-dir/task-${task.id}.review.0.md`);
       // The wrong (primary-local) path must never appear.
-      expect(capturedInitialPrompt).not.toContain(path.dirname(app.pty.hookSocketPath));
+      expect(captured.prompt).not.toContain(path.dirname(app.pty.hookSocketPath));
       expect(fakeBackend.resolveSessionsDir).toHaveBeenCalled();
 
       resolveBackendSpy.mockRestore();
@@ -372,94 +314,18 @@ describe("reconcileTasks — review agent", () => {
     it("falls back to the primary's local sessionsDir when resolving the remote host's own fails (#778)", async () => {
       const app = await openApp();
       const warnSpy = vi.spyOn(app.log, "warn");
-
-      const host = await seedHostResponse(app, {
-        name: "Remote",
-        baseUrl: "http://127.0.0.1:1",
-        token: "t",
-      });
-      const hostId = host.json().id as string;
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          name: "p-review-remote-fallback",
-          cwd: "/remote/project",
-          hostId,
-        },
-      });
-      const projectId = project.json().id;
-      await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${projectId}`,
-        payload: { defaultReviewAgent: "codex" },
-      });
-      const { sessions } = await import("../../src/db/schema.js");
-      const [workerSession] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash", status: "active" })
-        .returning()
-        .all();
-      const [task] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "reviewed task",
-          body: "some spec",
-          status: "in_progress",
-          sessionId: workerSession.id,
-          claimedAt: new Date(),
-          startedAt: new Date(),
-          worktreePath: "/remote/project",
-        })
-        .returning()
-        .all();
-
-      let capturedInitialPrompt: string | undefined;
-      const sessionBackendModule = await import("../../src/services/session-backend.js");
-      const fakeBackend = {
-        ...inertBackendMembers(),
-        spawn: vi.fn().mockImplementation((opts: { initialPrompt?: string }) => {
-          capturedInitialPrompt = opts.initialPrompt;
-          return Promise.resolve({});
-        }),
-        liveStatus: vi.fn().mockResolvedValue({
-          [String(workerSession.id)]: fakeInfo({ lastTurnEndedAt: Date.now() }),
-        }),
-        liveness: vi.fn().mockResolvedValue({}),
-        compareWorktreePaths: vi.fn().mockResolvedValue([]),
-        terminate: vi.fn().mockResolvedValue(undefined),
-        getScrollback: vi.fn().mockResolvedValue(Buffer.alloc(0)),
-        getRenderedScrollback: vi.fn().mockResolvedValue(""),
-        getTranscript: vi.fn().mockResolvedValue({ ok: false, status: 404, error: "not running" }),
-        uploadImage: vi.fn().mockResolvedValue({ path: "/remote/upload" }),
-        resolveReviewGate: vi.fn().mockResolvedValue(false),
-        acknowledgeAttention: vi.fn().mockResolvedValue(true),
-        prompt: vi.fn().mockResolvedValue({ ok: true, outputOffset: 0 }),
-        waitOutput: vi.fn().mockResolvedValue({ notRunning: true }),
-        createWorktree: vi.fn().mockResolvedValue(null),
-        checkoutBranchWorktree: vi.fn().mockResolvedValue(null),
-        resumeTaskWorktree: vi.fn().mockResolvedValue(null),
-        stashSeed: vi.fn().mockResolvedValue(undefined),
-        resolvePendingPromote: vi.fn().mockResolvedValue(false),
-        removeWorktreeIfClean: vi.fn().mockResolvedValue({ removed: false, reason: "not-a-repo" }),
-        pruneWorktrees: vi.fn().mockResolvedValue({ removed: [], skipped: [] }),
-        clearOrphanedTaskWorktree: vi.fn().mockResolvedValue({ cleared: true }),
-        readTaskReviewFindings: vi.fn().mockResolvedValue(null),
-        deleteTaskReviewFindings: vi.fn().mockResolvedValue(undefined),
-        resolveSessionsDir: vi.fn().mockRejectedValue(new Error("host unreachable")),
-        readTaskCommitTitle: vi.fn().mockResolvedValue(null),
-      };
-      const resolveBackendSpy = vi
-        .spyOn(sessionBackendModule, "resolveBackend")
-        .mockReturnValue(fakeBackend);
+      const { captured, spawn } = capturingSpawn();
+      const { hostId, task, resolveBackendSpy } = await remoteReviewTask(
+        app,
+        "p-review-remote-fallback",
+        { spawn, resolveSessionsDir: vi.fn().mockRejectedValue(new Error("host unreachable")) },
+      );
 
       await reconcileTasks(app);
 
       const localSessionsDir = path.dirname(app.pty.hookSocketPath);
-      expect(capturedInitialPrompt).toBeDefined();
-      expect(capturedInitialPrompt).toContain(`${localSessionsDir}/task-${task.id}.review.0.md`);
+      expect(captured.prompt).toBeDefined();
+      expect(captured.prompt).toContain(`${localSessionsDir}/task-${task.id}.review.0.md`);
       expect(warnSpy).toHaveBeenCalledWith(
         expect.objectContaining({ taskId: task.id, hostId }),
         expect.stringContaining("failed to resolve the owning host's own sessionsDir"),
@@ -473,9 +339,7 @@ describe("reconcileTasks — review agent", () => {
       const { taskId } = await createSessionAndTask(app, "in_progress");
       mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).toBeNull();
     });
@@ -490,9 +354,7 @@ describe("reconcileTasks — review agent", () => {
         reason: "spawn-failed",
       });
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).toBeNull();
     });
@@ -500,19 +362,13 @@ describe("reconcileTasks — review agent", () => {
     it("does not transition a finished task into reviewing (or spawn a review agent) while Task Master is disabled — avoids stranding it past approve/reject's own gate (Hermes review, PR #480, second pass)", async () => {
       const app = await openApp();
       try {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "off" } },
-        });
+        await setTaskMaster(app, "off");
         const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "codex");
         mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
         const sessionsModule = await import("../../src/services/session-lifecycle.js");
         const createSessionSpy = vi.spyOn(sessionsModule, "createSessionRecord");
 
-        await reconcileTasks(app);
-
-        const row = await getTask(app, taskId);
+        const row = await tick(app, taskId);
         // Left in "in_progress" rather than advanced to "reviewing" —
         // approve and reject are both gated on "enabled" too, so a
         // reviewing task would otherwise be unresolvable until Task Master
@@ -522,11 +378,7 @@ describe("reconcileTasks — review agent", () => {
         expect(row.reviewSessionId).toBeNull();
         expect(createSessionSpy).not.toHaveBeenCalled();
       } finally {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "inherit" } },
-        });
+        await setTaskMaster(app, "inherit");
         await app.close();
       }
     });
@@ -534,33 +386,19 @@ describe("reconcileTasks — review agent", () => {
     it("transitions the held-back task into reviewing (and spawns its review agent) once Task Master is re-enabled", async () => {
       const app = await openApp();
       try {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "off" } },
-        });
+        await setTaskMaster(app, "off");
         const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "codex");
         mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
         await reconcileTasks(app);
         expect((await getTask(app, taskId)).status).toBe("in_progress");
 
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "on" } },
-        });
-        await reconcileTasks(app);
-
-        const row = await getTask(app, taskId);
+        await setTaskMaster(app, "on");
+        const row = await tick(app, taskId);
         expect(row.status).toBe("reviewing");
         expect(row.reviewSessionId).not.toBeNull();
       } finally {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "inherit" } },
-        });
+        await setTaskMaster(app, "inherit");
         await app.close();
       }
     });
@@ -570,9 +408,7 @@ describe("reconcileTasks — review agent", () => {
       const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "agy");
       mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).not.toBeNull();
     });

@@ -1,19 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
+import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
   getTask,
   createAutoApproveCandidate,
@@ -23,18 +12,18 @@ import {
   setTask,
 } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
+vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
+vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
+vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
+vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
+vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
+vi.mock("../../src/services/host-git.js", (io) => h.mockHostGitFactory(io));
+vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
+vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
+vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
+vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
   await import("../../src/services/task-reconciler.js");
@@ -58,6 +47,12 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
     mockResolveGitHubToken.mockResolvedValue("tok");
   });
+
+  // The PR reads back with one Actions run of this conclusion on its head.
+  function mockPrWithCi(conclusion: "success" | "failure") {
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr());
+    mockFetchRunsForHead.mockResolvedValue(ciRun(conclusion));
+  }
 
   describe("new PR review comments return the task to the worker (#757)", () => {
     async function createPrCommentCandidate(
@@ -93,16 +88,20 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
       };
     }
 
+    // A green PR whose review threads are `threads`.
+    function mockThreads(...threads: ReturnType<typeof thread>[]) {
+      mockPrWithCi("success");
+      mockFetchPullRequestReviewThreads.mockResolvedValue({
+        viewerLogin: "mullion-bot[bot]",
+        threads,
+        truncated: false,
+      });
+    }
+
     it("returns the task when a new unresolved review comment arrives", async () => {
       const app = await openApp();
       const { taskId } = await createPrCommentCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        threads: [thread(false, "octocat", "Fix this.", "2026-08-20T10:00:00Z")],
-        truncated: false,
-      });
+      mockThreads(thread(false, "octocat", "Fix this.", "2026-08-20T10:00:00Z"));
 
       await reconcileTasks(app);
 
@@ -115,15 +114,6 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     });
 
     describe("comments posted inside an approving review", () => {
-      function mockThreads(...threads: ReturnType<typeof thread>[]) {
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-        mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-        mockFetchPullRequestReviewThreads.mockResolvedValue({
-          viewerLogin: "mullion-bot[bot]",
-          threads,
-          truncated: false,
-        });
-      }
       const approvedThread = () =>
         thread(
           false,
@@ -225,13 +215,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     it("does NOT return the task when the thread is resolved", async () => {
       const app = await openApp();
       const { taskId } = await createPrCommentCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        threads: [thread(true, "octocat", "Already resolved.", "2026-08-20T10:00:00Z")],
-        truncated: false,
-      });
+      mockThreads(thread(true, "octocat", "Already resolved.", "2026-08-20T10:00:00Z"));
 
       await reconcileTasks(app);
 
@@ -245,14 +229,8 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
       const { taskId } = await createPrCommentCandidate(app, {
         lastPrReviewCommentAt: new Date("2026-08-20T10:00:00Z"),
       });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        // Same timestamp as the cursor — not newer than it.
-        threads: [thread(false, "octocat", "Already answered.", "2026-08-20T10:00:00Z")],
-        truncated: false,
-      });
+      // Same timestamp as the cursor — not newer than it.
+      mockThreads(thread(false, "octocat", "Already answered.", "2026-08-20T10:00:00Z"));
 
       await reconcileTasks(app);
 
@@ -264,13 +242,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     it("filters out Mullion's own review comments (matching viewerLogin) — no round for its own output", async () => {
       const app = await openApp();
       const { taskId } = await createPrCommentCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        threads: [thread(false, "mullion-bot[bot]", "My own findings.", "2026-08-20T10:00:00Z")],
-        truncated: false,
-      });
+      mockThreads(thread(false, "mullion-bot[bot]", "My own findings.", "2026-08-20T10:00:00Z"));
 
       await reconcileTasks(app);
 
@@ -290,15 +262,9 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     it("also filters out comments authored by the reviewer App's own login, not just the primary identity", async () => {
       const app = await openApp();
       const { taskId } = await createPrCommentCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        threads: [
-          thread(false, "mullion-reviewer[bot]", "My own gating finding.", "2026-08-20T10:00:00Z"),
-        ],
-        truncated: false,
-      });
+      mockThreads(
+        thread(false, "mullion-reviewer[bot]", "My own gating finding.", "2026-08-20T10:00:00Z"),
+      );
       mockResolveMullionReviewLogins.mockResolvedValue(
         new Set(["mullion-bot[bot]", "mullion-reviewer[bot]"]),
       );
@@ -320,16 +286,10 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     it("still returns the task for a genuine human comment even when the reviewer App's own comment is also present", async () => {
       const app = await openApp();
       const { taskId } = await createPrCommentCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        threads: [
-          thread(false, "mullion-reviewer[bot]", "My own gating finding.", "2026-08-20T10:00:00Z"),
-          thread(false, "octocat", "Please also fix this.", "2026-08-20T10:05:00Z"),
-        ],
-        truncated: false,
-      });
+      mockThreads(
+        thread(false, "mullion-reviewer[bot]", "My own gating finding.", "2026-08-20T10:00:00Z"),
+        thread(false, "octocat", "Please also fix this.", "2026-08-20T10:05:00Z"),
+      );
       mockResolveMullionReviewLogins.mockResolvedValue(
         new Set(["mullion-bot[bot]", "mullion-reviewer[bot]"]),
       );
@@ -349,13 +309,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
         reviewFindingsIngestedSessionId: null,
         lastReviewVerdict: null,
       });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        threads: [thread(false, "octocat", "Fix this.", "2026-08-20T10:00:00Z")],
-        truncated: false,
-      });
+      mockThreads(thread(false, "octocat", "Fix this.", "2026-08-20T10:00:00Z"));
 
       await reconcileTasks(app);
 
@@ -369,13 +323,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
       const { taskId } = await createPrCommentCandidate(app, {
         lastReviewVerdict: "inconclusive",
       });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        threads: [thread(false, "octocat", "Fix this.", "2026-08-20T10:00:00Z")],
-        truncated: false,
-      });
+      mockThreads(thread(false, "octocat", "Fix this.", "2026-08-20T10:00:00Z"));
 
       await reconcileTasks(app);
 
@@ -389,13 +337,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
       const { taskId } = await createPrCommentCandidate(app, {
         autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
       });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        threads: [thread(false, "octocat", "Fix this.", "2026-08-20T10:00:00Z")],
-        truncated: false,
-      });
+      mockThreads(thread(false, "octocat", "Fix this.", "2026-08-20T10:00:00Z"));
 
       await reconcileTasks(app);
 
@@ -457,13 +399,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     it("resolves the GitHub token with 'write' scope, matching postReviewFindingsComment's own", async () => {
       const app = await openApp();
       await createPrCommentCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        threads: [thread(false, "octocat", "Fix this.", "2026-08-20T10:00:00Z")],
-        truncated: false,
-      });
+      mockThreads(thread(false, "octocat", "Fix this.", "2026-08-20T10:00:00Z"));
 
       await reconcileTasks(app);
 
@@ -477,24 +413,18 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     it("filters a self-authored comment out of a result that also has a genuine human one, and still returns the task for the human comment", async () => {
       const app = await openApp();
       const { taskId } = await createPrCommentCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        // The self-authored comment is the NEWER of the two, deliberately
-        // — if the self-filter were broken (comparing the wrong field, or
-        // applied after the newest-timestamp computation instead of
-        // before it), the cursor would land on 11:00, not 10:00 this
-        // assertion would actually catch it. Making the human comment the
-        // newer one (as an earlier version of this test did) can't tell
-        // "the filter worked" apart from "Math.max just picked the newer
-        // of the two either way."
-        threads: [
-          thread(false, "mullion-bot[bot]", "My own findings.", "2026-08-20T11:00:00Z"),
-          thread(false, "octocat", "A genuine human comment.", "2026-08-20T10:00:00Z"),
-        ],
-        truncated: false,
-      });
+      // The self-authored comment is the NEWER of the two, deliberately
+      // — if the self-filter were broken (comparing the wrong field, or
+      // applied after the newest-timestamp computation instead of
+      // before it), the cursor would land on 11:00, not 10:00 this
+      // assertion would actually catch it. Making the human comment the
+      // newer one (as an earlier version of this test did) can't tell
+      // "the filter worked" apart from "Math.max just picked the newer
+      // of the two either way."
+      mockThreads(
+        thread(false, "mullion-bot[bot]", "My own findings.", "2026-08-20T11:00:00Z"),
+        thread(false, "octocat", "A genuine human comment.", "2026-08-20T10:00:00Z"),
+      );
 
       await reconcileTasks(app);
 
@@ -511,17 +441,11 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     it("advances the cursor to the NEWEST comment across multiple unresolved threads, not the first", async () => {
       const app = await openApp();
       const { taskId } = await createPrCommentCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockFetchPullRequestReviewThreads.mockResolvedValue({
-        viewerLogin: "mullion-bot[bot]",
-        threads: [
-          thread(false, "octocat", "Older comment.", "2026-08-20T08:00:00Z"),
-          thread(false, "octocat", "Newest comment.", "2026-08-20T12:00:00Z"),
-          thread(false, "octocat", "Middle comment.", "2026-08-20T10:00:00Z"),
-        ],
-        truncated: false,
-      });
+      mockThreads(
+        thread(false, "octocat", "Older comment.", "2026-08-20T08:00:00Z"),
+        thread(false, "octocat", "Newest comment.", "2026-08-20T12:00:00Z"),
+        thread(false, "octocat", "Middle comment.", "2026-08-20T10:00:00Z"),
+      );
 
       await reconcileTasks(app);
 
@@ -557,8 +481,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
   it("does not treat a concurrent human approve/reject (cas-lost) as an error", async () => {
     const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-    mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+    mockPrWithCi("success");
     // Simulates a human's reject landing while promoteTaskToPR's own
     // network call is still in flight.
     mockPromoteTaskToPR.mockImplementationOnce(async () => {
@@ -575,8 +498,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
   it("backs off after an attempt instead of re-checking CI on every tick", async () => {
     const app = await openApp();
     await createAutoApproveCandidate(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-    mockFetchRunsForHead.mockResolvedValue(ciRun("failure"));
+    mockPrWithCi("failure");
 
     await reconcileTasks(app);
     await reconcileTasks(app);
@@ -595,8 +517,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
   it("backs off and logs on a 'no-worktree' promotion failure, instead of falling through silently", async () => {
     const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-    mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+    mockPrWithCi("success");
     mockPromoteTaskToPR.mockResolvedValueOnce({
       ok: false,
       reason: "no-worktree",
@@ -619,8 +540,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     try {
       const app = await openApp();
       const { taskId } = await createAutoApproveCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+      mockPrWithCi("success");
       mockPromoteTaskToPR.mockReset().mockResolvedValue({
         ok: false,
         reason: "push-forbidden",
@@ -644,8 +564,6 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
       vi.setSystemTime(Date.now() + 25 * 60_000);
       await reconcileTasks(app);
       expect(mockPromoteTaskToPR).toHaveBeenCalledTimes(2);
-
-      await app.close();
     } finally {
       vi.useRealTimers();
     }
@@ -662,7 +580,6 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
       expect(mockFetchRunsForHead).not.toHaveBeenCalled();
     } finally {
       resetGitHubRateLimitForTests();
-      await app.close();
     }
   });
 });

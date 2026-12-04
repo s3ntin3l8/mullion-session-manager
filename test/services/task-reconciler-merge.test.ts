@@ -1,19 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
+import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
   restorePassThroughMocks,
   getTask,
@@ -23,18 +12,18 @@ import {
   setTask,
 } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
+vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
+vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
+vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
+vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
+vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
+vi.mock("../../src/services/host-git.js", (io) => h.mockHostGitFactory(io));
+vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
+vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
+vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
+vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks, resetMergeBackoff, MERGE_UNCONFIRMED_PREFIX } =
   await import("../../src/services/task-reconciler.js");
@@ -83,10 +72,16 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       restorePassThroughMocks();
     });
 
-    it("merges a clean PR and deletes its remote branch, clearing the merge flag", async () => {
+    // A pending-merge task whose PR reads back as `pr`.
+    async function pendingMerge(pr: Record<string, unknown>) {
       const app = await openApp();
       const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
+      mockGetPullRequestByNumber.mockResolvedValue(mockPr(pr));
+      return { app, taskId };
+    }
+
+    it("merges a clean PR and deletes its remote branch, clearing the merge flag", async () => {
+      const { app, taskId } = await pendingMerge({ mergeableState: "clean" });
       mockMergePullRequest.mockResolvedValue({ merged: true, sha: "sha-merged" });
       mockDeleteRemoteBranch.mockResolvedValue(undefined);
 
@@ -103,9 +98,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
     });
 
     it("still merges when the remote-branch delete fails — the merge itself is the outcome that matters", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
+      const { app, taskId } = await pendingMerge({ mergeableState: "clean" });
       mockMergePullRequest.mockResolvedValue({ merged: true, sha: "sha-merged" });
       mockDeleteRemoteBranch.mockRejectedValue(new Error("network blip"));
 
@@ -188,9 +181,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       });
 
       it("still reports a definite failure when the confirming read shows the PR open", async () => {
-        const app = await openApp();
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
+        const { app, taskId } = await pendingMerge({ mergeableState: "clean" });
         mockMergePullRequest.mockRejectedValue(timeout());
 
         await reconcileTasks(app);
@@ -217,9 +208,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       });
 
       it("keeps a definite GitHub rejection a failure without a confirming read", async () => {
-        const app = await openApp();
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
+        const { app, taskId } = await pendingMerge({ mergeableState: "clean" });
         mockMergePullRequest.mockRejectedValue(new GitHubApiError("HTTP 405 not mergeable", 405));
 
         await reconcileTasks(app);
@@ -229,9 +218,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       });
 
       it("a late timeout cannot restore a merge error on a task a webhook already merged", async () => {
-        const app = await openApp();
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
+        const { app, taskId } = await pendingMerge({ mergeableState: "clean" });
         // The webhook lands while the merge request is still in flight, then
         // the request times out and the confirming read times out as well.
         mockMergePullRequest.mockImplementation(async () => {
@@ -249,9 +236,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
     });
 
     it("updates a behind branch and waits for the next tick instead of merging in the same pass", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "behind" }));
+      const { app, taskId } = await pendingMerge({ mergeableState: "behind" });
       mockUpdatePullRequestBranch.mockResolvedValue(undefined);
 
       await reconcileTasks(app);
@@ -263,23 +248,31 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       expect(row.mergeError).toContain("behind");
     });
 
-    it("does not merge on 'unstable' — a non-required check is failing or still running", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
+    it.each([
+      [
+        "does not merge on 'unstable' — a non-required check is failing or still running",
+        "unstable",
+        "non-required check",
+      ],
+      [
+        "backs off and retries on a real conflict ('dirty') rather than giving up",
+        "dirty",
+        "Conflicts with main",
+      ],
+      ["backs off and retries when a required check is blocked", "blocked", "Required checks"],
+    ])("%s", async (_title, mergeableState, mergeError) => {
+      const { app, taskId } = await pendingMerge({ mergeableState });
 
       await reconcileTasks(app);
 
       expect(mockMergePullRequest).not.toHaveBeenCalled();
       const row = await getTask(app, taskId);
       expect(row.mergeRequestedAt).not.toBeNull();
-      expect(row.mergeError).toContain("non-required check");
+      expect(row.mergeError).toContain(mergeError);
     });
 
     it("names the red check in the merge hold so a human knows what to fix or override", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
+      const { app, taskId } = await pendingMerge({ mergeableState: "unstable" });
       mockFetchCheckRunsForHead.mockResolvedValue([
         {
           name: "codecov/patch",
@@ -306,36 +299,11 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
     // re-read mergeable_state and may now be "clean").
     it("self-heals a non-required title-lint 'unstable' failure rather than leaving the task stuck", async () => {
       const app = await openApp();
-      // Insert directly with a non-conventional title and a Conventional
-      // `prTitle` (what the worker would have ingested) — the helper
-      // re-derives the conventional one. Bypasses
-      // `createDoneTaskWithPendingMerge`'s no-overrides shape.
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: `p-unstable-self-heal-${Math.random()}`,
-          cwd: "/tmp",
-        },
-      });
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId: project.json().id,
-          title: "Add a thing",
-          status: "done",
-          claimedAt: new Date(),
-          completedAt: new Date(),
-          prNumber: 9,
-          prUrl: "https://github.com/o/r/pull/9",
-          prTitle: "feat: add a thing",
-          mergeRequestedAt: new Date(),
-        })
-        .returning()
-        .all();
-      const taskId = row.id;
+      // A non-conventional title and a Conventional `prTitle` (what the
+      // worker would have ingested) — the helper re-derives the conventional
+      // one.
+      const { taskId } = await createDoneTaskWithPendingMerge(app);
+      await setTask(app, taskId, { title: "Add a thing", prTitle: "feat: add a thing" });
       mockGetPullRequestByNumber.mockResolvedValue(
         mockPr({ mergeableState: "unstable", title: "Add a thing" }),
       );
@@ -362,19 +330,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       expect(finalRow.mergeRequestedAt).not.toBeNull();
     });
 
-    it("backs off and retries on a real conflict ('dirty') rather than giving up", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
-
-      await reconcileTasks(app);
-
-      expect(mockMergePullRequest).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.mergeRequestedAt).not.toBeNull();
-      expect(row.mergeError).toContain("Conflicts with main");
-    });
-
     describe("auto-rebase on a real conflict (#758)", () => {
       // Mirrors createDoneTaskWithPendingMerge above, plus the fields
       // attemptAutoRebase needs: branchName/agentCommand (a claimed task
@@ -385,7 +340,11 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       async function createDoneTaskWithConflict(
         app: TestApp,
         overrides: Partial<{
-          autoApprove: boolean;
+          autoApprove: boolean | null;
+          withSession: boolean;
+          projectName: string;
+          title: string;
+          worktreePath: string;
           branchName: string | null;
           agentCommand: string | null;
           rebaseAttempts: number;
@@ -393,23 +352,36 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
           sessionId: number | null;
         }> = {},
       ) {
-        const { autoApprove = true, ...taskOverrides } = overrides;
+        // autoApprove: null leaves the project's default alone (no PATCH);
+        // withSession spawns the task's worker session first.
+        const {
+          autoApprove = true,
+          withSession = false,
+          projectName = `p-rebase-${Math.random()}`,
+          ...taskOverrides
+        } = overrides;
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
-          payload: {
-            allowDuplicate: true,
-            createDir: true,
-            name: `p-rebase-${Math.random()}`,
-            cwd: "/tmp",
-          },
+          payload: { allowDuplicate: true, createDir: true, name: projectName, cwd: "/tmp" },
         });
         const projectId = project.json().id;
-        await app.inject({
-          method: "PATCH",
-          url: `/api/projects/${projectId}`,
-          payload: { autoApprove },
-        });
+        if (autoApprove !== null) {
+          await app.inject({
+            method: "PATCH",
+            url: `/api/projects/${projectId}`,
+            payload: { autoApprove },
+          });
+        }
+        let sessionId: number | undefined;
+        if (withSession) {
+          const session = await app.inject({
+            method: "POST",
+            url: "/api/sessions",
+            payload: { projectId, command: "bash" },
+          });
+          sessionId = session.json().id as number;
+        }
         const [row] = app.db
           .insert(tasks)
           .values({
@@ -423,12 +395,16 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
             mergeRequestedAt: new Date(),
             branchName: "mullion/task-x",
             agentCommand: "claude",
+            ...(sessionId === undefined ? {} : { sessionId }),
             ...taskOverrides,
           })
           .returning()
           .all();
-        return { taskId: row.id, projectId };
+        return { taskId: row.id, projectId, sessionId: sessionId as number };
       }
+
+      const sessionRow = (app: TestApp, id: number) =>
+        app.db.select().from(sessions).where(eq(sessions.id, id)).all()[0];
 
       it("spawns an auto-rebase worker when autoApprove is on", async () => {
         const app = await openApp();
@@ -527,48 +503,11 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       // process might still be writing to.
       it("terminates a stale attempt's still-active session before clearing its worktree and retrying", async () => {
         const app = await openApp();
-        const project = await app.inject({
-          method: "POST",
-          url: "/api/projects",
-          payload: {
-            allowDuplicate: true,
-            createDir: true,
-            name: `p-rebase-${Math.random()}`,
-            cwd: "/tmp",
-          },
+        const { taskId, sessionId: staleSessionId } = await createDoneTaskWithConflict(app, {
+          withSession: true,
+          rebaseAttempts: 1,
+          rebaseStartedAt: new Date(Date.now() - 31 * 60_000),
         });
-        const projectId = project.json().id;
-        await app.inject({
-          method: "PATCH",
-          url: `/api/projects/${projectId}`,
-          payload: { autoApprove: true },
-        });
-        const session = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId, command: "bash" },
-        });
-        const staleSessionId = session.json().id as number;
-        const [row] = app.db
-          .insert(tasks)
-          .values({
-            projectId,
-            title: "conflicted",
-            status: "done",
-            claimedAt: new Date(),
-            completedAt: new Date(),
-            prNumber: 9,
-            prUrl: "https://github.com/o/r/pull/9",
-            mergeRequestedAt: new Date(),
-            branchName: "mullion/task-x",
-            agentCommand: "claude",
-            sessionId: staleSessionId,
-            rebaseAttempts: 1,
-            rebaseStartedAt: new Date(Date.now() - 31 * 60_000),
-          })
-          .returning()
-          .all();
-        const taskId = row.id;
         mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
         mockResumeTaskWorktree.mockResolvedValue({
           path: "/tmp/.mullion-worktrees/mullion-task-x",
@@ -577,11 +516,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
 
         await reconcileTasks(app);
 
-        const staleSession = app.db
-          .select()
-          .from(sessions)
-          .where(eq(sessions.id, staleSessionId))
-          .all()[0];
+        const staleSession = sessionRow(app, staleSessionId);
         expect(staleSession.status).toBe("killed");
         expect(mockResumeTaskWorktree).toHaveBeenCalledWith("/tmp", "mullion/task-x");
         const updatedRow = await getTask(app, taskId);
@@ -640,59 +575,18 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
 
       it("gives up without terminating a stale attempt's still-active session, once attempts are exhausted", async () => {
         const app = await openApp();
-        const project = await app.inject({
-          method: "POST",
-          url: "/api/projects",
-          payload: {
-            allowDuplicate: true,
-            createDir: true,
-            name: `p-rebase-${Math.random()}`,
-            cwd: "/tmp",
-          },
+        const { taskId, sessionId: staleSessionId } = await createDoneTaskWithConflict(app, {
+          withSession: true,
+          rebaseAttempts: 2,
+          rebaseStartedAt: new Date(Date.now() - 31 * 60_000),
         });
-        const projectId = project.json().id;
-        await app.inject({
-          method: "PATCH",
-          url: `/api/projects/${projectId}`,
-          payload: { autoApprove: true },
-        });
-        const session = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId, command: "bash" },
-        });
-        const staleSessionId = session.json().id as number;
-        const [row] = app.db
-          .insert(tasks)
-          .values({
-            projectId,
-            title: "conflicted",
-            status: "done",
-            claimedAt: new Date(),
-            completedAt: new Date(),
-            prNumber: 9,
-            prUrl: "https://github.com/o/r/pull/9",
-            mergeRequestedAt: new Date(),
-            branchName: "mullion/task-x",
-            agentCommand: "claude",
-            sessionId: staleSessionId,
-            rebaseAttempts: 2,
-            rebaseStartedAt: new Date(Date.now() - 31 * 60_000),
-          })
-          .returning()
-          .all();
-        const taskId = row.id;
         mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
 
         await reconcileTasks(app);
 
         expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
         expect(mockRemoveWorktree).not.toHaveBeenCalled();
-        const staleSession = app.db
-          .select()
-          .from(sessions)
-          .where(eq(sessions.id, staleSessionId))
-          .all()[0];
+        const staleSession = sessionRow(app, staleSessionId);
         expect(staleSession.status).toBe("active");
         const updatedRow = await getTask(app, taskId);
         expect(updatedRow.rebaseAttempts).toBe(2);
@@ -727,44 +621,15 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       // otherwise has zero coverage for.
       it("cleans up the worktree/session and clears rebaseStartedAt on a successful merge, but preserves rebaseAttempts", async () => {
         const app = await openApp();
-        const session = await app.inject({
-          method: "POST",
-          url: "/api/projects",
-          payload: {
-            allowDuplicate: true,
-            createDir: true,
-            name: `p-rebase-merge-${Math.random()}`,
-            cwd: "/tmp",
-          },
+        const { taskId, sessionId } = await createDoneTaskWithConflict(app, {
+          autoApprove: null,
+          withSession: true,
+          projectName: `p-rebase-merge-${Math.random()}`,
+          title: "was-conflicted",
+          worktreePath: "/tmp/.mullion-worktrees/mullion-task-x",
+          rebaseAttempts: 1,
+          rebaseStartedAt: new Date(),
         });
-        const projectId = session.json().id;
-        const workerSession = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId, command: "bash" },
-        });
-        const sessionId = workerSession.json().id as number;
-        const [row] = app.db
-          .insert(tasks)
-          .values({
-            projectId,
-            title: "was-conflicted",
-            status: "done",
-            claimedAt: new Date(),
-            completedAt: new Date(),
-            prNumber: 9,
-            prUrl: "https://github.com/o/r/pull/9",
-            mergeRequestedAt: new Date(),
-            branchName: "mullion/task-x",
-            agentCommand: "claude",
-            sessionId,
-            worktreePath: "/tmp/.mullion-worktrees/mullion-task-x",
-            rebaseAttempts: 1,
-            rebaseStartedAt: new Date(),
-          })
-          .returning()
-          .all();
-        const taskId = row.id;
         mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
         mockMergePullRequest.mockResolvedValue({ merged: true, sha: "sha-merged" });
         mockDeleteRemoteBranch.mockResolvedValue(undefined);
@@ -777,26 +642,9 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         // The lifetime counter — never reset, unlike everything else
         // clearMergeState clears.
         expect(updatedRow.rebaseAttempts).toBe(1);
-        const finalSession = app.db
-          .select()
-          .from(sessions)
-          .where(eq(sessions.id, sessionId))
-          .all()[0];
+        const finalSession = sessionRow(app, sessionId);
         expect(finalSession.status).toBe("killed");
       });
-    });
-
-    it("backs off and retries when a required check is blocked", async () => {
-      const app = await openApp();
-      const { taskId } = await createDoneTaskWithPendingMerge(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-
-      await reconcileTasks(app);
-
-      expect(mockMergePullRequest).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.mergeRequestedAt).not.toBeNull();
-      expect(row.mergeError).toContain("Required checks");
     });
   });
 });

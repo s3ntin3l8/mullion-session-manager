@@ -5,7 +5,13 @@ import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { EventEmitter } from "node:events";
+import {
+  ciRun,
+  fakeInfo,
+  mockChildProcessFactory,
+  mockNodePtyFactory,
+  mockPr,
+} from "../helpers/task-reconciler-harness.js";
 
 const {
   mockResolveRepoRef,
@@ -78,30 +84,8 @@ vi.mock("../../src/services/task-promote.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   promoteTaskToPR: mockPromoteTaskToPR,
 }));
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => mockNodePtyFactory());
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
@@ -136,32 +120,7 @@ const OWN_THREAD = {
 };
 
 // The fields of a live session's info the reconciler reads; only the turn end matters here.
-function finishedInfo() {
-  return {
-    activity: "idle",
-    attention: false,
-    attentionKind: null,
-    permissionState: "idle",
-    planState: "idle",
-    gateState: "idle",
-    gatePrompt: null,
-    promoteState: "idle",
-    promoteSummary: null,
-    elicitationState: "idle",
-    elicitationServer: null,
-    questionState: "idle",
-    questionHeader: null,
-    errorState: "idle",
-    errorDetail: null,
-    endedReason: null,
-    exitCode: null,
-    compactState: "idle",
-    subagentCount: 0,
-    lastTurnEndedAt: Date.now(),
-    workFinishedAt: Date.now(),
-    outstandingBackgroundTasks: [],
-  };
-}
+const finishedInfo = () => fakeInfo({ lastTurnEndedAt: Date.now(), workFinishedAt: Date.now() });
 
 describe("a review post lost to a transient GitHub failure (#2749)", () => {
   beforeAll(() => {
@@ -177,7 +136,10 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     delete process.env.MULLION_TASK_MASTER_ENABLED;
   });
 
-  afterEach(() => {
+  // Each test's app, closed here rather than at the end of its body.
+  const apps: Array<{ close: () => Promise<unknown> }> = [];
+  afterEach(async () => {
+    await Promise.all(apps.splice(0).map((a) => a.close()));
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -193,35 +155,14 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     mockResolveGitHubToken.mockResolvedValue("tok");
     mockResolveReviewerToken.mockResolvedValue("reviewer_tok");
     mockResolveMullionReviewLogins.mockResolvedValue(new Set(["mullion-reviewer[bot]"]));
-    mockGetPullRequestByNumber.mockResolvedValue({
-      number: 9,
-      htmlUrl: "https://github.com/o/r/pull/9",
-      nodeId: "PR_node9",
-      draft: false,
-      headSha: "sha-head",
-      headRef: "mullion/task-x",
-      baseRef: "main",
-      title: "feat: do the thing",
-      state: "open",
-      merged: false,
-      mergeable: true,
-      mergeableState: "clean",
-    });
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr());
     mockCreatePullRequestReview.mockReset().mockResolvedValue({ id: 1, htmlUrl: "https://x" });
     mockListPullRequestReviews.mockReset().mockResolvedValue([]);
     mockFetchPullRequestReviewThreads
       .mockReset()
       .mockResolvedValue({ viewerLogin: "mullion-bot[bot]", threads: [], truncated: false });
     mockResolveReviewThread.mockReset().mockResolvedValue(undefined);
-    mockFetchRunsForHead.mockResolvedValue([
-      {
-        name: "CI",
-        status: "completed",
-        conclusion: "success",
-        htmlUrl: "https://x/1",
-        headSha: "sha-head",
-      },
-    ]);
+    mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
     mockFetchCheckRunsForHead
       .mockReset()
       .mockResolvedValue([{ name: "CI / test", conclusion: "success" }]);
@@ -232,6 +173,7 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     });
 
     const app = await buildApp();
+    apps.push(app);
     // One sqlite file serves the whole file and reconcileTasks sweeps every
     // task in it: without this a sibling test's leftover task (with its own
     // review-post marker) adds posts to this test's mocks, which made the
@@ -282,7 +224,9 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
       JSON.stringify({ verdict: "clean", summary: "All good." }),
     );
     const read = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
-    return { app, task, read };
+    const set = (values: Partial<typeof tasks.$inferInsert>) =>
+      app.db.update(tasks).set(values).where(eq(tasks.id, task.id)).run();
+    return { app, task, read, set };
   }
 
   it("retries the post with backoff until it lands, and holds auto-approve until then", async () => {
@@ -324,7 +268,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     row = read();
     expect(row.reviewPostPending).toBeNull();
     expect(row.status).toBe("done");
-    await app.close();
   });
 
   it("does not post again when the first post landed but its response was lost", async () => {
@@ -343,7 +286,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
 
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
     expect(read().reviewPostPending).toBeNull();
-    await app.close();
   });
 
   it("keeps the marker on a 5xx on the initial post, records no sync error, and retries", async () => {
@@ -366,7 +308,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     row = read();
     expect(row.reviewPostPending).toBeNull();
     expect(row.status).toBe("done");
-    await app.close();
   });
 
   it("the initial post does not look for an earlier review; the retry finds it by its hidden marker", async () => {
@@ -390,7 +331,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(mockListPullRequestReviews).toHaveBeenCalled();
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
     expect(read().reviewPostPending).toBeNull();
-    await app.close();
   });
 
   it("clears the marker and records githubSyncError on a permanent failure, without retrying", async () => {
@@ -415,11 +355,10 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
     expect(read().status).toBe("reviewing");
     expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
-    await app.close();
   });
 
   it("a permanent failure on a non-approving verdict clears the marker and holds nothing", async () => {
-    const { app, task, read } = await setup("p-post-permanent-nonapproving");
+    const { app, read, set } = await setup("p-post-permanent-nonapproving");
     const marker = JSON.stringify({
       key: "1-1",
       body: "<!-- mullion-review-post:1-1 -->\nbody",
@@ -427,15 +366,11 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
       posted: false,
       createdAt: Date.now(),
     });
-    app.db
-      .update(tasks)
-      .set({
-        lastReviewVerdict: "changes-requested",
-        reviewPostPending: marker,
-        reviewSessionId: null,
-      })
-      .where(eq(tasks.id, task.id))
-      .run();
+    set({
+      lastReviewVerdict: "changes-requested",
+      reviewPostPending: marker,
+      reviewSessionId: null,
+    });
     mockCreatePullRequestReview.mockRejectedValue(new GitHubApiError("Not Found", 404));
 
     await reconcileTasks(app);
@@ -446,16 +381,11 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(row.needsHumanReason).toBeNull();
     expect(holdsForReviewPost(row)).toBe(false);
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
-    await app.close();
   });
 
   it("a new review round's ingest clears a standing review-post-failed reason", async () => {
-    const { app, task, read } = await setup("p-post-ingest-clears");
-    app.db
-      .update(tasks)
-      .set({ needsHumanReason: "review-post-failed" })
-      .where(eq(tasks.id, task.id))
-      .run();
+    const { app, read, set } = await setup("p-post-ingest-clears");
+    set({ needsHumanReason: "review-post-failed" });
     // Keep approveTask out of it: it also clears the reason, which would mask the ingest.
     mockPromoteTaskToPR.mockResolvedValue({ ok: false, reason: "push-failed", detail: "nope" });
 
@@ -463,70 +393,54 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
 
     expect(read().lastReviewVerdict).toBe("approved");
     expect(read().needsHumanReason).toBeNull();
-    await app.close();
   });
 
   it("does not merge an approved done task after its review post failed permanently", async () => {
-    const { app, task, read } = await setup("p-post-permanent-merge");
-    app.db
-      .update(tasks)
-      .set({
-        status: "done",
-        mergeRequestedAt: new Date(),
-        lastReviewVerdict: "approved",
-        needsHumanReason: "review-post-failed",
-        reviewPostPending: null,
-        reviewSessionId: null,
-      })
-      .where(eq(tasks.id, task.id))
-      .run();
+    const { app, read, set } = await setup("p-post-permanent-merge");
+    set({
+      status: "done",
+      mergeRequestedAt: new Date(),
+      lastReviewVerdict: "approved",
+      needsHumanReason: "review-post-failed",
+      reviewPostPending: null,
+      reviewSessionId: null,
+    });
 
     vi.useFakeTimers({ toFake: ["Date"] });
     await reconcileTasks(app);
     expect(mockMergePullRequest).not.toHaveBeenCalled();
     expect(read().needsHumanReason).toBe("review-post-failed");
-    await app.close();
   });
 
   it("merges once a human has cleared the review-post-failed hold", async () => {
-    const { app, task, read } = await setup("p-post-permanent-human");
-    app.db
-      .update(tasks)
-      .set({
-        status: "done",
-        mergeRequestedAt: new Date(),
-        lastReviewVerdict: "approved",
-        needsHumanReason: "review-post-failed",
-        reviewPostPending: null,
-        reviewSessionId: null,
-      })
-      .where(eq(tasks.id, task.id))
-      .run();
+    const { app, read, set } = await setup("p-post-permanent-human");
+    set({
+      status: "done",
+      mergeRequestedAt: new Date(),
+      lastReviewVerdict: "approved",
+      needsHumanReason: "review-post-failed",
+      reviewPostPending: null,
+      reviewSessionId: null,
+    });
     vi.useFakeTimers({ toFake: ["Date"] });
     await reconcileTasks(app);
     expect(mockMergePullRequest).not.toHaveBeenCalled();
 
     // What approveTask / POST /merge do when a human acts.
-    app.db.update(tasks).set({ needsHumanReason: null }).where(eq(tasks.id, task.id)).run();
+    set({ needsHumanReason: null });
     vi.setSystemTime(Date.now() + 3_600_000);
     await reconcileTasks(app);
     expect(read().needsHumanReason).toBeNull();
     expect(mockMergePullRequest).toHaveBeenCalled();
-    await app.close();
   });
 
   it("POST /api/tasks/:id/merge clears the review-post-failed hold", async () => {
-    const { app, task, read } = await setup("p-post-permanent-route");
-    app.db
-      .update(tasks)
-      .set({ status: "done", needsHumanReason: "review-post-failed", reviewPostPending: null })
-      .where(eq(tasks.id, task.id))
-      .run();
+    const { app, task, read, set } = await setup("p-post-permanent-route");
+    set({ status: "done", needsHumanReason: "review-post-failed", reviewPostPending: null });
     const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/merge` });
     expect(res.statusCode).toBe(200);
     expect(read().needsHumanReason).toBeNull();
     expect(read().mergeRequestedAt).not.toBeNull();
-    await app.close();
   });
 
   it("retries a rate-limited own-thread resolution without re-posting the review", async () => {
@@ -551,7 +465,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(mockResolveReviewThread).toHaveBeenCalledWith("tok", "thread-own");
     row = read();
     expect(row.reviewPostPending).toBeNull();
-    await app.close();
   });
 
   it("retries when the repo ref cannot be resolved because the host is unreachable", async () => {
@@ -574,11 +487,10 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     await reconcileTasks(app);
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
     expect(read().reviewPostPending).toBeNull();
-    await app.close();
   });
 
   it("does not merge an approved done task while its review post is pending", async () => {
-    const { app, task, read } = await setup("p-post-merge");
+    const { app, read, set } = await setup("p-post-merge");
     const marker = JSON.stringify({
       key: "1-1",
       body: "<!-- mullion-review-post:1-1 -->\nbody",
@@ -586,17 +498,13 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
       posted: false,
       createdAt: Date.now(),
     });
-    app.db
-      .update(tasks)
-      .set({
-        status: "done",
-        mergeRequestedAt: new Date(),
-        lastReviewVerdict: "approved",
-        reviewPostPending: marker,
-        reviewSessionId: null,
-      })
-      .where(eq(tasks.id, task.id))
-      .run();
+    set({
+      status: "done",
+      mergeRequestedAt: new Date(),
+      lastReviewVerdict: "approved",
+      reviewPostPending: marker,
+      reviewSessionId: null,
+    });
     mockCreatePullRequestReview.mockRejectedValue(rateLimit());
 
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -610,11 +518,10 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(read().reviewPostPending).toBeNull();
     await reconcileTasks(app);
     expect(mockMergePullRequest).toHaveBeenCalled();
-    await app.close();
   });
 
   it("gives up on a marker older than a day, and drops one the task no longer owes", async () => {
-    const { app, task, read } = await setup("p-post-expiry");
+    const { app, read, set } = await setup("p-post-expiry");
     mockCreatePullRequestReview.mockRejectedValue(rateLimit());
 
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -630,14 +537,9 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(holdsForReviewPost(row)).toBe(true);
     expect(row.githubSyncError).toContain("Gave up posting");
 
-    app.db
-      .update(tasks)
-      .set({ status: "failed", reviewPostPending: JSON.stringify({ key: "k", body: "b" }) })
-      .where(eq(tasks.id, task.id))
-      .run();
+    set({ status: "failed", reviewPostPending: JSON.stringify({ key: "k", body: "b" }) });
     await reconcileTasks(app);
     expect(read().reviewPostPending).toBeNull();
-    await app.close();
   });
 
   function seedMarker(
@@ -676,7 +578,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(holdsForReviewPost(row)).toBe(false);
     expect(row.githubSyncError).toContain("review itself posted");
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-    await app.close();
   });
 
   it.each(["reviewing", "claimed", "in_progress"] as const)(
@@ -699,30 +600,24 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
       expect(row.needsHumanReason).not.toBe("review-post-failed");
       expect(holdsForReviewPost(row)).toBe(false);
       expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-      await app.close();
     },
   );
 
   it.each(["reviewing", "done"] as const)(
     "drops the terminal failed marker on a %s task whose PR already merged",
     async (status) => {
-      const { app, task, read } = await setup(`p-post-merged-terminal-${status}`);
-      app.db
-        .update(tasks)
-        .set({
-          status,
-          mergedAt: new Date(),
-          needsHumanReason: null,
-          reviewPostPending: "review-post-failed",
-          reviewSessionId: null,
-        })
-        .where(eq(tasks.id, task.id))
-        .run();
+      const { app, read, set } = await setup(`p-post-merged-terminal-${status}`);
+      set({
+        status,
+        mergedAt: new Date(),
+        needsHumanReason: null,
+        reviewPostPending: "review-post-failed",
+        reviewSessionId: null,
+      });
 
       await reconcileTasks(app);
 
       expect(read().reviewPostPending).toBeNull();
-      await app.close();
     },
   );
 
@@ -736,7 +631,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     const sent = mockCreatePullRequestReview.mock.calls[0]?.[4] as { commitId: string };
     expect(sent.commitId).toBe("sha-reviewed");
     expect(read().reviewPostPending).toBeNull();
-    await app.close();
   });
 
   it("drops a retried review whose task left review and whose PR head moved, posting nothing", async () => {
@@ -749,7 +643,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     const row = read();
     expect(row.reviewPostPending).toBe("review-post-failed");
     expect(row.githubSyncError).toContain("head moved");
-    await app.close();
   });
 
   it("holds a done, unmerged task whose approving review was dropped as stale: not merged", async () => {
@@ -767,7 +660,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(read().reviewPostPending).toBe("review-post-failed");
     expect(read().needsHumanReason).toBe("review-post-failed");
     expect(mockMergePullRequest).not.toHaveBeenCalled();
-    await app.close();
   });
 
   it("a permanent post failure keeps a different needs-human reason", async () => {
@@ -782,13 +674,12 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(read().needsHumanReason).toBe("cap");
     expect(holdsForReviewPost(read())).toBe(true);
     expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
-    await app.close();
   });
 
   for (const reason of ["cap", "rebase-exhausted", "blocked-threads"] as const) {
     it(`a permanent failure on a task carrying ${reason} is neither auto-approved nor merged`, async () => {
-      const { app, task, read } = await setup(`p-post-hold-${reason}`);
-      app.db.update(tasks).set({ needsHumanReason: reason }).where(eq(tasks.id, task.id)).run();
+      const { app, read, set } = await setup(`p-post-hold-${reason}`);
+      set({ needsHumanReason: reason });
       mockCreatePullRequestReview.mockRejectedValue(new GitHubApiError("Not Found", 404));
 
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -802,26 +693,17 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
       expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
 
       // The same task after a human approved it elsewhere (done, merge requested).
-      app.db
-        .update(tasks)
-        .set({ status: "done", mergeRequestedAt: new Date(), reviewSessionId: null })
-        .where(eq(tasks.id, task.id))
-        .run();
+      set({ status: "done", mergeRequestedAt: new Date(), reviewSessionId: null });
       vi.setSystemTime(Date.now() + 2 * 3_600_000);
       await reconcileTasks(app);
       expect(mockMergePullRequest).not.toHaveBeenCalled();
       expect(read().reviewPostPending).toBe("review-post-failed");
-      await app.close();
     });
   }
 
   it("the next round's ingest rewrites a standing failed marker", async () => {
-    const { app, task, read } = await setup("p-post-ingest-rewrites");
-    app.db
-      .update(tasks)
-      .set({ reviewPostPending: "review-post-failed" })
-      .where(eq(tasks.id, task.id))
-      .run();
+    const { app, read, set } = await setup("p-post-ingest-rewrites");
+    set({ reviewPostPending: "review-post-failed" });
     // The new round's post is lost transiently, so its pending record is what remains.
     mockCreatePullRequestReview.mockRejectedValueOnce(rateLimit());
 
@@ -833,12 +715,7 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(raw).not.toBe("review-post-failed");
     expect(JSON.parse(raw!).verdict).toBe("approved");
     // The DB is shared across this file: leave no retryable post for later tests.
-    app.db
-      .update(tasks)
-      .set({ status: "failed", reviewPostPending: null })
-      .where(eq(tasks.id, task.id))
-      .run();
-    await app.close();
+    set({ status: "failed", reviewPostPending: null });
   });
 
   // Reject, retry and claim clear needsHumanReason but not the marker; the sweep
@@ -846,76 +723,57 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
   it.each(["in_progress", "claimed", "failed"] as const)(
     "a task a human sent to %s has the failed marker dropped by the next sweep",
     async (status) => {
-      const { app, task, read } = await setup(`p-post-exit-${status}`);
-      app.db
-        .update(tasks)
-        .set({
-          status,
-          needsHumanReason: null,
-          reviewPostPending: "review-post-failed",
-          reviewSessionId: null,
-        })
-        .where(eq(tasks.id, task.id))
-        .run();
+      const { app, read, set } = await setup(`p-post-exit-${status}`);
+      set({
+        status,
+        needsHumanReason: null,
+        reviewPostPending: "review-post-failed",
+        reviewSessionId: null,
+      });
       await reconcileTasks(app);
       expect(read().reviewPostPending).toBeNull();
-      await app.close();
     },
   );
 
   it("keeps the failed marker while the task is still in review or approved and unmerged", async () => {
     for (const status of ["reviewing", "done"] as const) {
-      const { app, task, read } = await setup(`p-post-keep-${status}`);
-      app.db
-        .update(tasks)
-        .set({
-          status,
-          needsHumanReason: "review-post-failed",
-          reviewPostPending: "review-post-failed",
-          lastReviewVerdict: "approved",
-          reviewSessionId: null,
-        })
-        .where(eq(tasks.id, task.id))
-        .run();
+      const { app, read, set } = await setup(`p-post-keep-${status}`);
+      set({
+        status,
+        needsHumanReason: "review-post-failed",
+        reviewPostPending: "review-post-failed",
+        lastReviewVerdict: "approved",
+        reviewSessionId: null,
+      });
       await reconcileTasks(app);
       expect(read().reviewPostPending).toBe("review-post-failed");
-      await app.close();
+      await apps.pop()?.close();
     }
   });
 
   it("POST /merge on a task holding cap plus a failed post releases the post hold", async () => {
-    const { app, task, read } = await setup("p-post-route-cap");
-    app.db
-      .update(tasks)
-      .set({
-        status: "done",
-        needsHumanReason: "cap",
-        reviewPostPending: "review-post-failed",
-        lastReviewVerdict: "approved",
-      })
-      .where(eq(tasks.id, task.id))
-      .run();
+    const { app, task, read, set } = await setup("p-post-route-cap");
+    set({
+      status: "done",
+      needsHumanReason: "cap",
+      reviewPostPending: "review-post-failed",
+      lastReviewVerdict: "approved",
+    });
     const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/merge` });
     expect(res.statusCode).toBe(200);
     expect(read().reviewPostPending).toBeNull();
     expect(holdsForReviewPost(read())).toBe(false);
-    await app.close();
   });
 
   it("drops the failed marker once the task leaves review or its PR is merged", async () => {
-    const { app, task, read } = await setup("p-post-marker-drop");
-    app.db
-      .update(tasks)
-      .set({
-        status: "in_progress",
-        reviewPostPending: "review-post-failed",
-        reviewSessionId: null,
-      })
-      .where(eq(tasks.id, task.id))
-      .run();
+    const { app, read, set } = await setup("p-post-marker-drop");
+    set({
+      status: "in_progress",
+      reviewPostPending: "review-post-failed",
+      reviewSessionId: null,
+    });
     await reconcileTasks(app);
     expect(read().reviewPostPending).toBeNull();
-    await app.close();
   });
 
   it("still posts for a task that left review when the PR head is the reviewed one", async () => {
@@ -926,7 +784,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
 
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
     expect(read().reviewPostPending).toBeNull();
-    await app.close();
   });
 
   it("records the retry backoff once per failed attempt: 1m, 2m, 4m", async () => {
@@ -948,6 +805,5 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
       expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(calls);
     }
     expect(read().reviewPostPending).not.toBeNull();
-    await app.close();
   }, 60_000); // seven reconcile passes: ~17-22s against the 20s default; it timed out whenever the host was busy
 });

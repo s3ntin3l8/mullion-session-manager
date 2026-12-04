@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
   mockPushDeliveryFactory,
@@ -19,6 +20,7 @@ import {
   getTask,
   openApp,
   setTask,
+  mockSessionInfo,
 } from "../helpers/task-reconciler-harness.js";
 
 const mockPromptLiveTaskWorker = vi.fn(async () => "typed" as const);
@@ -48,6 +50,32 @@ const { eq } = await import("drizzle-orm");
 
 void reconcilerMocks;
 
+async function inProgressWorker() {
+  const app = await openApp();
+  return { app, ...(await createSessionAndTask(app, "in_progress")) };
+}
+
+function recordTransitions() {
+  const transitions: Array<{ taskId: number; to: string; via: string }> = [];
+  registerTaskTransitionListener((_app, p) => {
+    transitions.push({ taskId: p.taskId, to: p.to, via: p.via });
+  });
+  return transitions;
+}
+
+/** After the tick: still `status`, `nudgeCount` nudges, and no prompt typed. */
+async function expectNotNudged(app: TestApp, taskId: number, status: string, nudgeCount: number) {
+  const row = await getTask(app, taskId);
+  expect(row.status).toBe(status);
+  expect(row.nudgeCount).toBe(nudgeCount);
+  expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
+}
+
+/** One reconcile tick, then the task's row. */
+async function tick(app: TestApp, taskId: number) {
+  await reconcileTasks(app);
+  return getTask(app, taskId);
+}
 describe("reconcileTasks — stalled in-flight worker nudge & early fail", () => {
   setupReconcilerTestLifecycle("task-reconciler-stall-nudge");
 
@@ -57,40 +85,29 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
   });
 
   it("leaves a mid-turn worker alone when silent for under WORKER_STALL_MS", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: true,
-          lastActivityAt: Date.now() - (WORKER_STALL_MS - 60_000),
-        }),
-    } as never);
+    const { app, taskId } = await inProgressWorker();
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: true,
+      lastActivityAt: Date.now() - (WORKER_STALL_MS - 60_000),
+    }));
 
     await reconcileTasks(app);
 
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-    expect(row.nudgeCount).toBe(0);
-    expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
+    await expectNotNudged(app, taskId, "in_progress", 0);
   });
 
   it("nudges once when silent past WORKER_STALL_MS and waits during NUDGE_TURN_GRACE_MS", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
+    const { app, taskId } = await inProgressWorker();
     await setTask(app, taskId, { claimedAt: new Date(Date.now() - 60 * 60_000) });
 
     const silentSince = Date.now() - (WORKER_STALL_MS + 60_000);
     // PtyManager caps agentTurnInFlight at 15m, so by 45m+ of silence it is
     // false while lastTurnEndedAt remains null (or < claimedAt).
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: false,
-          lastTurnEndedAt: null,
-          lastActivityAt: silentSince,
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: false,
+      lastTurnEndedAt: null,
+      lastActivityAt: silentSince,
+    }));
 
     await reconcileTasks(app);
 
@@ -104,14 +121,11 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
     // Next tick within NUDGE_TURN_GRACE_MS must neither re-nudge nor fail, even
     // when the nudge's own TUI redraw bumped lastActivityAt right after typing.
     const nudgeEchoAt = row.lastStallNudgedAt!.getTime() + 1_000;
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: true,
-          lastTurnEndedAt: null,
-          lastActivityAt: nudgeEchoAt,
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: true,
+      lastTurnEndedAt: null,
+      lastActivityAt: nudgeEchoAt,
+    }));
     await reconcileTasks(app);
 
     row = await getTask(app, taskId);
@@ -163,10 +177,7 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
   it("fails the task with worker-stalled when still silent NUDGE_TURN_GRACE_MS after the nudge (including nudge echo)", async () => {
     const app = await openApp();
     const terminateSpy = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-    const transitions: Array<{ taskId: number; to: string; via: string }> = [];
-    registerTaskTransitionListener((_app, p) => {
-      transitions.push({ taskId: p.taskId, to: p.to, via: p.via });
-    });
+    const transitions = recordTransitions();
 
     const { taskId, sessionId } = await createSessionAndTask(app, "in_progress");
     const claimedAt = new Date(Date.now() - 70 * 60_000);
@@ -179,18 +190,13 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
       lastStallNudgedAt: nudgedAt,
     });
 
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: true,
-          lastTurnEndedAt: null,
-          lastActivityAt: nudgeEchoAt,
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: true,
+      lastTurnEndedAt: null,
+      lastActivityAt: nudgeEchoAt,
+    }));
 
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
+    const row = await tick(app, taskId);
     expect(row.status).toBe("failed");
     expect(row.failureReason).toMatch(/^worker stalled: no output for \d+ minutes$/);
     expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
@@ -202,8 +208,7 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
   });
 
   it("never nudges or fails a worker with an outstanding background task", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
+    const { app, taskId } = await inProgressWorker();
     const nudgedAt = new Date(Date.now() - (NUDGE_TURN_GRACE_MS + 60_000));
     await setTask(app, taskId, {
       claimedAt: new Date(Date.now() - 70 * 60_000),
@@ -212,76 +217,56 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
       lastStallNudgedAt: nudgedAt,
     });
 
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: false,
-          lastTurnEndedAt: null,
-          lastActivityAt: Date.now() - (WORKER_STALL_MS + NUDGE_TURN_GRACE_MS + 60_000),
-          outstandingBackgroundTasks: [
-            { id: "bg-1", kind: "shell", description: "make test", startedAt: Date.now() - 60_000 },
-          ],
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: false,
+      lastTurnEndedAt: null,
+      lastActivityAt: Date.now() - (WORKER_STALL_MS + NUDGE_TURN_GRACE_MS + 60_000),
+      outstandingBackgroundTasks: [
+        { id: "bg-1", kind: "shell", description: "make test", startedAt: Date.now() - 60_000 },
+      ],
+    }));
 
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
+    const row = await tick(app, taskId);
     expect(row.status).toBe("in_progress");
     expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
   });
 
   it("never nudges or fails a worker with active subagents (subagentCount > 0)", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
+    const { app, taskId } = await inProgressWorker();
     await setTask(app, taskId, { claimedAt: new Date(Date.now() - 70 * 60_000) });
 
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: false,
-          lastTurnEndedAt: null,
-          lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
-          subagentCount: 1,
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: false,
+      lastTurnEndedAt: null,
+      lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
+      subagentCount: 1,
+    }));
 
     await reconcileTasks(app);
 
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-    expect(row.nudgeCount).toBe(0);
-    expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
+    await expectNotNudged(app, taskId, "in_progress", 0);
   });
 
   it("never nudges or fails a worker in rate-limit grace", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
+    const { app, taskId } = await inProgressWorker();
     await setTask(app, taskId, {
       claimedAt: new Date(Date.now() - 70 * 60_000),
       lastRateLimitAt: new Date(Date.now() - 60_000),
     });
 
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: false,
-          lastTurnEndedAt: null,
-          lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: false,
+      lastTurnEndedAt: null,
+      lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
+    }));
 
     await reconcileTasks(app);
 
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-    expect(row.nudgeCount).toBe(0);
-    expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
+    await expectNotNudged(app, taskId, "in_progress", 0);
   });
 
   it("never fails a worker that produced output after the nudge", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
+    const { app, taskId } = await inProgressWorker();
     const nudgedAt = new Date(Date.now() - (NUDGE_TURN_GRACE_MS + 60_000));
     await setTask(app, taskId, {
       claimedAt: new Date(Date.now() - 70 * 60_000),
@@ -290,26 +275,19 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
       lastStallNudgedAt: nudgedAt,
     });
 
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: true,
-          lastTurnEndedAt: null,
-          lastActivityAt: Date.now() - 10_000,
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: true,
+      lastTurnEndedAt: null,
+      lastActivityAt: Date.now() - 10_000,
+    }));
 
     await reconcileTasks(app);
 
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-    expect(row.nudgeCount).toBe(1);
-    expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
+    await expectNotNudged(app, taskId, "in_progress", 1);
   });
 
   it("never nudges or fails a worker whose row transitioned to reviewing meanwhile", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
+    const { app, taskId } = await inProgressWorker();
     await setTask(app, taskId, { claimedAt: new Date(Date.now() - 60 * 60_000) });
 
     vi.spyOn(app.pty, "get").mockReturnValue({
@@ -326,15 +304,11 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
 
     await reconcileTasks(app);
 
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("reviewing");
-    expect(row.nudgeCount).toBe(0);
-    expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
+    await expectNotNudged(app, taskId, "reviewing", 0);
   });
 
   it("does not fail on a continuation nudge (lastStallNudgedAt null) before WORKER_STALL_MS", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
+    const { app, taskId } = await inProgressWorker();
     const nudgedAt = new Date(Date.now() - (NUDGE_TURN_GRACE_MS + 60_000));
     await setTask(app, taskId, {
       claimedAt: new Date(Date.now() - 70 * 60_000),
@@ -343,53 +317,37 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
       lastStallNudgedAt: null,
     });
 
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: true,
-          lastTurnEndedAt: null,
-          lastActivityAt: nudgedAt.getTime() + 1_000,
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: true,
+      lastTurnEndedAt: null,
+      lastActivityAt: nudgedAt.getTime() + 1_000,
+    }));
 
     await reconcileTasks(app);
 
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-    expect(row.nudgeCount).toBe(1);
-    expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
+    await expectNotNudged(app, taskId, "in_progress", 1);
   });
 
   it("ignores a worker whose turn already ended in this spell", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
+    const { app, taskId } = await inProgressWorker();
     const claimedAt = new Date(Date.now() - 70 * 60_000);
     await setTask(app, taskId, { claimedAt });
 
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: false,
-          lastTurnEndedAt: claimedAt.getTime() + 60_000,
-          lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: false,
+      lastTurnEndedAt: claimedAt.getTime() + 60_000,
+      lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
+    }));
 
     await reconcileTasks(app);
 
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("reviewing");
-    expect(row.nudgeCount).toBe(0);
-    expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
+    await expectNotNudged(app, taskId, "reviewing", 0);
   });
 
   it("fires only budget-exceeded (not worker-stalled) when both budget and stall are past due", async () => {
     const app = await openApp();
     vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-    const transitions: Array<{ taskId: number; to: string; via: string }> = [];
-    registerTaskTransitionListener((_app, p) => {
-      transitions.push({ taskId: p.taskId, to: p.to, via: p.via });
-    });
+    const transitions = recordTransitions();
 
     const { taskId } = await createSessionAndTask(app, "in_progress");
     const nudgedAt = new Date(Date.now() - (NUDGE_TURN_GRACE_MS + 60_000));
@@ -400,18 +358,13 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
       lastStallNudgedAt: nudgedAt,
     });
 
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: false,
-          lastTurnEndedAt: null,
-          lastActivityAt: Date.now() - (WORKER_STALL_MS + NUDGE_TURN_GRACE_MS + 60_000),
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: false,
+      lastTurnEndedAt: null,
+      lastActivityAt: Date.now() - (WORKER_STALL_MS + NUDGE_TURN_GRACE_MS + 60_000),
+    }));
 
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
+    const row = await tick(app, taskId);
     expect(row.status).toBe("failed");
     expect(row.failureReason).toContain("budget exceeded");
     expect(transitions.filter((t) => t.taskId === taskId)).toEqual([
@@ -420,8 +373,7 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
   });
 
   it("leaves the budget as backstop when MAX_WORKER_NUDGES was spent on continuation nudges (lastStallNudgedAt null)", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
+    const { app, taskId } = await inProgressWorker();
     await setTask(app, taskId, {
       claimedAt: new Date(Date.now() - 70 * 60_000),
       nudgeCount: MAX_WORKER_NUDGES,
@@ -429,30 +381,21 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
       lastStallNudgedAt: null,
     });
 
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: false,
-          lastTurnEndedAt: null,
-          lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: false,
+      lastTurnEndedAt: null,
+      lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
+    }));
 
     await reconcileTasks(app);
 
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-    expect(row.nudgeCount).toBe(MAX_WORKER_NUDGES);
-    expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
+    await expectNotNudged(app, taskId, "in_progress", MAX_WORKER_NUDGES);
   });
 
   it("fails early when MAX_WORKER_NUDGES is exhausted and a stall nudge already landed in this spell", async () => {
     const app = await openApp();
     vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-    const transitions: Array<{ taskId: number; to: string; via: string }> = [];
-    registerTaskTransitionListener((_app, p) => {
-      transitions.push({ taskId: p.taskId, to: p.to, via: p.via });
-    });
+    const transitions = recordTransitions();
 
     const { taskId } = await createSessionAndTask(app, "in_progress");
     const claimedAt = new Date(Date.now() - 105 * 60_000);
@@ -464,18 +407,13 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
       lastStallNudgedAt: stallNudgedAt,
     });
 
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () =>
-        fakeInfo({
-          agentTurnInFlight: false,
-          lastTurnEndedAt: null,
-          lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
-        }),
-    } as never);
+    mockSessionInfo(app, () => ({
+      agentTurnInFlight: false,
+      lastTurnEndedAt: null,
+      lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
+    }));
 
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
+    const row = await tick(app, taskId);
     expect(row.status).toBe("failed");
     expect(row.failureReason).toMatch(/^worker stalled: no output for \d+ minutes$/);
     expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();

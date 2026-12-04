@@ -77,6 +77,17 @@ const {
 
 describe("reconcileTasks — Hermes review agent (#2369)", () => {
   setupReconcilerTestLifecycle("task-reconciler-hermes-review");
+  const TWO_HOURS_AGO = () => new Date(Date.now() - 2 * 60 * 60 * 1000);
+  async function workerTask(
+    status: "claimed" | "in_progress",
+    info?: Parameters<typeof mockSessionInfo>[1],
+    claimedAt?: Date,
+  ) {
+    const app = await openApp();
+    const ids = await createSessionAndTask(app, status, claimedAt);
+    if (info) mockSessionInfo(app, info);
+    return { app, ...ids };
+  }
   describe("re-entering reviewing with an external reviewer's run (#2369)", () => {
     const priorRun = {
       reviewRunId: "run_prior",
@@ -86,8 +97,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
     } as const;
 
     it("clears the prior round's run, marker included, so the next round dispatches a fresh one", async () => {
-      const app = await openApp();
-      const { taskId } = await createSessionAndTask(app, "in_progress");
+      const { app, taskId } = await workerTask("in_progress");
       await setTask(app, taskId, priorRun);
       mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
@@ -104,8 +114,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
     });
 
     it("keeps the run when the task's approval is carried through the worker's return", async () => {
-      const app = await openApp();
-      const { taskId } = await createSessionAndTask(app, "in_progress");
+      const { app, taskId } = await workerTask("in_progress");
       await setTask(app, taskId, {
         ...priorRun,
         lastReviewVerdict: "approved-with-suggestions",
@@ -126,31 +135,6 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
     });
   });
 
-  it("leaves in_progress alone while the session is still actively working", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
-    mockSessionInfo(app, { activity: "working" });
-
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-  });
-
-  it("does not finish a task whose Stop hook fired but a background task is still outstanding", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
-    mockSessionInfo(app, () => ({
-      lastTurnEndedAt: Date.now(),
-      outstandingBackgroundTasks: ["bg-1"],
-    }));
-
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-  });
-
   // Issue #1735 — the reconciler's half of the turn-source rule.
   //
   // The gate opens on "the worker's WORK is done", which is
@@ -160,24 +144,28 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
   // longer advances the task to "reviewing" MID-LOOP, with the review
   // agent judging an incomplete diff in the same worktree the worker was
   // still writing.
-  it("does not advance a task whose work never finished", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
-    mockSessionInfo(app, { lastTurnEndedAt: null, workFinishedAt: null });
-
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-  });
-
-  it("does not advance a task whose turn ended but whose work did not", async () => {
+  it.each([
+    [
+      "leaves in_progress alone while the session is still actively working",
+      { activity: "working" },
+    ],
+    [
+      "does not finish a task whose Stop hook fired but a background task is still outstanding",
+      () => ({ lastTurnEndedAt: Date.now(), outstandingBackgroundTasks: ["bg-1"] }),
+    ],
+    [
+      "does not advance a task whose work never finished",
+      { lastTurnEndedAt: null, workFinishedAt: null },
+    ],
     // The mid-loop case: the turn ended (so lastTurnEndedAt is latched and
     // the session reads as `finished`), but the work did not — the agent
     // armed another wakeup and the session is about to be woken again.
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
-    mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now(), workFinishedAt: null }));
+    [
+      "does not advance a task whose turn ended but whose work did not",
+      () => ({ lastTurnEndedAt: Date.now(), workFinishedAt: null }),
+    ],
+  ] as const)("%s", async (_title, info) => {
+    const { app, taskId } = await workerTask("in_progress", info);
 
     await reconcileTasks(app);
 
@@ -186,9 +174,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
   });
 
   it("skips a task whose session already exited — that's #282's job, not this pass's", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "claimed");
-    mockSessionInfo(app, { endedReason: "crashed" });
+    const { app, taskId } = await workerTask("claimed", { endedReason: "crashed" });
     // Flip the underlying session row itself to "exited" (independent of
     // liveness info) so dbStatus feeds "exited" into deriveSessionStatus —
     // the exact case reconcileTasks must not race #282 on.
@@ -205,11 +191,12 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
   it("fails a task once its budget is exceeded and terminates its session", async () => {
     process.env.MULLION_TASK_BUDGET_MINUTES = "1";
     try {
-      const app = await openApp();
-      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-      const { taskId, sessionId } = await createSessionAndTask(app, "claimed", twoHoursAgo);
+      const { app, taskId, sessionId } = await workerTask(
+        "claimed",
+        { activity: "working" },
+        TWO_HOURS_AGO(),
+      );
       const terminateSpy = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      mockSessionInfo(app, { activity: "working" });
 
       await reconcileTasks(app);
 
@@ -223,8 +210,6 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       const { sessions } = await import("../../src/db/schema.js");
       const [sessionRow] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
       expect(sessionRow.status).toBe("killed");
-
-      await app.close();
     } finally {
       process.env.MULLION_TASK_BUDGET_MINUTES = "120";
     }
@@ -261,19 +246,15 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         url: "/api/settings",
         payload: { taskMaster: { budgetMinutes: -1 } },
       });
-      await app.close();
     }
   });
 
   it("cleans up the worktree once budget-failed (6.8/#283), but only when one was recorded", async () => {
     process.env.MULLION_TASK_BUDGET_MINUTES = "1";
     try {
-      const app = await openApp();
-      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-      const { taskId } = await createSessionAndTask(app, "claimed", twoHoursAgo);
+      const { app, taskId } = await workerTask("claimed", { activity: "working" }, TWO_HOURS_AGO());
       await setTask(app, taskId, { worktreePath: "/tmp/.mullion-worktrees/mullion-task-1" });
       vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      mockSessionInfo(app, { activity: "working" });
 
       const sessionBackendModule = await import("../../src/services/session-backend.js");
       const realResolveBackend = sessionBackendModule.resolveBackend;
@@ -301,7 +282,6 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       );
 
       resolveBackendSpy.mockRestore();
-      await app.close();
     } finally {
       process.env.MULLION_TASK_BUDGET_MINUTES = "120";
     }
@@ -310,17 +290,12 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
   it("never fails a task on budget when MULLION_TASK_BUDGET_MINUTES is 0 (unlimited)", async () => {
     process.env.MULLION_TASK_BUDGET_MINUTES = "0";
     try {
-      const app = await openApp();
-      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-      const { taskId } = await createSessionAndTask(app, "claimed", twoHoursAgo);
-      mockSessionInfo(app);
+      const { app, taskId } = await workerTask("claimed", {}, TWO_HOURS_AGO());
 
       await reconcileTasks(app);
 
       const row = await getTask(app, taskId);
       expect(row.status).toBe("claimed");
-
-      await app.close();
     } finally {
       process.env.MULLION_TASK_BUDGET_MINUTES = "120";
     }
@@ -337,8 +312,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
     // `info === undefined` guard exists for that case, mirroring
     // session-reconciler.ts's `alive === undefined` rule, but isn't
     // reachable through a local-only test setup like this one.)
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "claimed");
+    const { app, taskId } = await workerTask("claimed");
     vi.spyOn(app.pty, "get").mockReturnValue(undefined);
     vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("dead");
 
@@ -363,22 +337,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       mockStopHermesRun.mockReset();
       mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
       mockResolveGitHubToken.mockResolvedValue("tok");
-      mockGetPullRequestByNumber.mockResolvedValue({
-        number: 9,
-        htmlUrl: "https://x/pull/9",
-        nodeId: "n",
-        draft: true,
-        headSha: "sha1",
-      });
-      mockFetchRunsForHead.mockResolvedValue([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      prAt("sha1");
     });
 
     afterEach(() => {
@@ -434,11 +393,51 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
     }
 
     const cleanReply = JSON.stringify({ verdict: "clean", summary: "All good." });
+    const RUNNING = { status: "running", terminal: false, gone: false };
+    // The run has ended with this reply.
+    const replies = (reply: Record<string, unknown>) =>
+      mockPollTaskReview.mockResolvedValue({ ...reply, terminal: true, gone: false });
+    // The pull request now shows `headSha`, with green CI on it.
+    function prAt(headSha: string) {
+      mockGetPullRequestByNumber.mockResolvedValue({
+        number: 9,
+        htmlUrl: "https://x/pull/9",
+        nodeId: "n",
+        draft: true,
+        headSha,
+      });
+      mockFetchRunsForHead.mockResolvedValue([
+        { name: "CI", status: "completed", conclusion: "success", htmlUrl: "https://x/1", headSha },
+      ]);
+    }
+    const pushLands = () =>
+      mockOpenDraftPRForTask.mockResolvedValue({
+        ok: true,
+        prUrl: "https://x/pull/9",
+        prNumber: 9,
+      });
+    async function hermesTask(overrides: Partial<typeof tasks.$inferInsert> = {}) {
+      const app = await openApp();
+      return { app, taskId: await createHermesTask(app, overrides) };
+    }
+    async function dispatched(overrides: Partial<typeof tasks.$inferInsert> = {}) {
+      const app = await openApp();
+      return { app, taskId: await createDispatchedTask(app, overrides) };
+    }
+    // Reviewed by a review session rather than a Hermes run.
+    async function reviewedBySession(app: TestApp, taskId: number) {
+      const task = await getTask(app, taskId);
+      const session = await app.inject({
+        method: "POST",
+        url: "/api/sessions",
+        payload: { projectId: task.projectId, command: "bash" },
+      });
+      await setTask(app, taskId, { reviewSessionId: session.json().id as number });
+    }
 
     describe("dispatch", () => {
       it("starts one run for a reviewing task and records the run, not a session", async () => {
-        const app = await openApp();
-        const taskId = await createHermesTask(app);
+        const { app, taskId } = await hermesTask();
 
         await reconcileTasks(app);
 
@@ -455,7 +454,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         expect(call.prompt).toContain("sha1");
 
         // The run now exists: a later tick does not dispatch another.
-        mockPollTaskReview.mockResolvedValue({ status: "running", terminal: false, gone: false });
+        mockPollTaskReview.mockResolvedValue(RUNNING);
         await reconcileTasks(app);
         expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
       });
@@ -464,7 +463,13 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         // Each test uses its own tip: the hold's state is process-local and
         // task ids restart at 1 with every fresh test database.
         const BRANCH = "mullion/task-held";
-        const heldTask = (app: TestApp) => createHermesTask(app, { branchName: BRANCH });
+        const heldTask = () => hermesTask({ branchName: BRANCH });
+        const pushNeedsWorkflowApproval = () =>
+          mockOpenDraftPRForTask.mockResolvedValue({
+            ok: false,
+            reason: "workflow-approval-required",
+            detail: "approve the workflow change to push it",
+          });
         const pinTip = (
           tip: string | null,
           relation: "ahead" | "behind" | "diverged" | "unknown",
@@ -496,14 +501,9 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         });
 
         it("holds the review and retries the push instead of reviewing the old head", async () => {
-          const app = await openApp();
-          const taskId = await heldTask(app);
+          const { app, taskId } = await heldTask();
           pinTip("tip-gated", "ahead");
-          mockOpenDraftPRForTask.mockResolvedValue({
-            ok: false,
-            reason: "workflow-approval-required",
-            detail: "approve the workflow change to push it",
-          });
+          pushNeedsWorkflowApproval();
 
           await reconcileTasks(app);
 
@@ -515,14 +515,9 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         });
 
         it("keeps holding for a human's workflow approval however many pushes it is refused", async () => {
-          const app = await openApp();
-          const taskId = await heldTask(app);
+          const { app, taskId } = await heldTask();
           pinTip("tip-gated-long", "ahead");
-          mockOpenDraftPRForTask.mockResolvedValue({
-            ok: false,
-            reason: "workflow-approval-required",
-            detail: "approve the workflow change to push it",
-          });
+          pushNeedsWorkflowApproval();
 
           for (let i = 0; i < 6; i++) {
             resetDraftPrRetryBackoff(taskId);
@@ -534,14 +529,9 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         });
 
         it("retries a same-tree amend and dispatches once the pull request carries the tip", async () => {
-          const app = await openApp();
-          const taskId = await heldTask(app);
+          const { app, taskId } = await heldTask();
           pinTip("sha2", "diverged", "tree-a");
-          mockOpenDraftPRForTask.mockResolvedValue({
-            ok: true,
-            prUrl: "https://x/pull/9",
-            prNumber: 9,
-          });
+          pushLands();
 
           await reconcileTasks(app);
           expect(mockDispatchTaskReview).not.toHaveBeenCalled();
@@ -554,22 +544,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
 
           // The push landed: the PR now shows the branch tip.
-          mockGetPullRequestByNumber.mockResolvedValue({
-            number: 9,
-            htmlUrl: "https://x/pull/9",
-            nodeId: "n",
-            draft: true,
-            headSha: "sha2",
-          });
-          mockFetchRunsForHead.mockResolvedValue([
-            {
-              name: "CI",
-              status: "completed",
-              conclusion: "success",
-              htmlUrl: "https://x/1",
-              headSha: "sha2",
-            },
-          ]);
+          prAt("sha2");
           await reconcileTasks(app);
 
           expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
@@ -579,8 +554,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         it.each(["behind", "unknown"] as const)(
           "reviews the PR head when ancestry is %s",
           async (relation) => {
-            const app = await openApp();
-            await heldTask(app);
+            const { app } = await heldTask();
             pinTip("tip-behind", relation);
 
             await reconcileTasks(app);
@@ -588,7 +562,6 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
             expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("sha1");
             expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
-            await app.close();
           },
         );
 
@@ -617,7 +590,6 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
             expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
             expect((await getTask(app, taskId)).needsHumanReason).toBe(needsHumanReason);
-            await app.close();
           },
         );
 
@@ -639,8 +611,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         it.each(["ahead", "diverged"] as const)(
           "bounds same-tree retries and reports refused pushes for a %s tip",
           async (relation) => {
-            const app = await openApp();
-            const taskId = await heldTask(app);
+            const { app, taskId } = await heldTask();
             pinTip("tip-dirty", relation, "tree-a");
             mockOpenDraftPRForTask.mockResolvedValue({
               ok: false,
@@ -668,22 +639,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             }
 
             // A human pushes the tip while the automatic retry is held.
-            mockGetPullRequestByNumber.mockResolvedValue({
-              number: 9,
-              htmlUrl: "https://x/pull/9",
-              nodeId: "n",
-              draft: true,
-              headSha: "tip-dirty",
-            });
-            mockFetchRunsForHead.mockResolvedValue([
-              {
-                name: "CI",
-                status: "completed",
-                conclusion: "success",
-                htmlUrl: "https://x/1",
-                headSha: "tip-dirty",
-              },
-            ]);
+            prAt("tip-dirty");
             await reconcileTasks(app);
 
             expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
@@ -691,13 +647,11 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             const dispatched = await getTask(app, taskId);
             expect(dispatched.githubSyncError).toBeNull();
             expect(dispatched.needsHumanReason).toBeNull();
-            await app.close();
           },
         );
 
         it("does not hold when the branch tip cannot be read", async () => {
-          const app = await openApp();
-          await heldTask(app);
+          const { app } = await heldTask();
           pinTip(null, "unknown");
 
           await reconcileTasks(app);
@@ -733,19 +687,9 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             reviewAgent: "codex",
             workflowApprovedSha: "a".repeat(40),
           });
-          const task = await getTask(app, taskId);
-          const session = await app.inject({
-            method: "POST",
-            url: "/api/sessions",
-            payload: { projectId: task.projectId, command: "bash" },
-          });
-          await setTask(app, taskId, { reviewSessionId: session.json().id as number });
+          await reviewedBySession(app, taskId);
           pinAhead("tip-session");
-          mockOpenDraftPRForTask.mockResolvedValue({
-            ok: true,
-            prUrl: "https://x/pull/9",
-            prNumber: 9,
-          });
+          pushLands();
 
           await reconcileTasks(app);
 
@@ -760,13 +704,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             reviewAgent: "codex",
             workflowApprovedSha: "a".repeat(40),
           });
-          const task = await getTask(app, taskId);
-          const session = await app.inject({
-            method: "POST",
-            url: "/api/sessions",
-            payload: { projectId: task.projectId, command: "bash" },
-          });
-          await setTask(app, taskId, { reviewSessionId: session.json().id as number });
+          await reviewedBySession(app, taskId);
           // Unequal, but the tip is an ancestor of the pull request head.
           // A plain inequality would push; the force-with-lease must not.
           gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) => {
@@ -793,11 +731,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             workflowApprovedSha: "b".repeat(40),
           });
           pinAhead("tip-hermes-ended");
-          mockOpenDraftPRForTask.mockResolvedValue({
-            ok: true,
-            prUrl: "https://x/pull/9",
-            prNumber: 9,
-          });
+          pushLands();
 
           await reconcileTasks(app);
 
@@ -844,8 +778,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
       it("does nothing when Hermes is not usable", async () => {
         mockHermesUsable.mockReturnValue(false);
-        const app = await openApp();
-        const taskId = await createHermesTask(app);
+        const { app, taskId } = await hermesTask();
 
         await reconcileTasks(app);
 
@@ -854,8 +787,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("waits for CI like the session spawn does", async () => {
-        const app = await openApp();
-        const taskId = await createHermesTask(app);
+        const { app, taskId } = await hermesTask();
         mockFetchRunsForHead.mockResolvedValue([
           { name: "CI", status: "in_progress", conclusion: null, htmlUrl: "", headSha: "sha1" },
         ]);
@@ -881,16 +813,14 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("never lets the session spawn pass take a Hermes task", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({ status: "running", terminal: false, gone: false });
+        const { app, taskId } = await dispatched();
+        mockPollTaskReview.mockResolvedValue(RUNNING);
         await reconcileTasks(app);
         expect((await getTask(app, taskId)).reviewSessionId).toBeNull();
       });
 
       it("releases the claim and retries when Hermes is unreachable", async () => {
-        const app = await openApp();
-        const taskId = await createHermesTask(app);
+        const { app, taskId } = await hermesTask();
         mockDispatchTaskReview.mockRejectedValueOnce(new Error("connection refused"));
 
         await reconcileTasks(app);
@@ -927,8 +857,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("stops the run it just started when the task left reviewing mid-dispatch", async () => {
-        const app = await openApp();
-        const taskId = await createHermesTask(app);
+        const { app, taskId } = await hermesTask();
         mockDispatchTaskReview.mockImplementationOnce(async () => {
           await setTask(app, taskId, { status: "done" });
           return { runId: "run_orphan", status: "queued", replayed: false };
@@ -943,9 +872,8 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
     describe("polling and ingest", () => {
       it("keeps waiting while the run is in flight", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({ status: "running", terminal: false, gone: false });
+        const { app, taskId } = await dispatched();
+        mockPollTaskReview.mockResolvedValue(RUNNING);
 
         await reconcileTasks(app);
 
@@ -955,14 +883,8 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("ingests a clean reply: verdict, marker, head and a posted review", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({
-          status: "completed",
-          output: cleanReply,
-          terminal: true,
-          gone: false,
-        });
+        const { app, taskId } = await dispatched();
+        replies({ status: "completed", output: cleanReply });
 
         await reconcileTasks(app);
 
@@ -983,13 +905,10 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("reads the findings JSON out of a reply that wraps it in prose", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({
+        const { app, taskId } = await dispatched();
+        replies({
           status: "completed",
           output: `Here is my review:\n\n\`\`\`json\n${cleanReply}\n\`\`\``,
-          terminal: true,
-          gone: false,
         });
 
         await reconcileTasks(app);
@@ -998,17 +917,14 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("returns the findings to the worker on changes-requested", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({
+        const { app, taskId } = await dispatched();
+        replies({
           status: "completed",
           output: JSON.stringify({
             verdict: "changes-requested",
             summary: "Needs work.",
             findings: [{ path: "src/foo.ts", line: 1, severity: "blocker", body: "Fix this." }],
           }),
-          terminal: true,
-          gone: false,
         });
 
         await reconcileTasks(app);
@@ -1019,13 +935,10 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("treats a reply that is not the findings JSON as inconclusive, never changes-requested", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({
+        const { app, taskId } = await dispatched();
+        replies({
           status: "completed",
           output: "Looks fine to me, nice work!",
-          terminal: true,
-          gone: false,
           notFindingsReason: "The Hermes reply was not the findings JSON",
         });
 
@@ -1038,13 +951,10 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("treats a failed run as inconclusive and names the error", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({
+        const { app, taskId } = await dispatched();
+        replies({
           status: "failed",
           error: "model overloaded",
-          terminal: true,
-          gone: false,
         });
 
         await reconcileTasks(app);
@@ -1055,14 +965,11 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("ingests the findings JSON of a failed run (turn cap) as a normal verdict", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({
+        const { app, taskId } = await dispatched();
+        replies({
           status: "failed",
           error: "max_iterations_reached",
           output: cleanReply,
-          terminal: true,
-          gone: false,
         });
 
         await reconcileTasks(app);
@@ -1076,8 +983,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       it("does not auto-approve a turn-capped approving review (#3348)", async () => {
         process.env.MULLION_TASK_MASTER_ENABLED = "true";
         try {
-          const app = await openApp();
-          const taskId = await createDispatchedTask(app);
+          const { app, taskId } = await dispatched();
           const seeded = await getTask(app, taskId);
           app.db
             .update(projects)
@@ -1103,12 +1009,10 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             prUrl: "https://github.com/o/r/pull/9",
             prNumber: 9,
           });
-          mockPollTaskReview.mockResolvedValue({
+          replies({
             status: "failed",
             error: "max_iterations_reached",
             output: cleanReply,
-            terminal: true,
-            gone: false,
           });
 
           await reconcileTasks(app);
@@ -1128,16 +1032,10 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
             .set({ autoApprove: true })
             .where(eq(projects.id, finished.projectId))
             .run();
-          mockPollTaskReview.mockResolvedValue({
-            status: "completed",
-            output: cleanReply,
-            terminal: true,
-            gone: false,
-          });
+          replies({ status: "completed", output: cleanReply });
           await reconcileTasks(app);
           expect((await getTask(app, finishedId)).status).toBe("done");
           expect(reconcilerMocks.mockPromoteTaskToPR).toHaveBeenCalled();
-          await app.close();
         } finally {
           delete process.env.MULLION_TASK_MASTER_ENABLED;
         }
@@ -1146,9 +1044,8 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       it("notes an unfinished run on its verdict and does not auto-return it", async () => {
         process.env.MULLION_TASK_MASTER_ENABLED = "true";
         try {
-          const app = await openApp();
-          const taskId = await createDispatchedTask(app);
-          mockPollTaskReview.mockResolvedValue({
+          const { app, taskId } = await dispatched();
+          replies({
             status: "failed",
             error: "max_iterations_reached",
             output: JSON.stringify({
@@ -1156,8 +1053,6 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
               summary: "Needs work.",
               findings: [{ path: "src/foo.ts", line: 1, severity: "blocker", body: "Fix this." }],
             }),
-            terminal: true,
-            gone: false,
           });
 
           await reconcileTasks(app);
@@ -1171,22 +1066,18 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           expect(review?.[4]?.body).toContain("ran out of turns");
           expect(row.status).toBe("reviewing");
           expect(row.autoReturnRounds).toBe(0);
-          await app.close();
         } finally {
           delete process.env.MULLION_TASK_MASTER_ENABLED;
         }
       });
 
       it("keeps a capped tail of an unparseable failed reply in the inconclusive note", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
+        const { app, taskId } = await dispatched();
         const output = `HEAD_MARKER ${"x".repeat(5000)} TAIL_MARKER`;
-        mockPollTaskReview.mockResolvedValue({
+        replies({
           status: "failed",
           error: "max_iterations_reached",
           output,
-          terminal: true,
-          gone: false,
         });
 
         await reconcileTasks(app);
@@ -1200,13 +1091,10 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("keeps the plain wording for a failed run with an empty reply", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({
+        const { app, taskId } = await dispatched();
+        replies({
           status: "failed",
           output: "  ",
-          terminal: true,
-          gone: false,
         });
 
         await reconcileTasks(app);
@@ -1218,8 +1106,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("waits for three consecutive gone answers before giving up on a run", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app, { reviewRunId: "run_gone" });
+        const { app, taskId } = await dispatched({ reviewRunId: "run_gone" });
         mockPollTaskReview.mockResolvedValue({ status: "not_found", terminal: false, gone: true });
 
         await reconcileTasks(app);
@@ -1233,8 +1120,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("a live answer resets the gone count", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app, { reviewRunId: "run_blip" });
+        const { app, taskId } = await dispatched({ reviewRunId: "run_blip" });
         const gone = { status: "not_found", terminal: false, gone: true };
         const live = { status: "running", terminal: false, gone: false };
         mockPollTaskReview
@@ -1254,7 +1140,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         const taskId = await createDispatchedTask(app, {
           reviewRunDispatchedAt: new Date(Date.now() - HOUR - 60_000),
         });
-        mockPollTaskReview.mockResolvedValue({ status: "running", terminal: false, gone: false });
+        mockPollTaskReview.mockResolvedValue(RUNNING);
 
         await reconcileTasks(app);
 
@@ -1281,14 +1167,8 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("records one outcome per run when two passes ingest it at once", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({
-          status: "completed",
-          output: cleanReply,
-          terminal: true,
-          gone: false,
-        });
+        const { app, taskId } = await dispatched();
+        replies({ status: "completed", output: cleanReply });
         mockCreatePullRequestReview.mockClear();
 
         await Promise.all([reconcileTasks(app), reconcileTasks(app)]);
@@ -1300,14 +1180,8 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
 
       it("resumes a run found in the database after a restart", async () => {
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app, { reviewRunId: "run_survivor" });
-        mockPollTaskReview.mockResolvedValue({
-          status: "completed",
-          output: cleanReply,
-          terminal: true,
-          gone: false,
-        });
+        const { app, taskId } = await dispatched({ reviewRunId: "run_survivor" });
+        replies({ status: "completed", output: cleanReply });
 
         await reconcileTasks(app);
 
@@ -1317,14 +1191,8 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
       it("still finishes a run when Hermes has since been switched off", async () => {
         mockHermesUsable.mockReturnValue(false);
-        const app = await openApp();
-        const taskId = await createDispatchedTask(app);
-        mockPollTaskReview.mockResolvedValue({
-          status: "completed",
-          output: cleanReply,
-          terminal: true,
-          gone: false,
-        });
+        const { app, taskId } = await dispatched();
+        replies({ status: "completed", output: cleanReply });
 
         await reconcileTasks(app);
 

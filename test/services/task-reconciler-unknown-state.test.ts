@@ -27,7 +27,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } 
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { EventEmitter } from "node:events";
+import { mockChildProcessFactory, mockNodePtyFactory } from "../helpers/task-reconciler-harness.js";
 
 // Every mock fn is hoisted: these modules transitively import each other
 // during file evaluation, so a plain top-level const would be read before it
@@ -73,34 +73,12 @@ vi.mock("../../src/services/github.js", async (importOriginal) => ({
 // A session is a real pty in production; here it only has to exist so the
 // reconciler can join a task to it. The same fake the reconciler's own test
 // file uses.
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
+vi.mock("node-pty", () => mockNodePtyFactory());
 
 // Creating a session for real would reach systemd-run (the scope guard in
 // test/global-setup.ts blocks exactly that — issue #2003). The same fake the
 // reconciler's own test file uses.
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
@@ -205,7 +183,24 @@ describe("#2416 — the states that used to be swallowed", () => {
     resetUnknownVerdictWarningsForTests();
   });
 
-  afterEach(() => {
+  // Each test's app (openApp()), closed before the spies are restored, as the
+  // body's own close used to be.
+  const apps: Array<{ close: () => Promise<unknown> }> = [];
+  async function openApp() {
+    const app = await buildApp();
+    apps.push(app);
+    return app;
+  }
+
+  /** Every session's live info reads `fakeInfo(overrides())`. */
+  function liveInfo(app: { pty: object }, overrides: () => Record<string, unknown>) {
+    vi.spyOn(app.pty as { get: () => unknown }, "get").mockReturnValue({
+      toInfo: () => fakeInfo(overrides()),
+    } as never);
+  }
+
+  afterEach(async () => {
+    await Promise.all(apps.splice(0).map((a) => a.close()));
     vi.restoreAllMocks();
     // These tests leave tasks behind on purpose (a task that stays in
     // progress IS the outcome some of them assert). This file shares one DB
@@ -289,77 +284,40 @@ describe("#2416 — the states that used to be swallowed", () => {
     const shellTask = { id: "b1", type: "shell", status: "running", description: "wait" };
     const MIN = 60_000;
 
-    async function run(hash: string) {
-      const app = await buildApp();
-      const { taskId } = await createSessionAndTaskWithBase(
-        app,
-        "in_progress",
-        new Date(Date.now() - 30 * MIN),
-      );
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () =>
-          fakeInfo({
-            lastTurnEndedAt: Date.now() - 10 * MIN,
-            outstandingBackgroundTasks: [shellTask],
-          }),
-      } as never);
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus(hash));
-      await reconcileTasks(app);
-      const row = await getTask(app, taskId);
-      await app.close();
-      return row;
-    }
-
-    it("keeps waiting instead of failing a worker that has not committed", async () => {
-      const row = await run(BASE_SHA);
-      expect(row.status).toBe("in_progress");
-      expect(row.failureReason).toBeNull();
-    });
-
-    it("fails open to the gate, so reviewing, when the worktree cannot be read", async () => {
-      mockResolveHostGitStatus.mockResolvedValue(unreachable());
-      const app = await buildApp();
-      const { taskId } = await createSessionAndTaskWithBase(
-        app,
-        "in_progress",
-        new Date(Date.now() - 30 * MIN),
-      );
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () =>
-          fakeInfo({
-            lastTurnEndedAt: Date.now() - 10 * MIN,
-            outstandingBackgroundTasks: [shellTask],
-          }),
-      } as never);
-      await reconcileTasks(app);
-      expect((await getTask(app, taskId)).status).toBe("reviewing");
-      await app.close();
-    });
-
-    it("fails open to the gate, so reviewing, when the task has no base SHA", async () => {
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus(BASE_SHA));
-      const app = await buildApp();
+    async function run(git: unknown, noBaseSha = false) {
+      const app = await openApp();
       const { taskId } = await createSessionAndTaskWithBase(
         app,
         "in_progress",
         new Date(Date.now() - 30 * MIN),
       );
       // No base SHA: checkReviewingGate fails open, so the wait must not apply.
-      getDb().update(tasks).set({ baseSha: null }).where(eq(tasks.id, taskId)).run();
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () =>
-          fakeInfo({
-            lastTurnEndedAt: Date.now() - 10 * MIN,
-            outstandingBackgroundTasks: [shellTask],
-          }),
-      } as never);
+      if (noBaseSha) getDb().update(tasks).set({ baseSha: null }).where(eq(tasks.id, taskId)).run();
+      liveInfo(app, () => ({
+        lastTurnEndedAt: Date.now() - 10 * MIN,
+        outstandingBackgroundTasks: [shellTask],
+      }));
+      mockResolveHostGitStatus.mockResolvedValue(git);
       await reconcileTasks(app);
-      expect((await getTask(app, taskId)).status).toBe("reviewing");
-      await app.close();
+      return getTask(app, taskId);
+    }
+
+    it("keeps waiting instead of failing a worker that has not committed", async () => {
+      const row = await run(gitStatus(BASE_SHA));
+      expect(row.status).toBe("in_progress");
+      expect(row.failureReason).toBeNull();
+    });
+
+    it("fails open to the gate, so reviewing, when the worktree cannot be read", async () => {
+      expect((await run(unreachable())).status).toBe("reviewing");
+    });
+
+    it("fails open to the gate, so reviewing, when the task has no base SHA", async () => {
+      expect((await run(gitStatus(BASE_SHA), true)).status).toBe("reviewing");
     });
 
     it("still hands a committed worker off to review", async () => {
-      expect((await run("abcdef1")).status).toBe("reviewing");
+      expect((await run(gitStatus("abcdef1"))).status).toBe("reviewing");
     });
   });
 
@@ -480,9 +438,7 @@ describe("#2416 — the states that used to be swallowed", () => {
         const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
         const { taskId } = await createSessionAndTaskWithBase(app, "in_progress", twoHoursAgo);
         vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-        vi.spyOn(app.pty, "get").mockReturnValue({
-          toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-        } as never);
+        liveInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
         // The worker host cannot be reached — the lookup resolved NOTHING.
         mockResolveHostGitStatus.mockResolvedValue(unreachable());
 
@@ -512,9 +468,7 @@ describe("#2416 — the states that used to be swallowed", () => {
         const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
         const { taskId } = await createSessionAndTaskWithBase(app, "in_progress", twoHoursAgo);
         vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-        vi.spyOn(app.pty, "get").mockReturnValue({
-          toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-        } as never);
+        liveInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
         mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1"));
 
         await reconcileTasks(app);
@@ -541,9 +495,7 @@ describe("#2416 — the states that used to be swallowed", () => {
         // "idle" — which is the branch that consults the worktree's commits.
         app.db.update(tasks).set({ lastRateLimitAt: new Date() }).where(eq(tasks.id, taskId)).run();
         vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-        vi.spyOn(app.pty, "get").mockReturnValue({
-          toInfo: () => fakeInfo(),
-        } as never);
+        liveInfo(app, () => ({}));
         mockResolveHostGitStatus.mockResolvedValue(unreachable());
 
         await reconcileTasks(app);
@@ -563,60 +515,71 @@ describe("#2416 — the states that used to be swallowed", () => {
 
   describe("the unstable merge hold — an unanswered check-runs lookup holds the PR and says why", () => {
     it("does not merge, and tells the operator the check list could not be read", async () => {
-      const app = await buildApp();
-      try {
-        const warnSpy = vi.spyOn(app.log, "warn");
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
-        // GitHub did not answer the check-runs lookup — the lookup throws.
-        mockFetchCheckRunsForHead.mockRejectedValue(new Error("GitHub API error (HTTP 503)"));
+      const app = await openApp();
+      const warnSpy = vi.spyOn(app.log, "warn");
+      const { taskId } = await createDoneTaskWithPendingMerge(app);
+      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
+      // GitHub did not answer the check-runs lookup — the lookup throws.
+      mockFetchCheckRunsForHead.mockRejectedValue(new Error("GitHub API error (HTTP 503)"));
 
-        await reconcileTasks(app);
+      await reconcileTasks(app);
 
-        // Unchanged: an unstable PR is never merged.
-        expect(mockMergePullRequest).not.toHaveBeenCalled();
-        // The title-lint self-heal did not run — and it cannot, because there
-        // was no check list to read.
-        expect(mockUpdatePullRequestTitle).not.toHaveBeenCalled();
-        // What changed: the operator is told the check list was unreadable
-        // (the old message claimed a check was failing, which was a guess).
-        const row = await getTask(app, taskId);
-        expect(row.mergeError).toContain("check list could not be read");
-        // And the log says it too.
-        expect(
-          warnSpy.mock.calls.some((call) => String(call[1]).includes("could not read the PR")),
-        ).toBe(true);
-      } finally {
-        await app.close();
-      }
+      // Unchanged: an unstable PR is never merged.
+      expect(mockMergePullRequest).not.toHaveBeenCalled();
+      // The title-lint self-heal did not run — and it cannot, because there
+      // was no check list to read.
+      expect(mockUpdatePullRequestTitle).not.toHaveBeenCalled();
+      // What changed: the operator is told the check list was unreadable
+      // (the old message claimed a check was failing, which was a guess).
+      const row = await getTask(app, taskId);
+      expect(row.mergeError).toContain("check list could not be read");
+      // And the log says it too.
+      expect(
+        warnSpy.mock.calls.some((call) => String(call[1]).includes("could not read the PR")),
+      ).toBe(true);
     });
 
     it("still names the red check when GitHub did answer", async () => {
-      const app = await buildApp();
-      try {
-        const { taskId } = await createDoneTaskWithPendingMerge(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
-        mockFetchCheckRunsForHead.mockResolvedValue([
-          { name: "codecov/patch", conclusion: "failure", detail: "66.66% of diff hit" },
-        ]);
+      const app = await openApp();
+      const { taskId } = await createDoneTaskWithPendingMerge(app);
+      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
+      mockFetchCheckRunsForHead.mockResolvedValue([
+        { name: "codecov/patch", conclusion: "failure", detail: "66.66% of diff hit" },
+      ]);
 
-        await reconcileTasks(app);
+      await reconcileTasks(app);
 
-        expect(mockMergePullRequest).not.toHaveBeenCalled();
-        const row = await getTask(app, taskId);
-        expect(row.mergeError).toContain("codecov/patch");
-        expect(row.mergeError).not.toContain("check list could not be read");
-      } finally {
-        await app.close();
-      }
+      expect(mockMergePullRequest).not.toHaveBeenCalled();
+      const row = await getTask(app, taskId);
+      expect(row.mergeError).toContain("codecov/patch");
+      expect(row.mergeError).not.toContain("check list could not be read");
     });
   });
 
   describe("unknown outcome handling on mutating vs read-only operations", () => {
-    it("retries a read-only re-review request after HostOutcomeUnknownError", async () => {
-      const { HostOutcomeUnknownError } = await import("../../src/services/remote-host-client.js");
-      const app = await buildApp();
-      try {
+    // Both reads are retried on the next tick: an unknown outcome on a
+    // read-only call, and a busy host (transient like unreachable: not
+    // carried as an approval).
+    for (const { title, firstError } of [
+      {
+        title: "retries a read-only re-review request after HostOutcomeUnknownError",
+        firstError: async () => {
+          const { HostOutcomeUnknownError } =
+            await import("../../src/services/remote-host-client.js");
+          return new HostOutcomeUnknownError("h", new Error("connection dropped"));
+        },
+      },
+      {
+        title: "skips the tick and retries a re-review request read that found the host busy",
+        firstError: async () => {
+          const { HostBusyError } = await import("../../src/services/remote-host-errors.js");
+          return new HostBusyError("h", new Error("channel cap"));
+        },
+      },
+    ]) {
+      it(title, async () => {
+        const error = await firstError();
+        const app = await openApp();
         mockResolveHostGitStatus.mockResolvedValue(gitStatus("different-sha"));
         const { taskId, sessionId } = await createSessionAndTaskWithBase(app, "in_progress");
         const verdictAt = new Date();
@@ -643,12 +606,7 @@ describe("#2416 — the states that used to be swallowed", () => {
                 if (prop === "readTaskRereviewRequest") {
                   return () => {
                     calls++;
-                    if (calls === 1) {
-                      return Promise.reject(
-                        new HostOutcomeUnknownError("h", new Error("connection dropped")),
-                      );
-                    }
-                    return Promise.resolve(null);
+                    return calls === 1 ? Promise.reject(error) : Promise.resolve(null);
                   };
                 }
                 const value = Reflect.get(target, prop, receiver);
@@ -658,145 +616,76 @@ describe("#2416 — the states that used to be swallowed", () => {
           });
 
         const now = Date.now();
-        vi.spyOn(app.pty, "get").mockReturnValue({
-          toInfo: () => fakeInfo({ lastTurnEndedAt: now, workFinishedAt: now }),
-        } as never);
+        liveInfo(app, () => ({ lastTurnEndedAt: now, workFinishedAt: now }));
 
         await reconcileTasks(app);
         expect((await getTask(app, taskId)).status).toBe("in_progress");
         expect(calls).toBe(1);
 
-        // Next tick retries the read-only call
+        // The next tick retries the read.
         await reconcileTasks(app);
         expect(calls).toBe(2);
 
         spy.mockRestore();
-      } finally {
-        await app.close();
-      }
-    });
-
-    it("skips the tick and retries a re-review request read that found the host busy", async () => {
-      const { HostBusyError } = await import("../../src/services/remote-host-errors.js");
-      const app = await buildApp();
-      try {
-        mockResolveHostGitStatus.mockResolvedValue(gitStatus("different-sha"));
-        const { taskId, sessionId } = await createSessionAndTaskWithBase(app, "in_progress");
-        const verdictAt = new Date();
-        app.db
-          .update(tasks)
-          .set({
-            approvalCarriedAt: new Date(),
-            lastReviewVerdictAt: verdictAt,
-            lastReviewVerdict: "approved",
-            reviewSessionId: sessionId,
-          })
-          .where(eq(tasks.id, taskId))
-          .run();
-
-        let calls = 0;
-        const sessionBackendModule = await import("../../src/services/session-backend.js");
-        const realResolveBackend = sessionBackendModule.resolveBackend;
-        const spy = vi
-          .spyOn(sessionBackendModule, "resolveBackend")
-          .mockImplementation((appArg, hostId) => {
-            const real = realResolveBackend(appArg, hostId);
-            return new Proxy(real, {
-              get(target, prop, receiver) {
-                if (prop === "readTaskRereviewRequest") {
-                  return () => {
-                    calls++;
-                    if (calls === 1) {
-                      return Promise.reject(new HostBusyError("h", new Error("channel cap")));
-                    }
-                    return Promise.resolve(null);
-                  };
-                }
-                const value = Reflect.get(target, prop, receiver);
-                return typeof value === "function" ? value.bind(target) : value;
-              },
-            });
-          });
-
-        const now = Date.now();
-        vi.spyOn(app.pty, "get").mockReturnValue({
-          toInfo: () => fakeInfo({ lastTurnEndedAt: now, workFinishedAt: now }),
-        } as never);
-
-        await reconcileTasks(app);
-        expect((await getTask(app, taskId)).status).toBe("in_progress");
-        expect(calls).toBe(1);
-
-        // Busy is transient like unreachable: not carried as an approval, retried next tick
-        await reconcileTasks(app);
-        expect(calls).toBe(2);
-
-        spy.mockRestore();
-      } finally {
-        await app.close();
-      }
-    });
+      });
+    }
 
     it("does not spawn again when a reconciler pass gets an unknown outcome from a spawn", async () => {
-      const app = await buildApp();
-      try {
-        mockResolveHostGitStatus.mockResolvedValue(gitStatus("sha-123"));
-        const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-        app.db
-          .update(tasks)
-          .set({
-            status: "reviewing",
-            reviewSessionId: null,
-            reviewSpawnClaimedAt: null,
-          })
-          .where(eq(tasks.id, taskId))
-          .run();
+      const app = await openApp();
+      mockResolveHostGitStatus.mockResolvedValue(gitStatus("sha-123"));
+      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
+      app.db
+        .update(tasks)
+        .set({
+          status: "reviewing",
+          reviewSessionId: null,
+          reviewSpawnClaimedAt: null,
+        })
+        .where(eq(tasks.id, taskId))
+        .run();
 
-        const taskRow = await getTask(app, taskId);
-        const spawnedRowId = taskRow.sessionId as number;
-        await app.inject({
-          method: "PATCH",
-          url: `/api/projects/${taskRow.projectId}`,
-          payload: { defaultReviewAgent: "codex" },
-        });
+      const taskRow = await getTask(app, taskId);
+      const spawnedRowId = taskRow.sessionId as number;
+      await app.inject({
+        method: "PATCH",
+        url: `/api/projects/${taskRow.projectId}`,
+        payload: { defaultReviewAgent: "codex" },
+      });
 
-        const sessionsModule = await import("../../src/services/session-lifecycle.js");
-        const actualCreateSessionRecord = sessionsModule.createSessionRecord;
-        let spawnAttempts = 0;
-        vi.spyOn(sessionsModule, "createSessionRecord").mockImplementation(async (a, opts) => {
-          if (opts.projectId === taskRow.projectId) {
-            spawnAttempts++;
-            // createSessionRecord now keeps the row of an unknown-outcome spawn
-            // and reports its id; any existing session row stands in for it.
-            return {
-              ok: false,
-              reason: "outcome-unknown",
-              detail: "mid-request drop",
-              sessionId: spawnedRowId,
-            };
-          }
-          return actualCreateSessionRecord(a, opts);
-        });
+      const sessionsModule = await import("../../src/services/session-lifecycle.js");
+      const actualCreateSessionRecord = sessionsModule.createSessionRecord;
+      let spawnAttempts = 0;
+      vi.spyOn(sessionsModule, "createSessionRecord").mockImplementation(async (a, opts) => {
+        if (opts.projectId === taskRow.projectId) {
+          spawnAttempts++;
+          // createSessionRecord now keeps the row of an unknown-outcome spawn
+          // and reports its id; any existing session row stands in for it.
+          return {
+            ok: false,
+            reason: "outcome-unknown",
+            detail: "mid-request drop",
+            sessionId: spawnedRowId,
+          };
+        }
+        return actualCreateSessionRecord(a, opts);
+      });
 
-        await reconcileTasks(app);
+      await reconcileTasks(app);
 
-        let row = await getTask(app, taskId);
-        expect(row.status).toBe("reviewing");
-        // The kept session row is adopted as the reviewer, so the stale-claim
-        // sweep has nothing left to respawn.
-        expect(row.reviewSessionId).toBe(spawnedRowId);
-        expect(row.reviewSpawnClaimedAt).not.toBeNull();
-        expect(spawnAttempts).toBe(1);
+      let row = await getTask(app, taskId);
+      expect(row.status).toBe("reviewing");
+      // The kept session row is adopted as the reviewer, so the stale-claim
+      // sweep has nothing left to respawn.
+      expect(row.reviewSessionId).toBe(spawnedRowId);
+      expect(row.reviewSpawnClaimedAt).not.toBeNull();
+      expect(spawnAttempts).toBe(1);
 
-        // Second tick — must NOT spawn again because the outcome was unknown.
-        await reconcileTasks(app);
+      // Second tick — must NOT spawn again because the outcome was unknown.
+      await reconcileTasks(app);
 
-        row = await getTask(app, taskId);
-        expect(row.reviewSessionId).toBe(spawnedRowId);
-        expect(spawnAttempts).toBe(1);
-      } finally {
-        await app.close();
-      }
+      row = await getTask(app, taskId);
+      expect(row.reviewSessionId).toBe(spawnedRowId);
+      expect(spawnAttempts).toBe(1);
     });
   });
 });

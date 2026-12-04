@@ -24,6 +24,8 @@ import {
   openApp,
   setTask,
   mockSessionInfo,
+  mockPr,
+  ciRun,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -40,7 +42,7 @@ vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io)
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { tasks, sessionEvents, sessions } = await import("../../src/db/schema.js");
+const { sessionEvents, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 const {
@@ -53,6 +55,75 @@ const {
   mockFetchRunsForHead,
 } = reconcilerMocks;
 
+/** An app with this many minutes of rate-limit grace (#1015). */
+async function graceApp(minutes = 5) {
+  const app = await openApp();
+  await app.inject({
+    method: "PATCH",
+    url: "/api/settings",
+    payload: { taskMaster: { rateLimitGraceMinutes: minutes } },
+  });
+  return app;
+}
+
+/** graceApp(), with a task whose codex review agent has finished its turn. */
+async function graceReview(minutes = 5) {
+  const app = await graceApp(minutes);
+  return { app, ...(await claimIntoReviewing(app, "codex")) };
+}
+
+/** graceApp(), with an in_progress worker task whose terminate() is inert. */
+async function graceWorker(minutes = 5) {
+  const app = await graceApp(minutes);
+  vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+  return { app, ...(await createSessionAndTaskWithBase(app, "in_progress")) };
+}
+
+/** A finished worker whose session reports an api_error of this kind and age. */
+function apiErrorWorker(app: TestApp, ageMs: number, errorDetail: string) {
+  return vi.spyOn(app.pty, "get").mockReturnValue({
+    toInfo: () =>
+      fakeInfo({
+        lastTurnEndedAt: Date.now(),
+        errorState: "api_error",
+        errorAt: Date.now() - ageMs,
+        errorDetail,
+      }),
+  } as never);
+}
+
+/** The review session reports fakeInfo(info()); every other session fakeInfo(). */
+function reviewSessionInfo(
+  app: TestApp,
+  reviewSessionId: number,
+  info: () => Partial<Record<string, unknown>>,
+) {
+  vi.spyOn(app.pty, "get").mockImplementation(
+    (id: string) =>
+      ({
+        toInfo: () => (String(id) === String(reviewSessionId) ? fakeInfo(info()) : fakeInfo()),
+      }) as never,
+  );
+}
+
+/** Dirty worktree, nothing committed past base. */
+function noCommitsPastBase() {
+  mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+}
+
+/** Age the session past REVIEW_FINDINGS_GRACE_MS (30 min). */
+async function ageSessionPastFindingsGrace(app: TestApp, sessionId: number) {
+  await app.db
+    .update(sessions)
+    .set({ createdAt: new Date(Date.now() - 31 * 60_000) })
+    .where(eq(sessions.id, sessionId));
+}
+
+/** One reconcile tick, then the task's row. */
+async function tick(app: TestApp, taskId: number) {
+  await reconcileTasks(app);
+  return getTask(app, taskId);
+}
 describe("reconcileTasks — rate-limit grace (#1015)", () => {
   setupReconcilerTestLifecycle("task-reconciler-rate-limit-grace");
   describe("worker path", () => {
@@ -72,28 +143,11 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // cooldowns) actually works. Each test pre-seeds or trusts the
     // capture as appropriate.
     it("keeps an in_progress task with api_error + rate_limit + no commits alive during the grace window", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-      });
-      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () =>
-          fakeInfo({
-            lastTurnEndedAt: Date.now(),
-            errorState: "api_error",
-            errorAt: Date.now() - 60_000,
-            errorDetail: "rate_limit",
-          }),
-      } as never);
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+      const { app, taskId } = await graceWorker();
+      apiErrorWorker(app, 60_000, "rate_limit");
+      noCommitsPastBase();
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("in_progress");
       // Grace skips the gate entirely — no WIP salvage, no terminate.
       expect(mockCommitHostWipChanges).not.toHaveBeenCalled();
@@ -104,14 +158,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     });
 
     it("fails the task with a rate_limit-prefixed reason once the grace window expires", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-      });
-      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
+      const { app, taskId } = await graceWorker();
       // Pre-seed the durable column to 6 minutes ago — past the 5-minute
       // grace window. The session is configured with `errorDetail:
       // "overloaded"` (NOT "rate_limit") so the reconciler's capture
@@ -123,50 +170,23 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // (api_error branch) fires; only the classification differs.
       const sixMinAgo = new Date(Date.now() - 6 * 60_000);
       await setTask(app, taskId, { lastRateLimitAt: sixMinAgo });
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () =>
-          fakeInfo({
-            lastTurnEndedAt: Date.now(),
-            errorState: "api_error",
-            errorAt: Date.now() - 6 * 60_000,
-            errorDetail: "overloaded",
-          }),
-      } as never);
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+      apiErrorWorker(app, 6 * 60_000, "overloaded");
+      noCommitsPastBase();
       mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("failed");
       expect(row.failureReason).toContain("rate_limit");
       expect(row.failureReason).toContain("no commits");
     });
 
     it("does not grace a non-rate_limit errorDetail (e.g. overloaded) — fails immediately", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-      });
-      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () =>
-          fakeInfo({
-            lastTurnEndedAt: Date.now(),
-            errorState: "api_error",
-            errorAt: Date.now() - 60_000,
-            errorDetail: "overloaded",
-          }),
-      } as never);
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+      const { app, taskId } = await graceWorker();
+      apiErrorWorker(app, 60_000, "overloaded");
+      noCommitsPastBase();
       mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("failed");
       expect(row.failureReason).not.toContain("rate_limit");
       // Capture is gated on `errorDetail === "rate_limit"`, so a
@@ -175,25 +195,10 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     });
 
     it("lets the task advance to reviewing once the agent recovers (errorState clears) within the grace window", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-      });
-      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      const getSpy = vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () =>
-          fakeInfo({
-            lastTurnEndedAt: Date.now(),
-            errorState: "api_error",
-            errorAt: Date.now() - 60_000,
-            errorDetail: "rate_limit",
-          }),
-      } as never);
+      const { app, taskId } = await graceWorker();
+      const getSpy = apiErrorWorker(app, 60_000, "rate_limit");
       // First reconcile — grace active, task stays in_progress.
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+      noCommitsPastBase();
       await reconcileTasks(app);
       const afterTick1 = await getTask(app, taskId);
       expect(afterTick1.status).toBe("in_progress");
@@ -221,14 +226,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // the grace branch — the outer gate widens to include
     // `(finished || api_error || in_grace)` to make this work.
     it("keeps an in_progress task in grace after the session's errorState is TTL-cleared (durable lastRateLimitAt only)", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-      });
-      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
+      const { app, taskId } = await graceWorker();
       // Pre-seed the durable column — this represents "the rate_limit
       // happened on an earlier tick and the session's errorState has
       // since been TTL-cleared" (post-30-min scenario).
@@ -239,11 +237,9 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // outer-gate widening (in_grace branch) is what keeps this tick
       // engaged.
       mockSessionInfo(app);
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+      noCommitsPastBase();
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       // Grace active — task stays in_progress, no WIP salvage, no terminate.
       expect(row.status).toBe("in_progress");
       expect(mockCommitHostWipChanges).not.toHaveBeenCalled();
@@ -259,34 +255,17 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // survival is scoped EXCLUSIVELY to `rate_limit`") would be
     // violated by error-class cascades within the grace window.
     it("does NOT grace a non-rate_limit api_error that follows a rate_limit within the window (worker path)", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 60 } },
-      });
-      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
+      const { app, taskId } = await graceWorker(60);
       // Pre-seed lastRateLimitAt to 1 minute ago (well within the 60-min
       // grace window) — represents a prior rate_limit that the durable
       // column captured. The current session is now `api_error` with
       // `errorDetail: "overloaded"` — a different error class.
       await setTask(app, taskId, { lastRateLimitAt: new Date(Date.now() - 60_000) });
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () =>
-          fakeInfo({
-            lastTurnEndedAt: Date.now(),
-            errorState: "api_error",
-            errorAt: Date.now() - 30_000,
-            errorDetail: "overloaded",
-          }),
-      } as never);
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+      apiErrorWorker(app, 30_000, "overloaded");
+      noCommitsPastBase();
       mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       // Non-rate_limit error on a live api_error session must NOT be
       // graced — the documented scope is exclusive to `rate_limit`.
       // The task fails via checkReviewingGate (no commits past base).
@@ -311,14 +290,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       `generating and executing: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ${dur}.`;
 
     async function idleInGraceWorker(error: string, errorAt = Date.now()) {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-      });
-      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      const { taskId, sessionId } = await createSessionAndTaskWithBase(app, "in_progress");
+      const { app, taskId, sessionId } = await graceWorker();
       // Pre-seed the durable column. A live errorDetail of "rate_limit"
       // would make recordRateLimitEvent restart the window; the idle
       // session is what a TTL-cleared stop_failure looks like, and the
@@ -335,7 +307,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
         })
         .run();
       mockSessionInfo(app);
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+      noCommitsPastBase();
       return { app, taskId, sessionId };
     }
 
@@ -347,9 +319,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       const errorAt = Date.now();
       const { app, taskId, sessionId } = await idleInGraceWorker(AGY("5h"), errorAt);
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("ready");
       expect(row.rateLimitUntil).not.toBeNull();
       expect(row.rateLimitUntil?.getTime()).toBe(
@@ -364,9 +334,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     it("fails an idle in-grace worker when the agy reset is 102h16m12s", async () => {
       const { app, taskId, sessionId } = await idleInGraceWorker(AGY("102h16m12s"));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("failed");
       expect(row.needsHumanReason).toBe("rate-limited");
       expect(row.rateLimitUntil!.getTime()).toBeGreaterThan(Date.now() + 100 * 3_600_000);
@@ -392,32 +360,16 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // errorState TTL clear. The capture happens in the reconciler the
     // moment it observes `errorDetail === "rate_limit"`.
     it("keeps a reviewing task alive while the review session's api_error + rate_limit grace window is active", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-      });
-      const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, reviewSessionId } = await graceReview();
       // Review session now reports api_error + rate_limit, no findings file
       // (claimIntoReviewing never writes one).
-      vi.spyOn(app.pty, "get").mockImplementation(
-        (id: string) =>
-          ({
-            toInfo: () =>
-              String(id) === String(reviewSessionId)
-                ? fakeInfo({
-                    errorState: "api_error",
-                    errorAt: Date.now() - 60_000,
-                    errorDetail: "rate_limit",
-                  })
-                : fakeInfo(),
-          }) as never,
-      );
+      reviewSessionInfo(app, reviewSessionId, () => ({
+        errorState: "api_error",
+        errorAt: Date.now() - 60_000,
+        errorDetail: "rate_limit",
+      }));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       // Grace active — no comment posted, no auto-return, no failure
       expect(row.status).toBe("reviewing");
       expect(row.reviewFindings).toBeNull();
@@ -427,13 +379,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     });
 
     it("ingests the review session as inconclusive once the rate_limit grace window expires (no findings file, agent never recovered)", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-      });
-      const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, reviewSessionId } = await graceReview();
       // Pre-seed lastRateLimitAt to 6 minutes ago (past the 5-min grace
       // window) — simulates "the rate_limit happened some time ago, the
       // session's errorState has since TTL-cleared, but the durable
@@ -445,28 +391,14 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       await setTask(app, taskId, { lastRateLimitAt: new Date(Date.now() - 6 * 60_000) });
       // Age the session past REVIEW_FINDINGS_GRACE_MS (30 min) so the
       // existing isUsableSignal path accepts the api_error verdict.
-      const { sessions } = await import("../../src/db/schema.js");
-      await app.db
-        .update(sessions)
-        .set({ createdAt: new Date(Date.now() - 31 * 60_000) })
-        .where(eq(sessions.id, reviewSessionId));
-      vi.spyOn(app.pty, "get").mockImplementation(
-        (id: string) =>
-          ({
-            toInfo: () =>
-              String(id) === String(reviewSessionId)
-                ? fakeInfo({
-                    errorState: "api_error",
-                    errorAt: Date.now() - 6 * 60_000,
-                    errorDetail: "overloaded",
-                  })
-                : fakeInfo(),
-          }) as never,
-      );
+      await ageSessionPastFindingsGrace(app, reviewSessionId);
+      reviewSessionInfo(app, reviewSessionId, () => ({
+        errorState: "api_error",
+        errorAt: Date.now() - 6 * 60_000,
+        errorDetail: "overloaded",
+      }));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       // Grace expired — falls through to the existing inconclusive path.
       // `api_error` derives to "produced no findings file within the
       // expected time" (not "ended without" — that's the exited wording).
@@ -476,37 +408,17 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     });
 
     it("does NOT grace a non-rate_limit review-session errorDetail (e.g. overloaded) — falls through immediately", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-      });
-      const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, reviewSessionId } = await graceReview();
       // Age the session past REVIEW_FINDINGS_GRACE_MS so the existing
       // isUsableSignal path accepts the api_error verdict.
-      const { sessions } = await import("../../src/db/schema.js");
-      await app.db
-        .update(sessions)
-        .set({ createdAt: new Date(Date.now() - 31 * 60_000) })
-        .where(eq(sessions.id, reviewSessionId));
-      vi.spyOn(app.pty, "get").mockImplementation(
-        (id: string) =>
-          ({
-            toInfo: () =>
-              String(id) === String(reviewSessionId)
-                ? fakeInfo({
-                    errorState: "api_error",
-                    errorAt: Date.now() - 60_000,
-                    errorDetail: "overloaded",
-                  })
-                : fakeInfo(),
-          }) as never,
-      );
+      await ageSessionPastFindingsGrace(app, reviewSessionId);
+      reviewSessionInfo(app, reviewSessionId, () => ({
+        errorState: "api_error",
+        errorAt: Date.now() - 60_000,
+        errorDetail: "overloaded",
+      }));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       // Wrong errorDetail — grace skipped, inconclusive comment posted
       expect(row.status).toBe("reviewing");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
@@ -518,7 +430,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     it("auto-approves on the very next sweep after an approving verdict is ingested, not after the backoff built up while waiting", async () => {
       const app = await openApp();
       const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
-      const [row0] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
+      const row0 = await getTask(app, taskId);
       await app.inject({
         method: "PATCH",
         url: `/api/projects/${row0.projectId}`,
@@ -527,43 +439,14 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       await setTask(app, taskId, { prNumber: 9 });
       mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
       mockResolveGitHubToken.mockResolvedValue("tok");
-      mockGetPullRequestByNumber.mockResolvedValue({
-        number: 9,
-        htmlUrl: "https://github.com/o/r/pull/9",
-        nodeId: "PR_node9",
-        draft: false,
-        headSha: "sha-head",
-        headRef: "mullion/task-x",
-        baseRef: "main",
-        title: "feat: do the thing",
-        state: "open",
-        merged: false,
-        mergeable: true,
-        mergeableState: "clean",
-      });
-      mockFetchRunsForHead.mockResolvedValue([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha-head",
-        },
-      ]);
+      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
+      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
       mockPromoteTaskToPR.mockResolvedValueOnce({
         ok: true,
         prUrl: "https://github.com/o/r/pull/9",
         prNumber: 9,
       });
-      vi.spyOn(app.pty, "get").mockImplementation(
-        (id: string) =>
-          ({
-            toInfo: () =>
-              String(id) === String(reviewSessionId)
-                ? fakeInfo({ lastTurnEndedAt: Date.now() })
-                : fakeInfo(),
-          }) as never,
-      );
+      reviewSessionInfo(app, reviewSessionId, () => ({ lastTurnEndedAt: Date.now() }));
 
       // Tick 1: no findings file yet, so the sweep visits the task, records
       // an attempt and bails out (verdict not ingested) — a 1-minute backoff.
@@ -579,13 +462,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     });
 
     it("ignores the grace window when a findings file already exists (real review advances normally)", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-      });
-      const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId, reviewSessionId } = await graceReview();
       // Real findings file already on disk
       writeFindings(
         app,
@@ -601,19 +478,9 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // `parsed === null && ...`, so a parsed findings file bypasses it
       // entirely. The `finished` status also lets the existing
       // isUsableSignal path ingest normally.
-      vi.spyOn(app.pty, "get").mockImplementation(
-        (id: string) =>
-          ({
-            toInfo: () =>
-              String(id) === String(reviewSessionId)
-                ? fakeInfo({ lastTurnEndedAt: Date.now() })
-                : fakeInfo(),
-          }) as never,
-      );
+      reviewSessionInfo(app, reviewSessionId, () => ({ lastTurnEndedAt: Date.now() }));
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       // Clean verdict — stays in reviewing (no auto-return), but ingested
       expect(row.status).toBe("reviewing");
       expect(row.reviewFindings).toContain("Reviewed the diff; no issues.");
@@ -632,13 +499,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // in grace (no inconclusive comment, no auto-return) even though
     // the review session reports idle/post-TTL.
     it("keeps a reviewing task alive via the durable lastRateLimitAt after the review session's errorState is TTL-cleared", async () => {
-      const app = await openApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { rateLimitGraceMinutes: 60 } },
-      });
-      const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
+      const { app, taskId } = await graceReview(60);
       // Pre-seed lastRateLimitAt to 1 minute ago (well within the 60-min
       // grace). No findings file written — simulates a review agent
       // that hit a quota mid-review and then the session's error
@@ -650,16 +511,9 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // `errorState`/`errorDetail`. `derived.status` will be `idle`,
       // NOT `api_error`. Without the durable fallback the
       // reconciler would have posted an inconclusive verdict.
-      vi.spyOn(app.pty, "get").mockImplementation(
-        (id: string) =>
-          ({
-            toInfo: () => (String(id) === String(reviewSessionId) ? fakeInfo() : fakeInfo()),
-          }) as never,
-      );
+      mockSessionInfo(app);
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       // Durable grace — task stays in reviewing, no comment posted,
       // no auto-return, no failure.
       expect(row.status).toBe("reviewing");

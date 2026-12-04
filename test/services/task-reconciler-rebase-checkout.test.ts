@@ -5,6 +5,7 @@ import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
+import { mockPr } from "../helpers/task-reconciler-harness.js";
 
 // #2732 — the auto-rebase retry clears the previous attempt's worktree before
 // resuming. That step must go through the checkout helper, so the browser
@@ -79,20 +80,9 @@ describe("auto-rebase's stale worktree clear releases the checkout's browser sta
 
     mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
     mockResolveGitHubToken.mockResolvedValue("tok");
-    mockGetPullRequestByNumber.mockResolvedValue({
-      number: 9,
-      htmlUrl: "https://github.com/o/r/pull/9",
-      nodeId: "PR_node9",
-      draft: false,
-      headSha: "sha-head",
-      headRef: branchName,
-      baseRef: "main",
-      title: "feat: do the thing",
-      state: "open",
-      merged: false,
-      mergeable: true,
-      mergeableState: "dirty",
-    });
+    mockGetPullRequestByNumber.mockResolvedValue(
+      mockPr({ headRef: branchName, mergeableState: "dirty" }),
+    );
 
     const project = await app.inject({
       method: "POST",

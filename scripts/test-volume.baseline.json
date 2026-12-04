@@ -27,9 +27,9 @@
     {
       "dir": "src/services",
       "stem": "task-reconciler",
-      "prodCode": 2572,
-      "testCode": 18541,
-      "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3686 splits the module and #3702 splits the oversized task test files, but neither reduces the total, so #3734 tracks bringing the suite down with them."
+      "prodCode": 2786,
+      "testCode": 14748,
+      "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3734's dedup pass (shared openApp/setTask/mockSessionInfo helpers, harness factories in place of hand-rolled preambles, tables, and two moves to task-auto-rebase and task-late-findings) brought it to 14,748 against 2,786 — 5.29× — without dropping a test or an assertion; what is left is mostly distinct per-test scenario setup, and #3734 still tracks the rest."
     },
     {
       "dir": "frontend/src/hooks",

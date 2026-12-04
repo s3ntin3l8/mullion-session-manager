@@ -2,20 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
+import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
   fakeInfo,
   createSessionAndTask,
@@ -25,18 +15,18 @@ import {
   mockSessionInfo,
 } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
+vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
+vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
+vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
+vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
+vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
+vi.mock("../../src/services/host-git.js", (io) => h.mockHostGitFactory(io));
+vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
+vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
+vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
+vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks, notifyApprovalsAwaitingHuman, retryPermanentPushFailuresNow } =
@@ -56,6 +46,21 @@ const {
 
 describe("reconcileTasks", () => {
   setupReconcilerTestLifecycle("task-reconciler-test");
+  // An in_progress task whose worker's turn has finished.
+  async function finishedWorker() {
+    const app = await openApp();
+    const { taskId } = await createSessionAndTask(app, "in_progress");
+    mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
+    return { app, taskId };
+  }
+  async function createProject(app: TestApp, name: string): Promise<number> {
+    const project = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { allowDuplicate: true, createDir: true, name, cwd: "/tmp" },
+    });
+    return project.json().id;
+  }
   it("is a no-op when there are no claimed/in_progress tasks", async () => {
     const app = await openApp();
     const getSpy = vi.spyOn(app.pty, "get");
@@ -101,9 +106,7 @@ describe("reconcileTasks", () => {
   });
 
   it("flips in_progress -> reviewing once the session's turn is finished", async () => {
-    const app = await openApp();
-    const { taskId } = await createSessionAndTask(app, "in_progress");
-    mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
+    const { app, taskId } = await finishedWorker();
 
     await reconcileTasks(app);
 
@@ -115,19 +118,9 @@ describe("reconcileTasks", () => {
   // same "-> reviewing" transition this describe block already covers.
   describe("Conventional Commits title ingestion at -> reviewing (#761)", () => {
     async function createConventionalTitleTask(
-      app: Awaited<ReturnType<typeof buildApp>>,
+      app: TestApp,
     ): Promise<{ taskId: number; projectId: number }> {
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: `p-cc-title-${Math.random()}`,
-          cwd: "/tmp",
-        },
-      });
-      const projectId = project.json().id;
+      const projectId = await createProject(app, `p-cc-title-${Math.random()}`);
       await app.inject({
         method: "PATCH",
         url: `/api/projects/${projectId}`,
@@ -153,11 +146,7 @@ describe("reconcileTasks", () => {
       return { taskId: row.id, projectId };
     }
 
-    function writeCommitTitle(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      taskId: number,
-      raw: string,
-    ) {
+    function writeCommitTitle(app: TestApp, taskId: number, raw: string) {
       fs.writeFileSync(taskCommitTitlePath(path.dirname(app.pty.hookSocketPath), taskId), raw);
     }
 
@@ -193,9 +182,7 @@ describe("reconcileTasks", () => {
     });
 
     it("leaves prTitle null (never blocks the transition) when the project hasn't opted in", async () => {
-      const app = await openApp();
-      const { taskId } = await createSessionAndTask(app, "in_progress");
-      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
+      const { app, taskId } = await finishedWorker();
 
       await reconcileTasks(app);
 
@@ -235,7 +222,7 @@ describe("reconcileTasks", () => {
   // unchanged when this sweep was added.
   describe("release-please auto-enable sweep (project-release-please.ts)", () => {
     async function createProjectWithGithubRemote(
-      app: Awaited<ReturnType<typeof buildApp>>,
+      app: TestApp,
       owner: string,
       repo: string,
     ): Promise<number> {
@@ -282,13 +269,9 @@ describe("reconcileTasks", () => {
     });
   });
 
-  // #772 — a reject-and-re-review cycle leaves the PRIOR round's review
-  // session attached as `task.reviewSessionId` right up until this same
-  // "-> reviewing" transition nulls it. Before this fix, nothing ever
-  // terminated that stale session — it was simply orphaned, still "active"
-  // in the DB with no task row pointing at it anymore.
-  it("kills the prior round's review session when re-entering reviewing (reject-and-re-review)", async () => {
-    const app = await openApp();
+  // A finished in_progress worker whose task still points at an earlier
+  // round's review session (which is idle).
+  async function withStaleReviewSession(app: TestApp) {
     const { taskId, projectId } = await createSessionAndTask(app, "in_progress").then(async (r) => {
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, r.taskId)).all();
       return { ...r, projectId: row.projectId };
@@ -304,6 +287,17 @@ describe("reconcileTasks", () => {
       if (id === String(staleReviewSessionId)) return { toInfo: () => fakeInfo() } as never;
       return { toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }) } as never;
     });
+    return { taskId, staleReviewSessionId };
+  }
+
+  // #772 — a reject-and-re-review cycle leaves the PRIOR round's review
+  // session attached as `task.reviewSessionId` right up until this same
+  // "-> reviewing" transition nulls it. Before this fix, nothing ever
+  // terminated that stale session — it was simply orphaned, still "active"
+  // in the DB with no task row pointing at it anymore.
+  it("kills the prior round's review session when re-entering reviewing (reject-and-re-review)", async () => {
+    const app = await openApp();
+    const { taskId, staleReviewSessionId } = await withStaleReviewSession(app);
 
     await reconcileTasks(app);
 
@@ -321,21 +315,7 @@ describe("reconcileTasks", () => {
 
   it("does not block the '-> reviewing' transition when killing the stale review session fails", async () => {
     const app = await openApp();
-    const { taskId, projectId } = await createSessionAndTask(app, "in_progress").then(async (r) => {
-      const [row] = app.db.select().from(tasks).where(eq(tasks.id, r.taskId)).all();
-      return { ...r, projectId: row.projectId };
-    });
-    const staleReview = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash" },
-    });
-    const staleReviewSessionId = staleReview.json().id as number;
-    await setTask(app, taskId, { reviewSessionId: staleReviewSessionId });
-    vi.spyOn(app.pty, "get").mockImplementation((id) => {
-      if (id === String(staleReviewSessionId)) return { toInfo: () => fakeInfo() } as never;
-      return { toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }) } as never;
-    });
+    const { taskId, staleReviewSessionId } = await withStaleReviewSession(app);
     const sessionsModule = await import("../../src/services/session-lifecycle.js");
     const killSpy = vi
       .spyOn(sessionsModule, "killSession")
@@ -367,9 +347,7 @@ describe("reconcileTasks", () => {
     // BEFORE a session ever spawns), so in_progress -> reviewing is the
     // only edge left to exercise this behavior through.
     it("calls openDraftPRForTask on the in_progress -> reviewing edge, and persists its result", async () => {
-      const app = await openApp();
-      const { taskId } = await createSessionAndTask(app, "in_progress");
-      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
+      const { app, taskId } = await finishedWorker();
       mockOpenDraftPRForTask.mockResolvedValue({
         ok: true,
         prUrl: "https://github.com/test-owner/test-repo/pull/11",
@@ -387,9 +365,7 @@ describe("reconcileTasks", () => {
     });
 
     it("never blocks the reviewing transition, and leaves prUrl/prNumber unset, when openDraftPRForTask fails (best-effort posture)", async () => {
-      const app = await openApp();
-      const { taskId } = await createSessionAndTask(app, "in_progress");
-      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
+      const { app, taskId } = await finishedWorker();
       mockOpenDraftPRForTask.mockResolvedValue({ ok: false, reason: "dirty-tree" });
 
       await reconcileTasks(app);
@@ -410,24 +386,12 @@ describe("reconcileTasks", () => {
   // so a task with no review agent is invisible to it too. This sweep
   // (retryStrandedDraftPRs) is the fix.
   describe("stranded draft-PR retry sweep", () => {
-    async function createReviewingTaskWithNoPR(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      prNumber: number | null = null,
-    ) {
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: `p-stranded-${Math.random()}`,
-          cwd: "/tmp",
-        },
-      });
+    async function createReviewingTaskWithNoPR(app: TestApp, prNumber: number | null = null) {
+      const projectId = await createProject(app, `p-stranded-${Math.random()}`);
       const [row] = app.db
         .insert(tasks)
         .values({
-          projectId: project.json().id,
+          projectId,
           title: "stranded",
           status: "reviewing",
           claimedAt: new Date(),
@@ -486,8 +450,6 @@ describe("reconcileTasks", () => {
         retryPermanentPushFailuresNow();
         await reconcileTasks(app);
         expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(2);
-
-        await app.close();
       } finally {
         vi.useRealTimers();
       }
@@ -556,7 +518,6 @@ describe("reconcileTasks", () => {
           url: "/api/settings",
           payload: { taskMaster: { enabled: "inherit" } },
         });
-        await app.close();
       }
     });
 
@@ -571,7 +532,6 @@ describe("reconcileTasks", () => {
         expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
       } finally {
         resetGitHubRateLimitForTests();
-        await app.close();
       }
     });
 
@@ -599,7 +559,6 @@ describe("reconcileTasks", () => {
         expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(1);
       } finally {
         resetGitHubRateLimitForTests();
-        await app.close();
       }
     });
   });
@@ -620,21 +579,11 @@ describe("reconcileTasks", () => {
     const T0 = new Date(1_700_000_000_000);
 
     async function createCandidate(
-      app: Awaited<ReturnType<typeof buildApp>>,
+      app: TestApp,
       overrides: Partial<typeof tasks.$inferInsert> = {},
       autoApprove = false,
     ) {
-      const project = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: `p-approval-${Math.random()}`,
-          cwd: "/tmp",
-        },
-      });
-      const projectId = project.json().id;
+      const projectId = await createProject(app, `p-approval-${Math.random()}`);
       await app.inject({
         method: "PATCH",
         url: `/api/projects/${projectId}`,
@@ -685,11 +634,26 @@ describe("reconcileTasks", () => {
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(2);
     });
 
-    it("does not send when the verdict was already recorded as announced", async () => {
+    it.each([
+      [
+        "does not send when the verdict was already recorded as announced",
+        { approvalNotifiedVerdictAt: T0 },
+        false,
+        0,
+      ],
+      ["stays silent for an auto-approving project with a PR", {}, true, 0],
+      ["pushes when autoApprove is set but there is no PR number", { prNumber: null }, true, 1],
+      [
+        "stays silent when the verdict was not ingested for the current review session",
+        { reviewFindingsIngestedSessionId: null },
+        false,
+        0,
+      ],
+    ] as const)("%s", async (_title, overrides, autoApprove, pushes) => {
       const app = await openApp();
-      await createCandidate(app, { approvalNotifiedVerdictAt: T0 });
+      await createCandidate(app, overrides, autoApprove);
       await notifyApprovalsAwaitingHuman(app);
-      expect(mockNotifyTaskNeedsAttention).not.toHaveBeenCalled();
+      expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(pushes);
     });
 
     it("is driven by reconcileTasks", async () => {
@@ -697,27 +661,6 @@ describe("reconcileTasks", () => {
       await createCandidate(app);
       await reconcileTasks(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
-    });
-
-    it("stays silent for an auto-approving project with a PR", async () => {
-      const app = await openApp();
-      await createCandidate(app, {}, true);
-      await notifyApprovalsAwaitingHuman(app);
-      expect(mockNotifyTaskNeedsAttention).not.toHaveBeenCalled();
-    });
-
-    it("pushes when autoApprove is set but there is no PR number", async () => {
-      const app = await openApp();
-      await createCandidate(app, { prNumber: null }, true);
-      await notifyApprovalsAwaitingHuman(app);
-      expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
-    });
-
-    it("stays silent when the verdict was not ingested for the current review session", async () => {
-      const app = await openApp();
-      await createCandidate(app, { reviewFindingsIngestedSessionId: null });
-      await notifyApprovalsAwaitingHuman(app);
-      expect(mockNotifyTaskNeedsAttention).not.toHaveBeenCalled();
     });
 
     it("stays silent for a non-approving verdict and for a task that is not reviewing", async () => {

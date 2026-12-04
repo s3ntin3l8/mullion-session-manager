@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } 
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { EventEmitter } from "node:events";
+import { mockChildProcessFactory, mockNodePtyFactory } from "../helpers/task-reconciler-harness.js";
 
 // A real head is a 40-char lowercase hex SHA; the unfixable-declaration read validates that.
 const HEAD_SHA = "a".repeat(40);
@@ -80,33 +80,11 @@ vi.mock("../../src/services/github.js", async (importOriginal) => ({
 
 // A session is a real pty in production; here it only has to exist so the
 // reconciler can join a task to it.
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
+vi.mock("node-pty", () => mockNodePtyFactory());
 
 // Creating a session for real would reach systemd-run (the scope guard in
 // test/global-setup.ts blocks exactly that — issue #2003).
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
@@ -207,6 +185,13 @@ describe("red CI on a head the worker was already returned for", () => {
     }
   });
 
+  // Each test's app, closed here rather than at the end of its body (this
+  // afterEach runs before the one above, as the body's own close did).
+  const apps: Array<{ close: () => Promise<unknown> }> = [];
+  afterEach(async () => {
+    await Promise.all(apps.splice(0).map((a) => a.close()));
+  });
+
   /** An auto-approve project with a reviewing task whose worker session still exists. */
   async function createCandidate(
     app: Awaited<ReturnType<typeof buildApp>>,
@@ -262,9 +247,15 @@ describe("red CI on a head the worker was already returned for", () => {
   const getTask = (app: Awaited<ReturnType<typeof buildApp>>, id: number) =>
     app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
 
-  it("records the head it returned the worker for", async () => {
+  /** A fresh app (closed after the test) with a candidate task. */
+  async function candidate(overrides: Partial<typeof tasks.$inferInsert> = {}) {
     const app = await buildApp();
-    const taskId = await createCandidate(app);
+    apps.push(app);
+    return { app, taskId: await createCandidate(app, overrides) };
+  }
+
+  it("records the head it returned the worker for", async () => {
+    const { app, taskId } = await candidate();
 
     await reconcileTasks(app);
 
@@ -274,8 +265,6 @@ describe("red CI on a head the worker was already returned for", () => {
     expect(row.ciReturnHeadSha).toBe(HEAD_SHA);
     expect(row.ciRerunCount).toBe(0);
     expect(mockRerunFailedJobs).not.toHaveBeenCalled();
-
-    await app.close();
   });
 
   describe("a failed workflow with no red check run (#3805)", () => {
@@ -383,8 +372,7 @@ describe("red CI on a head the worker was already returned for", () => {
   });
 
   it("re-runs the failed jobs instead of returning the worker again", async () => {
-    const app = await buildApp();
-    const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA, autoReturnRounds: 3 });
+    const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA, autoReturnRounds: 3 });
 
     await reconcileTasks(app);
 
@@ -402,16 +390,13 @@ describe("red CI on a head the worker was already returned for", () => {
     expect(row.ciRerunCount).toBe(1);
     expect(row.autoReturnCapAnnouncedAt).toBeNull();
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-
-    await app.close();
   });
 
   it("parks the task for a human when GitHub refuses the rerun, with one comment", async () => {
-    const app = await buildApp();
     // The reviewed head is behind the PR head (an approval carried through an
     // earlier CI fix): the park must not leave it there, or the human-push
     // re-arm would undo the park on the next sweep.
-    const taskId = await createCandidate(app, {
+    const { app, taskId } = await candidate({
       ciReturnHeadSha: HEAD_SHA,
       lastReviewedHeadSha: "sha-reviewed-earlier",
     });
@@ -433,13 +418,10 @@ describe("red CI on a head the worker was already returned for", () => {
       9,
       expect.objectContaining({ body: expect.stringContaining("(test-frontend / test-merge)") }),
     );
-
-    await app.close();
   });
 
   it("parks without a rerun once the per-head rerun budget is spent", async () => {
-    const app = await buildApp();
-    const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA, ciRerunCount: 2 });
+    const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA, ciRerunCount: 2 });
 
     await reconcileTasks(app);
 
@@ -447,13 +429,10 @@ describe("red CI on a head the worker was already returned for", () => {
     const row = getTask(app, taskId);
     expect(row.needsHumanReason).toBe("ci-still-red");
     expect(row.status).toBe("reviewing");
-
-    await app.close();
   });
 
   it("parks straight away when the red check is not an Actions run (nothing to rerun)", async () => {
-    const app = await buildApp();
-    const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+    const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
     mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
     mockFetchRunsForHeadChecked.mockResolvedValue({ ok: true, runs: workflowRun("success") });
     mockFetchCheckRunsForHead.mockResolvedValue([{ name: "codecov/patch", conclusion: "failure" }]);
@@ -462,13 +441,10 @@ describe("red CI on a head the worker was already returned for", () => {
 
     expect(mockRerunFailedJobs).not.toHaveBeenCalled();
     expect(getTask(app, taskId).needsHumanReason).toBe("ci-still-red");
-
-    await app.close();
   });
 
   it("records the spend when a later run's rerun throws after an earlier one was accepted", async () => {
-    const app = await buildApp();
-    const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+    const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
     mockFetchCheckRunsForHead.mockResolvedValue([
       { name: "test-merge", conclusion: "failure", url: runUrl(4242) },
       { name: "Analyze", conclusion: "failure", url: runUrl(4243) },
@@ -484,13 +460,10 @@ describe("red CI on a head the worker was already returned for", () => {
     expect(row.ciRerunCount).toBe(1);
     expect(row.status).toBe("reviewing");
     expect(row.autoReturnCapAnnouncedAt).toBeNull();
-
-    await app.close();
   });
 
   it("re-runs the run that owns the red check, not a newer green run of the same workflow name", async () => {
-    const app = await buildApp();
-    const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+    const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
     // The workflow-run list keeps only the latest run per name, so it holds just
     // the green run (id 5000) and the red run 4242 is NOT in it. The red check
     // still points at 4242. Deriving ids from the run list would find nothing here.
@@ -507,13 +480,10 @@ describe("red CI on a head the worker was already returned for", () => {
     expect(mockRerunFailedJobs).toHaveBeenCalledTimes(1);
     expect(mockRerunFailedJobs).toHaveBeenCalledWith("tok", "o", "r", 4242);
     expect(getTask(app, taskId).autoReturnCapAnnouncedAt).toBeNull();
-
-    await app.close();
   });
 
   it("re-runs a run once when several red checks belong to it", async () => {
-    const app = await buildApp();
-    await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+    const { app } = await candidate({ ciReturnHeadSha: HEAD_SHA });
     mockFetchCheckRunsForHead.mockResolvedValue([
       { name: "test-node / shard (1)", conclusion: "failure", url: runUrl(4242, 1) },
       { name: "test-node / shard (2)", conclusion: "failure", url: runUrl(4242, 2) },
@@ -523,13 +493,10 @@ describe("red CI on a head the worker was already returned for", () => {
 
     expect(mockRerunFailedJobs).toHaveBeenCalledTimes(1);
     expect(mockRerunFailedJobs).toHaveBeenCalledWith("tok", "o", "r", 4242);
-
-    await app.close();
   });
 
   it("holds without parking or returning when the rerun request itself fails", async () => {
-    const app = await buildApp();
-    const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+    const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
     mockRerunFailedJobs.mockRejectedValue(new Error("rate limited"));
 
     await reconcileTasks(app);
@@ -539,13 +506,10 @@ describe("red CI on a head the worker was already returned for", () => {
     expect(row.autoReturnCapAnnouncedAt).toBeNull();
     expect(row.ciRerunCount).toBe(0);
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-
-    await app.close();
   });
 
   it("does nothing more for a task that is already parked", async () => {
-    const app = await buildApp();
-    const taskId = await createCandidate(app, {
+    const { app, taskId } = await candidate({
       ciReturnHeadSha: HEAD_SHA,
       autoReturnCapAnnouncedAt: new Date(),
     });
@@ -555,13 +519,10 @@ describe("red CI on a head the worker was already returned for", () => {
     expect(mockRerunFailedJobs).not.toHaveBeenCalled();
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
     expect(getTask(app, taskId).status).toBe("reviewing");
-
-    await app.close();
   });
 
   it("does not rerun again inside the settle window after a rerun was requested", async () => {
-    const app = await buildApp();
-    const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+    const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
     const current = {
       headSha: HEAD_SHA,
       repoRef: { owner: "o", repo: "r" },
@@ -584,13 +545,10 @@ describe("red CI on a head the worker was already returned for", () => {
     const row = getTask(app, taskId);
     expect(row.ciRerunCount).toBe(1);
     expect(row.autoReturnCapAnnouncedAt).toBeNull();
-
-    await app.close();
   });
 
   it("still returns the worker when the head moved since the last return (a real fix that is still red)", async () => {
-    const app = await buildApp();
-    const taskId = await createCandidate(app, {
+    const { app, taskId } = await candidate({
       ciReturnHeadSha: "sha-older-head",
       autoReturnRounds: 5,
     });
@@ -603,16 +561,13 @@ describe("red CI on a head the worker was already returned for", () => {
     expect(row.autoReturnRounds).toBe(6);
     expect(row.ciReturnHeadSha).toBe(HEAD_SHA);
     expect(row.ciRerunCount).toBe(0);
-
-    await app.close();
   });
   describe("a worker that declares the red check unfixable from this PR", () => {
     const declare = (app: Awaited<ReturnType<typeof buildApp>>, taskId: number, text: string) =>
       fs.writeFileSync(taskCiUnfixablePath(app.pty.sessionsDir, taskId, HEAD_SHA), text);
 
     it("parks as ci-unfixable at once: no rerun, the reason sanitised, the checks named", async () => {
-      const app = await buildApp();
-      const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+      const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
       declare(
         app,
@@ -646,13 +601,10 @@ describe("red CI on a head the worker was already returned for", () => {
       expect(body).not.toContain("@octocat");
       expect(body).not.toContain("<b>");
       expect(body).toContain("@\u200Boctocat");
-
-      await app.close();
     });
 
     it("says a required check is involved when GitHub reports the PR blocked", async () => {
-      const app = await buildApp();
-      const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+      const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
       declare(app, taskId, "upstream outage");
 
@@ -660,13 +612,10 @@ describe("red CI on a head the worker was already returned for", () => {
 
       const body = mockCreatePullRequestReview.mock.calls[0][4].body as string;
       expect(body).toContain("At least one of them is a required check.");
-
-      await app.close();
     });
 
     it("ignores a declaration written for an older head and re-runs as before", async () => {
-      const app = await buildApp();
-      const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+      const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
       fs.writeFileSync(
         taskCiUnfixablePath(app.pty.sessionsDir, taskId, "b".repeat(40)),
         "was about the previous head",
@@ -676,13 +625,10 @@ describe("red CI on a head the worker was already returned for", () => {
 
       expect(mockRerunFailedJobs).toHaveBeenCalledTimes(1);
       expect(getTask(app, taskId).needsHumanReason).toBeNull();
-
-      await app.close();
     });
 
     it("holds the tick, neither rerunning nor parking, while the host holding the file is unreachable", async () => {
-      const app = await buildApp();
-      const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+      const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
       ciUnfixableRead.impl = async () => {
         throw new HostUnreachableError("host-1", new Error("down"));
       };
@@ -694,13 +640,10 @@ describe("red CI on a head the worker was already returned for", () => {
       const row = getTask(app, taskId);
       expect(row.needsHumanReason).toBeNull();
       expect(row.autoReturnCapAnnouncedAt).toBeNull();
-
-      await app.close();
     });
 
     it("treats a read error that will not heal (an old peer build) as no declaration", async () => {
-      const app = await buildApp();
-      const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+      const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
       ciUnfixableRead.impl = async () => {
         throw new Error("404 no such route");
       };
@@ -709,13 +652,10 @@ describe("red CI on a head the worker was already returned for", () => {
 
       expect(mockRerunFailedJobs).toHaveBeenCalledTimes(1);
       expect(getTask(app, taskId).needsHumanReason).toBeNull();
-
-      await app.close();
     });
 
     it("does not re-announce a task that is already parked", async () => {
-      const app = await buildApp();
-      const taskId = await createCandidate(app, {
+      const { app, taskId } = await candidate({
         ciReturnHeadSha: HEAD_SHA,
         autoReturnCapAnnouncedAt: new Date(),
         needsHumanReason: "ci-unfixable",
@@ -726,13 +666,10 @@ describe("red CI on a head the worker was already returned for", () => {
       await reconcileTasks(app);
 
       expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-
-      await app.close();
     });
 
     it("neutralises #N, owner/repo#N and @user in check names and reason without altering ciHoldNote", async () => {
-      const app = await buildApp();
-      const taskId = await createCandidate(app, { ciReturnHeadSha: HEAD_SHA });
+      const { app, taskId } = await candidate({ ciReturnHeadSha: HEAD_SHA });
       mockFetchCheckRunsForHead.mockResolvedValue([
         {
           name: "check #123 / org/other#456 by @ci-bot",
@@ -761,8 +698,6 @@ describe("red CI on a head the worker was already returned for", () => {
       expect(body).toContain("other/repo#\u200B101");
       expect(body).toContain("@\u200Boctocat");
       expect(body).toContain("@\u200Borg/team");
-
-      await app.close();
     });
   });
 
@@ -779,14 +714,8 @@ describe("red CI on a head the worker was already returned for", () => {
       lastReviewVerdict: "inconclusive" as const,
     });
 
-    // Closed in afterEach, not at the end of each body: a failing assertion
-    // would otherwise leak the app and fail every later case for the wrong reason.
-    let app: Awaited<ReturnType<typeof buildApp>> | undefined;
-    afterEach(async () => {
-      await app?.close();
-      app = undefined;
-    });
-
+    // candidate()'s app is closed in afterEach, not at the end of each body: a
+    // failing assertion would otherwise leak the app and fail every later case.
     beforeEach(() => {
       mockFetchRunsForHeadChecked.mockResolvedValue({ ok: true, runs: workflowRun("success") });
     });
@@ -794,8 +723,7 @@ describe("red CI on a head the worker was already returned for", () => {
     it.each(["ci-unfixable", "ci-still-red"] as const)(
       "lifts a %s park once every check on the parked head passed",
       async (reason) => {
-        app = await buildApp();
-        const taskId = await createCandidate(app, parked(reason));
+        const { app, taskId } = await candidate(parked(reason));
         mockFetchCheckRunsForHead.mockResolvedValue([
           { name: "test-windows", conclusion: "success", url: runUrl(4242) },
           { name: "visual", conclusion: "skipped" },
@@ -816,8 +744,7 @@ describe("red CI on a head the worker was already returned for", () => {
     );
 
     it("keeps the park while a re-run is still in flight", async () => {
-      app = await buildApp();
-      const taskId = await createCandidate(app, parked("ci-unfixable"));
+      const { app, taskId } = await candidate(parked("ci-unfixable"));
       mockFetchCheckRunsForHead.mockResolvedValue([
         { name: "test-windows", conclusion: null, url: runUrl(4242) },
       ]);
@@ -830,8 +757,7 @@ describe("red CI on a head the worker was already returned for", () => {
     });
 
     it("keeps the park when a check on the head was cancelled, not passed", async () => {
-      app = await buildApp();
-      const taskId = await createCandidate(app, parked("ci-still-red"));
+      const { app, taskId } = await candidate(parked("ci-still-red"));
       mockFetchCheckRunsForHead.mockResolvedValue([
         { name: "test-windows", conclusion: "cancelled", url: runUrl(4242) },
       ]);
@@ -842,8 +768,7 @@ describe("red CI on a head the worker was already returned for", () => {
     });
 
     it("leaves a park made on another head to the human-push re-arm", async () => {
-      app = await buildApp();
-      const taskId = await createCandidate(app, parked("ci-unfixable", "sha-older-head"));
+      const { app, taskId } = await candidate(parked("ci-unfixable", "sha-older-head"));
       mockFetchCheckRunsForHead.mockResolvedValue([
         { name: "test-windows", conclusion: "success", url: runUrl(4242) },
       ]);
@@ -855,8 +780,7 @@ describe("red CI on a head the worker was already returned for", () => {
   });
 
   it("neutralises #N, owner/repo#N and @user in check names when holdRedCiWithoutProgress parks ci-still-red", async () => {
-    const app = await buildApp();
-    const taskId = await createCandidate(app, {
+    const { app, taskId } = await candidate({
       ciReturnHeadSha: HEAD_SHA,
       ciRerunCount: 2,
     });
@@ -881,7 +805,5 @@ describe("red CI on a head the worker was already returned for", () => {
     expect(body).not.toMatch(/#\d/);
     expect(body).not.toMatch(/@[a-zA-Z0-9_/-]/);
     expect(body).toContain("build #\u200B42 / upstream/repo#\u200B99 (@\u200Bmaintainer)");
-
-    await app.close();
   });
 });

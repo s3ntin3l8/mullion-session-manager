@@ -1,37 +1,26 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
+import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
   restorePassThroughMocks,
   getTask,
   openApp,
 } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
+vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
+vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
+vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
+vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
+vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
+vi.mock("../../src/services/host-git.js", (io) => h.mockHostGitFactory(io));
+vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
+vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
+vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
+vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { tasks } = await import("../../src/db/schema.js");
@@ -149,6 +138,30 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
       return row.id;
     }
 
+    // A pending-merge task (PR #9) whose PR reads back as releasePr(pr).
+    async function pendingMerge(autoTagRelease: boolean, pr: Partial<Record<string, unknown>>) {
+      const app = await openApp();
+      const projectId = await createProject(app, autoTagRelease);
+      const taskId = await createDoneTaskWithPendingMerge(app, projectId, 9);
+      mockGetPullRequestByNumber.mockResolvedValue(releasePr(pr));
+      return { app, taskId };
+    }
+    async function releaseRequested(autoTagRelease: boolean) {
+      const app = await openApp();
+      const projectId = await createProject(app, autoTagRelease);
+      const taskId = await createDoneTaskWithReleaseRequested(app, projectId);
+      return { app, taskId };
+    }
+    function mockCleanMerge() {
+      mockMergePullRequest.mockResolvedValue({ merged: true, sha: "sha-merged" });
+      mockDeleteRemoteBranch.mockResolvedValue(undefined);
+    }
+    function mockReleasePrFound() {
+      mockDetectReleaseWorkflow.mockResolvedValue(FOUND_WORKFLOW);
+      mockGetDefaultBranch.mockResolvedValue("main");
+      mockFindReleasePullRequest.mockResolvedValue(RELEASE_PR_SUMMARY);
+    }
+
     beforeEach(() => {
       mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
       mockResolveGitHubToken.mockResolvedValue("tok");
@@ -160,14 +173,12 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
 
     describe('arming (attemptMerge\'s own case "clean")', () => {
       it("arms releaseRequestedAt once the task's own PR merges, when autoTagRelease is on", async () => {
-        const app = await openApp();
-        const projectId = await createProject(app, true);
-        const taskId = await createDoneTaskWithPendingMerge(app, projectId, 9);
-        mockGetPullRequestByNumber.mockResolvedValue(
-          releasePr({ number: 9, headSha: "sha-head", title: "feat: do the thing" }),
-        );
-        mockMergePullRequest.mockResolvedValue({ merged: true, sha: "sha-merged" });
-        mockDeleteRemoteBranch.mockResolvedValue(undefined);
+        const { app, taskId } = await pendingMerge(true, {
+          number: 9,
+          headSha: "sha-head",
+          title: "feat: do the thing",
+        });
+        mockCleanMerge();
 
         await reconcileTasks(app);
 
@@ -177,12 +188,8 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
       });
 
       it("does NOT arm when autoTagRelease is off (the default)", async () => {
-        const app = await openApp();
-        const projectId = await createProject(app, false);
-        const taskId = await createDoneTaskWithPendingMerge(app, projectId, 9);
-        mockGetPullRequestByNumber.mockResolvedValue(releasePr({ number: 9 }));
-        mockMergePullRequest.mockResolvedValue({ merged: true, sha: "sha-merged" });
-        mockDeleteRemoteBranch.mockResolvedValue(undefined);
+        const { app, taskId } = await pendingMerge(false, { number: 9 });
+        mockCleanMerge();
 
         await reconcileTasks(app);
 
@@ -192,15 +199,14 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
       });
 
       it("does NOT arm on a PR closed without merging (already-done, not clean)", async () => {
-        const app = await openApp();
-        const projectId = await createProject(app, true);
-        const taskId = await createDoneTaskWithPendingMerge(app, projectId, 9);
         // classifyMergeReadiness collapses `state: "closed"` into
         // "already-done" the same as an actual merge — attemptMerge must not
         // arm a release for this, only for the "clean" branch.
-        mockGetPullRequestByNumber.mockResolvedValue(
-          releasePr({ number: 9, state: "closed", merged: false }),
-        );
+        const { app, taskId } = await pendingMerge(true, {
+          number: 9,
+          state: "closed",
+          merged: false,
+        });
 
         await reconcileTasks(app);
 
@@ -218,12 +224,8 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
     // mergedAt/archivedAt.
     describe("markTaskMerged (#1015)", () => {
       it("sets mergedAt and archivedAt when the task's own PR actually merges (clean)", async () => {
-        const app = await openApp();
-        const projectId = await createProject(app, false);
-        const taskId = await createDoneTaskWithPendingMerge(app, projectId, 9);
-        mockGetPullRequestByNumber.mockResolvedValue(releasePr({ number: 9 }));
-        mockMergePullRequest.mockResolvedValue({ merged: true, sha: "sha-merged" });
-        mockDeleteRemoteBranch.mockResolvedValue(undefined);
+        const { app, taskId } = await pendingMerge(false, { number: 9 });
+        mockCleanMerge();
 
         await reconcileTasks(app);
 
@@ -233,12 +235,11 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
       });
 
       it("sets mergedAt and archivedAt when a human merged it directly on GitHub (already-done, merged)", async () => {
-        const app = await openApp();
-        const projectId = await createProject(app, false);
-        const taskId = await createDoneTaskWithPendingMerge(app, projectId, 9);
-        mockGetPullRequestByNumber.mockResolvedValue(
-          releasePr({ number: 9, state: "closed", merged: true }),
-        );
+        const { app, taskId } = await pendingMerge(false, {
+          number: 9,
+          state: "closed",
+          merged: true,
+        });
 
         await reconcileTasks(app);
 
@@ -249,12 +250,11 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
       });
 
       it("does NOT set mergedAt on a PR closed WITHOUT merging (already-done, not merged)", async () => {
-        const app = await openApp();
-        const projectId = await createProject(app, false);
-        const taskId = await createDoneTaskWithPendingMerge(app, projectId, 9);
-        mockGetPullRequestByNumber.mockResolvedValue(
-          releasePr({ number: 9, state: "closed", merged: false }),
-        );
+        const { app, taskId } = await pendingMerge(false, {
+          number: 9,
+          state: "closed",
+          merged: false,
+        });
 
         await reconcileTasks(app);
 
@@ -284,9 +284,7 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
         const projectId = await createProject(app, true);
         const taskA = await createDoneTaskWithReleaseRequested(app, projectId, { prNumber: 10 });
         const taskB = await createDoneTaskWithReleaseRequested(app, projectId, { prNumber: 11 });
-        mockDetectReleaseWorkflow.mockResolvedValue(FOUND_WORKFLOW);
-        mockGetDefaultBranch.mockResolvedValue("main");
-        mockFindReleasePullRequest.mockResolvedValue(RELEASE_PR_SUMMARY);
+        mockReleasePrFound();
         mockGetPullRequestByNumber.mockResolvedValue(releasePr());
         mockMergePullRequest.mockResolvedValue({ merged: true, sha: "release-merged" });
 
@@ -305,12 +303,8 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
       });
 
       it("records the reason and keeps retrying when required checks are blocked", async () => {
-        const app = await openApp();
-        const projectId = await createProject(app, true);
-        const taskId = await createDoneTaskWithReleaseRequested(app, projectId);
-        mockDetectReleaseWorkflow.mockResolvedValue(FOUND_WORKFLOW);
-        mockGetDefaultBranch.mockResolvedValue("main");
-        mockFindReleasePullRequest.mockResolvedValue(RELEASE_PR_SUMMARY);
+        const { app, taskId } = await releaseRequested(true);
+        mockReleasePrFound();
         mockGetPullRequestByNumber.mockResolvedValue(releasePr({ mergeableState: "blocked" }));
 
         await reconcileTasks(app);
@@ -322,9 +316,7 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
       });
 
       it("clears the intent (but keeps the error visible) when the repo has no release-please workflow", async () => {
-        const app = await openApp();
-        const projectId = await createProject(app, true);
-        const taskId = await createDoneTaskWithReleaseRequested(app, projectId);
+        const { app, taskId } = await releaseRequested(true);
         mockDetectReleaseWorkflow.mockResolvedValue({ kind: "not-configured" });
 
         await reconcileTasks(app);
@@ -336,9 +328,7 @@ describe("reconcileTasks — autorelease sweep (#744)", () => {
       });
 
       it("ignores a project with autoTagRelease off even if a task somehow has releaseRequestedAt set", async () => {
-        const app = await openApp();
-        const projectId = await createProject(app, false);
-        const taskId = await createDoneTaskWithReleaseRequested(app, projectId);
+        const { app, taskId } = await releaseRequested(false);
 
         await reconcileTasks(app);
 

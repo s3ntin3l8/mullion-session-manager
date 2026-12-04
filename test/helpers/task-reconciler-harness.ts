@@ -301,7 +301,12 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
   const originalCodexHome = process.env.CODEX_HOME;
   const originalHome = process.env.HOME;
 
-  beforeAll(() => {
+  beforeAll(async () => {
+    // openApp() imports src/app.js lazily; load it here so the first test
+    // does not pay the whole app's import inside its own timeout — the
+    // suites used to import it at top level, where no timeout applied, so
+    // this hook gets a generous one of its own.
+    await import("../../src/app.js");
     fs.rmSync(tmpDb, { force: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_BUDGET_MINUTES = "120";
@@ -310,7 +315,7 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
     process.env.CODEX_HOME = codexHome;
     fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-reconciler-fake-home-"));
     process.env.HOME = fakeHome;
-  });
+  }, 120_000);
 
   afterAll(async () => {
     const { closeDb } = await import("../../src/db/client.js");
