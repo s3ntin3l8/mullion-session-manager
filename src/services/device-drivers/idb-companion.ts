@@ -7,6 +7,7 @@ import {
 import net from "node:net";
 import path from "node:path";
 import { createIdbGrpcClient, type IdbGrpcClient } from "./idb-grpc.js";
+import { sleep } from "../../shared/sleep.js";
 
 const UDID_PATTERN = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
 
@@ -228,12 +229,6 @@ function sendSignal(pid: number, signal: NodeJS.Signals): boolean {
     }
     throw err;
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 }
 
 async function listPsProcesses(): Promise<string> {

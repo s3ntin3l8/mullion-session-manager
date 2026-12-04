@@ -11,14 +11,11 @@
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { promisify } from "node:util";
+import { isPlainObject } from "../shared/is-plain-object.js";
 
 const METHODS = ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync"] as const;
 
 const patched = new WeakSet<object>();
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** Returns `args` with `windowsHide: true` defaulted into the options object
  * (the first plain object after the command), or an options object put in

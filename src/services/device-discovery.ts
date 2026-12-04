@@ -1,5 +1,6 @@
 import Bonjour from "bonjour-service";
 import type { DiscoveredDevice } from "../shared/types.js";
+import { isPlainObject } from "../shared/is-plain-object.js";
 export type { DiscoveredDevice } from "../shared/types.js";
 
 // bonjour-service exports its `Bonjour` symbol both as a class (default
@@ -80,10 +81,6 @@ function normalizeBonjourType(serviceType: string): (typeof BROWSER_TYPES)[numbe
   if (serviceType === PAIRING_TYPE || serviceType === "_adb-tls-pairing._tcp") return PAIRING_TYPE;
   if (serviceType === CONNECT_TYPE || serviceType === "_adb-tls-connect._tcp") return CONNECT_TYPE;
   return null;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function readTxtString(txt: unknown, key: string): string | undefined {

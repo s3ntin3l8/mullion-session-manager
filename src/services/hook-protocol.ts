@@ -13,6 +13,7 @@
 // payload doesn't match its required shape, is a parse error.
 
 import type { BackgroundTask } from "../shared/types.js";
+import { isPlainObject } from "../shared/is-plain-object.js";
 export type { BackgroundTask } from "../shared/types.js";
 
 export interface NotificationHookMessage {
@@ -642,10 +643,6 @@ function isString(value: unknown): value is string {
 
 function isArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Issue #428 — shared by `progress` and `subagent`'s `backgroundTasks`

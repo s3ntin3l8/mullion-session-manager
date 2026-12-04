@@ -95,6 +95,9 @@ export function stopRetryDelays() {
   return parsed.length > 0 ? parsed : STOP_RETRY_DELAYS_MS;
 }
 
+// Its own copy, not src/shared/sleep.ts's `sleep` (#3693): src/hooks/ is plain
+// JavaScript run as-is and copied into dist/hooks/ byte-for-byte (see
+// forwarder.mjs's header), so it cannot import a TypeScript module.
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
