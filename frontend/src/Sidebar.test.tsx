@@ -1,14 +1,29 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { useSyncExternalStore } from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Virtualizer } from "@tanstack/react-virtual";
 import { Sidebar } from "./Sidebar.js";
-import type { SidebarProps } from "./Sidebar.js";
 import type * as ApiModule from "./api/index.js";
-import type { Device, GitStatus, Host, Project, Session, Task } from "./api/index.js";
+import type { GitStatus, Project } from "./api/index.js";
 import { makeSession, makeProject, makeHost, makeTask } from "./test/fixtures.js";
+import {
+  PROJECT,
+  NOOP_PROPS,
+  renderSidebar,
+  stubVirtualizerLayout,
+  installSidebarStore,
+} from "./test/sidebarHarness.js";
+import {
+  store,
+  refreshGitStatuses,
+  refreshGitRefs,
+  pullProjectGit,
+  deleteProject,
+  deleteSession,
+  renameSession,
+  reportError,
+} from "./test/sidebarStoreMock.js";
 import { useDashboardStore } from "./store/index.js";
 
 // U3 (audit finding — "nothing degrades gracefully past ~20 sessions") —
@@ -16,195 +31,29 @@ import { useDashboardStore } from "./store/index.js";
 // state, and the above-threshold virtualized rendering path
 // (VirtualizedProjectTree in Sidebar.tsx). The project-list suites (workspace
 // scope, load state, discovery, scaffold offers) are in
-// Sidebar.projects.test.tsx (#3699). Mirrors UnifiedBoard.test.tsx's
-// own store-mock shape (a `storeState()` factory serving the call shapes
-// the real zustand hook supports: no selector -> whole state, a selector ->
-// selector(state), .getState() -> whole state, plus setState so a test can
-// publish a host-health change) since Sidebar reads the store the same ways
-// across its own body and the child components it mounts (ProjectHeader,
-// SessionRow).
-let workspaceCounter = 0;
-let projects: Project[];
-let sessions: Session[];
-let hosts: Host[];
-let devices: Device[];
-let hideEndedSessions: boolean;
-let showTaskSessions: boolean;
-let tasks: Task[];
-let viewMode: string;
-let gitStatuses: Record<number, GitStatus | null>;
-// The project list's three states — still loading, loaded-and-empty, and
-// failed (audit finding 14).
-let projectsLoaded: boolean;
-let projectsError: string | null;
-let activeWorkspaceId: number | null;
-// #3537 — the workspaces' own project pins.
-let workspaces: { id: number; pinnedProjectIds: number[] }[];
-const setWorkspacePinnedProjects = vi.fn(async (id: number, ids: number[]) => {
-  workspaces = workspaces.map((w) => (w.id === id ? { ...w, pinnedProjectIds: ids } : w));
-  storeEpoch += 1;
-  for (const listener of [...storeListeners]) listener();
-});
-const setShowTaskSessions = vi.fn();
-const refreshProjects = vi.fn().mockResolvedValue(undefined);
-const refreshSessions = vi.fn().mockResolvedValue(undefined);
-const refreshHosts = vi.fn().mockResolvedValue(undefined);
-const refreshDevices = vi.fn().mockResolvedValue(undefined);
-const refreshTasks = vi.fn().mockResolvedValue(undefined);
-const refreshGitStatuses = vi.fn().mockResolvedValue(undefined);
-const refreshGitRefs = vi.fn().mockResolvedValue(undefined);
-const pullProjectGit = vi.fn().mockResolvedValue({ pulled: true });
-const createProject = vi.fn().mockResolvedValue(undefined);
-const deleteProject = vi.fn().mockResolvedValue(undefined);
-const updateProject = vi.fn().mockResolvedValue(undefined);
-const deleteSession = vi.fn().mockResolvedValue(undefined);
-const renameSession = vi.fn().mockResolvedValue(undefined);
-const subscribeToGitHubProject = vi.fn();
-const unsubscribeFromGitHubProject = vi.fn();
-const setViewMode = vi.fn();
-// The app-wide failure channel (store/slices/toasts.ts) — the sidebar
-// reports a failed rename through it.
-const reportError = vi.fn();
-
-function storeState() {
-  return {
-    projects,
-    sessions,
-    hosts,
-    devices,
-    refreshDevices,
-    tasks,
-    hideEndedSessions,
-    showTaskSessions,
-    setShowTaskSessions,
-    settings: { sessions: { confirmBeforeKill: false }, projectRoots: [] },
-    settingsLoaded: true,
-    viewMode,
-    setViewMode,
-    theme: "dark",
-    events: {},
-    gitStatuses,
-    sessionGitStatuses: {},
-    gitDiffStats: {},
-    gitBranchesByProject: {},
-    prsByProject: {},
-    renameSession,
-    refreshProjects,
-    refreshSessions,
-    refreshHosts,
-    refreshTasks,
-    refreshGitStatuses,
-    refreshGitRefs,
-    pullProjectGit,
-    createProject,
-    deleteProject,
-    updateProject,
-    deleteSession,
-    subscribeToGitHubProject,
-    unsubscribeFromGitHubProject,
-    mutedSessionIds: [],
-    toggleSessionMute: vi.fn(),
-    projectsLoaded,
-    projectsError,
-    activeWorkspaceId,
-    workspaces,
-    setWorkspacePinnedProjects,
-    reportError,
-  };
-}
-
-// Issue #1892 — selectors read the module-level `let`s (so a test can still
-// reassign `hosts` and rerender). setState patches `hosts` and bumps an
-// epoch so a health update re-renders subscribers without a parent rerender.
-// The snapshot is the epoch, a number: getSnapshot must stay referentially
-// stable between updates, and several selectors here allocate.
-let storeEpoch = 0;
-const storeListeners = new Set<() => void>();
-
-function subscribeStore(listener: () => void) {
-  storeListeners.add(listener);
-  return () => {
-    storeListeners.delete(listener);
-  };
-}
-
-function getStoreEpoch() {
-  return storeEpoch;
-}
-
-vi.mock("./store/index.js", () => {
-  const useDashboardStore = (selector?: (s: unknown) => unknown) => {
-    useSyncExternalStore(subscribeStore, getStoreEpoch);
-    const state = storeState();
-    return selector ? selector(state) : state;
-  };
-  useDashboardStore.getState = storeState;
-  useDashboardStore.setState = (
-    partial:
-      | Partial<ReturnType<typeof storeState>>
-      | ((state: ReturnType<typeof storeState>) => Partial<ReturnType<typeof storeState>>),
-  ) => {
-    const patch = typeof partial === "function" ? partial(storeState()) : partial;
-    if (patch.hosts !== undefined) hosts = patch.hosts;
-    storeEpoch += 1;
-    for (const listener of [...storeListeners]) listener();
-  };
-  return { useDashboardStore };
-});
+// Sidebar.projects.test.tsx (#3699). The store mock, render helpers and
+// per-test hooks are shared with the other Sidebar suites:
+// test/sidebarStoreMock.ts and test/sidebarHarness.tsx (#3799).
+vi.mock("./store/index.js", async () =>
+  (await import("./test/sidebarStoreMock.js")).dashboardStoreModule(),
+);
 
 // SourceControlSection has its own store surface (activePanelId,
 // fetchProjectGit, a module-level setState call) unrelated to anything this
-// file tests — stubbed away rather than grown into the mock above, same
+// file tests — stubbed away rather than grown into the shared store mock, same
 // "stub the unrelated child" pattern Dock.test.tsx uses for TerminalPane and
 // UnifiedBoard.test.tsx uses for TaskDetail.
 vi.mock("./SourceControlSection.js", () => ({
   SourceControlSection: () => <div data-testid="source-control" />,
 }));
 
-// DiscoverProjects (inline in Sidebar.tsx, not separately mockable) calls
-// api.discoverProjects on mount — overridden to resolve empty rather than
-// hitting a real fetch() jsdom can't serve.
-vi.mock("./api/index.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof ApiModule>();
-  return {
-    ...actual,
-    api: {
-      ...actual.api,
-      discoverProjects: vi.fn().mockResolvedValue([]),
-      attachHostCheckout: vi.fn(),
-    },
-  };
-});
+vi.mock("./api/index.js", async (importOriginal) =>
+  (await import("./test/sidebarStoreMock.js")).sidebarApiModule(
+    await importOriginal<typeof ApiModule>(),
+  ),
+);
 
-const PROJECT: Project = makeProject();
-
-const NOOP_PROPS = {
-  onOpenSession: vi.fn(),
-  onOpenSessionAsFloat: vi.fn(),
-  onSessionEnded: vi.fn(),
-  onOpenProjectLauncher: vi.fn(),
-  onOpenSettingsProjects: vi.fn(),
-  onOpenGit: vi.fn(),
-  onOpenProjectSetup: vi.fn(),
-  showSourceControl: false,
-};
-
-// App.tsx always renders <Sidebar> as the sole child of `.sidebar-wrapper`
-// (the actual `overflow-y: auto` scroll container) — VirtualizedProjectTree
-// locates it via `closest(".sidebar-wrapper")` rather than a threaded ref
-// (see its own comment in Sidebar.tsx), so tests reproduce that same
-// wrapping to match. Harmless for the below-threshold tests, which never
-// mount VirtualizedProjectTree at all.
-function renderSidebar(
-  props: Partial<typeof NOOP_PROPS> &
-    Partial<Pick<SidebarProps, "workspaceProjectIds" | "openSessionIds">> = {},
-) {
-  return render(
-    <div className="sidebar-wrapper">
-      <Sidebar {...NOOP_PROPS} {...props} />
-    </div>,
-  );
-}
+installSidebarStore();
 
 // jsdom doesn't implement DataTransfer/DragEvent — same minimal stub
 // SessionRow.test.tsx already uses for its own drag-start assertion.
@@ -231,84 +80,6 @@ function createDataTransfer(): DataTransfer {
     files: {} as FileList,
   } as DataTransfer;
 }
-
-// jsdom never lays out CSS, so every element reports 0 for every dimension
-// by default — @tanstack/virtual-core reads two DIFFERENT properties for the
-// two things it measures (see node_modules/@tanstack/virtual-core):
-//
-//   - the scroll container's own visible height (the viewport): `getRect()`
-//     reads `clientWidth`/`clientHeight`. That changed in virtual-core 3.19.6
-//     — upstream TanStack/virtual#1326 ("measure the visible scroll
-//     viewport"), which stopped borders and scrollbars from inflating the
-//     viewport and so obscuring end-aligned items. It is a deliberate
-//     correctness fix, not a regression, and 3.19.7 does not revert it.
-//   - each row's measured size: `measureElement()` still reads
-//     `offsetHeight` when the ResizeObserver hands it no `borderBoxSize`
-//     (which it never does here — the observer below is a no-op stub).
-//
-// Without this, the container's computed viewport height is 0 and
-// getVirtualItems() never returns anything, so every "renders a row"
-// assertion would fail for a reason that has nothing to do with this
-// component's own logic. Only the tests that push the session count above
-// VIRTUALIZE_SESSION_THRESHOLD and so actually mount
-// VirtualizedProjectTree need this.
-function stubVirtualizerLayout() {
-  const stubHeight = function (this: HTMLElement) {
-    return this.classList.contains("sidebar-wrapper") ? 600 : 50;
-  };
-  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-    configurable: true,
-    get: stubHeight,
-  });
-  // The viewport (see the comment above) — same per-element heights.
-  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
-    configurable: true,
-    get: stubHeight,
-  });
-  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-    configurable: true,
-    get: () => 400,
-  });
-  vi.stubGlobal(
-    "ResizeObserver",
-    vi.fn(function () {
-      return { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
-    }),
-  );
-}
-
-beforeEach(() => {
-  storeListeners.clear();
-  projects = [PROJECT];
-  sessions = [];
-  hosts = [];
-  devices = [];
-  tasks = [];
-  hideEndedSessions = false;
-  showTaskSessions = false;
-  viewMode = "list";
-  gitStatuses = {};
-  projectsLoaded = true;
-  projectsError = null;
-  // A fresh workspace per test: the Other-projects open state is kept per
-  // workspace for the page's lifetime.
-  activeWorkspaceId = ++workspaceCounter;
-  workspaces = [];
-  setWorkspacePinnedProjects.mockClear();
-  reportError.mockClear();
-  renameSession.mockReset();
-  renameSession.mockResolvedValue(undefined);
-  setViewMode.mockClear();
-  refreshGitStatuses.mockClear();
-  refreshGitRefs.mockClear();
-  pullProjectGit.mockClear();
-  pullProjectGit.mockResolvedValue({ pulled: true });
-  localStorage.clear();
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 // Independent-review round, PR #583 — guards the exact `getTotalSize()`
 // behavior VirtualizedProjectTree's container-height calculation
@@ -368,7 +139,7 @@ describe("VirtualizedProjectTree size math (independent review, PR #583)", () =>
 // the sidebar no longer carries its own "Tasks" row, in either view mode.
 describe("Sidebar has no Tasks entry", () => {
   it.each(["list", "kanban"] as const)("renders no Tasks button in %s view", (mode) => {
-    viewMode = mode;
+    store.viewMode = mode;
     renderSidebar();
     expect(screen.queryByRole("button", { name: /^Tasks/ })).toBeNull();
     // Scoped to the sidebar's top level, where the row sat: the class itself
@@ -381,7 +152,7 @@ describe("Sidebar has no Tasks entry", () => {
 // the sidebar no longer lists them.
 describe("blocked tasks in the sidebar (issue #2437)", () => {
   it("does not list a blocked task", () => {
-    tasks = [makeTask({ id: 1, title: "Wait on the API", blockedState: "blocked" })];
+    store.tasks = [makeTask({ id: 1, title: "Wait on the API", blockedState: "blocked" })];
     renderSidebar();
     expect(screen.queryByRole("region", { name: "Blocked tasks" })).toBeNull();
     expect(screen.queryByText("Wait on the API")).toBeNull();
@@ -391,7 +162,7 @@ describe("blocked tasks in the sidebar (issue #2437)", () => {
 // #3214 — hierarchical is the only grouping: no store flag, no toggle.
 describe("Sidebar session grouping (#3214)", () => {
   it("nests a child under its parent without any store flag", () => {
-    sessions = [
+    store.sessions = [
       makeSession({ id: 2, command: "child task", parentSessionId: 1 }),
       makeSession({ id: 3, command: "unrelated" }),
       makeSession({ id: 1, command: "parent agent" }),
@@ -416,7 +187,7 @@ describe("Sidebar session grouping (#3214)", () => {
 
 describe("Sidebar search filter (U3)", () => {
   it("shows everything when the filter is empty", () => {
-    sessions = [
+    store.sessions = [
       makeSession({ id: 1, command: "claude code" }),
       makeSession({ id: 2, command: "npm run build" }),
     ];
@@ -426,7 +197,7 @@ describe("Sidebar search filter (U3)", () => {
   });
 
   it("narrows the visible session list by text", async () => {
-    sessions = [
+    store.sessions = [
       makeSession({ id: 1, command: "claude code" }),
       makeSession({ id: 2, command: "npm run build" }),
     ];
@@ -440,7 +211,7 @@ describe("Sidebar search filter (U3)", () => {
   });
 
   it("matches on project name too, keeping every one of that project's sessions visible", async () => {
-    sessions = [
+    store.sessions = [
       makeSession({ id: 1, command: "claude code" }),
       makeSession({ id: 2, command: "npm run build" }),
     ];
@@ -454,7 +225,7 @@ describe("Sidebar search filter (U3)", () => {
   });
 
   it("hides a project entirely once none of its sessions match", async () => {
-    sessions = [makeSession({ id: 1, command: "claude code" })];
+    store.sessions = [makeSession({ id: 1, command: "claude code" })];
     const user = userEvent.setup();
     const { container } = renderSidebar();
 
@@ -467,7 +238,7 @@ describe("Sidebar search filter (U3)", () => {
 
 describe("Sidebar status filter chips (U3)", () => {
   it("filters to only Attention-column sessions when the Attention chip is active", async () => {
-    sessions = [
+    store.sessions = [
       makeSession({
         id: 1,
         command: "working session",
@@ -491,7 +262,7 @@ describe("Sidebar status filter chips (U3)", () => {
   });
 
   it("clearing the chip restores every session", async () => {
-    sessions = [
+    store.sessions = [
       makeSession({
         id: 1,
         command: "working session",
@@ -522,8 +293,8 @@ describe("Sidebar status filter chips (U3)", () => {
     // chip click must bypass that for its own selection (see
     // baseSessionsByProject's own comment in Sidebar.tsx), not report zero
     // results, which is the "conflict" this PR's own constraint rules out.
-    hideEndedSessions = true;
-    sessions = [
+    store.hideEndedSessions = true;
+    store.sessions = [
       makeSession({
         id: 1,
         command: "exited session",
@@ -546,18 +317,18 @@ describe("Sidebar status filter chips (U3)", () => {
 
 describe("Sidebar task session visibility (#9)", () => {
   it("hides a currently task-linked session when showTaskSessions is off", () => {
-    sessions = [makeSession({ id: 1, command: "task worker session" })];
-    tasks = [makeTask({ id: 7, sessionId: 1 })];
-    showTaskSessions = false;
+    store.sessions = [makeSession({ id: 1, command: "task worker session" })];
+    store.tasks = [makeTask({ id: 7, sessionId: 1 })];
+    store.showTaskSessions = false;
     renderSidebar();
 
     expect(screen.queryByText("task worker session")).toBeNull();
   });
 
   it("shows a currently task-linked session when showTaskSessions is on", () => {
-    sessions = [makeSession({ id: 1, command: "task worker session" })];
-    tasks = [makeTask({ id: 7, sessionId: 1, title: "Fix the login form" })];
-    showTaskSessions = true;
+    store.sessions = [makeSession({ id: 1, command: "task worker session" })];
+    store.tasks = [makeTask({ id: 7, sessionId: 1, title: "Fix the login form" })];
+    store.showTaskSessions = true;
     renderSidebar();
 
     // A Task Master worker's row is titled by its task (#3285).
@@ -565,27 +336,27 @@ describe("Sidebar task session visibility (#9)", () => {
   });
 
   it("a session not linked to any task is unaffected by the toggle either way", () => {
-    sessions = [makeSession({ id: 1, command: "ordinary session" })];
-    tasks = [makeTask({ id: 7, sessionId: 2 })];
-    showTaskSessions = false;
+    store.sessions = [makeSession({ id: 1, command: "ordinary session" })];
+    store.tasks = [makeTask({ id: 7, sessionId: 2 })];
+    store.showTaskSessions = false;
     renderSidebar();
 
     expect(screen.getByText("ordinary session")).toBeTruthy();
   });
 
   it("keeps a killed task-linked session hidden regardless of the toggle — the pre-existing status filter runs first", () => {
-    sessions = [makeSession({ id: 1, command: "killed task session", status: "killed" })];
-    tasks = [makeTask({ id: 7, sessionId: 1 })];
-    showTaskSessions = true;
+    store.sessions = [makeSession({ id: 1, command: "killed task session", status: "killed" })];
+    store.tasks = [makeTask({ id: 7, sessionId: 1 })];
+    store.showTaskSessions = true;
     renderSidebar();
 
     expect(screen.queryByText("killed task session")).toBeNull();
   });
 
   it("a task's reviewSessionId is linked too, not just sessionId", () => {
-    sessions = [makeSession({ id: 2, command: "task review session" })];
-    tasks = [makeTask({ id: 7, reviewSessionId: 2 })];
-    showTaskSessions = false;
+    store.sessions = [makeSession({ id: 2, command: "task review session" })];
+    store.tasks = [makeTask({ id: 7, reviewSessionId: 2 })];
+    store.showTaskSessions = false;
     renderSidebar();
 
     expect(screen.queryByText("task review session")).toBeNull();
@@ -600,8 +371,8 @@ describe("Sidebar project collapse persistence (U3)", () => {
     // between tests; a fresh id per test sidesteps cross-test collisions the
     // same way SessionRow.test.tsx's makeRow3Session does for session ids.
     const project: Project = { ...PROJECT, id: 77_001, name: "collapse-test" };
-    projects = [project];
-    sessions = [makeSession({ id: 77_002, projectId: project.id, command: "claude code" })];
+    store.projects = [project];
+    store.sessions = [makeSession({ id: 77_002, projectId: project.id, command: "claude code" })];
     const user = userEvent.setup();
     const first = renderSidebar();
 
@@ -635,8 +406,8 @@ describe("Sidebar project collapse persistence (U3)", () => {
     stubVirtualizerLayout();
     const collapseTarget: Project = { ...PROJECT, id: 77_201, name: "collapse-across-threshold" };
     const filler: Project = { ...PROJECT, id: 77_202, name: "filler-project" };
-    projects = [collapseTarget, filler];
-    sessions = [
+    store.projects = [collapseTarget, filler];
+    store.sessions = [
       makeSession({ id: 77_211, projectId: collapseTarget.id, command: "a0" }),
       makeSession({ id: 77_212, projectId: collapseTarget.id, command: "a1" }),
       makeSession({ id: 77_213, projectId: collapseTarget.id, command: "a2" }),
@@ -653,8 +424,8 @@ describe("Sidebar project collapse persistence (U3)", () => {
     // Grow an UNRELATED project's session count past the threshold — same
     // "sessions changed under the same Sidebar instance" shape a live 4s
     // poll tick produces, not a fresh mount.
-    sessions = [
-      ...sessions,
+    store.sessions = [
+      ...store.sessions,
       ...Array.from({ length: 25 }, (_, i) =>
         makeSession({ id: 77_300 + i, projectId: filler.id, command: `b${i}` }),
       ),
@@ -683,7 +454,7 @@ describe("Sidebar virtualization (U3, above VIRTUALIZE_SESSION_THRESHOLD)", () =
   });
 
   it("renders at least one row through the virtualizer, and preserves click/drag on it", async () => {
-    sessions = Array.from({ length: 25 }, (_, i) =>
+    store.sessions = Array.from({ length: 25 }, (_, i) =>
       makeSession({ id: 1000 + i, command: `session-${i}` }),
     );
     const onOpenSession = vi.fn();
@@ -709,8 +480,11 @@ describe("Sidebar virtualization (U3, above VIRTUALIZE_SESSION_THRESHOLD)", () =
   });
 
   it("puts the Other projects header and rows in the virtualized row model", async () => {
-    projects = [makeProject({ id: 901, name: "alpha" }), makeProject({ id: 902, name: "beta" })];
-    sessions = Array.from({ length: 25 }, (_, i) =>
+    store.projects = [
+      makeProject({ id: 901, name: "alpha" }),
+      makeProject({ id: 902, name: "beta" }),
+    ];
+    store.sessions = Array.from({ length: 25 }, (_, i) =>
       makeSession({ id: 1000 + i, projectId: 901, command: `session-${i}` }),
     );
     const onOpenProjectLauncher = vi.fn();
@@ -729,8 +503,8 @@ describe("Sidebar virtualization (U3, above VIRTUALIZE_SESSION_THRESHOLD)", () =
 
   it("still threads the remote-host badge through the virtualized project header", () => {
     const remoteProject: Project = { ...PROJECT, hostId: "remote-1" };
-    projects = [remoteProject];
-    hosts = [
+    store.projects = [remoteProject];
+    store.hosts = [
       makeHost({
         id: "remote-1",
         name: "build-box",
@@ -738,7 +512,7 @@ describe("Sidebar virtualization (U3, above VIRTUALIZE_SESSION_THRESHOLD)", () =
         health: "online",
       }),
     ];
-    sessions = Array.from({ length: 25 }, (_, i) =>
+    store.sessions = Array.from({ length: 25 }, (_, i) =>
       makeSession({ id: 2000 + i, projectId: remoteProject.id, command: `session-${i}` }),
     );
     const { container } = renderSidebar();
@@ -748,8 +522,8 @@ describe("Sidebar virtualization (U3, above VIRTUALIZE_SESSION_THRESHOLD)", () =
 
   describe("project host status (issue #1892)", () => {
     it("says the heartbeat's words next to the host name", () => {
-      projects = [makeProject({ id: PROJECT.id, name: "remote", hostId: "box" })];
-      hosts = [makeHost({ id: "box", name: "build-box", health: "degraded" })];
+      store.projects = [makeProject({ id: PROJECT.id, name: "remote", hostId: "box" })];
+      store.hosts = [makeHost({ id: "box", name: "build-box", health: "degraded" })];
       renderSidebar();
       expect(screen.getByText("build-box")).toBeInTheDocument();
       expect(screen.getByText("missed a ping")).toBeInTheDocument();
@@ -757,16 +531,16 @@ describe("Sidebar virtualization (U3, above VIRTUALIZE_SESSION_THRESHOLD)", () =
     });
 
     it("says parked as well as unreachable — they are not the same state", () => {
-      projects = [makeProject({ id: PROJECT.id, name: "remote", hostId: "box" })];
-      hosts = [makeHost({ id: "box", name: "build-box", health: "offline", drained: true })];
+      store.projects = [makeProject({ id: PROJECT.id, name: "remote", hostId: "box" })];
+      store.hosts = [makeHost({ id: "box", name: "build-box", health: "offline", drained: true })];
       renderSidebar();
       expect(screen.getByText("unreachable")).toBeInTheDocument();
       expect(screen.getByText("parked")).toBeInTheDocument();
     });
 
     it("follows a later heartbeat — the header is subscribed to that host", () => {
-      projects = [makeProject({ id: PROJECT.id, name: "remote", hostId: "box" })];
-      hosts = [makeHost({ id: "box", name: "build-box", health: "degraded" })];
+      store.projects = [makeProject({ id: PROJECT.id, name: "remote", hostId: "box" })];
+      store.hosts = [makeHost({ id: "box", name: "build-box", health: "degraded" })];
       renderSidebar();
       expect(screen.getByText("missed a ping")).toBeInTheDocument();
 
@@ -781,8 +555,10 @@ describe("Sidebar virtualization (U3, above VIRTUALIZE_SESSION_THRESHOLD)", () =
     });
 
     it("adds nothing for a local project, which does not name a host", () => {
-      projects = [makeProject({ id: PROJECT.id, hostId: "local" })];
-      hosts = [makeHost({ id: "local", name: "This machine", health: "offline", drained: true })];
+      store.projects = [makeProject({ id: PROJECT.id, hostId: "local" })];
+      store.hosts = [
+        makeHost({ id: "local", name: "This machine", health: "offline", drained: true }),
+      ];
       renderSidebar();
       expect(screen.queryByText("unreachable")).toBeNull();
       expect(screen.queryByText("parked")).toBeNull();
@@ -800,10 +576,10 @@ describe("Sidebar virtualization (U3, above VIRTUALIZE_SESSION_THRESHOLD)", () =
     stubVirtualizerLayout();
     const emptyProject: Project = { ...PROJECT, id: 77_401, name: "empty-but-expanded" };
     const filler: Project = { ...PROJECT, id: 77_402, name: "filler" };
-    projects = [emptyProject, filler];
+    store.projects = [emptyProject, filler];
     // filler alone pushes the total past VIRTUALIZE_SESSION_THRESHOLD so
     // this exercises VirtualizedProjectTree, not ProjectSection.
-    sessions = Array.from({ length: 25 }, (_, i) =>
+    store.sessions = Array.from({ length: 25 }, (_, i) =>
       makeSession({ id: 77_500 + i, projectId: filler.id, command: `f${i}` }),
     );
     const user = userEvent.setup();
@@ -844,7 +620,7 @@ describe("Sidebar P9 — inline error on a failed delete", () => {
   });
 
   it("a failed 'End this session' surfaces an inline error instead of doing nothing", async () => {
-    sessions = [makeSession({ id: 501, projectId: PROJECT.id, name: "doomed" })];
+    store.sessions = [makeSession({ id: 501, projectId: PROJECT.id, name: "doomed" })];
     deleteSession.mockRejectedValueOnce(new Error("Host is unreachable"));
     const user = userEvent.setup();
     renderSidebar();
@@ -863,9 +639,9 @@ describe("Sidebar P9 — inline error on a failed delete", () => {
 // error rather than failing silently — same P9 posture deleteProject uses.
 describe("Sidebar git pull kebab entry", () => {
   it("offers a named extra-host pull even when the primary checkout has no status", async () => {
-    projects = [makeProject({ id: PROJECT.id, hostCwds: { box: "/checkout" } })];
-    hosts = [makeHost({ id: "box", name: "Build box", health: "online" })];
-    gitStatuses = { [PROJECT.id]: null };
+    store.projects = [makeProject({ id: PROJECT.id, hostCwds: { box: "/checkout" } })];
+    store.hosts = [makeHost({ id: "box", name: "Build box", health: "online" })];
+    store.gitStatuses = { [PROJECT.id]: null };
     renderSidebar();
     const user = userEvent.setup();
     await user.click(screen.getByTitle("More…"));
@@ -875,8 +651,8 @@ describe("Sidebar git pull kebab entry", () => {
   });
 
   it("explains why an extra-host menu entry cannot pull while drained", async () => {
-    projects = [makeProject({ id: PROJECT.id, hostCwds: { box: "/checkout" } })];
-    hosts = [makeHost({ id: "box", name: "Build box", health: "online", drained: true })];
+    store.projects = [makeProject({ id: PROJECT.id, hostCwds: { box: "/checkout" } })];
+    store.hosts = [makeHost({ id: "box", name: "Build box", health: "online", drained: true })];
     renderSidebar();
     const user = userEvent.setup();
     await user.click(screen.getByTitle("More…"));
@@ -909,7 +685,7 @@ describe("Sidebar git pull kebab entry", () => {
   });
 
   it("disables Git pull when the project has no git status (not a repo / not yet polled)", async () => {
-    gitStatuses = { [PROJECT.id]: null };
+    store.gitStatuses = { [PROJECT.id]: null };
     renderSidebar();
     const user = userEvent.setup();
     await user.click(screen.getByTitle("More…"));
@@ -939,8 +715,8 @@ describe("Sidebar git pull kebab entry", () => {
     // `hosts.find(...)` and is `undefined` when the hosts list hasn't
     // loaded yet — the original implementation's bug). No need to seed
     // `hosts` here: the production condition reads `project.hostId` directly.
-    projects = [makeProject({ id: PROJECT.id, hostId: "remote-host-id" })];
-    gitStatuses = { [PROJECT.id]: null };
+    store.projects = [makeProject({ id: PROJECT.id, hostId: "remote-host-id" })];
+    store.gitStatuses = { [PROJECT.id]: null };
     renderSidebar();
     const user = userEvent.setup();
     await user.click(screen.getByTitle("More…"));
@@ -954,7 +730,7 @@ describe("Sidebar git pull kebab entry", () => {
   });
 
   it("disables Git pull when the project is already up to date with origin", async () => {
-    gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 0, ahead: 0 }) };
+    store.gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 0, ahead: 0 }) };
     renderSidebar();
     const user = userEvent.setup();
     await user.click(screen.getByTitle("More…"));
@@ -971,7 +747,7 @@ describe("Sidebar git pull kebab entry", () => {
   });
 
   it("enables Git pull when the project is behind origin, with a count in the title", async () => {
-    gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 3 }) };
+    store.gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 3 }) };
     renderSidebar();
     const user = userEvent.setup();
     await user.click(screen.getByTitle("More…"));
@@ -982,7 +758,7 @@ describe("Sidebar git pull kebab entry", () => {
   });
 
   it("calls pullProjectGit, refreshGitStatuses, and refreshGitRefs when clicked", async () => {
-    gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 1 }) };
+    store.gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 1 }) };
     renderSidebar();
     const user = userEvent.setup();
     await user.click(screen.getByTitle("More…"));
@@ -999,7 +775,7 @@ describe("Sidebar git pull kebab entry", () => {
   });
 
   it("surfaces a refused pull as an inline error (dirty tree / not-fast-forward / etc.)", async () => {
-    gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 5 }) };
+    store.gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 5 }) };
     pullProjectGit.mockResolvedValueOnce({
       pulled: false,
       reason: "dirty-tree",
@@ -1013,7 +789,7 @@ describe("Sidebar git pull kebab entry", () => {
   });
 
   it("surfaces a thrown pull as an inline error", async () => {
-    gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 1 }) };
+    store.gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 1 }) };
     pullProjectGit.mockRejectedValueOnce(new Error("connection refused"));
     renderSidebar();
     const user = userEvent.setup();
@@ -1030,7 +806,7 @@ describe("Sidebar git pull kebab entry", () => {
   // through the helper's `pull-failed` branch, which is what the no-reason
   // path defaults to.
   it("surfaces an empty `{pulled: false}` (no reason) via the helper's default branch", async () => {
-    gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 1 }) };
+    store.gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 1 }) };
     pullProjectGit.mockResolvedValueOnce({ pulled: false });
     renderSidebar();
     const user = userEvent.setup();
@@ -1043,16 +819,16 @@ describe("Sidebar git pull kebab entry", () => {
 
 describe("Sidebar declutter — project header trim", () => {
   it("hides the session-count badge for a project with no sessions", () => {
-    projects = [PROJECT];
-    sessions = [];
+    store.projects = [PROJECT];
+    store.sessions = [];
     renderSidebar();
 
     expect(document.querySelector(".project-row-header .project-session-count")).toBeNull();
   });
 
   it("shows the session-count badge once the project has at least one session", () => {
-    projects = [PROJECT];
-    sessions = [makeSession({ projectId: PROJECT.id })];
+    store.projects = [PROJECT];
+    store.sessions = [makeSession({ projectId: PROJECT.id })];
     renderSidebar();
 
     expect(document.querySelector(".project-row-header .project-session-count")?.textContent).toBe(
@@ -1061,7 +837,7 @@ describe("Sidebar declutter — project header trim", () => {
   });
 
   it("carries agent-rules info in the project name's own tooltip, not a separate icon", () => {
-    projects = [makeProject({ id: PROJECT.id, ruleFiles: ["AGENTS.md", "CLAUDE.md"] })];
+    store.projects = [makeProject({ id: PROJECT.id, ruleFiles: ["AGENTS.md", "CLAUDE.md"] })];
     renderSidebar();
 
     expect(document.querySelector(".project-rules-indicator")).toBeNull();
@@ -1070,7 +846,7 @@ describe("Sidebar declutter — project header trim", () => {
   });
 
   it("falls back to just the cwd in the tooltip when the project has no rule files", () => {
-    projects = [makeProject({ id: PROJECT.id, ruleFiles: [] })];
+    store.projects = [makeProject({ id: PROJECT.id, ruleFiles: [] })];
     renderSidebar();
 
     const name = screen.getByText(PROJECT.name);
@@ -1082,8 +858,8 @@ describe("Sidebar section header count (issue #1889)", () => {
   // The Projects header's caption used to be the bare word "sessions" — a
   // label with no number. It is the count now, with its unit.
   it("states the session count, with its unit", () => {
-    projects = [PROJECT];
-    sessions = [makeSession({ id: 1 }), makeSession({ id: 2 })];
+    store.projects = [PROJECT];
+    store.sessions = [makeSession({ id: 1 }), makeSession({ id: 2 })];
     renderSidebar();
 
     expect(document.querySelector(".sidebar-section-count")?.textContent).toBe("2 sessions");
@@ -1092,8 +868,8 @@ describe("Sidebar section header count (issue #1889)", () => {
   it("shows no caption at all when the section holds no sessions", () => {
     // The same declutter rule the per-project badge follows: a zero does not
     // earn its place in a header.
-    projects = [PROJECT];
-    sessions = [];
+    store.projects = [PROJECT];
+    store.sessions = [];
     renderSidebar();
 
     expect(document.querySelector(".sidebar-section-count")).toBeNull();
@@ -1105,8 +881,8 @@ describe("Sidebar section header count (issue #1889)", () => {
   });
 
   it("is the sum of the per-project numbers beneath it", () => {
-    projects = [PROJECT, makeProject({ id: 2, name: "other", cwd: "/home/x/other" })];
-    sessions = [
+    store.projects = [PROJECT, makeProject({ id: 2, name: "other", cwd: "/home/x/other" })];
+    store.sessions = [
       makeSession({ id: 1, projectId: 1 }),
       makeSession({ id: 2, projectId: 1 }),
       makeSession({ id: 3, projectId: 2 }),
@@ -1124,8 +900,8 @@ describe("Sidebar section header count (issue #1889)", () => {
     // With a filter active, a project the filter matched nothing in is not
     // listed at all — so its sessions are not counted either, and the header
     // still equals the sum of the per-project numbers on screen.
-    projects = [PROJECT, makeProject({ id: 2, name: "other", cwd: "/home/x/other" })];
-    sessions = [
+    store.projects = [PROJECT, makeProject({ id: 2, name: "other", cwd: "/home/x/other" })];
+    store.sessions = [
       makeSession({ id: 1, projectId: 1, command: "npm run build" }),
       makeSession({ id: 2, projectId: 1, command: "npm run test" }),
       makeSession({ id: 3, projectId: 2, command: "claude code" }),
@@ -1148,8 +924,8 @@ describe("Sidebar section header count (issue #1889)", () => {
     // (The alternative — counting only the rows on screen — would make the
     // caption a different quantity from the numbers beneath it, and would
     // change every time the search box changed.)
-    projects = [PROJECT];
-    sessions = [
+    store.projects = [PROJECT];
+    store.sessions = [
       makeSession({ id: 1, command: "npm run build" }),
       makeSession({ id: 2, command: "npm run test" }),
       makeSession({ id: 3, command: "claude code" }),
@@ -1164,8 +940,8 @@ describe("Sidebar section header count (issue #1889)", () => {
   });
 
   it("counts a single session in the singular", () => {
-    projects = [PROJECT];
-    sessions = [makeSession({ id: 1 })];
+    store.projects = [PROJECT];
+    store.sessions = [makeSession({ id: 1 })];
     renderSidebar();
 
     expect(document.querySelector(".sidebar-section-count")?.textContent).toBe("1 session");
@@ -1174,7 +950,7 @@ describe("Sidebar section header count (issue #1889)", () => {
 
 describe("project-row New-session button (issue #730 — no launch from Task view)", () => {
   it("is enabled in the workspace view and opens the project launcher", async () => {
-    viewMode = "list";
+    store.viewMode = "list";
     const onOpenProjectLauncher = vi.fn();
     const user = userEvent.setup();
     renderSidebar({ onOpenProjectLauncher });
@@ -1186,7 +962,7 @@ describe("project-row New-session button (issue #730 — no launch from Task vie
   });
 
   it("is disabled in the Task (Kanban) view and opens nothing", async () => {
-    viewMode = "kanban";
+    store.viewMode = "kanban";
     const onOpenProjectLauncher = vi.fn();
     const user = userEvent.setup();
     renderSidebar({ onOpenProjectLauncher });
@@ -1201,7 +977,7 @@ describe("project-row New-session button (issue #730 — no launch from Task vie
 describe("Sidebar sections", () => {
   const renderSection = () => {
     // SidebarDevices renders nothing without at least one device.
-    devices = [
+    store.devices = [
       {
         id: 1,
         hostId: "local",
@@ -1214,7 +990,7 @@ describe("Sidebar sections", () => {
         createdAt: "2026-01-01T00:00:00Z",
         live: null,
       },
-    ] as unknown as typeof devices;
+    ] as unknown as typeof store.devices;
     return render(
       <div className="sidebar-wrapper">
         <Sidebar {...NOOP_PROPS} />
@@ -1252,7 +1028,7 @@ describe("Sidebar sections", () => {
   // scope props there; the tree must stay the full project list, not the
   // desktop's "only what's tiled" filter.
   it("keeps every project when no workspace scope is passed (phone)", () => {
-    projects = [makeProject({ id: 1, name: "alpha" }), makeProject({ id: 2, name: "beta" })];
+    store.projects = [makeProject({ id: 1, name: "alpha" }), makeProject({ id: 2, name: "beta" })];
     render(
       <div className="sidebar-wrapper">
         <Sidebar {...NOOP_PROPS} />
@@ -1281,7 +1057,7 @@ describe("failed rename (audit finding 9)", () => {
   }
 
   it("reports the failure to the user", async () => {
-    sessions = [makeSession({ id: 1, command: "claude code" })];
+    store.sessions = [makeSession({ id: 1, command: "claude code" })];
     renameSession.mockRejectedValueOnce(new Error("the server said no"));
     await renameTo("renamed");
 
@@ -1294,7 +1070,7 @@ describe("failed rename (audit finding 9)", () => {
   });
 
   it("reports nothing when the rename succeeds", async () => {
-    sessions = [makeSession({ id: 1, command: "claude code" })];
+    store.sessions = [makeSession({ id: 1, command: "claude code" })];
     renameSession.mockResolvedValueOnce(undefined);
     await renameTo("renamed");
 

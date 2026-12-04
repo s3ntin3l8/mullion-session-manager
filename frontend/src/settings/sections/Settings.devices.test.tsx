@@ -1,16 +1,14 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { SERVER_INFO_FIXTURE } from "../../test/serverInfoFixture.js";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
 import { useDashboardStore } from "../../store/index.js";
 import { api } from "../../api/index.js";
-import type { Device, SystemImage } from "../../api/index.js";
-import { jsonResponse } from "../../test/jsonResponse.js";
-import { mockFetch } from "../../test/mockFetch.js";
-import { resetStore } from "../../test/resetStore.js";
+import type { Device } from "../../api/index.js";
 import * as dd from "../../test/dropdown.js";
+import { createDevicesBackend } from "../../test/devicesBackend.js";
 
 // The emulator row most tests list (issue #1326's "My Pixel").
 const emulatorRow = (over: Partial<Device> = {}): Device => ({
@@ -28,274 +26,9 @@ const emulatorRow = (over: Partial<Device> = {}): Device => ({
   ...over,
 });
 
-// Issue #1326 — same fake-in-memory-backend shape as Settings.bridges.test.tsx:
-// exercises Settings -> Devices against a fake GET/POST/DELETE /api/devices
-// backend (through the real `devices` store slice, not a mocked one), so the
-// component/store/api wiring the plan's own risk list calls out is what's
-// under test here, not a hand-picked mock. The fake backend mirrors the
-// hard-delete rework: DELETE removes the row, POST /:id/stop keeps it
-// killed, POST /:id/start brings it back.
-// Mock WebSocket for the install/license WS hooks.
-class MockWebSocket {
-  static instances: MockWebSocket[] = [];
-  url: string;
-  readyState = 0;
-  sent: string[] = [];
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
-  onerror: (() => void) | null = null;
-  onclose: (() => void) | null = null;
-
-  constructor(url: string) {
-    this.url = url;
-    MockWebSocket.instances.push(this);
-  }
-  triggerOpen() {
-    this.readyState = 1;
-    this.onopen?.();
-  }
-  triggerMessage(data: string) {
-    this.onmessage?.({ data });
-  }
-  triggerClose() {
-    this.readyState = 3;
-    this.onclose?.();
-  }
-  send(data: string) {
-    this.sent.push(data);
-  }
-  close() {
-    this.triggerClose();
-  }
-}
-
 describe("Settings -> Devices (issue #1326)", () => {
-  let devicesDb: Device[];
-  let devicesShouldFail: boolean;
-  let deviceEnabled: boolean;
-  let createCounter: number;
-  let discoveredDb: Array<Record<string, unknown>>;
-  let pairAndConnectCalls: unknown[];
-  let avdsDb: string[];
-  let avdsShouldFail: boolean;
-  let avdsRefreshShouldFailAfterCreate: boolean;
-  let avdCreateWarning: string | null;
-  let systemImagesDb: SystemImage[];
-  let deviceProfilesDb: string[];
-  let avdCreateCalls: unknown[];
-  let availableImagesDb: Array<{
-    packagePath: string;
-    apiLevel: string;
-    tag: string;
-    tagDisplay: string;
-    abi: string;
-    installed: boolean;
-  }>;
-  let availableImagesShouldFail: boolean;
-  let fetchMock: ReturnType<typeof vi.fn>;
-  let unexpectedCalls: string[];
-
-  beforeEach(() => {
-    devicesDb = [];
-    devicesShouldFail = false;
-    deviceEnabled = true;
-    createCounter = 0;
-    discoveredDb = [];
-    pairAndConnectCalls = [];
-    // Seeded with one AVD by default so the picker isn't empty in tests
-    // that don't specifically exercise the empty-AVDs state.
-    avdsDb = ["pixel_7"];
-    avdsShouldFail = false;
-    avdsRefreshShouldFailAfterCreate = false;
-    avdCreateWarning = null;
-    systemImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-      },
-    ];
-    deviceProfilesDb = ["pixel_6"];
-    avdCreateCalls = [];
-    availableImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tag: "google_apis",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-        installed: true,
-      },
-    ];
-    availableImagesShouldFail = false;
-
-    ({ fetchMock, unexpectedCalls } = mockFetch({
-      "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
-      "GET /api/hosts": () => jsonResponse(200, []),
-      "GET /api/projects": () => jsonResponse(200, []),
-      "GET /api/sessions": () => jsonResponse(200, []),
-      "GET /api/devices": () =>
-        devicesShouldFail
-          ? jsonResponse(500, { message: "internal error" })
-          : jsonResponse(200, devicesDb),
-      // Deliberately unconditional on `deviceEnabled`, unlike the POST
-      // routes below — the real backend does gate these too (see
-      // test/routes/avds.test.ts for that coverage), but this file's own
-      // "create surfaces DEVICE_ENABLED=false" test needs the picker
-      // populated to even reach a POST /api/devices attempt.
-      "GET /api/avds": () =>
-        avdsShouldFail
-          ? jsonResponse(400, { message: "DEVICE_AVDMANAGER_PATH is not configured." })
-          : jsonResponse(200, { avds: avdsDb }),
-      "GET /api/system-images": () => jsonResponse(200, { systemImages: systemImagesDb }),
-      "GET /api/device-profiles": () => jsonResponse(200, { deviceProfiles: deviceProfilesDb }),
-      "POST /api/avds": ({ init }) => {
-        if (!deviceEnabled) {
-          return jsonResponse(400, {
-            message: "Device panel is disabled — set DEVICE_ENABLED=true.",
-          });
-        }
-        const body = JSON.parse(init?.body as string) as {
-          name: string;
-          systemImage: string;
-          deviceProfile: string;
-        };
-        avdCreateCalls.push(body);
-        avdsDb = [...avdsDb, body.name];
-        // Simulates creation succeeding but the picker's own post-create
-        // refresh failing — a separate failure mode from creation itself.
-        if (avdsRefreshShouldFailAfterCreate) avdsShouldFail = true;
-        return jsonResponse(201, {
-          name: body.name,
-          ...(avdCreateWarning ? { warning: avdCreateWarning } : {}),
-        });
-      },
-      "POST /api/devices": ({ init }) => {
-        if (!deviceEnabled) {
-          return jsonResponse(400, {
-            message: "Device panel is disabled — set DEVICE_ENABLED=true.",
-          });
-        }
-        const body = JSON.parse(init?.body as string) as {
-          kind?: "physical";
-          avdName?: string;
-          address?: string;
-          name?: string;
-        };
-        createCounter += 1;
-        const isPhysical = body.kind === "physical";
-        const device: Device = {
-          id: createCounter,
-          hostId: "local",
-          projectId: null,
-          name: body.name ?? null,
-          platform: "android",
-          kind: isPhysical ? "physical" : "emulator",
-          avdName: isPhysical ? null : (body.avdName ?? null),
-          serial: isPhysical ? (body.address ?? null) : null,
-          status: "active",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          live: null,
-        };
-        devicesDb = [...devicesDb, device];
-        return jsonResponse(201, device);
-      },
-      "GET /api/devices/hosts": () => jsonResponse(200, []),
-      "GET /api/devices/discovered": () => jsonResponse(200, discoveredDb),
-      // Mirrors routes/devices.ts's own pair-and-connect handler (issue
-      // #1378): inserts a physical row at the resolved connect address.
-      "POST /api/devices/pair-and-connect": ({ init }) => {
-        if (!deviceEnabled) {
-          return jsonResponse(400, {
-            message: "Device panel is disabled — set DEVICE_ENABLED=true.",
-          });
-        }
-        const body = JSON.parse(init?.body as string) as {
-          discoveryId?: string;
-          connectAddress?: string;
-          name?: string;
-        };
-        pairAndConnectCalls.push(body);
-        const cached = discoveredDb.find((d) => d.id === body.discoveryId);
-        createCounter += 1;
-        const device: Device = {
-          id: createCounter,
-          hostId: "local",
-          projectId: null,
-          name: body.name ?? null,
-          platform: "android",
-          kind: "physical",
-          avdName: null,
-          serial: body.connectAddress ?? (cached?.connectAddress as string | undefined) ?? null,
-          status: "active",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          live: null,
-        };
-        devicesDb = [...devicesDb, device];
-        return jsonResponse(201, device);
-      },
-      "DELETE /api/devices/:id": ({ params }) => {
-        const id = Number(params.id);
-        if (!devicesDb.some((d) => d.id === id)) return jsonResponse(404, { message: "not found" });
-        // Mirrors routes/devices.ts's own DELETE handler: two-phase (teardown,
-        // then REMOVE the row). The row is GONE from the list afterwards —
-        // the hard-delete rework is exactly what makes the delete test below
-        // possible.
-        devicesDb = devicesDb.filter((d) => d.id !== id);
-        return jsonResponse(204);
-      },
-      "POST /api/devices/:id/stop": ({ params }) => {
-        const id = Number(params.id);
-        if (!devicesDb.some((d) => d.id === id)) return jsonResponse(404, { message: "not found" });
-        // Mirrors routes/devices.ts's /stop: flips `status` to "killed",
-        // keeps the row (that's the reversible half of the lifecycle).
-        devicesDb = devicesDb.map((d) =>
-          d.id === id ? { ...d, status: "killed", live: null } : d,
-        );
-        return jsonResponse(204);
-      },
-      "POST /api/devices/:id/start": ({ params }) => {
-        const id = Number(params.id);
-        const existing = devicesDb.find((d) => d.id === id);
-        if (!existing) return jsonResponse(404, { message: "not found" });
-        // Mirrors routes/devices.ts's /start: flips back to active (the real
-        // server also (re)spawns behind it, which this fake doesn't model —
-        // `live` stays null either way for a row that never connected).
-        const updated: Device = { ...existing, status: "active" };
-        devicesDb = devicesDb.map((d) => (d.id === id ? updated : d));
-        return jsonResponse(200, updated);
-      },
-      "PATCH /api/devices/:id": ({ params, init }) => {
-        const id = Number(params.id);
-        const existing = devicesDb.find((d) => d.id === id);
-        if (!existing) return jsonResponse(404, { message: "not found" });
-        const body = JSON.parse(init?.body as string) as { address?: string };
-        // Mirrors routes/devices.ts's own PATCH handler: rewrites `serial`
-        // in place, keeps `id`/`name`/`status`/`createdAt` unchanged.
-        const updated: Device = { ...existing, serial: body.address ?? existing.serial };
-        devicesDb = devicesDb.map((d) => (d.id === id ? updated : d));
-        return jsonResponse(200, updated);
-      },
-      "GET /api/system-images/available": () =>
-        availableImagesShouldFail
-          ? jsonResponse(500, { message: "sdkmanager not found" })
-          : jsonResponse(200, { systemImages: availableImagesDb }),
-    }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    resetStore({ devices: [] });
-
-    // Mock WebSocket for the system image install and SDK license hooks.
-    MockWebSocket.instances = [];
-    vi.stubGlobal("WebSocket", MockWebSocket);
-  });
-
-  afterEach(() => {
-    expect(unexpectedCalls).toEqual([]);
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
+  const backend = createDevicesBackend();
+  backend.install();
 
   it("says so when Android devices are turned off on this server", async () => {
     vi.spyOn(api, "getServerInfo").mockResolvedValue({
@@ -337,7 +70,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("shows a load error instead of the empty state when the list fetch fails", async () => {
-    devicesShouldFail = true;
+    backend.devicesShouldFail = true;
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
     expect(await screen.findByText("Couldn't load devices.")).toBeInTheDocument();
@@ -345,7 +78,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("lists a streaming device with its name, avd name, and status", async () => {
-    devicesDb = [
+    backend.devicesDb = [
       {
         id: 1,
         hostId: "local",
@@ -377,7 +110,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("create surfaces the server's DEVICE_ENABLED=false message verbatim", async () => {
-    deviceEnabled = false;
+    backend.deviceEnabled = false;
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -388,7 +121,7 @@ describe("Settings -> Devices (issue #1326)", () => {
     expect(
       await screen.findByText("Device panel is disabled — set DEVICE_ENABLED=true."),
     ).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(backend.fetchMock).toHaveBeenCalledWith(
       "/api/devices",
       expect.objectContaining({ method: "POST" }),
     );
@@ -414,7 +147,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("deleting a device removes its row from the list AND from the shared store", async () => {
-    devicesDb = [
+    backend.devicesDb = [
       {
         id: 1,
         hostId: "local",
@@ -454,7 +187,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("a stopped row is still listed, dimmed, with Start + Delete (no Stop)", async () => {
-    devicesDb = [emulatorRow({ status: "killed" })];
+    backend.devicesDb = [emulatorRow({ status: "killed" })];
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
     const row = await screen.findByTestId("device-row-1");
@@ -468,7 +201,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("Stop on an active row posts /stop and leaves it listed as stopped", async () => {
-    devicesDb = [emulatorRow()];
+    backend.devicesDb = [emulatorRow()];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -478,7 +211,7 @@ describe("Settings -> Devices (issue #1326)", () => {
     await waitFor(() => {
       expect(within(screen.getByTestId("device-row-1")).getByText("stopped")).toBeInTheDocument();
     });
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(backend.fetchMock).toHaveBeenCalledWith(
       "/api/devices/1/stop",
       expect.objectContaining({ method: "POST" }),
     );
@@ -488,7 +221,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("Start on a stopped row posts /start and flips it back to active", async () => {
-    devicesDb = [emulatorRow({ status: "killed" })];
+    backend.devicesDb = [emulatorRow({ status: "killed" })];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -500,7 +233,7 @@ describe("Settings -> Devices (issue #1326)", () => {
         expect.objectContaining({ id: 1, status: "active" }),
       ]);
     });
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(backend.fetchMock).toHaveBeenCalledWith(
       "/api/devices/1/start",
       expect.objectContaining({ method: "POST" }),
     );
@@ -510,7 +243,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   // edit it — so Edit address must not be gated on `status === "active"`,
   // and the edit must persist without implicitly starting the device.
   it("Edit address is offered on a stopped physical row and persists without starting it", async () => {
-    devicesDb = [
+    backend.devicesDb = [
       {
         id: 1,
         hostId: "local",
@@ -545,7 +278,7 @@ describe("Settings -> Devices (issue #1326)", () => {
       ]);
     });
     // Persist only — no /start fired as a side effect of the edit.
-    expect(fetchMock).not.toHaveBeenCalledWith(
+    expect(backend.fetchMock).not.toHaveBeenCalledWith(
       "/api/devices/1/start",
       expect.objectContaining({ method: "POST" }),
     );
@@ -576,7 +309,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("AVD picker lists the host's installed AVDs", async () => {
-    avdsDb = ["pixel_7", "pixel_6_tablet"];
+    backend.avdsDb = ["pixel_7", "pixel_6_tablet"];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -586,7 +319,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("shows an empty-AVDs message and no picker when the host has no AVDs", async () => {
-    avdsDb = [];
+    backend.avdsDb = [];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -601,7 +334,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   // error, telling the user to "create one below" when the real problem is a
   // misconfigured DEVICE_AVDMANAGER_PATH.
   it("shows only the error, not the empty-AVDs message, when GET /api/avds fails", async () => {
-    avdsShouldFail = true;
+    backend.avdsShouldFail = true;
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -641,7 +374,7 @@ describe("Settings -> Devices (issue #1326)", () => {
       expect(screen.queryByRole("button", { name: "Create AVD" })).not.toBeInTheDocument();
     });
     expect(dd.getDropdownByLabel("pixel_9_new")).toBeInTheDocument();
-    expect(avdCreateCalls).toEqual([
+    expect(backend.avdCreateCalls).toEqual([
       {
         name: "pixel_9_new",
         systemImage: "system-images;android-35;google_apis;x86_64",
@@ -663,7 +396,7 @@ describe("Settings -> Devices (issue #1326)", () => {
     await user.click(screen.getByRole("button", { name: "Create AVD" }));
 
     await waitFor(() => {
-      expect(avdCreateCalls).toEqual([
+      expect(backend.avdCreateCalls).toEqual([
         {
           name: "pixel_9_hw",
           systemImage: "system-images;android-35;google_apis;x86_64",
@@ -687,7 +420,7 @@ describe("Settings -> Devices (issue #1326)", () => {
     await user.click(screen.getByRole("button", { name: "Create AVD" }));
 
     expect(await screen.findByText(/sdcardSize must be a size/)).toBeInTheDocument();
-    expect(avdCreateCalls).toEqual([]);
+    expect(backend.avdCreateCalls).toEqual([]);
   });
 
   it("refuses a RAM size outside 128–16384 before posting", async () => {
@@ -702,11 +435,11 @@ describe("Settings -> Devices (issue #1326)", () => {
     await user.click(screen.getByRole("button", { name: "Create AVD" }));
 
     expect(await screen.findByText(/ramSize must be megabytes/)).toBeInTheDocument();
-    expect(avdCreateCalls).toEqual([]);
+    expect(backend.avdCreateCalls).toEqual([]);
   });
 
   it("selects the new AVD and shows a warning when create succeeded but config.ini was not patched", async () => {
-    avdCreateWarning =
+    backend.avdCreateWarning =
       "AVD pixel_9_hw was created, but its config directory is outside the AVD home";
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
@@ -732,7 +465,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   // must close the sub-form and select the new AVD regardless of whether
   // the refresh that follows succeeds.
   it("still closes the sub-form and selects the new AVD when creation succeeds but the picker refresh fails", async () => {
-    avdsRefreshShouldFailAfterCreate = true;
+    backend.avdsRefreshShouldFailAfterCreate = true;
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -745,7 +478,7 @@ describe("Settings -> Devices (issue #1326)", () => {
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "Create AVD" })).not.toBeInTheDocument();
     });
-    expect(avdCreateCalls).toEqual([
+    expect(backend.avdCreateCalls).toEqual([
       {
         name: "pixel_9_new",
         systemImage: "system-images;android-35;google_apis;x86_64",
@@ -764,7 +497,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   // physical device's address must update the SAME shared-store row (same
   // id/name), not delete-and-recreate it.
   it("editing a physical device's address updates the shared store's serial in place, keeping id/name unchanged", async () => {
-    devicesDb = [
+    backend.devicesDb = [
       {
         id: 1,
         hostId: "local",
@@ -801,7 +534,7 @@ describe("Settings -> Devices (issue #1326)", () => {
         }),
       ]);
     });
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(backend.fetchMock).toHaveBeenCalledWith(
       "/api/devices/1",
       expect.objectContaining({
         method: "PATCH",
@@ -827,8 +560,8 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("offers an inline reconnect when a known phone is rediscovered on a new port, and PATCHes the row", async () => {
-    devicesDb = [physicalRow()];
-    discoveredDb = [
+    backend.devicesDb = [physicalRow()];
+    backend.discoveredDb = [
       {
         id: "192.168.1.23",
         name: "Pixel 7",
@@ -846,7 +579,7 @@ describe("Settings -> Devices (issue #1326)", () => {
     await waitFor(() => {
       expect(useDashboardStore.getState().devices[0]?.serial).toBe("192.168.1.23:40111");
     });
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(backend.fetchMock).toHaveBeenCalledWith(
       "/api/devices/1",
       expect.objectContaining({
         method: "PATCH",
@@ -858,8 +591,8 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("shows no reconnect prompt when the stored address is still advertised", async () => {
-    devicesDb = [physicalRow()];
-    discoveredDb = [
+    backend.devicesDb = [physicalRow()];
+    backend.discoveredDb = [
       {
         id: "192.168.1.23",
         name: "Pixel 7",
@@ -871,14 +604,14 @@ describe("Settings -> Devices (issue #1326)", () => {
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
     await screen.findByTestId("device-row-1");
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/devices/discovered", expect.anything()),
+      expect(backend.fetchMock).toHaveBeenCalledWith("/api/devices/discovered", expect.anything()),
     );
     expect(screen.queryByTestId("reconnect-prompt-1")).not.toBeInTheDocument();
   });
 
   it("asks which phone to reconnect to when several candidates match", async () => {
-    devicesDb = [physicalRow()];
-    discoveredDb = [
+    backend.devicesDb = [physicalRow()];
+    backend.discoveredDb = [
       {
         id: "a",
         name: "Pixel 7",
@@ -907,8 +640,8 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("surfaces a failed reconnect inline", async () => {
-    devicesDb = [physicalRow()];
-    discoveredDb = [
+    backend.devicesDb = [physicalRow()];
+    backend.discoveredDb = [
       {
         id: "a",
         name: "Pixel 7",
@@ -931,14 +664,17 @@ describe("Settings -> Devices (issue #1326)", () => {
       ...SERVER_INFO_FIXTURE,
       features: { ...SERVER_INFO_FIXTURE.features, deviceDiscovery: false },
     });
-    devicesDb = [physicalRow()];
+    backend.devicesDb = [physicalRow()];
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
     await screen.findByTestId("device-row-1");
-    expect(fetchMock).not.toHaveBeenCalledWith("/api/devices/discovered", expect.anything());
+    expect(backend.fetchMock).not.toHaveBeenCalledWith(
+      "/api/devices/discovered",
+      expect.anything(),
+    );
   });
 
   it("an emulator device row shows no 'Edit address' button", async () => {
-    devicesDb = [
+    backend.devicesDb = [
       {
         id: 1,
         hostId: "local",
