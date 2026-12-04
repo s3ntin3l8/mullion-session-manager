@@ -215,7 +215,7 @@ describe("opencode-storage", () => {
       });
 
       // systemd's (sd-pam), an SSH login's own sshd process and ssh-agent.
-      it.each(["(sd-pam)", "sshd", "sshd-session", "ssh-agent"])(
+      it.each(["(sd-pam)", "sshd", "sshd-session", "sshd-auth", "ssh-agent"])(
         "isn't bothered by %s, whose descriptors are never listable",
         async (comm) => {
           if (process.getuid?.() === 0) return;

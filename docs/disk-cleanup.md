@@ -266,7 +266,7 @@ so it is deliberately narrow:
 (EACCES)`), so a host where one process is unreadable (`hidepid`, a sandbox)
   can be diagnosed. A few helpers whose descriptors are never listable and
   which can't be opencode are exempt: systemd's `(sd-pam)`, the per-login `sshd`
-  process (`sshd-session`/`sshd-auth` on OpenSSH 9.8+) and `ssh-agent`. Stop
+  process (`sshd-session` on OpenSSH 9.8+, `sshd-auth` on 10.0+) and `ssh-agent`. Stop
   opencode (or its background service, or the container running it) and run the
   cleanup again.
 - **Room to work.** A `VACUUM` builds the compacted copy in a temporary file
