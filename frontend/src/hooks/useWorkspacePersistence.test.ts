@@ -146,6 +146,26 @@ function makeSetPanelsVersion() {
   });
 }
 
+// The hook as most tests mount it: workspace 1 (a default `makeWorkspace()`)
+// active, on desktop, with a fresh setPanelsVersion. `workspaces` is a new
+// array on every render, exactly as the inline calls it replaced built it.
+function renderPersistence(
+  dockviewApi: DockviewApi | null,
+  over: Partial<Parameters<typeof useWorkspacePersistence>[0]> = {},
+) {
+  return renderHook(() =>
+    useWorkspacePersistence({
+      dockviewApi,
+      activeWorkspaceId: 1,
+      workspaces: [makeWorkspace()],
+      layoutTier: "desktop",
+      setPanelsVersion: makeSetPanelsVersion(),
+      ...over,
+      ...(over.workspaces && { workspaces: [...over.workspaces] }),
+    }),
+  );
+}
+
 beforeEach(() => {
   sessions = [];
   projects = [];
@@ -166,15 +186,7 @@ describe("useWorkspacePersistence", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    const { result } = renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    const { result } = renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
 
     expect(api.clear).toHaveBeenCalledTimes(1);
     expect(api.fromJSON).toHaveBeenCalledWith(workspace.layout);
@@ -205,15 +217,7 @@ describe("useWorkspacePersistence", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
 
     expect(api.fromJSON).toHaveBeenCalledWith(workspace.layout);
     expect(setPanelsVersion).toHaveBeenCalledTimes(1);
@@ -223,16 +227,7 @@ describe("useWorkspacePersistence", () => {
     vi.useFakeTimers();
     const { api } = makeMockApi();
     const onLayoutRestored = vi.fn();
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-        onLayoutRestored,
-      }),
-    );
+    renderPersistence(api, { onLayoutRestored });
     expect(onLayoutRestored).toHaveBeenCalledTimes(1);
   });
 
@@ -274,15 +269,7 @@ describe("useWorkspacePersistence", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
 
     // The restore effect itself already bumped setPanelsVersion once, on
     // mount, synchronously — see the dedicated test below for why that call
@@ -361,15 +348,11 @@ describe("useWorkspacePersistence", () => {
     const { api } = makeMockApi();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 99,
-        workspaces: [makeWorkspace({ id: 1 })],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, {
+      activeWorkspaceId: 99,
+      workspaces: [makeWorkspace({ id: 1 })],
+      setPanelsVersion,
+    });
 
     // `workspaces` hasn't loaded the active id yet (e.g. dockviewApi became
     // ready before the initial refreshWorkspaces() fetch resolved) — must
@@ -384,15 +367,7 @@ describe("useWorkspacePersistence", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
     vi.advanceTimersByTime(0); // let the restore settle
 
     fireLayoutChange();
@@ -429,15 +404,7 @@ describe("useWorkspacePersistence", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
 
     expect(killedSessionPanel.api.close).toHaveBeenCalledTimes(1);
     expect(exitedTimelinePanel.api.close).toHaveBeenCalledTimes(1);
@@ -470,15 +437,7 @@ describe("useWorkspacePersistence", () => {
       (retired.api as unknown as { component: string }).component = kind;
       const workspace = makeWorkspace();
 
-      renderHook(() =>
-        useWorkspacePersistence({
-          dockviewApi: api,
-          activeWorkspaceId: 1,
-          workspaces: [workspace],
-          layoutTier: "desktop",
-          setPanelsVersion: makeSetPanelsVersion(),
-        }),
-      );
+      renderPersistence(api, { workspaces: [workspace] });
 
       expect(retired.api.close).toHaveBeenCalledTimes(1);
       expect(api.addPanel).not.toHaveBeenCalledWith(
@@ -501,15 +460,7 @@ describe("useWorkspacePersistence", () => {
     const gh = addPanel("github-5", { projectId: 5 });
     (gh.api as unknown as { component: string }).component = "github";
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(gh.api.close).toHaveBeenCalledTimes(1);
     expect(openRightSidebarView).toHaveBeenCalledWith("github", 5);
@@ -527,15 +478,7 @@ describe("useWorkspacePersistence", () => {
     (first.api as unknown as { component: string }).component = "git";
     (second.api as unknown as { component: string }).component = "git";
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(first.api.close).toHaveBeenCalledTimes(1);
     expect(second.api.close).toHaveBeenCalledTimes(1);
@@ -553,15 +496,7 @@ describe("useWorkspacePersistence", () => {
     const stale = addPanel("git-x");
     (stale.api as unknown as { component: string }).component = "git";
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(stale.api.close).toHaveBeenCalledTimes(1);
     expect(openRightSidebarView).not.toHaveBeenCalled();
@@ -580,15 +515,7 @@ describe("useWorkspacePersistence", () => {
     (active.api as unknown as { component: string; isActive: boolean }).component = "task-detail";
     (active.api as unknown as { isActive: boolean }).isActive = true;
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(first.api.close).toHaveBeenCalledTimes(1);
     expect(active.api.close).toHaveBeenCalledTimes(1);
@@ -609,15 +536,7 @@ describe("useWorkspacePersistence", () => {
     (first.api as unknown as { component: string }).component = "task-detail";
     (second.api as unknown as { component: string }).component = "task-detail";
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(first.api.close).toHaveBeenCalledTimes(1);
     expect(second.api.close).toHaveBeenCalledTimes(1);
@@ -635,15 +554,7 @@ describe("useWorkspacePersistence", () => {
     (git.api as unknown as { component: string }).component = "git";
     (task.api as unknown as { component: string }).component = "task-detail";
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(git.api.close).toHaveBeenCalledTimes(1);
     expect(task.api.close).toHaveBeenCalledTimes(1);
@@ -656,15 +567,7 @@ describe("useWorkspacePersistence", () => {
     const { api, addPanel } = makeMockApi();
     addPanel("github-3", { projectId: 3 });
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(api.addPanel).not.toHaveBeenCalled();
     vi.advanceTimersByTime(0);
@@ -686,15 +589,7 @@ describe("useWorkspacePersistence", () => {
     const liveSessionPanel = addPanel("session-9", { sessionId: 9 });
     sessions = [{ id: 9, status: "active" }];
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(staleDevicePanel.api.close).toHaveBeenCalledTimes(1);
     expect(liveSessionPanel.api.close).not.toHaveBeenCalled();
@@ -706,15 +601,7 @@ describe("useWorkspacePersistence", () => {
     const { api, addPanel } = makeMockApi();
     const staleDevicePanel = addPanel("device-7", { deviceId: 7 });
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(staleDevicePanel.api.close).toHaveBeenCalledTimes(1);
   });
@@ -725,15 +612,7 @@ describe("useWorkspacePersistence", () => {
     const { api, addPanel } = makeMockApi();
     const panel = addPanel("device-7", { deviceId: 7 });
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(panel.api.close).not.toHaveBeenCalled();
   });
@@ -747,15 +626,7 @@ describe("useWorkspacePersistence", () => {
     const { api, addPanel } = makeMockApi();
     const panel = addPanel("device-7", { deviceId: 7 });
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    renderPersistence(api);
 
     expect(panel.api.close).not.toHaveBeenCalled();
   });
@@ -773,15 +644,7 @@ describe("useWorkspacePersistence", () => {
     const panel = addPanel("device-7", { deviceId: 7 });
     const workspace = makeWorkspace();
 
-    const { rerender } = renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    const { rerender } = renderPersistence(api, { workspaces: [workspace] });
 
     // Not classified yet — closing here would prune a layout that might be
     // perfectly fine.
@@ -800,15 +663,7 @@ describe("useWorkspacePersistence", () => {
     const panel = addPanel("device-7", { deviceId: 7 });
     const workspace = makeWorkspace();
 
-    const { rerender } = renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    const { rerender } = renderPersistence(api, { workspaces: [workspace] });
     devicesLoaded = true;
     rerender();
 
@@ -826,15 +681,7 @@ describe("useWorkspacePersistence", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
 
     expect(consoleError).toHaveBeenCalledWith(
       "[workspace] failed to restore layout, resetting to empty grid",
@@ -853,26 +700,10 @@ describe("useWorkspacePersistence", () => {
     const { api } = makeMockApi();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: null,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(null, { setPanelsVersion });
     expect(api.clear).not.toHaveBeenCalled();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: null,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { activeWorkspaceId: null, setPanelsVersion });
     expect(api.clear).not.toHaveBeenCalled();
     expect(api.fromJSON).not.toHaveBeenCalled();
   });
@@ -886,15 +717,7 @@ describe("useWorkspacePersistence", () => {
     const { api, fireLayoutChange } = makeMockApi();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: null,
-        workspaces: [],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { activeWorkspaceId: null, workspaces: [], setPanelsVersion });
     expect(api.onDidLayoutChange).toHaveBeenCalledTimes(1);
     setPanelsVersion.mockClear();
 
@@ -918,15 +741,7 @@ describe("useWorkspacePersistence", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
     vi.advanceTimersByTime(0); // let the restore settle
 
     fireLayoutChange();
@@ -947,15 +762,7 @@ describe("useWorkspacePersistence", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
     vi.advanceTimersByTime(0);
 
     fireLayoutChange();
@@ -1019,15 +826,7 @@ describe("useWorkspacePersistence", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
 
     expect(sessionPanel.api.setTitle).toHaveBeenCalledTimes(1);
     expect(sessionPanel.api.setTitle).toHaveBeenCalledWith("opencode · my-project");
@@ -1041,15 +840,7 @@ describe("useWorkspacePersistence", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
 
     expect(orphanPanel.api.setTitle).not.toHaveBeenCalled();
   });
@@ -1071,15 +862,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
     vi.advanceTimersByTime(0); // let the restore settle
 
     fireLayoutChange();
@@ -1128,15 +911,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
     vi.advanceTimersByTime(0);
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
 
@@ -1151,15 +926,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
     vi.advanceTimersByTime(0);
 
     // Taint the workspace with a phone-tier edit first.
@@ -1185,15 +952,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    const { result } = renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    const { result } = renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
     vi.advanceTimersByTime(0);
 
     // Phone-tier edit taints the workspace.
@@ -1221,15 +980,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     const { api, fireLayoutChange } = makeMockApi();
     layoutMode = "tablet";
     const setPanelsVersion = makeSetPanelsVersion();
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "tablet",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { layoutTier: "tablet", setPanelsVersion });
     vi.advanceTimersByTime(0);
     fireLayoutChange();
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS * 2);
@@ -1243,15 +994,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     vi.useFakeTimers();
     const { api, fireLayoutChange, addPanel } = makeMockApi();
     layoutMode = "tablet";
-    const { result } = renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "tablet",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    const { result } = renderPersistence(api, { layoutTier: "tablet" });
     vi.advanceTimersByTime(0);
     expect(result.current.isSaveSuspended()).toBe(true);
     addPanel("session-5", { sessionId: 5 });
@@ -1265,15 +1008,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
 
   it("reports saves as not suspended on the desk", () => {
     const { api } = makeMockApi();
-    const { result } = renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [makeWorkspace()],
-        layoutTier: "desktop",
-        setPanelsVersion: makeSetPanelsVersion(),
-      }),
-    );
+    const { result } = renderPersistence(api);
     expect(result.current.isSaveSuspended()).toBe(false);
   });
 
@@ -1332,15 +1067,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
-    renderHook(() =>
-      useWorkspacePersistence({
-        dockviewApi: api,
-        activeWorkspaceId: 1,
-        workspaces: [workspace],
-        layoutTier: "desktop",
-        setPanelsVersion,
-      }),
-    );
+    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
     vi.advanceTimersByTime(0);
     fireLayoutChange();
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);

@@ -42,8 +42,8 @@
       "dir": "frontend/src/hooks",
       "stem": "useLayoutPresentation",
       "prodCode": 120,
-      "testCode": 701,
-      "note": "701 test code lines across 1 suite against a 120-line hook; #3734 tracks bringing this family back into balance."
+      "testCode": 524,
+      "note": "#3734 deduplicated the suite's setup (one matchMedia table, shared mount/render helpers, the per-tier header cases as tables) from 701 to 524 test code lines against a 120-line hook (5.84x -> 4.37x) without dropping a case or an assertion. #3734 tracks the rest."
     },
     {
       "dir": "src/routes",
@@ -63,8 +63,8 @@
       "dir": "frontend/src",
       "stem": "BrowserHandoff",
       "prodCode": 28,
-      "testCode": 564,
-      "note": "564 test code lines across 1 suite against a 28-line component; #3734 tracks bringing this family back into balance."
+      "testCode": 435,
+      "note": "The suite drives the whole ⇄ flow (BrowserShell, hooks/useBrowserHandoff, lib/browserHandoff) through the grid's pane, against the 28-line button it is named after (floored to 100). #3734 deduplicated it from 564 to 435 test code lines (5.64x -> 4.35x) without dropping a case or an assertion: the pane harness it shared with BrowserPaneHost.test.tsx is one helper in test/browserHostHarness.tsx, and the pure previewResetPatch case moved to lib/browserHandoff.test.ts. #3734 tracks the rest."
     },
     {
       "dir": "src/services",
@@ -123,25 +123,11 @@
       "note": "#3690 split the module into projects-*.ts (same family) and #3701 split `test/routes/projects.test.ts` to follow it (one suite per route module, the CRUD module's tests across projects.test.ts, projects-update and projects-webhooks/-duplicate-prevention; all the same family, so the ratio did not move); #3705 takes `test/routes/projects-docker.test.ts` (1,221 code lines)."
     },
     {
-      "dir": "frontend/src/session-row",
-      "stem": "GitLine",
-      "prodCode": 74,
-      "testCode": 440,
-      "note": "440 test code lines across 1 suite against a 74-line component; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "src/services",
       "stem": "pty-manager",
       "prodCode": 1998,
       "testCode": 8712,
       "note": "the audit's F2's second row: the suite went from 7,504 code lines in one file to 8,712 across 24 while the module shrank to 1,998 — 3.69× to 4.36×. #3734 tracks bringing the suite down."
-    },
-    {
-      "dir": "frontend/src/hooks",
-      "stem": "useWorkspacePersistence",
-      "prodCode": 236,
-      "testCode": 1014,
-      "note": "1014 test code lines across 1 suite against a 236-line hook; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",

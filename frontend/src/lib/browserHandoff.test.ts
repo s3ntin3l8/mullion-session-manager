@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { addressHandoffRefusal, HANDOFF_LOOPBACK, isLoopbackAddress } from "./browserHandoff.js";
+import {
+  addressHandoffRefusal,
+  HANDOFF_LOOPBACK,
+  isLoopbackAddress,
+  previewResetPatch,
+} from "./browserHandoff.js";
 
 // #3373 — the same loopback vectors the server's isLoopbackHostname is tested
 // against (test/routes/browser-handoff.test.ts), so the two copies of the
@@ -27,5 +32,19 @@ describe("isLoopbackAddress", () => {
 describe("addressHandoffRefusal", () => {
   it("refuses a root-qualified localhost. address", () => {
     expect(addressHandoffRefusal("http://localhost.:5173/")).toBe(HANDOFF_LOOPBACK);
+  });
+});
+
+// #3373 — what onOpenBrowser resets in a pane ⇄ retargeted (the ⇄ flow that
+// uses it is in BrowserHandoff.test.tsx).
+it("previewResetPatch leaves a pane that shows its own target alone", () => {
+  expect(previewResetPatch({ projectId: 1 }, { projectId: 1 })).toBeNull();
+  expect(
+    previewResetPatch({ projectId: 1, previewSlug: "s" }, { projectId: 1, previewSlug: "s" }),
+  ).toBeNull();
+  expect(previewResetPatch(undefined, { projectId: 1 })).toBeNull();
+  expect(previewResetPatch({ projectId: 1, previewPath: "/a" }, { projectId: 1 })).toMatchObject({
+    previewPath: undefined,
+    kind: undefined,
   });
 });
