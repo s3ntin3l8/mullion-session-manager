@@ -12,8 +12,16 @@ vi.mock("../../src/services/host-capabilities.js", async (importOriginal) => ({
   getCachedCapabilities: (...args: unknown[]) => getCachedCapabilities(...args),
 }));
 
-const { iosSimulatorAvailable, localDevicePlatforms } =
-  await import("../../src/services/device-kinds.js");
+const {
+  ANDROID_EMULATOR_NOT_CONFIGURED_REASON,
+  androidUnavailableReason,
+  iosSimulatorAvailable,
+  localDevicePlatforms,
+  localDeviceSupport,
+} = await import("../../src/services/device-kinds.js");
+const { ANDROID_NOT_CONFIGURED_MESSAGE } = await import("../../src/services/device-manager.js");
+
+const PANEL_OFF = "Device panel is disabled — set DEVICE_ENABLED=true.";
 
 let dir: string;
 let companion: string;
@@ -28,7 +36,14 @@ function fakeApp(overrides: Record<string, unknown> = {}, config: Record<string,
     devicePanelEnabled: true,
     deviceEmulatorEnabled: true,
     deviceKinds: ["physical", "emulator"],
-    config: { DEVICE_IOS_ENABLED: true, DEVICE_IDB_COMPANION_PATH: companion, ...config },
+    devicePanelUnavailableMessage: PANEL_OFF,
+    deviceEmulatorUnavailableMessage: PANEL_OFF,
+    config: {
+      DEVICE_IOS_ENABLED: true,
+      DEVICE_IDB_COMPANION_PATH: companion,
+      DEVICE_EMULATOR_PATH: "/sdk/emulator/emulator",
+      ...config,
+    },
     ...overrides,
   } as unknown as FastifyInstance;
 }
@@ -103,5 +118,86 @@ describe("localDevicePlatforms", () => {
     await expect(
       localDevicePlatforms(fakeApp({ devicePanelEnabled: false, deviceKinds: [] })),
     ).resolves.toEqual([]);
+  });
+});
+
+describe("androidUnavailableReason", () => {
+  it("is empty when phones pair and emulators run", () => {
+    expect(androidUnavailableReason(fakeApp())).toEqual({});
+  });
+
+  it("says Windows cannot run Android, even with the panel off", () => {
+    setPlatform("win32");
+    const expected = {
+      android: "Android devices are not supported on Windows hosts yet.",
+      androidShort: "not supported on Windows",
+    };
+    expect(androidUnavailableReason(fakeApp({ devicePanelEnabled: false }))).toEqual(expected);
+    expect(androidUnavailableReason(fakeApp())).toEqual(expected);
+  });
+
+  it("names DEVICE_ENABLED when the panel is off", () => {
+    expect(androidUnavailableReason(fakeApp({ devicePanelEnabled: false }))).toEqual({
+      android: PANEL_OFF,
+      androidShort: "device panel off",
+    });
+  });
+
+  it("names DEVICE_ADB_PATH when Android is not configured", () => {
+    expect(
+      androidUnavailableReason(fakeApp({ deviceKinds: [], deviceEmulatorEnabled: false })),
+    ).toEqual({ android: ANDROID_NOT_CONFIGURED_MESSAGE, androidShort: "Android not set up" });
+  });
+
+  it("names DEVICE_EMULATOR_PATH when only phones can pair", () => {
+    expect(androidUnavailableReason(fakeApp({}, { DEVICE_EMULATOR_PATH: " " }))).toEqual({
+      androidEmulator: ANDROID_EMULATOR_NOT_CONFIGURED_REASON,
+    });
+  });
+
+  it("gives the emulator gate's own message when emulators are off", () => {
+    const message = "Emulator devices are not supported on darwin — only physical devices are.";
+    expect(
+      androidUnavailableReason(
+        fakeApp({
+          deviceKinds: ["physical"],
+          deviceEmulatorEnabled: false,
+          deviceEmulatorUnavailableMessage: message,
+        }),
+      ),
+    ).toEqual({ androidEmulator: message });
+  });
+
+  it("says nothing on the demo instance", () => {
+    setPlatform("win32");
+    expect(androidUnavailableReason(fakeApp({}, { MULLION_DEMO: true }))).toEqual({});
+  });
+});
+
+describe("localDeviceSupport", () => {
+  it("sends the Android and iOS reasons together when the panel is off", async () => {
+    const support = await localDeviceSupport(
+      fakeApp({ devicePanelEnabled: false, deviceKinds: [], bootDeviceDiscoveryEnabled: false }),
+    );
+    expect(support.unavailable).toEqual({
+      ios: PANEL_OFF,
+      android: PANEL_OFF,
+      androidShort: "device panel off",
+    });
+  });
+
+  it("adds the emulator reason beside a working iOS", async () => {
+    const support = await localDeviceSupport(
+      fakeApp({ bootDeviceDiscoveryEnabled: false }, { DEVICE_EMULATOR_PATH: "" }),
+    );
+    expect(support.platforms).toEqual(["android", "ios"]);
+    expect(support.unavailable).toEqual({
+      androidEmulator: ANDROID_EMULATOR_NOT_CONFIGURED_REASON,
+    });
+  });
+
+  it("omits unavailable when nothing is missing", async () => {
+    const support = await localDeviceSupport(fakeApp({ bootDeviceDiscoveryEnabled: false }));
+    expect(support).not.toHaveProperty("unavailable");
   });
 });

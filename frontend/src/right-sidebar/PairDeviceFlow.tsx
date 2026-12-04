@@ -6,6 +6,12 @@ import type { Device, DiscoveredDevice, PairAndConnectBody } from "../api/index.
 import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
 import { usePolling } from "../hooks/usePolling.js";
 import { useDeviceHosts } from "../hooks/useDeviceHosts.js";
+import {
+  canPair,
+  hostOptionLabel,
+  hostUnavailableReason,
+  noHostReason,
+} from "../deviceHostSupport.js";
 import { Dropdown, SecondaryButton } from "../ui/primitives.js";
 import { ErrorText } from "../ui/ErrorText.js";
 import { QrPairingTab } from "./QrPairingTab.js";
@@ -137,15 +143,8 @@ export function PairDeviceFlow({
   // that can't pair a phone is shown disabled.
   const hostOptions = (deviceHosts ?? []).map((h) => ({
     value: h.hostId,
-    label:
-      h.status === "unsupported"
-        ? `${h.name} — unsupported (agent needs an update)`
-        : h.status === "unreachable"
-          ? `${h.name} — unreachable`
-          : !h.deviceKinds.includes("physical")
-            ? `${h.name} — cannot pair devices`
-            : h.name,
-    disabled: h.status !== "ok" || !h.deviceKinds.includes("physical"),
+    label: hostOptionLabel(h, "pair"),
+    disabled: !canPair(h),
   }));
   // Until the user picks one, the first host that can pair (the primary may
   // have no adb of its own while an agent has). An explicit pick is kept even
@@ -201,6 +200,16 @@ export function PairDeviceFlow({
   );
 
   const showHostPicker = hostOptions.length > 1;
+  // Why the host in use cannot pair, in full (naming the setting that fixes
+  // it): the picked host's own reason, or, when no host can pair, each one's.
+  const selectedHost = deviceHosts?.find((h) => h.hostId === hostId);
+  const hostReason = !deviceHosts
+    ? null
+    : hostOptions.some((o) => !o.disabled)
+      ? selectedHost
+        ? hostUnavailableReason(selectedHost, "pair")
+        : null
+      : noHostReason(deviceHosts, "pair");
 
   const changeHost = (next: string) => {
     setHostPicked(true);
@@ -359,7 +368,17 @@ export function PairDeviceFlow({
             <span className="create-modal-field-hint">
               The machine whose adb server pairs the phone — it must be on the phone's network.
             </span>
+            {hostReason && (
+              <span className="create-modal-field-hint" role="note">
+                {hostReason}
+              </span>
+            )}
           </div>
+        )}
+        {!showHostPicker && hostReason && (
+          <p className="create-modal-field-hint" role="note">
+            {hostReason}
+          </p>
         )}
         <div className="pair-device-tabs" role="tablist" aria-label="How to pair">
           <button

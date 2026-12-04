@@ -89,6 +89,31 @@ describe("remote-host-devices", () => {
     await expect(devices.kinds()).resolves.not.toHaveProperty("unavailable");
   });
 
+  it("passes an agent's Android reasons on, keeping only non-empty strings", async () => {
+    const request = vi.fn();
+    const devices = createDevicesClient({ request, openChannel: unusedOpenChannel });
+    request.mockResolvedValueOnce({
+      deviceKinds: [],
+      platforms: [],
+      unavailable: {
+        android: "Android devices are not configured (set DEVICE_ADB_PATH).",
+        androidShort: "Android not set up",
+        androidEmulator: 7,
+        other: "dropped",
+      },
+    });
+    await expect(devices.kinds()).resolves.toEqual({
+      deviceKinds: [],
+      platforms: [],
+      unavailable: {
+        android: "Android devices are not configured (set DEVICE_ADB_PATH).",
+        androidShort: "Android not set up",
+      },
+    });
+    request.mockResolvedValueOnce({ deviceKinds: [], platforms: [], unavailable: "nope" });
+    await expect(devices.kinds()).resolves.not.toHaveProperty("unavailable");
+  });
+
   it("leaves the cheap reads on the default timeout", async () => {
     const discoveredDevice = {
       id: "Android.local",

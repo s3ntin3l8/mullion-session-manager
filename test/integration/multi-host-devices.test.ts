@@ -23,6 +23,7 @@ import type { DeviceInfo, DeviceVideoPacket } from "../../src/services/device-dr
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 import { agentAuth, pairedAgentEnv } from "../helpers/agent-identity.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
+import { ANDROID_EMULATOR_NOT_CONFIGURED_REASON } from "../../src/services/device-kinds.js";
 
 // Issue #3200 end to end: a real agent app and a real primary in one process,
 // the primary's /api/devices* and /ws/device/:id driving devices that live on
@@ -287,8 +288,11 @@ describe("devices on an agent host (issue #3200)", () => {
       expect(ok.json().deviceKinds).toEqual(expect.arrayContaining(["emulator", "physical"]));
       // DEVICE_IOS_ENABLED is unset: Android only.
       expect(ok.json().platforms).toEqual(["android"]);
-      // A Linux agent cannot run iOS at all, so it gives no reason why not (#3510).
-      expect(ok.json()).not.toHaveProperty("unavailable");
+      // A Linux agent cannot run iOS at all, so it gives no reason why not
+      // (#3510); with DEVICE_EMULATOR_PATH unset it says emulators cannot run.
+      expect(ok.json().unavailable).toEqual({
+        androidEmulator: ANDROID_EMULATOR_NOT_CONFIGURED_REASON,
+      });
     });
 
     it("refuses a spawn for an iOS device when the agent has no iOS Simulator available", async () => {

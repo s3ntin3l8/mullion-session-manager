@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Device } from "../api/index.js";
+import type { Device, DeviceHostEntry } from "../api/index.js";
+import { noHostReason } from "../deviceHostSupport.js";
 import { useDashboardStore } from "../store/index.js";
 import { useLayoutTier } from "../lib/layoutTier.js";
 import type { KebabMenuItem } from "../ui/KebabMenu.js";
@@ -25,24 +26,35 @@ export interface AddDeviceAction {
 // What the "Create an emulator" entry says when the server cannot run one.
 export const EMULATORS_OFF = "Emulators are off on this host";
 
+export interface AddDeviceOptions {
+  emulatorOn: boolean;
+  /** The device hosts (`useDeviceHosts`), or null while unknown: when none
+   * can pair, or none can run an emulator, that entry is disabled with the
+   * hosts' own reason (deviceHostSupport.ts's noHostReason). */
+  hosts?: DeviceHostEntry[] | null;
+}
+
 export function addDeviceActions(
   actions: RightSidebarActions,
-  { emulatorOn }: { emulatorOn: boolean },
+  { emulatorOn, hosts = null }: AddDeviceOptions,
 ): AddDeviceAction[] {
   const store = useDashboardStore.getState;
+  const pairOff = noHostReason(hosts, "pair");
+  const emulatorOff = emulatorOn ? noHostReason(hosts, "emulator") : EMULATORS_OFF;
   return [
     {
       key: "pair",
       label: "Pair a phone",
       run: () => store().setDevicesView({ mode: "pair" }),
       opensSettings: false,
+      ...(pairOff ? { unavailable: pairOff } : {}),
     },
     {
       key: "emulator",
       label: "Create an emulator",
       run: () => store().setDevicesView({ mode: "emulator" }),
       opensSettings: false,
-      ...(emulatorOn ? {} : { unavailable: EMULATORS_OFF }),
+      ...(emulatorOff ? { unavailable: emulatorOff } : {}),
     },
     {
       key: "ios",
@@ -55,7 +67,7 @@ export function addDeviceActions(
 
 export function addDeviceMenuItems(
   actions: RightSidebarActions,
-  opts: { emulatorOn: boolean },
+  opts: AddDeviceOptions,
 ): KebabMenuItem[] {
   return addDeviceActions(actions, opts).map(({ key, label, run, opensSettings, unavailable }) => ({
     key,

@@ -127,9 +127,57 @@ describe("Settings -> Devices host picker", () => {
     expect(dropdownOptions(picker).map((o) => [o.label, o.disabled])).toEqual([
       ["Primary", false],
       ["Mac mini", false],
+      ["Phone rack — cannot run emulators", true],
       ["Old agent — unsupported (agent needs an update)", true],
       ["Down box — unreachable", true],
     ]);
+  });
+
+  it("lists AVDs from the chosen host, and says why a host cannot run emulators", async () => {
+    const NO_EMULATOR =
+      "Android emulators are not configured — set DEVICE_EMULATOR_PATH to the Android SDK's emulator binary.";
+    const avdUrls: string[] = [];
+    const fetchMock = vi.mocked(fetch);
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input).startsWith("/api/avds")) avdUrls.push(String(input));
+      return base(input, init);
+    });
+    hostsDb = [
+      { ...FOUR_HOSTS[0]!, unavailable: { androidEmulator: NO_EMULATOR } },
+      FOUR_HOSTS[1]!,
+      {
+        hostId: "h-desktop",
+        name: "desktop",
+        status: "ok",
+        deviceKinds: [],
+        platforms: [],
+        unavailable: {
+          android: "Android devices are not supported on Windows hosts yet.",
+          androidShort: "not supported on Windows",
+        },
+      },
+    ];
+    await openForm();
+    const picker = await screen.findByRole("combobox", { name: "Host" });
+    // The primary cannot run one, so the first host that can is picked.
+    expect(dropdownOptions(picker).map((o) => [o.label, o.disabled])).toEqual([
+      ["Primary — cannot run emulators", true],
+      ["Mac mini", false],
+      ["desktop — not supported on Windows", true],
+    ]);
+    await waitFor(() => expect(avdUrls).toContain("/api/avds?hostId=h-mac"));
+    expect(screen.getByText("An Android virtual device (AVD) on Mac mini.")).toBeInTheDocument();
+    expect(screen.queryByText(/not supported yet/)).toBeNull();
+    // No reason shows for the host in use, which can run emulators.
+    expect(screen.queryByText(NO_EMULATOR)).toBeNull();
+  });
+
+  it("shows the only host's reason when it cannot run emulators", async () => {
+    const NO_EMULATOR = "set DEVICE_EMULATOR_PATH, please.";
+    hostsDb = [{ ...FOUR_HOSTS[0]!, unavailable: { androidEmulator: NO_EMULATOR } }];
+    await openForm();
+    expect(screen.getByRole("note")).toHaveTextContent(NO_EMULATOR);
   });
 
   it("sends the chosen hostId", async () => {
