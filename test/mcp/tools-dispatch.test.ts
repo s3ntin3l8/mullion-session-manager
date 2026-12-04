@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import net from "node:net";
 import fs from "node:fs";
@@ -175,6 +175,11 @@ describe("every advertised tool, through the MCP entry point (issue #3689)", () 
       const ops = control.ops.length;
       const kinds = hook.kinds.length;
       const result = (await rpc("tools/call", { name: tool.name, arguments: args })) as CallResult;
+      // report_status does not wait for a reply: the server can answer the
+      // call before this process has read the message off the hook socket.
+      if (reaches.startsWith("kind:")) {
+        await vi.waitFor(() => expect(hook.kinds.length).toBeGreaterThan(kinds));
+      }
       const sent = [
         ...control.ops.slice(ops).map((o) => `op:${o}`),
         ...hook.kinds.slice(kinds).map((k) => `kind:${k}`),

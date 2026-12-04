@@ -1047,7 +1047,7 @@ scrcpy session attached (issue #1476).
 ## 2. `mullion mcp` tools
 
 `list_devices`, `start_device`, `stop_device` and `use_device`/`device_action`
-mirror the CLI 1:1 — see `src/mcp/tools.mjs` (and `src/mcp/device-use.mjs` for
+mirror the CLI 1:1 — see `src/mcp/tools-devices.mjs` (and `src/mcp/device-use.mjs` for
 `use_device`/`device_action`). Unlike control-socket tools that stay full-scope
 only (`list_projects`, `create_preview`, ...), these are reachable at **session
 scope**, not just full scope: a device has no "belongs to this session"

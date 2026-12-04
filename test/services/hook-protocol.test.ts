@@ -1201,7 +1201,7 @@ describe("parseHookMessage", () => {
 // (this file already imports both, per that comment's pointer); it does not
 // check BROWSER_ACTIONS (src/cli/core-browser.mjs, which has its own separate
 // tripwire in test/cli/core.test.ts) or the use_browser MCP tool's enum
-// (src/mcp/tools.mjs, which has no such tripwire yet) — a drift limited to
+// (src/mcp/browser-tools.mjs, which has no such tripwire yet) — a drift limited to
 // just one of those two would not be caught here.
 describe("KNOWN_BROWSER_ACTIONS parity with agentActionSchema", () => {
   it("equals agentActionSchema's action enum plus 'find' (dispatched via a separate findElementsSchema/handler path, not part of that enum)", () => {

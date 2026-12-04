@@ -142,7 +142,7 @@ export const REVIEW_REPO_NOTE =
  * How long `wait_for_review` waits by default where the client backgrounds a
  * long call (Claude Code): a review takes 10-30 minutes, so one call covers
  * the usual run. Other clients block on a call, so they keep the short wait
- * default (tools.mjs).
+ * default (tools-wait.mjs).
  */
 export const REVIEW_WAIT_LONG_DEFAULT_SECONDS = 1500;
 
