@@ -4,9 +4,8 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { DockviewPanelApi, IDockviewPanelProps } from "dockview-react";
-import { BrowserPaneHost } from "./BrowserPaneHost.js";
-import type { BrowserHostComponent, BrowserHostParams } from "./BrowserPaneHost.js";
+import type { IDockviewPanelProps } from "dockview-react";
+import type { BrowserHostParams } from "./BrowserPaneHost.js";
 import { components } from "./panels/registry.js";
 import { useDashboardStore } from "./store/index.js";
 import type { Session } from "./api/index.js";
@@ -15,6 +14,7 @@ import { makeProject, makeSession } from "./test/fixtures.js";
 import { mockFetch } from "./test/mockFetch.js";
 import { resetStore } from "./test/resetStore.js";
 import { SERVER_INFO_FIXTURE } from "./test/serverInfoFixture.js";
+import { renderHost } from "./test/browserHostHarness.js";
 
 // Both engines are stand-ins. Each keeps an address of its own in local
 // state, so a test can tell whether a body stayed mounted across a switch,
@@ -54,55 +54,6 @@ vi.mock("./BrowserPane.js", () => ({
 
 const session = (id: number, over: Partial<Session> = {}) =>
   makeSession({ id, projectId: 1, name: `agent ${id}`, nameLocked: true, ...over });
-
-// A dockview panel api that merges params like dockview does and re-renders
-// the pane with them, so a test sees what a saved layout would hold.
-function makePanelApi(initialTitle: string) {
-  let params: BrowserHostParams = {};
-  let rerender: (() => void) | null = null;
-  const api = {
-    title: initialTitle,
-    setTitle: vi.fn((t: string) => {
-      api.title = t;
-    }),
-    close: vi.fn(),
-    updateParameters: vi.fn((patch: Record<string, unknown>) => {
-      const next: Record<string, unknown> = { ...params, ...patch };
-      for (const [k, v] of Object.entries(patch)) if (v === undefined) delete next[k];
-      params = next as BrowserHostParams;
-      // Dockview re-renders the panel after the call returns, not inside it
-      // (a write from an effect would otherwise re-enter React's commit).
-      queueMicrotask(() => act(() => rerender?.()));
-    }),
-  };
-  return {
-    api,
-    get params() {
-      return params;
-    },
-    setParams(p: BrowserHostParams) {
-      params = p;
-    },
-    bind(fn: () => void) {
-      rerender = fn;
-    },
-  };
-}
-
-function renderHost(component: BrowserHostComponent, params: BrowserHostParams, title = "") {
-  const panel = makePanelApi(title);
-  panel.setParams(params);
-  const ui = () => (
-    <BrowserPaneHost
-      params={panel.params}
-      api={panel.api as unknown as DockviewPanelApi}
-      component={component}
-    />
-  );
-  const result = render(ui());
-  panel.bind(() => result.rerender(ui()));
-  return { ...result, panel, rerender: () => result.rerender(ui()) };
-}
 
 const switchGroup = () => screen.getByRole("radiogroup", { name: "Browser mode" });
 const previewRadio = () => within(switchGroup()).getByRole("radio", { name: "Preview" });

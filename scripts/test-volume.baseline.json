@@ -63,8 +63,8 @@
       "dir": "frontend/src",
       "stem": "BrowserHandoff",
       "prodCode": 28,
-      "testCode": 564,
-      "note": "564 test code lines across 1 suite against a 28-line component; #3734 tracks bringing this family back into balance."
+      "testCode": 435,
+      "note": "The suite drives the whole ⇄ flow (BrowserShell, hooks/useBrowserHandoff, lib/browserHandoff) through the grid's pane, against the 28-line button it is named after (floored to 100). #3734 deduplicated it from 564 to 435 test code lines (5.64x -> 4.35x) without dropping a case or an assertion: the pane harness it shared with BrowserPaneHost.test.tsx is one helper in test/browserHostHarness.tsx, and the pure previewResetPatch case moved to lib/browserHandoff.test.ts. #3734 tracks the rest."
     },
     {
       "dir": "src/services",
