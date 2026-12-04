@@ -1,27 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
+import { describe, it, expect, vi } from "vitest";
 import crypto from "node:crypto";
 import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
 import { hosts as hostsTable } from "../../src/db/schema.js";
 import { createPairedHost } from "../../src/services/host-registry.js";
 
-const tmpDb = path.join(os.tmpdir(), `hosts-duplicates-test-${process.pid}.db`);
-
 describe("hosts route: possible duplicates", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
-
-  afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-  });
-
   // Issue #2582 / #3619 — a row stores no address, so a re-paired agent is
   // matched to its older identity-less row by the self-reported hostname.
   it("GET /api/hosts marks a re-paired agent's older identity-less offline row as a possible duplicate", async () => {

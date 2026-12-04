@@ -1,8 +1,5 @@
 import crypto from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
 import type * as RemoteHostClientModule from "../../src/services/remote-host-client.js";
 import type { HostProbeResult } from "../../src/services/host-heartbeat.js";
 
@@ -42,22 +39,17 @@ const { closeDb } = await import("../../src/db/client.js");
 const { heartbeatCapacityDeadlineMs, heartbeatProbeDeadlineMs } =
   await import("../../src/services/remote-host-client-core.js");
 
-const tmpDb = path.join(os.tmpdir(), `hosts-health-reconnect-${process.pid}.db`);
 const never = () => new Promise<HostProbeResult>(() => undefined);
 
 describe("host health after a deregister and a reconnect (#3515)", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
 
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     app = await buildApp();
   });
   afterAll(async () => {
     await app.close();
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
   });
   afterEach(() => {
     // Stops the fake-timer sweep before the real timers come back.
@@ -105,12 +97,20 @@ describe("host health after a deregister and a reconnect (#3515)", () => {
     app.reconfigureHostHeartbeat!(30);
   }
 
+  /** Gives `hostId` this probe and starts the sweep, running its first pass. */
+  async function sweepWith(hostId: string, probe: Probe) {
+    probes.set(hostId, probe);
+    startSweepOnFakeTimers();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  const deregister = (hostId: string, sessionId: string) =>
+    app.inject({ method: "POST", url: "/api/internal/deregister", payload: { hostId, sessionId } });
+
   it("reads online after the next sweep, even when a probe in flight at the shutdown never settles", async () => {
     const { host_id: hostId, session_id: sessionId } = await registerOutboundAgent("mac");
     let probe: Probe = async () => "ok";
-    probes.set(hostId, () => probe());
-    startSweepOnFakeTimers();
-    await vi.advanceTimersByTimeAsync(0);
+    await sweepWith(hostId, () => probe());
     expect(await healthOf(hostId)).toBe("online");
 
     // The agent shuts down gracefully: deregister marks it offline at once,
@@ -118,11 +118,7 @@ describe("host health after a deregister and a reconnect (#3515)", () => {
     // channel it rode was closed under it).
     probe = never;
     await vi.advanceTimersByTimeAsync(29_000);
-    const dereg = await app.inject({
-      method: "POST",
-      url: "/api/internal/deregister",
-      payload: { hostId, sessionId },
-    });
+    const dereg = await deregister(hostId, sessionId);
     expect(dereg.statusCode).toBe(204);
     expect(await healthOf(hostId)).toBe("offline");
     await vi.advanceTimersByTimeAsync(1_000);
@@ -142,9 +138,7 @@ describe("host health after a deregister and a reconnect (#3515)", () => {
     const { host_id: other } = await registerOutboundAgent("other");
     probes.set(stuck, never);
     let otherProbe: HostProbeResult = "ok";
-    probes.set(other, async () => otherProbe);
-    startSweepOnFakeTimers();
-    await vi.advanceTimersByTimeAsync(0);
+    await sweepWith(other, async () => otherProbe);
     expect(await healthOf(other)).toBe("online");
 
     otherProbe = "down";
@@ -157,14 +151,8 @@ describe("host health after a deregister and a reconnect (#3515)", () => {
   it("records Settings' Test result, so Test and placement agree", async () => {
     const { host_id: hostId, session_id: sessionId } = await registerOutboundAgent("tested");
     let result: HostProbeResult = "ok";
-    probes.set(hostId, async () => result);
-    startSweepOnFakeTimers();
-    await vi.advanceTimersByTimeAsync(0);
-    await app.inject({
-      method: "POST",
-      url: "/api/internal/deregister",
-      payload: { hostId, sessionId },
-    });
+    await sweepWith(hostId, async () => result);
+    await deregister(hostId, sessionId);
     expect(await healthOf(hostId)).toBe("offline");
 
     // A successful Test brings the host back without waiting on a sweep.
@@ -196,11 +184,9 @@ describe("host health after a deregister and a reconnect (#3515)", () => {
     const { host_id: hostId } = await registerOutboundAgent("raced");
     let answer!: (r: HostProbeResult) => void;
     let sweepProbe = true;
-    probes.set(hostId, () =>
+    await sweepWith(hostId, () =>
       sweepProbe ? new Promise<HostProbeResult>((r) => (answer = r)) : Promise.resolve("ok"),
     );
-    startSweepOnFakeTimers();
-    await vi.advanceTimersByTimeAsync(0);
 
     // While the sweep's probe is out, Test reaches the host.
     sweepProbe = false;
@@ -215,10 +201,8 @@ describe("host health after a deregister and a reconnect (#3515)", () => {
 
   it("bounds a capacity read that never settles without touching the verdict", async () => {
     const { host_id: hostId } = await registerOutboundAgent("slow-capacity");
-    probes.set(hostId, async () => "ok");
     capacityHangs.add(hostId);
-    startSweepOnFakeTimers();
-    await vi.advanceTimersByTimeAsync(0);
+    await sweepWith(hostId, async () => "ok");
     expect(await healthOf(hostId)).toBe("online");
     // Past the capacity deadline the turn ends, and the next tick probes again.
     const calls = probeCalls.get(hostId) ?? 0;
@@ -229,9 +213,7 @@ describe("host health after a deregister and a reconnect (#3515)", () => {
 
   it("bounds a Test whose probe never settles, answering offline", async () => {
     const { host_id: hostId } = await registerOutboundAgent("wedged");
-    probes.set(hostId, async () => "ok");
-    startSweepOnFakeTimers();
-    await vi.advanceTimersByTimeAsync(0);
+    await sweepWith(hostId, async () => "ok");
     probes.set(hostId, never);
     const pending = app.inject({ method: "POST", url: `/api/hosts/${hostId}/ping` });
     await vi.advanceTimersByTimeAsync(heartbeatProbeDeadlineMs());

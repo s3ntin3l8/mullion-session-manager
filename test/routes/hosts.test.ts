@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, afterAll, beforeEach, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { appVersion } from "../../src/routes/server-info.js";
@@ -16,22 +16,57 @@ import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker
 import { connectTestChannel, seedHost, seedHostResponse } from "../helpers/hosts.js";
 import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 
-const tmpDb = path.join(os.tmpdir(), `hosts-test-${process.pid}.db`);
+type App = Awaited<ReturnType<typeof buildApp>>;
 
 describe("hosts route (issue #26)", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
-
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
   });
 
-  it("lists the seeded local host, with no token ever exposed", async () => {
+  // What a test opened, closed after it in reverse order (an app before the
+  // agent stub it talks to), whether or not the test got to the end.
+  const closers: Array<() => Promise<unknown>> = [];
+  afterEach(async () => {
+    for (const close of closers.splice(0).reverse()) await close();
+    vi.unstubAllEnvs();
+  });
+  async function open() {
     const app = await buildApp();
+    closers.push(() => app.close());
+    return app;
+  }
+  /** A remote host's id, created through the API (unreachable unless a channel is connected). */
+  async function remoteHostId(app: App, name: string, baseUrl = "http://127.0.0.1:1", token = "t") {
+    return (await seedHostResponse(app, { name, baseUrl, token })).json().id as string;
+  }
+  /** A new app with a host named `name`, connected to `agent`; both closed after the test. */
+  async function connectedHost(name: string, agent: FastifyInstance, baseUrl?: string) {
+    await agent.ready();
+    closers.push(() => agent.close());
+    const app = await open();
+    const id = (await seedHostResponse(app, { name, baseUrl, token: "t" })).json().id as string;
+    connectTestChannel(app, agent, id);
+    return { app, id };
+  }
+  /** POST /api/projects (allowDuplicate) and the new project's id. */
+  async function createProject(app: App, payload: Record<string, unknown>) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { allowDuplicate: true, ...payload },
+    });
+    return res.json().id as number;
+  }
+  const patchHost = (app: App, id: string, payload: Record<string, unknown>) =>
+    app.inject({ method: "PATCH", url: `/api/hosts/${id}`, payload });
+  /** The host `id` as GET /api/hosts lists it. */
+  async function listedHost(app: App, id: string) {
+    const res = await app.inject({ method: "GET", url: "/api/hosts" });
+    return (res.json() as Array<Record<string, unknown>>).find((h) => h.id === id);
+  }
+
+  it("lists the seeded local host, with no token ever exposed", async () => {
+    const app = await open();
     const res = await app.inject({ method: "GET", url: "/api/hosts" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual([
@@ -39,32 +74,22 @@ describe("hosts route (issue #26)", () => {
     ]);
     // The raw response body must never contain a token field at all.
     expect(res.body).not.toMatch(/authToken/i);
-    await app.close();
   });
 
   // Issue #1725 / roadmap 8.11 — the DRAIN flag: a host can be parked, so
   // the placement policy stops choosing it for new work.
   it("parks a host and un-parks it, and the flag survives a restart", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "parked",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
-    });
+    const app = await buildApp(); // closed below: the close is the restart
+    const created = await seedHostResponse(app, { name: "parked", token: "t" });
     const hostId = created.json().id as string;
     // A new host is never parked.
     expect(created.json().drained).toBe(false);
 
-    const parked = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${hostId}`,
-      payload: { drained: true },
-    });
+    const parked = await patchHost(app, hostId, { drained: true });
     expect(parked.statusCode).toBe(200);
     expect(parked.json().drained).toBe(true);
 
-    const listed = await app.inject({ method: "GET", url: "/api/hosts" });
-    expect(listed.json().find((h: { id: string }) => h.id === hostId).drained).toBe(true);
+    expect((await listedHost(app, hostId))?.drained).toBe(true);
 
     // The flag is a COLUMN, so it survives a primary restart — an
     // operator's decision to park a machine must not expire with the
@@ -76,58 +101,33 @@ describe("hosts route (issue #26)", () => {
     // default, and would stay green even if the flag were never
     // persisted at all.
     await app.close();
-    const restarted = await buildApp();
-    const relisted = await restarted.inject({ method: "GET", url: "/api/hosts" });
-    expect(relisted.json().find((h: { id: string }) => h.id === hostId).drained).toBe(true);
+    const restarted = await open();
+    expect((await listedHost(restarted, hostId))?.drained).toBe(true);
 
     // And it can still be un-parked after the restart.
-    const unparked = await restarted.inject({
-      method: "PATCH",
-      url: `/api/hosts/${hostId}`,
-      payload: { drained: false },
-    });
+    const unparked = await patchHost(restarted, hostId, { drained: false });
     expect(unparked.statusCode).toBe(200);
     expect(unparked.json().drained).toBe(false);
-    await restarted.close();
   });
 
   it("sets a remote host's role to burst and back; main and local are refused (issue #2239)", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "laptop",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
-    });
+    const app = await open();
+    const created = await seedHostResponse(app, { name: "laptop", token: "t" });
     const hostId = created.json().id as string;
     expect(created.json().role).toBe("worker");
 
-    const burst = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${hostId}`,
-      payload: { role: "burst" },
-    });
+    const burst = await patchHost(app, hostId, { role: "burst" });
     expect(burst.statusCode).toBe(200);
     expect(burst.json().role).toBe("burst");
 
-    const main = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${hostId}`,
-      payload: { role: "main" },
-    });
+    const main = await patchHost(app, hostId, { role: "main" });
     expect(main.statusCode).toBe(400);
 
-    const local = await app.inject({
-      method: "PATCH",
-      url: "/api/hosts/local",
-      payload: { role: "burst" },
-    });
+    const local = await patchHost(app, "local", { role: "burst" });
     expect(local.statusCode).toBe(400);
 
-    const listed = await app.inject({ method: "GET", url: "/api/hosts" });
-    const rows = listed.json() as { id: string; role: string }[];
-    expect(rows.find((h) => h.id === "local")?.role).toBe("main");
-    expect(rows.find((h) => h.id === hostId)?.role).toBe("burst");
-    await app.close();
+    expect((await listedHost(app, "local"))?.role).toBe("main");
+    expect((await listedHost(app, hostId))?.role).toBe("burst");
   });
 
   it("parks the LOCAL host — parking the primary is how you drain it", async () => {
@@ -136,91 +136,61 @@ describe("hosts route (issue #26)", () => {
     // identity — and it is the one thing about the primary an operator
     // needs to be able to change. Parking it is what makes the
     // no-eligible-host fallback reachable.
-    const app = await buildApp();
-    const parked = await app.inject({
-      method: "PATCH",
-      url: "/api/hosts/local",
-      payload: { drained: true },
-    });
+    const app = await open();
+    const parked = await patchHost(app, "local", { drained: true });
     expect(parked.statusCode).toBe(200);
     expect(parked.json().drained).toBe(true);
 
     // Everything else about the local host is still off limits.
-    const renamed = await app.inject({
-      method: "PATCH",
-      url: "/api/hosts/local",
-      payload: { name: "not this machine" },
-    });
+    const renamed = await patchHost(app, "local", { name: "not this machine" });
     expect(renamed.statusCode).toBe(400);
 
     // And a body that carries the drain flag ALONG WITH something else is
     // refused too — otherwise the whole patch (the name, the token) would
     // be applied to the primary, which is exactly what the check above
     // exists to prevent.
-    const smuggled = await app.inject({
-      method: "PATCH",
-      url: "/api/hosts/local",
-      payload: { drained: true, name: "pwned", baseUrl: "http://127.0.0.1:1", token: "t" },
+    const smuggled = await patchHost(app, "local", {
+      drained: true,
+      name: "pwned",
+      baseUrl: "http://127.0.0.1:1",
+      token: "t",
     });
     expect(smuggled.statusCode).toBe(400);
-    const after = await app.inject({ method: "GET", url: "/api/hosts" });
-    const local = after.json().find((h: { id: string }) => h.id === "local");
+    const local = (await listedHost(app, "local"))!;
     expect(local.name).toBe("Local");
     // Still parked from the legitimate call above — the smuggled body
     // changed nothing.
     expect(local.drained).toBe(true);
-    await app.close();
   });
 
   it("parks a host WITHOUT touching anything that runs on it", async () => {
     // Draining is an INTENT, not an action: no session is killed, no
     // worktree removed, no agent contacted. The host stays exactly as it
     // was — it just stops being CHOSEN for new work.
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "busy",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
-    });
-    const hostId = created.json().id as string;
+    const app = await open();
+    const hostId = await remoteHostId(app, "busy");
 
-    const parked = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${hostId}`,
-      payload: { drained: true },
-    });
+    const parked = await patchHost(app, hostId, { drained: true });
     expect(parked.statusCode).toBe(200);
 
     // The row is otherwise untouched: same name, same origin. Parking is not a teardown and not a rename.
-    const listed = await app.inject({ method: "GET", url: "/api/hosts" });
-    const host = listed.json().find((h: { id: string }) => h.id === hostId);
+    const host = (await listedHost(app, hostId))!;
     expect(host.drained).toBe(true);
     expect(host.origin).toBe("manual");
-    await app.close();
   });
 
   it("rejects a drain value that is not a boolean", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "h",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
-    });
-    const hostId = created.json().id as string;
-    const rejected = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${hostId}`,
-      payload: { drained: "yes please" },
-    });
+    const app = await open();
+    const hostId = await remoteHostId(app, "h");
+    const rejected = await patchHost(app, hostId, { drained: "yes please" });
     expect(rejected.statusCode).toBe(400);
-    await app.close();
   });
 
   // Issue #1721 / roadmap 8.7 — the CAPACITY signal, merged into the same
   // list the health signal already lives in (and the platform the agent
   // reported at enrollment).
   it("measures the LOCAL host's capacity on demand, and reports the platform it recorded", async () => {
-    const app = await buildApp();
+    const app = await open();
     const res = await app.inject({ method: "GET", url: "/api/hosts" });
     expect(res.statusCode).toBe(200);
     const local = (res.json() as Array<Record<string, unknown>>).find((h) => h.isLocal === true);
@@ -242,37 +212,19 @@ describe("hosts route (issue #26)", () => {
     // one place: without this, the same response would say
     // `platform: null` and `capacity.platform: "linux"` for the same host.
     expect(local?.platform).toBe(process.platform);
-    await app.close();
   });
 
   it("reports null capacity for a remote host that has never reported any", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "quiet",
-      baseUrl: "http://127.0.0.1:4002",
-      token: "t",
-    });
-    const { id } = created.json();
-    const res = await app.inject({ method: "GET", url: "/api/hosts" });
-    const row = (res.json() as Array<Record<string, unknown>>).find((h) => h.id === id);
+    const app = await open();
+    const id = await remoteHostId(app, "quiet", "http://127.0.0.1:4002");
+    const row = await listedHost(app, id);
     expect(row?.capacity).toBeNull();
-    await app.close();
   });
 
   it("exposes a host's agent CLIs and Mullion version, null while unknown (#2240)", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "agents",
-      baseUrl: "http://127.0.0.1:4004",
-      token: "t",
-    });
-    const { id } = created.json();
-    const list = async () =>
-      (
-        (await app.inject({ method: "GET", url: "/api/hosts" })).json() as Array<
-          Record<string, unknown>
-        >
-      ).find((h) => h.id === id);
+    const app = await open();
+    const id = await remoteHostId(app, "agents", "http://127.0.0.1:4004");
+    const list = () => listedHost(app, id);
     expect(await list()).toMatchObject({ agents: null, mullionVersion: null });
     expect(await list()).toMatchObject({ capabilities: null });
     app.hostAgentTracker?.record(id, {
@@ -285,17 +237,11 @@ describe("hosts route (issue #26)", () => {
       capabilities: ["xcode"],
       mullionVersion: "0.3.40",
     });
-    await app.close();
   });
 
   it("reports a remote host's cached capacity, with the age of the reading", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "busy",
-      baseUrl: "http://127.0.0.1:4003",
-      token: "t",
-    });
-    const { id } = created.json();
+    const app = await open();
+    const id = await remoteHostId(app, "busy", "http://127.0.0.1:4003");
     app.hostCapacityTracker?.record(
       id,
       {
@@ -307,8 +253,7 @@ describe("hosts route (issue #26)", () => {
       },
       1_700_000_000_000,
     );
-    const res = await app.inject({ method: "GET", url: "/api/hosts" });
-    const row = (res.json() as Array<Record<string, unknown>>).find((h) => h.id === id);
+    const row = await listedHost(app, id);
     expect(row?.capacity).toEqual(
       expect.objectContaining({
         platform: "darwin",
@@ -317,7 +262,6 @@ describe("hosts route (issue #26)", () => {
         sampledAt: new Date(1_700_000_000_000).toISOString(),
       }),
     );
-    await app.close();
   });
 
   it("does not 500 the fleet list on a capacity entry with an unusable timestamp", async () => {
@@ -325,13 +269,8 @@ describe("hosts route (issue #26)", () => {
     // route's own guard is defence in depth — and defence in depth that no
     // test reaches is defence in depth that can be deleted. This pins it:
     // a NaN straight into the tracker must still render the list.
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "bad-stamp",
-      baseUrl: "http://127.0.0.1:4005",
-      token: "t",
-    });
-    const { id } = created.json();
+    const app = await open();
+    const id = await remoteHostId(app, "bad-stamp", "http://127.0.0.1:4005");
     app.hostCapacityTracker?.record(
       id,
       {
@@ -348,35 +287,31 @@ describe("hosts route (issue #26)", () => {
     expect(res.statusCode).toBe(200);
     const row = (res.json() as Array<Record<string, unknown>>).find((h) => h.id === id);
     expect(row?.capacity).toEqual(expect.objectContaining({ platform: "linux" }));
-    await app.close();
   });
 
-  it("404s patching an unknown host", async () => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: "PATCH",
-      url: "/api/hosts/does-not-exist",
-      payload: { name: "x" },
-    });
-    expect(res.statusCode).toBe(404);
-    await app.close();
-  });
-
-  it("refuses to edit the local host", async () => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: "PATCH",
-      url: "/api/hosts/local",
-      payload: { name: "renamed" },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
+  it.each<[string, "GET" | "POST" | "PATCH" | "DELETE", string, object | undefined, number]>([
+    ["404s patching an unknown host", "PATCH", "/api/hosts/does-not-exist", { name: "x" }, 404],
+    ["refuses to edit the local host", "PATCH", "/api/hosts/local", { name: "renamed" }, 400],
+    ["refuses to delete the local host", "DELETE", "/api/hosts/local", undefined, 400],
+    ["404s deleting an unknown host", "DELETE", "/api/hosts/does-not-exist", undefined, 404],
+    ["404s pinging an unknown host", "POST", "/api/hosts/does-not-exist/ping", undefined, 404],
+    [
+      "404s getting config for an unknown host",
+      "GET",
+      "/api/hosts/does-not-exist/config",
+      undefined,
+      404,
+    ],
+  ])("%s", async (_title, method, url, payload, status) => {
+    const app = await open();
+    const res = await app.inject({ method, url, payload });
+    expect(res.statusCode).toBe(status);
   });
 
   // Issue #3617 — a host's credential comes from pairing, so PATCH refuses a
   // token instead of silently dropping it, and applies nothing else either.
   it("refuses a token on PATCH and changes nothing", async () => {
-    const app = await buildApp();
+    const app = await open();
     const created = await seedHostResponse(app, {
       name: "box-2",
       baseUrl: "http://127.0.0.1:4002",
@@ -390,57 +325,46 @@ describe("hosts route (issue #26)", () => {
       { token: "new-token" },
       { token: null },
     ]) {
-      const patched = await app.inject({ method: "PATCH", url: `/api/hosts/${id}`, payload });
+      const patched = await patchHost(app, id, payload);
       expect(patched.statusCode).toBe(400);
       expect(patched.json().message).toBe(PER_HOST_TOKEN_REMOVED);
     }
     expect(getHostRow(app, id)).toEqual(before);
 
-    const renamed = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { name: "box-2-renamed" },
-    });
+    const renamed = await patchHost(app, id, { name: "box-2-renamed" });
     expect(renamed.statusCode).toBe(200);
     expect(renamed.json()).toMatchObject({ name: "box-2-renamed" });
     expect(renamed.json()).not.toHaveProperty("hasToken");
-    await app.close();
   });
 
   // Issue #3619 — a host stores no address. An old client's PATCH that still
   // carries one is answered 400 when the address is all it carries (never a
   // 500 from an empty update), and still renames when it carries a name too.
   it("ignores a stale baseUrl on PATCH and refuses one with nothing else", async () => {
-    const app = await buildApp();
+    const app = await open();
     const created = await seedHostResponse(app, { name: "box-3", token: "t" });
     const { id } = created.json();
     const before = getHostRow(app, id);
 
     for (const payload of [{ baseUrl: "http://10.0.0.9:4000" }, { baseUrl: null }]) {
-      const patched = await app.inject({ method: "PATCH", url: `/api/hosts/${id}`, payload });
+      const patched = await patchHost(app, id, payload);
       expect(patched.statusCode).toBe(400);
       expect(patched.json().message).toBe(HOST_ADDRESS_REMOVED);
     }
     // A body whose only field the schema strips (a typo for `drained`) is not
     // blamed on the address.
-    const typo = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { drain: true },
-    });
+    const typo = await patchHost(app, id, { drain: true });
     expect(typo.statusCode).toBe(400);
     expect(typo.json().message).toBe(HOST_NOTHING_TO_UPDATE);
     expect(getHostRow(app, id)).toEqual(before);
 
-    const renamed = await app.inject({
-      method: "PATCH",
-      url: `/api/hosts/${id}`,
-      payload: { name: "box-3-renamed", baseUrl: "http://10.0.0.9:4000" },
+    const renamed = await patchHost(app, id, {
+      name: "box-3-renamed",
+      baseUrl: "http://10.0.0.9:4000",
     });
     expect(renamed.statusCode).toBe(200);
     expect(renamed.json()).toMatchObject({ name: "box-3-renamed" });
     expect(renamed.json()).not.toHaveProperty("baseUrl");
-    await app.close();
   });
 
   // Issue #213 cross-host capture — proves the wiring (this route calls the
@@ -451,56 +375,34 @@ describe("hosts route (issue #26)", () => {
   // pointless-to-exercise-here) network connection attempt to the test
   // host's fake baseUrl.
   it("reconfigures remote event subscriptions after creating a host", async () => {
-    const app = await buildApp();
+    const app = await open();
     await app.ready();
     const spy = vi.spyOn(app, "reconfigureRemoteEventSubscriptions").mockImplementation(() => {});
 
     await seedHostResponse(app, { name: "box-3", baseUrl: "http://127.0.0.1:4003", token: "t" });
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith();
-
-    await app.close();
   });
 
   it("reconfigures remote event subscriptions after deleting a host", async () => {
-    const app = await buildApp();
+    const app = await open();
     await app.ready();
-    const created = await seedHostResponse(app, {
-      name: "box-5",
-      baseUrl: "http://127.0.0.1:4005",
-      token: "t",
-    });
-    const { id } = created.json();
+    const id = await remoteHostId(app, "box-5", "http://127.0.0.1:4005");
     const spy = vi.spyOn(app, "reconfigureRemoteEventSubscriptions").mockImplementation(() => {});
 
     const res = await app.inject({ method: "DELETE", url: `/api/hosts/${id}` });
     expect(res.statusCode).toBe(204);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith();
-
-    await app.close();
-  });
-
-  it("refuses to delete the local host", async () => {
-    const app = await buildApp();
-    const res = await app.inject({ method: "DELETE", url: "/api/hosts/local" });
-    expect(res.statusCode).toBe(400);
-    await app.close();
   });
 
   it("refuses to cascade-delete the local host, without touching its projects (Hermes review, PR #34)", async () => {
-    const app = await buildApp();
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "local-project",
-        cwd: "/tmp/local-project",
-      },
+    const app = await open();
+    const projectId = await createProject(app, {
+      createDir: true,
+      name: "local-project",
+      cwd: "/tmp/local-project",
     });
-    const projectId = created.json().id as number;
 
     const res = await app.inject({ method: "DELETE", url: "/api/hosts/local?cascade=true" });
     expect(res.statusCode).toBe(400);
@@ -510,104 +412,50 @@ describe("hosts route (issue #26)", () => {
     // cascade block ahead of deleteHost's own (too-late) local-host check.
     const projects = await app.inject({ method: "GET", url: "/api/projects" });
     expect((projects.json() as Array<{ id: number }>).some((p) => p.id === projectId)).toBe(true);
-
-    await app.close();
-  });
-
-  it("404s deleting an unknown host", async () => {
-    const app = await buildApp();
-    const res = await app.inject({ method: "DELETE", url: "/api/hosts/does-not-exist" });
-    expect(res.statusCode).toBe(404);
-    await app.close();
   });
 
   it("409s deleting a host that still has projects, without cascade", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "box-3",
-      baseUrl: "http://127.0.0.1:4003",
-      token: "t",
-    });
-    const { id } = created.json();
-    await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "on-box-3", cwd: "/remote/path", hostId: id },
-    });
+    const app = await open();
+    const id = await remoteHostId(app, "box-3", "http://127.0.0.1:4003");
+    await createProject(app, { name: "on-box-3", cwd: "/remote/path", hostId: id });
 
     const res = await app.inject({ method: "DELETE", url: `/api/hosts/${id}` });
     expect(res.statusCode).toBe(409);
-
-    await app.close();
   });
 
   it("cascade-deletes a host, its projects, and their sessions (best-effort, host unreachable)", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "box-4",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
-    });
-    const { id: hostId } = created.json();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "on-box-4", cwd: "/remote/path", hostId },
-    });
-    const projectId = project.json().id as number;
+    const app = await open();
+    const hostId = await remoteHostId(app, "box-4");
+    const projectId = await createProject(app, { name: "on-box-4", cwd: "/remote/path", hostId });
 
     const res = await app.inject({ method: "DELETE", url: `/api/hosts/${hostId}?cascade=true` });
     expect(res.statusCode).toBe(204);
 
-    const hosts = await app.inject({ method: "GET", url: "/api/hosts" });
-    expect((hosts.json() as Array<{ id: string }>).some((h) => h.id === hostId)).toBe(false);
+    expect(await listedHost(app, hostId)).toBeUndefined();
 
     const projects = await app.inject({ method: "GET", url: "/api/projects" });
     expect((projects.json() as Array<{ id: number }>).some((p) => p.id === projectId)).toBe(false);
-
-    await app.close();
   });
 
   it("local host always pings online", async () => {
-    const app = await buildApp();
+    const app = await open();
     const res = await app.inject({ method: "POST", url: "/api/hosts/local/ping" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ online: true });
-    await app.close();
-  });
-
-  it("404s pinging an unknown host", async () => {
-    const app = await buildApp();
-    const res = await app.inject({ method: "POST", url: "/api/hosts/does-not-exist/ping" });
-    expect(res.statusCode).toBe(404);
-    await app.close();
   });
 
   it("reports offline for an unreachable remote host", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "box-5",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
-    });
-    const { id } = created.json();
+    const app = await open();
+    const id = await remoteHostId(app, "box-5");
 
     const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/ping` });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ online: false });
-
-    await app.close();
   });
 
   // Issue #247 / roadmap 7.4 — end-to-end coverage against a real listening
   // agent lives in test/integration/multi-host.test.ts (the only file with
   // one); these cover the edge cases that don't need one.
-  it("404s getting config for an unknown host", async () => {
-    const app = await buildApp();
-    const res = await app.inject({ method: "GET", url: "/api/hosts/does-not-exist/config" });
-    expect(res.statusCode).toBe(404);
-    await app.close();
-  });
 
   // #819/#822 SSH-agent follow-up — the `local` branch calls buildAgentConfig()
   // directly rather than proxying, so this exercises the actual route (not
@@ -632,64 +480,42 @@ describe("hosts route (issue #26)", () => {
     // (plugins/ssh-agent.ts), so the same unconfigured/no-ambient state
     // resolves to the `bridge` tier instead — this is the intended point
     // of PR-B, not a regression.
-    const prevSshAuthSock = process.env.MULLION_SSH_AUTH_SOCK;
-    delete process.env.MULLION_SSH_AUTH_SOCK;
-    const prevAmbientSshAuthSock = process.env.SSH_AUTH_SOCK;
-    delete process.env.SSH_AUTH_SOCK;
-    try {
-      const app = await buildApp();
-      const res = await app.inject({ method: "GET", url: "/api/hosts/local/config" });
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({
-        role: "primary",
-        sshAuthSock: {
-          path: path.join(path.dirname(app.pty.hookSocketPath), "ssh-agent.sock"),
-          present: true,
-          source: "bridge",
-        },
-      });
-      await app.close();
-    } finally {
-      if (prevSshAuthSock === undefined) delete process.env.MULLION_SSH_AUTH_SOCK;
-      else process.env.MULLION_SSH_AUTH_SOCK = prevSshAuthSock;
-      if (prevAmbientSshAuthSock === undefined) delete process.env.SSH_AUTH_SOCK;
-      else process.env.SSH_AUTH_SOCK = prevAmbientSshAuthSock;
-    }
+    vi.stubEnv("MULLION_SSH_AUTH_SOCK", undefined);
+    vi.stubEnv("SSH_AUTH_SOCK", undefined);
+    const app = await open();
+    const res = await app.inject({ method: "GET", url: "/api/hosts/local/config" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      role: "primary",
+      sshAuthSock: {
+        path: path.join(path.dirname(app.pty.hookSocketPath), "ssh-agent.sock"),
+        present: true,
+        source: "bridge",
+      },
+    });
   });
 
   it("reports sshAuthSock present/absent on the local host from MULLION_SSH_AUTH_SOCK", async () => {
     const socketDir = fs.mkdtempSync(path.join(os.tmpdir(), "hosts-local-ssh-sock-"));
     const sockPath = path.join(socketDir, "agent.sock");
     fs.writeFileSync(sockPath, "");
-    try {
-      process.env.MULLION_SSH_AUTH_SOCK = sockPath;
-      const app = await buildApp();
-      const res = await app.inject({ method: "GET", url: "/api/hosts/local/config" });
-      expect(res.json().sshAuthSock).toEqual({
-        path: sockPath,
-        present: true,
-        source: "configured",
-      });
-      await app.close();
-    } finally {
-      delete process.env.MULLION_SSH_AUTH_SOCK;
-      fs.rmSync(socketDir, { recursive: true, force: true });
-    }
+    closers.push(async () => fs.rmSync(socketDir, { recursive: true, force: true }));
+    vi.stubEnv("MULLION_SSH_AUTH_SOCK", sockPath);
+    const app = await open();
+    const res = await app.inject({ method: "GET", url: "/api/hosts/local/config" });
+    expect(res.json().sshAuthSock).toEqual({
+      path: sockPath,
+      present: true,
+      source: "configured",
+    });
   });
 
   it("503s getting config for an unreachable remote host", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "box-6-config",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
-    });
-    const { id } = created.json();
+    const app = await open();
+    const id = await remoteHostId(app, "box-6-config");
 
     const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/config` });
     expect(res.statusCode).toBe(503);
-
-    await app.close();
   });
 
   // Hermes review, PR #527 — a *reachable* agent that rejects the request
@@ -702,23 +528,11 @@ describe("hosts route (issue #26)", () => {
     agent.get("/internal/config", async (_req, reply) =>
       reply.code(404).send({ message: "no such route" }),
     );
-    await agent.ready();
-    const app = await buildApp();
-    try {
-      const created = await seedHostResponse(app, {
-        name: "old-agent",
-        token: "t",
-      });
-      const { id } = created.json();
-      connectTestChannel(app, agent, id);
+    const { app, id } = await connectedHost("old-agent", agent);
 
-      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/config` });
-      expect(res.statusCode).toBe(404);
-      expect(res.json()).toMatchObject({ message: "no such route" });
-    } finally {
-      await app.close();
-      await agent.close();
-    }
+    const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/config` });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ message: "no such route" });
   });
 
   // Issue #1951 follow-up — editing a remote host's project roots from the
@@ -743,20 +557,8 @@ describe("hosts route (issue #26)", () => {
           .header("content-type", "application/json")
           .send(typeof stub.body === "string" ? stub.body : JSON.stringify(stub.body));
       });
-      await agent.ready();
-      const app = await buildApp();
-      try {
-        const created = await seedHostResponse(app, {
-          name: `roots-${Math.random()}`,
-          token: "t",
-        });
-        const id = created.json().id;
-        connectTestChannel(app, agent, id);
-        await run({ app, id, received: () => seen });
-      } finally {
-        await app.close();
-        await agent.close();
-      }
+      const { app, id } = await connectedHost(`roots-${Math.random()}`, agent);
+      await run({ app, id, received: () => seen });
     }
     const put = (app: Awaited<ReturnType<typeof buildApp>>, id: string, roots: unknown) =>
       app.inject({
@@ -825,39 +627,28 @@ describe("hosts route (issue #26)", () => {
     });
 
     it("503s for an unreachable host", async () => {
-      const app = await buildApp();
-      const created = await seedHostResponse(app, {
-        name: "roots-down",
-        baseUrl: "http://127.0.0.1:1",
-        token: "t",
-      });
-      expect((await put(app, created.json().id, ["/x"])).statusCode).toBe(503);
-      await app.close();
+      const app = await open();
+      const id = await remoteHostId(app, "roots-down");
+      expect((await put(app, id, ["/x"])).statusCode).toBe(503);
     });
 
     it("refuses the local host — its roots are Settings → Projects & discovery's", async () => {
-      const app = await buildApp();
+      const app = await open();
       const res = await put(app, "local", ["/x"]);
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/Settings/);
-      await app.close();
     });
 
     it("404s an unknown host and rejects a malformed body", async () => {
-      const app = await buildApp();
+      const app = await open();
       expect((await put(app, "does-not-exist", ["/x"])).statusCode).toBe(404);
-      const created = await seedHostResponse(app, {
-        name: "roots-bad-body",
-        baseUrl: "http://127.0.0.1:1",
-        token: "t",
-      });
+      const id = await remoteHostId(app, "roots-bad-body");
       const res = await app.inject({
         method: "PUT",
-        url: `/api/hosts/${created.json().id}/config/projects-roots`,
+        url: `/api/hosts/${id}/config/projects-roots`,
         payload: { roots: { not: "a list" } },
       });
       expect(res.statusCode).toBe(400);
-      await app.close();
     });
   });
 
@@ -917,13 +708,8 @@ describe("hosts route (issue #26)", () => {
       });
     }
 
-    async function startStubAgent(
-      routes: Record<string, { status: number; body: unknown }>,
-    ): Promise<{
-      baseUrl: string;
-      connect: (app: Awaited<ReturnType<typeof buildApp>>, id: string) => void;
-      close: () => Promise<void>;
-    }> {
+    /** An agent stub answering each path in `routes`, and 404 elsewhere. */
+    function stubAgent(routes: Record<string, { status: number; body: unknown }>) {
       const agent = Fastify();
       for (const [p, route] of Object.entries(routes)) {
         agent.all(p, async (_req, reply) => reply.code(route.status).send(route.body));
@@ -931,25 +717,47 @@ describe("hosts route (issue #26)", () => {
       agent.setNotFoundHandler(async (_req, reply) =>
         reply.code(404).send({ message: "no such route" }),
       );
-      await agent.ready();
-      return {
-        baseUrl: "http://127.0.0.1:1",
-        connect: (app, id) => connectTestChannel(app, agent, id),
-        close: () => agent.close(),
-      };
+      return agent;
     }
 
+    const agentConfig = (version: string) => ({
+      status: 200,
+      body: { role: "agent", version, projectsRoots: [], sessionsDir: "/x" },
+    });
+
+    /** The primary's own release, with its tarball and checksum assets. */
+    const releaseWithAssets = (htmlUrl: string) =>
+      jsonResponse(200, {
+        tag_name: `v${appVersion}`,
+        html_url: htmlUrl,
+        assets: [
+          {
+            name: `mullion-${appVersion}.tgz`,
+            browser_download_url: "https://github.com/x/y/a.tgz",
+          },
+          {
+            name: `mullion-${appVersion}.tgz.sha256`,
+            browser_download_url: "https://github.com/x/y/a.tgz.sha256",
+          },
+        ],
+      });
+
+    /** An app with a host named `name`, connected to an agent stub serving `routes`. */
+    const hostWithAgent = (
+      name: string,
+      routes: Record<string, { status: number; body: unknown }>,
+    ) => connectedHost(name, stubAgent(routes), "http://127.0.0.1:1");
+
     it("400s the local host for both routes", async () => {
-      const app = await buildApp();
+      const app = await open();
       const status = await app.inject({ method: "GET", url: "/api/hosts/local/update" });
       const apply = await app.inject({ method: "POST", url: "/api/hosts/local/update/apply" });
       expect(status.statusCode).toBe(400);
       expect(apply.statusCode).toBe(400);
-      await app.close();
     });
 
     it("404s an unknown host for both routes", async () => {
-      const app = await buildApp();
+      const app = await open();
       const status = await app.inject({ method: "GET", url: "/api/hosts/does-not-exist/update" });
       const apply = await app.inject({
         method: "POST",
@@ -957,135 +765,65 @@ describe("hosts route (issue #26)", () => {
       });
       expect(status.statusCode).toBe(404);
       expect(apply.statusCode).toBe(404);
-      await app.close();
     });
 
     it("reports upToDate when the agent is already on the primary's version, skipping the release lookup", async () => {
-      const agent = await startStubAgent({
-        "/internal/config": {
-          status: 200,
-          body: { role: "agent", version: appVersion, projectsRoots: [], sessionsDir: "/x" },
-        },
+      const { app, id } = await hostWithAgent("same-version-agent", {
+        "/internal/config": agentConfig(appVersion),
         "/internal/updates/status": { status: 200, body: { phase: "idle" } },
       });
-      try {
-        const app = await buildApp();
-        const created = await seedHostResponse(app, {
-          name: "same-version-agent",
-          baseUrl: agent.baseUrl,
-          token: "t",
-        });
-        const { id } = created.json();
-        agent.connect(app, id);
+      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
-        const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
-
-        expect(res.statusCode).toBe(200);
-        expect(res.json()).toEqual({
-          hostVersion: appVersion,
-          primaryVersion: appVersion,
-          upToDate: true,
-          updatable: false,
-          unavailableReason: null,
-          assetUrl: null,
-          checksumUrl: null,
-          status: { phase: "idle" },
-        });
-        // upToDate short-circuits the GitHub release lookup entirely.
-        expect(githubCallCount).toBe(0);
-
-        await app.close();
-      } finally {
-        await agent.close();
-      }
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({
+        hostVersion: appVersion,
+        primaryVersion: appVersion,
+        upToDate: true,
+        updatable: false,
+        unavailableReason: null,
+        assetUrl: null,
+        checksumUrl: null,
+        status: { phase: "idle" },
+      });
+      // upToDate short-circuits the GitHub release lookup entirely.
+      expect(githubCallCount).toBe(0);
     });
 
     it("reports updatable: true with resolved release assets when the agent is behind", async () => {
-      const agent = await startStubAgent({
-        "/internal/config": {
-          status: 200,
-          body: { role: "agent", version: "0.0.1", projectsRoots: [], sessionsDir: "/x" },
-        },
+      githubResponses.push(releaseWithAssets("https://github.com/x/y/releases/tag/vX"));
+      const { app, id } = await hostWithAgent("behind-agent", {
+        "/internal/config": agentConfig("0.0.1"),
         "/internal/updates/status": { status: 200, body: { phase: "idle" } },
       });
-      githubResponses.push(
-        jsonResponse(200, {
-          tag_name: `v${appVersion}`,
-          html_url: "https://github.com/x/y/releases/tag/vX",
-          assets: [
-            {
-              name: `mullion-${appVersion}.tgz`,
-              browser_download_url: "https://github.com/x/y/a.tgz",
-            },
-            {
-              name: `mullion-${appVersion}.tgz.sha256`,
-              browser_download_url: "https://github.com/x/y/a.tgz.sha256",
-            },
-          ],
-        }),
-      );
-      try {
-        const app = await buildApp();
-        const created = await seedHostResponse(app, {
-          name: "behind-agent",
-          baseUrl: agent.baseUrl,
-          token: "t",
-        });
-        const { id } = created.json();
-        agent.connect(app, id);
+      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
-        const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
-
-        expect(res.statusCode).toBe(200);
-        expect(res.json()).toMatchObject({
-          hostVersion: "0.0.1",
-          primaryVersion: appVersion,
-          upToDate: false,
-          updatable: true,
-          unavailableReason: null,
-          assetUrl: "https://github.com/x/y/a.tgz",
-          checksumUrl: "https://github.com/x/y/a.tgz.sha256",
-        });
-
-        await app.close();
-      } finally {
-        await agent.close();
-      }
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        hostVersion: "0.0.1",
+        primaryVersion: appVersion,
+        upToDate: false,
+        updatable: true,
+        unavailableReason: null,
+        assetUrl: "https://github.com/x/y/a.tgz",
+        checksumUrl: "https://github.com/x/y/a.tgz.sha256",
+      });
     });
 
     it("reports updatable: false with a reason when the primary's own release has no asset yet", async () => {
-      const agent = await startStubAgent({
-        "/internal/config": {
-          status: 200,
-          body: { role: "agent", version: "0.0.1", projectsRoots: [], sessionsDir: "/x" },
-        },
-        "/internal/updates/status": { status: 200, body: { phase: "idle" } },
-      });
       githubResponses.push(
         jsonResponse(200, { tag_name: `v${appVersion}`, html_url: "https://x", assets: [] }),
       );
-      try {
-        const app = await buildApp();
-        const created = await seedHostResponse(app, {
-          name: "no-asset-agent",
-          baseUrl: agent.baseUrl,
-          token: "t",
-        });
-        const { id } = created.json();
-        agent.connect(app, id);
+      const { app, id } = await hostWithAgent("no-asset-agent", {
+        "/internal/config": agentConfig("0.0.1"),
+        "/internal/updates/status": { status: 200, body: { phase: "idle" } },
+      });
+      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
-        const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
-
-        expect(res.statusCode).toBe(200);
-        const body = res.json();
-        expect(body.updatable).toBe(false);
-        expect(body.unavailableReason).toEqual(expect.any(String));
-        expect(body.assetUrl).toBeNull();
-
-        await app.close();
-      } finally {
-        await agent.close();
-      }
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.updatable).toBe(false);
+      expect(body.unavailableReason).toEqual(expect.any(String));
+      expect(body.assetUrl).toBeNull();
     });
 
     // The #647 "old agent build" signal — a 404 specifically from
@@ -1094,151 +832,57 @@ describe("hosts route (issue #26)", () => {
     // agent by hand once," never "unreachable" (host-git.ts's own
     // statusCode === 404 discipline, applied here).
     it("surfaces a 404 from /internal/updates/status as updatable: false, not unreachable", async () => {
-      const agent = await startStubAgent({
-        "/internal/config": {
-          status: 200,
-          body: { role: "agent", version: "0.0.1", projectsRoots: [], sessionsDir: "/x" },
-        },
+      const { app, id } = await hostWithAgent("old-build-agent", {
+        "/internal/config": agentConfig("0.0.1"),
       });
-      try {
-        const app = await buildApp();
-        const created = await seedHostResponse(app, {
-          name: "old-build-agent",
-          baseUrl: agent.baseUrl,
-          token: "t",
-        });
-        const { id } = created.json();
-        agent.connect(app, id);
+      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
-        const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
-
-        expect(res.statusCode).toBe(200);
-        expect(res.json()).toMatchObject({ hostVersion: "0.0.1", updatable: false });
-        expect(githubCallCount).toBe(0);
-
-        await app.close();
-      } finally {
-        await agent.close();
-      }
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ hostVersion: "0.0.1", updatable: false });
+      expect(githubCallCount).toBe(0);
     });
 
     it("503s when the agent is unreachable", async () => {
-      const app = await buildApp();
-      const created = await seedHostResponse(app, {
-        name: "unreachable-agent",
-        baseUrl: "http://127.0.0.1:1",
-        token: "t",
-      });
-      const { id } = created.json();
+      const app = await open();
+      const id = await remoteHostId(app, "unreachable-agent");
 
       const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
       expect(res.statusCode).toBe(503);
-
-      await app.close();
     });
 
     it("apply 400s when the host is already on the primary's version, without spending a GitHub call", async () => {
-      const agent = await startStubAgent({
-        "/internal/config": {
-          status: 200,
-          body: { role: "agent", version: appVersion, projectsRoots: [], sessionsDir: "/x" },
-        },
+      const { app, id } = await hostWithAgent("already-current-agent", {
+        "/internal/config": agentConfig(appVersion),
       });
-      try {
-        const app = await buildApp();
-        const created = await seedHostResponse(app, {
-          name: "already-current-agent",
-          baseUrl: agent.baseUrl,
-          token: "t",
-        });
-        const { id } = created.json();
-        agent.connect(app, id);
-
-        const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
-        expect(res.statusCode).toBe(400);
-        expect(githubCallCount).toBe(0);
-
-        await app.close();
-      } finally {
-        await agent.close();
-      }
+      const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
+      expect(res.statusCode).toBe(400);
+      expect(githubCallCount).toBe(0);
     });
 
     it("apply 400s when the primary's own release has no downloadable asset yet", async () => {
-      const agent = await startStubAgent({
-        "/internal/config": {
-          status: 200,
-          body: { role: "agent", version: "0.0.1", projectsRoots: [], sessionsDir: "/x" },
-        },
-      });
       githubResponses.push(
         jsonResponse(200, { tag_name: `v${appVersion}`, html_url: "https://x", assets: [] }),
       );
-      try {
-        const app = await buildApp();
-        const created = await seedHostResponse(app, {
-          name: "no-asset-agent-2",
-          baseUrl: agent.baseUrl,
-          token: "t",
-        });
-        const { id } = created.json();
-        agent.connect(app, id);
-
-        const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
-        expect(res.statusCode).toBe(400);
-
-        await app.close();
-      } finally {
-        await agent.close();
-      }
+      const { app, id } = await hostWithAgent("no-asset-agent-2", {
+        "/internal/config": agentConfig("0.0.1"),
+      });
+      const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
+      expect(res.statusCode).toBe(400);
     });
 
     it("proxies a valid apply to the agent's own applyUpdate and returns its 202", async () => {
-      const agent = await startStubAgent({
-        "/internal/config": {
-          status: 200,
-          body: { role: "agent", version: "0.0.1", projectsRoots: [], sessionsDir: "/x" },
-        },
+      githubResponses.push(releaseWithAssets("https://x"));
+      const { app, id } = await hostWithAgent("apply-target-agent", {
+        "/internal/config": agentConfig("0.0.1"),
         "/internal/updates/apply": {
           status: 202,
           body: { phase: "downloading", version: appVersion },
         },
       });
-      githubResponses.push(
-        jsonResponse(200, {
-          tag_name: `v${appVersion}`,
-          html_url: "https://x",
-          assets: [
-            {
-              name: `mullion-${appVersion}.tgz`,
-              browser_download_url: "https://github.com/x/y/a.tgz",
-            },
-            {
-              name: `mullion-${appVersion}.tgz.sha256`,
-              browser_download_url: "https://github.com/x/y/a.tgz.sha256",
-            },
-          ],
-        }),
-      );
-      try {
-        const app = await buildApp();
-        const created = await seedHostResponse(app, {
-          name: "apply-target-agent",
-          baseUrl: agent.baseUrl,
-          token: "t",
-        });
-        const { id } = created.json();
-        agent.connect(app, id);
+      const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
 
-        const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
-
-        expect(res.statusCode).toBe(202);
-        expect(res.json()).toEqual({ phase: "downloading", version: appVersion });
-
-        await app.close();
-      } finally {
-        await agent.close();
-      }
+      expect(res.statusCode).toBe(202);
+      expect(res.json()).toEqual({ phase: "downloading", version: appVersion });
     });
 
     it("forwards a genuine 404 apply response from an old agent build, not a misleading 503", async () => {
@@ -1246,47 +890,14 @@ describe("hosts route (issue #26)", () => {
       // ever added the update routes) so this genuinely reaches — and
       // 404s at — POST /internal/updates/apply specifically, not the
       // up-to-date guard's own config.read() call.
-      const agent = await startStubAgent({
-        "/internal/config": {
-          status: 200,
-          body: { role: "agent", version: "0.0.1", projectsRoots: [], sessionsDir: "/x" },
-        },
+      githubResponses.push(releaseWithAssets("https://x"));
+      const { app, id } = await hostWithAgent("old-build-apply-agent", {
+        "/internal/config": agentConfig("0.0.1"),
       });
-      githubResponses.push(
-        jsonResponse(200, {
-          tag_name: `v${appVersion}`,
-          html_url: "https://x",
-          assets: [
-            {
-              name: `mullion-${appVersion}.tgz`,
-              browser_download_url: "https://github.com/x/y/a.tgz",
-            },
-            {
-              name: `mullion-${appVersion}.tgz.sha256`,
-              browser_download_url: "https://github.com/x/y/a.tgz.sha256",
-            },
-          ],
-        }),
-      );
-      try {
-        const app = await buildApp();
-        const created = await seedHostResponse(app, {
-          name: "old-build-apply-agent",
-          baseUrl: agent.baseUrl,
-          token: "t",
-        });
-        const { id } = created.json();
-        agent.connect(app, id);
+      const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
 
-        const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
-
-        expect(res.statusCode).toBe(404);
-        expect(res.json()).toMatchObject({ message: "no such route" });
-
-        await app.close();
-      } finally {
-        await agent.close();
-      }
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toMatchObject({ message: "no such route" });
     });
   });
 
@@ -1295,29 +906,15 @@ describe("hosts route (issue #26)", () => {
   // directly against the tracker rather than waiting on a real timer tick
   // (test/plugins/host-heartbeat.test.ts covers the real timer wiring).
   it("merges live heartbeat health into GET /api/hosts", async () => {
-    const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "box-6",
-      baseUrl: "http://127.0.0.1:4006",
-      token: "t",
-    });
-    const { id } = created.json();
-
-    type ApiHost = {
-      id: string;
-      health: string;
-      lastSeenAt: string | null;
-      lastCheckedAt: string | null;
-    };
+    const app = await open();
+    const id = await remoteHostId(app, "box-6", "http://127.0.0.1:4006");
 
     // Never swept yet.
-    let res = await app.inject({ method: "GET", url: "/api/hosts" });
-    let host = (res.json() as ApiHost[]).find((h) => h.id === id);
+    let host = await listedHost(app, id);
     expect(host).toMatchObject({ health: "pending", lastSeenAt: null, lastCheckedAt: null });
 
     app.hostHeartbeatTracker?.recordSuccess(id);
-    res = await app.inject({ method: "GET", url: "/api/hosts" });
-    host = (res.json() as ApiHost[]).find((h) => h.id === id);
+    host = await listedHost(app, id);
     expect(host?.health).toBe("online");
     expect(typeof host?.lastSeenAt).toBe("string");
     expect(typeof host?.lastCheckedAt).toBe("string");
@@ -1326,23 +923,20 @@ describe("hosts route (issue #26)", () => {
     app.hostHeartbeatTracker?.recordFailure(id);
     app.hostHeartbeatTracker?.recordFailure(id);
     app.hostHeartbeatTracker?.recordFailure(id);
-    res = await app.inject({ method: "GET", url: "/api/hosts" });
-    host = (res.json() as ApiHost[]).find((h) => h.id === id);
+    host = await listedHost(app, id);
     expect(host?.health).toBe("offline");
     // lastSeenAt (last success) must not advance on a failure, but
     // lastCheckedAt (last sweep result, success or failure) must.
     expect(host?.lastSeenAt).toBe(lastSeenAtOnSuccess);
     expect(typeof host?.lastCheckedAt).toBe("string");
 
-    const localHost = (res.json() as ApiHost[]).find((h) => h.id === "local");
+    const localHost = await listedHost(app, "local");
     expect(localHost).toMatchObject({ health: "online", lastSeenAt: null, lastCheckedAt: null });
-
-    await app.close();
   });
 
   describe("hosts still waiting for their agent, and the removed token routes", () => {
     it("answers 409, not 500, for agent-bound routes on a host still waiting for its agent", async () => {
-      const app = await buildApp();
+      const app = await open();
       const created = (await seedHostResponse(app, { name: "waiting" })).json();
       for (const [method, url] of [
         ["POST", `/api/hosts/${created.id}/ping`],
@@ -1354,11 +948,10 @@ describe("hosts route (issue #26)", () => {
         expect(res.statusCode, `${method} ${url}`).toBe(409);
         expect(res.json().message).toMatch(/no machine identity — re-pair it/);
       }
-      await app.close();
     });
 
     it("refuses to create a project on a host still waiting for its agent", async () => {
-      const app = await buildApp();
+      const app = await open();
       const created = (await seedHostResponse(app, { name: "waiting-2" })).json();
       const res = await app.inject({
         method: "POST",
@@ -1367,12 +960,11 @@ describe("hosts route (issue #26)", () => {
       });
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/has no machine identity — re-pair it/);
-      await app.close();
     });
 
     // Issue #3617 — rotate-token is gone for every kind of host.
     it("answers 404 for rotate-token on every host", async () => {
-      const app = await buildApp();
+      const app = await open();
       const manual = await seedHost(app, { name: "manual-token-host" });
       const enrolled = createPairedHost(app, {
         hostname: "box-7",
@@ -1383,23 +975,16 @@ describe("hosts route (issue #26)", () => {
         expect(res.statusCode, id).toBe(404);
       }
       expect(getHostRow(app, manual.id)).toEqual(before);
-      await app.close();
     });
   });
 
   it("does not register a heartbeat tracker on the agent role", async () => {
-    process.env.MULLION_ROLE = "agent";
+    vi.stubEnv("MULLION_ROLE", "agent");
     seedAgentIdentity();
-    process.env.PROJECTS_ROOTS = os.tmpdir();
-    try {
-      const app = await buildApp();
-      await app.ready();
-      expect(app.hostHeartbeatTracker).toBeUndefined();
-      await app.close();
-    } finally {
-      delete process.env.MULLION_ROLE;
-      clearAgentIdentity();
-      delete process.env.PROJECTS_ROOTS;
-    }
+    closers.push(async () => clearAgentIdentity());
+    vi.stubEnv("PROJECTS_ROOTS", os.tmpdir());
+    const app = await open();
+    await app.ready();
+    expect(app.hostHeartbeatTracker).toBeUndefined();
   });
 });

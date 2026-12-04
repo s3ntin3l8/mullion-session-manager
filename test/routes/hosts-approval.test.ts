@@ -1,7 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
+import { describe, it, expect, afterAll, beforeEach, afterEach } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
@@ -20,15 +17,8 @@ import { openStreamOnTransport } from "../../src/services/agent-channel-streams.
 import { AGENT_CHANNEL_PATH } from "../../src/shared/agent-channel.js";
 import WebSocket from "ws";
 
-const tmpDb = path.join(os.tmpdir(), `hosts-approval-test-${process.pid}.db`);
-
 describe("host approval gate (issue #3441)", () => {
   let app: FastifyInstance;
-
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
 
   beforeEach(async () => {
     app = await buildApp();
@@ -43,93 +33,65 @@ describe("host approval gate (issue #3441)", () => {
 
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
   });
+
+  /** An enroll-scoped automation token, `requireApproval` as given. */
+  async function enrollToken(label: string, requireApproval: boolean) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/automation-tokens",
+      payload: { label, scopes: ["enroll"], requireApproval },
+    });
+    expect(res.statusCode).toBe(201);
+    return (res.json() as { token: string }).token;
+  }
+
+  /** Mints a pairing code (with `token`, or as the operator) and redeems it as `hostname`. */
+  async function pair(
+    label: string,
+    requestId: string,
+    hostname: string,
+    { token, remoteAddress }: { token?: string; remoteAddress?: string } = {},
+  ) {
+    const mint = await app.inject({
+      method: "POST",
+      url: "/api/host-pairings",
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        host: "primary.test:4000",
+      },
+      payload: { label },
+    });
+    expect(mint.statusCode).toBe(200);
+    const redeem = await app.inject({
+      method: "POST",
+      url: "/api/internal/pair",
+      ...(remoteAddress ? { remoteAddress } : {}),
+      payload: { code: (mint.json() as { code: string }).code, requestId, hostname },
+    });
+    expect(redeem.statusCode).toBe(200);
+    return redeem.json() as { host_id: string; machine_credential: string };
+  }
 
   it("approves operator pairing and non-requireApproval token pairing immediately", async () => {
     // Operator-minted pairing code
-    const opMint = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: { host: "primary.test:4000" },
-      payload: { label: "op-paired" },
-    });
-    expect(opMint.statusCode).toBe(200);
-    const opRedeem = await app.inject({
-      method: "POST",
-      url: "/api/internal/pair",
-      payload: {
-        code: (opMint.json() as { code: string }).code,
-        requestId: "req-op-1",
-        hostname: "op-box",
-      },
-    });
-    expect(opRedeem.statusCode).toBe(200);
-    const opHostId = (opRedeem.json() as { host_id: string }).host_id;
+    const opHostId = (await pair("op-paired", "req-op-1", "op-box")).host_id;
     expect(listHosts(app).find((h) => h.id === opHostId)!.approvalPending).toBe(false);
 
     // Automation token WITHOUT requireApproval
-    const tokRes = await app.inject({
-      method: "POST",
-      url: "/api/automation-tokens",
-      payload: { label: "ci-no-approval", scopes: ["enroll"], requireApproval: false },
-    });
-    expect(tokRes.statusCode).toBe(201);
-    const token = (tokRes.json() as { token: string }).token;
-    const autoMint = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: { authorization: `Bearer ${token}`, host: "primary.test:4000" },
-      payload: { label: "auto-approved" },
-    });
-    expect(autoMint.statusCode).toBe(200);
-    const autoRedeem = await app.inject({
-      method: "POST",
-      url: "/api/internal/pair",
-      payload: {
-        code: (autoMint.json() as { code: string }).code,
-        requestId: "req-auto-1",
-        hostname: "auto-box",
-      },
-    });
-    expect(autoRedeem.statusCode).toBe(200);
-    const autoHostId = (autoRedeem.json() as { host_id: string }).host_id;
+    const token = await enrollToken("ci-no-approval", false);
+    const autoHostId = (await pair("auto-approved", "req-auto-1", "auto-box", { token })).host_id;
     expect(listHosts(app).find((h) => h.id === autoHostId)!.approvalPending).toBe(false);
   });
 
   it("holds requireApproval token pairing pending, blocks placement/targets/dispatch with 409, allows renewal, and approves/rejects", async () => {
-    const tokRes = await app.inject({
-      method: "POST",
-      url: "/api/automation-tokens",
-      payload: { label: "ci-approval", scopes: ["enroll"], requireApproval: true },
-    });
-    expect(tokRes.statusCode).toBe(201);
-    const token = (tokRes.json() as { token: string }).token;
-
-    const mintRes = await app.inject({
-      method: "POST",
-      url: "/api/host-pairings",
-      headers: { authorization: `Bearer ${token}`, host: "primary.test:4000" },
-      payload: { label: "pending-worker" },
-    });
-    expect(mintRes.statusCode).toBe(200);
-
-    const redeemRes = await app.inject({
-      method: "POST",
-      url: "/api/internal/pair",
-      remoteAddress: "10.0.0.77",
-      payload: {
-        code: (mintRes.json() as { code: string }).code,
-        requestId: "req-pending-1",
-        hostname: "pending-box",
-      },
-    });
-    expect(redeemRes.statusCode).toBe(200);
-    const { host_id: hostId, machine_credential: machineCredential } = redeemRes.json() as {
-      host_id: string;
-      machine_credential: string;
-    };
+    const token = await enrollToken("ci-approval", true);
+    const { host_id: hostId, machine_credential: machineCredential } = await pair(
+      "pending-worker",
+      "req-pending-1",
+      "pending-box",
+      { token, remoteAddress: "10.0.0.77" },
+    );
 
     // GET /api/hosts shows approvalPending: true and enrollmentPeer from identity events
     const listRes = await app.inject({ method: "GET", url: "/api/hosts" });
