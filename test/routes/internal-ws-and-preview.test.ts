@@ -667,6 +667,20 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
     });
   });
 
+  it("keeps IPv4 when both loopback connections are refused", async () => {
+    const connect = vi.spyOn(net, "connect").mockImplementation(() => {
+      const socket = new net.Socket();
+      const error = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+      setImmediate(() => socket.destroy(error));
+      return socket;
+    });
+    try {
+      expect(await pickLoopbackHost(1)).toBe("127.0.0.1");
+    } finally {
+      connect.mockRestore();
+    }
+  });
+
   // #3425 — Vite and other Node servers often bind `localhost` to ::1 alone on
   // macOS, which a proxy that only dials 127.0.0.1 reports as unreachable.
   describe.skipIf(!ipv6Loopback)("a dev server bound to ::1 only (#3425)", () => {
@@ -694,15 +708,6 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
 
     it("picks ::1 only when IPv4 refuses and IPv6 accepts", async () => {
       expect(await pickLoopbackHost(v6Port)).toBe("[::1]");
-      // A port nothing listens on stays on IPv4, so it fails exactly as before.
-      const unused = await new Promise<number>((resolve) => {
-        const s = net.createServer();
-        s.listen(0, "127.0.0.1", () => {
-          const { port } = s.address() as AddressInfo;
-          s.close(() => resolve(port));
-        });
-      });
-      expect(await pickLoopbackHost(unused)).toBe("127.0.0.1");
       expect(withLoopbackHost(new URL("http://127.0.0.1:1/a?b=1"), "127.0.0.1").href).toBe(
         "http://127.0.0.1:1/a?b=1",
       );
