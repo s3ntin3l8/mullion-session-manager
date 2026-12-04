@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { PR_REVIEW_DEFAULTS } from "../helpers/pr-review-defaults.js";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
   mockPushDeliveryFactory,
@@ -19,6 +20,8 @@ import {
   getTask,
   mockFinishedSessionIds,
   writeFindings,
+  openApp,
+  setTask,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -45,7 +48,6 @@ vi.mock("../../src/services/git-refs.js", async (importOriginal) => {
   return { ...actual, resolveCommitSha: gitRefsMocks.resolveCommitSha };
 });
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
   await import("../../src/services/task-reconciler.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
@@ -83,7 +85,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
     });
 
     async function seedReviewing(
-      app: Awaited<ReturnType<typeof buildApp>>,
+      app: TestApp,
       project: { maxAutoReturnRounds?: number | null },
       task: Partial<typeof tasks.$inferInsert>,
     ) {
@@ -136,11 +138,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
 
     // The install-wide cap lives in the file-wide settings row, so a test
     // that changes it must put it back or every later cap test inherits it.
-    async function withInstallCap(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      cap: number,
-      run: () => Promise<void>,
-    ) {
+    async function withInstallCap(app: TestApp, cap: number, run: () => Promise<void>) {
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -158,7 +156,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
     }
 
     it("never caps a project set to 0 (unlimited)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const task = await seedReviewing(app, { maxAutoReturnRounds: 0 }, { autoReturnRounds: 50 });
       writeFindings(app, task.id, 50, BLOCKER_JSON);
 
@@ -168,12 +166,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       expect(row.status).toBe("in_progress");
       expect(row.autoReturnRounds).toBe(51);
       expect(row.autoReturnCapAnnouncedAt).toBeNull();
-
-      await app.close();
     });
 
     it("uses the install-wide cap when the project sets none, and parks at it with reason 'cap'", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await withInstallCap(app, 1, async () => {
         const task = await seedReviewing(app, {}, { autoReturnRounds: 1 });
         writeFindings(app, task.id, 1, BLOCKER_JSON);
@@ -185,12 +181,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
         expect(row.needsHumanReason).toBe("cap");
       });
-
-      await app.close();
     });
 
     it("treats an install-wide 0 as unlimited when the project sets none", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await withInstallCap(app, 0, async () => {
         const task = await seedReviewing(app, {}, { autoReturnRounds: 30 });
         writeFindings(app, task.id, 30, BLOCKER_JSON);
@@ -199,12 +193,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
 
         expect((await getTask(app, task.id)).status).toBe("in_progress");
       });
-
-      await app.close();
     });
 
     it("a project's own cap overrides the install-wide one", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await withInstallCap(app, 0, async () => {
         const task = await seedReviewing(app, { maxAutoReturnRounds: 1 }, { autoReturnRounds: 1 });
         writeFindings(app, task.id, 1, BLOCKER_JSON);
@@ -215,12 +207,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.status).toBe("reviewing");
         expect(row.needsHumanReason).toBe("cap");
       });
-
-      await app.close();
     });
 
     it("parks the task with 'finding-persisted' when the same earlier finding is still open two rounds running", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const task = await seedReviewing(
         app,
         {},
@@ -251,12 +241,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       expect(row.autoReturnRounds).toBe(1);
       expect(row.needsHumanReason).toBe("finding-persisted");
       expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
-
-      await app.close();
     });
 
     it("does not park a repeated still-open ref when no worker ran since the last verdict (a human-push re-arm)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const task = await seedReviewing(
         app,
         {},
@@ -286,12 +274,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       const row = await getTask(app, task.id);
       expect(row.status).toBe("in_progress");
       expect(row.needsHumanReason).toBeNull();
-
-      await app.close();
     });
 
     it("does not park a finding that was only just reported still-open for the first time", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const task = await seedReviewing(
         app,
         {},
@@ -318,15 +304,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       const row = await getTask(app, task.id);
       expect(row.status).toBe("in_progress");
       expect(row.needsHumanReason).toBeNull();
-
-      await app.close();
     });
 
     describe("no-progress", () => {
-      async function seedNoProgress(
-        app: Awaited<ReturnType<typeof buildApp>>,
-        liveHeadSha: string,
-      ) {
+      async function seedNoProgress(app: TestApp, liveHeadSha: string) {
         mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
         mockResolveGitHubToken.mockResolvedValue("tok");
         mockGetPullRequestByNumber.mockResolvedValue({
@@ -353,13 +334,12 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       }
 
       it("does not record no-progress when the worktree head differs from the pull request", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const task = await seedNoProgress(app, "sha-reviewed");
-        app.db
-          .update(tasks)
-          .set({ branchName: "mullion/task-stall", worktreePath: "/tmp/stall-worktree" })
-          .where(eq(tasks.id, task.id))
-          .run();
+        await setTask(app, task.id, {
+          branchName: "mullion/task-stall",
+          worktreePath: "/tmp/stall-worktree",
+        });
         gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) =>
           Promise.resolve(ref === "refs/heads/mullion/task-stall" ? "sha-local" : null)) as never);
 
@@ -371,11 +351,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         gitRefsMocks.resolveCommitSha.mockImplementation(
           gitRefsMocks.real.resolveCommitSha as never,
         );
-        await app.close();
       });
 
       it("parks the task when the worker came back and the PR head is the commit last reviewed", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const task = await seedNoProgress(app, "sha-reviewed");
 
         await reconcileTasks(app);
@@ -385,12 +364,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.autoReturnRounds).toBe(1);
         expect(row.needsHumanReason).toBe("no-progress");
         expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
-
-        await app.close();
       });
 
       it("returns the task as usual when the worker did push", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const task = await seedNoProgress(app, "sha-moved-on");
 
         await reconcileTasks(app);
@@ -398,42 +375,32 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         const row = await getTask(app, task.id);
         expect(row.status).toBe("in_progress");
         expect(row.autoReturnRounds).toBe(2);
-
-        await app.close();
       });
 
       it("does not read the first review after a human-push re-arm as no-progress — no worker ran", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const task = await seedNoProgress(app, "sha-reviewed");
         // The re-arm leaves the last verdict NEWER than the last worker spell.
-        app.db
-          .update(tasks)
-          .set({
-            claimedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
-            lastReviewVerdictAt: new Date(Date.now() - 60 * 60 * 1000),
-          })
-          .where(eq(tasks.id, task.id))
-          .run();
+        await setTask(app, task.id, {
+          claimedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+          lastReviewVerdictAt: new Date(Date.now() - 60 * 60 * 1000),
+        });
 
         await reconcileTasks(app);
 
         const row = await getTask(app, task.id);
         expect(row.status).toBe("in_progress");
         expect(row.needsHumanReason).toBeNull();
-
-        await app.close();
       });
 
       it("fails open when the PR head can't be read", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const task = await seedNoProgress(app, "sha-reviewed");
         mockGetPullRequestByNumber.mockRejectedValue(new Error("GitHub is down"));
 
         await reconcileTasks(app);
 
         expect((await getTask(app, task.id)).status).toBe("in_progress");
-
-        await app.close();
       });
     });
   });
@@ -469,7 +436,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
     }
 
     async function createCappedAnnouncedTask(
-      app: Awaited<ReturnType<typeof buildApp>>,
+      app: TestApp,
       overrides: Partial<typeof tasks.$inferInsert> = {},
     ) {
       const project = await app.inject({
@@ -537,7 +504,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
     });
 
     it("re-arms a capped, announced task once the PR's head SHA has moved past what was last reviewed", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createCappedAnnouncedTask(app);
       setRepoPRsStatus("o", "r", prStatus(9, "sha-new"));
 
@@ -568,12 +535,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       // only runs when claimedAt is NEWER than lastReviewVerdictAt). A re-arm
       // that refreshed it would silently re-enable no-progress false parks.
       expect(row.claimedAt?.getTime()).toBe(task.claimedAt?.getTime());
-
-      await app.close();
     });
 
     it("clears ciHoldNote alongside needsHumanReason when re-arming a CI-parked task", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createCappedAnnouncedTask(app, {
         needsHumanReason: "ci-unfixable",
         ciHoldNote: "test-merge — dependency-audit fails on base",
@@ -586,12 +551,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       expect(row.autoReturnCapAnnouncedAt).toBeNull();
       expect(row.needsHumanReason).toBeNull();
       expect(row.ciHoldNote).toBeNull();
-
-      await app.close();
     });
 
     it("clears an external reviewer's run too when it re-arms (#2369)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createCappedAnnouncedTask(app, {
         reviewSessionId: null,
         reviewFindingsIngestedSessionId: null,
@@ -611,12 +574,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       expect(row.reviewRunHeadSha).toBeNull();
       expect(row.reviewRunIngestedId).toBeNull();
       expect(row.lastReviewedHeadSha).toBe("sha-new");
-
-      await app.close();
     });
 
     it("does not re-arm when the PR's head SHA matches what was last reviewed", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createCappedAnnouncedTask(app);
       setRepoPRsStatus("o", "r", prStatus(9, "sha-old"));
 
@@ -627,12 +588,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.reviewSpawnClaimedAt).not.toBeNull();
       expect(row.autoReturnRounds).toBe(DEFAULT_MAX_AUTO_RETURN_ROUNDS);
-
-      await app.close();
     });
 
     it("does not touch a capped task that hasn't been announced yet", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createCappedAnnouncedTask(app, { autoReturnCapAnnouncedAt: null });
       setRepoPRsStatus("o", "r", prStatus(9, "sha-new"));
 
@@ -642,8 +601,6 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       expect(row.autoReturnCapAnnouncedAt).toBeNull();
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.lastReviewedHeadSha).toBe("sha-old");
-
-      await app.close();
     });
 
     // A null baseline means the poller's cache was cold at the last ingest
@@ -654,7 +611,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
     // safer direction to be wrong in: it costs one advisory review that
     // simply re-parks if there was nothing new to find.
     it("re-arms (rather than silently backfilling) when there's no prior baseline", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createCappedAnnouncedTask(app, { lastReviewedHeadSha: null });
       setRepoPRsStatus("o", "r", prStatus(9, "sha-first-seen"));
 
@@ -669,12 +626,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       // triggered review would leave it null again and re-arm a second
       // time on its own, no human push required.
       expect(row.lastReviewedHeadSha).toBe("sha-first-seen");
-
-      await app.close();
     });
 
     it("does nothing when the PR isn't in the poller's cache yet", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createCappedAnnouncedTask(app);
       // Deliberately no setRepoPRsStatus call — cold cache.
 
@@ -684,8 +639,6 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.lastReviewedHeadSha).toBe("sha-old");
-
-      await app.close();
     });
   });
 
@@ -698,7 +651,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
   // reannounceCappedTasksAfterHumanPush never fires either.
   describe("inconclusive-review re-arm after a grace period (reannounceInconclusiveReviewsAfterGrace)", () => {
     async function createStalledInconclusiveTask(
-      app: Awaited<ReturnType<typeof buildApp>>,
+      app: TestApp,
       overrides: Partial<typeof tasks.$inferInsert> = {},
     ) {
       const project = await app.inject({
@@ -746,7 +699,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
     }
 
     it("re-arms a silently-stalled inconclusive review once the grace period has elapsed", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task, reviewSessionId } = await createStalledInconclusiveTask(app);
       const sessionsModule = await import("../../src/services/session-lifecycle.js");
       const killSpy = vi.spyOn(sessionsModule, "killSession").mockResolvedValue(null);
@@ -768,7 +721,6 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       expect(killSpy).toHaveBeenCalledWith(app, reviewSessionId);
 
       killSpy.mockRestore();
-      await app.close();
     });
 
     describe("an external reviewer's run (#2369)", () => {
@@ -783,7 +735,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       } as const;
 
       it("re-arms a stalled inconclusive run once the grace period has elapsed, clearing every run column", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, stalledRun);
         const sessionsModule = await import("../../src/services/session-lifecycle.js");
         const killSpy = vi.spyOn(sessionsModule, "killSession").mockResolvedValue(null);
@@ -805,13 +757,12 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(killSpy).not.toHaveBeenCalled();
 
         killSpy.mockRestore();
-        await app.close();
       });
 
       it("does not re-arm a run whose verdict has not been ingested yet", async () => {
         // The verdict column still holds the previous round's "inconclusive"
         // while the fresh run is out — re-arming now would stop a healthy run.
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           ...stalledRun,
           reviewRunIngestedId: null,
@@ -822,12 +773,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         const row = await getTask(app, task.id);
         expect(row.reviewRunId).toBe("run_stalled");
         expect(row.inconclusiveReviewRearmCount).toBe(0);
-
-        await app.close();
       });
 
       it("does not re-arm a run within the grace period", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           ...stalledRun,
           lastReviewVerdictAt: new Date(Date.now() - 60_000),
@@ -838,8 +787,6 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         const row = await getTask(app, task.id);
         expect(row.reviewRunId).toBe("run_stalled");
         expect(row.inconclusiveReviewRearmCount).toBe(0);
-
-        await app.close();
       });
     });
 
@@ -847,7 +794,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
     // failure test above — a failed kill must not roll back or block the
     // re-arm write itself (already durable), just warn.
     it("still re-arms even when killing the stalled review session fails", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task, reviewSessionId } = await createStalledInconclusiveTask(app);
       const sessionsModule = await import("../../src/services/session-lifecycle.js");
       const killSpy = vi
@@ -868,11 +815,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       );
 
       killSpy.mockRestore();
-      await app.close();
     });
 
     it("does not re-arm while still within the grace period", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createStalledInconclusiveTask(app, {
         lastReviewVerdictAt: new Date(Date.now() - 60_000),
       });
@@ -882,12 +828,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       const row = await getTask(app, task.id);
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.inconclusiveReviewRearmCount).toBe(0);
-
-      await app.close();
     });
 
     it("does not re-arm once the automatic re-arm budget is already spent", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createStalledInconclusiveTask(app, {
         inconclusiveReviewRearmCount: 1,
       });
@@ -897,13 +841,11 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       const row = await getTask(app, task.id);
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.inconclusiveReviewRearmCount).toBe(1);
-
-      await app.close();
     });
 
     describe("flagging a review that is still inconclusive after its re-arm", () => {
       it("flags a spent-budget inconclusive review for a human, once", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           inconclusiveReviewRearmCount: 1,
         });
@@ -921,12 +863,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(second.autoReturnCapAnnouncedAt?.getTime()).toBe(
           first.autoReturnCapAnnouncedAt?.getTime(),
         );
-
-        await app.close();
       });
 
       it("flags a spent-budget inconclusive run too, and needs no grace period", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           inconclusiveReviewRearmCount: 1,
           lastReviewVerdictAt: new Date(),
@@ -939,11 +879,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         await reconcileTasks(app);
 
         expect((await getTask(app, task.id)).needsHumanReason).toBe("review-inconclusive");
-        await app.close();
       });
 
       it("keeps the flag across ticks when the reviewed head baseline is unknown", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           inconclusiveReviewRearmCount: 1,
           prNumber: 9,
@@ -985,11 +924,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.needsHumanReason).toBe("review-inconclusive");
         expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
         expect(row.reviewSessionId).not.toBeNull();
-        await app.close();
       });
 
       it("stamps the live head as the baseline when the PR cache is warm", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           inconclusiveReviewRearmCount: 1,
           prNumber: 9,
@@ -1024,11 +962,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.needsHumanReason).toBe("review-inconclusive");
         expect(row.lastReviewedHeadSha).toBe("sha-live");
         expect(row.reviewSessionId).toBe(first.reviewSessionId);
-        await app.close();
       });
 
       it("does not flag while an automatic re-arm is still left", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           lastReviewVerdictAt: new Date(Date.now() - 61 * 60_000),
         });
@@ -1039,11 +976,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.inconclusiveReviewRearmCount).toBe(1);
         expect(row.needsHumanReason).toBeNull();
         expect(row.autoReturnCapAnnouncedAt).toBeNull();
-        await app.close();
       });
 
       it("does not flag a review whose latest round is not ingested yet", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           inconclusiveReviewRearmCount: 1,
           reviewFindingsIngestedSessionId: null,
@@ -1052,11 +988,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         await reconcileTasks(app);
 
         expect((await getTask(app, task.id)).needsHumanReason).toBeNull();
-        await app.close();
       });
 
       it("does not flag a conclusive verdict", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           inconclusiveReviewRearmCount: 1,
           lastReviewVerdict: "clean",
@@ -1065,11 +1000,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         await reconcileTasks(app);
 
         expect((await getTask(app, task.id)).needsHumanReason).toBeNull();
-        await app.close();
       });
 
       it("is cleared by Retry review", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           inconclusiveReviewRearmCount: 1,
         });
@@ -1084,11 +1018,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.autoReturnCapAnnouncedAt).toBeNull();
         expect(row.reviewSessionId).toBeNull();
         expect(row.inconclusiveReviewRearmCount).toBe(2);
-        await app.close();
       });
 
       it("is cleared when a later round ingests a conclusive verdict", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { task } = await createStalledInconclusiveTask(app, {
           inconclusiveReviewRearmCount: 1,
         });
@@ -1102,11 +1035,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
           payload: { projectId: task.projectId, command: "bash" },
         });
         const freshId = fresh.json().id as number;
-        app.db
-          .update(tasks)
-          .set({ reviewSessionId: freshId, reviewFindingsIngestedSessionId: null })
-          .where(eq(tasks.id, task.id))
-          .run();
+        await setTask(app, task.id, {
+          reviewSessionId: freshId,
+          reviewFindingsIngestedSessionId: null,
+        });
         mockFinishedSessionIds(app, freshId);
         writeFindings(
           app,
@@ -1121,12 +1053,11 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.lastReviewVerdict).toBe("approved");
         expect(row.needsHumanReason).toBeNull();
         expect(row.autoReturnCapAnnouncedAt).toBeNull();
-        await app.close();
       });
     });
 
     it("does not re-arm a task that has already spent its auto-return round budget", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createStalledInconclusiveTask(app, {
         autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
       });
@@ -1136,15 +1067,13 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       const row = await getTask(app, task.id);
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.inconclusiveReviewRearmCount).toBe(0);
-
-      await app.close();
     });
 
     // A capped, announced task is reannounceCappedTasksAfterHumanPush's own
     // territory (requires an actual human push, not a timer) — the two
     // sweeps must never both touch the same row.
     it("does not re-arm a capped, announced task", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createStalledInconclusiveTask(app, {
         autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
         autoReturnCapAnnouncedAt: new Date(Date.now() - 60_000),
@@ -1156,12 +1085,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.inconclusiveReviewRearmCount).toBe(0);
       expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
-
-      await app.close();
     });
 
     it("does not re-arm a task whose most recent verdict isn't inconclusive", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { task } = await createStalledInconclusiveTask(app, { lastReviewVerdict: "clean" });
 
       await reconcileTasks(app);
@@ -1169,12 +1096,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       const row = await getTask(app, task.id);
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.inconclusiveReviewRearmCount).toBe(0);
-
-      await app.close();
     });
 
     it("does nothing while Task Master is disabled", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       try {
         await app.inject({
           method: "PATCH",

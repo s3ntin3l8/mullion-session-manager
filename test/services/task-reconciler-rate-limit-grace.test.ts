@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
   mockPushDeliveryFactory,
@@ -20,6 +21,9 @@ import {
   gitStatus,
   claimIntoReviewing,
   writeFindings,
+  openApp,
+  setTask,
+  mockSessionInfo,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -35,7 +39,6 @@ vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegratio
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { tasks, sessionEvents, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -69,7 +72,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // cooldowns) actually works. Each test pre-seeds or trusts the
     // capture as appropriate.
     it("keeps an in_progress task with api_error + rate_limit + no commits alive during the grace window", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -98,12 +101,10 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // (Hermes review, round 2) — otherwise a session-level errorState
       // TTL clear would strand the task in_progress on the next tick.
       expect(row.lastRateLimitAt).not.toBeNull();
-
-      await app.close();
     });
 
     it("fails the task with a rate_limit-prefixed reason once the grace window expires", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -121,7 +122,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // `errorState: "api_error"` is still set so the outer gate
       // (api_error branch) fires; only the classification differs.
       const sixMinAgo = new Date(Date.now() - 6 * 60_000);
-      app.db.update(tasks).set({ lastRateLimitAt: sixMinAgo }).where(eq(tasks.id, taskId)).run();
+      await setTask(app, taskId, { lastRateLimitAt: sixMinAgo });
       vi.spyOn(app.pty, "get").mockReturnValue({
         toInfo: () =>
           fakeInfo({
@@ -140,12 +141,10 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       expect(row.status).toBe("failed");
       expect(row.failureReason).toContain("rate_limit");
       expect(row.failureReason).toContain("no commits");
-
-      await app.close();
     });
 
     it("does not grace a non-rate_limit errorDetail (e.g. overloaded) — fails immediately", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -173,12 +172,10 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // Capture is gated on `errorDetail === "rate_limit"`, so a
       // different classification never writes the column.
       expect(row.lastRateLimitAt).toBeNull();
-
-      await app.close();
     });
 
     it("lets the task advance to reviewing once the agent recovers (errorState clears) within the grace window", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -214,7 +211,6 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       await reconcileTasks(app);
 
       expect((await getTask(app, taskId)).status).toBe("reviewing");
-      await app.close();
     });
 
     // Hermes review, round 2 (PR #1027) — TTL-clear regression guard.
@@ -225,7 +221,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // the grace branch — the outer gate widens to include
     // `(finished || api_error || in_grace)` to make this work.
     it("keeps an in_progress task in grace after the session's errorState is TTL-cleared (durable lastRateLimitAt only)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -237,14 +233,12 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // happened on an earlier tick and the session's errorState has
       // since been TTL-cleared" (post-30-min scenario).
       const oneMinAgo = new Date(Date.now() - 60_000);
-      app.db.update(tasks).set({ lastRateLimitAt: oneMinAgo }).where(eq(tasks.id, taskId)).run();
+      await setTask(app, taskId, { lastRateLimitAt: oneMinAgo });
       // Session now reports idle/empty — what a TTL-cleared session looks
       // like. `derived.status` will be `idle`, NOT `api_error`. The
       // outer-gate widening (in_grace branch) is what keeps this tick
       // engaged.
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo(),
-      } as never);
+      mockSessionInfo(app);
       mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
 
       await reconcileTasks(app);
@@ -253,8 +247,6 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // Grace active — task stays in_progress, no WIP salvage, no terminate.
       expect(row.status).toBe("in_progress");
       expect(mockCommitHostWipChanges).not.toHaveBeenCalled();
-
-      await app.close();
     });
 
     // Hermes review, round 3 (PR #1027) — a task that captured a
@@ -267,7 +259,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // survival is scoped EXCLUSIVELY to `rate_limit`") would be
     // violated by error-class cascades within the grace window.
     it("does NOT grace a non-rate_limit api_error that follows a rate_limit within the window (worker path)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -279,11 +271,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // grace window) — represents a prior rate_limit that the durable
       // column captured. The current session is now `api_error` with
       // `errorDetail: "overloaded"` — a different error class.
-      app.db
-        .update(tasks)
-        .set({ lastRateLimitAt: new Date(Date.now() - 60_000) })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, { lastRateLimitAt: new Date(Date.now() - 60_000) });
       vi.spyOn(app.pty, "get").mockReturnValue({
         toInfo: () =>
           fakeInfo({
@@ -310,8 +298,6 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // failed (not stuck in grace) despite the durable column.
       expect(row.status).toBe("failed");
       expect(row.failureReason).toContain("no commits");
-
-      await app.close();
     });
   });
 
@@ -325,7 +311,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       `generating and executing: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ${dur}.`;
 
     async function idleInGraceWorker(error: string, errorAt = Date.now()) {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -337,7 +323,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // would make recordRateLimitEvent restart the window; the idle
       // session is what a TTL-cleared stop_failure looks like, and the
       // event text is what supplies the reset.
-      app.db.update(tasks).set({ lastRateLimitAt: new Date() }).where(eq(tasks.id, taskId)).run();
+      await setTask(app, taskId, { lastRateLimitAt: new Date() });
       app.db
         .insert(sessionEvents)
         .values({
@@ -348,14 +334,12 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
           payload: JSON.stringify({ error }),
         })
         .run();
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo(),
-      } as never);
+      mockSessionInfo(app);
       mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
       return { app, taskId, sessionId };
     }
 
-    function sessionStatus(app: Awaited<ReturnType<typeof buildApp>>, sessionId: number) {
+    function sessionStatus(app: TestApp, sessionId: number) {
       return app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get()?.status;
     }
 
@@ -408,7 +392,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // errorState TTL clear. The capture happens in the reconciler the
     // moment it observes `errorDetail === "rate_limit"`.
     it("keeps a reviewing task alive while the review session's api_error + rate_limit grace window is active", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -440,12 +424,10 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       expect(row.reviewFindingsIngestedSessionId).toBeNull();
       // Capture wrote lastRateLimitAt to the task row (Hermes round 2).
       expect(row.lastRateLimitAt).not.toBeNull();
-
-      await app.close();
     });
 
     it("ingests the review session as inconclusive once the rate_limit grace window expires (no findings file, agent never recovered)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -460,11 +442,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // overwrite the pre-seed with `now` (every observed rate_limit
       // restarts the window — see the matching worker test for the
       // full reasoning).
-      app.db
-        .update(tasks)
-        .set({ lastRateLimitAt: new Date(Date.now() - 6 * 60_000) })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, { lastRateLimitAt: new Date(Date.now() - 6 * 60_000) });
       // Age the session past REVIEW_FINDINGS_GRACE_MS (30 min) so the
       // existing isUsableSignal path accepts the api_error verdict.
       const { sessions } = await import("../../src/db/schema.js");
@@ -495,12 +473,10 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       expect(row.status).toBe("reviewing");
       expect(row.reviewFindings).toContain("Review agent produced no findings file");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
-
-      await app.close();
     });
 
     it("does NOT grace a non-rate_limit review-session errorDetail (e.g. overloaded) — falls through immediately", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -537,12 +513,10 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // Capture is gated on `errorDetail === "rate_limit"`, so a
       // different classification never writes the column.
       expect(row.lastRateLimitAt).toBeNull();
-
-      await app.close();
     });
 
     it("auto-approves on the very next sweep after an approving verdict is ingested, not after the backoff built up while waiting", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       const [row0] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
       await app.inject({
@@ -550,7 +524,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
         url: `/api/projects/${row0.projectId}`,
         payload: { autoApprove: true },
       });
-      app.db.update(tasks).set({ prNumber: 9 }).where(eq(tasks.id, taskId)).run();
+      await setTask(app, taskId, { prNumber: 9 });
       mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
       mockResolveGitHubToken.mockResolvedValue("tok");
       mockGetPullRequestByNumber.mockResolvedValue({
@@ -602,12 +576,10 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       await reconcileTasks(app);
 
       expect((await getTask(app, taskId)).status).toBe("done");
-
-      await app.close();
     });
 
     it("ignores the grace window when a findings file already exists (real review advances normally)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -646,8 +618,6 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       expect(row.status).toBe("reviewing");
       expect(row.reviewFindings).toContain("Reviewed the diff; no issues.");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
-
-      await app.close();
     });
 
     // Hermes review, round 3 (PR #1027) — the review-agent path
@@ -662,7 +632,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // in grace (no inconclusive comment, no auto-return) even though
     // the review session reports idle/post-TTL.
     it("keeps a reviewing task alive via the durable lastRateLimitAt after the review session's errorState is TTL-cleared", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -674,11 +644,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // that hit a quota mid-review and then the session's error
       // state TTL-cleared, with the durable column carrying the
       // signal.
-      app.db
-        .update(tasks)
-        .set({ lastRateLimitAt: new Date(Date.now() - 60_000) })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, { lastRateLimitAt: new Date(Date.now() - 60_000) });
       // Review session now reports idle (post-TTL-clear state) — what
       // a session looks like after `staleErrorSeconds` cleared its
       // `errorState`/`errorDetail`. `derived.status` will be `idle`,
@@ -699,8 +665,6 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       expect(row.status).toBe("reviewing");
       expect(row.reviewFindings).toBeNull();
       expect(row.reviewFindingsIngestedSessionId).toBeNull();
-
-      await app.close();
     });
   });
 });

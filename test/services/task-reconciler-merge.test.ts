@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
   mockPushDeliveryFactory,
@@ -18,6 +19,8 @@ import {
   getTask,
   createDoneTaskWithPendingMerge,
   mockPr,
+  openApp,
+  setTask,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -33,7 +36,6 @@ vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegratio
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks, resetMergeBackoff, MERGE_UNCONFIRMED_PREFIX } =
   await import("../../src/services/task-reconciler.js");
 const { subscribeToTaskEvents, clearTaskEventSubscribersForTests } =
@@ -82,7 +84,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
     });
 
     it("merges a clean PR and deletes its remote branch, clearing the merge flag", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createDoneTaskWithPendingMerge(app);
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
       mockMergePullRequest.mockResolvedValue({ merged: true, sha: "sha-merged" });
@@ -98,12 +100,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       const row = await getTask(app, taskId);
       expect(row.mergeRequestedAt).toBeNull();
       expect(row.mergeError).toBeNull();
-
-      await app.close();
     });
 
     it("still merges when the remote-branch delete fails — the merge itself is the outcome that matters", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createDoneTaskWithPendingMerge(app);
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
       mockMergePullRequest.mockResolvedValue({ merged: true, sha: "sha-merged" });
@@ -114,8 +114,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       const row = await getTask(app, taskId);
       expect(row.mergeRequestedAt).toBeNull();
       expect(row.mergeError).toBeNull();
-
-      await app.close();
     });
 
     describe("ambiguous merge transport failure (timeout)", () => {
@@ -143,7 +141,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       afterEach(() => clearTaskEventSubscribersForTests());
 
       it("finishes the task when the merge landed server-side and only the response timed out", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithPendingMerge(app);
         const { sent } = subscribeFakeSocket();
         mockGetPullRequestByNumber
@@ -159,12 +157,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         expect(row.mergeRequestedAt).toBeNull();
         expect(row.mergeError).toBeNull();
         expect(sent.some((m) => m.includes('"kind":"ingested"'))).toBe(true);
-
-        await app.close();
       });
 
       it("reports an unconfirmed outcome, not a failure, when the confirming read fails too — then recovers", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithPendingMerge(app);
         mockGetPullRequestByNumber
           .mockResolvedValueOnce(mockPr({ mergeableState: "clean" }))
@@ -189,12 +185,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         expect(row.mergedAt).not.toBeNull();
         expect(row.mergeError).toBeNull();
         expect(row.mergeRequestedAt).toBeNull();
-
-        await app.close();
       });
 
       it("still reports a definite failure when the confirming read shows the PR open", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithPendingMerge(app);
         mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
         mockMergePullRequest.mockRejectedValue(timeout());
@@ -204,12 +198,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         const row = await getTask(app, taskId);
         expect(row.mergeError).toContain("Merge attempt failed");
         expect(row.mergedAt).toBeNull();
-
-        await app.close();
       });
 
       it("treats a PR closed without merging as already-done, not merged", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithPendingMerge(app);
         mockGetPullRequestByNumber
           .mockResolvedValueOnce(mockPr({ mergeableState: "clean" }))
@@ -222,12 +214,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         expect(row.mergedAt).toBeNull();
         expect(row.mergeRequestedAt).toBeNull();
         expect(row.mergeError).toBeNull();
-
-        await app.close();
       });
 
       it("keeps a definite GitHub rejection a failure without a confirming read", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithPendingMerge(app);
         mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
         mockMergePullRequest.mockRejectedValue(new GitHubApiError("HTTP 405 not mergeable", 405));
@@ -236,22 +226,16 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
 
         expect(mockGetPullRequestByNumber).toHaveBeenCalledTimes(1);
         expect((await getTask(app, taskId)).mergeError).toContain("Merge attempt failed");
-
-        await app.close();
       });
 
       it("a late timeout cannot restore a merge error on a task a webhook already merged", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithPendingMerge(app);
         mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
         // The webhook lands while the merge request is still in flight, then
         // the request times out and the confirming read times out as well.
         mockMergePullRequest.mockImplementation(async () => {
-          app.db
-            .update(tasks)
-            .set({ mergedAt: new Date(), mergeError: null })
-            .where(eq(tasks.id, taskId))
-            .run();
+          await setTask(app, taskId, { mergedAt: new Date(), mergeError: null });
           mockGetPullRequestByNumber.mockRejectedValue(timeout());
           throw timeout();
         });
@@ -261,13 +245,11 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         const row = await getTask(app, taskId);
         expect(row.mergedAt).not.toBeNull();
         expect(row.mergeError).toBeNull();
-
-        await app.close();
       });
     });
 
     it("updates a behind branch and waits for the next tick instead of merging in the same pass", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createDoneTaskWithPendingMerge(app);
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "behind" }));
       mockUpdatePullRequestBranch.mockResolvedValue(undefined);
@@ -279,12 +261,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       const row = await getTask(app, taskId);
       expect(row.mergeRequestedAt).not.toBeNull();
       expect(row.mergeError).toContain("behind");
-
-      await app.close();
     });
 
     it("does not merge on 'unstable' — a non-required check is failing or still running", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createDoneTaskWithPendingMerge(app);
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
 
@@ -294,12 +274,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       const row = await getTask(app, taskId);
       expect(row.mergeRequestedAt).not.toBeNull();
       expect(row.mergeError).toContain("non-required check");
-
-      await app.close();
     });
 
     it("names the red check in the merge hold so a human knows what to fix or override", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createDoneTaskWithPendingMerge(app);
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
       mockFetchCheckRunsForHead.mockResolvedValue([
@@ -317,8 +295,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       const row = await getTask(app, taskId);
       expect(row.mergeError).toContain("codecov/patch: 66.66% of diff hit (target 75.00%)");
       expect(row.mergeError).toContain("Merge anyway");
-
-      await app.close();
     });
 
     // #1035 — a red NON-required title-lint check (e.g. one that's
@@ -329,7 +305,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
     // round consumed, no mergeError recorded (the next tick will
     // re-read mergeable_state and may now be "clean").
     it("self-heals a non-required title-lint 'unstable' failure rather than leaving the task stuck", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       // Insert directly with a non-conventional title and a Conventional
       // `prTitle` (what the worker would have ingested) — the helper
       // re-derives the conventional one. Bypasses
@@ -384,12 +360,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       // the next tick just needs to see the title-lint check clear and
       // mergeable_state -> "clean".
       expect(finalRow.mergeRequestedAt).not.toBeNull();
-
-      await app.close();
     });
 
     it("backs off and retries on a real conflict ('dirty') rather than giving up", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createDoneTaskWithPendingMerge(app);
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
 
@@ -399,8 +373,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       const row = await getTask(app, taskId);
       expect(row.mergeRequestedAt).not.toBeNull();
       expect(row.mergeError).toContain("Conflicts with main");
-
-      await app.close();
     });
 
     describe("auto-rebase on a real conflict (#758)", () => {
@@ -411,7 +383,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       // (unlike the bare merge-sweep tests above, which deliberately leave
       // it off to prove the plain-backoff fallback).
       async function createDoneTaskWithConflict(
-        app: Awaited<ReturnType<typeof buildApp>>,
+        app: TestApp,
         overrides: Partial<{
           autoApprove: boolean;
           branchName: string | null;
@@ -459,7 +431,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       }
 
       it("spawns an auto-rebase worker when autoApprove is on", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithConflict(app);
         mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
         mockResumeTaskWorktree.mockResolvedValue({
@@ -487,12 +459,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
           name: `Task #${taskId} · worker`,
           nameLocked: true,
         });
-
-        await app.close();
       });
 
       it("clears a stale worktree from a prior attempt before resuming", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         await createDoneTaskWithConflict(app);
         mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
         mockResumeTaskWorktree.mockResolvedValue({
@@ -510,12 +480,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         const removeOrder = mockRemoveWorktree.mock.invocationCallOrder[0];
         const resumeOrder = mockResumeTaskWorktree.mock.invocationCallOrder[0];
         expect(removeOrder).toBeLessThan(resumeOrder);
-
-        await app.close();
       });
 
       it("does not spawn a second worker while one is still in flight", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithConflict(app, {
           rebaseAttempts: 1,
           rebaseStartedAt: new Date(),
@@ -528,12 +496,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         const row = await getTask(app, taskId);
         expect(row.rebaseAttempts).toBe(1);
         expect(row.mergeError).toContain("in progress");
-
-        await app.close();
       });
 
       it("retries once the previous attempt's window goes stale", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithConflict(app, {
           rebaseAttempts: 1,
           rebaseStartedAt: new Date(Date.now() - 31 * 60_000),
@@ -549,8 +515,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         expect(mockResumeTaskWorktree).toHaveBeenCalledWith("/tmp", "mullion/task-x");
         const row = await getTask(app, taskId);
         expect(row.rebaseAttempts).toBe(2);
-
-        await app.close();
       });
 
       // Fresh review, PR #783 — a stale rebaseStartedAt is a TIME check, not
@@ -562,7 +526,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       // force-remove/retry proceeds — never force-removing a worktree a live
       // process might still be writing to.
       it("terminates a stale attempt's still-active session before clearing its worktree and retrying", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -623,12 +587,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         const updatedRow = await getTask(app, taskId);
         expect(updatedRow.rebaseAttempts).toBe(2);
         expect(updatedRow.sessionId).not.toBe(staleSessionId);
-
-        await app.close();
       });
 
       it("gives up and falls back to plain conflict backoff once attempts are exhausted", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithConflict(app, { rebaseAttempts: 2 });
         mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
 
@@ -640,8 +602,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         expect(row.rebaseAttempts).toBe(2);
         expect(row.mergeRequestedAt).not.toBeNull();
         expect(row.mergeError).toContain("gave up after 2 attempt(s)");
-
-        await app.close();
       });
 
       // Second review, PR #783 — the cap check must run BEFORE the
@@ -661,7 +621,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       // that ordering exists to get right and a future refactor could
       // silently regress.
       it("keeps waiting on an in-flight attempt even when it's the last one allowed (at cap, still within its window)", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithConflict(app, {
           rebaseAttempts: 2,
           rebaseStartedAt: new Date(),
@@ -676,12 +636,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         expect(row.rebaseAttempts).toBe(2);
         expect(row.mergeError).toContain("in progress");
         expect(row.mergeError).not.toContain("gave up");
-
-        await app.close();
       });
 
       it("gives up without terminating a stale attempt's still-active session, once attempts are exhausted", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -740,12 +698,10 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         expect(updatedRow.rebaseAttempts).toBe(2);
         expect(updatedRow.sessionId).toBe(staleSessionId);
         expect(updatedRow.mergeError).toContain("gave up after 2 attempt(s)");
-
-        await app.close();
       });
 
       it("surfaces rather than retries when the branch can't be recreated", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createDoneTaskWithConflict(app);
         mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
         mockResumeTaskWorktree.mockResolvedValue(null);
@@ -759,8 +715,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         expect(row.rebaseAttempts).toBe(0);
         expect(row.rebaseStartedAt).toBeNull();
         expect(row.mergeError).toContain("could not recreate the worktree");
-
-        await app.close();
       });
 
       // Fresh review, PR #783 — a rebased-then-merged task's worktree/session
@@ -772,7 +726,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       // and must NOT reset rebaseAttempts, a lifetime counter design point 8
       // otherwise has zero coverage for.
       it("cleans up the worktree/session and clears rebaseStartedAt on a successful merge, but preserves rebaseAttempts", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const session = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -829,13 +783,11 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
           .where(eq(sessions.id, sessionId))
           .all()[0];
         expect(finalSession.status).toBe("killed");
-
-        await app.close();
       });
     });
 
     it("backs off and retries when a required check is blocked", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createDoneTaskWithPendingMerge(app);
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
 
@@ -845,8 +797,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       const row = await getTask(app, taskId);
       expect(row.mergeRequestedAt).not.toBeNull();
       expect(row.mergeError).toContain("Required checks");
-
-      await app.close();
     });
   });
 });

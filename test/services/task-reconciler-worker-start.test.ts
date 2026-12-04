@@ -17,6 +17,8 @@ import {
   fakeInfo,
   getTask,
   createSessionAndTaskWithBase,
+  openApp,
+  setTask,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -37,9 +39,8 @@ import os from "node:os";
 import path from "node:path";
 import { seedHostResponse } from "../helpers/hosts.js";
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { tasks, sessions } = await import("../../src/db/schema.js");
+const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const render = await import("../../src/services/scrollback-render.js");
 const { recordTaskTransition } = await import("../../src/services/task-state.js");
@@ -62,7 +63,7 @@ describe("reconcileTasks — worker never started", () => {
       format?: "codex" | "claude-code";
     } = {},
   ) {
-    const app = await buildApp();
+    const app = await openApp();
     await app.inject({
       method: "PATCH",
       url: "/api/settings",
@@ -168,7 +169,7 @@ describe("reconcileTasks — worker never started", () => {
     const { app, taskId } = await setup();
     await reconcileTasks(app);
     const row = await getTask(app, taskId);
-    app.db.update(tasks).set({ status: "failed" }).where(eq(tasks.id, taskId)).run();
+    await setTask(app, taskId, { status: "failed" });
     recordTaskTransition(app, {
       taskId,
       projectId: row.projectId,
@@ -178,7 +179,7 @@ describe("reconcileTasks — worker never started", () => {
     });
     await reconcileTasks(app);
     expect((await getTask(app, taskId)).needsHumanReason).toBe("worker-not-started");
-    app.db.update(tasks).set({ status: "claimed" }).where(eq(tasks.id, taskId)).run();
+    await setTask(app, taskId, { status: "claimed" });
     recordTaskTransition(app, {
       taskId,
       projectId: row.projectId,
@@ -187,12 +188,7 @@ describe("reconcileTasks — worker never started", () => {
       via: "test",
     });
     expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
-    app.db.update(tasks).set({ status: "reviewing" }).where(eq(tasks.id, taskId)).run();
-    app.db
-      .update(tasks)
-      .set({ needsHumanReason: "worker-not-started" })
-      .where(eq(tasks.id, taskId))
-      .run();
+    await setTask(app, taskId, { status: "reviewing", needsHumanReason: "worker-not-started" });
     await reconcileTasks(app);
     expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
     await app.close();
@@ -294,11 +290,7 @@ describe("reconcileTasks — worker never started", () => {
           `Switch to gpt-6-luna?\n${error}\n› 1. Yes\n`,
         );
       else vi.mocked(render.renderScrollback).mockRejectedValue(new Error("gone"));
-      app.db
-        .update(tasks)
-        .set({ claimedAt: new Date(Date.now() - 121 * 60_000) })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, { claimedAt: new Date(Date.now() - 121 * 60_000) });
       await reconcileTasks(app);
       const row = await getTask(app, taskId);
       expect(row.status).toBe("failed");
@@ -315,11 +307,7 @@ describe("reconcileTasks — worker never started", () => {
 
   it("accepts positive turn evidence for an adopted worker even when its environment was lost", async () => {
     const { app, taskId, writeTurn } = await setup({ restored: true });
-    app.db
-      .update(tasks)
-      .set({ needsHumanReason: "worker-not-started" })
-      .where(eq(tasks.id, taskId))
-      .run();
+    await setTask(app, taskId, { needsHumanReason: "worker-not-started" });
     writeTurn();
     await reconcileTasks(app);
     expect((await getTask(app, taskId)).needsHumanReason).toBeNull();

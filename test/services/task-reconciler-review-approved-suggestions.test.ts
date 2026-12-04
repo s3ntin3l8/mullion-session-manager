@@ -3,6 +3,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { PR_REVIEW_DEFAULTS } from "../helpers/pr-review-defaults.js";
 import { seedHostResponse } from "../helpers/hosts.js";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
   mockPushDeliveryFactory,
@@ -25,6 +26,8 @@ import {
   mockFinishedSessionIds,
   claimIntoReviewing,
   writeFindings,
+  openApp,
+  setTask,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -40,7 +43,6 @@ vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegratio
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
   await import("../../src/services/task-reconciler.js");
 const { tasks, sessions, projects } = await import("../../src/db/schema.js");
@@ -66,7 +68,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     });
 
     it("returns the task to the worker without spending a round, carrying the approval", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
 
@@ -81,12 +83,10 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.reviewSessionId).toBe(reviewSessionId);
       expect(row.reviewFindings).toContain("rename x to count");
       expect(row.sessionId).not.toBe(workerSessionId);
-
-      await app.close();
     });
 
     it("skips the re-review when the worker returns: same review session, approval kept", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
       await reconcileTasks(app);
@@ -107,12 +107,10 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.lastReviewVerdict).toBe("approved-with-suggestions");
       expect(row.approvalCarriedAt).not.toBeNull();
       expect(row.autoReturnRounds).toBe(0);
-
-      await app.close();
     });
 
     it("re-reviews when the worker asks for it by writing the re-review request file", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
       await reconcileTasks(app);
@@ -138,18 +136,12 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       // review session spawned in its place.
       expect(row.reviewSessionId).not.toBe(reviewSessionId);
       expect(row.reviewFindingsIngestedSessionId).not.toBe(row.reviewSessionId);
-
-      await app.close();
     });
 
     it("still returns the suggestions on a task that has used every round it had", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await claimIntoReviewing(app, "codex");
-      app.db
-        .update(tasks)
-        .set({ autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, { autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS });
       writeFindings(app, taskId, DEFAULT_MAX_AUTO_RETURN_ROUNDS, SUGGESTIONS_JSON);
 
       await reconcileTasks(app);
@@ -159,14 +151,12 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.autoReturnRounds).toBe(DEFAULT_MAX_AUTO_RETURN_ROUNDS);
       // Not parked as "needs a human": the task is moving.
       expect(row.autoReturnCapAnnouncedAt).toBeNull();
-
-      await app.close();
     });
 
     it("does not return an all-suggestions review whose worker can't take a seeded prompt", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await claimIntoReviewing(app, "codex");
-      app.db.update(tasks).set({ agentCommand: "bash" }).where(eq(tasks.id, taskId)).run();
+      await setTask(app, taskId, { agentCommand: "bash" });
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
 
       await reconcileTasks(app);
@@ -175,15 +165,13 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.status).toBe("reviewing");
       expect(row.lastReviewVerdict).toBe("approved-with-suggestions");
       expect(row.approvalCarriedAt).toBeNull();
-
-      await app.close();
     });
 
     // The read goes through the backend, which for a remote host can fail.
     // A host that is only unreachable may hold a request the worker wrote,
     // so wait; any other failure (an old peer, a 5xx) can't heal, so carry.
     async function returnedWithFinishedWorker(
-      app: Awaited<ReturnType<typeof buildApp>>,
+      app: TestApp,
       readRequest: (taskId: number, key: number) => Promise<string | null>,
     ) {
       const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
@@ -210,7 +198,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
 
     it("waits a tick, without leaving in_progress, when the host is unreachable for the re-review request", async () => {
       const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, spy } = await returnedWithFinishedWorker(app, () =>
         Promise.reject(new HostUnreachableError("h", "down")),
       );
@@ -220,12 +208,11 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect((await getTask(app, taskId)).status).toBe("in_progress");
 
       spy.mockRestore();
-      await app.close();
     });
 
     it("one task's unreachable host does not stall the other tasks on that host", async () => {
       const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
-      const app = await buildApp();
+      const app = await openApp();
       const first = await returnedWithFinishedWorker(app, (taskId) =>
         taskId === first.taskId
           ? Promise.reject(new HostUnreachableError("h", "down"))
@@ -237,7 +224,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
         "in_progress",
         "codex",
       );
-      app.db.update(tasks).set({ agentCommand: "codex" }).where(eq(tasks.id, otherId)).run();
+      await setTask(app, otherId, { agentCommand: "codex" });
       const firstRow = await getTask(app, first.taskId);
       mockFinishedSessionIds(app, firstRow.sessionId as number, otherWorker);
 
@@ -247,11 +234,10 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect((await getTask(app, otherId)).status).toBe("reviewing");
 
       first.spy.mockRestore();
-      await app.close();
     });
 
     it("carries the approval when the re-review request can't be read for any other reason", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, reviewSessionId, spy } = await returnedWithFinishedWorker(app, () =>
         Promise.reject(new Error("HTTP 404 from an old peer")),
       );
@@ -264,17 +250,12 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.approvalCarriedAt).not.toBeNull();
 
       spy.mockRestore();
-      await app.close();
     });
 
     it("a re-review after an approval ignores dispositions for the earlier optional suggestions", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await claimIntoReviewing(app, "codex");
-      app.db
-        .update(tasks)
-        .set({ lastReviewVerdict: "approved-with-suggestions" })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, { lastReviewVerdict: "approved-with-suggestions" });
       writeFindings(
         app,
         taskId,
@@ -291,12 +272,10 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       const row = await getTask(app, taskId);
       expect(row.lastReviewVerdict).toBe("approved");
       expect(row.status).toBe("reviewing");
-
-      await app.close();
     });
 
     it("a human Reject clears the carried approval so the next finish is reviewed", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await claimIntoReviewing(app, "codex");
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
       await reconcileTasks(app);
@@ -314,8 +293,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
 
       expect(res.statusCode).toBe(200);
       expect((await getTask(app, taskId)).approvalCarriedAt).toBeNull();
-
-      await app.close();
     });
   });
 
@@ -333,14 +310,14 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   it("does not get budget-killed by the same tick's own budget check after an auto-return (issue #1357)", async () => {
     process.env.MULLION_TASK_BUDGET_MINUTES = "1";
     try {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId } = await claimIntoReviewing(app, "codex");
       // Simulate a task that has sat in "reviewing" long enough for its
       // original claimedAt to already be outside the (tightened) budget
       // window by the time a real verdict finally lands — exactly what
       // #1346's rearm sweep produces on a task that stalled for a while.
       const longAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-      app.db.update(tasks).set({ claimedAt: longAgo }).where(eq(tasks.id, taskId)).run();
+      await setTask(app, taskId, { claimedAt: longAgo });
       writeFindings(
         app,
         taskId,
@@ -373,7 +350,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   });
 
   it("does not re-ingest (or re-comment) an already-processed review session's output on a later tick", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await claimIntoReviewing(app, "codex");
 
     await reconcileTasks(app);
@@ -384,8 +361,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
 
     expect(afterSecond.reviewFindings).toBe(afterFirst.reviewFindings);
     expect(afterSecond.status).toBe(afterFirst.status);
-
-    await app.close();
   });
 
   // #756 — the round cap is no longer hardcoded to 1; the DEFAULT cap
@@ -394,7 +369,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // project-level override) proves the cap is genuinely configurable, not
   // just a renamed constant.
   it("does not auto-return once the round cap is reached — findings are still captured", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -443,15 +418,13 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     // Issue #1038 — the ground-truth "the machine actually stopped"
     // signal, set in the same durable write as the findings above.
     expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
-
-    await app.close();
   });
 
   // Issue #1038 — the mirror image of the test above: a round that is
   // NOT at the cap must never set the announcement, or the board would
   // claim "needs a human" on a task that's still genuinely mid-cycle.
   it("does not set the cap-announced marker on a round below the cap", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await claimIntoReviewing(app, "codex");
     writeFindings(app, taskId, 0, "Fix the null check on line 42.");
 
@@ -461,8 +434,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(row.status).toBe("in_progress");
     expect(row.autoReturnRounds).toBe(1);
     expect(row.autoReturnCapAnnouncedAt).toBeNull();
-
-    await app.close();
   });
 
   // Issue #1039 — the ingest write also records the PR head SHA a
@@ -473,9 +444,9 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // of that feature's own dedicated tests (which seed the baseline
   // directly rather than going through this ingest path).
   it("records the PR's cached head SHA on the ingest write", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await claimIntoReviewing(app, "codex");
-    app.db.update(tasks).set({ prNumber: 9 }).where(eq(tasks.id, taskId)).run();
+    await setTask(app, taskId, { prNumber: 9 });
     mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
     setRepoPRsStatus("o", "r", {
       prs: [
@@ -503,7 +474,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
 
     restorePassThroughMocks();
     invalidatePRsCache("o", "r");
-    await app.close();
   });
 
   // Hermes review, PR #1040 — a capped task's FINAL review can come back
@@ -517,7 +487,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // text specifically means "you wanted another round and couldn't have
   // one," which isn't true for a clean verdict) — only the DB marker.
   it("sets the cap-announced marker on a capped task's clean final verdict, with no cap-reached comment posted", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -585,8 +555,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       9,
       expect.objectContaining({ body: expect.not.stringContaining("round cap") }),
     );
-
-    await app.close();
   });
 
   // Task 258971's investigation: the round-cap note must survive into
@@ -597,7 +565,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // and the note was silently missing from all four). The test above this
   // one only asserts DB state; this one asserts the actual GitHub call.
   it("includes the round-cap note in the review body even when findings are posted as inline anchors", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -668,8 +636,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
         ],
       }),
     );
-
-    await app.close();
   });
 
   // The PR review body ("reviewSummary") must not repeat a finding's
@@ -680,7 +646,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // below) intentionally keeps the bullet form — nothing there is
   // anchored to anything.
   it("renders the PR review body with a per-section anchor count, not repeated path:line prose", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -777,15 +743,13 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     // repeating.
     const row = await getTask(app, task.id);
     expect(row.reviewFindings).toContain("cmd/branchdam/main.go:42");
-
-    await app.close();
   });
 
   // #756's whole point: a project with the default cap gets a SECOND
   // automatic round, where the pre-#756 behavior would have stalled in
   // "reviewing" after the first.
   it("auto-returns for a second round under the default cap", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -826,14 +790,12 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(row.autoReturnRounds).toBe(2);
     expect(row.lastAutoReturnReason).toBe("review");
     expect(row.reviewFindings).toContain("still under the cap");
-
-    await app.close();
   });
 
   // A per-project override must actually be read, not just the default —
   // a cap of 1 makes THIS task's first round the last one it's allowed.
   it("honors a per-project maxAutoReturnRounds override lower than the default", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -875,12 +837,10 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(row.status).toBe("reviewing");
     expect(row.autoReturnRounds).toBe(1);
     expect(row.reviewFindings).toContain("Blocked by this project's own lower cap");
-
-    await app.close();
   });
 
   it("does not auto-return while Task Master is disabled, even with non-empty findings", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     try {
       const { taskId, workerSessionId } = await claimIntoReviewing(app, "codex");
       await app.inject({
@@ -907,7 +867,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   });
 
   it("runs even on a tick with zero claimed/in_progress tasks", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await claimIntoReviewing(app, "codex");
     writeFindings(app, taskId, 0, "Should still be picked up.");
     // No other claimed/in_progress task exists at this point — the
@@ -918,12 +878,10 @@ describe("reconcileTasks — approved-with-suggestions", () => {
 
     const row = await getTask(app, taskId);
     expect(row.reviewFindings).toContain("Should still be picked up");
-
-    await app.close();
   });
 
   it("removes the round's findings file from disk once its content is durably ingested", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await claimIntoReviewing(app, "codex");
     const findingsPath = taskReviewFindingsPath(path.dirname(app.pty.hookSocketPath), taskId, 0);
     writeFindings(app, taskId, 0, "This file should be gone after ingestion.");
@@ -932,8 +890,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     await reconcileTasks(app);
 
     expect(fs.existsSync(findingsPath)).toBe(false);
-
-    await app.close();
   });
 
   // #760 — this loop used to skip every remote-hosted task outright
@@ -950,7 +906,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // readTaskReviewFindings is ever called — never ingested as
   // inconclusive, never silently dropped either.
   it("skips (does not ingest as inconclusive) a remote-hosted task whose host is unreachable", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const host = await seedHostResponse(app, {
       name: "Remote",
       baseUrl: "http://127.0.0.1:1",
@@ -999,8 +955,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect.objectContaining({ hostId }),
       expect.stringContaining("host unreachable, skipping its review sessions"),
     );
-
-    await app.close();
   });
 
   // #760 — the actual point of this feature: a REACHABLE remote host's
@@ -1008,7 +962,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // and ingested exactly like a local task's, instead of being skipped
   // outright.
   it("ingests a reachable remote-hosted task's review findings via the resolved backend", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const host = await seedHostResponse(app, {
       name: "Remote",
       baseUrl: "http://127.0.0.1:1",
@@ -1090,7 +1044,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(deleteMock).toHaveBeenCalledWith(task.id, 0);
 
     resolveBackendSpy.mockRestore();
-    await app.close();
   });
 
   // #760 — the safety requirement, stated precisely in the issue: a read
@@ -1100,7 +1053,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // backend whose liveStatus succeeds (so the row isn't skipped at the
   // host level) but whose read throws.
   it("does not ingest as inconclusive when readTaskReviewFindings itself throws (host unreachable mid-read, a peer 5xx, or version skew)", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const host = await seedHostResponse(app, {
       name: "Remote",
       baseUrl: "http://127.0.0.1:1",
@@ -1182,7 +1135,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     );
 
     resolveBackendSpy.mockRestore();
-    await app.close();
   });
 
   // Fresh-review follow-up on #760's own merge: a remote read that
@@ -1193,7 +1145,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // local task's missing file does, not something worse or silently
   // different for remote hosts.
   it("ingests a reachable remote-hosted task as inconclusive once the grace window elapses with a genuinely absent (not thrown) findings read", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const host = await seedHostResponse(app, {
       name: "Remote",
       baseUrl: "http://127.0.0.1:1",
@@ -1273,6 +1225,5 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(row.reviewFindingsIngestedSessionId).toBe(reviewSession.id);
 
     resolveBackendSpy.mockRestore();
-    await app.close();
   });
 });

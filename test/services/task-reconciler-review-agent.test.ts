@@ -20,6 +20,8 @@ import {
   createSessionAndTask,
   getTask,
   createSessionAndTaskWithReviewAgent,
+  openApp,
+  mockSessionInfo,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -36,7 +38,6 @@ vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io)
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { spawn: childProcessSpawn } = await import("node:child_process");
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -45,7 +46,7 @@ describe("reconcileTasks — review agent", () => {
   setupReconcilerTestLifecycle("task-reconciler-review-agent");
   describe("review agent (this phase's binding design)", () => {
     it("spawns the configured review agent when a task enters reviewing, recording reviewSessionId", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       // "in_progress", not "claimed" — task-claim queueing (rate-limit-storm
       // fix) removed the claimed -> reviewing edge; see this describe
       // block's own "in_progress -> reviewing" test below for why that
@@ -55,9 +56,7 @@ describe("reconcileTasks — review agent", () => {
         "in_progress",
         "codex",
       );
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
       await reconcileTasks(app);
 
@@ -65,18 +64,14 @@ describe("reconcileTasks — review agent", () => {
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).not.toBeNull();
       expect(row.reviewSessionId).not.toBe(workerSessionId);
-
-      await app.close();
     });
 
     // #9 — named and locked at spawn time, same reasoning/pattern as the
     // worker spawns (task-claim.ts's own tests).
     it("names and locks the review session (#9)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "codex");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
       await reconcileTasks(app);
 
@@ -88,12 +83,10 @@ describe("reconcileTasks — review agent", () => {
         .where(eq(sessions.id, row.reviewSessionId!))
         .all();
       expect(session).toMatchObject({ name: `Task #${taskId} · review`, nameLocked: true });
-
-      await app.close();
     });
 
     it("spawns the review agent even when its adapter can't receive a seed (#487), recording reviewSeedDelivered: false and logging a warning", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       // gemini, not opencode — opencode gained `initialPromptArgs`
       // (`--prompt`) and is seed-capable now, see hook-adapters/opencode.ts.
       const { taskId, sessionId: workerSessionId } = await createSessionAndTaskWithReviewAgent(
@@ -101,9 +94,7 @@ describe("reconcileTasks — review agent", () => {
         "in_progress",
         "gemini",
       );
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       const warnSpy = vi.spyOn(app.log, "warn");
 
       await reconcileTasks(app);
@@ -128,19 +119,15 @@ describe("reconcileTasks — review agent", () => {
         .mock.calls.findLast(([command]) => command === "systemd-run");
       const args = call?.[1] as string[];
       expect(args[args.length - 1]).toBe("gemini");
-
-      await app.close();
     });
 
     it("records reviewSeedDelivered: true for a seed-capable review agent, delivering the review prompt as argv (not stashSeed — additionalContext never starts a turn)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       // "in_progress", not "claimed" — task-claim queueing (rate-limit-storm
       // fix) removed the claimed -> reviewing edge; in_progress -> reviewing
       // is the only path left to exercise this.
       const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "codex");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       const stashSeedSpy = vi.spyOn(app.pty, "stashSeed");
 
       await reconcileTasks(app);
@@ -165,8 +152,6 @@ describe("reconcileTasks — review agent", () => {
         "'Review this task'\\''s diff. You are not expected to make changes.",
       );
       expect(spawnedArg).toContain("Task: reviewed task\n\nsome spec'");
-
-      await app.close();
     });
 
     // Independent post-Hermes review, PR #538 — the review agent's spawn
@@ -176,7 +161,7 @@ describe("reconcileTasks — review agent", () => {
     // must not be trusted as `true` just because the resolved agent's
     // adapter supports it locally.
     it("does not trust reviewSeedDelivered:true for a remote host that never confirms the review prompt was applied (version skew)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const warnSpy = vi.spyOn(app.log, "warn");
 
       const host = await seedHostResponse(app, {
@@ -272,7 +257,6 @@ describe("reconcileTasks — review agent", () => {
       );
 
       resolveBackendSpy.mockRestore();
-      await app.close();
     });
 
     // #778 — the review agent's seed prompt must be told to write to the
@@ -281,7 +265,7 @@ describe("reconcileTasks — review agent", () => {
     // distinct `resolveSessionsDir` return value and asserts the spawned
     // findings path is built from THAT value.
     it("embeds the remote host's own sessionsDir in the review agent's findings path (#778)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
 
       const host = await seedHostResponse(app, {
         name: "Remote",
@@ -380,14 +364,13 @@ describe("reconcileTasks — review agent", () => {
       expect(fakeBackend.resolveSessionsDir).toHaveBeenCalled();
 
       resolveBackendSpy.mockRestore();
-      await app.close();
     });
 
     // #778 — a resolveSessionsDir failure (host unreachable, version skew)
     // must degrade to the primary's local path with a warn, not strand the
     // review spawn.
     it("falls back to the primary's local sessionsDir when resolving the remote host's own fails (#778)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const warnSpy = vi.spyOn(app.log, "warn");
 
       const host = await seedHostResponse(app, {
@@ -483,31 +466,24 @@ describe("reconcileTasks — review agent", () => {
       );
 
       resolveBackendSpy.mockRestore();
-      await app.close();
     });
 
     it("does not spawn a review agent when none is configured", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTask(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
       await reconcileTasks(app);
 
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).toBeNull();
-
-      await app.close();
     });
 
     it("logs and swallows a review agent spawn failure without affecting the reviewing transition", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "codex");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       const sessionsModule = await import("../../src/services/session-lifecycle.js");
       vi.spyOn(sessionsModule, "createSessionRecord").mockResolvedValueOnce({
         ok: false,
@@ -519,12 +495,10 @@ describe("reconcileTasks — review agent", () => {
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).toBeNull();
-
-      await app.close();
     });
 
     it("does not transition a finished task into reviewing (or spawn a review agent) while Task Master is disabled — avoids stranding it past approve/reject's own gate (Hermes review, PR #480, second pass)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       try {
         await app.inject({
           method: "PATCH",
@@ -532,9 +506,7 @@ describe("reconcileTasks — review agent", () => {
           payload: { taskMaster: { enabled: "off" } },
         });
         const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "codex");
-        vi.spyOn(app.pty, "get").mockReturnValue({
-          toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-        } as never);
+        mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
         const sessionsModule = await import("../../src/services/session-lifecycle.js");
         const createSessionSpy = vi.spyOn(sessionsModule, "createSessionRecord");
 
@@ -560,7 +532,7 @@ describe("reconcileTasks — review agent", () => {
     });
 
     it("transitions the held-back task into reviewing (and spawns its review agent) once Task Master is re-enabled", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       try {
         await app.inject({
           method: "PATCH",
@@ -568,9 +540,7 @@ describe("reconcileTasks — review agent", () => {
           payload: { taskMaster: { enabled: "off" } },
         });
         const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "codex");
-        vi.spyOn(app.pty, "get").mockReturnValue({
-          toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-        } as never);
+        mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
         await reconcileTasks(app);
         expect((await getTask(app, taskId)).status).toBe("in_progress");
@@ -596,19 +566,15 @@ describe("reconcileTasks — review agent", () => {
     });
 
     it("spawns the review agent on the in_progress -> reviewing path too", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "agy");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
       await reconcileTasks(app);
 
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).not.toBeNull();
-
-      await app.close();
     });
   });
 

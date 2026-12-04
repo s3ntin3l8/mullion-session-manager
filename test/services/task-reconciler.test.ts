@@ -20,6 +20,9 @@ import {
   fakeInfo,
   createSessionAndTask,
   getTask,
+  openApp,
+  setTask,
+  mockSessionInfo,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -54,11 +57,10 @@ const {
 describe("reconcileTasks", () => {
   setupReconcilerTestLifecycle("task-reconciler-test");
   it("is a no-op when there are no claimed/in_progress tasks", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const getSpy = vi.spyOn(app.pty, "get");
     await expect(reconcileTasks(app)).resolves.toBeUndefined();
     expect(getSpy).not.toHaveBeenCalled();
-    await app.close();
   });
 
   // Task-claim queueing (rate-limit-storm fix) — a "claimed" row with a
@@ -75,7 +77,7 @@ describe("reconcileTasks", () => {
   // both edges; task-reconciler.ts's own comment where the old "claimed"
   // bucket used to live explains why).
   it("leaves claimed alone regardless of session activity — dispatchClaimedTask, not this pass, owns claimed -> in_progress/reviewing now", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const working = await createSessionAndTask(app, "claimed");
     const idle = await createSessionAndTask(app, "claimed");
     const finished = await createSessionAndTask(app, "claimed");
@@ -96,21 +98,17 @@ describe("reconcileTasks", () => {
       expect(row.status).toBe("claimed");
       expect(row.startedAt).toBeNull();
     }
-    await app.close();
   });
 
   it("flips in_progress -> reviewing once the session's turn is finished", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createSessionAndTask(app, "in_progress");
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-    } as never);
+    mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
     await reconcileTasks(app);
 
     const row = await getTask(app, taskId);
     expect(row.status).toBe("reviewing");
-    await app.close();
   });
 
   // #761 — the worker's Conventional Commits title, ingested at the exact
@@ -164,28 +162,23 @@ describe("reconcileTasks", () => {
     }
 
     it("ingests a well-formed title into tasks.prTitle", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createConventionalTitleTask(app);
       writeCommitTitle(app, taskId, "feat: add credential storage\n");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
       await reconcileTasks(app);
 
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.prTitle).toBe("feat: add credential storage");
-      await app.close();
     });
 
     it("falls back to a null prTitle (never blocks the transition) when the file is malformed", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createConventionalTitleTask(app);
       writeCommitTitle(app, taskId, "just some prose, not a Conventional Commits title");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       const warnSpy = vi.spyOn(app.log, "warn");
 
       await reconcileTasks(app);
@@ -197,22 +190,18 @@ describe("reconcileTasks", () => {
         expect.objectContaining({ taskId }),
         expect.stringContaining("didn't parse as a Conventional Commits title"),
       );
-      await app.close();
     });
 
     it("leaves prTitle null (never blocks the transition) when the project hasn't opted in", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTask(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
       await reconcileTasks(app);
 
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.prTitle).toBeNull();
-      await app.close();
     });
 
     // Fresh-review follow-up: the case `?? task.prTitle` on the write exists
@@ -220,24 +209,17 @@ describe("reconcileTasks", () => {
     // the title file must keep the EARLIER round's good title, not erase it
     // just because this round's file is absent.
     it("keeps a prior round's title when this round's file is absent", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createConventionalTitleTask(app);
-      app.db
-        .update(tasks)
-        .set({ prTitle: "feat: add credential storage" })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, { prTitle: "feat: add credential storage" });
       // Deliberately no writeCommitTitle call for this round.
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
       await reconcileTasks(app);
 
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.prTitle).toBe("feat: add credential storage");
-      await app.close();
     });
   });
 
@@ -272,7 +254,7 @@ describe("reconcileTasks", () => {
     }
 
     it("turns conventionalCommitTitles on for an existing project once release-please is detected", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       mockResolveGitHubToken.mockResolvedValue("tok");
       mockDetectReleasePleaseConfig.mockResolvedValue(true);
       const projectId = await createProjectWithGithubRemote(app, "acme", "auto-enable-widgets");
@@ -282,11 +264,10 @@ describe("reconcileTasks", () => {
       const [row] = app.db.select().from(projects).where(eq(projects.id, projectId)).all();
       expect(row.conventionalCommitTitles).toBe(true);
       expect(row.conventionalCommitTitlesResolvedAt).not.toBeNull();
-      await app.close();
     });
 
     it("does not re-probe a project once it has been resolved", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       mockResolveGitHubToken.mockResolvedValue("tok");
       mockDetectReleasePleaseConfig.mockResolvedValue(false);
       const projectId = await createProjectWithGithubRemote(app, "acme", "auto-enable-resolved");
@@ -298,7 +279,6 @@ describe("reconcileTasks", () => {
       expect(mockDetectReleasePleaseConfig).not.toHaveBeenCalled();
       const [row] = app.db.select().from(projects).where(eq(projects.id, projectId)).all();
       expect(row.conventionalCommitTitles).toBeNull();
-      await app.close();
     });
   });
 
@@ -308,7 +288,7 @@ describe("reconcileTasks", () => {
   // terminated that stale session — it was simply orphaned, still "active"
   // in the DB with no task row pointing at it anymore.
   it("kills the prior round's review session when re-entering reviewing (reject-and-re-review)", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId, projectId } = await createSessionAndTask(app, "in_progress").then(async (r) => {
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, r.taskId)).all();
       return { ...r, projectId: row.projectId };
@@ -319,11 +299,7 @@ describe("reconcileTasks", () => {
       payload: { projectId, command: "bash" },
     });
     const staleReviewSessionId = staleReview.json().id as number;
-    app.db
-      .update(tasks)
-      .set({ reviewSessionId: staleReviewSessionId })
-      .where(eq(tasks.id, taskId))
-      .run();
+    await setTask(app, taskId, { reviewSessionId: staleReviewSessionId });
     vi.spyOn(app.pty, "get").mockImplementation((id) => {
       if (id === String(staleReviewSessionId)) return { toInfo: () => fakeInfo() } as never;
       return { toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }) } as never;
@@ -341,12 +317,10 @@ describe("reconcileTasks", () => {
       .where(eq(sessions.id, staleReviewSessionId))
       .all();
     expect(staleRow.status).toBe("killed");
-
-    await app.close();
   });
 
   it("does not block the '-> reviewing' transition when killing the stale review session fails", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId, projectId } = await createSessionAndTask(app, "in_progress").then(async (r) => {
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, r.taskId)).all();
       return { ...r, projectId: row.projectId };
@@ -357,11 +331,7 @@ describe("reconcileTasks", () => {
       payload: { projectId, command: "bash" },
     });
     const staleReviewSessionId = staleReview.json().id as number;
-    app.db
-      .update(tasks)
-      .set({ reviewSessionId: staleReviewSessionId })
-      .where(eq(tasks.id, taskId))
-      .run();
+    await setTask(app, taskId, { reviewSessionId: staleReviewSessionId });
     vi.spyOn(app.pty, "get").mockImplementation((id) => {
       if (id === String(staleReviewSessionId)) return { toInfo: () => fakeInfo() } as never;
       return { toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }) } as never;
@@ -384,7 +354,6 @@ describe("reconcileTasks", () => {
     );
 
     killSpy.mockRestore();
-    await app.close();
   });
 
   // #2369 — a review by an external reviewer is a run, not a session, so it
@@ -398,11 +367,9 @@ describe("reconcileTasks", () => {
     // BEFORE a session ever spawns), so in_progress -> reviewing is the
     // only edge left to exercise this behavior through.
     it("calls openDraftPRForTask on the in_progress -> reviewing edge, and persists its result", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTask(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       mockOpenDraftPRForTask.mockResolvedValue({
         ok: true,
         prUrl: "https://github.com/test-owner/test-repo/pull/11",
@@ -417,16 +384,12 @@ describe("reconcileTasks", () => {
       expect(mockOpenDraftPRForTask.mock.calls[0][1]).toMatchObject({ id: taskId });
       expect(row.prUrl).toBe("https://github.com/test-owner/test-repo/pull/11");
       expect(row.prNumber).toBe(11);
-
-      await app.close();
     });
 
     it("never blocks the reviewing transition, and leaves prUrl/prNumber unset, when openDraftPRForTask fails (best-effort posture)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTask(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       mockOpenDraftPRForTask.mockResolvedValue({ ok: false, reason: "dirty-tree" });
 
       await reconcileTasks(app);
@@ -436,8 +399,6 @@ describe("reconcileTasks", () => {
       expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(1);
       expect(row.prUrl).toBeNull();
       expect(row.prNumber).toBeNull();
-
-      await app.close();
     });
   });
 
@@ -479,7 +440,7 @@ describe("reconcileTasks", () => {
     }
 
     it("retries a reviewing task with no PR and persists the result once it succeeds", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createReviewingTaskWithNoPR(app);
       mockOpenDraftPRForTask.mockResolvedValue({
         ok: true,
@@ -495,14 +456,12 @@ describe("reconcileTasks", () => {
       expect(row.status).toBe("reviewing");
       expect(row.prUrl).toBe("https://github.com/test-owner/test-repo/pull/42");
       expect(row.prNumber).toBe(42);
-
-      await app.close();
     });
 
     it("a 403 push (push-forbidden) logs at warn and waits the full ceiling before the next attempt (#2104)", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
-        const app = await buildApp();
+        const app = await openApp();
         await createReviewingTaskWithNoPR(app);
         mockOpenDraftPRForTask.mockReset().mockResolvedValue({
           ok: false,
@@ -535,13 +494,13 @@ describe("reconcileTasks", () => {
     });
 
     it("does not record a draft PR that opened after the task already left 'reviewing' (independent review, PR #725)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createReviewingTaskWithNoPR(app);
       // Simulates a concurrent give-up landing while openDraftPRForTask's
       // own network call is still in flight — by the time it resolves, the
       // task is no longer "reviewing".
       mockOpenDraftPRForTask.mockImplementation(async () => {
-        app.db.update(tasks).set({ status: "failed" }).where(eq(tasks.id, taskId)).run();
+        await setTask(app, taskId, { status: "failed" });
         return {
           ok: true,
           prUrl: "https://github.com/test-owner/test-repo/pull/99",
@@ -555,22 +514,19 @@ describe("reconcileTasks", () => {
       expect(row.status).toBe("failed");
       expect(row.prUrl).toBeNull();
       expect(row.prNumber).toBeNull();
-
-      await app.close();
     });
 
     it("does not touch a reviewing task that already has a PR", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createReviewingTaskWithNoPR(app, 7);
 
       await reconcileTasks(app);
 
       expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("backs off after an attempt instead of retrying on every tick", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createReviewingTaskWithNoPR(app);
       mockOpenDraftPRForTask.mockResolvedValue({ ok: false, reason: "dirty-tree" });
 
@@ -579,11 +535,10 @@ describe("reconcileTasks", () => {
 
       // Second tick lands well inside the 5-minute TTL — no second attempt.
       expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("does not retry while Task Master is disabled", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       try {
         await app.inject({
           method: "PATCH",
@@ -606,7 +561,7 @@ describe("reconcileTasks", () => {
     });
 
     it("#759 — does not attempt a draft PR while the install-wide GitHub rate-limit budget is in effect", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       try {
         await createReviewingTaskWithNoPR(app);
         recordGitHubRateLimit(Date.now() + 60_000);
@@ -625,7 +580,7 @@ describe("reconcileTasks", () => {
     // re-check (right beside the sweep's own MAX_DRAFT_PR_RETRIES_PER_SWEEP
     // cap) actually stops the loop when the limit lands mid-pass instead.
     it("#759 — stops attempting further draft PRs mid-pass once the rate limit lands, rather than continuing to the next task", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       try {
         await createReviewingTaskWithNoPR(app);
         await createReviewingTaskWithNoPR(app);
@@ -712,7 +667,7 @@ describe("reconcileTasks", () => {
     }
 
     it("pushes once per verdict with a generic body, and again after a new verdict", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const taskId = await createCandidate(app);
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
@@ -725,67 +680,56 @@ describe("reconcileTasks", () => {
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
 
-      app.db
-        .update(tasks)
-        .set({ lastReviewVerdictAt: new Date(T0.getTime() + 60_000) })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, { lastReviewVerdictAt: new Date(T0.getTime() + 60_000) });
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(2);
-      await app.close();
     });
 
     it("does not send when the verdict was already recorded as announced", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createCandidate(app, { approvalNotifiedVerdictAt: T0 });
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("is driven by reconcileTasks", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createCandidate(app);
       await reconcileTasks(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("stays silent for an auto-approving project with a PR", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createCandidate(app, {}, true);
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("pushes when autoApprove is set but there is no PR number", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createCandidate(app, { prNumber: null }, true);
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("stays silent when the verdict was not ingested for the current review session", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createCandidate(app, { reviewFindingsIngestedSessionId: null });
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("stays silent for a non-approving verdict and for a task that is not reviewing", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createCandidate(app, { lastReviewVerdict: "changes-requested" });
       await createCandidate(app, { status: "in_progress" });
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("stays silent while Task Master is disabled", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createCandidate(app);
       await app.inject({
         method: "PATCH",
@@ -799,11 +743,10 @@ describe("reconcileTasks", () => {
         url: "/api/settings",
         payload: { taskMaster: { enabled: "inherit" } },
       });
-      await app.close();
     });
 
     it("records nothing while the push channel is off, and announces once it is back on", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const taskId = await createCandidate(app);
       await app.inject({
         method: "PATCH",
@@ -822,11 +765,10 @@ describe("reconcileTasks", () => {
       });
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("does not throw when a send rejects, and the verdict stays recorded", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const taskId = await createCandidate(app);
       mockNotifyTaskNeedsAttention.mockRejectedValueOnce(new Error("push down"));
       await expect(notifyApprovalsAwaitingHuman(app)).resolves.toBeUndefined();
@@ -834,17 +776,15 @@ describe("reconcileTasks", () => {
       expect(row?.approvalNotifiedVerdictAt?.getTime()).toBe(T0.getTime());
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("sends at most 20 pushes per sweep", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       for (let i = 0; i < 21; i++) await createCandidate(app);
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(20);
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(21);
-      await app.close();
     });
   });
 });

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { seedHostResponse } from "../helpers/hosts.js";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
   mockPushDeliveryFactory,
@@ -21,6 +22,8 @@ import {
   getTask,
   createSessionAndTaskWithBase,
   gitStatus,
+  openApp,
+  mockSessionInfo,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -36,7 +39,6 @@ vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegratio
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -58,12 +60,10 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
     const BASE_SHA = "0000000111122223333444455556666777788889";
 
     it("fails the task, salvages a WIP commit, and terminates the session when HEAD is still at baseSha", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const terminateSpy = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
       const { taskId, sessionId } = await createSessionAndTaskWithBase(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       // "0000000" is a prefix of BASE_SHA — HEAD hasn't moved since claim.
       mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
       mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
@@ -93,17 +93,13 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       const { sessions } = await import("../../src/db/schema.js");
       const [sessionRow] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
       expect(sessionRow.status).toBe("killed");
-
-      await app.close();
     });
 
     it("still fails the task (best-effort posture) when the WIP salvage commit itself fails", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
       const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
       mockCommitHostWipChanges.mockResolvedValue({
         ok: true,
@@ -115,16 +111,12 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       const row = await getTask(app, taskId);
       expect(row.status).toBe("failed");
       expect(row.failureReason).toContain("no commits");
-
-      await app.close();
     });
 
     it("still advances to reviewing when the tree is dirty but the branch has commits ahead of base (blast-radius regression)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       // Different hash from BASE_SHA — real commits exist, tree just has a
       // stray scratch file (files.length > 0 -> isClean: false).
       mockResolveHostGitStatus.mockResolvedValue(
@@ -136,22 +128,17 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(mockCommitHostWipChanges).not.toHaveBeenCalled();
-
-      await app.close();
     });
 
     it("advances to reviewing when clean and ahead of base (unchanged happy path)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1", true));
 
       await reconcileTasks(app);
 
       expect((await getTask(app, taskId)).status).toBe("reviewing");
-      await app.close();
     });
 
     // Task 441117 / issue #1380 — a worker's final turn ended, but a
@@ -170,7 +157,7 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       }
 
       it("hands off to reviewing once only shell tasks remain past the grace window", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createSessionAndTaskWithBase(
           app,
           "in_progress",
@@ -184,11 +171,10 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
         await reconcileTasks(app);
 
         expect((await getTask(app, taskId)).status).toBe("reviewing");
-        await app.close();
       });
 
       it("keeps waiting while the shell tail is still inside the grace window", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createSessionAndTaskWithBase(
           app,
           "in_progress",
@@ -202,11 +188,10 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
         await reconcileTasks(app);
 
         expect((await getTask(app, taskId)).status).toBe("in_progress");
-        await app.close();
       });
 
       it("still blocks on outstanding non-shell background work (issue #428)", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createSessionAndTaskWithBase(
           app,
           "in_progress",
@@ -221,11 +206,10 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
         await reconcileTasks(app);
 
         expect((await getTask(app, taskId)).status).toBe("in_progress");
-        await app.close();
       });
 
       it("still hands off when a failed last gate run masks the shell tail as tool_failure", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createSessionAndTaskWithBase(
           app,
           "in_progress",
@@ -243,11 +227,10 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
         await reconcileTasks(app);
 
         expect((await getTask(app, taskId)).status).toBe("reviewing");
-        await app.close();
       });
 
       it("does not hand off while the session is blocked on a human decision", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createSessionAndTaskWithBase(
           app,
           "in_progress",
@@ -261,11 +244,10 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
         await reconcileTasks(app);
 
         expect((await getTask(app, taskId)).status).toBe("in_progress");
-        await app.close();
       });
 
       it("ignores a shell tail whose turn ended BEFORE this claim (stale latch)", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await createSessionAndTaskWithBase(
           app,
           "in_progress",
@@ -279,7 +261,6 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
         await reconcileTasks(app);
 
         expect((await getTask(app, taskId)).status).toBe("in_progress");
-        await app.close();
       });
     });
 
@@ -298,15 +279,13 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
 
       it("hands a finished worker with commits to reviewing instead of failing it on budget", async () => {
         await withBudget(async () => {
-          const app = await buildApp();
+          const app = await openApp();
           const { taskId } = await createSessionAndTaskWithBase(
             app,
             "in_progress",
             TWO_HOURS_AGO(),
           );
-          vi.spyOn(app.pty, "get").mockReturnValue({
-            toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-          } as never);
+          mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
           mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1", true));
 
           await reconcileTasks(app);
@@ -314,13 +293,12 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
           const row = await getTask(app, taskId);
           expect(row.status).toBe("reviewing");
           expect(row.failureReason).toBeNull();
-          await app.close();
         });
       });
 
       it("salvages a finished worker stuck behind a background shell job", async () => {
         await withBudget(async () => {
-          const app = await buildApp();
+          const app = await openApp();
           const { taskId } = await createSessionAndTaskWithBase(
             app,
             "in_progress",
@@ -338,13 +316,12 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
           await reconcileTasks(app);
 
           expect((await getTask(app, taskId)).status).toBe("reviewing");
-          await app.close();
         });
       });
 
       it("still fails on budget when Task Master is disabled (no handoff would follow a salvage)", async () => {
         await withBudget(async () => {
-          const app = await buildApp();
+          const app = await openApp();
           try {
             vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
             await app.inject({
@@ -357,9 +334,7 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
               "in_progress",
               TWO_HOURS_AGO(),
             );
-            vi.spyOn(app.pty, "get").mockReturnValue({
-              toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-            } as never);
+            mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
             mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1", true));
 
             await reconcileTasks(app);
@@ -381,16 +356,14 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
 
       it("still fails on budget when the finished worker made no commits", async () => {
         await withBudget(async () => {
-          const app = await buildApp();
+          const app = await openApp();
           vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
           const { taskId } = await createSessionAndTaskWithBase(
             app,
             "in_progress",
             TWO_HOURS_AGO(),
           );
-          vi.spyOn(app.pty, "get").mockReturnValue({
-            toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-          } as never);
+          mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
           // "0000000" is a prefix of BASE_SHA — HEAD never moved.
           mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", true));
 
@@ -399,13 +372,12 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
           const row = await getTask(app, taskId);
           expect(row.status).toBe("failed");
           expect(row.failureReason).toContain("budget exceeded");
-          await app.close();
         });
       });
 
       it("still fails on budget when non-shell background work is outstanding", async () => {
         await withBudget(async () => {
-          const app = await buildApp();
+          const app = await openApp();
           vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
           const { taskId } = await createSessionAndTaskWithBase(
             app,
@@ -425,44 +397,37 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
           await reconcileTasks(app);
 
           expect((await getTask(app, taskId)).status).toBe("failed");
-          await app.close();
         });
       });
 
       it("still fails on budget when the turn hasn't ended since this claim", async () => {
         await withBudget(async () => {
-          const app = await buildApp();
+          const app = await openApp();
           vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
           const { taskId } = await createSessionAndTaskWithBase(
             app,
             "in_progress",
             TWO_HOURS_AGO(),
           );
-          vi.spyOn(app.pty, "get").mockReturnValue({
-            toInfo: () => fakeInfo({ activity: "working" }),
-          } as never);
+          mockSessionInfo(app, { activity: "working" });
           mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1", true));
 
           await reconcileTasks(app);
 
           expect((await getTask(app, taskId)).status).toBe("failed");
-          await app.close();
         });
       });
     });
 
     it("fails open (advances to reviewing) when the git-status check itself is unresolvable", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       mockResolveHostGitStatus.mockResolvedValue({ ok: false, reason: "unsupported" });
 
       await reconcileTasks(app);
 
       expect((await getTask(app, taskId)).status).toBe("reviewing");
-      await app.close();
     });
 
     // Issue #1100 inverts the old PR #726 posture: checkReviewingGate is no
@@ -507,10 +472,7 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       };
     }
 
-    async function seedRemoteInProgressTask(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      name: string,
-    ) {
+    async function seedRemoteInProgressTask(app: TestApp, name: string) {
       const host = await seedHostResponse(app, {
         name: `Remote-${name}`,
         baseUrl: "http://127.0.0.1:1",
@@ -552,7 +514,7 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
     }
 
     it("fails, salvages the WIP commit, and terminates the session for a remote-hosted task whose commit-wip capability works", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { hostId, workerSession, taskRow, worktreePath } = await seedRemoteInProgressTask(
         app,
         "works",
@@ -590,7 +552,6 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       expect(sessionRow.status).toBe("killed");
 
       resolveBackendSpy.mockRestore();
-      await app.close();
     });
 
     it("still fails the task (best-effort posture) for a remote-hosted task whose WIP salvage commit itself fails", async () => {
@@ -601,7 +562,7 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       // host, e.g. a lock file or an isSafeAbsolutePath rejection). This is
       // NOT the fail-open case — ok: true means the CAS still proceeds,
       // same as it always has for a local host with a failed salvage.
-      const app = await buildApp();
+      const app = await openApp();
       const { hostId, workerSession, taskRow, worktreePath } = await seedRemoteInProgressTask(
         app,
         "salvage-error",
@@ -635,7 +596,6 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       expect(sessionRow.status).toBe("killed");
 
       resolveBackendSpy.mockRestore();
-      await app.close();
     });
 
     // Fails open here means failReviewingGate returns WITHOUT touching the
@@ -652,7 +612,7 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
     it.each(["unsupported", "unreachable"] as const)(
       'leaves the task in_progress (fails open, no CAS) for a remote-hosted task whose commit-wip capability probe reports "%s"',
       async (reason) => {
-        const app = await buildApp();
+        const app = await openApp();
         const { workerSession, taskRow } = await seedRemoteInProgressTask(app, reason);
 
         const sessionBackendModule = await import("../../src/services/session-backend.js");
@@ -704,13 +664,11 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
     // snap it straight back to "reviewing" before a human ever gets a
     // chance to type feedback into the terminal.
     it("does not snap an in_progress task back to reviewing when the finish latch predates this claim spell (reject snap-back)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const claimedAt = new Date();
       const { taskId } = await createSessionAndTask(app, "in_progress", claimedAt);
       const staleLastTurnEndedAt = claimedAt.getTime() - 60_000;
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: staleLastTurnEndedAt }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: staleLastTurnEndedAt }));
 
       await reconcileTasks(app);
       await reconcileTasks(app);
@@ -718,22 +676,17 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       const row = await getTask(app, taskId);
       expect(row.status).toBe("in_progress");
       expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
-
-      await app.close();
     });
 
     it("advances normally once the finish signal postdates the claim spell", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const claimedAt = new Date();
       const { taskId } = await createSessionAndTask(app, "in_progress", claimedAt);
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
 
       await reconcileTasks(app);
 
       expect((await getTask(app, taskId)).status).toBe("reviewing");
-      await app.close();
     });
   });
 });

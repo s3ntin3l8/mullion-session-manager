@@ -19,6 +19,8 @@ import {
   getTask,
   claimIntoReviewing,
   writeFindings,
+  openApp,
+  setTask,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -34,9 +36,8 @@ vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegratio
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { tasks, sessions } = await import("../../src/db/schema.js");
+const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 const {
@@ -70,7 +71,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // would catch it — tied here explicitly so a failure points at the
     // right place.
     it("ingests non-empty freeform findings (parsed as changes-requested via the tolerant fallback), appends them, and auto-returns to in_progress exactly once", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       writeFindings(app, taskId, 0, "Fix the null check on line 42.");
 
@@ -85,8 +86,6 @@ describe("reconcileTasks — review-findings loop", () => {
       // watching the idle survivor to type the findings in themselves.
       expect(row.sessionId).not.toBe(workerSessionId);
       expect(row.sessionId).not.toBeNull();
-
-      await app.close();
     });
 
     // Task Master trial 220921 / PR #743's incident — a "finished" review
@@ -98,7 +97,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // REVIEW_FINDINGS_GRACE_MS is a still-missing file treated as
     // genuinely absent — see that constant's own doc comment.
     it("does NOT ingest a 'finished' review with no findings file yet — still within the grace window", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId } = await claimIntoReviewing(app, "codex");
       // Deliberately no writeFindings call the review session was just
       // created by claimIntoReviewing above — well within the grace window.
@@ -111,8 +110,6 @@ describe("reconcileTasks — review-findings loop", () => {
       expect(row.reviewFindings).toBeNull();
       expect(row.reviewFindingsIngestedSessionId).toBeNull();
       expect(row.sessionId).toBe(workerSessionId);
-
-      await app.close();
     });
 
     // The regression guard this whole PR exists for: task 220921 / PR
@@ -122,7 +119,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // `reviewFindingsIngestedSessionId` immediately and permanently,
     // making the real file (written on tick 2 here) unreadable forever.
     it("ingests the REAL findings file on a later tick, after an earlier tick observed 'finished' with no file yet", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
 
       // Tick 1 — "finished", no file yet, still within the grace window:
@@ -144,8 +141,6 @@ describe("reconcileTasks — review-findings loop", () => {
       expect(row.reviewFindings).not.toContain("inconclusive");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
       expect(row.sessionId).toBe(workerSessionId);
-
-      await app.close();
     });
 
     // D1 — a live dry run (2026-08-27) confirmed this exact deadlock: a
@@ -166,9 +161,9 @@ describe("reconcileTasks — review-findings loop", () => {
       });
 
       it("resolves a thread authored by Mullion's own reviewer identity, never a human's", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await claimIntoReviewing(app, "codex");
-        app.db.update(tasks).set({ prNumber: 9 }).where(eq(tasks.id, taskId)).run();
+        await setTask(app, taskId, { prNumber: 9 });
         writeFindings(app, taskId, 0, JSON.stringify({ verdict: "clean", summary: "All good." }));
         mockFetchPullRequestReviewThreads.mockResolvedValue({
           viewerLogin: "mullion-bot[bot]",
@@ -212,18 +207,12 @@ describe("reconcileTasks — review-findings loop", () => {
         expect(mockResolveReviewThread).not.toHaveBeenCalledWith("tok", "thread-human");
         const row = await getTask(app, taskId);
         expect(row.lastReviewVerdict).toBe("approved");
-
-        await app.close();
       });
 
       it("does not attempt to resolve anything on a changes-requested verdict", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await claimIntoReviewing(app, "codex");
-        app.db
-          .update(tasks)
-          .set({ prNumber: 9, agentCommand: "codex" })
-          .where(eq(tasks.id, taskId))
-          .run();
+        await setTask(app, taskId, { prNumber: 9, agentCommand: "codex" });
         writeFindings(
           app,
           taskId,
@@ -239,14 +228,12 @@ describe("reconcileTasks — review-findings loop", () => {
 
         expect(mockFetchPullRequestReviewThreads).not.toHaveBeenCalled();
         expect(mockResolveReviewThread).not.toHaveBeenCalled();
-
-        await app.close();
       });
 
       it("does not attempt to resolve anything on an inconclusive verdict (a crashed reviewer confirms nothing)", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
-        app.db.update(tasks).set({ prNumber: 9 }).where(eq(tasks.id, taskId)).run();
+        await setTask(app, taskId, { prNumber: 9 });
         // No writeFindings call at all — the grace window elapsing with no
         // file is what produces "inconclusive" (see the dedicated test
         // above this describe block).
@@ -262,8 +249,6 @@ describe("reconcileTasks — review-findings loop", () => {
         expect(row.lastReviewVerdict).toBe("inconclusive");
         expect(mockFetchPullRequestReviewThreads).not.toHaveBeenCalled();
         expect(mockResolveReviewThread).not.toHaveBeenCalled();
-
-        await app.close();
       });
 
       // Independent review, round 3 — ownership must be judged across
@@ -273,9 +258,9 @@ describe("reconcileTasks — review-findings loop", () => {
       // comments[0] alone would dismiss that human objection right along
       // with the original finding.
       it("does not resolve a thread Mullion started if a human later replied inside it", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId } = await claimIntoReviewing(app, "codex");
-        app.db.update(tasks).set({ prNumber: 9 }).where(eq(tasks.id, taskId)).run();
+        await setTask(app, taskId, { prNumber: 9 });
         writeFindings(app, taskId, 0, JSON.stringify({ verdict: "clean", summary: "All good." }));
         mockFetchPullRequestReviewThreads.mockResolvedValue({
           viewerLogin: "mullion-bot[bot]",
@@ -310,13 +295,11 @@ describe("reconcileTasks — review-findings loop", () => {
         await reconcileTasks(app);
 
         expect(mockResolveReviewThread).not.toHaveBeenCalled();
-
-        await app.close();
       });
     });
 
     it("records an inconclusive entry once the grace window elapses with still no findings file", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       // Deliberately no writeFindings call — the prompt now tells the agent
       // to ALWAYS write the file, so a missing one can no longer be read as
@@ -337,8 +320,6 @@ describe("reconcileTasks — review-findings loop", () => {
       expect(row.reviewFindings).toContain("inconclusive");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
       expect(row.sessionId).toBe(workerSessionId);
-
-      await app.close();
     });
 
     // Hermes review, PR #754 — grace-elapsed alone must not be enough for a
@@ -351,7 +332,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // at all) the exact dead end this PR exists to fix, just
     // relocated to the 30-minute mark.
     it("does NOT ingest past the grace window while the session is still actively working", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       vi.spyOn(app.pty, "get").mockImplementation(
         (id: string) =>
@@ -375,8 +356,6 @@ describe("reconcileTasks — review-findings loop", () => {
       expect(row.reviewFindings).toBeNull();
       expect(row.reviewFindingsIngestedSessionId).toBeNull();
       expect(row.sessionId).toBe(workerSessionId);
-
-      await app.close();
     });
 
     // The genuinely-stuck counterpart to the "still working" test above —
@@ -385,7 +364,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // "nothing more is coming," but with wording that doesn't falsely
     // claim it "finished" (Hermes review, PR #754's other finding).
     it("ingests past the grace window with a third, non-'finished' wording when the session has gone quiet without ever finishing", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       vi.spyOn(app.pty, "get").mockImplementation(
         (id: string) =>
@@ -406,8 +385,6 @@ describe("reconcileTasks — review-findings loop", () => {
       expect(row.reviewFindings).toContain("produced no findings file within the expected time");
       expect(row.reviewFindings).not.toContain("finished but wrote no findings file");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
-
-      await app.close();
     });
 
     // The regression guard Change 1 exists for. Under the old "a findings
@@ -416,7 +393,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // requesting changes — auto-returning and burning the task's one round
     // on a worker that has nothing to fix.
     it("does NOT auto-return, and stays in reviewing, when the review agent's JSON verdict is clean", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       writeFindings(
         app,
@@ -436,12 +413,10 @@ describe("reconcileTasks — review-findings loop", () => {
       expect(row.reviewFindings).toContain("no issues found");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
       expect(row.sessionId).toBe(workerSessionId);
-
-      await app.close();
     });
 
     it("auto-returns exactly once, and renders anchored findings, when the review agent's JSON verdict is changes-requested", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       writeFindings(
         app,
@@ -469,8 +444,6 @@ describe("reconcileTasks — review-findings loop", () => {
       expect(row.reviewFindings).toContain("error return is unchecked");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
       expect(row.sessionId).not.toBe(workerSessionId);
-
-      await app.close();
     });
 
     // Hermes review, PR #576, finding #2 — a review agent that ends its
@@ -480,7 +453,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // "no findings" — only accept it when a findings file actually exists.
     describe("a review session that derives 'exited' instead of 'finished'", () => {
       it("still ingests its findings when the findings file exists", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
         writeFindings(app, taskId, 0, "Found via an agent that exited right after its turn.");
         vi.spyOn(app.pty, "get").mockImplementation(
@@ -505,8 +478,6 @@ describe("reconcileTasks — review-findings loop", () => {
         const row = await getTask(app, taskId);
         expect(row.reviewFindings).toContain("exited right after its turn");
         expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
-
-        await app.close();
       });
 
       // Task Master trial 220921 / PR #743's fix, PR 4 of 4 — "exited" is
@@ -518,7 +489,7 @@ describe("reconcileTasks — review-findings loop", () => {
       // with no findings file used to leave the task stalled in "reviewing"
       // silently forever, with no comment ever posted at all.
       it("IS ingested as inconclusive when no findings file exists for a killed/crashed session — no more silent-forever stall", async () => {
-        const app = await buildApp();
+        const app = await openApp();
         const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
         // Deliberately no writeFindings call.
         vi.spyOn(app.pty, "get").mockImplementation(
@@ -541,8 +512,6 @@ describe("reconcileTasks — review-findings loop", () => {
         const row = await getTask(app, taskId);
         expect(row.reviewFindings).toContain("inconclusive");
         expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
-
-        await app.close();
       });
     });
 
@@ -555,11 +524,11 @@ describe("reconcileTasks — review-findings loop", () => {
     // (OpenCode used to be this test's example too, but it gained
     // `initialPromptArgs` — see hook-adapters/opencode.ts.)
     it("records and comments findings but does not auto-return when the worker's agent can't receive a seeded prompt", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       // gemini matches no adapter at all, so no initialPromptArgs — see
       // task-agent-resolve.ts's commandSupportsSeed.
-      app.db.update(tasks).set({ agentCommand: "gemini" }).where(eq(tasks.id, taskId)).run();
+      await setTask(app, taskId, { agentCommand: "gemini" });
       writeFindings(app, taskId, 0, "This should reach the drawer and the PR, not the worker.");
 
       await reconcileTasks(app);
@@ -570,8 +539,6 @@ describe("reconcileTasks — review-findings loop", () => {
       expect(row.reviewFindings).toContain("should reach the drawer and the PR");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
       expect(row.sessionId).toBe(workerSessionId);
-
-      await app.close();
     });
 
     // Hermes review, PR #580 — accepting "exited" for ingestion (finding #2
@@ -581,7 +548,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // task's one round on a half-written review. Only a genuine "finished"
     // may drive auto-return; "exited" is ingest-and-comment only.
     it("ingests and comments an 'exited' review session's findings but does NOT spend the auto-return round on them", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       writeFindings(app, taskId, 0, "Possibly a partial review — the agent crashed right after.");
       vi.spyOn(app.pty, "get").mockImplementation(
@@ -607,8 +574,6 @@ describe("reconcileTasks — review-findings loop", () => {
       expect(row.reviewFindings).toContain("Possibly a partial review");
       expect(row.reviewFindingsIngestedSessionId).toBe(reviewSessionId);
       expect(row.sessionId).toBe(workerSessionId);
-
-      await app.close();
     });
 
     // Coverage gap flagged in this PR's own review: every other "exited"
@@ -619,7 +584,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // independent of the verdict, so this can't currently misfire — this
     // test pins that guarantee explicitly rather than leaving it implicit.
     it("ingests and comments a JSON 'clean' verdict from an exited review session, and does not auto-return", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, workerSessionId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       writeFindings(
         app,
@@ -655,8 +620,6 @@ describe("reconcileTasks — review-findings loop", () => {
       // agent that ends its process at the end of the turn (#576). Auto-return
       // still refuses this signal on its own (#580).
       expect(row.lastReviewUnfinished).toBe(false);
-
-      await app.close();
     });
 
     // Hermes review, PR #580 — autoReturnRounds is spent in the same CAS that
@@ -673,7 +636,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // unrelated session-death detection for that stale session flipped the
     // task straight to "failed" with a misleading reason.
     it("rolls back the spent auto-return round AND status when the re-seed itself fails", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
       const originalClaimedAt = (await getTask(app, taskId)).claimedAt;
       writeFindings(app, taskId, 0, "This should not cost the task its one round.");
@@ -705,8 +668,6 @@ describe("reconcileTasks — review-findings loop", () => {
         expect.objectContaining({ taskId, from: "in_progress", to: "reviewing", via: "reconcile" }),
         "task transition",
       );
-
-      await app.close();
     });
 
     // Issue #973 — the CAS above (`status = "in_progress"`) is a real
@@ -720,11 +681,11 @@ describe("reconcileTasks — review-findings loop", () => {
     // stays "failed", not resurrected to "reviewing") and must NOT spend
     // the round back onto a task nobody is tracking as "reviewing" anymore.
     it("does not resurrect a task a concurrent transition already moved off in_progress", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await claimIntoReviewing(app, "codex");
       writeFindings(app, taskId, 0, "Findings that already got recorded.");
       mockReseedTaskIfSessionExited.mockImplementationOnce(async () => {
-        app.db.update(tasks).set({ status: "failed" }).where(eq(tasks.id, taskId)).run();
+        await setTask(app, taskId, { status: "failed" });
         return false;
       });
       const warnSpy = vi.spyOn(app.log, "warn");
@@ -738,8 +699,6 @@ describe("reconcileTasks — review-findings loop", () => {
         expect.objectContaining({ taskId, rolledBack: false }),
         expect.stringContaining("rolled back the spent auto-return round"),
       );
-
-      await app.close();
     });
   });
 });

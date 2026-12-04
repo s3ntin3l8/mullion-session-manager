@@ -9,6 +9,7 @@
 // cancelled check, then park the task for a human.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
   mockPushDeliveryFactory,
@@ -27,6 +28,8 @@ import {
   getTask,
   createAutoApproveCandidate,
   mockPr,
+  openApp,
+  setTask,
 } from "../helpers/task-reconciler-harness.js";
 import { PR_REVIEW_DEFAULTS } from "../helpers/pr-review-defaults.js";
 
@@ -48,15 +51,12 @@ vi.mock("../../src/services/github-write.js", async (io) => ({
 }));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks, resetAutoApproveBackoff } =
   await import("../../src/services/task-reconciler.js");
 const { resetCiRerunSettleForTests } = await import("../../src/services/task-ci-return-hold.js");
 const { resetCiApprovalGateLogsForTests } =
   await import("../../src/services/task-ci-approval-gate.js");
 const { setRepoPRsStatus, invalidatePRsCache } = await import("../../src/services/github.js");
-const { tasks } = await import("../../src/db/schema.js");
-const { eq } = await import("drizzle-orm");
 
 const {
   mockResolveRepoRef,
@@ -67,8 +67,6 @@ const {
   mockCreatePullRequestReview,
   mockPromoteTaskToPR,
 } = reconcilerMocks;
-
-type TestApp = Awaited<ReturnType<typeof buildApp>>;
 
 /** Every workflow run green: the aggregate excludes the cancelled CI/CD run. */
 const GREEN_RUNS = [
@@ -120,7 +118,7 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
   }
 
   it("re-runs the Actions run that owns the cancelled check, with the dispatch token", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
 
     await reconcileTasks(app);
@@ -144,12 +142,10 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     expect(row.ciRerunCount).toBe(0);
     expect(row.autoReturnRounds).toBe(0);
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-
-    await app.close();
   });
 
   it("does not re-run again inside the settle window", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
 
     await reconcileTasks(app);
@@ -158,12 +154,10 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
 
     expect(mockRerunFailedJobs).toHaveBeenCalledTimes(1);
     expect((await getTask(app, taskId)).ciCancelledRerunCount).toBe(1);
-
-    await app.close();
   });
 
   it("parks the task for a human once the reruns do not clear it, with one PR comment", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
 
     await reconcileTasks(app);
@@ -194,12 +188,10 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     await nextTick(app, taskId);
     expect(mockRerunFailedJobs).toHaveBeenCalledTimes(2);
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
-
-    await app.close();
   });
 
   it("parks at once when GitHub refuses the rerun", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
     mockRerunFailedJobs.mockResolvedValue(false);
 
@@ -214,12 +206,10 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     const body = mockCreatePullRequestReview.mock.calls[0][4].body as string;
     expect(body).toContain("Mullion could not re-run it automatically");
     expect(body).not.toContain("did not clear it");
-
-    await app.close();
   });
 
   it("parks at once when the cancelled check is not an Actions run of this repo", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
     mockFetchCheckRunsForHead.mockResolvedValue([
       { name: "external/ci", conclusion: "cancelled", url: "https://ci.example.com/build/1" },
@@ -234,12 +224,10 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     const body = mockCreatePullRequestReview.mock.calls[0][4].body as string;
     expect(body).toContain("None of them is a required check.");
     expect(body).not.toContain("will not merge");
-
-    await app.close();
   });
 
   it("holds without parking when the rerun request itself fails (a blip)", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
     mockRerunFailedJobs.mockRejectedValue(new Error("network"));
 
@@ -250,18 +238,12 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     expect(row.autoReturnCapAnnouncedAt).toBeNull();
     expect(row.ciCancelledRerunCount).toBe(0);
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-
-    await app.close();
   });
 
   it("gives a new head a fresh rerun budget", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
-    app.db
-      .update(tasks)
-      .set({ ciCancelledRerunHeadSha: "sha-older", ciCancelledRerunCount: 2 })
-      .where(eq(tasks.id, taskId))
-      .run();
+    await setTask(app, taskId, { ciCancelledRerunHeadSha: "sha-older", ciCancelledRerunCount: 2 });
 
     await reconcileTasks(app);
 
@@ -270,12 +252,10 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     expect(row.ciCancelledRerunHeadSha).toBe("sha-head");
     expect(row.ciCancelledRerunCount).toBe(1);
     expect(row.needsHumanReason).toBeNull();
-
-    await app.close();
   });
 
   it("approves a parked task once a human re-runs the check green, and lifts the park", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
     mockRerunFailedJobs.mockResolvedValue(false);
     await reconcileTasks(app);
@@ -300,12 +280,10 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     expect(row.needsHumanReason).toBeNull();
     expect(row.ciHoldNote).toBeNull();
     expect(row.autoReturnCapAnnouncedAt).toBeNull();
-
-    await app.close();
   });
 
   it("re-arms the park when a human pushes a new head", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
     mockRerunFailedJobs.mockResolvedValue(false);
     await reconcileTasks(app);
@@ -336,12 +314,10 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     expect(row.ciHoldNote).toBeNull();
     expect(row.autoReturnCapAnnouncedAt).toBeNull();
     expect(row.lastReviewedHeadSha).toBe("sha-human-push");
-
-    await app.close();
   });
 
   it("re-runs then parks when the only workflow run was cancelled (#3609)", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
     // computeCiStatus drops cancelled runs, so this head's aggregate is null —
     // the same answer as "no workflow runs" — and the success-path hold never saw it.
@@ -374,12 +350,10 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     expect(row.needsHumanReason).toBe("ci-cancelled");
     expect(row.ciHoldNote).toBe("CI/CD / test");
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
-
-    await app.close();
   });
 
   it("does not approve a null aggregate whose checks are all green (#3609)", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
     mockFetchRunsForHead.mockResolvedValue([
       {
@@ -409,7 +383,5 @@ describe("reconcileTasks — a cancelled required check (#3604)", () => {
     expect(row.needsHumanReason).toBeNull();
     expect(mockRerunFailedJobs).not.toHaveBeenCalled();
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-
-    await app.close();
   });
 });
