@@ -305,8 +305,10 @@ project's id is a 403, and an unknown control id is a 404. `--branch` /
 
 This is deliberately narrow: previews, devices, `project dock` (the merged
 operator view, including discovered Docker services), killing an arbitrary
-session and `session create` stay **full scope**. A control that came from
-Docker discovery is not agent-controllable. A dock session started before
+session and `session create` stay **full scope**. A Docker Compose service's
+**log monitor** (`source: "docker"` in `dock list`) is listed, started and
+stopped like any control; its Compose **stack actions** (up, down, restart,
+rebuild) are not available to an agent. A dock session started before
 Mullion recorded which control it ran (#2494) is not found by `list`; stop it
 from the dashboard once.
 

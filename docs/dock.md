@@ -83,8 +83,10 @@ An agent session can list, start and stop its **own project's** dock controls
 `start_dock_session`, `stop_dock_session`) — see
 [`agent-guide.md`](agent-guide.md#dev-servers-and-the-dock). The dock session
 is tagged with the control it came from (`sessions.dock_control_id`), which is
-how `list` and `stop` find it. Previews, devices, other projects' docks and
-Docker-discovered controls stay full-scope. The same session can read a running
+how `list` and `stop` find it. The project's Docker log monitors are included
+(see [Docker Compose services](#docker-compose-services-issue-73)); Compose
+stack actions, previews, devices and other projects' docks stay full-scope.
+The same session can read a running
 control's output (`docks.logs`, `docks.wait_for_output`) and restart it on
 another branch or worktree (`docks.switch`; a `worktreePath` must be the
 project checkout, a directory inside it, or one of its git worktrees; a relative path is anchored at the project checkout, and the resolved path is what runs). Switching a control that is not running simply starts it there.
@@ -422,6 +424,21 @@ Each discovered monitor:
     below: `pullable` is a per-service property, and the image pill this
     re-tints on an available update belongs to this one container
     specifically.
+
+**From an agent session** (#3051): the project's own log monitors are
+reachable through the `docks.*` ops (`mullion dock list|start|stop|logs`, MCP
+`list_dock_controls` / `start_dock_session` / `stop_dock_session` /
+`get_dock_logs`). `docks.list` includes them with `source: "docker"` and the
+`docker` payload; `docks.start` starts the log tail exactly as the Dock does
+(named `docker-logs:<containerName>`, `nameLocked`) and, when one is already
+running, returns that session with `reused: true` instead of starting a
+second; `docks.stop` and `docks.logs` find it by that name. A log monitor runs
+on the project's own host, so `branch`, `worktreePath` and `hostId` are
+refused, and `docks.switch` does not apply. An agent can only tail logs: the
+per-service and stack actions above (restart, stop, start, pull, apply,
+rebuild — the `docker-stack:` sessions) stay with the operator, and their ids
+are a 404 through `docks.*`. With **Settings → Dock → Docker services** off,
+an agent sees no log monitors either.
 
 Discovery computes two independent facts per service, `buildable` (does it
 declare a `build:` key at all) and `pullable` (does it have a registry image

@@ -309,8 +309,9 @@ servers, log tails — distinct from one-shot launchers).
   control (`docks.start`); a lone id is your own project's control. `--branch`
   runs it in a preview worktree of that branch. `--host` runs it on that host
   (the project needs a checkout there; see [Running a control on another
-  host](dock.md#running-a-control-on-another-host)). A Docker-discovered
-  control needs full scope.
+  host](dock.md#running-a-control-on-another-host)). A Docker log monitor
+  (`docker:<project>:<service>`, see `dock list`) starts too, or hands back
+  the one already running; Compose stack actions are not available here.
 - `dock logs [<projectId>] <dockControlId>` — the running control's screen as text.
 - `dock switch [<projectId>] <dockControlId> <branch>` / `--worktree <path>` (the project checkout, a directory inside it, or a git worktree; a relative path is anchored at the checkout), optionally with `--host <hostId>` —
   restart the control on a branch (preview worktree) or an existing worktree.

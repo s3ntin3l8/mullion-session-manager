@@ -34,8 +34,8 @@ import {
 // tools built on controlRequest below (list_projects, create_preview,
 // delete_preview, list_previews) call full-scope-only ops.
 // start_dock_session / stop_dock_session are session-reachable for the
-// caller's own project (another project's dock, a Docker-discovered
-// control, and stop by raw sessionId stay full scope). A Claude Code
+// caller's own project, Docker log monitors included (another project's
+// dock and stop by raw sessionId stay full scope). A Claude Code
 // session's auto-injected MCP config (buildClaudeMcpConfig, claude-code.ts)
 // only ever carries the SESSION-scoped MULLION_HOOK_TOKEN as a
 // control-socket credential too (resolveToken's fallback) — deliberately:
@@ -406,62 +406,20 @@ export class MullionClient {
     }
   }
 
-  /** Mirrors `mullion dock start`'s own two-step logic (src/cli/dock-commands.mjs):
-   * resolve the project's dock controls, find the requested one by id, then
-   * create a `kind:"dock"` session from its command/cwd. */
-  async startDockSession(projectId, dockControlId, branch, host) {
-    // #2494 — the narrow `docks.start` op works at session scope for the
-    // caller's own project. It 404s a docker-sourced control (not agent-
-    // controllable), so only then fall back to the legacy full-scope path.
-    try {
-      return await this.controlRequest(
-        "docks.start",
-        {
-          ...(projectId !== undefined ? { projectId } : {}),
-          dockControlId,
-          ...(branch !== undefined ? { branch } : {}),
-          ...(host !== undefined ? { hostId: host } : {}),
-        },
-        DOCK_START_TIMEOUT_MS,
-      );
-    } catch (err) {
-      if (
-        err?.status !== 404 ||
-        branch !== undefined ||
-        host !== undefined ||
-        projectId === undefined
-      ) {
-        throw err;
-      }
-    }
-    const controls = await this.controlRequest("projects.dock", { projectId });
-    const control = Array.isArray(controls)
-      ? controls.find((candidate) => candidate.id === dockControlId)
-      : undefined;
-    if (!control) {
-      throw new Error(`no dock control '${dockControlId}' for project ${projectId}`);
-    }
-    // A docker-sourced control's own stable identity (dockHelpers.ts's
-    // dockerSessionIdentity — this repo's own source of truth, since this
-    // file can't import the frontend's TS helper) — `command` is
-    // reconstructed fresh from live container labels on every discovery
-    // poll and can change text without the underlying service having
-    // changed, which would otherwise leave this session unmatched against
-    // its own control (issue #73 follow-up plan, 5b) the same way a
-    // command-string comparison already fails on the frontend. `nameLocked`
-    // matches Dock.tsx's own identityOpts for the same control.
-    const identity = control.docker ? `docker-logs:${control.docker.containerName}` : null;
-    const body = {
-      projectId,
-      command: control.command,
-      kind: "dock",
-      name: identity ?? control.title,
-      ...(identity ? { nameLocked: true } : {}),
-    };
-    if (control.cwd !== undefined) body.cwd = control.cwd;
-    if (control.worktreeRefresh !== undefined) body.worktreeRefresh = control.worktreeRefresh;
-    if (control.env !== undefined) body.env = control.env;
-    return this.controlRequest("sessions.create", body);
+  /** Starts a dock control through `docks.start` (#2494) — the caller's own
+   * project at session scope, `projectId` at full scope. A Docker log monitor
+   * is a dock control like any other (#3051). */
+  startDockSession(projectId, dockControlId, branch, host) {
+    return this.controlRequest(
+      "docks.start",
+      {
+        ...(projectId !== undefined ? { projectId } : {}),
+        dockControlId,
+        ...(branch !== undefined ? { branch } : {}),
+        ...(host !== undefined ? { hostId: host } : {}),
+      },
+      DOCK_START_TIMEOUT_MS,
+    );
   }
 
   /** Stop by dock control (`dockControlId`, own project at session scope) or,

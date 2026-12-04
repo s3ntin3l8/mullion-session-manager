@@ -125,8 +125,8 @@ export function serverInstructions(env = process.env) {
 // config (that would leak the operator's own credential onto disk for any
 // agent to read). They work when `mullion mcp` is run directly with
 // MULLION_AUTH_TOKEN set. start_dock_session / stop_dock_session are
-// session-reachable for the caller's own project (another project's dock, a
-// Docker-discovered control, and stop by raw sessionId stay full scope).
+// session-reachable for the caller's own project, its Docker log monitors
+// included (another project's dock and stop by raw sessionId stay full scope).
 // get_scrollback (defaults to the caller's own
 // session), list_actions (defaults to the caller's own project) and
 // request_review / review_status / wait_for_review / stop_review (always the caller's own

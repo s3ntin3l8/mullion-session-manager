@@ -5,8 +5,8 @@ import os from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
 import { MullionClient } from "../../src/mcp/client.mjs";
 
-// MullionClient's dock methods (#2494: `docks.*` first; a docker-sourced
-// control falls back to the legacy full-scope `projects.dock` + `sessions.create`).
+// MullionClient's dock methods (#2494: the `docks.*` ops; #3051: a Docker log
+// monitor too, with no full-scope `projects.dock` + `sessions.create` fallback).
 
 function listen(socketPath: string): Promise<net.Server> {
   return new Promise((resolve, reject) => {
@@ -105,7 +105,7 @@ describe("MullionClient dock methods", () => {
     ]);
   });
 
-  it("startDockSession with a host does not fall back to the legacy path on a 404", async () => {
+  it("startDockSession with a host passes a 404 straight through", async () => {
     const ops: string[] = [];
     const socketPath = await startControlServer((msg, socket) => {
       ops.push(msg.op);
@@ -131,69 +131,28 @@ describe("MullionClient dock methods", () => {
     ]);
   });
 
-  it("startDockSession names a docker-sourced control's session by its stable containerName identity, not its title", async () => {
-    // Issue #73 follow-up plan (5b) — `control.command` for a docker
-    // control is reconstructed fresh from live container labels on every
-    // discovery poll and can change text without the service having
-    // changed, so naming the session by `control.title` (or matching by
-    // command) can silently orphan it. `docker-logs:<containerName>`
-    // mirrors dockHelpers.ts's own dockerSessionIdentity on the frontend.
+  it("startDockSession starts a Docker log monitor through docks.start, with no fallback (#3051)", async () => {
+    const ops: unknown[] = [];
     const socketPath = await startControlServer((msg, socket) => {
-      if (msg.op === "docks.start") {
-        socket.write(
-          `${JSON.stringify({ id: msg.id, ok: false, status: 404, error: "not found" })}\n`,
-        );
-        return;
-      }
-      if (msg.op === "projects.dock") {
-        socket.write(
-          `${JSON.stringify({
-            id: msg.id,
-            ok: true,
-            status: 200,
-            result: [
-              {
-                id: "docker:sanctuary:web",
-                command: "docker compose -p sanctuary logs -f web",
-                title: "web",
-                source: "docker",
-                docker: { containerName: "sanctuary-web" },
-              },
-            ],
-          })}\n`,
-        );
-        return;
-      }
-      expect(msg.op).toBe("sessions.create");
-      expect(msg.body).toEqual({
-        projectId: "3",
-        command: "docker compose -p sanctuary logs -f web",
-        kind: "dock",
-        name: "docker-logs:sanctuary-web",
-        nameLocked: true,
-      });
-      socket.write(
-        `${JSON.stringify({ id: msg.id, ok: true, status: 201, result: { id: 42 } })}\n`,
-      );
+      ops.push([msg.op, msg.body]);
+      const reply =
+        ops.length === 1
+          ? { id: msg.id, ok: true, status: 201, result: { sessionId: 42 } }
+          : { id: msg.id, ok: false, status: 404, error: "Dock control not found" };
+      socket.write(`${JSON.stringify(reply)}\n`);
     });
     const client = new MullionClient({ MULLION_SOCKET_PATH: socketPath });
-    await client.startDockSession("3", "docker:sanctuary:web");
-  });
-
-  it("startDockSession throws a clear error when the dock control id doesn't exist", async () => {
-    const socketPath = await startControlServer((msg, socket) => {
-      if (msg.op === "docks.start") {
-        socket.write(
-          `${JSON.stringify({ id: msg.id, ok: false, status: 404, error: "not found" })}\n`,
-        );
-        return;
-      }
-      socket.write(`${JSON.stringify({ id: msg.id, ok: true, status: 200, result: [] })}\n`);
+    await expect(client.startDockSession("3", "docker:sanctuary:web")).resolves.toEqual({
+      sessionId: 42,
     });
-    const client = new MullionClient({ MULLION_SOCKET_PATH: socketPath });
-    await expect(client.startDockSession("3", "missing")).rejects.toThrow(
-      "no dock control 'missing' for project 3",
+    // An unknown control's 404 is the answer: no projects.dock + sessions.create.
+    await expect(client.startDockSession(undefined, "missing")).rejects.toThrow(
+      "Dock control not found",
     );
+    expect(ops).toEqual([
+      ["docks.start", { projectId: "3", dockControlId: "docker:sanctuary:web" }],
+      ["docks.start", { dockControlId: "missing" }],
+    ]);
   });
 
   it("dockLogs / waitForDockOutput / switchDockControl use docks.logs / wait_for_output / switch", async () => {
