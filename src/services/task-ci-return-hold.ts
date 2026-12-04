@@ -116,6 +116,7 @@ async function parkRedCiForHuman(
     headSha: string;
     redChecks: { name: string }[];
     mergeableState?: string;
+    workflowOnly?: boolean;
     workerReason?: string;
     /** `ci-cancelled` only: did GitHub accept at least one re-run of this head? */
     rerunAttempted?: boolean;
@@ -151,9 +152,10 @@ async function parkRedCiForHuman(
       ? park.rerunAttempted
         ? "task reconcile: a check is cancelled on the head and re-running it did not clear it — parked for a human"
         : "task reconcile: a check is cancelled on the head and Mullion could not re-run it — parked for a human"
-      : "task reconcile: a check is red on a head the worker was already returned for and no automatic step will clear it — parked for a human",
+      : "task reconcile: CI is red on a head the worker was already returned for and no automatic step will clear it — parked for a human",
   );
-  const required = requiredClause(park.mergeableState);
+  const required = park.workflowOnly ? "" : requiredClause(park.mergeableState);
+  const failureKind = park.workflowOnly ? "workflow" : "check";
   // The comment is markdown GitHub renders and the check names and the worker's
   // text are not ours: neutralise mentions, issue/PR auto-links and markup in both.
   const safeNames = neutraliseCiHoldCommentText(names);
@@ -167,8 +169,10 @@ async function parkRedCiForHuman(
     park.reason === "ci-cancelled"
       ? `A CI check on this task's PR was cancelled and has not passed since (${safeNames})${park.mergeableState === "blocked" ? ", so GitHub will not merge this commit" : ""}.${cancelledRerun}${required} The automatic loop has stopped; a human needs to re-run the check (the task then auto-approves once it passes) or push a new commit, which re-arms the task.`
       : park.reason === "ci-unfixable"
-        ? `The worker was sent back for a failing CI check on this task's PR (${safeNames}) and reported that no change to this PR can fix it: "${neutraliseCiHoldCommentText(park.workerReason ?? "")}".${required} Mullion has stopped re-running it. A human can approve the task and use "Merge anyway" if the check is not required, or fix the cause on the base branch and update this branch (which re-arms the task).`
-        : `A CI check is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing, and re-running the failed jobs did not clear it.${required} The automatic loop has stopped; a human needs to re-run the check or push a fix.`;
+        ? `The worker was sent back for a failing CI ${failureKind} on this task's PR (${safeNames}) and reported that no change to this PR can fix it: "${neutraliseCiHoldCommentText(park.workerReason ?? "")}".${required} Mullion has stopped re-running it. A human can approve the task and use "Merge anyway" if the ${failureKind} is not required, or fix the cause on the base branch and update this branch (which re-arms the task).`
+        : park.workflowOnly
+          ? `A CI workflow is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing. Mullion found no red check run to re-run and parked the task for a human to resolve the workflow failure.`
+          : `A CI check is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing, and re-running the failed jobs did not clear it.${required} The automatic loop has stopped; a human needs to re-run the check or push a fix.`;
   await postReviewFindingsComment(app, task, project, { body });
 }
 
@@ -201,6 +205,8 @@ export async function holdRedCiWithoutProgress(
     failedRunIds: number[];
     /** GitHub's `mergeable_state`, only to say whether the red checks are required. */
     mergeableState?: string;
+    /** The named failures are workflow runs with no red check runs to rerun. */
+    workflowOnly?: boolean;
   },
   redChecks: { name: string }[],
 ): Promise<true> {
@@ -220,6 +226,7 @@ export async function holdRedCiWithoutProgress(
       headSha: current.headSha,
       redChecks,
       mergeableState: current.mergeableState,
+      workflowOnly: current.workflowOnly,
       workerReason: sanitiseCiUnfixableReason(declared),
     });
     return true;
@@ -286,6 +293,7 @@ export async function holdRedCiWithoutProgress(
     headSha: current.headSha,
     redChecks,
     mergeableState: current.mergeableState,
+    workflowOnly: current.workflowOnly,
   });
   return true;
 }
