@@ -13,6 +13,7 @@ import {
   resolveDefaultBaseRefWithFetch,
   resolveDefaultBaseRefForPicker,
   resolveCommitSha,
+  resolveTreeSha,
   resolveRepoRoot,
 } from "../../src/services/git-refs.js";
 import { gitEnv } from "../../src/services/git-env.js";
@@ -459,6 +460,34 @@ describe("resolveCommitSha (issue #491)", () => {
   it("returns null for a repo with no commits yet", async () => {
     initRepo(tmpDir);
     expect(await resolveCommitSha(tmpDir, "HEAD")).toBeNull();
+  });
+});
+
+describe("resolveTreeSha", () => {
+  it("reads a checkout's tree without discovering a repository in its parent", async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "git-refs-resolve-tree-test-"));
+    try {
+      initRepo(repo);
+      fs.mkdirSync(path.join(repo, "src"));
+      fs.writeFileSync(path.join(repo, "src", "a.txt"), "a");
+      commitAll(repo, "initial");
+      const readRef = (ref: string) =>
+        execFileSync("git", ["rev-parse", ref], {
+          cwd: repo,
+          env: gitEnv(),
+          encoding: "utf8",
+        }).trim();
+      const commit = readRef("HEAD");
+      const tree = readRef("HEAD^{tree}");
+      const linked = path.join(repo, ".wt", "linked");
+      git(repo, ["worktree", "add", "--detach", linked, commit]);
+
+      expect(await resolveTreeSha(repo, commit)).toBe(tree);
+      expect(await resolveTreeSha(linked, commit)).toBe(tree);
+      expect(await resolveTreeSha(path.join(repo, "src"), commit)).toBeNull();
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
   });
 });
 

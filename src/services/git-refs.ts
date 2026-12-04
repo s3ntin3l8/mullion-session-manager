@@ -341,8 +341,11 @@ export async function isAncestorOf(cwd: string, commit: string, base: string): P
 
 /** Resolve the tree object of a pinned commit. A missing tree fails closed. */
 export async function resolveTreeSha(cwd: string, commit: string): Promise<string | null> {
-  if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return null;
+  if (!isSafeAbsolutePath(cwd)) return null;
+  // Bind the lookup to the checkout's .git directory or gitfile so Git
+  // cannot discover and read a parent repository.
   const tree = await runGit(cwd, [
+    "--git-dir=.git",
     "--no-replace-objects",
     "rev-parse",
     "--verify",
