@@ -47,6 +47,7 @@ import {
   isTaskInRateLimitGrace,
   recordRateLimitEvent,
 } from "./task-rate-limit-grace.js";
+import { rateLimitedEmptyHandoff } from "./task-in-progress-grace.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
@@ -555,6 +556,11 @@ async function ingestReviewOutcome(
   // still be told WHY it's stuck (see cappedNote below) rather than
   // silently doing nothing, which was the pre-#756 behavior once a
   // task had already spent its one round.
+  // #3807 — a rate-limited round that added nothing must not spend another
+  // auto-return. A round that committed is reviewed exactly as today; the
+  // stamp alone also matches that round. A skipped stall (null) would
+  // otherwise auto-return the empty one.
+  const rateLimitedEmpty = await rateLimitedEmptyHandoff(app, task);
   const wantsAutoReturn =
     finished &&
     parsed !== null &&
@@ -562,7 +568,8 @@ async function ingestReviewOutcome(
     resolvedTaskMaster.enabled &&
     task.worktreePath !== null &&
     task.agentCommand !== null &&
-    commandSupportsSeed(task.agentCommand);
+    commandSupportsSeed(task.agentCommand) &&
+    !rateLimitedEmpty;
   const maxRounds = resolveMaxAutoReturnRounds(project, resolvedTaskMaster.maxAutoReturnRounds);
   const capReached = task.autoReturnRounds >= maxRounds;
   // A loop that has stopped converging asks a human rather than
@@ -817,6 +824,9 @@ async function ingestReviewOutcome(
     await autoReturnTask(app, task, project, {
       reason: "suggestions",
       seedPrompt: suggestionsPrompt,
+      // The row still carries the previous spell's head: this ingest already
+      // wrote the head the worker is about to build on.
+      roundStartHeadSha: reviewedHeadSha ?? task.lastReviewedHeadSha,
     });
     return;
   }
@@ -854,7 +864,14 @@ async function ingestReviewOutcome(
         )
       : undefined,
   });
-  await autoReturnTask(app, task, project, { reason: "review", seedPrompt: prompt });
+  await autoReturnTask(app, task, project, {
+    reason: "review",
+    seedPrompt: prompt,
+    // Same as the suggestions return above: the in-memory row's
+    // lastReviewedHeadSha is the head this spell started from, not the head
+    // the worker is being sent back to.
+    roundStartHeadSha: reviewedHeadSha ?? task.lastReviewedHeadSha,
+  });
 }
 
 /**

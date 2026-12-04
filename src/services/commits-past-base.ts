@@ -63,10 +63,16 @@ export async function resolveCommitsPastBase(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   hostId: string,
+  // When set, HEAD is compared to this commit instead of `task.baseSha`.
+  // A later round's "did the worker add anything" check passes the commit
+  // the round started from; omitting it keeps the original base comparison.
+  compareSha?: string,
 ): Promise<CommitsPastBase> {
-  // Nothing to compare against — the task never got a base SHA or a
-  // worktree. That is a resolved answer, not an unreadable one.
-  if (!task.baseSha || !task.worktreePath) return { state: "none" };
+  const sha = compareSha ?? task.baseSha;
+  // Nothing to compare against — the task never got a base SHA (or the
+  // caller passed none) or a worktree. That is a resolved answer, not an
+  // unreadable one.
+  if (!sha || !task.worktreePath) return { state: "none" };
 
   let statusResult: Awaited<ReturnType<typeof resolveHostGitStatus>>;
   try {
@@ -90,8 +96,9 @@ export async function resolveCommitsPastBase(
   const { hash } = status;
   if (hash === null) return { state: "none" };
 
-  // HEAD is at (or behind) the base SHA → no commits past it.
-  return task.baseSha.startsWith(hash) ? { state: "none" } : { state: "ahead" };
+  // HEAD is at (or behind) the compared SHA → no commits past it. `hash`
+  // is the 7-char porcelain oid; the compared SHA is the full one.
+  return sha.startsWith(hash) ? { state: "none" } : { state: "ahead" };
 }
 
 /**

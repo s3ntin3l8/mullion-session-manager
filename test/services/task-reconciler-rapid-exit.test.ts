@@ -799,6 +799,7 @@ describe("a worker that exits within seconds", () => {
         lastReviewVerdict: "approved-with-suggestions",
         lastReviewVerdictAt: new Date(seededAt.getTime() - 60_000),
         lastReviewedHeadSha: "sha-head",
+        roundStartHeadSha: "sha-head",
         lastAutoReturnReason: "suggestions",
         approvalCarriedAt: seededAt,
         suggestionsSeedPrompt: "apply the nits",
@@ -1268,6 +1269,9 @@ describe("a worker that exits within seconds", () => {
 
     expect(res.ok).toBe(true);
     const row = getTask(app, task.id);
+    // The spell's baseline is frozen here, not left on lastReviewedHeadSha
+    // for a later ingest to move.
+    expect(row.roundStartHeadSha).toBe("sha-head");
     expect(row.suggestionsSeedPrompt).toBe("NEW comments-batch prompt");
     expect(row.suggestionsRapidExits).toBe(0);
     expect(row.rapidExitRetryAfter).toBeNull();

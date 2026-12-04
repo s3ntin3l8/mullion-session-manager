@@ -21,7 +21,7 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 // "unknown" (the worktree could not be read) is a state of its own here, not
 // a synonym for "no commits"; see the module's header.
 import { evaluateBudgetSalvage } from "./task-budget-salvage.js";
-import { decideInProgressRateLimit } from "./task-in-progress-grace.js";
+import { decideInProgressRateLimit, reviewingGateCompareSha } from "./task-in-progress-grace.js";
 import { handoffInProgressWorker } from "./task-in-progress-handoff.js";
 // #2416 — one throttle policy for the reconciler's "this state is stuck"
 // warnings, instead of a copy per lookup.
@@ -126,8 +126,10 @@ export async function checkReviewingGate(
   const { hash } = statusResult.value.status;
   // A null hash is not "no commits" and not "dirty with commits" — fail open.
   if (hash === null) return { ok: true };
-  // #3553 — commits past base with a dirty tree are not ready to review.
-  if (!task.baseSha.startsWith(hash)) {
+  // #3553 — commits past the compared SHA with a dirty tree are not ready
+  // to review. #3807 — a round that ended in a rate limit is measured from
+  // the commit it started from, not the original base.
+  if (!reviewingGateCompareSha(task).startsWith(hash)) {
     return decideDirtyWorktree(app, task, info, statusResult.value.status, new Date());
   }
 
