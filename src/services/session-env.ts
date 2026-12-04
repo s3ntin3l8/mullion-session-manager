@@ -81,12 +81,18 @@ import {
 /**
  * Schema keys deliberately NOT stripped: generic names a user's own tools
  * legitimately read regardless of which Mullion process started them (zsh
- * uses HOST; LOG_LEVEL is read by countless CLIs). Every other key in the
+ * uses HOST; LOG_LEVEL is read by countless CLIs; ANDROID_HOME and
+ * ANDROID_SDK_ROOT are the Android SDK's own, read by Gradle and the SDK tools). Every other key in the
  * env schema is Mullion-owned and is stripped. Adding a key to
  * src/plugins/env.ts's schema strips it automatically; test/services/
  * session-env.test.ts fails if a generic one needs listing here.
  */
-export const SESSION_ENV_PASSTHROUGH_KEYS: readonly string[] = ["HOST", "LOG_LEVEL"];
+export const SESSION_ENV_PASSTHROUGH_KEYS: readonly string[] = [
+  "HOST",
+  "LOG_LEVEL",
+  "ANDROID_HOME",
+  "ANDROID_SDK_ROOT",
+];
 
 // Keys that are NOT in the env schema but must still be scrubbed: per-session
 // injections (hook socket/token, session id, forwarder location) plus

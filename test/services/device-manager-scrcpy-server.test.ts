@@ -7,7 +7,7 @@ import { devicesListingConnection } from "../helpers/adb-devices-listing.js";
 import { EventEmitter } from "node:events";
 import { spawn as spawnChildProcess } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SystemdDeviceScopeBackend } from "../../src/services/scope/device-systemd.js";
@@ -150,5 +150,49 @@ describe("startScrcpySession missing server file (#3547)", () => {
       process.off("unhandledRejection", onRejection);
       process.off("uncaughtException", onException);
     }
+  });
+});
+
+describe("startScrcpySession with no configured server (resolveScrcpyServerPath)", () => {
+  async function startWith(resolveScrcpyServerPath: () => Promise<string>) {
+    const manager = new DeviceManager({
+      enabled: true,
+      adbPath: "/usr/bin/adb",
+      adbServerPort: 5037,
+      emulatorPath: "/opt/android/emulator/emulator",
+      scrcpyServerPath: "",
+      resolveScrcpyServerPath,
+      sessionsDir: SESSIONS_DIR,
+      scopeBackend: new SystemdDeviceScopeBackend({ sessionsDir: SESSIONS_DIR }),
+    });
+    await manager.getOrCreate({
+      id: "2",
+      kind: "emulator",
+      avdName: "dev35",
+      serial: null,
+      label: null,
+      port: null,
+    });
+    await vi.waitFor(() => {
+      expect(["error", "streaming"]).toContain(manager.get("2")?.toInfo().status);
+    });
+    return manager.get("2")!.toInfo();
+  }
+
+  it("surfaces a failed download as the device start error", async () => {
+    const info = await startWith(async () => {
+      throw new Error("download failed — set DEVICE_SCRCPY_SERVER_PATH");
+    });
+    expect(info.status).toBe("error");
+    expect(info.error).toMatch(/set DEVICE_SCRCPY_SERVER_PATH/);
+  });
+
+  it("pushes the server the resolver supplies", async () => {
+    const file = path.join(SESSIONS_DIR, "scrcpy-server");
+    writeFileSync(file, "server");
+    const resolver = vi.fn(async () => file);
+    const info = await startWith(resolver);
+    expect(resolver).toHaveBeenCalled();
+    expect(info.status).toBe("streaming");
   });
 });

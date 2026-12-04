@@ -4,6 +4,7 @@ import type { DeviceKind, DevicePlatform } from "./device-drivers/types.js";
 import type { DeviceUnavailable } from "../shared/types.js";
 import { ANDROID_NOT_CONFIGURED_MESSAGE, isDeviceKindSupported } from "./device-manager.js";
 import { getCachedCapabilities } from "./host-capabilities.js";
+import { ANDROID_SDK_DETECTION_SKIPPED, androidSdkNotFoundReason } from "./android-sdk-detect.js";
 
 /** The two kinds a device can be — an emulator or a physical device. The
  * guard every device route and every device wire shape uses, so "emulator" /
@@ -26,10 +27,19 @@ export function physicalDeviceEnabled(app: FastifyInstance): boolean {
   return app.devicePanelEnabled && app.deviceKinds.includes("physical");
 }
 
+/** Why Android is not configured here: where the boot-time SDK detection
+ * looked, when it ran and found nothing, else the plain "set DEVICE_ADB_PATH".
+ * The one wording every Android "not configured" reason uses. */
+export function androidNotConfiguredMessage(app: FastifyInstance): string {
+  // A hand-built app (a unit test) may carry no detection result at all.
+  const detection = app.androidSdkDetection ?? ANDROID_SDK_DETECTION_SKIPPED;
+  return androidSdkNotFoundReason(detection) ?? ANDROID_NOT_CONFIGURED_MESSAGE;
+}
+
 /** Why {@link physicalDeviceEnabled} is false. */
 export function physicalDeviceUnavailableMessage(app: FastifyInstance): string {
   return app.devicePanelEnabled
-    ? ANDROID_NOT_CONFIGURED_MESSAGE
+    ? androidNotConfiguredMessage(app)
     : app.devicePanelUnavailableMessage;
 }
 
@@ -127,7 +137,7 @@ export function androidUnavailableReason(app: FastifyInstance): AndroidUnavailab
     return { android: app.devicePanelUnavailableMessage, androidShort: "device panel off" };
   }
   if (!app.deviceKinds.includes("physical")) {
-    return { android: ANDROID_NOT_CONFIGURED_MESSAGE, androidShort: "Android not set up" };
+    return { android: androidNotConfiguredMessage(app), androidShort: "Android not set up" };
   }
   // Panel off and Android unconfigured are handled above, so what is left is a
   // platform without emulator support (deviceKinds then lacks "emulator").
