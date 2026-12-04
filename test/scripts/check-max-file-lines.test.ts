@@ -579,7 +579,8 @@ describe("check-max-file-lines.mjs: the repository's own baseline", () => {
     expect(counts.other).toBe(0);
     expect(counts.production + counts.test + counts.tooling + counts.other).toBe(counts.total);
     expect(counts.production).toBeGreaterThan(0);
-    expect(counts.test).toBeGreaterThan(0);
+    // No test-file count is asserted: the epic #3713 splits took every test
+    // file under the ceiling, so the baseline may legitimately name none.
 
     for (const file of names) {
       // Every entry names a source file the guard scans, under one of the
