@@ -1,25 +1,8 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
+import { describe, it, expect } from "vitest";
 import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
-const tmpDb = path.join(os.tmpdir(), `hosts-session-env-test-${process.pid}.db`);
-
 describe("GET /api/hosts sessionEnv (issue #3156)", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
-
-  afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-  });
-
   it("is null while unknown and the tracker's reading once read", async () => {
     const app = await buildApp();
     const created = await seedHostResponse(app, {

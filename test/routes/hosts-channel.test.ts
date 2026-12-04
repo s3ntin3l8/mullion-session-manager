@@ -6,17 +6,15 @@ import { seedHostResponse } from "../helpers/hosts.js";
 describe("hosts route channel binding (#2622)", () => {
   it("reports a bound host as 'bound to the outbound channel, not connected' and supports unbinding", async () => {
     const app = await buildApp();
-    const created = await seedHostResponse(app, {
-      name: "bound-host",
-      baseUrl: "http://127.0.0.1:2",
-      token: "t",
-    });
+    const created = await seedHostResponse(app, { name: "bound-host", token: "t" });
     const hostId = created.json().id as string;
+    const channelOf = async () =>
+      (await app.inject({ method: "GET", url: "/api/hosts" }))
+        .json()
+        .find((h: { id: string }) => h.id === hostId).channel;
 
     // Initially not bound
-    let list = (await app.inject({ method: "GET", url: "/api/hosts" })).json();
-    let hostEntry = list.find((h: { id: string }) => h.id === hostId);
-    expect(hostEntry.channel).toMatchObject({
+    expect(await channelOf()).toMatchObject({
       ready: false,
       bound: false,
       status: "not connected",
@@ -25,9 +23,7 @@ describe("hosts route channel binding (#2622)", () => {
     // Bind the host
     bindChannelHost(app, hostId);
 
-    list = (await app.inject({ method: "GET", url: "/api/hosts" })).json();
-    hostEntry = list.find((h: { id: string }) => h.id === hostId);
-    expect(hostEntry.channel).toMatchObject({
+    expect(await channelOf()).toMatchObject({
       ready: false,
       bound: true,
       status: "bound to the outbound channel, not connected",
@@ -40,17 +36,12 @@ describe("hosts route channel binding (#2622)", () => {
     app.agentChannels.delete(hostId);
 
     // Unbind
-    const unbindRes = await app.inject({
-      method: "POST",
-      url: `/api/hosts/${hostId}/unbind`,
-    });
+    const unbindRes = await app.inject({ method: "POST", url: `/api/hosts/${hostId}/unbind` });
     expect(unbindRes.statusCode).toBe(200);
     expect(unbindRes.json()).toEqual({ ok: true });
 
     // After unbinding
-    list = (await app.inject({ method: "GET", url: "/api/hosts" })).json();
-    hostEntry = list.find((h: { id: string }) => h.id === hostId);
-    expect(hostEntry.channel).toMatchObject({
+    expect(await channelOf()).toMatchObject({
       ready: false,
       bound: false,
       status: "not connected",

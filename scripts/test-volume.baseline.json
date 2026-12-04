@@ -49,8 +49,8 @@
       "dir": "src/routes",
       "stem": "previews",
       "prodCode": 218,
-      "testCode": 1250,
-      "note": "1250 test code lines across 3 suites against a 218-line route module; #3734 tracks bringing this family back into balance."
+      "testCode": 1056,
+      "note": "1056 test code lines across 3 suites against a 218-line route module (1250 before #3734's first pass deduplicated them); #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/routes",
@@ -65,34 +65,6 @@
       "prodCode": 28,
       "testCode": 435,
       "note": "The suite drives the whole ⇄ flow (BrowserShell, hooks/useBrowserHandoff, lib/browserHandoff) through the grid's pane, against the 28-line button it is named after (floored to 100). #3734 deduplicated it from 564 to 435 test code lines (5.64x -> 4.35x) without dropping a case or an assertion: the pane harness it shared with BrowserPaneHost.test.tsx is one helper in test/browserHostHarness.tsx, and the pure previewResetPatch case moved to lib/browserHandoff.test.ts. #3734 tracks the rest."
-    },
-    {
-      "dir": "src/services",
-      "stem": "session-reconciler",
-      "prodCode": 184,
-      "testCode": 993,
-      "note": "993 test code lines across 1 suite against a 184-line service; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "src/routes",
-      "stem": "hosts",
-      "prodCode": 530,
-      "testCode": 2820,
-      "note": "2820 test code lines across 14 suites against a 530-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "src/services",
-      "stem": "event-history",
-      "prodCode": 131,
-      "testCode": 644,
-      "note": "644 test code lines across 1 suite against a 131-line service; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "src/mcp",
-      "stem": "server",
-      "prodCode": 211,
-      "testCode": 1013,
-      "note": "1013 test code lines across 2 suites against a 211-line MCP server module; #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "src/plugins",
@@ -110,13 +82,6 @@
     },
     {
       "dir": "src/routes",
-      "stem": "avds",
-      "prodCode": 254,
-      "testCode": 1151,
-      "note": "1151 test code lines across 2 suites against a 254-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "src/routes",
       "stem": "projects",
       "prodCode": 1403,
       "testCode": 5994,
@@ -128,13 +93,6 @@
       "prodCode": 1998,
       "testCode": 8712,
       "note": "the audit's F2's second row: the suite went from 7,504 code lines in one file to 8,712 across 24 while the module shrank to 1,998 — 3.69× to 4.36×. #3734 tracks bringing the suite down."
-    },
-    {
-      "dir": "src/routes",
-      "stem": "terminal",
-      "prodCode": 241,
-      "testCode": 1018,
-      "note": "1018 test code lines across 4 suites against a 241-line route module; #3734 tracks bringing this family back into balance."
     }
   ]
 }

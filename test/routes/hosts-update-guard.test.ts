@@ -1,7 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
+import { describe, it, expect, afterAll, beforeEach, afterEach, vi } from "vitest";
 import Fastify from "fastify";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
@@ -11,21 +8,12 @@ import { appVersion } from "../../src/routes/server-info.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
-const tmpDb = path.join(os.tmpdir(), `hosts-update-guard-test-${process.pid}.db`);
-
 describe("POST /api/hosts/:id/update/apply Task Master guard (issue #3180)", () => {
   const realFetch = globalThis.fetch;
   let githubResponses: Response[];
 
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
-
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
   });
 
   beforeEach(() => {
@@ -85,7 +73,8 @@ describe("POST /api/hosts/:id/update/apply Task Master guard (issue #3180)", () 
     };
   }
 
-  it("refuses with 409 when claimed, in_progress, or reviewing tasks run on the host unless ?force=true", async () => {
+  /** A stub agent that accepts an update, with the primary's release (and its assets) queued. */
+  async function updatableAgent() {
     const agent = await startStubAgent({
       "/internal/config": {
         status: 200,
@@ -96,89 +85,91 @@ describe("POST /api/hosts/:id/update/apply Task Master guard (issue #3180)", () 
         body: { phase: "downloading", version: appVersion },
       },
     });
+    const asset = (name: string) => ({
+      name,
+      browser_download_url: `https://github.com/x/y/${name.replace(`mullion-${appVersion}`, "a")}`,
+    });
     githubResponses.push(
       jsonResponse(200, {
         tag_name: `v${appVersion}`,
         html_url: "https://x",
-        assets: [
-          {
-            name: `mullion-${appVersion}.tgz`,
-            browser_download_url: "https://github.com/x/y/a.tgz",
-          },
-          {
-            name: `mullion-${appVersion}.tgz.sha256`,
-            browser_download_url: "https://github.com/x/y/a.tgz.sha256",
-          },
-        ],
+        assets: [asset(`mullion-${appVersion}.tgz`), asset(`mullion-${appVersion}.tgz.sha256`)],
       }),
     );
+    return agent;
+  }
 
+  type App = Awaited<ReturnType<typeof buildApp>>;
+
+  /**
+   * A host for `agent` (connected over its channel), a project on it, and a
+   * plain interactive session in that project.
+   */
+  async function hostWithSession(
+    app: App,
+    agent: Awaited<ReturnType<typeof startStubAgent>>,
+    hostName: string,
+    project: { name: string; cwd: string },
+  ) {
+    const created = await seedHostResponse(app, {
+      name: hostName,
+      baseUrl: agent.baseUrl,
+      token: "t",
+    });
+    const { id: hostId } = created.json();
+    agent.connect(app, hostId);
+    const [targetProject] = app.db
+      .insert(projects)
+      .values({ ...project, hostId })
+      .returning()
+      .all();
+    app.db
+      .insert(sessions)
+      .values({ projectId: targetProject.id, hostId, command: "claude", cwd: project.cwd })
+      .run();
+    return { hostId: hostId as string, targetProject };
+  }
+
+  function addTask(
+    app: App,
+    projectId: number,
+    issueNumber: number,
+    title: string,
+    status: (typeof tasks.$inferInsert)["status"],
+  ) {
+    return app.db.insert(tasks).values({ projectId, issueNumber, title, status }).returning().get();
+  }
+
+  it("refuses with 409 when claimed, in_progress, or reviewing tasks run on the host unless ?force=true", async () => {
+    const agent = await updatableAgent();
     const app = await buildApp();
     try {
-      const created = await seedHostResponse(app, {
-        name: "worker-guard-agent",
-        baseUrl: agent.baseUrl,
-        token: "t",
+      // Plain interactive session on target host must NOT block.
+      const { hostId, targetProject } = await hostWithSession(app, agent, "worker-guard-agent", {
+        name: "branchdam-mobile",
+        cwd: "/tmp/bm",
       });
-      const { id: hostId } = created.json();
-      agent.connect(app, hostId);
-
-      const [targetProject] = app.db
-        .insert(projects)
-        .values({ name: "branchdam-mobile", cwd: "/tmp/bm", hostId })
-        .returning()
-        .all();
       const [otherProject] = app.db
         .insert(projects)
         .values({ name: "other-proj", cwd: "/tmp/other", hostId: "local" })
         .returning()
         .all();
 
-      // Plain interactive session on target host must NOT block.
-      app.db
-        .insert(sessions)
-        .values({
-          projectId: targetProject.id,
-          hostId,
-          command: "claude",
-          cwd: "/tmp/bm",
-        })
-        .run();
-
       // Tasks on another host and non-active tasks on target host must NOT block.
       for (const [idx, status] of (["ready", "done", "failed"] as const).entries()) {
-        app.db
-          .insert(tasks)
-          .values({
-            projectId: targetProject.id,
-            issueNumber: 100 + idx,
-            title: `non-blocking-${status}`,
-            status,
-          })
-          .run();
+        addTask(app, targetProject.id, 100 + idx, `non-blocking-${status}`, status);
       }
-      app.db
-        .insert(tasks)
-        .values({
-          projectId: otherProject.id,
-          issueNumber: 101,
-          title: "other-host-task",
-          status: "in_progress",
-        })
-        .run();
+      addTask(app, otherProject.id, 101, "other-host-task", "in_progress");
 
       // Each of claimed, in_progress, reviewing on target host MUST block.
       for (const [idx, status] of (["claimed", "in_progress", "reviewing"] as const).entries()) {
-        const [insertedTask] = app.db
-          .insert(tasks)
-          .values({
-            projectId: targetProject.id,
-            issueNumber: 270 + idx,
-            title: `blocking-${status}`,
-            status,
-          })
-          .returning()
-          .all();
+        const insertedTask = addTask(
+          app,
+          targetProject.id,
+          270 + idx,
+          `blocking-${status}`,
+          status,
+        );
 
         const blocked = await app.inject({
           method: "POST",
@@ -202,16 +193,7 @@ describe("POST /api/hosts/:id/update/apply Task Master guard (issue #3180)", () 
       }
 
       // Re-insert one blocking task and verify ?force=true overrides it and logs a warning.
-      const insertedForced = app.db
-        .insert(tasks)
-        .values({
-          projectId: targetProject.id,
-          issueNumber: 274,
-          title: "forced-task",
-          status: "in_progress",
-        })
-        .returning({ id: tasks.id })
-        .get();
+      const insertedForced = addTask(app, targetProject.id, 274, "forced-task", "in_progress");
 
       const warnSpy = vi.spyOn(app.log, "warn");
       const forced = await app.inject({
@@ -235,69 +217,16 @@ describe("POST /api/hosts/:id/update/apply Task Master guard (issue #3180)", () 
   });
 
   it("allows update when only interactive sessions or non-blocking tasks exist on the host", async () => {
-    const agent = await startStubAgent({
-      "/internal/config": {
-        status: 200,
-        body: { role: "agent", version: "0.0.1", projectsRoots: [], sessionsDir: "/x" },
-      },
-      "/internal/updates/apply": {
-        status: 202,
-        body: { phase: "downloading", version: appVersion },
-      },
-    });
-    githubResponses.push(
-      jsonResponse(200, {
-        tag_name: `v${appVersion}`,
-        html_url: "https://x",
-        assets: [
-          {
-            name: `mullion-${appVersion}.tgz`,
-            browser_download_url: "https://github.com/x/y/a.tgz",
-          },
-          {
-            name: `mullion-${appVersion}.tgz.sha256`,
-            browser_download_url: "https://github.com/x/y/a.tgz.sha256",
-          },
-        ],
-      }),
-    );
-
+    const agent = await updatableAgent();
     const app = await buildApp();
     try {
-      const created = await seedHostResponse(app, {
-        name: "idle-tasks-agent",
-        baseUrl: agent.baseUrl,
-        token: "t",
+      const { hostId, targetProject } = await hostWithSession(app, agent, "idle-tasks-agent", {
+        name: "idle-proj",
+        cwd: "/tmp/idle",
       });
-      const { id: hostId } = created.json();
-      agent.connect(app, hostId);
-
-      const [targetProject] = app.db
-        .insert(projects)
-        .values({ name: "idle-proj", cwd: "/tmp/idle", hostId })
-        .returning()
-        .all();
-
-      app.db
-        .insert(sessions)
-        .values({
-          projectId: targetProject.id,
-          hostId,
-          command: "claude",
-          cwd: "/tmp/idle",
-        })
-        .run();
 
       for (const [idx, status] of (["ready", "done", "failed"] as const).entries()) {
-        app.db
-          .insert(tasks)
-          .values({
-            projectId: targetProject.id,
-            issueNumber: 300 + idx,
-            title: `task-${status}`,
-            status,
-          })
-          .run();
+        addTask(app, targetProject.id, 300 + idx, `task-${status}`, status);
       }
 
       const warnSpy = vi.spyOn(app.log, "warn");

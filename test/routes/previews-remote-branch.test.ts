@@ -135,12 +135,38 @@ describe("branch previews on a remote host (#3428)", () => {
       payload: { kind: "project", projectId, branch },
     });
 
+  /** A `vite` dock session row at `cwd`. */
+  const dockSession = (
+    projectId: number,
+    cwd: string,
+    hostId?: string,
+    status: (typeof sessions.$inferInsert)["status"] = "active",
+  ) =>
+    app.db
+      .insert(sessions)
+      .values({ projectId, command: "vite", kind: "dock", cwd, hostId, status })
+      .returning()
+      .get();
+
+  /** Every session the liveness check asks about answers `state`. */
+  const livenessAll = (state: string) =>
+    vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
+      liveness: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, state])),
+    } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
+
+  /** A remote project with the agent's happy path scripted (and, unless `create` is false, the create faked). */
+  async function ready({ port, create = true }: { port?: number; create?: boolean } = {}) {
+    const project = await remoteProject();
+    scriptAgent(port);
+    return { ...project, create: create ? fakeCreate(project.hostId) : undefined };
+  }
+
   const calls = (method: string) => agent.calls.filter((c) => c.method === method);
   const nameOfBranch = (branch: string) =>
     path.basename(dockPreviewWorktreePath(REMOTE_CWD, branch));
 
   it("prepares the branch, worktree and port on the agent and targets the session there", async () => {
-    const { projectId, hostId } = await remoteProject();
+    const { projectId, hostId, create } = await ready({ port: 41234 });
     // A port already bound to a branch preview on this host is passed as taken.
     const other = upsertBranchPreview(app, projectId, "feat/other");
     const holder = app.db
@@ -149,8 +175,6 @@ describe("branch previews on a remote host (#3428)", () => {
       .returning()
       .get();
     bindBranchPreview(app, other.slug, { sessionId: holder.id, upstreamPort: 40001 });
-    scriptAgent(41234);
-    const create = fakeCreate(hostId);
 
     const res = await start(projectId);
 
@@ -164,7 +188,7 @@ describe("branch previews on a remote host (#3428)", () => {
       path.basename(dockPreviewWorktreePath(REMOTE_CWD, "feat/x")),
     ]);
     expect([...(calls("config.allocatePreviewPort")[0].args[0] as Set<number>)]).toContain(40001);
-    const params = create.mock.calls[0][1];
+    const params = create!.mock.calls[0][1];
     expect(params.target).toBeUndefined();
     expect(params).toMatchObject({
       projectId,
@@ -183,8 +207,7 @@ describe("branch previews on a remote host (#3428)", () => {
   // reserved-env-key check included); only the agent is scripted, so the
   // spawn the agent receives is what a real one would get.
   it("starts the preview through the real session create, the agent spawning it with PORT", async () => {
-    const { projectId } = await remoteProject();
-    scriptAgent(41235);
+    const { projectId } = await ready({ port: 41235, create: false });
     agent.scripted["git.checkoutBranchWorktree"] = (_cwd: unknown, branch: unknown) => ({
       worktreePath: `${REMOTE_CWD}/.mullion-worktrees/${nameOfBranch(String(branch))}`,
       branch,
@@ -210,19 +233,15 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("fast-forwards a PR's head branch on the agent", async () => {
-    const { projectId, hostId } = await remoteProject();
-    scriptAgent();
-    fakeCreate(hostId);
+    const { projectId } = await ready();
     const { getOrCreateBranchPreview } = await import("../../src/services/branch-preview.js");
     await getOrCreateBranchPreview(app, projectId, "feat/pr", { fastForward: true });
     expect(calls("git.ensureBranch").map((c) => c.args[2])).toEqual([{ fastForward: true }, {}]);
   });
 
   it("refuses a branch the agent's checkout and origin don't have", async () => {
-    const { projectId, hostId } = await remoteProject();
-    scriptAgent();
+    const { projectId, create } = await ready();
     agent.scripted["git.ensureBranch"] = () => false;
-    const create = fakeCreate(hostId);
     const res = await start(projectId, "feat/nowhere");
     expect(res.statusCode).toBe(404);
     expect(res.json()).toMatchObject({ code: "unknown_branch" });
@@ -230,10 +249,8 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("answers an unreachable host as host_unavailable, never as an unknown branch", async () => {
-    const { projectId, hostId } = await remoteProject();
-    scriptAgent();
+    const { projectId, create } = await ready();
     delete agent.scripted["git.ensureBranch"];
-    const create = fakeCreate(hostId);
     const res = await start(projectId);
     expect(res.statusCode).toBe(503);
     expect(res.json()).toMatchObject({ code: "host_unavailable" });
@@ -241,12 +258,10 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("answers an agent without the routes as host_unsupported, with the update hint", async () => {
-    const { projectId, hostId } = await remoteProject();
-    scriptAgent();
+    const { projectId, hostId } = await ready();
     agent.scripted["git.ensureBranch"] = () => {
       throw new HostRequestError(hostId, 404, "Not Found");
     };
-    fakeCreate(hostId);
     const res = await start(projectId);
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "host_unsupported" });
@@ -254,12 +269,10 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("answers an agent that rejects the request as host_refused, not as a retryable outage", async () => {
-    const { projectId, hostId } = await remoteProject();
-    scriptAgent();
+    const { projectId, hostId } = await ready();
     agent.scripted["git.ensureBranch"] = () => {
       throw new HostRequestError(hostId, 400, "cwd must be within this agent's PROJECTS_ROOTS");
     };
-    fakeCreate(hostId);
     const res = await start(projectId);
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "host_refused" });
@@ -267,8 +280,7 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("says why the session could not start on the project's host", async () => {
-    const { projectId } = await remoteProject();
-    scriptAgent();
+    const { projectId } = await ready({ create: false });
     vi.spyOn(lifecycle, "createSessionRecord").mockResolvedValue({
       ok: false,
       reason: "spawn-failed",
@@ -281,29 +293,14 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("works for a remote project whose cwd is stored as ~/…", async () => {
-    const { projectId, hostId } = await remoteProject();
+    const { projectId, hostId, create } = await ready();
     app.db.update(projects).set({ cwd: "~/code/repo" }).where(eq(projects.id, projectId)).run();
     const agentPath = `/home/agent/code/repo/.mullion-worktrees/${path.basename(
       dockPreviewWorktreePath("~/code/repo", "feat/x"),
     )}`;
     // A live session the agent recorded at its own expanded path refuses ...
-    const live = app.db
-      .insert(sessions)
-      .values({
-        projectId,
-        command: "vite",
-        kind: "dock",
-        cwd: agentPath,
-        hostId,
-        status: "active",
-      })
-      .returning()
-      .get();
-    vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
-      liveness: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, "alive"])),
-    } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
-    scriptAgent();
-    const create = fakeCreate(hostId);
+    const live = dockSession(projectId, agentPath, hostId);
+    livenessAll("alive");
     expect((await start(projectId)).json()).toMatchObject({ code: "worktree_busy" });
     expect(create).not.toHaveBeenCalled();
     // ... and once it is gone the preview starts, the agent naming the path.
@@ -314,12 +311,10 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("answers an agent rejecting the dock read (cwd outside its roots) as host_refused", async () => {
-    const { projectId, hostId } = await remoteProject();
-    scriptAgent();
+    const { projectId, hostId } = await ready();
     agent.scripted["config.dock"] = () => {
       throw new HostRequestError(hostId, 400, "cwd must be within this agent's PROJECTS_ROOTS");
     };
-    fakeCreate(hostId);
     const res = await start(projectId);
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "host_refused" });
@@ -328,24 +323,10 @@ describe("branch previews on a remote host (#3428)", () => {
 
   /** A live session at `sessionCwd` on the host, for a project whose cwd is `projectCwd`. */
   async function occupied(projectCwd: string, sessionCwd: string) {
-    const { projectId, hostId } = await remoteProject();
+    const { projectId, hostId } = await ready();
     app.db.update(projects).set({ cwd: projectCwd }).where(eq(projects.id, projectId)).run();
-    app.db
-      .insert(sessions)
-      .values({
-        projectId,
-        command: "vite",
-        kind: "dock",
-        cwd: sessionCwd,
-        hostId,
-        status: "active",
-      })
-      .run();
-    vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
-      liveness: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, "alive"])),
-    } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
-    scriptAgent();
-    fakeCreate(hostId);
+    dockSession(projectId, sessionCwd, hostId);
+    livenessAll("alive");
     return (await start(projectId)).json() as { code?: string; branch?: string };
   }
   const nameOf = (branch: string) => path.basename(dockPreviewWorktreePath("/x", branch));
@@ -385,8 +366,7 @@ describe("branch previews on a remote host (#3428)", () => {
       app.inject({ method: "GET", url: `/api/projects/${projectId}/dock/controls` });
 
     it("lists the agent's configured controls", async () => {
-      const { projectId } = await remoteProject();
-      scriptAgent();
+      const { projectId } = await ready({ create: false });
       const res = await list(projectId);
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual([
@@ -395,8 +375,7 @@ describe("branch previews on a remote host (#3428)", () => {
     });
 
     it("keeps an outage a 503, but tells a rejecting or outdated agent apart", async () => {
-      const { projectId, hostId } = await remoteProject();
-      scriptAgent();
+      const { projectId, hostId } = await ready({ create: false });
       delete agent.scripted["config.dock"];
       const down = await list(projectId);
       expect(down.statusCode).toBe(503);
@@ -421,15 +400,13 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("does not hand two concurrent creates on one host the same port", async () => {
-    const { projectId, hostId } = await remoteProject();
-    scriptAgent();
+    const { projectId } = await ready();
     // The agent's allocator: the lowest of two ports not in `taken`, answered
     // after a delay, as a round trip would.
     agent.scripted["config.allocatePreviewPort"] = async (taken: unknown) => {
       await new Promise((r) => setTimeout(r, 20));
       return [43000, 43001].find((p) => !(taken as Set<number>).has(p)) ?? null;
     };
-    fakeCreate(hostId);
     const [a, b] = await Promise.all([start(projectId, "feat/a"), start(projectId, "feat/b")]);
     expect([a.statusCode, b.statusCode]).toEqual([201, 201]);
     expect(new Set([a.json().upstreamPort, b.json().upstreamPort])).toEqual(
@@ -438,10 +415,8 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("answers an unreadable dock config as host_unavailable", async () => {
-    const { projectId, hostId } = await remoteProject();
-    scriptAgent();
+    const { projectId } = await ready();
     delete agent.scripted["config.dock"];
-    fakeCreate(hostId);
     const res = await start(projectId);
     expect(res.statusCode).toBe(503);
     expect(res.json()).toMatchObject({ code: "host_unavailable" });
@@ -449,10 +424,8 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("refuses when the agent has no free port, or can't be asked for one", async () => {
-    const { projectId, hostId } = await remoteProject();
-    scriptAgent();
+    const { projectId, create } = await ready();
     agent.scripted["config.allocatePreviewPort"] = () => null;
-    const create = fakeCreate(hostId);
     expect((await start(projectId)).json()).toMatchObject({ code: "start_failed" });
     delete agent.scripted["config.allocatePreviewPort"];
     expect((await start(projectId)).json()).toMatchObject({ code: "host_unavailable" });
@@ -461,28 +434,18 @@ describe("branch previews on a remote host (#3428)", () => {
 
   describe("a leftover preview worktree on the agent", () => {
     it("is cleared there and its browsers released when no live session runs in it", async () => {
-      const { projectId, hostId } = await remoteProject();
+      const { projectId, hostId } = await ready();
       const wt = dockPreviewWorktreePath(REMOTE_CWD, "feat/x");
-      app.db
-        .insert(sessions)
-        .values({ projectId, command: "vite", kind: "dock", cwd: wt, hostId, status: "active" })
-        .run();
-      vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
-        liveness: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, "dead"])),
-      } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
+      dockSession(projectId, wt, hostId);
+      livenessAll("dead");
       const release = vi.spyOn(sessionBrowsers, "closeCheckoutBrowsers").mockResolvedValue();
-      scriptAgent();
       agent.scripted["git.clearStalePreviewWorktree"] = () => ({
         outcome: "removed",
         worktreePath: wt,
       });
       const lifecycleWorktree = await import("../../src/services/git-worktree.js");
       // A dead session's tracked entry for the path goes too.
-      const deadTracked = app.db
-        .insert(sessions)
-        .values({ projectId, command: "vite", kind: "dock", cwd: wt, hostId, status: "exited" })
-        .returning()
-        .get();
+      const deadTracked = dockSession(projectId, wt, hostId, "exited");
       lifecycleWorktree.trackPreviewWorktree(deadTracked.id, {
         worktreePath: wt,
         branch: "feat/x",
@@ -490,24 +453,16 @@ describe("branch previews on a remote host (#3428)", () => {
         parentCwd: REMOTE_CWD,
         projectId,
       } as never);
-      fakeCreate(hostId);
       expect((await start(projectId)).statusCode).toBe(201);
       expect(release.mock.calls.map((c) => c.slice(1))).toEqual([[projectId, hostId, wt]]);
       expect(lifecycleWorktree.getPreviewWorktree(deadTracked.id)).toBeUndefined();
     });
 
     it("is refused, and not touched, while a live session runs in it", async () => {
-      const { projectId, hostId } = await remoteProject();
+      const { projectId, hostId, create } = await ready();
       const wt = dockPreviewWorktreePath(REMOTE_CWD, "feat/x");
-      app.db
-        .insert(sessions)
-        .values({ projectId, command: "vite", kind: "dock", cwd: wt, hostId, status: "active" })
-        .run();
-      vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
-        liveness: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, "alive"])),
-      } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
-      scriptAgent();
-      const create = fakeCreate(hostId);
+      dockSession(projectId, wt, hostId);
+      livenessAll("alive");
       const res = await start(projectId);
       expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ code: "worktree_busy" });
@@ -516,42 +471,31 @@ describe("branch previews on a remote host (#3428)", () => {
     });
 
     it("is refused while a live session of ANOTHER project row on this checkout runs in it", async () => {
-      const { projectId, hostId } = await remoteProject();
+      const { projectId, hostId, create } = await ready();
       const [twin] = app.db
         .insert(projects)
         .values({ name: `twin-${projectId}`, cwd: REMOTE_CWD, hostId })
         .returning()
         .all();
       const wt = dockPreviewWorktreePath(REMOTE_CWD, "feat/x");
-      app.db
-        .insert(sessions)
-        .values({ projectId: twin.id, command: "vite", kind: "dock", cwd: wt, status: "active" })
-        .run();
-      vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
-        liveness: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, "alive"])),
-      } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
-      scriptAgent();
-      const create = fakeCreate(hostId);
+      dockSession(twin.id, wt);
+      livenessAll("alive");
       expect((await start(projectId)).json()).toMatchObject({ code: "worktree_busy" });
       expect(calls("git.clearStalePreviewWorktree")).toHaveLength(0);
       expect(create).not.toHaveBeenCalled();
     });
 
     it("is refused when the agent could not remove it", async () => {
-      const { projectId, hostId } = await remoteProject();
-      scriptAgent();
+      const { projectId, create } = await ready();
       agent.scripted["git.clearStalePreviewWorktree"] = () => ({ outcome: "not-removed" });
-      const create = fakeCreate(hostId);
       const res = await start(projectId);
       expect(res.json()).toMatchObject({ code: "worktree_busy" });
       expect(create).not.toHaveBeenCalled();
     });
 
     it("maps the agent's invalid-path outcome (a 200) to an invalid branch", async () => {
-      const { projectId, hostId } = await remoteProject();
-      scriptAgent();
+      const { projectId } = await ready();
       agent.scripted["git.clearStalePreviewWorktree"] = () => ({ outcome: "invalid-path" });
-      fakeCreate(hostId);
       const res = await start(projectId);
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({ code: "invalid_branch" });
@@ -559,9 +503,7 @@ describe("branch previews on a remote host (#3428)", () => {
   });
 
   it("binds the preview row to the remote session and port", async () => {
-    const { projectId, hostId } = await remoteProject();
-    scriptAgent(42000);
-    fakeCreate(hostId);
+    const { projectId, hostId } = await ready({ port: 42000 });
     const res = await start(projectId, "feat/bound");
     const [row] = app.db.select().from(previews).where(eq(previews.slug, res.json().slug)).all();
     expect(row.upstreamPort).toBe(42000);

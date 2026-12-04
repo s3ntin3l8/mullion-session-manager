@@ -8,12 +8,10 @@ import {
   GetTaskResultV2Schema,
 } from "@modelcontextprotocol/ext-tasks/core/v2";
 import {
-  ResponseReader,
   SERVER_PATH,
   fakeControlSocket,
-  send,
+  openServer,
   serverEnv,
-  spawnServer,
 } from "../helpers/mcp-server-process.js";
 
 // Issue #3640 — the server speaks MCP 2026-07-28 next to 2025-11-25, from one
@@ -34,23 +32,6 @@ function meta(capabilities: object = {}) {
   };
 }
 
-/** A reply as these tests read it: every field a test touches is declared, and
- * the ones only some results carry are typed as present for brevity. */
-type Reply = {
-  id: number;
-  result?: {
-    resultType?: string;
-    isError?: boolean;
-    instructions?: string;
-    tools: Array<{ name: string }>;
-    content: Array<{ text: string }>;
-    inputRequests: Record<string, { method: string; params: { message: string } }>;
-    requestState?: string;
-    _meta?: Record<string, unknown>;
-  };
-  error?: { code: number; message: string; data?: unknown };
-};
-
 describe("mcp/server.mjs, MCP 2026-07-28 (issue #3640)", () => {
   let child: ChildProcessWithoutNullStreams | null = null;
   afterEach(() => {
@@ -59,21 +40,9 @@ describe("mcp/server.mjs, MCP 2026-07-28 (issue #3640)", () => {
   });
 
   function open(env: NodeJS.ProcessEnv = {}) {
-    child = spawnServer(env);
-    const reader = new ResponseReader(child);
-    const proc = child;
-    let nextId = 1;
-    return {
-      /** Sends a request and waits for its reply. */
-      async call(method: string, params?: unknown): Promise<Reply> {
-        const id = nextId++;
-        send(proc, { jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
-        return (await reader.waitForId(id)) as Reply;
-      },
-      notify(method: string, params: unknown = {}) {
-        send(proc, { jsonrpc: "2.0", method, params });
-      },
-    };
+    const server = openServer(env);
+    child = server.child;
+    return server;
   }
 
   describe("server/discover", () => {
@@ -386,21 +355,13 @@ describe("mcp/server.mjs, the tasks extension (issue #3641)", () => {
 
   async function open(hold: string[] = ["sessions.wait"]) {
     control = await fakeControlSocket(hold);
-    child = spawnServer({
+    const server = openServer<TaskReply>({
       MULLION_SOCKET_PATH: control.sock,
       MULLION_HOOK_TOKEN: "t",
       MULLION_MCP_HOST: "claude-code",
     });
-    const reader = new ResponseReader(child);
-    const proc = child;
-    let nextId = 1;
-    return {
-      async call(method: string, params?: unknown): Promise<TaskReply> {
-        const id = nextId++;
-        send(proc, { jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
-        return (await reader.waitForId(id)) as TaskReply;
-      },
-    };
+    child = server.child;
+    return server;
   }
 
   const waitCall = (capabilities: object = TASKS) => ({

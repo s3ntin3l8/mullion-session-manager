@@ -98,6 +98,48 @@ export function spawnServer(env: NodeJS.ProcessEnv = {}): ChildProcessWithoutNul
   });
 }
 
+/** A reply as the server tests read it: every field a test touches is
+ * declared, and the ones only some results carry are typed as present for
+ * brevity — so `tools`, `content` and `inputRequests` typecheck on any reply,
+ * whether or not that kind of result actually carries them. */
+export type McpReply = {
+  id: number;
+  result?: {
+    resultType?: string;
+    isError?: boolean;
+    instructions?: string;
+    tools: Array<{ name: string; description: string }>;
+    content: Array<{ type: string; text: string; mimeType?: string; data?: string }>;
+    inputRequests: Record<string, { method: string; params: { message: string } }>;
+    requestState?: string;
+    _meta?: Record<string, unknown>;
+  };
+  error?: { code: number; message: string; data?: unknown };
+};
+
+/**
+ * Spawns the real server.mjs (see spawnServer) with a client for it: `call`
+ * sends a request, numbering ids up from 1, and waits for its reply (typed
+ * as `R`); `notify` sends a notification.
+ */
+export function openServer<R = McpReply>(env: NodeJS.ProcessEnv = {}) {
+  const child = spawnServer(env);
+  const reader = new ResponseReader(child);
+  let nextId = 1;
+  return {
+    child,
+    reader,
+    async call(method: string, params?: unknown): Promise<R> {
+      const id = nextId++;
+      send(child, { jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
+      return (await reader.waitForId(id)) as R;
+    },
+    notify(method: string, params: unknown = {}) {
+      send(child, { jsonrpc: "2.0", method, params });
+    },
+  };
+}
+
 /** An op the fake control socket holds open until the test answers it. */
 export interface HeldOp {
   op: string;

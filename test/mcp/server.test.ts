@@ -4,8 +4,14 @@ import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ResponseReader, send, spawnServer } from "../helpers/mcp-server-process.js";
+import { fakeControlSocket, openServer, send } from "../helpers/mcp-server-process.js";
 import { TOOLS } from "../../src/mcp/tools.mjs";
+
+const INITIALIZE = {
+  protocolVersion: "2025-11-25",
+  capabilities: {},
+  clientInfo: { name: "t", version: "1" },
+};
 
 // Issue #271 — integration test for the real server.mjs subprocess entry
 // point (the thin JSON-RPC/stdio shim that tools.test.ts/client.test.ts
@@ -26,21 +32,15 @@ describe("mcp/server.mjs (issue #271)", () => {
     child = null;
   });
 
-  it("responds to initialize with protocolVersion, tools capability, and serverInfo", async () => {
-    child = spawnServer();
-    const reader = new ResponseReader(child);
-    send(child, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-11-25",
-        capabilities: {},
-        clientInfo: { name: "t", version: "1" },
-      },
-    });
+  function open(env: NodeJS.ProcessEnv = {}) {
+    const server = openServer(env);
+    child = server.child;
+    return server;
+  }
 
-    const response = await reader.waitForId(1);
+  it("responds to initialize with protocolVersion, tools capability, and serverInfo", async () => {
+    const server = open();
+    const response = await server.call("initialize", INITIALIZE);
     expect(response.result).toMatchObject({
       protocolVersion: "2025-11-25",
       capabilities: { tools: {} },
@@ -49,132 +49,69 @@ describe("mcp/server.mjs (issue #271)", () => {
   });
 
   it("omits instructions unless MULLION_BROWSER_ENABLED=1 (browser feature on)", async () => {
-    child = spawnServer({ MULLION_BROWSER_ENABLED: "" });
-    const reader = new ResponseReader(child);
-    send(child, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-11-25",
-        capabilities: {},
-        clientInfo: { name: "t", version: "1" },
-      },
-    });
-
-    const response = await reader.waitForId(1);
+    const server = open({ MULLION_BROWSER_ENABLED: "" });
+    const response = await server.call("initialize", INITIALIZE);
     expect(response.result).not.toHaveProperty("instructions");
   });
 
   it("returns short instructions that route project browser work to use_browser", async () => {
-    child = spawnServer({ MULLION_BROWSER_ENABLED: "1" });
-    const reader = new ResponseReader(child);
-    send(child, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-11-25",
-        capabilities: {},
-        clientInfo: { name: "t", version: "1" },
-      },
-    });
-
-    const { instructions } = (await reader.waitForId(1)).result as { instructions: string };
+    const server = open({ MULLION_BROWSER_ENABLED: "1" });
+    const instructions = (await server.call("initialize", INITIALIZE)).result!.instructions!;
     expect(instructions).toContain("use_browser");
     // These ride in context every turn — guard against quiet growth.
     expect(instructions.length).toBeLessThan(800);
   });
 
   it("sends no response to notifications/initialized (a notification, no id)", async () => {
-    child = spawnServer();
-    const reader = new ResponseReader(child);
-    send(child, { jsonrpc: "2.0", method: "notifications/initialized" });
+    const { child: proc, reader } = open();
+    send(proc, { jsonrpc: "2.0", method: "notifications/initialized" });
     // Confirm the server is still alive/responsive afterward instead — a
     // hung or crashed process would fail this follow-up call.
-    send(child, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+    send(proc, { jsonrpc: "2.0", id: 2, method: "tools/list" });
     const response = await reader.waitForId(2);
     expect(response.result).toBeDefined();
   });
 
   it("lists the full tool set via tools/list", async () => {
-    child = spawnServer();
-    const reader = new ResponseReader(child);
-    send(child, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const server = open();
 
-    const response = await reader.waitForId(1);
-    const tools = (response.result as { tools: Array<{ name: string }> }).tools;
+    const response = await server.call("tools/list");
+    const tools = response.result!.tools;
     // The order and the names themselves are pinned in tools.test.ts; this
     // proves the server advertises exactly the registry.
     expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t: { name: string }) => t.name));
   });
 
   it("tools/call for promote_to_worktree with no hook socket configured returns a declined, non-error result", async () => {
-    child = spawnServer();
-    const reader = new ResponseReader(child);
-    send(child, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "promote_to_worktree", arguments: { summary: "start work" } },
+    const server = open();
+    const response = await server.call("tools/call", {
+      name: "promote_to_worktree",
+      arguments: { summary: "start work" },
     });
-
-    const response = await reader.waitForId(1);
-    const result = response.result as {
-      content: Array<{ type: string; text: string }>;
-      isError: boolean;
-    };
+    const result = response.result!;
     expect(result.isError).toBe(false);
     expect(result.content[0].text).toContain("Declined");
   });
 
   it("use_device screenshot yields an image block plus a scale text block (issue #2884)", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-shot-"));
-    const sock = path.join(dir, "c.sock");
-    const requests: Array<{ op: string; body: Record<string, unknown> }> = [];
-    const srv = net.createServer((c) => {
-      let buf = "";
-      c.on("data", (d) => {
-        buf += d.toString();
-        let nl;
-        while ((nl = buf.indexOf("\n")) !== -1) {
-          const msg = JSON.parse(buf.slice(0, nl));
-          buf = buf.slice(nl + 1);
-          if (msg.op !== "device.action") continue;
-          requests.push(msg);
-          c.write(
-            `${JSON.stringify({
-              id: msg.id,
-              ok: true,
-              status: 200,
-              result: {
-                screenshot: "/9j/AAA=",
-                mimeType: "image/jpeg",
-                width: 672,
-                height: 1496,
-                nativeWidth: 1344,
-                nativeHeight: 2992,
-              },
-            })}\n`,
-          );
-        }
-      });
-    });
-    await new Promise<void>((r) => srv.listen(sock, r));
+    const control = await fakeControlSocket(["device.action"]);
     try {
-      child = spawnServer({ MULLION_SOCKET_PATH: sock, MULLION_HOOK_TOKEN: "t" });
-      const reader = new ResponseReader(child);
-      send(child, {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "use_device", arguments: { deviceId: "3", action: "screenshot" } },
+      const server = open({ MULLION_SOCKET_PATH: control.sock, MULLION_HOOK_TOKEN: "t" });
+      const reply = server.call("tools/call", {
+        name: "use_device",
+        arguments: { deviceId: "3", action: "screenshot" },
       });
-      const response = await reader.waitForId(1);
-      const result = response.result as {
-        content: Array<{ type: string; mimeType?: string; data?: string; text?: string }>;
-        isError: boolean;
-      };
+      const request = await control.nextHeld();
+      request.answer({
+        screenshot: "/9j/AAA=",
+        mimeType: "image/jpeg",
+        width: 672,
+        height: 1496,
+        nativeWidth: 1344,
+        nativeHeight: 2992,
+      });
+      const response = await reply;
+      const result = response.result!;
       expect(result.isError).toBe(false);
       expect(result.content[0]).toEqual({
         type: "image",
@@ -183,10 +120,9 @@ describe("mcp/server.mjs (issue #271)", () => {
       });
       expect(result.content[1].text).toContain("672x1496 of native 1344x2992");
       expect(result.content[1].text).toContain("multiply image coordinates by 2");
-      expect(requests[0].body).toMatchObject({ action: "screenshot", maxWidth: 720 });
+      expect(request.body).toMatchObject({ action: "screenshot", maxWidth: 720 });
     } finally {
-      srv.close();
-      fs.rmSync(dir, { recursive: true, force: true });
+      control.close();
     }
   });
 
@@ -220,19 +156,12 @@ describe("mcp/server.mjs (issue #271)", () => {
     });
     await new Promise<void>((r) => srv.listen(sock, r));
     try {
-      child = spawnServer({ MULLION_HOOK_SOCKET: sock, MULLION_HOOK_TOKEN: "t" });
-      const reader = new ResponseReader(child);
-      send(child, {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "browser_action", arguments: { action: "screenshot" } },
+      const server = open({ MULLION_HOOK_SOCKET: sock, MULLION_HOOK_TOKEN: "t" });
+      const response = await server.call("tools/call", {
+        name: "browser_action",
+        arguments: { action: "screenshot" },
       });
-      const response = await reader.waitForId(1);
-      const result = response.result as {
-        content: Array<{ type: string; mimeType?: string; data?: string; text?: string }>;
-        isError: boolean;
-      };
+      const result = response.result!;
       expect(result.isError).toBe(false);
       expect(result.content[0]).toEqual({ type: "image", mimeType: "image/png", data: png });
       expect(result.content[1].text).toContain("1x1 CSS pixels");
@@ -246,43 +175,32 @@ describe("mcp/server.mjs (issue #271)", () => {
   });
 
   it("tools/call for an unknown tool returns isError: true, not a protocol error", async () => {
-    child = spawnServer();
-    const reader = new ResponseReader(child);
-    send(child, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "no_such_tool", arguments: {} },
-    });
-
-    const response = await reader.waitForId(1);
-    const result = response.result as { content: Array<{ text: string }>; isError: boolean };
+    const server = open();
+    const response = await server.call("tools/call", { name: "no_such_tool", arguments: {} });
+    const result = response.result!;
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("no_such_tool");
   });
 
   it("responds with a JSON-RPC 'Method not found' error for an unsupported method", async () => {
-    child = spawnServer();
-    const reader = new ResponseReader(child);
-    send(child, { jsonrpc: "2.0", id: 1, method: "resources/list" });
+    const server = open();
 
-    const response = await reader.waitForId(1);
+    const response = await server.call("resources/list");
     expect(response.error).toMatchObject({ code: -32601 });
   });
 
   it("does not answer a client's response to a server request as an unknown method", async () => {
-    child = spawnServer();
-    const reader = new ResponseReader(child);
+    const { child: proc, reader } = open();
     const stdout: string[] = [];
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk.toString("utf8")));
+    proc.stdout.on("data", (chunk: Buffer) => stdout.push(chunk.toString("utf8")));
     // A response (id, no method) to a request this server never sent.
-    send(child, { jsonrpc: "2.0", id: 41, result: { action: "accept" } });
-    send(child, { jsonrpc: "2.0", id: 42, error: { code: -1, message: "x" } });
+    send(proc, { jsonrpc: "2.0", id: 41, result: { action: "accept" } });
+    send(proc, { jsonrpc: "2.0", id: 42, error: { code: -1, message: "x" } });
     // An id with neither a method nor a result/error is not a response: it
     // still gets an error reply.
-    send(child, { jsonrpc: "2.0", id: 43 });
+    send(proc, { jsonrpc: "2.0", id: 43 });
     expect((await reader.waitForId(43)).error).toBeDefined();
-    send(child, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    send(proc, { jsonrpc: "2.0", id: 1, method: "tools/list" });
     await reader.waitForId(1);
     const ids = stdout
       .join("")
@@ -293,12 +211,8 @@ describe("mcp/server.mjs (issue #271)", () => {
   });
 
   it("describes the wait tools for the launching CLI (MULLION_MCP_HOST)", async () => {
-    child = spawnServer({ MULLION_MCP_HOST: "claude-code" });
-    const reader = new ResponseReader(child);
-    send(child, { jsonrpc: "2.0", id: 1, method: "tools/list" });
-    const tools = (
-      (await reader.waitForId(1)).result as { tools: Array<{ name: string; description: string }> }
-    ).tools;
+    const server = open({ MULLION_MCP_HOST: "claude-code" });
+    const tools = (await server.call("tools/list")).result!.tools;
     const wait = tools.find((t) => t.name === "wait_for_session")!;
     expect(wait.description).toContain("moves to the background");
     // Every listed description is a plain string.
@@ -306,51 +220,32 @@ describe("mcp/server.mjs (issue #271)", () => {
   });
 
   it("notifications/cancelled aborts an in-flight wait: its socket closes and no reply is sent", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-cancel-"));
-    const sock = path.join(dir, "c.sock");
-    let waitSeen!: () => void;
-    const seen = new Promise<void>((r) => (waitSeen = r));
-    let waitClosed!: () => void;
-    const closed = new Promise<void>((r) => (waitClosed = r));
-    const srv = net.createServer((c) => {
-      let buf = "";
-      c.on("data", (d) => {
-        buf += d.toString();
-        let nl;
-        while ((nl = buf.indexOf("\n")) !== -1) {
-          const msg = JSON.parse(buf.slice(0, nl));
-          buf = buf.slice(nl + 1);
-          if (msg.op !== "sessions.wait") continue;
-          // Never answered: only the cancel can end this wait.
-          c.on("close", () => waitClosed());
-          waitSeen();
-        }
-      });
-    });
-    await new Promise<void>((r) => srv.listen(sock, r));
+    // `sessions.wait` is held, never answered: only the cancel can end it.
+    const control = await fakeControlSocket(["sessions.wait"]);
     try {
-      child = spawnServer({ MULLION_SOCKET_PATH: sock, MULLION_HOOK_TOKEN: "t" });
-      const reader = new ResponseReader(child);
-      send(child, {
+      const { child: proc, reader } = open({
+        MULLION_SOCKET_PATH: control.sock,
+        MULLION_HOOK_TOKEN: "t",
+      });
+      send(proc, {
         jsonrpc: "2.0",
         id: 7,
         method: "tools/call",
         params: { name: "wait_for_session", arguments: { sessionId: "3", timeoutSeconds: 600 } },
       });
-      await seen;
-      send(child, {
+      const wait = await control.nextHeld();
+      send(proc, {
         jsonrpc: "2.0",
         method: "notifications/cancelled",
         params: { requestId: 7, reason: "user stopped it" },
       });
-      await closed;
+      await wait.closed;
       // The server is still serving, and never answered the cancelled call.
-      send(child, { jsonrpc: "2.0", id: 8, method: "tools/list" });
+      send(proc, { jsonrpc: "2.0", id: 8, method: "tools/list" });
       await reader.waitForId(8);
       expect(reader.has(7)).toBe(false);
     } finally {
-      srv.close();
-      fs.rmSync(dir, { recursive: true, force: true });
+      control.close();
     }
   });
 
@@ -359,36 +254,14 @@ describe("mcp/server.mjs (issue #271)", () => {
   // control socket records which ops actually ran.
   describe("confirming a destructive tool with the human (elicitation)", () => {
     async function runKill(answer: (params: Record<string, unknown>) => unknown) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-confirm-"));
-      const sock = path.join(dir, "c.sock");
-      const ops: string[] = [];
-      const srv = net.createServer((c) => {
-        let buf = "";
-        c.on("data", (d) => {
-          buf += d.toString();
-          let nl;
-          while ((nl = buf.indexOf("\n")) !== -1) {
-            const msg = JSON.parse(buf.slice(0, nl));
-            buf = buf.slice(nl + 1);
-            if (typeof msg.op !== "string") continue; // the handshake line
-            ops.push(msg.op);
-            const result =
-              msg.op === "sessions.get"
-                ? { id: 5, name: "worker", status: "active" }
-                : { ok: true };
-            c.write(`${JSON.stringify({ id: msg.id, ok: true, status: 200, result })}\n`);
-          }
-        });
-      });
-      await new Promise<void>((r) => srv.listen(sock, r));
+      const control = await fakeControlSocket();
       try {
-        child = spawnServer({
-          MULLION_SOCKET_PATH: sock,
+        const server = open({
+          MULLION_SOCKET_PATH: control.sock,
           MULLION_HOOK_TOKEN: "t",
           MULLION_MCP_CONFIRM: "1",
         });
-        const reader = new ResponseReader(child);
-        const proc = child;
+        const proc = server.child;
         // Answer the server's elicitation request the moment it appears.
         const asked: Array<Record<string, unknown>> = [];
         let pending = "";
@@ -405,31 +278,19 @@ describe("mcp/server.mjs (issue #271)", () => {
             send(proc, { jsonrpc: "2.0", id: msg.id, result: answer(msg.params) });
           }
         });
-        send(proc, {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-11-25",
-            capabilities: { elicitation: { form: {} } },
-            clientInfo: { name: "t", version: "1" },
-          },
+        await server.call("initialize", {
+          ...INITIALIZE,
+          capabilities: { elicitation: { form: {} } },
         });
-        await reader.waitForId(1);
-        send(proc, {
-          jsonrpc: "2.0",
-          id: 2,
-          method: "tools/call",
-          params: { name: "kill_child_session", arguments: { sessionId: "5" } },
-        });
-        const response = (await reader.waitForId(2)).result as {
-          content: Array<{ text: string }>;
-          isError: boolean;
-        };
-        return { response, ops, asked };
+        const response = (
+          await server.call("tools/call", {
+            name: "kill_child_session",
+            arguments: { sessionId: "5" },
+          })
+        ).result!;
+        return { response, ops: control.ops, asked };
       } finally {
-        srv.close();
-        fs.rmSync(dir, { recursive: true, force: true });
+        control.close();
       }
     }
 
@@ -464,12 +325,9 @@ describe("mcp/server.mjs (issue #271)", () => {
   });
 
   it("ignores a malformed (non-JSON) line without crashing, and keeps responding to later requests", async () => {
-    child = spawnServer();
-    const reader = new ResponseReader(child);
-    child.stdin.write("not json at all\n");
-    send(child, { jsonrpc: "2.0", id: 1, method: "tools/list" });
-
-    const response = await reader.waitForId(1);
+    const server = open();
+    server.child.stdin.write("not json at all\n");
+    const response = await server.call("tools/list");
     expect(response.result).toBeDefined();
   });
 
@@ -479,27 +337,20 @@ describe("mcp/server.mjs (issue #271)", () => {
   // session: the server keeps serving, and every tool reports that it cannot
   // reach a Mullion session.
   it("stays alive and serving when it has no session credentials at all", async () => {
-    // spawnServer() strips every credential var, so this IS the fully
-    // credential-less case a personal mcode produces.
-    child = spawnServer();
-    const reader = new ResponseReader(child);
+    // open() spawns through spawnServer(), which strips every credential
+    // var, so this IS the fully credential-less case a personal mcode
+    // produces.
+    const server = open();
 
     // A tool call with no credentials comes back as a clean, tool-level
     // error — not a crash and not a protocol error.
-    send(child, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "list_sessions", arguments: {} },
-    });
-    const first = await reader.waitForId(1);
+    const first = await server.call("tools/call", { name: "list_sessions", arguments: {} });
     expect(first.result).toBeDefined();
-    expect((first.result as { isError: boolean }).isError).toBe(true);
+    expect(first.result!.isError).toBe(true);
 
     // ...and the server is still there afterwards, so the agent's session is
     // not left with a dead MCP server.
-    send(child, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-    const second = await reader.waitForId(2);
+    const second = await server.call("tools/list");
     expect(second.result).toBeDefined();
   });
 });

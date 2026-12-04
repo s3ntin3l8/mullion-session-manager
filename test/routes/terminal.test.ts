@@ -105,6 +105,9 @@ async function waitUntilReal(check: () => boolean, timeoutMs = 2000) {
   throw new Error("condition never became true");
 }
 
+const terminalUrl = (port: number, sessionId: number | string) =>
+  `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`;
+
 function waitForMessage(ws: WebSocket): Promise<MessageEvent> {
   return new Promise((resolve) => {
     ws.addEventListener("message", (event) => resolve(event), { once: true });
@@ -193,7 +196,7 @@ describe("terminal route (/ws/terminal)", () => {
   it("rejects an unknown sessionId before the WS upgrade completes", async () => {
     const { app, port } = await buildAndListen();
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/terminal?sessionId=999999&cols=80&rows=24`);
+    const ws = new WebSocket(terminalUrl(port, 999999));
     const outcome = await waitForOpenOrClose(ws);
     expect(outcome).toBe("close");
 
@@ -208,9 +211,7 @@ describe("terminal route (/ws/terminal)", () => {
     // its own — no API sets this directly, so write it straight to the DB.
     app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, sessionId)).run();
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     const outcome = await waitForOpenOrClose(ws);
     expect(outcome).toBe("close");
 
@@ -251,9 +252,7 @@ describe("terminal route (/ws/terminal)", () => {
     const remoteHostClient = await import("../../src/services/remote-host-client.js");
     const clientSpy = vi.spyOn(remoteHostClient, "getRemoteHostClient");
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     await waitForOpenOrClose(ws);
     // waitUntilReal(), not waitUntil(): the latter polls with setImmediate
     // and gives up after 50 fast tries, so it would flake the moment an
@@ -289,9 +288,7 @@ describe("terminal route (/ws/terminal)", () => {
       rawDb.pragma("foreign_keys = ON");
     }
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("socket never closed")), 2000);
       ws.addEventListener("close", () => {
@@ -314,9 +311,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { sessionId } = await createProjectAndSession(app);
     app.db.update(sessions).set({ env: "{not json" }).where(eq(sessions.id, sessionId)).run();
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     ws.binaryType = "arraybuffer";
     const messages = collectMessages(ws);
     await waitForOpenOrClose(ws);
@@ -334,9 +329,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId, pty } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     ws.binaryType = "arraybuffer";
     await waitForOpenOrClose(ws);
 
@@ -354,9 +347,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId, pty } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     ws.binaryType = "arraybuffer";
     const messages = collectMessages(ws);
     await waitForOpenOrClose(ws);
@@ -401,9 +392,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId, pty } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     ws.binaryType = "arraybuffer";
     const messages = collectMessages(ws);
     await waitForOpenOrClose(ws);
@@ -422,9 +411,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId, pty } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     await waitForOpenOrClose(ws);
 
     ws.send(JSON.stringify({ type: "resize", cols: 120, rows: 40 }));
@@ -449,9 +436,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     ws.binaryType = "arraybuffer";
     const messages = collectMessages(ws);
     await waitForOpenOrClose(ws);
@@ -480,9 +465,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId, pty } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     ws.binaryType = "arraybuffer";
     const messages = collectMessages(ws);
     await waitForOpenOrClose(ws);
@@ -516,9 +499,7 @@ describe("terminal route (/ws/terminal)", () => {
     session?.emitHookEvent({ kind: "tool_failure", tool: "Bash", error: "boom" });
     expect(session?.toInfo().errorState).toBe("tool_failure");
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     await waitForOpenOrClose(ws);
 
     ws.send(JSON.stringify({ type: "viewed" }));
@@ -539,9 +520,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId, pty } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     await waitForOpenOrClose(ws);
 
     ws.send(JSON.stringify({ type: "something-unknown" }));
@@ -571,9 +550,7 @@ describe("terminal route (/ws/terminal)", () => {
     // already alive (attachSocketToSession's `wasAlive` check), so any
     // resize() call the pty sees here can only come from that reattach path
     // requesting its own redraw, not from a genuine client-driven resize.
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     await waitForOpenOrClose(ws);
 
     await waitUntilReal(() => pty.resizeSpy.mock.calls.some(([, rows]) => rows === 12));
@@ -590,9 +567,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { sessionId, pty } = await createProjectAndSession(app);
     pty.emitData("existing output");
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     ws.binaryType = "arraybuffer";
     const messagePromise = waitForMessage(ws);
     await waitForOpenOrClose(ws);
@@ -613,9 +588,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { sessionId, pty } = await createProjectAndSession(app);
     pty.emitData("\x1b[?1003h\x1b[?1006hexisting output");
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     ws.binaryType = "arraybuffer";
     const messagePromise = waitForMessage(ws);
     await waitForOpenOrClose(ws);
@@ -638,9 +611,7 @@ describe("terminal route (/ws/terminal)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-    );
+    const ws = new WebSocket(terminalUrl(port, sessionId));
     await waitForOpenOrClose(ws);
     ws.close();
     await new Promise((resolve) => setImmediate(resolve));
@@ -689,140 +660,62 @@ describe("terminal route (/ws/terminal)", () => {
       });
     }
 
-    it("rejects a /ws/terminal upgrade with no credential once auth is enabled", async () => {
+    const bearer = { authorization: `Bearer ${TEST_TOKEN}` };
+    const cookie = () => `${SESSION_COOKIE_NAME}=${createSessionCookieValue(TEST_SECRET)}`;
+
+    // Finding AS1 (review follow-up), the two foreign/matching Origin rows: a
+    // WS upgrade is a GET on the wire, but unlike a plain fetch/XHR/navigation
+    // it isn't subject to the Same-Origin Policy or a CORS preflight — a
+    // same-site previewed page can open `new WebSocket(...)` directly with no
+    // forgeable header, and the Lax session cookie still attaches (same-site,
+    // not cross-site). That hands the page a live, interactive PTY, strictly
+    // worse than the POST routes src/plugins/auth.ts's Origin check already
+    // closes. This pins that the check now applies to the /ws/terminal
+    // upgrade too, even though its method is GET — see src/plugins/auth.ts's
+    // own doc comment.
+    //
+    // The last row is a sanity check alongside those two: the Origin gate
+    // only applies when a session *cookie* authenticated the request (see
+    // src/plugins/auth.ts's own doc comment on why Bearer is exempt) — a
+    // bearer-token upgrade with a foreign Origin must still succeed.
+    it.each<[string, (port: number) => Record<string, string> | undefined, "open" | "close"]>([
+      [
+        "rejects a /ws/terminal upgrade with no credential once auth is enabled",
+        () => undefined,
+        "close",
+      ],
+      [
+        "rejects a /ws/terminal upgrade with a wrong bearer token",
+        () => ({ authorization: "Bearer wrong-token" }),
+        "close",
+      ],
+      ["accepts a /ws/terminal upgrade with a valid bearer token", () => bearer, "open"],
+      [
+        "accepts a /ws/terminal upgrade with a valid session cookie (the login flow's own credential)",
+        () => ({ cookie: cookie() }),
+        "open",
+      ],
+      [
+        "rejects a /ws/terminal upgrade with a valid session cookie but a foreign Origin (finding AS1, WS upgrade)",
+        () => ({ cookie: cookie(), origin: "https://attacker.example.com" }),
+        "close",
+      ],
+      [
+        "accepts a /ws/terminal upgrade with a valid session cookie and a matching Origin",
+        (port) => ({ cookie: cookie(), origin: `http://127.0.0.1:${port}` }),
+        "open",
+      ],
+      [
+        "leaves a bearer-token-authenticated /ws/terminal upgrade unaffected by a foreign Origin",
+        () => ({ ...bearer, origin: "https://attacker.example.com" }),
+        "open",
+      ],
+    ])("%s", async (_title, headers, expected) => {
       const { app, port } = await buildAndListen();
-      const { sessionId } = await createProjectAndSession(app, {
-        authorization: `Bearer ${TEST_TOKEN}`,
-      });
+      const { sessionId } = await createProjectAndSession(app, bearer);
 
-      const ws = new NodeWebSocket(
-        `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-      );
-      expect(await waitForNodeWsOpenOrClose(ws)).toBe("close");
-
-      await app.close();
-    });
-
-    it("rejects a /ws/terminal upgrade with a wrong bearer token", async () => {
-      const { app, port } = await buildAndListen();
-      const { sessionId } = await createProjectAndSession(app, {
-        authorization: `Bearer ${TEST_TOKEN}`,
-      });
-
-      const ws = new NodeWebSocket(
-        `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-        { headers: { authorization: "Bearer wrong-token" } },
-      );
-      expect(await waitForNodeWsOpenOrClose(ws)).toBe("close");
-
-      await app.close();
-    });
-
-    it("accepts a /ws/terminal upgrade with a valid bearer token", async () => {
-      const { app, port } = await buildAndListen();
-      const { sessionId } = await createProjectAndSession(app, {
-        authorization: `Bearer ${TEST_TOKEN}`,
-      });
-
-      const ws = new NodeWebSocket(
-        `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-        { headers: { authorization: `Bearer ${TEST_TOKEN}` } },
-      );
-      expect(await waitForNodeWsOpenOrClose(ws)).toBe("open");
-
-      ws.close();
-      await app.close();
-    });
-
-    it("accepts a /ws/terminal upgrade with a valid session cookie (the login flow's own credential)", async () => {
-      const { app, port } = await buildAndListen();
-      const { sessionId } = await createProjectAndSession(app, {
-        authorization: `Bearer ${TEST_TOKEN}`,
-      });
-
-      const cookieValue = createSessionCookieValue(TEST_SECRET);
-      const ws = new NodeWebSocket(
-        `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-        { headers: { cookie: `${SESSION_COOKIE_NAME}=${cookieValue}` } },
-      );
-      expect(await waitForNodeWsOpenOrClose(ws)).toBe("open");
-
-      ws.close();
-      await app.close();
-    });
-
-    // Finding AS1 (review follow-up): a WS upgrade is a GET on the wire, but
-    // unlike a plain fetch/XHR/navigation it isn't subject to the
-    // Same-Origin Policy or a CORS preflight — a same-site previewed page
-    // can open `new WebSocket(...)` directly with no forgeable header, and
-    // the Lax session cookie still attaches (same-site, not cross-site).
-    // That hands the page a live, interactive PTY, strictly worse than the
-    // POST routes src/plugins/auth.ts's Origin check already closes. This
-    // pins that the check now applies to the /ws/terminal upgrade too, even
-    // though its method is GET — see src/plugins/auth.ts's own doc comment.
-    it("rejects a /ws/terminal upgrade with a valid session cookie but a foreign Origin (finding AS1, WS upgrade)", async () => {
-      const { app, port } = await buildAndListen();
-      const { sessionId } = await createProjectAndSession(app, {
-        authorization: `Bearer ${TEST_TOKEN}`,
-      });
-
-      const cookieValue = createSessionCookieValue(TEST_SECRET);
-      const ws = new NodeWebSocket(
-        `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-        {
-          headers: {
-            cookie: `${SESSION_COOKIE_NAME}=${cookieValue}`,
-            origin: "https://attacker.example.com",
-          },
-        },
-      );
-      expect(await waitForNodeWsOpenOrClose(ws)).toBe("close");
-
-      await app.close();
-    });
-
-    it("accepts a /ws/terminal upgrade with a valid session cookie and a matching Origin", async () => {
-      const { app, port } = await buildAndListen();
-      const { sessionId } = await createProjectAndSession(app, {
-        authorization: `Bearer ${TEST_TOKEN}`,
-      });
-
-      const cookieValue = createSessionCookieValue(TEST_SECRET);
-      const ws = new NodeWebSocket(
-        `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-        {
-          headers: {
-            cookie: `${SESSION_COOKIE_NAME}=${cookieValue}`,
-            origin: `http://127.0.0.1:${port}`,
-          },
-        },
-      );
-      expect(await waitForNodeWsOpenOrClose(ws)).toBe("open");
-
-      ws.close();
-      await app.close();
-    });
-
-    it("leaves a bearer-token-authenticated /ws/terminal upgrade unaffected by a foreign Origin", async () => {
-      // Sanity check alongside the two tests above: the Origin gate only
-      // applies when a session *cookie* authenticated the request (see
-      // src/plugins/auth.ts's own doc comment on why Bearer is exempt) — a
-      // bearer-token upgrade with a foreign Origin must still succeed.
-      const { app, port } = await buildAndListen();
-      const { sessionId } = await createProjectAndSession(app, {
-        authorization: `Bearer ${TEST_TOKEN}`,
-      });
-
-      const ws = new NodeWebSocket(
-        `ws://127.0.0.1:${port}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-        {
-          headers: {
-            authorization: `Bearer ${TEST_TOKEN}`,
-            origin: "https://attacker.example.com",
-          },
-        },
-      );
-      expect(await waitForNodeWsOpenOrClose(ws)).toBe("open");
+      const ws = new NodeWebSocket(terminalUrl(port, sessionId), { headers: headers(port) });
+      expect(await waitForNodeWsOpenOrClose(ws)).toBe(expected);
 
       ws.close();
       await app.close();
