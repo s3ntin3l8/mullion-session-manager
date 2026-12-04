@@ -1,9 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
+import type { FastifyInstance } from "fastify";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { closeDb } from "../../src/db/client.js";
 import { buildTestApp } from "../helpers/app.js";
+import { createPairedHost, deleteHost } from "../../src/services/host-registry.js";
+import { bindChannelHost, unbindChannelHost } from "../../src/services/agent-channel-tunnel.js";
+import { HostUnreachableError } from "../../src/services/remote-host-client.js";
 import type * as AgentDetectModule from "../../src/services/agent-detect.js";
 
 const tmpDb = path.join(os.tmpdir(), `bundle-sync-route-test-${process.pid}.db`);
@@ -46,44 +50,18 @@ vi.mock("../../src/services/agent-detect.js", async (importOriginal) => {
   const actual = await importOriginal<typeof AgentDetectModule>();
   return {
     ...actual,
-    getCachedAgents: vi.fn(async () => [
-      {
-        id: "agent:claude",
-        title: "claude",
-        command: "claude",
+    // claude, codex and agy are installed; opencode is not.
+    getCachedAgents: vi.fn(async () =>
+      ["claude", "codex", "agy", "opencode"].map((name) => ({
+        id: `agent:${name}`,
+        title: name,
+        command: name,
         kind: "agent",
-        available: true,
-        path: "/usr/bin/claude",
+        available: name !== "opencode",
+        path: name === "opencode" ? null : `/usr/bin/${name}`,
         emits: [],
-      },
-      {
-        id: "agent:codex",
-        title: "codex",
-        command: "codex",
-        kind: "agent",
-        available: true,
-        path: "/usr/bin/codex",
-        emits: [],
-      },
-      {
-        id: "agent:agy",
-        title: "agy",
-        command: "agy",
-        kind: "agent",
-        available: true,
-        path: "/usr/bin/agy",
-        emits: [],
-      },
-      {
-        id: "agent:opencode",
-        title: "opencode",
-        command: "opencode",
-        kind: "agent",
-        available: false,
-        path: null,
-        emits: [],
-      },
-    ]),
+      })),
+    ),
   };
 });
 
@@ -151,6 +129,41 @@ async function setInjectMullionBundle(
   });
   expect(res.statusCode).toBe(200);
 }
+
+// Hosts a test pairs are deleted (and unbound) after it: this suite's DB
+// (tmpDb, module scope) persists across every test in this file, so a row
+// left behind would leak into later tests' own fan-out expectations.
+const hostCleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const fn of hostCleanups.splice(0).reverse()) fn();
+});
+
+/** Pairs an agent host named `name`, with its outbound channel bound unless `bound` is false. */
+function pairHost(app: FastifyInstance, name: string, { bound = true } = {}): string {
+  const id = createPairedHost(app, { hostname: name, name }).hostId;
+  if (bound) bindChannelHost(app, id);
+  hostCleanups.push(() => {
+    unbindChannelHost(app, id);
+    deleteHost(app, id);
+  });
+  return id;
+}
+
+/** Every agent host answers removeAgentBundle with `result`; returns that mock. */
+function mockRemoveAgentBundle(result = { removed: 0, legacySwept: 0 }) {
+  const removeAgentBundle = vi.fn().mockResolvedValue(result);
+  mockGetRemoteHostClient.mockReturnValue({ config: { removeAgentBundle } });
+  return removeAgentBundle;
+}
+
+/** A remote host client whose removeAgentBundle rejects as unreachable. */
+const unreachableClient = (hostId: string) => ({
+  config: {
+    removeAgentBundle: vi
+      .fn()
+      .mockRejectedValue(new HostUnreachableError(hostId, new Error("timeout"))),
+  },
+});
 
 describe("GET /api/bundle-sync/status", () => {
   it("disabled: every CLI row reads 'disabled'", async () => {
@@ -279,42 +292,24 @@ describe("POST /api/bundle-sync/remove", () => {
     expect(res.json()).toEqual({ removed: 0, legacySwept: 0, settingDisabled: true });
   });
 
-  // Issue #1089 — the fan-out to every registered agent host. Each test
-  // deletes the host row it creates (host-registry.ts's deleteHost) — this
-  // suite's DB (tmpDb, module scope) persists across every test in this
-  // file, so a row left behind here would leak into later tests' own
-  // fan-out expectations (and, first-run, break "never dispatches to the
-  // local host" below if it happened to run after one of these).
+  // Issue #1089 — the fan-out to every registered agent host. Each test's
+  // hosts are deleted after it (pairHost), so none leak into a later test's
+  // expectations (first-run, "never dispatches to the local host" below).
   describe("fan-out to registered agent hosts", () => {
     it("calls removeAgentBundle on a registered agent host, and the primary's own removal still succeeds", async () => {
       const app = await buildTestApp();
-      const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-      const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
-      const host = {
-        id: createPairedHost(app, {
-          hostname: "agent-1",
-          name: "agent-1",
-        }).hostId,
-      };
-      bindChannelHost(app, host.id);
-      const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 2, legacySwept: 0 });
-      mockGetRemoteHostClient.mockReturnValue({
-        config: { removeAgentBundle: removeAgentBundleMock },
-      });
+      const hostId = pairHost(app, "agent-1");
+      const removeAgentBundleMock = mockRemoveAgentBundle({ removed: 2, legacySwept: 0 });
 
-      try {
-        const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
+      const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
 
-        expect(res.statusCode).toBe(200);
-        expect(res.json()).toEqual({ removed: 0, legacySwept: 0, settingDisabled: true });
-        // Not `toHaveBeenCalledWith(app, host.id)` — a deep-equal match
-        // against the full FastifyInstance (app) drags in live server/
-        // socket getters that throw outside a real listening request.
-        expect(mockGetRemoteHostClient).toHaveBeenCalledWith(expect.anything(), host.id);
-        expect(removeAgentBundleMock).toHaveBeenCalledWith(true);
-      } finally {
-        deleteHost(app, host.id);
-      }
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ removed: 0, legacySwept: 0, settingDisabled: true });
+      // Not `toHaveBeenCalledWith(app, hostId)` — a deep-equal match
+      // against the full FastifyInstance (app) drags in live server/
+      // socket getters that throw outside a real listening request.
+      expect(mockGetRemoteHostClient).toHaveBeenCalledWith(expect.anything(), hostId);
+      expect(removeAgentBundleMock).toHaveBeenCalledWith(true);
     });
 
     it("an unreachable agent host is logged and skipped — never blocks the primary's own removal", async () => {
@@ -323,39 +318,20 @@ describe("POST /api/bundle-sync/remove", () => {
       await setInjectMullionBundle(app, true);
       await app.inject({ method: "POST", url: "/api/bundle-sync/resync" });
 
-      const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-      const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
-      const host = {
-        id: createPairedHost(app, {
-          hostname: "unreachable-agent",
-          name: "unreachable-agent",
-        }).hostId,
-      };
-      bindChannelHost(app, host.id);
-      const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
-      mockGetRemoteHostClient.mockReturnValue({
-        config: {
-          removeAgentBundle: vi
-            .fn()
-            .mockRejectedValue(new HostUnreachableError(host.id, new Error("timeout"))),
-        },
-      });
+      const hostId = pairHost(app, "unreachable-agent");
+      mockGetRemoteHostClient.mockReturnValue(unreachableClient(hostId));
       const warnSpy = vi.spyOn(app.log, "warn");
 
-      try {
-        const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
+      const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
 
-        expect(res.statusCode).toBe(200);
-        const body = res.json();
-        expect(body.settingDisabled).toBe(true);
-        expect(body.removed).toBeGreaterThan(0);
-        expect(warnSpy).toHaveBeenCalledWith(
-          expect.objectContaining({ hostId: host.id }),
-          expect.stringContaining("could not reach agent host"),
-        );
-      } finally {
-        deleteHost(app, host.id);
-      }
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.settingDisabled).toBe(true);
+      expect(body.removed).toBeGreaterThan(0);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ hostId }),
+        expect.stringContaining("could not reach agent host"),
+      );
     });
 
     it("never dispatches to the local host itself, only to remote registered agent hosts", async () => {
@@ -371,95 +347,47 @@ describe("POST /api/bundle-sync/remove", () => {
     // nothing to reach is skipped.
     it("sweeps an outbound-only host whose channel is bound but currently disconnected", async () => {
       const app = await buildTestApp();
-      const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-      const { bindChannelHost, unbindChannelHost } =
-        await import("../../src/services/agent-channel-tunnel.js");
-      const host = {
-        id: createPairedHost(app, { hostname: "outbound-only", name: "outbound-only" }).hostId,
-      };
-      expect(app.agentChannels.has(host.id)).toBe(false);
-      bindChannelHost(app, host.id);
-      const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 1, legacySwept: 0 });
-      mockGetRemoteHostClient.mockReturnValue({
-        config: { removeAgentBundle: removeAgentBundleMock },
-      });
+      const hostId = pairHost(app, "outbound-only", { bound: false });
+      expect(app.agentChannels.has(hostId)).toBe(false);
+      bindChannelHost(app, hostId);
+      const removeAgentBundleMock = mockRemoveAgentBundle({ removed: 1, legacySwept: 0 });
 
-      try {
-        const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
-        expect(res.statusCode).toBe(200);
-        expect(removeAgentBundleMock).toHaveBeenCalledWith(true);
-      } finally {
-        unbindChannelHost(app, host.id);
-        deleteHost(app, host.id);
-      }
+      const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
+      expect(res.statusCode).toBe(200);
+      expect(removeAgentBundleMock).toHaveBeenCalledWith(true);
     });
 
     it("skips a host with no address and no channel, bound or connected", async () => {
       const app = await buildTestApp();
-      const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-      const host = {
-        id: createPairedHost(app, { hostname: "nothing-to-reach", name: "nothing-to-reach" })
-          .hostId,
-      };
+      pairHost(app, "nothing-to-reach", { bound: false });
       mockGetRemoteHostClient.mockReturnValue({ config: { removeAgentBundle: vi.fn() } });
 
-      try {
-        const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
-        expect(res.statusCode).toBe(200);
-        expect(mockGetRemoteHostClient).not.toHaveBeenCalled();
-      } finally {
-        deleteHost(app, host.id);
-      }
+      const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
+      expect(res.statusCode).toBe(200);
+      expect(mockGetRemoteHostClient).not.toHaveBeenCalled();
     });
 
     it("with TWO registered agent hosts, one unreachable does not prevent the other from being dispatched to", async () => {
       const app = await buildTestApp();
-      const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-      const badHost = {
-        id: createPairedHost(app, {
-          hostname: "bad-agent",
-          name: "bad-agent",
-        }).hostId,
-      };
-      const goodHost = {
-        id: createPairedHost(app, {
-          hostname: "good-agent",
-          name: "good-agent",
-        }).hostId,
-      };
-      const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
+      const badHostId = pairHost(app, "bad-agent");
+      const goodHostId = pairHost(app, "good-agent");
       const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 1, legacySwept: 0 });
-      const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
-      bindChannelHost(app, badHost.id);
-      bindChannelHost(app, goodHost.id);
-      mockGetRemoteHostClient.mockImplementation((_app: unknown, hostId: string) => {
-        if (hostId === badHost.id) {
-          return {
-            config: {
-              removeAgentBundle: vi
-                .fn()
-                .mockRejectedValue(new HostUnreachableError(badHost.id, new Error("timeout"))),
-            },
-          };
-        }
-        return { config: { removeAgentBundle: removeAgentBundleMock } };
-      });
+      mockGetRemoteHostClient.mockImplementation((_app: unknown, hostId: string) =>
+        hostId === badHostId
+          ? unreachableClient(badHostId)
+          : { config: { removeAgentBundle: removeAgentBundleMock } },
+      );
 
-      try {
-        const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
+      const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
 
-        expect(res.statusCode).toBe(200);
-        expect(res.json().settingDisabled).toBe(true);
-        // The unreachable host doesn't short-circuit the Promise.all — the
-        // reachable one is still dispatched to, proving multi-host
-        // isolation rather than just single-host best-effort.
-        expect(removeAgentBundleMock).toHaveBeenCalledWith(true);
-        expect(mockGetRemoteHostClient).toHaveBeenCalledWith(expect.anything(), badHost.id);
-        expect(mockGetRemoteHostClient).toHaveBeenCalledWith(expect.anything(), goodHost.id);
-      } finally {
-        deleteHost(app, badHost.id);
-        deleteHost(app, goodHost.id);
-      }
+      expect(res.statusCode).toBe(200);
+      expect(res.json().settingDisabled).toBe(true);
+      // The unreachable host doesn't short-circuit the Promise.all — the
+      // reachable one is still dispatched to, proving multi-host
+      // isolation rather than just single-host best-effort.
+      expect(removeAgentBundleMock).toHaveBeenCalledWith(true);
+      expect(mockGetRemoteHostClient).toHaveBeenCalledWith(expect.anything(), badHostId);
+      expect(mockGetRemoteHostClient).toHaveBeenCalledWith(expect.anything(), goodHostId);
     });
   });
 });
@@ -482,197 +410,96 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
   it("calls removeAgentBundle(false) on a registered agent host", async () => {
     const app = await buildTestApp();
     await setInjectMullionBundle(app, false);
-    const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-    const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
-    const host = {
-      id: createPairedHost(app, {
-        hostname: "agent-1",
-        name: "agent-1",
-      }).hostId,
-    };
-    bindChannelHost(app, host.id);
-    const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
-    mockGetRemoteHostClient.mockReturnValue({
-      config: { removeAgentBundle: removeAgentBundleMock },
+    const hostId = pairHost(app, "agent-1");
+    const removeAgentBundleMock = mockRemoveAgentBundle();
+
+    await setInjectMullionBundle(app, true);
+
+    await vi.waitFor(() => {
+      expect(removeAgentBundleMock).toHaveBeenCalledWith(false);
     });
-
-    try {
-      await setInjectMullionBundle(app, true);
-
-      await vi.waitFor(() => {
-        expect(removeAgentBundleMock).toHaveBeenCalledWith(false);
-      });
-      expect(mockGetRemoteHostClient).toHaveBeenCalledWith(expect.anything(), host.id);
-    } finally {
-      deleteHost(app, host.id);
-    }
+    expect(mockGetRemoteHostClient).toHaveBeenCalledWith(expect.anything(), hostId);
   });
 
   it("re-enables on an outbound-only host whose channel is bound but disconnected, and skips an unreachable one", async () => {
     const app = await buildTestApp();
     await setInjectMullionBundle(app, false);
-    const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-    const { bindChannelHost, unbindChannelHost } =
-      await import("../../src/services/agent-channel-tunnel.js");
-    const outbound = {
-      id: createPairedHost(app, { hostname: "outbound-only", name: "outbound-only" }).hostId,
-    };
-    const nothing = {
-      id: createPairedHost(app, { hostname: "nothing-to-reach", name: "nothing-to-reach" }).hostId,
-    };
-    bindChannelHost(app, outbound.id);
-    const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
-    mockGetRemoteHostClient.mockReturnValue({
-      config: { removeAgentBundle: removeAgentBundleMock },
+    const outboundId = pairHost(app, "outbound-only");
+    const nothingId = pairHost(app, "nothing-to-reach", { bound: false });
+    const removeAgentBundleMock = mockRemoveAgentBundle();
+
+    await setInjectMullionBundle(app, true);
+
+    await vi.waitFor(() => {
+      expect(removeAgentBundleMock).toHaveBeenCalledWith(false);
     });
-
-    try {
-      await setInjectMullionBundle(app, true);
-
-      await vi.waitFor(() => {
-        expect(removeAgentBundleMock).toHaveBeenCalledWith(false);
-      });
-      expect(mockGetRemoteHostClient).toHaveBeenCalledWith(expect.anything(), outbound.id);
-      expect(mockGetRemoteHostClient).not.toHaveBeenCalledWith(expect.anything(), nothing.id);
-    } finally {
-      unbindChannelHost(app, outbound.id);
-      deleteHost(app, outbound.id);
-      deleteHost(app, nothing.id);
-    }
+    expect(mockGetRemoteHostClient).toHaveBeenCalledWith(expect.anything(), outboundId);
+    expect(mockGetRemoteHostClient).not.toHaveBeenCalledWith(expect.anything(), nothingId);
   });
 
   it("does not fire on a redundant true -> true re-write of the same field", async () => {
     const app = await buildTestApp();
     await setInjectMullionBundle(app, true);
-    const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-    const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
-    const host = {
-      id: createPairedHost(app, {
-        hostname: "agent-1",
-        name: "agent-1",
-      }).hostId,
-    };
-    bindChannelHost(app, host.id);
-    const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
-    mockGetRemoteHostClient.mockReturnValue({
-      config: { removeAgentBundle: removeAgentBundleMock },
-    });
+    pairHost(app, "agent-1");
+    const removeAgentBundleMock = mockRemoveAgentBundle();
 
-    try {
-      // injectMullionBundle is already true — re-sending the same value
-      // must not cross the false->true edge.
-      const res = await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { sessions: { injectMullionBundle: true } },
-      });
-      expect(res.statusCode).toBe(200);
+    // injectMullionBundle is already true — re-sending the same value
+    // must not cross the false->true edge.
+    await setInjectMullionBundle(app, true);
 
-      // Give any (wrongly) fired fan-out a tick to land before asserting
-      // its absence.
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(removeAgentBundleMock).not.toHaveBeenCalled();
-    } finally {
-      deleteHost(app, host.id);
-    }
+    // Give any (wrongly) fired fan-out a tick to land before asserting
+    // its absence.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(removeAgentBundleMock).not.toHaveBeenCalled();
   });
 
   it("does not fire on an unrelated settings field patch while injectMullionBundle stays true", async () => {
     const app = await buildTestApp();
     await setInjectMullionBundle(app, true);
-    const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-    const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
-    const host = {
-      id: createPairedHost(app, {
-        hostname: "agent-1",
-        name: "agent-1",
-      }).hostId,
-    };
-    bindChannelHost(app, host.id);
-    const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
-    mockGetRemoteHostClient.mockReturnValue({
-      config: { removeAgentBundle: removeAgentBundleMock },
+    pairHost(app, "agent-1");
+    const removeAgentBundleMock = mockRemoveAgentBundle();
+
+    // injectMullionBundle is untouched by this patch — a bare
+    // `if (next.injectMullionBundle)` check (rather than the actual
+    // false->true edge check) would wrongly fire on this.
+    const res = await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { sessions: { reconcileIntervalSeconds: 45 } },
     });
+    expect(res.statusCode).toBe(200);
 
-    try {
-      // injectMullionBundle is untouched by this patch — a bare
-      // `if (next.injectMullionBundle)` check (rather than the actual
-      // false->true edge check) would wrongly fire on this.
-      const res = await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { sessions: { reconcileIntervalSeconds: 45 } },
-      });
-      expect(res.statusCode).toBe(200);
-
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(removeAgentBundleMock).not.toHaveBeenCalled();
-    } finally {
-      deleteHost(app, host.id);
-    }
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(removeAgentBundleMock).not.toHaveBeenCalled();
   });
 
   it("does not fire on the /remove route's own true -> false write", async () => {
     const app = await buildTestApp();
     await setInjectMullionBundle(app, true);
-    const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-    const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
-    const host = {
-      id: createPairedHost(app, {
-        hostname: "agent-1",
-        name: "agent-1",
-      }).hostId,
-    };
-    bindChannelHost(app, host.id);
-    const removeAgentBundleMock = vi.fn().mockResolvedValue({ removed: 0, legacySwept: 0 });
-    mockGetRemoteHostClient.mockReturnValue({
-      config: { removeAgentBundle: removeAgentBundleMock },
-    });
+    pairHost(app, "agent-1");
+    const removeAgentBundleMock = mockRemoveAgentBundle();
 
-    try {
-      const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
-      expect(res.statusCode).toBe(200);
+    const res = await app.inject({ method: "POST", url: "/api/bundle-sync/remove" });
+    expect(res.statusCode).toBe(200);
 
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(removeAgentBundleMock).not.toHaveBeenCalledWith(false);
-    } finally {
-      deleteHost(app, host.id);
-    }
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(removeAgentBundleMock).not.toHaveBeenCalledWith(false);
   });
 
   it("an unreachable agent host is logged and skipped", async () => {
     const app = await buildTestApp();
     await setInjectMullionBundle(app, false);
-    const { createPairedHost, deleteHost } = await import("../../src/services/host-registry.js");
-    const { bindChannelHost } = await import("../../src/services/agent-channel-tunnel.js");
-    const host = {
-      id: createPairedHost(app, {
-        hostname: "unreachable-agent",
-        name: "unreachable-agent",
-      }).hostId,
-    };
-    bindChannelHost(app, host.id);
-    const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
-    mockGetRemoteHostClient.mockReturnValue({
-      config: {
-        removeAgentBundle: vi
-          .fn()
-          .mockRejectedValue(new HostUnreachableError(host.id, new Error("timeout"))),
-      },
-    });
+    const hostId = pairHost(app, "unreachable-agent");
+    mockGetRemoteHostClient.mockReturnValue(unreachableClient(hostId));
     const warnSpy = vi.spyOn(app.log, "warn");
 
-    try {
-      await setInjectMullionBundle(app, true);
+    await setInjectMullionBundle(app, true);
 
-      await vi.waitFor(() => {
-        expect(warnSpy).toHaveBeenCalledWith(
-          expect.objectContaining({ hostId: host.id }),
-          expect.stringContaining("could not reach agent host to re-enable"),
-        );
-      });
-    } finally {
-      deleteHost(app, host.id);
-    }
+    await vi.waitFor(() => {
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ hostId }),
+        expect.stringContaining("could not reach agent host to re-enable"),
+      );
+    });
   });
 });

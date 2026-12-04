@@ -81,13 +81,6 @@
       "note": "564 test code lines across 1 suite against a 28-line component; #3734 tracks bringing this family back into balance."
     },
     {
-      "dir": "src/routes",
-      "stem": "bundle-sync",
-      "prodCode": 87,
-      "testCode": 561,
-      "note": "561 test code lines across 1 suite against a 87-line route module; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "src/services",
       "stem": "session-reconciler",
       "prodCode": 184,
