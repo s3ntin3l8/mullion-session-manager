@@ -813,17 +813,18 @@ describe("check-test-volume.mjs: the repository's own baseline", () => {
     );
     expect(reconciler).toBeDefined();
     // 18,541 test code lines against 2,572 production ones is the audit's
-    // 7.21×, measured by the same counter the audit used.
-    expect(reconciler.testCode).toBe(18541);
-    expect(reconciler.prodCode).toBe(2572);
+    // 7.21×, measured by the same counter the audit used. #3734 lowered the
+    // entry's numbers, so the audit's measurement lives on in its note.
+    expect(reconciler.note).toContain("18,541");
+    expect(reconciler.note).toContain("2,572");
+    expect(reconciler.note).toContain("7.21×");
 
+    // The audit's second row (8,712 test code lines against 1,998
+    // production ones, 4.36×) left the baseline when #3734 brought the
+    // pty-manager family back to or below the limit.
     const ptyManager = baseline.families.find(
       (family: BaselineEntry) => family.dir === "src/services" && family.stem === "pty-manager",
     );
-    expect(ptyManager).toBeDefined();
-    // The audit's second row: 8,712 test code lines against 1,998 production
-    // ones is 4.36×.
-    expect(ptyManager.testCode).toBe(8712);
-    expect(ptyManager.prodCode).toBe(1998);
+    expect(ptyManager).toBeUndefined();
   });
 });
