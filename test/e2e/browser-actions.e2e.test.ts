@@ -228,7 +228,7 @@ describe("browser automation — all 20 actions against a real page (issue #407)
   // for: the download event fires during `click` (the PRECEDING action),
   // not during this `download` call itself. Deliberately does NOT assert
   // the already-buffered (immediate) path here — that's covered by the
-  // mocked suite (test/routes/browser-automation.test.ts) — so this real
+  // mocked suite (test/routes/browser-automation-download.test.ts) — so this real
   // Chromium run exercises the actual wait-for-a-later-download race the
   // launch-time listener design exists to handle.
   it("download captures a real file download triggered by the preceding click, including base64 round-trip via --contents", async () => {

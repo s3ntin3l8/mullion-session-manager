@@ -107,7 +107,7 @@ export interface DockerFixtureState {
 export function mockDockerServiceDetect(state: () => DockerFixtureState) {
   return {
     getComposeServices: vi.fn(async () => state().discoveredServices),
-    // Read by the agent's /internal/docker-services (the round-trip test below).
+    // Read by the agent's /internal/docker-services (projects-docker.test.ts's round-trip test).
     isDockerComposeAvailable: vi.fn(async () => true),
     mapServicesToProject: vi.fn((services: FixtureService[], projectCwd: string) =>
       services.filter(
@@ -207,7 +207,7 @@ export function useProjectsDockerDb(slug: string): void {
 // file's own default cwd ("/home/user/sanctuary") is a fictional path that
 // matches fixtureService()'s default workingDir for the mocked
 // docker-service-detect module — it was never meant to exist on disk (this
-// file mocks that whole module, see the header comment), and POST
+// file mocks that whole module, see projects-docker.test.ts's header comment), and POST
 // /api/projects now requires a real, existing directory. Matches the
 // direct-insert precedent in webhooks.test.ts for the same reason.
 export function createProject(

@@ -169,29 +169,6 @@ describe("RemoteHostClient", () => {
     });
   });
 
-  it("resolves a remote project's github owner/repo via /internal/github-repo (issue #27)", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, { owner: "o", repo: "r" }));
-    await expect(client().git.githubRepo("/x/y")).resolves.toEqual({ owner: "o", repo: "r" });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://example.invalid:1234/internal/github-repo?cwd=%2Fx%2Fy",
-      expect.objectContaining({}),
-    );
-  });
-
-  it("resolves null when the agent finds no github.com remote", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, null));
-    await expect(client().git.githubRepo("/x/y")).resolves.toBeNull();
-  });
-
-  it("resolves a remote project's current branch via /internal/git-branch (issue #96)", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, "main"));
-    await expect(client().git.branch("/x/y")).resolves.toBe("main");
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://example.invalid:1234/internal/git-branch?cwd=%2Fx%2Fy",
-      expect.objectContaining({}),
-    );
-  });
-
   // Issue #1089 — the client half of the agent-side bundle-disabled query/
   // remove surface (agent-bundle-state.ts's getHostBundleDisabled/
   // removeHostBundle).
@@ -349,28 +326,6 @@ describe("RemoteHostClient", () => {
       await client().config.devServerPort(["1", "2"]);
       expect(lastCall()[0]).toBe(`${BASE}/internal/dev-server-port?sessionIds=1%2C2`);
     });
-  });
-
-  it("resolves a remote project's git status via /internal/git-status (issue #76)", async () => {
-    const status = {
-      branch: "main",
-      hash: "abc1234",
-      ahead: 0,
-      behind: 0,
-      files: [],
-      isClean: true,
-      hasConflicts: false,
-    };
-    // { isRepo, status } envelope, not a bare GitStatus — see
-    // /internal/git-status's own comment on why: it lets the primary tell
-    // "not a repo" apart from "repo exists but git status failed
-    // transiently" for a remote host too.
-    fetchMock.mockResolvedValue(jsonResponse(200, { isRepo: true, status }));
-    await expect(client().git.status("/x/y")).resolves.toEqual({ isRepo: true, status });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://example.invalid:1234/internal/git-status?cwd=%2Fx%2Fy",
-      expect.objectContaining({}),
-    );
   });
 
   it("PUTs the roots to /internal/projects-roots and returns the agent's fresh config (issue #1951)", async () => {

@@ -271,7 +271,7 @@ appends it as `?__mullion_preview=<token>`. On that first top-level load the pre
 proxy trades the token for its host-only preview cookie (302 + `Set-Cookie`, the token
 stripped from the redirect), and every later request in that Safari tab rides the
 cookie (`src/plugins/preview-proxy.ts`'s `evaluatePreviewAuth`, covered by
-`test/plugins/preview-proxy.test.ts`). As a top-level navigation the preview is the
+`test/plugins/preview-proxy-auth.test.ts`). As a top-level navigation the preview is the
 first party, so the cookie is stored whether it is the `Secure; SameSite=None;
 Partitioned` variant (https) or `SameSite=Lax` (http). The token is bound to that one preview and
 expires after 60 seconds, so a URL left in the simulator's history is useless once that minute has passed;

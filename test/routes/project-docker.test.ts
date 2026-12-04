@@ -18,7 +18,7 @@ function deferred<T>(): {
 // Issue #1182 — createKeyedLock is the actual mutex startStackSession
 // wraps its check-then-create in. Tested directly, with fully controlled
 // promises, rather than only through two racing `app.inject()` calls
-// (the "two CONCURRENT stack actions..." test above): the real race
+// (the "two CONCURRENT stack actions..." test in projects-docker-actions.test.ts): the real race
 // window this closes is a single-microtask-wide gap in a
 // synchronous-SQLite codebase, and Hermes review on PR #1182 found that
 // window doesn't reliably get hit by two HTTP-level requests under

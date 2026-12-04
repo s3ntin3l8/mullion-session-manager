@@ -120,7 +120,7 @@ jobs:
 
   # Advisory (#3089): `test-node` is pinned to ubuntu-24.04, where the bwrap
   # smoke probe reports unusable and the live-bwrap tests are skipped. This
-  # runs only scaffold-generate's tests on `ubuntu-latest` (26.04) so the live
+  # runs only scaffold-generate's live-bwrap suite on `ubuntu-latest` (26.04) so the live
   # block executes there. Not a required check. Once green, drop the pin above.
   scaffold-bwrap-latest:
     runs-on: ubuntu-latest
@@ -134,7 +134,7 @@ jobs:
           node-version: "26"
           cache: npm
       - run: npm ci
-      - run: npx vitest run test/services/scaffold-generate.test.ts
+      - run: npx vitest run test/services/scaffold-generate-sandbox-probe.test.ts
 
   test-frontend:
     permissions:

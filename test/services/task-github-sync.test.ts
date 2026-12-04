@@ -615,7 +615,7 @@ describe("task-github-sync", () => {
     // does. Spy-based rather than end-to-end (this file's own `project`
     // fixture points at a nonexistent cwd and no `sessions` rows exist) —
     // the route-level assertion that real sessions actually flip to
-    // "killed" lives in test/routes/webhooks.test.ts's
+    // "killed" lives in test/routes/webhooks-task-ingest.test.ts's
     // "syncs a tracked task to done when its issue closes".
     it("calls cleanupTaskWorktree and cleanupTaskSessions once the transition lands", async () => {
       mockGetIssueState.mockResolvedValue({ state: "closed", labels: [] });

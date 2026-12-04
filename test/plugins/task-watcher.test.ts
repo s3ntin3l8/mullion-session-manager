@@ -11,7 +11,7 @@ import { buildTestApp } from "../helpers/app.js";
 // file only exercises the plugin's onReady wiring (does it call the sweep,
 // on the right project, with the right delete list). The sweep's own
 // removal/prune mechanics are covered directly by
-// test/services/git-worktree.test.ts.
+// test/services/git-worktree-task-cleanup.test.ts.
 const { closeDb } = await import("../../src/db/client.js");
 const { projects, tasks } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
