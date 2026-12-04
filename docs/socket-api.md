@@ -210,6 +210,13 @@ split across two cells.
 | `projects.set_dock_config`  | full, session   | `GET` + `PUT /api/projects/:id/dock/config` (read-modify-write for `upsert`/`remove`)                     | `dock config set`                                                             | `set_dock_config`                                     |
 | `projects.get_setup_recipe` | full, session   | `GET /api/projects/:id` (only `setupRecipe`)                                                              | `project setup`                                                               | `get_setup_recipe`                                    |
 | `projects.set_setup_recipe` | full, session   | `PATCH /api/projects/:id` `{setupRecipe}`; `run` = `runSetupOnHost`                                       | `project setup --set/--clear [--run]`                                         | `set_setup_recipe`                                    |
+| `files.list`                | full, session   | `GET /api/projects/:id/files` (`?sessionId=` = the caller's own session)                                  | `file ls`                                                                     | `list_project_files`                                  |
+| `files.read`                | full, session   | `GET /api/projects/:id/file`; dotenv refused at session scope§                                            | `file read`                                                                   | `read_project_file`                                   |
+| `files.stat`                | full, session   | `GET /api/projects/:id/file/stat`; dotenv refused at session scope§                                       | —                                                                             | —                                                     |
+| `files.search`              | full, session   | `GET /api/projects/:id/files/search` (`query` → `q`)                                                      | —                                                                             | `search_project_files`                                |
+| `files.write`               | full, session   | `PUT /api/projects/:id/file`; dotenv refused at session scope§                                            | `file write`                                                                  | `write_project_file`                                  |
+| `files.mkdir`               | full            | `POST /api/projects/:id/files/mkdir`                                                                      | —                                                                             | —                                                     |
+| `files.delete`              | full            | `DELETE /api/projects/:id/file`                                                                           | —                                                                             | —                                                     |
 | `docks.stop`                | full, session   | `POST /api/projects/:id/dock/controls/:controlId/stop`                                                    | `dock stop`                                                                   | `stop_dock_session`                                   |
 | `projects.get_tooling`      | full, session   | `GET /api/projects/:id/tooling`                                                                           | `project tooling <id>` (read)                                                 | `get_project_tooling`                                 |
 | `projects.set_tooling`      | full            | `PUT /api/projects/:id/tooling[/{skill,reviewer-agent}]`                                                  | `project tooling <id> --briefing/--skill/--reviewer`                          | `set_project_tooling`                                 |
@@ -267,6 +274,20 @@ whether to confirm a full-scope-only destructive tool (`close_task`,
 `delete_device`) with the human through MCP elicitation: at session scope the
 op would 403 anyway, so it skips the question and lets it. See
 `MULLION_MCP_CONFIRM` in [`agent-hooks.md`](agent-hooks.md).
+
+§ **`files.*`** (#1570) forward to the file editor panel's routes
+(`routes/project-files.ts`), so containment, the 1 MiB text limit and
+remote-host proxying are the panel's. At session scope the project is the
+caller's own (`resolveTargetProjectId`; naming another is a 403) and the route
+gets `sessionId=<the caller's own session>`, so paths are relative to that
+session's working directory (its worktree, for a worktree session); full scope
+names `projectId` and may pass `sessionId`. At session scope `files.read`,
+`files.write` and `files.stat` refuse a dotenv path with 403: a normalized,
+case-insensitive basename of `.env` or `.env.*` (`./.env`, `sub/../.env` and
+`.ENV` included), except `.env.example` and `.env.sample`. A read whose leaf
+is a symlink to a dotenv file is refused too. `files.mkdir` and `files.delete`
+are full scope only. Body fields: `path` (all but `search`; optional for
+`list`), `content`/`create`/`expectedMtimeMs` (`write`), `query` (`search`).
 
 \* `device.create` is reachable at session scope only for an emulator body
 (`{avdName, ...}`); a `{kind: "physical", ...}` body 403s at session scope —

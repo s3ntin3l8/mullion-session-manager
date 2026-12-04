@@ -475,6 +475,13 @@ export class MullionClient {
     );
   }
 
+  /** A project-file op (`files.list|read|stat|search|write`, #1570); fields
+   * left undefined are not sent, so a session's own project is the default. */
+  projectFiles(action, fields = {}) {
+    const body = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+    return this.controlRequest(`files.${action}`, body);
+  }
+
   /** The project's raw `.crs/dock.json` document (#3050). */
   getDockConfig(projectId) {
     return this.controlRequest(

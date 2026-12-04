@@ -77,6 +77,7 @@ mullion task archive <id>
 mullion task unarchive <id>
 mullion task push
 mullion dock start|stop|list
+mullion file read <path> | write <path> [--create] [--expected-mtime <ms>] | ls [<path>]
 mullion device list|create|pair|pair-qr|discovered|pair-and-connect|connect|start|
                stop|delete|screenshot|tap|swipe|text|key|logcat|clipboard|openurl
 mullion bundle status|resync|remove
@@ -321,6 +322,26 @@ servers, log tails — distinct from one-shot launchers).
 - `dock stop <dockControlId> --control` (your own project) /
   `dock stop <projectId> <dockControlId>` / `dock stop <sessionId>` (full scope
   only: kills any session by id).
+
+### file
+
+Files in your own project (#1570), through the file editor's own routes
+(`files.read` / `files.write` / `files.list`), so containment, the 1 MiB text
+limit and remote-host proxying are the editor panel's. At session scope paths
+are relative to your session's working directory (your worktree, for a
+worktree session) and the project is your own; full scope passes
+`--project <id>`. At session scope `.env` and `.env.*` are refused (403);
+`.env.example` and `.env.sample` are allowed.
+
+- `file read <path>` — prints the file's content as-is (`--json` for
+  `{path, content, size, mtimeMs}`).
+- `file write <path> [--create] [--expected-mtime <ms>]` — replaces the file
+  with stdin (`--create` makes a new one instead; `--expected-mtime` refuses
+  the write if the file changed since that read).
+- `file ls [<path>]` — one `name<TAB>kind<TAB>size` line per entry.
+
+Creating directories and deleting are full scope only (`files.mkdir`,
+`files.delete` on the socket; no CLI verb).
 
 ### device
 
