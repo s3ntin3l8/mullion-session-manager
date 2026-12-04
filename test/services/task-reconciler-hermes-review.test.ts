@@ -35,18 +35,21 @@ vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 // Pass through to the real resolvers unless a test pins the branch tip.
 const gitRefsMocks = vi.hoisted(() => ({
   resolveCommitSha: vi.fn(),
+  resolveTreeSha: vi.fn(),
   isAncestorOf: vi.fn(),
   real: {} as Record<string, (...args: never[]) => unknown>,
 }));
 vi.mock("../../src/services/git-refs.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   gitRefsMocks.real.resolveCommitSha = actual.resolveCommitSha as never;
+  gitRefsMocks.real.resolveTreeSha = actual.resolveTreeSha as never;
   gitRefsMocks.real.isAncestorOf = actual.isAncestorOf as never;
   gitRefsMocks.resolveCommitSha.mockImplementation(actual.resolveCommitSha as never);
   gitRefsMocks.isAncestorOf.mockImplementation(actual.isAncestorOf as never);
   return {
     ...actual,
     resolveCommitSha: gitRefsMocks.resolveCommitSha,
+    resolveTreeSha: gitRefsMocks.resolveTreeSha.mockImplementation(actual.resolveTreeSha as never),
     isAncestorOf: gitRefsMocks.isAncestorOf,
   };
 });
@@ -499,10 +502,21 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         const BRANCH = "mullion/task-held";
         const heldTask = (app: Awaited<ReturnType<typeof buildApp>>) =>
           createHermesTask(app, { branchName: BRANCH });
-        const pinTip = (tip: string | null, aheadOfPr: boolean) => {
-          gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) =>
-            Promise.resolve(ref === `refs/heads/${BRANCH}` ? tip : null)) as never);
-          gitRefsMocks.isAncestorOf.mockResolvedValue(aheadOfPr);
+        const pinTip = (
+          tip: string | null,
+          relation: "ahead" | "behind" | "diverged" | "unknown",
+          tipTree: string | null = null,
+        ) => {
+          gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) => {
+            if (ref === `refs/heads/${BRANCH}`) return Promise.resolve(tip);
+            return Promise.resolve(relation !== "unknown" && ref === "sha1" ? ref : null);
+          }) as never);
+          gitRefsMocks.resolveTreeSha.mockImplementation(((_cwd: string, sha: string) =>
+            Promise.resolve(sha === "sha1" ? "tree-a" : tipTree)) as never);
+          gitRefsMocks.isAncestorOf.mockImplementation(((_cwd: string, from: string) =>
+            Promise.resolve(
+              relation === "ahead" || (relation === "behind" && from === tip),
+            )) as never);
         };
 
         afterEach(() => {
@@ -512,13 +526,16 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           gitRefsMocks.isAncestorOf
             .mockReset()
             .mockImplementation(gitRefsMocks.real.isAncestorOf as never);
+          gitRefsMocks.resolveTreeSha
+            .mockReset()
+            .mockImplementation(gitRefsMocks.real.resolveTreeSha as never);
           mockOpenDraftPRForTask.mockReset();
         });
 
         it("holds the review and retries the push instead of reviewing the old head", async () => {
           const app = await buildApp();
           const taskId = await heldTask(app);
-          pinTip("tip-gated", true);
+          pinTip("tip-gated", "ahead");
           mockOpenDraftPRForTask.mockResolvedValue({
             ok: false,
             reason: "workflow-approval-required",
@@ -538,7 +555,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         it("keeps holding for a human's workflow approval however many pushes it is refused", async () => {
           const app = await buildApp();
           const taskId = await heldTask(app);
-          pinTip("tip-gated-long", true);
+          pinTip("tip-gated-long", "ahead");
           mockOpenDraftPRForTask.mockResolvedValue({
             ok: false,
             reason: "workflow-approval-required",
@@ -555,10 +572,10 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           await app.close();
         });
 
-        it("dispatches on the next tick once the pull request carries the branch tip", async () => {
+        it("retries a same-tree amend and dispatches once the pull request carries the tip", async () => {
           const app = await buildApp();
           const taskId = await heldTask(app);
-          pinTip("sha2", true);
+          pinTip("sha2", "diverged", "tree-a");
           mockOpenDraftPRForTask.mockResolvedValue({
             ok: true,
             prUrl: "https://x/pull/9",
@@ -567,6 +584,13 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
           await reconcileTasks(app);
           expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+
+          expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(1);
+          expect(mockOpenDraftPRForTask.mock.calls[0][4]).toEqual({
+            expectedRemoteSha: "sha1",
+            sourceSha: "sha2",
+          });
+          expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
 
           // The push landed: the PR now shows the branch tip.
           mockGetPullRequestByNumber.mockResolvedValue({
@@ -589,69 +613,54 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
           expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
           expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("sha2");
-          expect((await getTask(app, taskId)).reviewRunHeadSha).toBe("sha2");
           await app.close();
         });
 
-        it("reviews the pull request's head and never pushes when the branch is behind or the PR commit is not in the checkout", async () => {
-          const app = await buildApp();
-          await heldTask(app);
-          // isAncestorOf is false and the PR commit does not resolve, so the
-          // tip is not known to carry commits the pull request lacks.
-          pinTip("tip-behind", false);
+        it.each(["behind", "unknown"] as const)(
+          "reviews the PR head when ancestry is %s",
+          async (relation) => {
+            const app = await buildApp();
+            await heldTask(app);
+            pinTip("tip-behind", relation);
 
-          await reconcileTasks(app);
+            await reconcileTasks(app);
 
-          expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
-          expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("sha1");
-          expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
-          await app.close();
-        });
+            expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
+            expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("sha1");
+            expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
+            await app.close();
+          },
+        );
 
-        it("reviews a tip that is a strict ancestor of the pull request head", async () => {
-          const app = await buildApp();
-          await heldTask(app);
-          gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) => {
-            if (ref === `refs/heads/${BRANCH}`) return Promise.resolve("tip-behind");
-            if (ref === "sha1") return Promise.resolve("sha1");
-            return Promise.resolve(null);
-          }) as never);
-          gitRefsMocks.isAncestorOf.mockImplementation(((
-            _cwd: string,
-            commit: string,
-            base: string,
-          ) => Promise.resolve(commit === "tip-behind" && base === "sha1")) as never);
+        it.each(["tree-b", null])(
+          "holds without pushing when the diverged tip's tree is %s",
+          async (tipTree) => {
+            const app = await buildApp();
+            const taskId = await heldTask(app);
+            pinTip("tip-diverged", "diverged", tipTree);
 
-          await reconcileTasks(app);
+            await reconcileTasks(app);
 
-          expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
-          expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("sha1");
-          expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
-          await app.close();
-        });
+            expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+            expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
+            const row = await getTask(app, taskId);
+            expect(row.needsHumanReason).toBe("head-diverged");
+            expect(row.githubSyncError).toBeNull();
 
-        it("holds without pushing when the branch and the pull request have diverged", async () => {
-          const app = await buildApp();
-          const taskId = await heldTask(app);
-          gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) => {
-            if (ref === `refs/heads/${BRANCH}`) return Promise.resolve("tip-diverged");
-            if (ref === "sha1") return Promise.resolve("sha1");
-            return Promise.resolve(null);
-          }) as never);
-          gitRefsMocks.isAncestorOf.mockResolvedValue(false);
+            // A human matches the local branch to the PR head.
+            pinTip("sha1", "unknown");
+            await reconcileTasks(app);
 
-          await reconcileTasks(app);
-
-          expect(mockDispatchTaskReview).not.toHaveBeenCalled();
-          expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
-          expect((await getTask(app, taskId)).reviewRunId).toBeNull();
-          await app.close();
-        });
+            expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
+            expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
+            await app.close();
+          },
+        );
 
         it("after three refused pushes records the sync error and still does not review the old head", async () => {
           const app = await buildApp();
           const taskId = await heldTask(app);
-          pinTip("tip-dirty", true);
+          pinTip("tip-dirty", "ahead");
           mockOpenDraftPRForTask.mockResolvedValue({
             ok: false,
             reason: "dirty-tree",
@@ -661,7 +670,6 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           for (let i = 0; i < 3; i++) {
             resetDraftPrRetryBackoff(taskId);
             await reconcileTasks(app);
-            expect(mockDispatchTaskReview).not.toHaveBeenCalled();
           }
           resetDraftPrRetryBackoff(taskId);
           await reconcileTasks(app);
@@ -670,18 +678,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           expect((await getTask(app, taskId)).githubSyncError).toContain("could not be pushed");
           expect(mockDispatchTaskReview).not.toHaveBeenCalled();
 
-          // The tree is clean: the push lands, and the review waits until the
-          // pull request actually carries the new head.
-          mockOpenDraftPRForTask.mockResolvedValue({
-            ok: true,
-            prUrl: "https://x/pull/9",
-            prNumber: 9,
-          });
-          resetDraftPrRetryBackoff(taskId);
-          await reconcileTasks(app);
-          expect(mockDispatchTaskReview).not.toHaveBeenCalled();
-          expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(5);
-
+          // A human pushes the tip while the automatic retry is held.
           mockGetPullRequestByNumber.mockResolvedValue({
             number: 9,
             htmlUrl: "https://x/pull/9",
@@ -702,14 +699,14 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
           expect(mockDispatchTaskReview).toHaveBeenCalledTimes(1);
           expect(mockDispatchTaskReview.mock.calls[0][1].target.headSha).toBe("tip-dirty");
-          expect((await getTask(app, taskId)).reviewRunHeadSha).toBe("tip-dirty");
+          expect((await getTask(app, taskId)).githubSyncError).toBeNull();
           await app.close();
         });
 
         it("does not hold when the branch tip cannot be read", async () => {
           const app = await buildApp();
           await heldTask(app);
-          pinTip(null, true);
+          pinTip(null, "unknown");
 
           await reconcileTasks(app);
 

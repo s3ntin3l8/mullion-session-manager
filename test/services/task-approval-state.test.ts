@@ -154,6 +154,17 @@ describe("deriveReviewPhase", () => {
     });
   });
 
+  it("shows a diverged head only while review dispatch is pending", () => {
+    const held = { ...row, needsHumanReason: "head-diverged" };
+    expect(deriveReviewPhase(held, STALE, ctx, now).reviewPhase).toBe("head-diverged");
+    expect(
+      deriveReviewPhase({ ...held, status: "in_progress" }, STALE, ctx, now).reviewPhase,
+    ).toBeNull();
+    expect(
+      deriveReviewPhase({ ...held, rebaseStartedAt: new Date(now) }, STALE, ctx, now).reviewPhase,
+    ).toBe("rebasing");
+  });
+
   it("is null while an external reviewer's run is in flight", () => {
     expect(
       deriveReviewPhase({ ...row, reviewRunId: "run_1" }, STALE, ctx, now).reviewPhase,

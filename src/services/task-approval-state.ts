@@ -1,6 +1,6 @@
 import { isApprovingVerdict } from "./task-prompt.js";
 import { hasIngestedCurrentReview } from "./task-review-handle.js";
-import type { ApprovalState } from "../shared/types.js";
+import type { ApprovalState, ReviewPhase } from "../shared/types.js";
 export type { ApprovalState } from "../shared/types.js";
 
 export interface ApprovalStateRow {
@@ -51,13 +51,12 @@ export function deriveApprovalState(
   return sweepWillApprove ? "auto-pending" : "awaiting-human";
 }
 
-export type ReviewPhase = "rebasing" | "awaiting-review" | "no-reviewer";
-
 export interface ReviewPhaseRow {
   status: string;
   reviewSessionId: number | null;
   /** An external reviewer's run (#2369); optional so a row that omits it reads as none. */
   reviewRunId?: string | null;
+  needsHumanReason?: string | null;
   rebaseStartedAt: Date | null;
   worktreePath: string | null;
 }
@@ -123,6 +122,9 @@ export function deriveReviewPhase(
   if (row.rebaseStartedAt !== null) {
     const reReviewAt = row.rebaseStartedAt.getTime() + staleMs;
     if (now < reReviewAt) return { reviewPhase: "rebasing", reReviewAt };
+  }
+  if (row.needsHumanReason === "head-diverged") {
+    return { reviewPhase: "head-diverged", reReviewAt: null };
   }
   return { reviewPhase: "awaiting-review", reReviewAt: null };
 }

@@ -1,3 +1,4 @@
+import type { ReviewPhase } from "../../../src/shared/types.js";
 // Local (frontend-only) API response/request shapes — split out of the
 // former flat frontend/src/api.ts (PR 22 of the refactoring roadmap). The
 // types that used to be hand-mirrored 1:1 copies of a backend declaration
@@ -1537,7 +1538,7 @@ export interface Task {
   // fresh reviewer is held back until `reReviewAt` (epoch ms); `awaiting-review`
   // = no reviewer yet and nothing holding it back; `no-reviewer` = no review agent
   // resolves for this task, so nothing will start one. `null` otherwise.
-  reviewPhase: "rebasing" | "awaiting-review" | "no-reviewer" | null;
+  reviewPhase: ReviewPhase | null;
   reReviewAt: number | null;
   // How many auto-rebase workers this task has had.
   rebaseAttempts: number;

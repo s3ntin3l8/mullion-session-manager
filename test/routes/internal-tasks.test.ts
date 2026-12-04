@@ -219,6 +219,72 @@ describe("internal routes: task master proxy and task artifacts", () => {
       await app.close();
     });
 
+    it("compares the branch trees on the agent and pushes only with the compared lease", async () => {
+      const { repoRoot, worktreePath, branch, run } = await makeTaskWorktreeRepo();
+      const remote = path.join(repoRoot, "remote.git");
+      run(["init", "--bare", "-b", "main", remote]);
+      run(["remote", "add", "origin", remote]);
+      const previousRoots = process.env.PROJECTS_ROOTS;
+      process.env.PROJECTS_ROOTS = repoRoot;
+      const app = await buildApp();
+      const rev = (cwd: string, ref: string) => run(["rev-parse", ref], cwd).toString().trim();
+      const compare = (sha: string) =>
+        app.inject({
+          url: `/internal/git-compare-branch?cwd=${encodeURIComponent(worktreePath)}&branch=${encodeURIComponent(branch)}&sha=${sha}`,
+          headers: agentAuth(app),
+        });
+      try {
+        fs.writeFileSync(path.join(worktreePath, "b.txt"), "added");
+        run(["add", "b.txt"], worktreePath);
+        run(["commit", "-m", "original"], worktreePath);
+        run(["push", "origin", branch], worktreePath);
+        const expectedRemoteSha = rev(worktreePath, "HEAD");
+        run(["commit", "--amend", "-m", "updated message"], worktreePath);
+        const sourceSha = rev(worktreePath, "HEAD");
+        expect((await compare(expectedRemoteSha)).json()).toEqual({
+          tip: sourceSha,
+          ahead: false,
+          carriesCommits: true,
+          sameTree: true,
+        });
+
+        const push = () =>
+          app.inject({
+            method: "POST",
+            url: "/internal/git-push-compared",
+            headers: agentAuth(app),
+            payload: {
+              cwd: worktreePath,
+              branch,
+              token: "test-token",
+              expectedRemoteSha,
+              sourceSha,
+            },
+          });
+        expect((await push()).json()).toEqual({ ok: true });
+        expect(rev(remote, branch)).toBe(sourceSha);
+
+        // A later human push advances the remote and the tracking ref. The
+        // earlier comparison may not authorize overwriting this commit.
+        run(["rm", "b.txt"], worktreePath);
+        run(["commit", "-m", "revert file addition"], worktreePath);
+        run(["push", "origin", branch], worktreePath);
+        const newerSha = rev(worktreePath, "HEAD");
+        expect((await compare(expectedRemoteSha)).json()).toEqual({
+          tip: newerSha,
+          ahead: false,
+          carriesCommits: true,
+          sameTree: false,
+        });
+        expect((await push()).json()).toMatchObject({ ok: false });
+        expect(rev(remote, branch)).toBe(newerSha);
+      } finally {
+        await app.close();
+        process.env.PROJECTS_ROOTS = previousRoots;
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+      }
+    });
+
     it("POST /internal/git-push relays a git-level failure's redacted detail (redaction itself is git-push.test.ts's own coverage) and never echoes the token", async () => {
       const { repoRoot, worktreePath } = await makeTaskWorktreeRepo();
       const remote = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-push-remote-fail-"));

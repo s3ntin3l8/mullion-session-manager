@@ -120,7 +120,8 @@ import {
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { hasCurrentApproval, rereviewRequestKey } from "./task-review-signals.js";
 import { priorRoundFor } from "./task-prior-round.js";
-import { openDraftPRForTask } from "./task-promote.js";
+import type { ComparedPush } from "./git-push.js";
+import { openDraftPRForTask as openDraftPR } from "./task-promote.js";
 import { maybeAutoEnableConventionalTitles } from "./project-release-please.js";
 import { approveTask, cleanupTaskWorktree, cleanupTaskSessions } from "./task-approve.js";
 import { markTaskMerged, notifyTaskMerged } from "./task-merged.js";
@@ -434,7 +435,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           headSha !== null &&
           (await holdForUnpushedHead(app, task, headSha, now, {
             backoff: draftPrRetryBackoff,
-            push: () => maybeOpenDraftPR(app, task, project),
+            push: (compared) => maybeOpenDraftPR(app, task, project, compared),
           }))
         ) {
           app.db
@@ -612,15 +613,12 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
               await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber!)
             ).headSha;
           })());
-        // The run reviews a clone of the PR's head, so a head the worktree
-        // does not match (a failed push, a dirty tree, a tip that is not
-        // the PR's) would be reviewed as the old head and the round
-        // reported as "no progress" (#3639). Hold, retrying the push when
-        // the branch is ahead, until the two heads match.
+        // #3639 — dispatch only after unpublished commits reach the PR.
+        // An early review of the old head could be mistaken for no progress.
         if (
           await holdForUnpushedHead(app, task, headSha, now, {
             backoff: draftPrRetryBackoff,
-            push: () => maybeOpenDraftPR(app, task, project),
+            push: (compared) => maybeOpenDraftPR(app, task, project, compared),
           })
         ) {
           releaseClaim();
@@ -992,53 +990,39 @@ async function maybeOpenDraftPR(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
+  compared?: ComparedPush,
 ): Promise<string | null> {
-  const result = await openDraftPRForTask(app, task, project, resolveTaskWorkerHost(app, task));
-  if (!result.ok && result.reason === "push-forbidden") {
-    // Permanent until the operator fixes the App installation: say so at warn
-    // (it is not a routine skip) and wait the full ceiling before trying again.
-    app.log.warn(
-      { taskId: task.id, detail: result.detail },
-      "task reconcile: draft PR not opened — the GitHub App cannot push to this repository",
-    );
-    permanentFailureTaskIds.add(task.id);
-    setDraftPrRetryState(task.id, PERMANENT_FAILURE_ATTEMPTS, Date.now());
-    return result.reason;
-  }
+  const result = await openDraftPR(app, task, project, resolveTaskWorkerHost(app, task), compared);
   if (!result.ok) {
-    // dirty-tree/no-worktree/remote-not-supported are ordinary, expected
-    // outcomes here (a task barely out of its worker's last turn very
-    // often has an untracked scratch file, its host was briefly
-    // unreachable, or — #484 — its host's agent build predates the proxy
-    // routes promotion needs) — logged at info, not warn, so this doesn't
-    // read as an operational alert on every routine skip.
-    app.log.info(
-      { taskId: task.id, reason: result.reason, detail: result.detail },
-      "task reconcile: draft PR not opened",
-    );
+    if (result.reason === "push-forbidden") {
+      // Wait the full backoff ceiling for the operator to fix App permissions.
+      app.log.warn(
+        { taskId: task.id, detail: result.detail },
+        "task reconcile: draft PR not opened — the GitHub App cannot push to this repository",
+      );
+      permanentFailureTaskIds.add(task.id);
+      setDraftPrRetryState(task.id, PERMANENT_FAILURE_ATTEMPTS, Date.now());
+    } else {
+      app.log.info(
+        { taskId: task.id, reason: result.reason, detail: result.detail },
+        "task reconcile: draft PR not opened",
+      );
+    }
     return result.reason;
   }
-  // CAS'd on `status = "reviewing"` (independent review, PR #725) — the
-  // retry sweep below awaits a real network call (openDraftPRForTask) per
-  // task, which is long enough for a concurrent give-up/approve/reject to
-  // resolve the task out from under it. Without this guard, a give-up that
-  // lands mid-call flips the task to "failed" and its own
-  // closeDraftPRForTask no-ops (prNumber was still null when it ran) — this
-  // write would then land anyway, leaving a "failed" task with an open
-  // draft PR nothing will ever close.
+  // A concurrent give-up, approve or reject can resolve the task while
+  // the GitHub request is in flight. Record the PR only while still reviewing.
   const updated = app.db
     .update(tasks)
     .set({ prUrl: result.prUrl, prNumber: result.prNumber })
     .where(and(eq(tasks.id, task.id), eq(tasks.status, "reviewing")))
     .run();
-  if (updated.changes === 0) {
-    app.log.info(
-      { taskId: task.id, prUrl: result.prUrl },
-      "task reconcile: draft PR opened but the task left 'reviewing' before this could record it — leaving the PR as-is for a human to notice",
-    );
-    return null;
-  }
-  app.log.info({ taskId: task.id, prUrl: result.prUrl }, "task reconcile: draft PR opened");
+  app.log.info(
+    { taskId: task.id, prUrl: result.prUrl },
+    updated.changes === 0
+      ? "task reconcile: draft PR opened but the task left 'reviewing' before this could record it — leaving the PR as-is for a human to notice"
+      : "task reconcile: draft PR opened",
+  );
   return null;
 }
 

@@ -596,7 +596,10 @@ export function TaskCard({
           after an auto-rebase the fresh reviewer is held back for a while,
           and nothing else on the card says so. */}
       {task.status === "reviewing" && task.reviewPhase !== "no-reviewer" && phaseText && (
-        <div className="task-card-review-round" role="status">
+        <div
+          className={`task-card-review-round${task.reviewPhase === "head-diverged" ? " task-card-review-round-capped" : ""}`}
+          role="status"
+        >
           {phaseText}
         </div>
       )}

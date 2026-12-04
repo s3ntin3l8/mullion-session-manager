@@ -82,6 +82,7 @@
 // stays unresolved, and git treats the bare lease as an ordinary push in
 // that case (verified) — no separate no-lease fallback needed for it.
 import { runGitCommand } from "./git-run.js";
+import { isPlainBranchName } from "./git-refs.js";
 
 // 120s, not 30s: sized for a real push over a slow link now that
 // `--no-verify` means the timeout is no longer also budget for an arbitrary
@@ -97,6 +98,11 @@ const GIT_FETCH_TIMEOUT_MS = 30_000;
 // task-promote.ts/git-worktree.ts) — forcing a push on anything else would
 // mean overwriting a hand-made or promoted-session branch a human owns.
 const FORCEABLE_BRANCH_PREFIX = "mullion/task-";
+
+export interface ComparedPush {
+  expectedRemoteSha: string;
+  sourceSha: string;
+}
 
 export interface PushResult {
   ok: boolean;
@@ -123,12 +129,21 @@ export interface PushResult {
  * token — see this file's header comment on the argv-visibility caveat
  * this does NOT cover.
  */
-export async function pushBranch(cwd: string, branch: string, token: string): Promise<PushResult> {
+export async function pushBranch(
+  cwd: string,
+  branch: string,
+  token: string,
+  compared?: ComparedPush,
+): Promise<PushResult> {
   const encodedCredential = Buffer.from(`x-access-token:${token}`).toString("base64");
   const headerValue = `AUTHORIZATION: basic ${encodedCredential}`;
   const forceable = branch.startsWith(FORCEABLE_BRANCH_PREFIX);
 
-  if (forceable) {
+  if (compared && (!forceable || !isPlainBranchName(branch))) {
+    return { ok: false, detail: "A compared push requires a Mullion task branch" };
+  }
+
+  if (forceable && !compared) {
     // Best-effort — freshens refs/remotes/origin/<branch> so the bare
     // --force-with-lease below reads a value we just confirmed, not
     // whatever this worktree's own tracking ref happened to hold. A
@@ -146,8 +161,20 @@ export async function pushBranch(cwd: string, branch: string, token: string): Pr
     );
   }
 
-  const pushArgs = ["push", "--no-verify", "-u", "origin", branch];
-  if (forceable) pushArgs.splice(1, 0, `--force-with-lease=${branch}`);
+  // Pin both ends of a compared push. Refreshing the lease could accept a
+  // human push since the comparison, and sending the branch ref could pick
+  // up a worker commit whose tree was never compared.
+  const ref = `refs/heads/${branch}`;
+  const pushArgs = compared
+    ? [
+        "push",
+        "--no-verify",
+        `--force-with-lease=${ref}:${compared.expectedRemoteSha}`,
+        "origin",
+        `${compared.sourceSha}:${ref}`,
+      ]
+    : ["push", "--no-verify", "-u", "origin", branch];
+  if (forceable && !compared) pushArgs.splice(1, 0, `--force-with-lease=${branch}`);
 
   const result = await runGitCommand(
     cwd,

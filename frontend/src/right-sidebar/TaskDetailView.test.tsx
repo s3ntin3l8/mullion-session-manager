@@ -91,6 +91,19 @@ describe("TaskDetailView layout", () => {
     renderDetail(t.id);
     expect(screen.getByText(/Needs a human: worker has not started a turn/)).toBeInTheDocument();
   });
+  it("shows how to resume review after the task branch diverges", () => {
+    const t = task({
+      status: "reviewing",
+      needsHumanReason: "head-diverged",
+      reviewPhase: "head-diverged",
+    });
+    setTasks([t]);
+    renderDetail(t.id);
+    expect(
+      screen.getByText("Reconcile the worktree branch with the pull request to resume review."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Waiting for the review to start")).toBeNull();
+  });
   it("shares the detail inset and boxes the state sections as cards", () => {
     const t = task({ status: "reviewing" });
     setTasks([t]);

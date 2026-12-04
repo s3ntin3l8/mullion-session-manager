@@ -831,23 +831,24 @@ reviewing` transition itself — `task-reconciler.ts`'s
   dispatches as before. Once the PR reads mergeable again, the `Conflicts with`
   note the rebase flow left in `mergeError` is cleared.
 
-  **Commits the PR does not carry are not reviewed (#3382, #3639).** A Hermes run
-  reviews a clone of the PR's head, and a session reviewer dispatched early
-  judges a tree the pull request does not have, so both dispatch passes hold
-  (the spawn claim is released) while the worktree tip carries commits that
-  head does not (`holdForUnpushedHead`). The push is retried on the draft-PR
-  backoff only when the PR head is an ancestor of the branch tip
-  (`worktreeAheadOfPr`); a diverged branch is held but not pushed, because the
-  retry is a force-with-lease. A tip that is **behind** the pull request (or
-  that cannot be compared, because this checkout does not have the PR commit)
-  does not hold: the worktree has nothing the PR lacks, and holding it would
-  stall the review of a human push or GitHub's "Update branch" forever. An
-  unreadable tip does not hold. After `UNPUSHED_HEAD_MAX_PUSHES` (3) refused
-  pushes for one tip the card records a sync error and an ahead or diverged
-  review stays held — it is not dispatched on the old head, which is what a
-  later `no-progress` park was misreading. A refusal for workflow approval
-  does not count: only a human clears it, and approving resets the backoff.
-  Once the pull request's head is the worktree head, the next tick dispatches.
+  **Review dispatch waits for unpublished commits (#3382, #3639, #3808).**
+  A Hermes run reviews a clone of the PR head, and a session reviewer reads
+  the worktree. Both dispatch passes release their spawn claim and hold while
+  the worktree tip carries commits the PR lacks (`holdForUnpushedHead`).
+  The draft-PR backoff retries pushes when the PR head is an ancestor of the
+  tip or the diverged commits resolve to the exact same Git tree, as with a
+  commit-message amend. For a same-tree retry, the force-with-lease expects
+  the PR SHA from the comparison and pushes that comparison's worktree SHA,
+  so a concurrent human push wins and a newer local commit cannot slip in.
+  A diverged tip whose tree differs or cannot be read stays held and shows
+  `needsHumanReason: "head-diverged"`. A tip that is behind the PR, an
+  unreadable tip, or a PR commit absent from the checkout still reviews the
+  PR head. Older agents retain their existing HEAD-log comparison.
+  After `UNPUSHED_HEAD_MAX_PUSHES` (3) refused pushes for a tip, the card
+  records a sync error and retries continue on backoff. Workflow approval
+  refusals do not count, and approving resets the backoff. Once the heads
+  match, the next dispatch clears any stale head-hold text and reviews that
+  commit.
 
   Model resolution for the reviewer follows the same per-CLI split as the
   worker's own (see [`tasks.md`](tasks.md#agent-selection)) — `commandIsOpencode`/

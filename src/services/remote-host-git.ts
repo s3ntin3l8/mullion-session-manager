@@ -1,5 +1,6 @@
 import type { CloneResult } from "./git-clone.js";
 import type { GitBranchOpResult } from "./git-branch-ops.js";
+import type { BranchHeadComparison } from "./git-diff.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "./git-doctor.js";
 import type { GitDiffStats } from "./git-diff.js";
@@ -21,7 +22,7 @@ import type {
   RemoveListedWorktreeResult,
 } from "./git-worktree.js";
 import type { DeleteBranchResult } from "./git-branch-delete.js";
-import type { PushResult } from "./git-push.js";
+import type { PushResult, ComparedPush } from "./git-push.js";
 import { toGitStatusFailure, type GitStatusResult } from "./git-status.js";
 import { GIT_CLONE_TIMEOUT_MS } from "./git-run.js";
 import { LOCKFILE_LIST_TIMEOUT_MS, type TrackedLockfileList } from "./tracked-lockfiles.js";
@@ -82,6 +83,8 @@ const GIT_PUSH_REQUEST_TIMEOUT_MS = 140_000;
  * to 4 sequential git calls (fetch, symbolic-ref, 2x rev-parse candidates)
  * before this route's own resolveCommitSha adds a 5th. */
 const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 60_000;
+// Branch, tree and ancestry lookups can each take up to 10 seconds.
+const GIT_COMPARE_REQUEST_TIMEOUT_MS = 65_000;
 
 // Issue #345 — a dock-preview worktree's checkout/force-remove/sync
 // (`git worktree add`/`remove --force`/`reset --hard`) can take longer than
@@ -590,15 +593,28 @@ export function createGitClient({ request }: GitClientDeps) {
       return request(`/internal/git-base-ref${q(cwd)}`, undefined, GIT_BASE_REF_REQUEST_TIMEOUT_MS);
     },
 
+    compareBranchToCommit(cwd: string, branch: string, sha: string): Promise<BranchHeadComparison> {
+      return request(
+        `/internal/git-compare-branch${q(cwd)}&branch=${encodeURIComponent(branch)}&sha=${encodeURIComponent(sha)}`,
+        undefined,
+        GIT_COMPARE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
     /** Pushes a task's branch to `origin` on this agent's own filesystem
      * (#484) — mirrors /internal/git-push's `PushResult` shape. `cwd` must be
      * the task's worktree path, not the bare project root — see that route's
      * own comment. The token crosses once, over this already-signed,
      * IP-pinned channel; never logged by this method or the route it calls. */
-    pushBranch(cwd: string, branch: string, token: string): Promise<PushResult> {
+    pushBranch(
+      cwd: string,
+      branch: string,
+      token: string,
+      compared?: ComparedPush,
+    ): Promise<PushResult> {
       return request(
-        "/internal/git-push",
-        jsonPost({ cwd, branch, token }),
+        compared ? "/internal/git-push-compared" : "/internal/git-push",
+        jsonPost({ cwd, branch, token, ...compared }),
         GIT_PUSH_REQUEST_TIMEOUT_MS,
       );
     },

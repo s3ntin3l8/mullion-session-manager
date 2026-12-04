@@ -3,7 +3,9 @@
 // dispatched before the push lands is judging a tree GitHub does not have, so
 // either one reads the previous round as "no progress".
 import type { FastifyInstance } from "fastify";
-import type { tasks } from "../db/schema.js";
+import { and, eq, isNull, like, or } from "drizzle-orm";
+import { tasks } from "../db/schema.js";
+import type { ComparedPush } from "./git-push.js";
 import { recordGithubSyncError } from "./task-github-sync.js";
 import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
 
@@ -24,8 +26,6 @@ const state = new Map<
     pushes: number;
     gated: boolean;
     notedPush: boolean;
-    notedMismatch: boolean;
-    mismatched: number;
   }
 >();
 
@@ -45,19 +45,14 @@ export interface UnpushedHoldDeps {
     record(taskId: number, now: number): void;
   };
   /** Retries the push; resolves to the refusal reason, or null when it went through. */
-  push: () => Promise<string | null>;
+  push: (compared?: ComparedPush) => Promise<string | null>;
 }
 
-/**
- * True while the worktree tip carries commits the pull request does not, so
- * a review would target the wrong commit. A tip that is strictly ahead also
- * retries the push on the draft-PR backoff (a force-with-lease, so a branch
- * that is merely behind, or diverged, is not pushed). A behind tip reviews
- * the pull request head: it has nothing the PR lacks, and holding it cannot
- * make the heads meet. An unreadable tip does not hold. Past
- * {@link UNPUSHED_HEAD_MAX_PUSHES} the card records why and an ahead or
- * diverged review stays held; a later tick whose heads match dispatches.
- */
+const PUSH_HOLD_ERROR_PREFIX = "The branch's latest commits could not be pushed after ";
+const LEGACY_DIVERGED_ERROR_PREFIX = "The worktree head ";
+
+/** Hold dispatch while unpublished commits remain. Retry a fast-forward or
+ * an exact tree match, leasing the latter against the PR head we compared. */
 export async function holdForUnpushedHead(
   app: FastifyInstance,
   task: TaskRow,
@@ -65,37 +60,60 @@ export async function holdForUnpushedHead(
   now: number,
   deps: UnpushedHoldDeps,
 ): Promise<boolean> {
-  const { ahead, tip, carriesCommits } = await worktreeAheadOfPr(app, task, prHeadSha);
-  if (tip === null || tip === prHeadSha || !carriesCommits) {
+  const { ahead, tip, carriesCommits, sameTree } = await worktreeAheadOfPr(app, task, prHeadSha);
+  const pendingRound = and(
+    eq(tasks.id, task.id),
+    eq(tasks.status, "reviewing"),
+    isNull(tasks.reviewSessionId),
+    isNull(tasks.reviewRunId),
+    task.reviewingAt === null ? isNull(tasks.reviewingAt) : eq(tasks.reviewingAt, task.reviewingAt),
+  );
+  if (tip === prHeadSha) {
+    // Matching commits resolve these specific holds, even if a human pushed.
+    // Other GitHub write failures need their own successful write to clear.
+    app.db
+      .update(tasks)
+      .set({ githubSyncError: null })
+      .where(
+        and(
+          pendingRound,
+          or(
+            like(tasks.githubSyncError, `${PUSH_HOLD_ERROR_PREFIX}%`),
+            like(
+              tasks.githubSyncError,
+              `${LEGACY_DIVERGED_ERROR_PREFIX}%so the push was not retried.%`,
+            ),
+          ),
+        ),
+      )
+      .run();
+  }
+  if (tip !== null && carriesCommits && !ahead && !sameTree) {
+    state.delete(task.id);
+    if (task.needsHumanReason !== "head-diverged") {
+      app.db.update(tasks).set({ needsHumanReason: "head-diverged" }).where(pendingRound).run();
+    }
+    return true;
+  }
+  if (task.needsHumanReason === "head-diverged") {
+    app.db
+      .update(tasks)
+      .set({ needsHumanReason: null })
+      .where(and(pendingRound, eq(tasks.needsHumanReason, "head-diverged")))
+      .run();
+  }
+  if (tip === null || !carriesCommits) {
     state.delete(task.id);
     return false;
   }
   let held = state.get(task.id);
   if (held?.tip !== tip) {
-    held = { tip, pushes: 0, gated: false, notedPush: false, notedMismatch: false, mismatched: 0 };
+    held = { tip, pushes: 0, gated: false, notedPush: false };
     setBounded(state, task.id, held, MAX_ENTRIES);
     app.log.info(
-      { taskId: task.id, tip, prHeadSha, ahead },
+      { taskId: task.id, tip, prHeadSha, ahead, sameTree },
       "task reconcile: holding the review — the worktree head carries commits the pull request does not",
     );
-  }
-  // Diverged: the tip has commits the PR lacks, but it is not a fast-forward.
-  // Holding is safe; pushing (a force-with-lease) is not.
-  if (!ahead) {
-    held.mismatched += 1;
-    if (!held.notedMismatch && held.mismatched >= UNPUSHED_HEAD_MAX_PUSHES) {
-      held.notedMismatch = true;
-      app.log.warn(
-        { taskId: task.id, tip, prHeadSha },
-        "task reconcile: the worktree head still differs from the pull request and the branch is not ahead — the review stays held",
-      );
-      recordGithubSyncError(
-        app,
-        task.id,
-        `The worktree head ${tip} does not match the pull request head ${prHeadSha}, and the branch is not a fast-forward of the pull request, so the push was not retried. The review is held until they match. Rebase the worktree onto the pull request head, or push that head from this checkout.`,
-      );
-    }
-    return true;
   }
   if (!held.gated && held.pushes >= UNPUSHED_HEAD_MAX_PUSHES && !held.notedPush) {
     held.notedPush = true;
@@ -108,14 +126,16 @@ export async function holdForUnpushedHead(
     recordGithubSyncError(
       app,
       task.id,
-      `The branch's latest commits could not be pushed after ${held.pushes} attempts. The review is held until the pull request carries that head. Clean the worktree or fix the push.`,
+      `${PUSH_HOLD_ERROR_PREFIX}${held.pushes} attempts. The review is held until the pull request carries that head. Clean the worktree or fix the push.`,
     );
   }
   if (deps.backoff.shouldAttempt(task.id, now)) {
     deps.backoff.record(task.id, now);
-    const failure = await deps.push();
+    const failure = await deps.push(
+      ahead ? undefined : { expectedRemoteSha: prHeadSha, sourceSha: tip },
+    );
     held.gated = failure === "workflow-approval-required";
-    if (!held.gated) held.pushes++;
+    if (failure !== null && !held.gated) held.pushes++;
   }
   return true;
 }

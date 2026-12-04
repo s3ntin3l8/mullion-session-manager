@@ -339,6 +339,20 @@ export async function isAncestorOf(cwd: string, commit: string, base: string): P
   return (await runGit(cwd, ["merge-base", "--is-ancestor", commit, base])) !== null;
 }
 
+/** Resolve the tree object of a pinned commit. A missing tree fails closed. */
+export async function resolveTreeSha(cwd: string, commit: string): Promise<string | null> {
+  if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return null;
+  const tree = await runGit(cwd, [
+    "--no-replace-objects",
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "--end-of-options",
+    `${commit}^{tree}`,
+  ]);
+  return tree?.trim() || null;
+}
+
 /** Parses `git worktree list --porcelain`'s blank-line-separated blocks. The
  * main worktree (the repo's original checkout, where `.git` is a real
  * directory rather than a redirect file) is always listed first. */

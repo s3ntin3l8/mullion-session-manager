@@ -387,7 +387,12 @@ export function TaskDetailView({
             {phaseText && (
               <>
                 <dt>Phase</dt>
-                <dd>{phaseText}</dd>
+                <dd>
+                  {phaseText}
+                  {task.reviewPhase === "head-diverged" && (
+                    <div>Reconcile the worktree branch with the pull request to resume review.</div>
+                  )}
+                </dd>
               </>
             )}
             <dt>Approval</dt>
