@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { eq, isNull } from "drizzle-orm";
 import os from "node:os";
 import path from "node:path";
@@ -35,6 +35,11 @@ function makeEvent(overrides: Partial<NotificationEvent> = {}): NotificationEven
   };
 }
 
+/** An orphaned event: its session is gone, so `sessionId` is null (the `set null` FK). */
+function orphanEvent(seq: number, ts: number): NotificationEvent {
+  return { seq, sessionId: null as unknown as number, kind: "session_end", ts, payload: {} };
+}
+
 describe("event-history service", () => {
   beforeAll(() => {
     fs.rmSync(tmpDb, { force: true });
@@ -47,25 +52,35 @@ describe("event-history service", () => {
     delete process.env.DATABASE_URL;
   });
 
-  it("insertSessionEvents no-ops on an empty batch", async () => {
-    const app = await buildApp();
-    expect(() => insertSessionEvents(app.db, [])).not.toThrow();
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  beforeEach(async () => {
+    app = await buildApp();
+  });
+  afterEach(async () => {
     await app.close();
   });
 
-  it("insertSessionEvents persists a batch and round-trips the JSON payload on read", async () => {
-    const app = await buildApp();
+  /** A project named `name` (cwd `/tmp/<name>`) with one session per command. */
+  async function seedSessions(name: string, commands = ["bash"]) {
     const created = await app.inject({
       method: "POST",
       url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "history-a", cwd: "/tmp/history-a" },
+      payload: { allowDuplicate: true, createDir: true, name, cwd: `/tmp/${name}` },
     });
     const projectId = created.json().id as number;
-    const [session] = app.db
+    return app.db
       .insert(sessions)
-      .values({ projectId, command: "bash" })
+      .values(commands.map((command) => ({ projectId, command })))
       .returning()
       .all();
+  }
+
+  it("insertSessionEvents no-ops on an empty batch", async () => {
+    expect(() => insertSessionEvents(app.db, [])).not.toThrow();
+  });
+
+  it("insertSessionEvents persists a batch and round-trips the JSON payload on read", async () => {
+    const [session] = await seedSessions("history-a");
 
     insertSessionEvents(app.db, [
       makeEvent({ sessionId: session.id, seq: 1, kind: "title_change", payload: { title: "x" } }),
@@ -79,33 +94,17 @@ describe("event-history service", () => {
       kind: "title_change",
       payload: { title: "x" },
     });
-
-    await app.close();
   });
 
   it("insertSessionEvents throws straight through on a DB error (e.g. FK violation) rather than swallowing it", async () => {
-    const app = await buildApp();
     // No session with this id exists — foreign_keys is ON (db/client.ts),
     // so this must violate the FK, not silently insert or null the column
     // out from under the caller.
     expect(() => insertSessionEvents(app.db, [makeEvent({ sessionId: 999_999 })])).toThrow();
-    await app.close();
   });
 
   it("sessionId survives as null (not an FK violation) — the `set null` column accepts it directly", async () => {
-    const app = await buildApp();
-    expect(() =>
-      insertSessionEvents(app.db, [
-        {
-          seq: 1,
-          sessionId: null as unknown as number,
-          kind: "session_end",
-          ts: Date.now(),
-          payload: {},
-        },
-      ]),
-    ).not.toThrow();
-    await app.close();
+    expect(() => insertSessionEvents(app.db, [orphanEvent(1, Date.now())])).not.toThrow();
   });
 
   // Issue #213 cross-host capture, hazard 1 — the session_events_dedupe_idx
@@ -115,23 +114,7 @@ describe("event-history service", () => {
   // test, not something a mock could stand in for.
   describe("insertSessionEvents dedupe (reconnect-replay safety)", () => {
     it("silently drops a byte-identical replayed row instead of throwing", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-dedupe-a",
-          cwd: "/tmp/history-dedupe-a",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-dedupe-a");
 
       const event = makeEvent({ sessionId: session.id, seq: 1, ts: 1_000, kind: "attention" });
       insertSessionEvents(app.db, [event]);
@@ -142,28 +125,10 @@ describe("event-history service", () => {
 
       const { events } = querySessionEvents(app.db, { sessionId: session.id });
       expect(events.filter((e) => e.seq === 1 && e.kind === "attention")).toHaveLength(1);
-
-      await app.close();
     });
 
     it("does NOT dedupe a post-restart seq reset — same seq, different ts, both persist", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-dedupe-b",
-          cwd: "/tmp/history-dedupe-b",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-dedupe-b");
 
       // pty-manager.ts's eventSeq resets to 0 on every process restart
       // (fact 1, plan doc) — a dtach session survives the restart, so a
@@ -178,19 +143,10 @@ describe("event-history service", () => {
 
       const { events } = querySessionEvents(app.db, { sessionId: session.id });
       expect(events.filter((e) => e.seq === 1 && e.kind === "attention")).toHaveLength(2);
-
-      await app.close();
     });
 
     it("does NOT dedupe two identical-looking orphaned (sessionId: null) rows — NULLs are distinct in the unique index", async () => {
-      const app = await buildApp();
-      const orphan = (): NotificationEvent => ({
-        seq: 1,
-        sessionId: null as unknown as number,
-        kind: "session_end",
-        ts: 3_000,
-        payload: {},
-      });
+      const orphan = () => orphanEvent(1, 3_000);
       insertSessionEvents(app.db, [orphan()]);
       insertSessionEvents(app.db, [orphan()]);
 
@@ -201,33 +157,12 @@ describe("event-history service", () => {
         .all()
         .filter((r) => r.seq === 1 && r.ts === 3_000 && r.kind === "session_end");
       expect(rows).toHaveLength(2);
-
-      await app.close();
     });
   });
 
   describe("querySessionEvents", () => {
     it("filters by sessionId and by kind independently", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-b",
-          cwd: "/tmp/history-b",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [s1, s2] = app.db
-        .insert(sessions)
-        .values([
-          { projectId, command: "bash" },
-          { projectId, command: "zsh" },
-        ])
-        .returning()
-        .all();
+      const [s1, s2] = await seedSessions("history-b", ["bash", "zsh"]);
 
       // A kind unique to this test (not reused by any other `it` in this
       // file) — the `byKind` query below deliberately has no `sessionId`
@@ -256,28 +191,10 @@ describe("event-history service", () => {
 
       const both = querySessionEvents(app.db, { sessionId: s1.id, kind: uniqueKind });
       expect(both.events).toHaveLength(1);
-
-      await app.close();
     });
 
     it("filters by since/until (inclusive) on ts", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-c",
-          cwd: "/tmp/history-c",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-c");
 
       const base = 1_000_000_000_000;
       insertSessionEvents(app.db, [
@@ -299,28 +216,10 @@ describe("event-history service", () => {
         until: base,
       });
       expect(inclusive.events.map((e) => e.seq)).toEqual([1]);
-
-      await app.close();
     });
 
     it("orders by insertion (id) — NOT by ts — so an out-of-order ts doesn't corrupt pagination", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-d",
-          cwd: "/tmp/history-d",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-d");
 
       // Insert in this order; the second row is given an OLDER `ts` than the
       // first, deliberately — a ts-based sort would put it first, but
@@ -332,28 +231,10 @@ describe("event-history service", () => {
       const { events } = querySessionEvents(app.db, { sessionId: session.id });
       // Newest-inserted-first (id DESC): seq 3, then 2, then 1.
       expect(events.map((e) => e.seq)).toEqual([3, 2, 1]);
-
-      await app.close();
     });
 
     it("paginates via the id cursor with no gaps or duplicates across pages", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-e",
-          cwd: "/tmp/history-e",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-e");
 
       insertSessionEvents(
         app.db,
@@ -370,55 +251,19 @@ describe("event-history service", () => {
       }
       // Newest-first, 5 total: [5,4,3,2,1].
       expect(seen).toEqual([5, 4, 3, 2, 1]);
-
-      await app.close();
     });
 
     it("falls back to DEFAULT_QUERY_LIMIT for a non-positive limit instead of erroring", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-f",
-          cwd: "/tmp/history-f",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-f");
       insertSessionEvents(app.db, [makeEvent({ sessionId: session.id, seq: 1 })]);
 
       const result = querySessionEvents(app.db, { sessionId: session.id, limit: -1 });
       expect(result.events).toHaveLength(1);
       expect(DEFAULT_QUERY_LIMIT).toBeGreaterThan(0);
-
-      await app.close();
     });
 
     it("returns null (never the raw string) and logs a warning for an unparsable payload", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-g",
-          cwd: "/tmp/history-g",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-g");
       // Bypass insertSessionEvents (which always JSON.stringifies) to write
       // a genuinely malformed payload column directly.
       app.db
@@ -436,30 +281,12 @@ describe("event-history service", () => {
       const { events } = querySessionEvents(app.db, { sessionId: session.id }, { warn });
       expect(events[0].payload).toBeNull();
       expect(warn).toHaveBeenCalled();
-
-      await app.close();
     });
   });
 
   describe("sweepOldSessionEvents", () => {
     it("is a no-op for retentionDays <= 0", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-h",
-          cwd: "/tmp/history-h",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-h");
       insertSessionEvents(app.db, [
         makeEvent({ sessionId: session.id, seq: 1, ts: Date.now() - 365 * 24 * 60 * 60 * 1000 }),
       ]);
@@ -467,28 +294,10 @@ describe("event-history service", () => {
       expect(sweepOldSessionEvents(app.db, 0)).toBe(0);
       expect(sweepOldSessionEvents(app.db, -5)).toBe(0);
       expect(querySessionEvents(app.db, { sessionId: session.id }).events).toHaveLength(1);
-
-      await app.close();
     });
 
     it("deletes rows older than the retention window and leaves recent ones", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-i",
-          cwd: "/tmp/history-i",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-i");
 
       const now = Date.now();
       const oldTs = now - 40 * 24 * 60 * 60 * 1000; // 40 days ago
@@ -504,8 +313,6 @@ describe("event-history service", () => {
       const remaining = querySessionEvents(app.db, { sessionId: session.id }).events;
       expect(remaining).toHaveLength(1);
       expect(remaining[0].seq).toBe(2);
-
-      await app.close();
     });
 
     // Perf audit finding A3 — sweepOldSessionEvents' `WHERE ts < ?` used to
@@ -516,7 +323,6 @@ describe("event-history service", () => {
     // new `session_events_ts_idx` index (schema.ts) is ever dropped or the
     // sweep's predicate shape changes to something that can't use it.
     it("uses the ts index, not a full table scan, for its WHERE predicate", async () => {
-      const app = await buildApp();
       const plan = app.db.$client
         .prepare("EXPLAIN QUERY PLAN SELECT * FROM session_events WHERE ts < ?")
         .all(Date.now()) as Array<{ detail: string }>;
@@ -527,8 +333,6 @@ describe("event-history service", () => {
         ),
       ).toBe(true);
       expect(plan.some((row) => /SCAN session_events/.test(row.detail))).toBe(false);
-
-      await app.close();
     });
   });
 
@@ -548,23 +352,7 @@ describe("event-history service", () => {
   // touching the DB, so its `0` return is exact and contamination-proof.)
   describe("sweepSessionEventCap", () => {
     it("is a no-op for maxPerSession <= 0", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-cap-a",
-          cwd: "/tmp/history-cap-a",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-cap-a");
       insertSessionEvents(app.db, [
         makeEvent({ sessionId: session.id, seq: 1 }),
         makeEvent({ sessionId: session.id, seq: 2 }),
@@ -573,8 +361,6 @@ describe("event-history service", () => {
       expect(sweepSessionEventCap(app.db, 0)).toBe(0);
       expect(sweepSessionEventCap(app.db, -5)).toBe(0);
       expect(querySessionEvents(app.db, { sessionId: session.id }).events).toHaveLength(2);
-
-      await app.close();
     });
 
     // Hermes review, PR #563 (round 3) — safeNumber (settings.ts) validates
@@ -585,23 +371,7 @@ describe("event-history service", () => {
     // mismatch" — the sweep tick's own try/catch would swallow it silently,
     // hourly, forever, with the cap never actually enforced.
     it("truncates a fractional maxPerSession instead of throwing a SQLite datatype-mismatch error", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-cap-f",
-          cwd: "/tmp/history-cap-f",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-cap-f");
       for (let seq = 1; seq <= 5; seq++) {
         insertSessionEvents(app.db, [makeEvent({ sessionId: session.id, seq, ts: seq * 1000 })]);
       }
@@ -611,8 +381,6 @@ describe("event-history service", () => {
 
       const remaining = querySessionEvents(app.db, { sessionId: session.id, limit: 10 }).events;
       expect(remaining.map((e) => e.seq).sort()).toEqual([4, 5]);
-
-      await app.close();
     });
 
     // Hermes review, PR #563 (round 5 suggestion) — the round-4 fix added
@@ -622,31 +390,13 @@ describe("event-history service", () => {
     // fractional (2.9) test above doesn't exercise that branch at all —
     // this pins it down directly, as a pure no-op with no DB rows involved.
     it("is a no-op for a non-finite maxPerSession (NaN, Infinity, -Infinity)", async () => {
-      const app = await buildApp();
       expect(sweepSessionEventCap(app.db, NaN)).toBe(0);
       expect(sweepSessionEventCap(app.db, Infinity)).toBe(0);
       expect(sweepSessionEventCap(app.db, -Infinity)).toBe(0);
-      await app.close();
     });
 
     it("keeps only the newest N rows for a session over the cap, deletes the rest", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-cap-b",
-          cwd: "/tmp/history-cap-b",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-cap-b");
       // Insert one at a time so each gets a strictly increasing `id`
       // (autoincrement) — insertSessionEvents' own batch insert doesn't
       // guarantee per-row ordering within one statement the way this test
@@ -659,35 +409,15 @@ describe("event-history service", () => {
 
       const remaining = querySessionEvents(app.db, { sessionId: session.id, limit: 10 }).events;
       expect(remaining.map((e) => e.seq).sort()).toEqual([3, 4, 5]);
-
-      await app.close();
     });
 
     it("does not delete anything when a session has fewer rows than the cap", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-cap-c",
-          cwd: "/tmp/history-cap-c",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-cap-c");
       insertSessionEvents(app.db, [makeEvent({ sessionId: session.id, seq: 1 })]);
 
       sweepSessionEventCap(app.db, 100);
 
       expect(querySessionEvents(app.db, { sessionId: session.id }).events).toHaveLength(1);
-
-      await app.close();
     });
 
     // Hermes review, PR #563 — the original implementation kept the newest
@@ -713,23 +443,7 @@ describe("event-history service", () => {
     // at 5,000 rows (25,000 params) — safely under the limit on the INSERT
     // side too, independent of what's being tested on the DELETE side.
     it("does not throw when a session's kept-row count crosses SQLite's bind-parameter limit", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-cap-e",
-          cwd: "/tmp/history-cap-e",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [session] = app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash" })
-        .returning()
-        .all();
+      const [session] = await seedSessions("history-cap-e");
 
       const totalRows = 40_000;
       const maxPerSession = 33_000; // exceeds the ~32,766 SQLite bind limit
@@ -762,31 +476,10 @@ describe("event-history service", () => {
       const seqs = remaining.map((r) => r.seq).sort((a, b) => a - b);
       expect(seqs[0]).toBe(totalRows - maxPerSession + 1);
       expect(seqs[seqs.length - 1]).toBe(totalRows);
-
-      await app.close();
     }, 20_000);
 
     it("caps each session independently", async () => {
-      const app = await buildApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "history-cap-d",
-          cwd: "/tmp/history-cap-d",
-        },
-      });
-      const projectId = created.json().id as number;
-      const [sessionA, sessionB] = app.db
-        .insert(sessions)
-        .values([
-          { projectId, command: "bash" },
-          { projectId, command: "bash" },
-        ])
-        .returning()
-        .all();
+      const [sessionA, sessionB] = await seedSessions("history-cap-d", ["bash", "bash"]);
       for (let seq = 1; seq <= 3; seq++) {
         insertSessionEvents(app.db, [makeEvent({ sessionId: sessionA.id, seq, ts: seq * 1000 })]);
       }
@@ -796,34 +489,16 @@ describe("event-history service", () => {
 
       expect(querySessionEvents(app.db, { sessionId: sessionA.id }).events).toHaveLength(1);
       expect(querySessionEvents(app.db, { sessionId: sessionB.id }).events).toHaveLength(1);
-
-      await app.close();
     });
 
     it("leaves orphaned rows (sessionId: null) alone — they have no session to cap against", async () => {
-      const app = await buildApp();
       const before = app.db
         .select()
         .from(sessionEvents)
         .where(isNull(sessionEvents.sessionId))
         .all().length;
 
-      insertSessionEvents(app.db, [
-        {
-          seq: 1,
-          sessionId: null as unknown as number,
-          kind: "session_end",
-          ts: 1000,
-          payload: {},
-        },
-        {
-          seq: 2,
-          sessionId: null as unknown as number,
-          kind: "session_end",
-          ts: 2000,
-          payload: {},
-        },
-      ]);
+      insertSessionEvents(app.db, [orphanEvent(1, 1000), orphanEvent(2, 2000)]);
 
       sweepSessionEventCap(app.db, 1);
 
@@ -836,8 +511,6 @@ describe("event-history service", () => {
       // count-based cap has nothing to count them against and must leave
       // every orphan alone, regardless of how many already existed.
       expect(after).toBe(before + 2);
-
-      await app.close();
     });
   });
 });
