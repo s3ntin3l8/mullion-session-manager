@@ -11,7 +11,10 @@ updates:
 
   # The visual-kit image the screenshots and visual checks render in (visual/Dockerfile).
   # Pinned to an exact release on purpose: the renderer's browser and fonts are part of every
-  # shot, so a bump is a reviewed PR; its visual-check comment shows what moved.
+  # shot, so a bump is a reviewed PR. Its visual check shows 0 changed by construction (both
+  # sides render in the new image); the shift shows in the next screenshot refresh PR
+  # (bot/refresh-visuals, or /refresh-visuals after the merge) and in the drift check's job
+  # summary on main, which reports a commit that changes visual/Dockerfile without judging it.
   - package-ecosystem: "docker"
     directory: "/visual"
     schedule:

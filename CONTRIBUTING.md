@@ -86,8 +86,11 @@ Screenshots and visual checks run on [visual-kit](https://github.com/s3ntin3l8/v
 the scenes in `visual/scenes.json` in a pinned browser image, and stops the demo.
 `visual/Dockerfile` pins an exact kit release on purpose (the renderer's browser and
 fonts are part of every shot, so a floating tag would move them without a commit);
-Dependabot's weekly `docker` entry opens the bump PR, and its visual-check comment
-shows which shots the new renderer moves.
+Dependabot's weekly `docker` entry opens the bump PR. Its visual check shows 0 changed
+by construction (both sides render in the new image), so look for the shift elsewhere:
+the next screenshot refresh PR (`bot/refresh-visuals`, or comment `/refresh-visuals`
+after the bump merges) and the drift check's job summary on `main`, which reports a
+commit that changes `visual/Dockerfile` without judging it.
 
 Besides Docker, the demo itself needs what every Mullion session needs: `dtach` and
 a running `systemd --user` manager, because each demo session is a dtach PTY in a
