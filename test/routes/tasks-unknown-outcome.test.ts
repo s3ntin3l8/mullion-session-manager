@@ -3,6 +3,7 @@ import os from "node:os";
 import type * as CheckoutRemoval from "../../src/services/checkout-removal.js";
 import type * as TaskBranchDelete from "../../src/services/task-branch-delete.js";
 import { plainNodePtyMock } from "../helpers/mock-pty.js";
+import { DELETE, POST } from "../helpers/inject.js";
 
 vi.mock("node-pty", () => plainNodePtyMock());
 
@@ -32,10 +33,10 @@ describe("Abandon with an unknown cleanup outcome", () => {
 
   beforeAll(async () => {
     app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "abandon-unknown", cwd: os.tmpdir() },
+    const project = await POST(app, "/api/projects", {
+      allowDuplicate: true,
+      name: "abandon-unknown",
+      cwd: os.tmpdir(),
     });
     projectId = project.json().id;
   });
@@ -49,7 +50,8 @@ describe("Abandon with an unknown cleanup outcome", () => {
     branch.deleteTaskBranch.mockReset();
   });
 
-  function failedTask(title: string) {
+  // Inserts a failed task with a worktree and a branch, then abandons it.
+  async function abandonFailedTask(title: string) {
     const [row] = app.db
       .insert(tasks)
       .values({
@@ -62,7 +64,7 @@ describe("Abandon with an unknown cleanup outcome", () => {
       })
       .returning()
       .all();
-    return row!;
+    return DELETE(app, `/api/tasks/${row!.id}?force=true`);
   }
 
   const lost = () =>
@@ -75,16 +77,14 @@ describe("Abandon with an unknown cleanup outcome", () => {
   it("answers 204 when the cleanup is clean", async () => {
     removal.removeCheckoutForced.mockResolvedValue(true);
     branch.deleteTaskBranch.mockResolvedValue({ deleted: true });
-    const row = failedTask("clean");
-    const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}?force=true` });
+    const res = await abandonFailedTask("clean");
     expect(res.statusCode).toBe(204);
   });
 
   it("says the worktree removal may have been delivered", async () => {
     removal.removeCheckoutForced.mockRejectedValue(lost());
     branch.deleteTaskBranch.mockResolvedValue({ deleted: true });
-    const row = failedTask("worktree unknown");
-    const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}?force=true` });
+    const res = await abandonFailedTask("worktree unknown");
     expect(res.statusCode).toBe(200);
     expect(res.json().outcomeUnknown).toEqual(["the worktree removal"]);
     expect(res.json().message).toMatch(/the worktree removal MAY HAVE BEEN DELIVERED/);
@@ -97,8 +97,7 @@ describe("Abandon with an unknown cleanup outcome", () => {
       reason: "outcome-unknown",
       detail: "link dropped",
     });
-    const row = failedTask("both unknown");
-    const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}?force=true` });
+    const res = await abandonFailedTask("both unknown");
     expect(res.statusCode).toBe(200);
     expect(res.json().outcomeUnknown).toEqual(["the worktree removal", "the branch delete"]);
     expect(res.json().message).toMatch(
@@ -109,8 +108,7 @@ describe("Abandon with an unknown cleanup outcome", () => {
   it("does not call an ordinary cleanup failure an unknown outcome", async () => {
     removal.removeCheckoutForced.mockResolvedValue(false);
     branch.deleteTaskBranch.mockResolvedValue({ deleted: false, reason: "not-found" });
-    const row = failedTask("plain failure");
-    const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}?force=true` });
+    const res = await abandonFailedTask("plain failure");
     expect(res.statusCode).toBe(204);
   });
 });

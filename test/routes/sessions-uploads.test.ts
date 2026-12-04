@@ -6,11 +6,14 @@ import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
   PNG_BYTES,
   createProject,
+  createSession,
   mockSpawnModule,
   opencodeTransferMock,
   setupSessionsRouteLifecycle,
 } from "../helpers/sessions-routes.js";
-import { describe, expect, it, vi } from "vitest";
+import { GET, POST } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -38,252 +41,165 @@ vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await im
 // doc comments in test/helpers/sessions-routes.ts.
 vi.mock("../../src/services/opencode-session-transfer.js", () => opencodeTransferMock());
 
-const { buildApp } = await import("../../src/app.js");
-
 // This suite's own database, reset between tests — no test in this file can
 // see another's rows, and no mock state leaks from one test into the next
 // (see test/helpers/sessions-routes.ts).
 setupSessionsRouteLifecycle("uploads");
 
+type App = Awaited<ReturnType<typeof buildTestApp>>;
+
+const upload = (
+  app: App,
+  sessionId: number,
+  headers: { [name: string]: string | undefined },
+  payload: Buffer,
+) => POST(app, `/api/sessions/${sessionId}/uploads`, payload, headers as Record<string, string>);
+const PNG = { "content-type": "image/png" };
+const OCTET = { "content-type": "application/octet-stream" };
+
+/** An app with one bash session in a throwaway project at /tmp. */
+async function withSession() {
+  const app = await buildTestApp();
+  const projectId = await createProject(app);
+  return { app, sessionId: (await createSession(app, projectId)).json().id as number };
+}
+
+/**
+ * An app with one bash session in a project whose cwd is a fresh temp dir
+ * (removed when the test finishes). `prepare` runs on that dir before the
+ * project is created.
+ */
+async function withSessionInTempCwd(prefix: string, prepare?: (cwd: string) => void) {
+  const app = await buildTestApp();
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  onTestFinished(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  prepare?.(cwd);
+  const res = await POST(app, "/api/projects", {
+    allowDuplicate: true,
+    createDir: true,
+    name: "upload-p",
+    cwd,
+  });
+  const projectId = res.json().id as number;
+  return { app, cwd, sessionId: (await createSession(app, projectId)).json().id as number };
+}
+
 describe("sessions route: uploading files to a session", () => {
   describe("POST /api/sessions/:id/uploads (issue #68)", () => {
-    async function createProjectWithCwd(app: Awaited<ReturnType<typeof buildApp>>, cwd: string) {
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, createDir: true, name: "upload-p", cwd },
-      });
-      return res.json().id as number;
-    }
-
     it("writes the image under the session's cwd and returns its absolute path", async () => {
-      const app = await buildApp();
-      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "sessions-upload-"));
-      const projectId = await createProjectWithCwd(app, cwd);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const sessionId = created.json().id;
+      const { app, cwd, sessionId } = await withSessionInTempCwd("sessions-upload-");
       const buffer = PNG_BYTES;
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/uploads`,
-        headers: { "content-type": "image/png" },
-        payload: buffer,
-      });
+      const res = await upload(app, sessionId, PNG, buffer);
 
       expect(res.statusCode).toBe(200);
       const { path: uploadPath } = res.json();
       expect(uploadPath.startsWith(path.join(cwd, ".mullion-uploads"))).toBe(true);
       expect(fs.readFileSync(uploadPath)).toEqual(buffer);
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("returns 409 (not 502) when .mullion-uploads is a symlink", async () => {
-      const app = await buildApp();
-      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "sessions-upload-symlink-"));
       const target = fs.mkdtempSync(path.join(os.tmpdir(), "sessions-upload-target-"));
-      fs.symlinkSync(target, path.join(cwd, ".mullion-uploads"));
-      const projectId = await createProjectWithCwd(app, cwd);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${created.json().id}/uploads`,
-        headers: { "content-type": "image/png" },
-        payload: PNG_BYTES,
-      });
+      onTestFinished(() => fs.rmSync(target, { recursive: true, force: true }));
+      const { app, sessionId } = await withSessionInTempCwd("sessions-upload-symlink-", (cwd) =>
+        fs.symlinkSync(target, path.join(cwd, ".mullion-uploads")),
+      );
+      const res = await upload(app, sessionId, PNG, PNG_BYTES);
       expect(res.statusCode).toBe(409);
       expect(fs.readdirSync(target)).toEqual([]);
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      fs.rmSync(target, { recursive: true, force: true });
-      await app.close();
     });
 
     it("accepts a Content-Type with a charset parameter (Hermes review, PR #106)", async () => {
-      const app = await buildApp();
-      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "sessions-upload-charset-"));
-      const projectId = await createProjectWithCwd(app, cwd);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const sessionId = created.json().id;
+      const { app, sessionId } = await withSessionInTempCwd("sessions-upload-charset-");
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/uploads`,
-        headers: { "content-type": "image/png; charset=binary" },
-        payload: PNG_BYTES,
-      });
+      const res = await upload(
+        app,
+        sessionId,
+        { "content-type": "image/png; charset=binary" },
+        PNG_BYTES,
+      );
 
       expect(res.statusCode).toBe(200);
       const { path: uploadPath } = res.json();
       expect(uploadPath.endsWith(".png")).toBe(true);
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("404s for an unknown session id", async () => {
-      const app = await buildApp();
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/999999/uploads",
-        headers: { "content-type": "image/png" },
-        payload: Buffer.from("x"),
-      });
+      const app = await buildTestApp();
+      const res = await upload(app, 999999, PNG, Buffer.from("x"));
       expect(res.statusCode).toBe(404);
-      await app.close();
     });
 
-    it("rejects an image type outside the allow-list (matched by the content-type parser but not extensionForMime)", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const sessionId = created.json().id;
-
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/uploads`,
+    for (const { title, headers, payload, status } of [
+      {
+        title:
+          "rejects an image type outside the allow-list (matched by the content-type parser but not extensionForMime)",
         headers: { "content-type": "image/svg+xml" },
         payload: Buffer.from("<svg/>"),
-      });
-      expect(res.statusCode).toBe(400);
-      await app.close();
-    });
-
-    it("rejects a body whose bytes don't match the declared mime, even with an allow-listed Content-Type", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const sessionId = created.json().id;
-
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/uploads`,
-        headers: { "content-type": "image/png" },
+        status: 400,
+      },
+      {
+        title:
+          "rejects a body whose bytes don't match the declared mime, even with an allow-listed Content-Type",
+        headers: PNG,
         payload: Buffer.from("<html><script>alert(1)</script></html>"),
+        status: 400,
+      },
+      {
+        title: "400s a generic upload with a malformed percent-encoded X-Upload-Filename",
+        headers: { ...OCTET, "x-upload-filename": "%E0%A4%A" },
+        payload: Buffer.from("data"),
+        status: 400,
+      },
+      {
+        title: "415s a non-image content type (no matching content-type parser)",
+        headers: { "content-type": "application/pdf" },
+        payload: Buffer.from("x"),
+        status: 415,
+      },
+    ])
+      it(title, async () => {
+        const { app, sessionId } = await withSession();
+        const res = await upload(app, sessionId, headers, payload);
+        expect(res.statusCode).toBe(status);
       });
-      expect(res.statusCode).toBe(400);
-      await app.close();
-    });
 
     it("saves a generic file (octet-stream + X-Upload-Filename) under the sanitized original name", async () => {
-      const app = await buildApp();
-      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "sessions-upload-file-"));
-      const projectId = await createProjectWithCwd(app, cwd);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
+      const { app, cwd, sessionId } = await withSessionInTempCwd("sessions-upload-file-");
       const body = Buffer.from("%PDF-1.4 not really");
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${created.json().id}/uploads`,
-        headers: {
-          "content-type": "application/octet-stream",
-          "x-upload-filename": encodeURIComponent("../Q3 report (final).pdf"),
-        },
-        payload: body,
-      });
+      const res = await upload(
+        app,
+        sessionId,
+        { ...OCTET, "x-upload-filename": encodeURIComponent("../Q3 report (final).pdf") },
+        body,
+      );
 
       expect(res.statusCode).toBe(200);
       const { path: uploadPath } = res.json();
       expect(uploadPath.startsWith(path.join(cwd, ".mullion-uploads") + path.sep)).toBe(true);
       expect(path.basename(uploadPath)).toBe("Q3_report__final_.pdf");
       expect(fs.readFileSync(uploadPath)).toEqual(body);
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
-    it("falls back to `file` when a generic upload has no X-Upload-Filename header", async () => {
-      const app = await buildApp();
-      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "sessions-upload-file-"));
-      const projectId = await createProjectWithCwd(app, cwd);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
+    for (const { title, headers } of [
+      {
+        title: "falls back to `file` when a generic upload has no X-Upload-Filename header",
+        headers: OCTET,
+      },
+      {
+        title: "treats a present-but-empty X-Upload-Filename like an absent one",
+        headers: { ...OCTET, "x-upload-filename": "" },
+      },
+    ])
+      it(title, async () => {
+        const { app, sessionId } = await withSessionInTempCwd("sessions-upload-file-");
+
+        const res = await upload(app, sessionId, headers, Buffer.from("data"));
+
+        expect(res.statusCode).toBe(200);
+        expect(path.basename(res.json().path)).toBe("file");
       });
-
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${created.json().id}/uploads`,
-        headers: { "content-type": "application/octet-stream" },
-        payload: Buffer.from("data"),
-      });
-
-      expect(res.statusCode).toBe(200);
-      expect(path.basename(res.json().path)).toBe("file");
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
-    });
-
-    it("treats a present-but-empty X-Upload-Filename like an absent one", async () => {
-      const app = await buildApp();
-      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "sessions-upload-file-"));
-      const projectId = await createProjectWithCwd(app, cwd);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${created.json().id}/uploads`,
-        headers: { "content-type": "application/octet-stream", "x-upload-filename": "" },
-        payload: Buffer.from("data"),
-      });
-
-      expect(res.statusCode).toBe(200);
-      expect(path.basename(res.json().path)).toBe("file");
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
-    });
-
-    it("400s a generic upload with a malformed percent-encoded X-Upload-Filename", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${created.json().id}/uploads`,
-        headers: { "content-type": "application/octet-stream", "x-upload-filename": "%E0%A4%A" },
-        payload: Buffer.from("data"),
-      });
-      expect(res.statusCode).toBe(400);
-      await app.close();
-    });
 
     it.each([
       {
@@ -295,64 +211,31 @@ describe("sessions route: uploading files to a session", () => {
     ])(
       "prunes stale uploads in the session's cwd when a $kind lands (primary retention wiring, issue #1637)",
       async ({ headers, payload }) => {
-        const app = await buildApp();
-        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "sessions-upload-prune-"));
-        const projectId = await createProjectWithCwd(app, cwd);
-        const created = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId, command: "bash" },
-        });
+        const { app, cwd, sessionId } = await withSessionInTempCwd("sessions-upload-prune-");
         const stale = path.join(cwd, ".mullion-uploads", "stale-uuid");
         fs.mkdirSync(stale, { recursive: true });
         const old = new Date(Date.now() - 30 * 86_400_000);
         fs.utimesSync(stale, old, old);
 
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${created.json().id}/uploads`,
-          headers,
-          payload,
-        });
+        const res = await upload(app, sessionId, headers, payload);
 
         expect(res.statusCode).toBe(200);
         expect(fs.existsSync(stale)).toBe(false);
-        fs.rmSync(cwd, { recursive: true, force: true });
-        await app.close();
       },
     );
 
     it("400s a mismatched image with the UPLOAD_IMAGE_MISMATCH code (issue #1637)", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
+      const { app, sessionId } = await withSession();
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${created.json().id}/uploads`,
-        headers: { "content-type": "image/png" },
-        payload: Buffer.from("definitely not a png"),
-      });
+      const res = await upload(app, sessionId, PNG, Buffer.from("definitely not a png"));
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({ code: "UPLOAD_IMAGE_MISMATCH" });
-      await app.close();
     });
 
     it("502s a generic upload with UPLOAD_AGENT_OUTDATED when the agent answers 415 (issue #1637)", async () => {
-      const app = await buildApp();
+      const { app, sessionId } = await withSession();
       const sessionBackendModule = await import("../../src/services/session-backend.js");
       const { HostRequestError } = await import("../../src/services/remote-host-client.js");
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const sessionId = created.json().id;
       const spy = vi.spyOn(sessionBackendModule, "resolveBackend");
       const fake = (status: number) =>
         ({
@@ -361,12 +244,7 @@ describe("sessions route: uploading files to a session", () => {
         }) as unknown as ReturnType<typeof sessionBackendModule.resolveBackend>;
 
       const generic = () =>
-        app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/uploads`,
-          headers: { "content-type": "application/octet-stream", "x-upload-filename": "a.pdf" },
-          payload: Buffer.from("data"),
-        });
+        upload(app, sessionId, { ...OCTET, "x-upload-filename": "a.pdf" }, Buffer.from("data"));
       spy.mockReturnValue(fake(415));
       const outdated = await generic();
       expect(outdated.statusCode).toBe(502);
@@ -380,62 +258,29 @@ describe("sessions route: uploading files to a session", () => {
 
       // An image upload hitting the same agent error stays a plain 502.
       spy.mockReturnValue(fake(415));
-      const image = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/uploads`,
-        headers: { "content-type": "image/png" },
-        payload: PNG_BYTES,
-      });
+      const image = await upload(app, sessionId, PNG, PNG_BYTES);
       expect(image.statusCode).toBe(502);
       expect(image.json().code).toBeUndefined();
 
       spy.mockRestore();
-      await app.close();
     });
 
     it("rate-limits uploads to 120 per minute per IP, returning 429 beyond that (issue #1637)", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const statuses: number[] = [];
       for (let i = 0; i < 121; i++) {
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/sessions/999999/uploads",
-          headers: { "content-type": "image/png" },
-          payload: PNG_BYTES,
-        });
-        statuses.push(res.statusCode);
+        statuses.push((await upload(app, 999999, PNG, PNG_BYTES)).statusCode);
       }
       expect(statuses.slice(0, 120).every((c) => c === 404)).toBe(true);
       expect(statuses[120]).toBe(429);
       // The bucket is route-scoped: uploads must not drain the shared /api
       // budget the rest of the dashboard draws on.
-      const sibling = await app.inject({ method: "GET", url: "/api/projects" });
+      const sibling = await GET(app, "/api/projects");
       expect(sibling.statusCode).toBe(200);
       expect(sibling.headers["x-ratelimit-limit"]).toBe(String(app.config.RATE_LIMIT_MAX));
       expect(Number(sibling.headers["x-ratelimit-remaining"])).toBeGreaterThan(
         app.config.RATE_LIMIT_MAX - 10,
       );
-      await app.close();
-    });
-
-    it("415s a non-image content type (no matching content-type parser)", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const sessionId = created.json().id;
-
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/uploads`,
-        headers: { "content-type": "application/pdf" },
-        payload: Buffer.from("x"),
-      });
-      expect(res.statusCode).toBe(415);
-      await app.close();
     });
   });
 });

@@ -5,13 +5,12 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { plainNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import { buildTestApp } from "../helpers/app.js";
+import { POST } from "../helpers/inject.js";
 import {
   createTaskGitRepo,
   createTaskProject,
   insertFailedTaskWithPreservedBranch,
 } from "../helpers/task-retry-fixture.js";
-import os from "node:os";
-import path from "node:path";
 import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
@@ -31,26 +30,18 @@ vi.mock("node:child_process", async (importOriginal) => {
   return mockChildProcessSpawn(actual, { passthrough: ["git"] });
 });
 
-const { closeDb } = await import("../../src/db/client.js");
 const { tasks } = await import("../../src/db/schema.js");
 const { retryPendingReviewPosts } = await import("../../src/services/task-review-post.js");
 const { waitForTaskRunning } = await import("../helpers/retry-task.js");
 
-const tmpDb = path.join(os.tmpdir(), `tasks-retry-route-test-${process.pid}.db`);
-
 describe("POST /api/tasks/:id/retry — a superseded copy is refused (#2292)", () => {
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     // Retry is flag-gated (it spawns a session), same as Claim.
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
     process.env.MULLION_TASK_MAX_CONCURRENT = "1000";
   });
 
   afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.MULLION_TASK_MASTER_ENABLED;
     delete process.env.MULLION_TASK_MAX_CONCURRENT;
   });
@@ -68,7 +59,7 @@ describe("POST /api/tasks/:id/retry — a superseded copy is refused (#2292)", (
       failureReason: "Merged from project #7: superseded.",
     });
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/retry` });
+    const res = await POST(app, `/api/tasks/${task.id}/retry`);
 
     expect(res.statusCode).toBe(409);
     expect(res.json().message).toContain("superseded by a project merge");
@@ -93,7 +84,7 @@ describe("POST /api/tasks/:id/retry — a superseded copy is refused (#2292)", (
       .where(eq(tasks.id, task.id))
       .run();
 
-    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/retry` });
+    const res = await POST(app, `/api/tasks/${task.id}/retry`);
 
     expect(res.statusCode).toBe(202);
     // Queued: the dispatch sweep starts the retry; the marker survives until then.

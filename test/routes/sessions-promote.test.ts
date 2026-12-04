@@ -4,24 +4,28 @@
 // empirically confirmed hoisting/ordering failure mode.
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
-  createProjectWithGitRepo,
-  fakeChildProcess,
+  appWithGitProject,
+  createSessionId,
+  failSystemdRun,
+  lastSystemdRun,
   mockSpawnModule,
+  openHookSocket,
   opencodeTransferMock,
+  removeAfterTest,
   setupSessionsRouteLifecycle,
   waitUntil,
+  type SessionsRouteApp,
 } from "../helpers/sessions-routes.js";
+import { GET, POST, DELETE } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 // AFTER sessions-routes.js: this helper imports node:child_process, so
 // importing it earlier would run the node:child_process mock factory before
 // mockSpawnModule is initialised (see mock-pty.ts's header).
 import { createGitRepo } from "../helpers/git-fixture-repo.js";
 import { describe, expect, it, vi } from "vitest";
-import type * as ChildProcess from "node:child_process";
 import { execFileSync, spawn as spawnChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
-import net from "node:net";
 import { gitEnv } from "../../src/services/git-env.js";
 // Session creation spawns real OS processes (systemd-run, dtach) via
 // PtyManager — faked here the same way as test/helpers/pty-manager-harness.ts,
@@ -47,7 +51,6 @@ vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await im
 // doc comments in test/helpers/sessions-routes.ts.
 vi.mock("../../src/services/opencode-session-transfer.js", () => opencodeTransferMock());
 
-const { buildApp } = await import("../../src/app.js");
 const { buildAgentGuideBlock, sessionAgentGuidePath } =
   await import("../../src/services/agent-guide.js");
 const { transferOpencodeSession } = await import("../../src/services/opencode-session-transfer.js");
@@ -59,28 +62,49 @@ setupSessionsRouteLifecycle("promote");
 
 describe("sessions route: promoting a session into a worktree", () => {
   describe("option 2 — POST /:id/promote", () => {
-    async function createActiveSession(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      projectId: number,
-    ) {
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
+    const promote = (app: SessionsRouteApp, id: number, payload: object) =>
+      POST(app, `/api/sessions/${id}/promote`, payload);
+    const statusOf = async (app: SessionsRouteApp, projectId: number, id: number) =>
+      (await GET(app, `/api/sessions?projectId=${projectId}`))
+        .json()
+        .find((s: { id: number }) => s.id === id).status;
+    const branchList = (cwd: string, branch: string) =>
+      execFileSync("git", ["branch", "--list", branch], { cwd, env: gitEnv() }).toString().trim();
+    const finalCommand = () => lastSystemdRun(spawnChildProcess).args!.at(-1)!;
+    const guideBlock = (app: SessionsRouteApp, id: number) =>
+      buildAgentGuideBlock(
+        sessionAgentGuidePath(path.dirname(app.pty.hookSocketPath), String(id)),
+        false,
+      );
+    /** Fire a session_start hook for this session and return the parsed reply. */
+    async function sessionStartReply(app: SessionsRouteApp, id: number): Promise<unknown> {
+      const { socket, send } = await openHookSocket(app, id);
+      const replyPromise = new Promise<string>((resolve) => {
+        let buffer = "";
+        socket.on("data", (chunk: Buffer) => {
+          buffer += chunk.toString("utf8");
+          const idx = buffer.indexOf("\n");
+          if (idx !== -1) resolve(buffer.slice(0, idx));
+        });
       });
-      return created.json().id as number;
+      send({ kind: "session_start" });
+      const reply: unknown = JSON.parse(await replyPromise);
+      socket.destroy();
+      return reply;
+    }
+    async function setupWithSource(command = "bash") {
+      const setup = await appWithGitProject();
+      const sourceId = await createSessionId(setup.app, { projectId: setup.projectId, command });
+      return { ...setup, sourceId };
     }
 
     it("creates a worktree, spawns a new session there, and kills the source", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-      const sourceId = await createActiveSession(app, projectId);
+      const { app, cwd, projectId, sourceId } = await setupWithSource();
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "main", branchName: "feature/promoted", seedPrompt: "pick up here" },
+      const res = await promote(app, sourceId, {
+        baseRef: "main",
+        branchName: "feature/promoted",
+        seedPrompt: "pick up here",
       });
 
       expect(res.statusCode).toBe(201);
@@ -94,30 +118,15 @@ describe("sessions route: promoting a session into a worktree", () => {
       // session must not carry parentSessionId.
       expect(newSession.parentSessionId).toBe(null);
 
-      const list = await app.inject({
-        method: "GET",
-        url: `/api/sessions?projectId=${projectId}`,
-      });
-      const sourceRow = list.json().find((s: { id: number }) => s.id === sourceId);
-      expect(sourceRow.status).toBe("killed");
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
+      expect(await statusOf(app, projectId, sourceId)).toBe("killed");
     });
 
     it("rejects a concurrent promote of the same session with 409 and releases the lock afterwards", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-      const sourceId = await createActiveSession(app, projectId);
-      const promote = (branchName: string) =>
-        app.inject({
-          method: "POST",
-          url: `/api/sessions/${sourceId}/promote`,
-          payload: { baseRef: "main", branchName },
-        });
+      const { app, sourceId } = await setupWithSource();
+      const promoteTo = (branchName: string) =>
+        promote(app, sourceId, { baseRef: "main", branchName });
 
-      const [a, b] = await Promise.all([promote("feature/race-a"), promote("feature/race-b")]);
+      const [a, b] = await Promise.all([promoteTo("feature/race-a"), promoteTo("feature/race-b")]);
       const codes = [a.statusCode, b.statusCode].sort();
       expect(codes).toEqual([201, 409]);
       const loser = a.statusCode === 409 ? a : b;
@@ -125,30 +134,22 @@ describe("sessions route: promoting a session into a worktree", () => {
 
       // Lock released in `finally`: a later call reaches the normal
       // not-active check (source was killed by the winner) instead.
-      const later = await promote("feature/race-c");
+      const later = await promoteTo("feature/race-c");
       expect(later.statusCode).toBe(409);
       expect(later.json().message).toBe("Session is not active");
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("inherits skipPermissions from the source session", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", skipPermissions: true },
+      const { app, projectId } = await appWithGitProject();
+      const sourceId = await createSessionId(app, {
+        projectId,
+        command: "bash",
+        skipPermissions: true,
       });
-      const sourceId = created.json().id as number;
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "main", branchName: "feature/promoted-skip" },
+      const res = await promote(app, sourceId, {
+        baseRef: "main",
+        branchName: "feature/promoted-skip",
       });
 
       expect(res.statusCode).toBe(201);
@@ -157,98 +158,46 @@ describe("sessions route: promoting a session into a worktree", () => {
         skipPermissions: true,
       });
       expect(res.json().id).not.toBe(sourceId);
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("409s promoting a session that isn't active", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-      const sourceId = await createActiveSession(app, projectId);
-      await app.inject({ method: "DELETE", url: `/api/sessions/${sourceId}` });
+      const { app, sourceId } = await setupWithSource();
+      await DELETE(app, `/api/sessions/${sourceId}`);
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "main" },
-      });
+      const res = await promote(app, sourceId, { baseRef: "main" });
       expect(res.statusCode).toBe(409);
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("409s promoting a kind:'dock' session and creates no replacement row (#1233)", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: {
-          projectId,
-          command: "docker compose up",
-          kind: "dock",
-          name: "docker-stack:demo-project",
-        },
+      const { app, projectId } = await appWithGitProject();
+      const sourceId = await createSessionId(app, {
+        projectId,
+        command: "docker compose up",
+        kind: "dock",
+        name: "docker-stack:demo-project",
       });
-      const sourceId = created.json().id as number;
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "main" },
-      });
+      const res = await promote(app, sourceId, { baseRef: "main" });
       expect(res.statusCode).toBe(409);
 
-      const list = await app.inject({
-        method: "GET",
-        url: `/api/sessions?projectId=${projectId}`,
-      });
+      const list = await GET(app, `/api/sessions?projectId=${projectId}`);
       expect(list.json()).toHaveLength(1);
-      const sourceRow = list.json().find((s: { id: number }) => s.id === sourceId);
-      expect(sourceRow.status).toBe("active");
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
+      expect(await statusOf(app, projectId, sourceId)).toBe("active");
     });
 
     it("404s promoting an unknown session", async () => {
-      const app = await buildApp();
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/999999/promote",
-        payload: { baseRef: "main" },
-      });
+      const app = await buildTestApp();
+      const res = await promote(app, 999999, { baseRef: "main" });
       expect(res.statusCode).toBe(404);
-      await app.close();
     });
 
     it("502s and leaves the source session alive when the worktree fails to create", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-      const sourceId = await createActiveSession(app, projectId);
+      const { app, projectId, sourceId } = await setupWithSource();
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "no-such-ref" },
-      });
+      const res = await promote(app, sourceId, { baseRef: "no-such-ref" });
       expect(res.statusCode).toBe(502);
 
-      const list = await app.inject({
-        method: "GET",
-        url: `/api/sessions?projectId=${projectId}`,
-      });
-      const sourceRow = list.json().find((s: { id: number }) => s.id === sourceId);
-      expect(sourceRow.status).toBe("active");
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
+      expect(await statusOf(app, projectId, sourceId)).toBe("active");
     });
 
     // This route pre-resolves worktreePath itself (resolveWorktreeCwd,
@@ -262,69 +211,31 @@ describe("sessions route: promoting a session into a worktree", () => {
     // proves the route's own explicit cleanup on the `!created.ok` path
     // now does what createSessionRecord's rollback would have.
     it("removes the worktree AND its branch when the promoted session's spawn fails, so a retry with the same branch name succeeds (Hermes review, PR #680)", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-      const sourceId = await createActiveSession(app, projectId);
+      const { app, cwd, projectId, sourceId } = await setupWithSource();
+      await failSystemdRun({ once: true });
+      const payload = { baseRef: "main", branchName: "feature/promote-spawn-fail" };
 
-      const originalSpawnImpl = vi.mocked(spawnChildProcess).getMockImplementation();
-      let failNextSpawn = true;
-      vi.mocked(spawnChildProcess).mockImplementation(
-        (command: string, args: readonly string[], options: ChildProcess.SpawnOptions) => {
-          if (command === "systemd-run" && failNextSpawn) {
-            failNextSpawn = false;
-            const ee = new EventEmitter();
-            setImmediate(() => ee.emit("exit", 1));
-            return fakeChildProcess(ee);
-          }
-          return originalSpawnImpl!(command, args, options);
-        },
-      );
+      const res = await promote(app, sourceId, payload);
+      expect(res.statusCode).toBe(502);
 
-      try {
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sourceId}/promote`,
-          payload: { baseRef: "main", branchName: "feature/promote-spawn-fail" },
-        });
-        expect(res.statusCode).toBe(502);
+      const worktreePath = path.join(cwd, ".mullion-worktrees", "feature-promote-spawn-fail");
+      expect(fs.existsSync(worktreePath)).toBe(false);
 
-        const worktreePath = path.join(cwd, ".mullion-worktrees", "feature-promote-spawn-fail");
-        expect(fs.existsSync(worktreePath)).toBe(false);
+      // The branch half of the leak — removeWorktree alone never
+      // deletes it (git-worktree.ts's own doc comment on why). Left
+      // behind, a retry with the same branch name fails
+      // "branch already exists" even after the directory is gone.
+      expect(branchList(cwd, "feature/promote-spawn-fail")).toBe("");
 
-        // The branch half of the leak — removeWorktree alone never
-        // deletes it (git-worktree.ts's own doc comment on why). Left
-        // behind, a retry with the same branch name fails
-        // "branch already exists" even after the directory is gone.
-        const branches = execFileSync("git", ["branch", "--list", "feature/promote-spawn-fail"], {
-          cwd,
-          env: gitEnv(),
-        }).toString();
-        expect(branches.trim()).toBe("");
+      // The source session is untouched — promote's own kill only runs
+      // after a successful spawn, well past this failure.
+      expect(await statusOf(app, projectId, sourceId)).toBe("active");
 
-        // The source session is untouched — promote's own kill only runs
-        // after a successful spawn, well past this failure.
-        const list = await app.inject({
-          method: "GET",
-          url: `/api/sessions?projectId=${projectId}`,
-        });
-        const sourceRow = list.json().find((s: { id: number }) => s.id === sourceId);
-        expect(sourceRow.status).toBe("active");
-
-        // The actual point of the fix: a retry with the identical branch
-        // name now succeeds instead of hitting a leftover-branch collision.
-        const retry = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sourceId}/promote`,
-          payload: { baseRef: "main", branchName: "feature/promote-spawn-fail" },
-        });
-        expect(retry.statusCode).toBe(201);
-        expect(fs.existsSync(worktreePath)).toBe(true);
-      } finally {
-        vi.mocked(spawnChildProcess).mockImplementation(originalSpawnImpl!);
-        fs.rmSync(cwd, { recursive: true, force: true });
-        await app.close();
-      }
+      // The actual point of the fix: a retry with the identical branch
+      // name now succeeds instead of hitting a leftover-branch collision.
+      const retry = await promote(app, sourceId, payload);
+      expect(retry.statusCode).toBe(201);
+      expect(fs.existsSync(worktreePath)).toBe(true);
     });
 
     // Regression test for the reported 502 — the promote route used to
@@ -337,37 +248,30 @@ describe("sessions route: promoting a session into a worktree", () => {
     // surfaced verbatim as a 502. Anchoring at `project.cwd` instead
     // (this fix) means a promote never depends on the source session's
     // cwd still existing.
-    it("still promotes when the source session's own cwd has been deleted out from under it", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-
+    async function sourceWithDeadCwd(app: SessionsRouteApp, projectId: number, deadCwd: string) {
       // Give the source session a cwd that looks like a previous
       // promote's worktree, then delete it — reproducing a session whose
       // recorded cwd no longer resolves on disk.
-      const deadCwd = path.join(cwd, ".mullion-worktrees", "gone");
       fs.mkdirSync(deadCwd, { recursive: true });
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", cwd: deadCwd },
-      });
-      const sourceId = created.json().id as number;
+      const sourceId = await createSessionId(app, { projectId, command: "bash", cwd: deadCwd });
       fs.rmSync(deadCwd, { recursive: true, force: true });
+      return sourceId;
+    }
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "main", branchName: "feature/from-dead-cwd" },
+    it("still promotes when the source session's own cwd has been deleted out from under it", async () => {
+      const { app, cwd, projectId } = await appWithGitProject();
+      const deadCwd = path.join(cwd, ".mullion-worktrees", "gone");
+      const sourceId = await sourceWithDeadCwd(app, projectId, deadCwd);
+
+      const res = await promote(app, sourceId, {
+        baseRef: "main",
+        branchName: "feature/from-dead-cwd",
       });
 
       expect(res.statusCode).toBe(201);
       const newSession = res.json();
       expect(newSession.cwd).toBe(path.join(cwd, ".mullion-worktrees", "feature-from-dead-cwd"));
       expect(fs.existsSync(newSession.cwd)).toBe(true);
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     // Hermes review, this PR — `createSessionRecord`'s `cwd-outside-project`
@@ -379,22 +283,14 @@ describe("sessions route: promoting a session into a worktree", () => {
     // pointed at. Only a source cwd that resolves INSIDE the project gets
     // substituted — this proves the substitution is skipped otherwise.
     it("promotes from the source session's own (different) repo when its cwd is outside the project", async () => {
-      const app = await buildApp();
-      const projectCwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, projectCwd);
-
+      const { app, projectId } = await appWithGitProject();
       const foreignCwd = createGitRepo();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", cwd: foreignCwd },
-      });
-      const sourceId = created.json().id as number;
+      await removeAfterTest(foreignCwd);
+      const sourceId = await createSessionId(app, { projectId, command: "bash", cwd: foreignCwd });
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "main", branchName: "feature/from-foreign-repo" },
+      const res = await promote(app, sourceId, {
+        baseRef: "main",
+        branchName: "feature/from-foreign-repo",
       });
 
       expect(res.statusCode).toBe(201);
@@ -405,10 +301,6 @@ describe("sessions route: promoting a session into a worktree", () => {
         path.join(foreignCwd, ".mullion-worktrees", "feature-from-foreign-repo"),
       );
       expect(fs.existsSync(newSession.cwd)).toBe(true);
-
-      fs.rmSync(projectCwd, { recursive: true, force: true });
-      fs.rmSync(foreignCwd, { recursive: true, force: true });
-      await app.close();
     });
 
     // Companion to the dead-cwd case above: a source session that's
@@ -420,27 +312,19 @@ describe("sessions route: promoting a session into a worktree", () => {
     // the project root's `.mullion-worktrees/`, regardless of where the
     // source session's own cwd happens to be.
     it("does not nest the new worktree inside the source session's own worktree", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-
-      const sourceCreated = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: {
-          projectId,
-          command: "bash",
-          worktree: { baseRef: "main", branchName: "feature/source-worktree" },
-        },
+      const { app, cwd, projectId } = await appWithGitProject();
+      const sourceCreated = await POST(app, "/api/sessions", {
+        projectId,
+        command: "bash",
+        worktree: { baseRef: "main", branchName: "feature/source-worktree" },
       });
       const sourceId = sourceCreated.json().id as number;
       const sourceCwd = sourceCreated.json().cwd as string;
       expect(sourceCwd).toBe(path.join(cwd, ".mullion-worktrees", "feature-source-worktree"));
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "main", branchName: "feature/promoted-from-worktree" },
+      const res = await promote(app, sourceId, {
+        baseRef: "main",
+        branchName: "feature/promoted-from-worktree",
       });
 
       expect(res.statusCode).toBe(201);
@@ -452,9 +336,6 @@ describe("sessions route: promoting a session into a worktree", () => {
       );
       expect(newSession.cwd.startsWith(sourceCwd)).toBe(false);
       expect(fs.existsSync(newSession.cwd)).toBe(true);
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     // Same rollback guarantee as the "removes the worktree AND its
@@ -465,106 +346,42 @@ describe("sessions route: promoting a session into a worktree", () => {
     // reused `row.cwd ?? project.cwd`, so a failed spawn from a dead
     // source cwd leaked the worktree AND its branch with no cleanup.
     it("still rolls back the worktree and branch on spawn failure when the source cwd is gone", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-
+      const { app, cwd, projectId } = await appWithGitProject();
       const deadCwd = path.join(cwd, ".mullion-worktrees", "gone-2");
-      fs.mkdirSync(deadCwd, { recursive: true });
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", cwd: deadCwd },
+      const sourceId = await sourceWithDeadCwd(app, projectId, deadCwd);
+      await failSystemdRun({ once: true });
+
+      const res = await promote(app, sourceId, {
+        baseRef: "main",
+        branchName: "feature/promote-from-dead-cwd-fail",
       });
-      const sourceId = created.json().id as number;
-      fs.rmSync(deadCwd, { recursive: true, force: true });
+      expect(res.statusCode).toBe(502);
 
-      const originalSpawnImpl = vi.mocked(spawnChildProcess).getMockImplementation();
-      let failNextSpawn = true;
-      vi.mocked(spawnChildProcess).mockImplementation(
-        (command: string, args: readonly string[], options: ChildProcess.SpawnOptions) => {
-          if (command === "systemd-run" && failNextSpawn) {
-            failNextSpawn = false;
-            const ee = new EventEmitter();
-            setImmediate(() => ee.emit("exit", 1));
-            return fakeChildProcess(ee);
-          }
-          return originalSpawnImpl!(command, args, options);
-        },
+      const worktreePath = path.join(
+        cwd,
+        ".mullion-worktrees",
+        "feature-promote-from-dead-cwd-fail",
       );
-
-      try {
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sourceId}/promote`,
-          payload: { baseRef: "main", branchName: "feature/promote-from-dead-cwd-fail" },
-        });
-        expect(res.statusCode).toBe(502);
-
-        const worktreePath = path.join(
-          cwd,
-          ".mullion-worktrees",
-          "feature-promote-from-dead-cwd-fail",
-        );
-        expect(fs.existsSync(worktreePath)).toBe(false);
-
-        const branches = execFileSync(
-          "git",
-          ["branch", "--list", "feature/promote-from-dead-cwd-fail"],
-          { cwd, env: gitEnv() },
-        ).toString();
-        expect(branches.trim()).toBe("");
-      } finally {
-        vi.mocked(spawnChildProcess).mockImplementation(originalSpawnImpl!);
-        fs.rmSync(cwd, { recursive: true, force: true });
-        await app.close();
-      }
+      expect(fs.existsSync(worktreePath)).toBe(false);
+      expect(branchList(cwd, "feature/promote-from-dead-cwd-fail")).toBe("");
     });
 
     it("delivers the seed prompt to the new session's SessionStart hook", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-      const sourceId = await createActiveSession(app, projectId);
+      const { app, sourceId } = await setupWithSource();
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "main", seedPrompt: "resume the refactor" },
+      const res = await promote(app, sourceId, {
+        baseRef: "main",
+        seedPrompt: "resume the refactor",
       });
       const newSessionId = res.json().id as number;
 
-      const session = app.pty.get(String(newSessionId));
-      expect(session).toBeDefined();
-      const socket = await new Promise<net.Socket>((resolve, reject) => {
-        const s = net.createConnection(app.pty.hookSocketPath);
-        s.once("connect", () => resolve(s));
-        s.once("error", reject);
-      });
-      socket.write(`${JSON.stringify({ token: session!.hookToken })}\n`);
-      const replyPromise = new Promise<string>((resolve) => {
-        let buffer = "";
-        socket.on("data", (chunk: Buffer) => {
-          buffer += chunk.toString("utf8");
-          const idx = buffer.indexOf("\n");
-          if (idx !== -1) resolve(buffer.slice(0, idx));
-        });
-      });
-      socket.write(`${JSON.stringify({ kind: "session_start" })}\n`);
+      expect(app.pty.get(String(newSessionId))).toBeDefined();
       // Issue #405 — composed with the guide pointer (default settings,
       // and this repo checkout ships docs/agent-guide.md), never in place
       // of the seed itself.
-      const guidePath = sessionAgentGuidePath(
-        path.dirname(app.pty.hookSocketPath),
-        String(newSessionId),
-      );
-      expect(JSON.parse(await replyPromise)).toEqual({
-        additionalContext: `resume the refactor\n\n${buildAgentGuideBlock(guidePath, false)}`,
+      expect(await sessionStartReply(app, newSessionId)).toEqual({
+        additionalContext: `resume the refactor\n\n${guideBlock(app, newSessionId)}`,
       });
-      socket.destroy();
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     // Hermes review, this PR — the fix's actual headline behavior: for a
@@ -576,61 +393,24 @@ describe("sessions route: promoting a session into a worktree", () => {
     // point of this fix is that the old context-only delivery left the
     // replacement sitting idle with an unsubmitted seed.
     it("delivers the promote seed as initialPrompt argv for a seed-capable source command (opencode), not the SessionStart channel", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "opencode" },
-      });
-      const sourceId = created.json().id as number;
+      const { app, sourceId } = await setupWithSource("opencode");
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "main", seedPrompt: "resume the refactor" },
+      const res = await promote(app, sourceId, {
+        baseRef: "main",
+        seedPrompt: "resume the refactor",
       });
       expect(res.statusCode).toBe(201);
       const newSessionId = res.json().id as number;
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([command]) => command === "systemd-run");
-      const args = call?.[1] as string[];
-      expect(args[args.length - 1]).toBe("opencode --standalone --prompt 'resume the refactor'");
+      expect(finalCommand()).toBe("opencode --standalone --prompt 'resume the refactor'");
 
       // Never delivered a second time via the SessionStart channel too —
       // the never-both guard means this session has no stashed seed at
       // all, so a manual session_start only gets the guide pointer.
-      const session = app.pty.get(String(newSessionId));
-      expect(session).toBeDefined();
-      const socket = await new Promise<net.Socket>((resolve, reject) => {
-        const s = net.createConnection(app.pty.hookSocketPath);
-        s.once("connect", () => resolve(s));
-        s.once("error", reject);
+      expect(app.pty.get(String(newSessionId))).toBeDefined();
+      expect(await sessionStartReply(app, newSessionId)).toEqual({
+        additionalContext: guideBlock(app, newSessionId),
       });
-      socket.write(`${JSON.stringify({ token: session!.hookToken })}\n`);
-      const replyPromise = new Promise<string>((resolve) => {
-        let buffer = "";
-        socket.on("data", (chunk: Buffer) => {
-          buffer += chunk.toString("utf8");
-          const idx = buffer.indexOf("\n");
-          if (idx !== -1) resolve(buffer.slice(0, idx));
-        });
-      });
-      socket.write(`${JSON.stringify({ kind: "session_start" })}\n`);
-      const guidePath = sessionAgentGuidePath(
-        path.dirname(app.pty.hookSocketPath),
-        String(newSessionId),
-      );
-      expect(JSON.parse(await replyPromise)).toEqual({
-        additionalContext: buildAgentGuideBlock(guidePath, false),
-      });
-      socket.destroy();
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     // Issue #678 — the test above fires SessionStart manually AFTER the
@@ -643,39 +423,28 @@ describe("sessions route: promoting a session into a worktree", () => {
     // must be called before the new session's spawn is ever attempted,
     // not just "both eventually get called."
     it("stashes the seed BEFORE spawning the new session (issue #678 — the actual race fix)", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-      const sourceId = await createActiveSession(app, projectId);
+      const { app, sourceId } = await setupWithSource();
 
       const callOrder: string[] = [];
       const originalStashSeed = app.pty.stashSeed.bind(app.pty);
       const originalGetOrCreate = app.pty.getOrCreate.bind(app.pty);
-      const stashSeedSpy = vi
-        .spyOn(app.pty, "stashSeed")
-        .mockImplementation((id: string, seed: string) => {
-          callOrder.push("stashSeed");
-          return originalStashSeed(id, seed);
-        });
-      const getOrCreateSpy = vi
-        .spyOn(app.pty, "getOrCreate")
-        .mockImplementation((opts: Parameters<typeof originalGetOrCreate>[0]) => {
+      vi.spyOn(app.pty, "stashSeed").mockImplementation((id: string, seed: string) => {
+        callOrder.push("stashSeed");
+        return originalStashSeed(id, seed);
+      });
+      vi.spyOn(app.pty, "getOrCreate").mockImplementation(
+        (opts: Parameters<typeof originalGetOrCreate>[0]) => {
           callOrder.push("getOrCreate");
           return originalGetOrCreate(opts);
-        });
+        },
+      );
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sourceId}/promote`,
-        payload: { baseRef: "main", seedPrompt: "resume the refactor" },
+      const res = await promote(app, sourceId, {
+        baseRef: "main",
+        seedPrompt: "resume the refactor",
       });
       expect(res.statusCode).toBe(201);
       expect(callOrder).toEqual(["stashSeed", "getOrCreate"]);
-
-      stashSeedSpy.mockRestore();
-      getOrCreateSpy.mockRestore();
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     // Issue #271 follow-up — full-context transfer. transferOpencodeSession
@@ -683,30 +452,20 @@ describe("sessions route: promoting a session into a worktree", () => {
     // these tests exercise only the route's own decision logic: when to
     // attempt a transfer, and how its result changes what gets spawned.
     describe("opencode full-context transfer (issue #271 follow-up)", () => {
-      async function createOpencodeSessionWithAgentSessionId(
-        app: Awaited<ReturnType<typeof buildApp>>,
-        projectId: number,
-        agentSessionId: string,
-      ): Promise<number> {
-        const created = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId, command: "opencode" },
-        });
-        const sourceId = created.json().id as number;
-        const session = app.pty.get(String(sourceId))!;
-
-        const socket = await new Promise<net.Socket>((resolve, reject) => {
-          const s = net.createConnection(app.pty.hookSocketPath);
-          s.once("connect", () => resolve(s));
-          s.once("error", reject);
-        });
-        socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-        socket.write(`${JSON.stringify({ kind: "agent_session", sessionId: agentSessionId })}\n`);
-        await waitUntil(() => session.agentSessionId === agentSessionId);
+      /** A git project with an opencode source session whose live agentSessionId is known. */
+      async function setupOpencodeSource() {
+        const setup = await setupWithSource("opencode");
+        const { socket, session, send } = await openHookSocket(setup.app, setup.sourceId);
+        send({ kind: "agent_session", sessionId: "ses_source_live" });
+        await waitUntil(() => session.agentSessionId === "ses_source_live");
         socket.destroy();
-        return sourceId;
+        return setup;
       }
+      const transferFails = () =>
+        vi
+          .mocked(transferOpencodeSession)
+          .mockReset()
+          .mockResolvedValue({ transferred: false, reason: "opencode export failed" });
 
       it("wires a successful transfer's new session id into --session argv with no --prompt, and surfaces a note instead of a nudge", async () => {
         // Empirically, opencode's bare TUI silently drops `--prompt` when
@@ -719,19 +478,11 @@ describe("sessions route: promoting a session into a worktree", () => {
           transferred: true,
           newSessionId: "ses_transferred_abc",
         });
-        const app = await buildApp();
-        const cwd = createGitRepo();
-        const projectId = await createProjectWithGitRepo(app, cwd);
-        const sourceId = await createOpencodeSessionWithAgentSessionId(
-          app,
-          projectId,
-          "ses_source_live",
-        );
+        const { app, cwd, sourceId } = await setupOpencodeSource();
 
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sourceId}/promote`,
-          payload: { baseRef: "main", seedPrompt: "resume the refactor" },
+        const res = await promote(app, sourceId, {
+          baseRef: "main",
+          seedPrompt: "resume the refactor",
         });
         expect(res.statusCode).toBe(201);
         expect(res.json().warnings).toEqual([
@@ -745,52 +496,34 @@ describe("sessions route: promoting a session into a worktree", () => {
           expect.objectContaining({ agentSessionId: "ses_source_live", sourceCwd: cwd }),
         );
 
-        const call = vi
-          .mocked(spawnChildProcess)
-          .mock.calls.findLast(([command]) => command === "systemd-run");
-        const args = call?.[1] as string[];
-        const finalCommand = args[args.length - 1]!;
-        expect(finalCommand).toContain("--session 'ses_transferred_abc'");
-        expect(finalCommand).not.toContain("--prompt");
+        const command = finalCommand();
+        expect(command).toContain("--session 'ses_transferred_abc'");
+        expect(command).not.toContain("--prompt");
         // The original seed text must NOT be resubmitted — it's already
         // part of the transferred history, and --prompt would be dropped
         // silently on resume anyway.
-        expect(finalCommand).not.toContain("resume the refactor");
-        expect(finalCommand).not.toContain("Continue where you left off");
+        expect(command).not.toContain("resume the refactor");
+        expect(command).not.toContain("Continue where you left off");
 
         // Hermes review, PR #696 — the caller's seedPrompt must not be
         // silently discarded outright just because a transfer succeeded:
         // it still has a live, resume-safe channel (opencode's static
         // per-session seed file, NOT the CLI --prompt mechanism the
         // assertions above correctly keep it out of).
-        const newSessionId = res.json().id as number;
         const seedFilePath = path.join(
           path.dirname(app.pty.hookSocketPath),
-          `${newSessionId}.opencode-seed.md`,
+          `${res.json().id as number}.opencode-seed.md`,
         );
         expect(fs.readFileSync(seedFilePath, "utf8")).toBe("resume the refactor");
-
-        fs.rmSync(cwd, { recursive: true, force: true });
-        await app.close();
       });
 
       it("falls back to the ordinary seed and surfaces a warning when the transfer fails", async () => {
-        vi.mocked(transferOpencodeSession)
-          .mockReset()
-          .mockResolvedValue({ transferred: false, reason: "opencode export failed" });
-        const app = await buildApp();
-        const cwd = createGitRepo();
-        const projectId = await createProjectWithGitRepo(app, cwd);
-        const sourceId = await createOpencodeSessionWithAgentSessionId(
-          app,
-          projectId,
-          "ses_source_live",
-        );
+        transferFails();
+        const { app, sourceId } = await setupOpencodeSource();
 
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sourceId}/promote`,
-          payload: { baseRef: "main", seedPrompt: "resume the refactor" },
+        const res = await promote(app, sourceId, {
+          baseRef: "main",
+          seedPrompt: "resume the refactor",
         });
         expect(res.statusCode).toBe(201);
         // Hermes review, PR #696 — wording now depends on whether the
@@ -799,70 +532,34 @@ describe("sessions route: promoting a session into a worktree", () => {
           "Couldn't carry over the full conversation history — the new session started with your seed prompt instead.",
         ]);
 
-        const call = vi
-          .mocked(spawnChildProcess)
-          .mock.calls.findLast(([command]) => command === "systemd-run");
-        const args = call?.[1] as string[];
-        const finalCommand = args[args.length - 1]!;
-        expect(finalCommand).toContain("--prompt 'resume the refactor'");
-        expect(finalCommand).not.toContain("--session");
-
-        fs.rmSync(cwd, { recursive: true, force: true });
-        await app.close();
+        expect(finalCommand()).toContain("--prompt 'resume the refactor'");
+        expect(finalCommand()).not.toContain("--session");
       });
 
       // Hermes review, PR #696 — "started with a summary instead" was
       // wrong when the caller supplied no seedPrompt at all: there's no
       // summary in that case, just a cold start.
       it("uses cold-start wording (not 'a summary') when the transfer fails and no seedPrompt was supplied", async () => {
-        vi.mocked(transferOpencodeSession)
-          .mockReset()
-          .mockResolvedValue({ transferred: false, reason: "opencode export failed" });
-        const app = await buildApp();
-        const cwd = createGitRepo();
-        const projectId = await createProjectWithGitRepo(app, cwd);
-        const sourceId = await createOpencodeSessionWithAgentSessionId(
-          app,
-          projectId,
-          "ses_source_live",
-        );
+        transferFails();
+        const { app, sourceId } = await setupOpencodeSource();
 
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sourceId}/promote`,
-          payload: { baseRef: "main" },
-        });
+        const res = await promote(app, sourceId, { baseRef: "main" });
         expect(res.statusCode).toBe(201);
         expect(res.json().warnings).toEqual([
           "Couldn't carry over the full conversation history — the new session started fresh, with no prior context.",
         ]);
-
-        fs.rmSync(cwd, { recursive: true, force: true });
-        await app.close();
       });
 
       it("never attempts a transfer when this session has no known live agentSessionId", async () => {
         vi.mocked(transferOpencodeSession).mockReset();
-        const app = await buildApp();
-        const cwd = createGitRepo();
-        const projectId = await createProjectWithGitRepo(app, cwd);
-        const created = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId, command: "opencode" },
-        });
-        const sourceId = created.json().id as number;
+        const { app, sourceId } = await setupWithSource("opencode");
 
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sourceId}/promote`,
-          payload: { baseRef: "main", seedPrompt: "resume the refactor" },
+        const res = await promote(app, sourceId, {
+          baseRef: "main",
+          seedPrompt: "resume the refactor",
         });
         expect(res.statusCode).toBe(201);
         expect(transferOpencodeSession).not.toHaveBeenCalled();
-
-        fs.rmSync(cwd, { recursive: true, force: true });
-        await app.close();
       });
     });
   });

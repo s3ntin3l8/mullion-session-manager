@@ -9,13 +9,14 @@
  * import this harness before any `src/` module, and this file must not gain
  * runtime `src/` imports at module top level.
  */
-import { vi, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
+import { vi, beforeAll, beforeEach, afterAll, afterEach, onTestFinished } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import type { buildApp } from "../../src/app.js";
+import type { tasks as TasksTable } from "../../src/db/schema.js";
 import type { SessionBackend } from "../../src/services/session-backend.js";
 import { nullTaskFileReads } from "./null-task-file-reads.js";
 
@@ -286,4 +287,71 @@ export function setupTasksRouteTestLifecycle(suiteSlug: string): void {
   afterEach(() => {
     vi.restoreAllMocks();
   });
+}
+
+// --- #3734 helpers (TA) ---
+
+// Shared by the tasks-approve-reject/-re-review/-give-up/-delete/-claim/...
+// route suites, which each repeated these shapes inline. Like the rest of
+// this file they import `src/` only lazily, inside the function body.
+
+type TaskInsert = typeof TasksTable.$inferInsert;
+type BackendStubs = { [K in keyof SessionBackend]?: unknown };
+
+/** Inserts one task row and returns it, as `app.db.insert(tasks)...returning()` would. */
+export async function insertTaskRow(app: TestApp, values: TaskInsert) {
+  const { tasks } = await import("../../src/db/schema.js");
+  return app.db.insert(tasks).values(values).returning().all()[0]!;
+}
+
+/** Reads one task row straight from the DB. */
+export async function readTaskRow(app: TestApp, id: number) {
+  const { tasks } = await import("../../src/db/schema.js");
+  const { eq } = await import("drizzle-orm");
+  return app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
+}
+
+/** Reads one session row straight from the DB. */
+export async function readSessionRow(app: TestApp, id: number) {
+  const { sessions } = await import("../../src/db/schema.js");
+  const { eq } = await import("drizzle-orm");
+  return app.db.select().from(sessions).where(eq(sessions.id, id)).get()!;
+}
+
+/** POST /api/sessions and return the new session's id. */
+export { createSessionId } from "./inject.js";
+
+/** Whether GET /api/tasks lists the task with this id. */
+export async function taskListed(app: TestApp, id: number): Promise<boolean> {
+  const res = await app.inject({ method: "GET", url: "/api/tasks" });
+  return (res.json() as { id: number }[]).some((t) => t.id === id);
+}
+
+/**
+ * Spies `resolveBackend` so it hands back the REAL backend with `stubs` laid
+ * over it (a Proxy; every other member is the real one, bound to it). `stubs`
+ * may instead be a function of the host id and the real backend, returning
+ * `null` to leave that host's backend untouched. The spy is restored when
+ * the test finishes (registered with `onTestFinished`, so it also works in a
+ * suite without this file's lifecycle); call it only from a test body.
+ */
+export async function stubResolveBackend(
+  stubs: BackendStubs | ((hostId: string, real: SessionBackend) => BackendStubs | null),
+) {
+  const mod = await import("../../src/services/session-backend.js");
+  const realResolveBackend = mod.resolveBackend;
+  const spy = vi.spyOn(mod, "resolveBackend").mockImplementation((appArg, hostId) => {
+    const real = realResolveBackend(appArg, hostId);
+    const over = typeof stubs === "function" ? stubs(hostId, real) : stubs;
+    if (!over) return real;
+    return new Proxy(real, {
+      get(target, prop, receiver) {
+        if (prop in over) return over[prop as keyof SessionBackend];
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  });
+  onTestFinished(() => spy.mockRestore());
+  return spy;
 }

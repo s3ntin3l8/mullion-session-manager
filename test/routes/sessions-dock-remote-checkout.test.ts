@@ -2,13 +2,11 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest
 import Fastify, { type FastifyInstance } from "fastify";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
 import { eq, ne } from "drizzle-orm";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { POST } from "../helpers/inject.js";
 
 // Issue #3620 — a Dock start of a branch on another host ("Run on: macbook").
 // The remote agent is scripted at the HTTP level (global fetch), so the
@@ -24,9 +22,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
 
-const tmpDb = path.join(os.tmpdir(), `dock-remote-checkout-${process.pid}.db`);
 const LOCAL_CWD = "/tmp/proj";
 const REMOTE_CWD = "/Users/dev/proj";
 const AGENT = "http://agent.invalid:1";
@@ -50,16 +46,12 @@ describe("Dock start of a branch on another host (#3620)", () => {
   let calls: AgentCall[];
   let routes: Record<string, (body: Record<string, unknown>) => Response>;
 
+  // test/setup.ts gives this file its own temporary database.
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     app = await buildApp();
   });
   afterAll(async () => {
     await app.close();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
   });
   afterEach(async () => {
     disconnect?.();
@@ -95,15 +87,11 @@ describe("Dock start of a branch on another host (#3620)", () => {
   }
 
   async function setup() {
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: `p-${Math.random()}`,
-        cwd: LOCAL_CWD,
-      },
+    const project = await POST(app, "/api/projects", {
+      allowDuplicate: true,
+      createDir: true,
+      name: `p-${Math.random()}`,
+      cwd: LOCAL_CWD,
     });
     const projectId = project.json().id as number;
     const hostRes = await seedHostResponse(app, { name: "macbook", baseUrl: AGENT, token: "t" });
@@ -126,17 +114,13 @@ describe("Dock start of a branch on another host (#3620)", () => {
   }
 
   const dockStart = (projectId: number, hostId: string, branch: string) =>
-    app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: {
-        projectId,
-        command: "make dev",
-        kind: "dock",
-        dockControlId: "dev",
-        worktree: { branch },
-        targetHostId: hostId,
-      },
+    POST(app, "/api/sessions", {
+      projectId,
+      command: "make dev",
+      kind: "dock",
+      dockControlId: "dev",
+      worktree: { branch },
+      targetHostId: hostId,
     });
 
   const call = (p: string) => calls.find((c) => c.path === p)?.body;

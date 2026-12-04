@@ -6,13 +6,11 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
 import { ne } from "drizzle-orm";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { POST } from "../helpers/inject.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -22,13 +20,11 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const { LOCAL_HOST_ID } = await import("../../src/services/host-registry.js");
 const { MutationOutcomeUnknownError } = sessionBackendModule;
 const { HostOutcomeUnknownError } = await import("../../src/services/remote-host-errors.js");
 
-const tmpDb = path.join(os.tmpdir(), `sessions-unknown-outcome-writes-${process.pid}.db`);
 const REMOTE_CWD = "/srv/unknown-outcome";
 const WORKTREE = `${REMOTE_CWD}/.mullion-worktrees/mullion-session-x`;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
@@ -39,15 +35,10 @@ describe("upload and promote routes with an unknown outcome (#2703)", () => {
     new MutationOutcomeUnknownError("h", "op", new HostOutcomeUnknownError("h", new Error("x")));
 
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     app = await buildApp();
   });
   afterAll(async () => {
     await app.close();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -80,15 +71,15 @@ describe("upload and promote routes with an unknown outcome (#2703)", () => {
     vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation(
       (() => backend) as unknown as typeof sessionBackendModule.resolveBackend,
     );
-    const projectRes = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "unknown-writes", cwd: REMOTE_CWD, hostId },
+    const projectRes = await POST(app, "/api/projects", {
+      allowDuplicate: true,
+      name: "unknown-writes",
+      cwd: REMOTE_CWD,
+      hostId,
     });
-    const source = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: projectRes.json().id, command: "opencode" },
+    const source = await POST(app, "/api/sessions", {
+      projectId: projectRes.json().id,
+      command: "opencode",
     });
     expect(source.statusCode).toBe(201);
     return { backend, sessionId: source.json().id as number };
@@ -96,11 +87,8 @@ describe("upload and promote routes with an unknown outcome (#2703)", () => {
 
   it("upload: an unknown outcome is a 502 that says it may have been delivered", async () => {
     const { sessionId } = await setup({ uploadImage: vi.fn().mockRejectedValue(unknown()) });
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/uploads`,
-      headers: { "content-type": "image/png" },
-      payload: PNG,
+    const res = await POST(app, `/api/sessions/${sessionId}/uploads`, PNG, {
+      "content-type": "image/png",
     });
     expect(res.statusCode).toBe(502);
     expect(res.json().message).toContain("MAY HAVE BEEN DELIVERED");
@@ -111,11 +99,7 @@ describe("upload and promote routes with an unknown outcome (#2703)", () => {
     const { sessionId } = await setup({
       resolvePendingPromote: vi.fn().mockRejectedValue(unknown()),
     });
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/promote/decline`,
-      payload: {},
-    });
+    const res = await POST(app, `/api/sessions/${sessionId}/promote/decline`, {});
     expect(res.statusCode).toBe(502);
     expect(res.json().message).toContain("MAY HAVE BEEN DELIVERED");
   });
@@ -124,11 +108,7 @@ describe("upload and promote routes with an unknown outcome (#2703)", () => {
     const { sessionId, backend } = await setup({
       resolvePendingPromote: vi.fn().mockRejectedValue(unknown()),
     });
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/promote`,
-      payload: { baseRef: "main" },
-    });
+    const res = await POST(app, `/api/sessions/${sessionId}/promote`, { baseRef: "main" });
     expect(res.statusCode).toBe(201);
     expect(backend.resolvePendingPromote).toHaveBeenCalled();
     const warnings = res.json().warnings as string[];

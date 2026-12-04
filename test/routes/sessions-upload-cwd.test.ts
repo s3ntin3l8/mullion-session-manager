@@ -4,13 +4,11 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
 import { eq, ne } from "drizzle-orm";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { POST } from "../helpers/inject.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -20,12 +18,10 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const { LOCAL_HOST_ID } = await import("../../src/services/host-registry.js");
 const { sessionCwdOnHost } = await import("../../src/services/session-host.js");
 
-const tmpDb = path.join(os.tmpdir(), `sessions-upload-cwd-${process.pid}.db`);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 const PRIMARY_CWD = "/home/me/projects/app";
 const REMOTE_CWD = "/Users/me/Projects/app";
@@ -34,15 +30,10 @@ describe("upload cwd on the session's own host", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
 
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     app = await buildApp();
   });
   afterAll(async () => {
     await app.close();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -70,17 +61,14 @@ describe("upload cwd on the session's own host", () => {
     vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation(
       (() => backend) as unknown as typeof sessionBackendModule.resolveBackend,
     );
-    const projectRes = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "cross-host", cwd: PRIMARY_CWD, hostId },
+    const projectRes = await POST(app, "/api/projects", {
+      allowDuplicate: true,
+      name: "cross-host",
+      cwd: PRIMARY_CWD,
+      hostId,
     });
     const projectId = projectRes.json().id as number;
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "opencode" },
-    });
+    const created = await POST(app, "/api/sessions", { projectId, command: "opencode" });
     expect(created.statusCode).toBe(201);
     const sessionId = created.json().id as number;
     app.db
@@ -97,12 +85,7 @@ describe("upload cwd on the session's own host", () => {
   }
 
   const upload = (sessionId: number) =>
-    app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/uploads`,
-      headers: { "content-type": "image/png" },
-      payload: PNG,
-    });
+    POST(app, `/api/sessions/${sessionId}/uploads`, PNG, { "content-type": "image/png" });
 
   it("uploads under the project's mapped path on the session's host", async () => {
     const { backend, sessionId } = await setup(true);

@@ -4,20 +4,21 @@
 // empirically confirmed hoisting/ordering failure mode.
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
-  createProjectWithGitRepo,
-  fakeChildProcess,
+  appWithGitProject,
+  createSessionId,
+  failSystemdRun,
   mockSpawnModule,
   opencodeTransferMock,
+  removeAfterTest,
   setupSessionsRouteLifecycle,
+  type SessionsRouteApp,
 } from "../helpers/sessions-routes.js";
+import { GET, POST } from "../helpers/inject.js";
 // AFTER sessions-routes.js: this helper imports node:child_process, so
 // importing it earlier would run the node:child_process mock factory before
 // mockSpawnModule is initialised (see mock-pty.ts's header).
 import { createGitRepo, fixtureGit as git } from "../helpers/git-fixture-repo.js";
 import { describe, expect, it, vi } from "vitest";
-import type * as ChildProcess from "node:child_process";
-import { spawn as spawnChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -45,134 +46,82 @@ vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await im
 // doc comments in test/helpers/sessions-routes.ts.
 vi.mock("../../src/services/opencode-session-transfer.js", () => opencodeTransferMock());
 
-const { buildApp } = await import("../../src/app.js");
-
 // This suite's own database, reset between tests — no test in this file can
 // see another's rows, and no mock state leaks from one test into the next
 // (see test/helpers/sessions-routes.ts).
 setupSessionsRouteLifecycle("worktree");
 
 describe("sessions route: worktree isolation (launcher toggle and child cwd)", () => {
+  const createBash = (app: SessionsRouteApp, payload: object) =>
+    POST(app, "/api/sessions", { command: "bash", ...payload });
+  const listFor = async (app: SessionsRouteApp, projectId: number) =>
+    (await GET(app, `/api/sessions?projectId=${projectId}`)).json();
+
   describe("child spawn cwd containment (issue #1332)", () => {
-    async function spawnChild(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      projectId: number,
-      cwd: string,
-    ) {
-      const parent = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      return app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", cwd, parentSessionId: parent.json().id },
-      });
+    async function spawnChild(app: SessionsRouteApp, projectId: number, cwd: string) {
+      const parentSessionId = await createSessionId(app, { projectId, command: "bash" });
+      return createBash(app, { projectId, cwd, parentSessionId });
     }
 
     it("allows a child cwd that is a registered sibling worktree of the project's repo", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
+      const { app, cwd, projectId } = await appWithGitProject();
       const sibling = `${cwd}-sibling`;
+      await removeAfterTest(sibling);
       git(cwd, ["worktree", "add", sibling, "-b", "sibling-branch"]);
 
       const res = await spawnChild(app, projectId, sibling);
       expect(res.statusCode).toBe(201);
       expect(res.json().cwd).toBe(sibling);
-
-      fs.rmSync(sibling, { recursive: true, force: true });
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("still rejects an arbitrary outside path, even another git repo or an unregistered sibling", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
+      const { app, cwd, projectId } = await appWithGitProject();
       const foreign = createGitRepo();
       const unregistered = `${cwd}-unregistered`;
+      await removeAfterTest(foreign, unregistered);
       fs.mkdirSync(unregistered);
 
       for (const outside of [foreign, unregistered, os.tmpdir()]) {
         const res = await spawnChild(app, projectId, outside);
         expect(res.statusCode).toBe(400);
       }
-
-      fs.rmSync(foreign, { recursive: true, force: true });
-      fs.rmSync(unregistered, { recursive: true, force: true });
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
   });
 
   describe("option 1 — launcher worktree toggle", () => {
     it("spawns the session inside a fresh worktree when a worktree intent is given", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
+      const { app, cwd, projectId } = await appWithGitProject();
 
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: {
-          projectId,
-          command: "bash",
-          worktree: { baseRef: "main", branchName: "feature/toggle" },
-        },
+      const created = await createBash(app, {
+        projectId,
+        worktree: { baseRef: "main", branchName: "feature/toggle" },
       });
 
       expect(created.statusCode).toBe(201);
       const sessionCwd = created.json().cwd as string;
       expect(sessionCwd).toBe(path.join(cwd, ".mullion-worktrees", "feature-toggle"));
       expect(fs.existsSync(sessionCwd)).toBe(true);
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     it("502s and creates no session row when the worktree fails to create (bad baseRef)", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
+      const { app, projectId } = await appWithGitProject();
 
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash", worktree: { baseRef: "no-such-ref" } },
-      });
+      const created = await createBash(app, { projectId, worktree: { baseRef: "no-such-ref" } });
       expect(created.statusCode).toBe(502);
       // Issue #677 (Hermes review) — the actual reason forwarded from
       // CreateWorktreeResult.detail, not just the hardcoded generic
       // fallback string every failure used to show.
       expect(created.json().message).toMatch(/invalid reference/i);
 
-      const list = await app.inject({
-        method: "GET",
-        url: `/api/sessions?projectId=${projectId}`,
-      });
-      expect(list.json()).toEqual([]);
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
+      expect(await listFor(app, projectId)).toEqual([]);
     });
 
     it("plain session creation (no worktree intent) is unaffected", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
+      const { app, projectId } = await appWithGitProject();
 
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
+      const created = await createBash(app, { projectId });
       expect(created.statusCode).toBe(201);
       expect(created.json().cwd).toBeNull();
-
-      fs.rmSync(cwd, { recursive: true, force: true });
-      await app.close();
     });
 
     // B6 — a failed LOCAL spawn used to return 201 with a live-looking
@@ -184,57 +133,41 @@ describe("sessions route: worktree isolation (launcher toggle and child cwd)", (
     // block (createSessionRecord, session-lifecycle.ts) actually runs, and
     // nothing — row or worktree — is left behind.
     it("rolls back the DB row and the worktree when the local spawn genuinely fails (B6)", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
+      const { app, cwd, projectId } = await appWithGitProject();
+      // Simulate a real local-spawn failure — missing systemd-run, a
+      // scope-name collision, whatever the real cause — by making the
+      // master-bootstrap subprocess exit non-zero. Everything else
+      // (git for the worktree, systemctl elsewhere) behaves normally.
+      await failSystemdRun();
 
-      const originalSpawnImpl = vi.mocked(spawnChildProcess).getMockImplementation();
-      vi.mocked(spawnChildProcess).mockImplementation(
-        (command: string, args: readonly string[], options: ChildProcess.SpawnOptions) => {
-          // Simulate a real local-spawn failure — missing systemd-run, a
-          // scope-name collision, whatever the real cause — by making the
-          // master-bootstrap subprocess exit non-zero. Everything else
-          // (git for the worktree, systemctl elsewhere) behaves normally.
-          if (command === "systemd-run") {
-            const ee = new EventEmitter();
-            setImmediate(() => ee.emit("exit", 1));
-            return fakeChildProcess(ee);
-          }
-          return originalSpawnImpl!(command, args, options);
-        },
-      );
+      const created = await createBash(app, {
+        projectId,
+        worktree: { baseRef: "main", branchName: "feature/spawn-fail" },
+      });
 
-      try {
-        const created = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: {
-            projectId,
-            command: "bash",
-            worktree: { baseRef: "main", branchName: "feature/spawn-fail" },
-          },
-        });
+      // Not 201 with a dead session — the route surfaces the failure.
+      expect(created.statusCode).toBe(502);
 
-        // Not 201 with a dead session — the route surfaces the failure.
-        expect(created.statusCode).toBe(502);
+      // No orphaned DB row.
+      expect(await listFor(app, projectId)).toEqual([]);
 
-        // No orphaned DB row.
-        const list = await app.inject({
-          method: "GET",
-          url: `/api/sessions?projectId=${projectId}`,
-        });
-        expect(list.json()).toEqual([]);
-
-        // No orphaned worktree directory either — rolled back alongside
-        // the row, not left registered nowhere for cleanup.
-        const worktreePath = path.join(cwd, ".mullion-worktrees", "feature-spawn-fail");
-        expect(fs.existsSync(worktreePath)).toBe(false);
-      } finally {
-        vi.mocked(spawnChildProcess).mockImplementation(originalSpawnImpl!);
-        fs.rmSync(cwd, { recursive: true, force: true });
-        await app.close();
-      }
+      // No orphaned worktree directory either — rolled back alongside
+      // the row, not left registered nowhere for cleanup.
+      const worktreePath = path.join(cwd, ".mullion-worktrees", "feature-spawn-fail");
+      expect(fs.existsSync(worktreePath)).toBe(false);
     });
+
+    /**
+     * A throwaway successful session first, purely to learn what id
+     * SQLite will assign the NEXT inserted row — autoincrement rowids
+     * only ever go up within this DB connection, and nothing else
+     * writes to the `sessions` table between these two requests.
+     */
+    async function predictNextId(app: SessionsRouteApp, projectId: number) {
+      const control = await createBash(app, { projectId });
+      expect(control.statusCode).toBe(201);
+      return (control.json().id as number) + 1;
+    }
 
     // Fresh-review finding (Hermes, this PR): the DB-row rollback above
     // (B6) isn't the only thing this catch block needs to undo —
@@ -247,50 +180,16 @@ describe("sessions route: worktree isolation (launcher toggle and child cwd)", (
     // against) leaks for the lifetime of the process — the DB row is gone
     // but PtyManager still half-believes this session exists.
     it("evicts the failed session from PtyManager's in-memory map, not just the DB row", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
+      const { app, projectId } = await appWithGitProject();
+      const nextId = await predictNextId(app, projectId);
+      await failSystemdRun();
 
-      // A throwaway successful session first, purely to learn what id
-      // SQLite will assign the NEXT inserted row — autoincrement rowids
-      // only ever go up within this DB connection, and nothing else
-      // writes to the `sessions` table between these two requests.
-      const control = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      expect(control.statusCode).toBe(201);
-      const nextId = (control.json().id as number) + 1;
+      const created = await createBash(app, { projectId });
+      expect(created.statusCode).toBe(502);
 
-      const originalSpawnImpl = vi.mocked(spawnChildProcess).getMockImplementation();
-      vi.mocked(spawnChildProcess).mockImplementation(
-        (command: string, args: readonly string[], options: ChildProcess.SpawnOptions) => {
-          if (command === "systemd-run") {
-            const ee = new EventEmitter();
-            setImmediate(() => ee.emit("exit", 1));
-            return fakeChildProcess(ee);
-          }
-          return originalSpawnImpl!(command, args, options);
-        },
-      );
-
-      try {
-        const created = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId, command: "bash" },
-        });
-        expect(created.statusCode).toBe(502);
-
-        // Not just "no DB row" (already covered above) — no leaked
-        // in-memory Session either.
-        expect(app.pty.get(String(nextId))).toBeUndefined();
-      } finally {
-        vi.mocked(spawnChildProcess).mockImplementation(originalSpawnImpl!);
-        fs.rmSync(cwd, { recursive: true, force: true });
-        await app.close();
-      }
+      // Not just "no DB row" (already covered above) — no leaked
+      // in-memory Session either.
+      expect(app.pty.get(String(nextId))).toBeUndefined();
     });
 
     // B9 — this catch block's app.pty.kill() eviction (above) deliberately
@@ -303,44 +202,14 @@ describe("sessions route: worktree isolation (launcher toggle and child cwd)", (
     // is independent of whether a Session object exists — stash directly
     // against the predicted next id to exercise the same cleanup call.
     it("also discards any (defensively) stashed seed for the failed session's id", async () => {
-      const app = await buildApp();
-      const cwd = createGitRepo();
-      const projectId = await createProjectWithGitRepo(app, cwd);
-
-      const control = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      expect(control.statusCode).toBe(201);
-      const nextId = (control.json().id as number) + 1;
+      const { app, projectId } = await appWithGitProject();
+      const nextId = await predictNextId(app, projectId);
       app.pty.stashSeed(String(nextId), "some initial prompt");
+      await failSystemdRun();
 
-      const originalSpawnImpl = vi.mocked(spawnChildProcess).getMockImplementation();
-      vi.mocked(spawnChildProcess).mockImplementation(
-        (command: string, args: readonly string[], options: ChildProcess.SpawnOptions) => {
-          if (command === "systemd-run") {
-            const ee = new EventEmitter();
-            setImmediate(() => ee.emit("exit", 1));
-            return fakeChildProcess(ee);
-          }
-          return originalSpawnImpl!(command, args, options);
-        },
-      );
-
-      try {
-        const created = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId, command: "bash" },
-        });
-        expect(created.statusCode).toBe(502);
-        expect(app.pty.consumeSeed(String(nextId))).toBeNull();
-      } finally {
-        vi.mocked(spawnChildProcess).mockImplementation(originalSpawnImpl!);
-        fs.rmSync(cwd, { recursive: true, force: true });
-        await app.close();
-      }
+      const created = await createBash(app, { projectId });
+      expect(created.statusCode).toBe(502);
+      expect(app.pty.consumeSeed(String(nextId))).toBeNull();
     });
   });
 });

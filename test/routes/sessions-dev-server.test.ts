@@ -5,11 +5,14 @@
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
   createProject,
+  createSession,
   mockSpawnModule,
   opencodeTransferMock,
   setupSessionsRouteLifecycle,
   waitUntil,
 } from "../helpers/sessions-routes.js";
+import { POST } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { previews, projects } from "../../src/db/schema.js";
@@ -37,12 +40,19 @@ vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await im
 // doc comments in test/helpers/sessions-routes.ts.
 vi.mock("../../src/services/opencode-session-transfer.js", () => opencodeTransferMock());
 
-const { buildApp } = await import("../../src/app.js");
-
 // This suite's own database, reset between tests — no test in this file can
 // see another's rows, and no mock state leaks from one test into the next
 // (see test/helpers/sessions-routes.ts).
 setupSessionsRouteLifecycle("dev-server");
+
+type App = Awaited<ReturnType<typeof buildTestApp>>;
+
+/** POST /api/sessions/:id/dev-server/<verb> with `{ port }`. */
+const offer = (app: App, id: number | string, verb: "accept" | "dismiss", port: string) =>
+  POST(app, `/api/sessions/${id}/dev-server/${verb}`, { port });
+
+const devServerUrlOf = (app: App, projectId: number) =>
+  app.db.select().from(projects).where(eq(projects.id, projectId)).all()[0].devServerUrl;
 
 describe("sessions route: the dev-server offer", () => {
   // Issue #404 — accept/dismiss for a plain session's detected dev-server
@@ -55,16 +65,12 @@ describe("sessions route: the dev-server offer", () => {
   // directly in test/services/pty-manager-dev-server.test.ts).
   describe("POST /api/sessions/:id/dev-server/accept and /dismiss (issue #404)", () => {
     async function createSessionWithPendingPort(
-      app: Awaited<ReturnType<typeof buildApp>>,
+      app: App,
       port = "5173",
+      existingProjectId?: number,
     ): Promise<{ projectId: number; sessionId: number }> {
-      const projectId = await createProject(app);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const sessionId = created.json().id;
+      const projectId = existingProjectId ?? (await createProject(app));
+      const sessionId = (await createSession(app, projectId)).json().id;
       await waitUntil(() => app.pty.get(String(sessionId))?.isAlive === true);
 
       const marker = `  ➜  Local:   http://localhost:${port}/\r\n`;
@@ -75,56 +81,33 @@ describe("sessions route: the dev-server offer", () => {
       return { projectId, sessionId };
     }
 
+    /** A session with NO pending offer. */
+    async function plainSession(app: App) {
+      const projectId = await createProject(app);
+      return (await createSession(app, projectId)).json().id as number;
+    }
+
+    describe.each(["accept", "dismiss"] as const)("%s", (verb) => {
+      for (const { title, id, status } of [
+        { title: "400s an invalid session id", id: "not-a-number", status: 400 },
+        { title: "404s an unknown session id", id: "999999", status: 404 },
+      ])
+        it(title, async () => {
+          const app = await buildTestApp();
+          expect((await offer(app, id, verb, "5173")).statusCode).toBe(status);
+        });
+    });
+
     describe("accept", () => {
-      it("400s an invalid session id", async () => {
-        const app = await buildApp();
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/sessions/not-a-number/dev-server/accept",
-          payload: { port: "5173" },
-        });
-        expect(res.statusCode).toBe(400);
-        await app.close();
-      });
-
-      it("404s an unknown session id", async () => {
-        const app = await buildApp();
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/sessions/999999/dev-server/accept",
-          payload: { port: "5173" },
-        });
-        expect(res.statusCode).toBe(404);
-        await app.close();
-      });
-
       it("409s when no dev-server offer is currently pending for this session", async () => {
-        const app = await buildApp();
-        const projectId = await createProject(app);
-        const created = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId, command: "bash" },
-        });
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${created.json().id}/dev-server/accept`,
-          payload: { port: "5173" },
-        });
-        expect(res.statusCode).toBe(409);
-        await app.close();
+        const app = await buildTestApp();
+        expect((await offer(app, await plainSession(app), "accept", "5173")).statusCode).toBe(409);
       });
 
       it("409s a wrong/stale port that doesn't match the actually-detected one", async () => {
-        const app = await buildApp();
+        const app = await buildTestApp();
         const { sessionId } = await createSessionWithPendingPort(app, "5173");
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/dev-server/accept`,
-          payload: { port: "9999" },
-        });
-        expect(res.statusCode).toBe(409);
-        await app.close();
+        expect((await offer(app, sessionId, "accept", "9999")).statusCode).toBe(409);
       });
 
       it("400s a port outside the valid 1-65535 range even when it matches the schema and is somehow pending, WITHOUT clearing the pending state", async () => {
@@ -132,54 +115,33 @@ describe("sessions route: the dev-server offer", () => {
         // isValidDevServerUrl's range check — validated before
         // acceptDevServerPort mutates anything, so a rejected request must
         // leave the real pending offer intact for a later, valid accept.
-        const app = await buildApp();
+        const app = await buildTestApp();
         const { sessionId } = await createSessionWithPendingPort(app, "5173");
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/dev-server/accept`,
-          payload: { port: "99999" },
-        });
-        expect(res.statusCode).toBe(400);
+        expect((await offer(app, sessionId, "accept", "99999")).statusCode).toBe(400);
 
         // The real pending offer (from createSessionWithPendingPort's "5173")
         // must still be acceptable afterward.
-        const retry = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/dev-server/accept`,
-          payload: { port: "5173" },
-        });
-        expect(retry.statusCode).toBe(200);
-        await app.close();
+        expect((await offer(app, sessionId, "accept", "5173")).statusCode).toBe(200);
       });
 
       it("patches the project's devServerUrl to the bare port and returns preview: null when PREVIEW_BASE_HOST is unset (previews-disabled no-op)", async () => {
-        const app = await buildApp();
+        const app = await buildTestApp();
         const { projectId, sessionId } = await createSessionWithPendingPort(app, "5173");
 
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/dev-server/accept`,
-          payload: { port: "5173" },
-        });
+        const res = await offer(app, sessionId, "accept", "5173");
         expect(res.statusCode).toBe(200);
         expect(res.json()).toEqual({ devServerUrl: "5173", preview: null });
 
-        const [project] = app.db.select().from(projects).where(eq(projects.id, projectId)).all();
-        expect(project.devServerUrl).toBe("5173");
-        await app.close();
+        expect(devServerUrlOf(app, projectId)).toBe("5173");
       });
 
       it("creates/reuses a project preview when PREVIEW_BASE_HOST is configured", async () => {
         process.env.PREVIEW_BASE_HOST = "preview.example.com";
         try {
-          const app = await buildApp();
+          const app = await buildTestApp();
           const { sessionId } = await createSessionWithPendingPort(app, "5173");
 
-          const res = await app.inject({
-            method: "POST",
-            url: `/api/sessions/${sessionId}/dev-server/accept`,
-            payload: { port: "5173" },
-          });
+          const res = await offer(app, sessionId, "accept", "5173");
           expect(res.statusCode).toBe(200);
           const body = res.json();
           expect(body.devServerUrl).toBe("5173");
@@ -193,30 +155,17 @@ describe("sessions route: the dev-server offer", () => {
             .where(eq(previews.slug, body.preview.slug))
             .all();
           expect(row.sessionId).toBe(sessionId);
-          await app.close();
         } finally {
           delete process.env.PREVIEW_BASE_HOST;
         }
       });
 
       it("accepting the SAME offer twice 409s the second time (already resolved)", async () => {
-        const app = await buildApp();
+        const app = await buildTestApp();
         const { sessionId } = await createSessionWithPendingPort(app, "5173");
 
-        const first = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/dev-server/accept`,
-          payload: { port: "5173" },
-        });
-        expect(first.statusCode).toBe(200);
-
-        const second = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/dev-server/accept`,
-          payload: { port: "5173" },
-        });
-        expect(second.statusCode).toBe(409);
-        await app.close();
+        expect((await offer(app, sessionId, "accept", "5173")).statusCode).toBe(200);
+        expect((await offer(app, sessionId, "accept", "5173")).statusCode).toBe(409);
       });
 
       it("409s a second offer on the SAME project instead of clobbering the first accepted devServerUrl (two plain sessions, e.g. a monorepo)", async () => {
@@ -225,114 +174,38 @@ describe("sessions route: the dev-server offer", () => {
         // sessions on one project can each independently latch a pending
         // offer before either is accepted. Regression test: accepting the
         // second must not silently overwrite the first accept's write.
-        const app = await buildApp();
+        const app = await buildTestApp();
         const projectId = await createProject(app);
 
-        const createSecondSessionWithPendingPort = async (port: string) => {
-          const created = await app.inject({
-            method: "POST",
-            url: "/api/sessions",
-            payload: { projectId, command: "bash" },
-          });
-          const sessionId = created.json().id;
-          await waitUntil(() => app.pty.get(String(sessionId))?.isAlive === true);
-          const marker = `  ➜  Local:   http://localhost:${port}/\r\n`;
-          ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1].emitData(marker);
-          const detected = app.pty.sweepDevServerDetection(
-            new Map([[String(sessionId), projectId]]),
-          );
-          if (detected.length === 0) throw new Error("expected a dev-server detection to land");
-          return sessionId;
-        };
+        const first = await createSessionWithPendingPort(app, "5173", projectId);
+        const second = await createSessionWithPendingPort(app, "3000", projectId);
 
-        const firstSessionId = await createSecondSessionWithPendingPort("5173");
-        const secondSessionId = await createSecondSessionWithPendingPort("3000");
+        expect((await offer(app, first.sessionId, "accept", "5173")).statusCode).toBe(200);
+        expect((await offer(app, second.sessionId, "accept", "3000")).statusCode).toBe(409);
 
-        const first = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${firstSessionId}/dev-server/accept`,
-          payload: { port: "5173" },
-        });
-        expect(first.statusCode).toBe(200);
-
-        const second = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${secondSessionId}/dev-server/accept`,
-          payload: { port: "3000" },
-        });
-        expect(second.statusCode).toBe(409);
-
-        const [project] = app.db.select().from(projects).where(eq(projects.id, projectId)).all();
-        expect(project.devServerUrl).toBe("5173");
-        await app.close();
+        expect(devServerUrlOf(app, projectId)).toBe("5173");
       });
     });
 
     describe("dismiss", () => {
-      it("400s an invalid session id", async () => {
-        const app = await buildApp();
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/sessions/not-a-number/dev-server/dismiss",
-          payload: { port: "5173" },
-        });
-        expect(res.statusCode).toBe(400);
-        await app.close();
-      });
-
-      it("404s an unknown session id", async () => {
-        const app = await buildApp();
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/sessions/999999/dev-server/dismiss",
-          payload: { port: "5173" },
-        });
-        expect(res.statusCode).toBe(404);
-        await app.close();
-      });
-
       it("409s when no dev-server offer is currently pending", async () => {
-        const app = await buildApp();
-        const projectId = await createProject(app);
-        const created = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId, command: "bash" },
-        });
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${created.json().id}/dev-server/dismiss`,
-          payload: { port: "5173" },
-        });
-        expect(res.statusCode).toBe(409);
-        await app.close();
+        const app = await buildTestApp();
+        expect((await offer(app, await plainSession(app), "dismiss", "5173")).statusCode).toBe(409);
       });
 
       it("409s a wrong/stale port", async () => {
-        const app = await buildApp();
+        const app = await buildTestApp();
         const { sessionId } = await createSessionWithPendingPort(app, "5173");
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/dev-server/dismiss`,
-          payload: { port: "9999" },
-        });
-        expect(res.statusCode).toBe(409);
-        await app.close();
+        expect((await offer(app, sessionId, "dismiss", "9999")).statusCode).toBe(409);
       });
 
       it("204s and suppresses re-offering the same (session, port) — does NOT patch devServerUrl", async () => {
-        const app = await buildApp();
+        const app = await buildTestApp();
         const { projectId, sessionId } = await createSessionWithPendingPort(app, "5173");
 
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/dev-server/dismiss`,
-          payload: { port: "5173" },
-        });
-        expect(res.statusCode).toBe(204);
+        expect((await offer(app, sessionId, "dismiss", "5173")).statusCode).toBe(204);
 
-        const [project] = app.db.select().from(projects).where(eq(projects.id, projectId)).all();
-        expect(project.devServerUrl).toBeNull();
+        expect(devServerUrlOf(app, projectId)).toBeNull();
 
         // A re-printed banner for the SAME port must not re-offer.
         ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1].emitData(
@@ -340,7 +213,6 @@ describe("sessions route: the dev-server offer", () => {
         );
         const detected = app.pty.sweepDevServerDetection(new Map([[String(sessionId), projectId]]));
         expect(detected).toEqual([]);
-        await app.close();
       });
     });
   });

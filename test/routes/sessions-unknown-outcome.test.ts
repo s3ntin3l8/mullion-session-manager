@@ -2,11 +2,10 @@
 // to the session's host was lost after the request was sent has an UNKNOWN
 // outcome: the route says so (502) instead of "failed to reach host", which
 // invites a blind retry. Its own file: the pre-split sessions suite was at its size ceiling.
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
+import { describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
+import { POST } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 
 const { mockClient } = vi.hoisted(() => ({
   mockClient: {
@@ -44,31 +43,18 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
 const { HostOutcomeUnknownError, HostUnreachableError } =
   await import("../../src/services/remote-host-errors.js");
 const { sessions } = await import("../../src/db/schema.js");
 
-const tmpDb = path.join(os.tmpdir(), `sessions-unknown-outcome-${process.pid}.db`);
-
 describe("remote session control calls with an unknown outcome", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
-  afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-  });
-
   async function setup() {
-    const app = await buildApp();
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-unknown", cwd: "/tmp" },
+    const app = await buildTestApp();
+    const created = await POST(app, "/api/projects", {
+      allowDuplicate: true,
+      createDir: true,
+      name: "p-unknown",
+      cwd: "/tmp",
     });
     const projectId = created.json().id as number;
     const [row] = app.db
@@ -89,14 +75,13 @@ describe("remote session control calls with an unknown outcome", () => {
       mockClient.acknowledgeAttention.mockRejectedValue(
         new HostOutcomeUnknownError("h1", new Error("closed")),
       );
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/${suffix}`,
-        payload: suffix === "review-gate" ? { decision: "approved" } : undefined,
-      });
+      const res = await POST(
+        app,
+        `/api/sessions/${sessionId}/${suffix}`,
+        suffix === "review-gate" ? { decision: "approved" } : undefined,
+      );
       expect(res.statusCode).toBe(502);
       expect(res.json().message).toContain("MAY HAVE BEEN DELIVERED");
-      await app.close();
     },
   );
 
@@ -105,12 +90,8 @@ describe("remote session control calls with an unknown outcome", () => {
     mockClient.acknowledgeAttention.mockRejectedValue(
       new HostUnreachableError("h1", new Error("down")),
     );
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/attention/ack`,
-    });
+    const res = await POST(app, `/api/sessions/${sessionId}/attention/ack`);
     expect(res.statusCode).toBe(502);
     expect(res.json().message).toBe("Failed to deliver acknowledgement to host");
-    await app.close();
   });
 });

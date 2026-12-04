@@ -2,10 +2,12 @@
 // — see mock-pty.ts's header comment.
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
-  createProject,
+  lastSystemdRun,
   mockSpawnModule,
   setupSessionsRouteLifecycle,
 } from "../helpers/sessions-routes.js";
+import { POST } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 import { describe, expect, it, vi, afterAll, beforeAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -24,8 +26,6 @@ import { gitEnv } from "../../src/services/git-env.js";
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
 vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await importOriginal()));
-
-const { buildApp } = await import("../../src/app.js");
 
 setupSessionsRouteLifecycle("previews-local-branch");
 
@@ -78,7 +78,7 @@ function makeRepo(): string {
 
 describe("POST /api/previews with a branch, local project (#3555)", () => {
   it("starts the dev server with the allocated PORT in its environment", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const cwd = makeRepo();
     const [project] = app.db
       .insert(projects)
@@ -86,10 +86,10 @@ describe("POST /api/previews with a branch, local project (#3555)", () => {
       .returning()
       .all();
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "project", projectId: project.id, branch: "feat/x" },
+    const res = await POST(app, "/api/previews", {
+      kind: "project",
+      projectId: project.id,
+      branch: "feat/x",
     });
 
     expect(res.statusCode, res.body).toBe(201);
@@ -98,58 +98,12 @@ describe("POST /api/previews with a branch, local project (#3555)", () => {
     expect(body.upstreamPort).toBeGreaterThan(0);
 
     // The dtach master's spawn carries the port the preview is bound to.
-    const call = vi
-      .mocked(spawnChildProcess)
-      .mock.calls.findLast(([command]) => command === "systemd-run");
-    const opts = call?.[2] as { env?: Record<string, string> };
-    expect(opts.env?.PORT).toBe(String(body.upstreamPort));
-    expect(opts.env?.A).toBe("1");
+    const { env } = lastSystemdRun(spawnChildProcess);
+    expect(env?.PORT).toBe(String(body.upstreamPort));
+    expect(env?.A).toBe("1");
 
     // Persisted with the session, so a reattach replays the same PORT.
     const row = app.db.select().from(sessions).where(eq(sessions.id, body.sessionId)).get();
     expect(JSON.parse(row!.env!)).toEqual({ A: "1", PORT: String(body.upstreamPort) });
-
-    await app.close();
-  });
-});
-
-// #3555 — the exemption is the branch preview's alone: a session's own `env`
-// still may not set PORT, and the route's schema (additionalProperties: false)
-// strips a `previewPort` a caller sends.
-describe("POST /api/sessions and PORT (#3555)", () => {
-  it("still refuses PORT in env with reserved-env-key, and creates no session", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
-
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash", env: { PORT: "1" } },
-    });
-    expect(created.statusCode).toBe(400);
-    expect(created.json().message).toBe('env key "PORT" is reserved and cannot be set');
-    const list = await app.inject({ method: "GET", url: `/api/sessions?projectId=${projectId}` });
-    expect(list.json()).toEqual([]);
-
-    await app.close();
-  });
-
-  it("ignores a previewPort in the body", async () => {
-    const app = await buildApp();
-    const projectId = await createProject(app);
-
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "bash", previewPort: 4321 },
-    });
-    expect(created.statusCode).toBe(201);
-    expect(created.json().env ?? {}).not.toHaveProperty("PORT");
-    const call = vi
-      .mocked(spawnChildProcess)
-      .mock.calls.findLast(([command]) => command === "systemd-run");
-    expect((call?.[2] as { env?: Record<string, string> }).env?.PORT).not.toBe("4321");
-
-    await app.close();
   });
 });

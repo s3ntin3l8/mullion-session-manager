@@ -9,62 +9,71 @@ import {
   createGitRepoWithRemote,
   connectPat,
   createTaskProject as createProject,
+  insertTaskRow,
+  taskListed,
   setupTasksRouteTestLifecycle,
+  type TestApp,
 } from "../helpers/tasks-routes-harness.js";
 import fs from "node:fs";
 import { deriveWorktreePath } from "../../src/services/git-worktree.js";
 import { tasks } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
+import { DELETE } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());
 
-const { buildApp } = await import("../../src/app.js");
-
 describe("local task DELETE (#729, #1014, #746)", () => {
   setupTasksRouteTestLifecycle("tasks-delete-route-test");
 
+  const del = (app: TestApp, id: number, query = "") => DELETE(app, `/api/tasks/${id}${query}`);
+
+  function createTaskWorktree(cwd: string, branchName: string): string {
+    const worktreePath = deriveWorktreePath(cwd, branchName);
+    git(cwd, ["worktree", "add", "-b", branchName, worktreePath]);
+    return worktreePath;
+  }
+
+  // A git repo on an acme/<repo> remote (with a real task worktree on
+  // `branchName` when given), an app, and a stubbed PAT when `token` is given
+  // — the GitHub-linked setup most tests below start from.
+  async function linkedApp(repo: string, token?: string, branchName?: string) {
+    const cwd = createGitRepoWithRemote("acme", repo);
+    const worktreePath = branchName ? createTaskWorktree(cwd, branchName) : "";
+    const app = await buildTestApp();
+    if (token) await connectPat(app, token);
+    const githubWrite = await import("../../src/services/github-write.js");
+    return { cwd, app, githubWrite, worktreePath };
+  }
+
+  type GithubWrite = Awaited<ReturnType<typeof linkedApp>>["githubWrite"];
+  const issueState = (githubWrite: GithubWrite, state: "open" | "closed", labels: string[]) =>
+    vi
+      .spyOn(githubWrite, "getIssueState")
+      .mockResolvedValue({ state, labels, isPullRequest: false });
+
   describe("DELETE of a failed GitHub-linked task (#729)", () => {
-    async function createLinkedFailedTask(
-      app: Awaited<ReturnType<typeof buildApp>>,
-      cwd: string,
-      issueNumber: number,
-    ) {
-      const projectId = await createProject(app, cwd);
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          issueNumber,
-          title: "label-lost",
-          htmlUrl: `https://github.com/acme/widgets-729/issues/${issueNumber}`,
-          status: "failed",
-          failureReason: "GitHub issue lost its tracking label",
-        })
-        .returning()
-        .all();
-      return row;
+    async function createLinkedFailedTask(app: TestApp, cwd: string, issueNumber: number) {
+      return insertTaskRow(app, {
+        projectId: await createProject(app, cwd),
+        issueNumber,
+        title: "label-lost",
+        htmlUrl: `https://github.com/acme/widgets-729/issues/${issueNumber}`,
+        status: "failed",
+        failureReason: "GitHub issue lost its tracking label",
+      });
     }
 
     it("deletes once the linked issue is confirmed closed", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-729");
-      const app = await buildApp();
-      await connectPat(app, "ghp_delete_closed");
-      const githubWrite = await import("../../src/services/github-write.js");
-      const getIssueStateSpy = vi
-        .spyOn(githubWrite, "getIssueState")
-        .mockResolvedValue({ state: "closed", labels: ["mullion-task"], isPullRequest: false });
+      const { cwd, app, githubWrite } = await linkedApp("widgets-729", "ghp_delete_closed");
+      issueState(githubWrite, "closed", ["mullion-task"]);
 
       const row = await createLinkedFailedTask(app, cwd, 601);
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}` });
-      expect(res.statusCode).toBe(204);
+      expect((await del(app, row.id)).statusCode).toBe(204);
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect((listed.json() as { id: number }[]).some((t) => t.id === row.id)).toBe(false);
-
-      getIssueStateSpy.mockRestore();
-      await app.close();
+      expect(await taskListed(app, row.id)).toBe(false);
     });
 
     // #729 (Hermes review) — the earlier version of this fix gated only on
@@ -78,88 +87,51 @@ describe("local task DELETE (#729, #1014, #746)", () => {
     // linked issue's current state is (this test's own mocked
     // getIssueState says "closed" and the delete must still be refused).
     it("refuses a claimed-then-failed task with a preserved branch, even if its issue is untrackable", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-729-branch");
-      const app = await buildApp();
-      await connectPat(app, "ghp_delete_branch");
-      const githubWrite = await import("../../src/services/github-write.js");
-      const getIssueStateSpy = vi
-        .spyOn(githubWrite, "getIssueState")
-        .mockResolvedValue({ state: "closed", labels: [], isPullRequest: false });
+      const { cwd, app, githubWrite } = await linkedApp("widgets-729-branch", "ghp_delete_branch");
+      const getIssueStateSpy = issueState(githubWrite, "closed", []);
 
-      const projectId = await createProject(app, cwd);
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          issueNumber: 605,
-          title: "claimed then died",
-          htmlUrl: "https://github.com/acme/widgets-729-branch/issues/605",
-          status: "failed",
-          failureReason: "session exited unexpectedly",
-          worktreePath: `${cwd}/.mullion-worktrees/mullion-task-605`,
-          branchName: "mullion/task-605",
-        })
-        .returning()
-        .all();
+      const row = await insertTaskRow(app, {
+        projectId: await createProject(app, cwd),
+        issueNumber: 605,
+        title: "claimed then died",
+        htmlUrl: "https://github.com/acme/widgets-729-branch/issues/605",
+        status: "failed",
+        failureReason: "session exited unexpectedly",
+        worktreePath: `${cwd}/.mullion-worktrees/mullion-task-605`,
+        branchName: "mullion/task-605",
+      });
 
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}` });
-      expect(res.statusCode).toBe(409);
+      expect((await del(app, row.id)).statusCode).toBe(409);
       expect(getIssueStateSpy).not.toHaveBeenCalled();
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect((listed.json() as { id: number }[]).some((t) => t.id === row.id)).toBe(true);
-
-      getIssueStateSpy.mockRestore();
-      await app.close();
+      expect(await taskListed(app, row.id)).toBe(true);
     });
 
     it("deletes once the linked issue is confirmed open but unlabeled", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-729");
-      const app = await buildApp();
-      await connectPat(app, "ghp_delete_unlabeled");
-      const githubWrite = await import("../../src/services/github-write.js");
-      const getIssueStateSpy = vi
-        .spyOn(githubWrite, "getIssueState")
-        .mockResolvedValue({ state: "open", labels: ["bug"], isPullRequest: false });
+      const { cwd, app, githubWrite } = await linkedApp("widgets-729", "ghp_delete_unlabeled");
+      issueState(githubWrite, "open", ["bug"]);
 
       const row = await createLinkedFailedTask(app, cwd, 602);
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}` });
-      expect(res.statusCode).toBe(204);
-
-      getIssueStateSpy.mockRestore();
-      await app.close();
+      expect((await del(app, row.id)).statusCode).toBe(204);
     });
 
     it("refuses when the linked issue is still open and labeled", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-729");
-      const app = await buildApp();
-      await connectPat(app, "ghp_delete_still_tracked");
-      const githubWrite = await import("../../src/services/github-write.js");
-      const getIssueStateSpy = vi
-        .spyOn(githubWrite, "getIssueState")
-        .mockResolvedValue({ state: "open", labels: ["mullion-task"], isPullRequest: false });
+      const { cwd, app, githubWrite } = await linkedApp("widgets-729", "ghp_delete_still_tracked");
+      issueState(githubWrite, "open", ["mullion-task"]);
 
       const row = await createLinkedFailedTask(app, cwd, 603);
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}` });
-      expect(res.statusCode).toBe(409);
+      expect((await del(app, row.id)).statusCode).toBe(409);
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect((listed.json() as { id: number }[]).some((t) => t.id === row.id)).toBe(true);
-
-      getIssueStateSpy.mockRestore();
-      await app.close();
+      expect(await taskListed(app, row.id)).toBe(true);
     });
 
     it("refuses when the linked issue's state can't be confirmed (no GitHub connection)", async () => {
       // No connectPat call — resolveGitHubToken has nothing to hand back,
       // so isIssueStillTrackable returns undefined rather than false.
-      const cwd = createGitRepoWithRemote("acme", "widgets-729-noauth");
-      const app = await buildApp();
+      const { cwd, app } = await linkedApp("widgets-729-noauth");
 
       const row = await createLinkedFailedTask(app, cwd, 604);
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}` });
-      expect(res.statusCode).toBe(409);
-      await app.close();
+      expect((await del(app, row.id)).statusCode).toBe(409);
     });
   });
 
@@ -171,10 +143,26 @@ describe("local task DELETE (#729, #1014, #746)", () => {
   // same "git subprocesses are left real" posture this file's top-level
   // node-pty/child_process mocks already establish.
   describe("DELETE ?force=true (Abandon, #1014)", () => {
-    function createTaskWorktree(cwd: string, branchName: string): string {
-      const worktreePath = deriveWorktreePath(cwd, branchName);
-      git(cwd, ["worktree", "add", "-b", branchName, worktreePath]);
-      return worktreePath;
+    // A failed GitHub-linked task on acme/<repo>#<issueNumber>.
+    async function failedLinkedTask(
+      app: TestApp,
+      cwd: string,
+      repo: string,
+      issueNumber: number,
+      title: string,
+      worktreePath: string,
+      branchName: string,
+    ) {
+      return insertTaskRow(app, {
+        projectId: await createProject(app, cwd),
+        issueNumber,
+        title,
+        htmlUrl: `https://github.com/acme/${repo}/issues/${issueNumber}`,
+        status: "failed",
+        failureReason: "session exited unexpectedly",
+        worktreePath,
+        branchName,
+      });
     }
 
     function branchExists(cwd: string, branchName: string): boolean {
@@ -187,32 +175,25 @@ describe("local task DELETE (#729, #1014, #746)", () => {
     }
 
     it("unlabels the issue, deletes the row, and removes the worktree and branch", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-1014");
       const branchName = "mullion/task-9001";
-      const worktreePath = createTaskWorktree(cwd, branchName);
-      const app = await buildApp();
-      await connectPat(app, "ghp_abandon_ok");
-      const githubWrite = await import("../../src/services/github-write.js");
+      const { cwd, app, githubWrite, worktreePath } = await linkedApp(
+        "widgets-1014",
+        "ghp_abandon_ok",
+        branchName,
+      );
       const removeLabelSpy = vi.spyOn(githubWrite, "removeLabel").mockResolvedValue(undefined);
 
-      const projectId = await createProject(app, cwd);
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          issueNumber: 901,
-          title: "abandon me",
-          htmlUrl: "https://github.com/acme/widgets-1014/issues/901",
-          status: "failed",
-          failureReason: "session exited unexpectedly",
-          worktreePath,
-          branchName,
-        })
-        .returning()
-        .all();
+      const row = await failedLinkedTask(
+        app,
+        cwd,
+        "widgets-1014",
+        901,
+        "abandon me",
+        worktreePath,
+        branchName,
+      );
 
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}?force=true` });
-      expect(res.statusCode).toBe(204);
+      expect((await del(app, row.id, "?force=true")).statusCode).toBe(204);
       expect(removeLabelSpy).toHaveBeenCalledWith(
         "ghp_abandon_ok",
         "acme",
@@ -221,123 +202,86 @@ describe("local task DELETE (#729, #1014, #746)", () => {
         "mullion-task",
       );
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect((listed.json() as { id: number }[]).some((t) => t.id === row.id)).toBe(false);
+      expect(await taskListed(app, row.id)).toBe(false);
       expect(fs.existsSync(worktreePath)).toBe(false);
       expect(branchExists(cwd, branchName)).toBe(false);
-
-      removeLabelSpy.mockRestore();
-      await app.close();
     });
 
     it("leaves the row, worktree, and branch untouched when the unlabel fails", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-1014-unlabel-fail");
       const branchName = "mullion/task-9002";
-      const worktreePath = createTaskWorktree(cwd, branchName);
-      const app = await buildApp();
-      await connectPat(app, "ghp_abandon_fail");
-      const githubWrite = await import("../../src/services/github-write.js");
-      const removeLabelSpy = vi
-        .spyOn(githubWrite, "removeLabel")
-        .mockRejectedValue(new Error("GitHub is down"));
+      const { cwd, app, githubWrite, worktreePath } = await linkedApp(
+        "widgets-1014-unlabel-fail",
+        "ghp_abandon_fail",
+        branchName,
+      );
+      vi.spyOn(githubWrite, "removeLabel").mockRejectedValue(new Error("GitHub is down"));
 
-      const projectId = await createProject(app, cwd);
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          issueNumber: 902,
-          title: "abandon me but GitHub is down",
-          htmlUrl: "https://github.com/acme/widgets-1014-unlabel-fail/issues/902",
-          status: "failed",
-          failureReason: "session exited unexpectedly",
-          worktreePath,
-          branchName,
-        })
-        .returning()
-        .all();
+      const row = await failedLinkedTask(
+        app,
+        cwd,
+        "widgets-1014-unlabel-fail",
+        902,
+        "abandon me but GitHub is down",
+        worktreePath,
+        branchName,
+      );
 
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}?force=true` });
-      expect(res.statusCode).toBe(502);
+      expect((await del(app, row.id, "?force=true")).statusCode).toBe(502);
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect((listed.json() as { id: number }[]).some((t) => t.id === row.id)).toBe(true);
+      expect(await taskListed(app, row.id)).toBe(true);
       expect(fs.existsSync(worktreePath)).toBe(true);
       expect(branchExists(cwd, branchName)).toBe(true);
-
-      removeLabelSpy.mockRestore();
-      await app.close();
     });
 
     it("force-deletes a local failed task, which has no Delete route access at all without force", async () => {
       const cwd = createGitRepo();
       const branchName = "mullion/task-9003";
       const worktreePath = createTaskWorktree(cwd, branchName);
-      const app = await buildApp();
+      const app = await buildTestApp();
 
-      const projectId = await createProject(app, cwd);
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "local task, no issue",
-          status: "failed",
-          failureReason: "session exited unexpectedly",
-          worktreePath,
-          branchName,
-        })
-        .returning()
-        .all();
+      const row = await insertTaskRow(app, {
+        projectId: await createProject(app, cwd),
+        title: "local task, no issue",
+        status: "failed",
+        failureReason: "session exited unexpectedly",
+        worktreePath,
+        branchName,
+      });
 
       // No force: local `failed` is not in LOCAL_CREATABLE_STATUSES/"done",
       // same refusal as before this feature existed.
-      const refused = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}` });
-      expect(refused.statusCode).toBe(409);
+      expect((await del(app, row.id)).statusCode).toBe(409);
 
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}?force=true` });
-      expect(res.statusCode).toBe(204);
+      expect((await del(app, row.id, "?force=true")).statusCode).toBe(204);
       expect(fs.existsSync(worktreePath)).toBe(false);
       expect(branchExists(cwd, branchName)).toBe(false);
-
-      await app.close();
     });
 
     it("still deletes the row when the worktree/branch cleanup itself fails", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-1014-cleanup-fail");
       const branchName = "mullion/task-9004";
       // Deliberately no real worktree/branch created — removeWorktree and
       // deleteBranch will both fail to find anything to act on. Abandon's
       // whole point is that cleanup failures are reported, not fatal: the
       // row (and the GitHub label) are already gone by the time this runs.
-      const app = await buildApp();
-      await connectPat(app, "ghp_abandon_cleanup_fail");
-      const githubWrite = await import("../../src/services/github-write.js");
-      const removeLabelSpy = vi.spyOn(githubWrite, "removeLabel").mockResolvedValue(undefined);
+      const { cwd, app, githubWrite } = await linkedApp(
+        "widgets-1014-cleanup-fail",
+        "ghp_abandon_cleanup_fail",
+      );
+      vi.spyOn(githubWrite, "removeLabel").mockResolvedValue(undefined);
 
-      const projectId = await createProject(app, cwd);
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          issueNumber: 903,
-          title: "abandon me, no real worktree",
-          htmlUrl: "https://github.com/acme/widgets-1014-cleanup-fail/issues/903",
-          status: "failed",
-          failureReason: "session exited unexpectedly",
-          worktreePath: `${cwd}/.mullion-worktrees/does-not-exist`,
-          branchName,
-        })
-        .returning()
-        .all();
+      const row = await failedLinkedTask(
+        app,
+        cwd,
+        "widgets-1014-cleanup-fail",
+        903,
+        "abandon me, no real worktree",
+        `${cwd}/.mullion-worktrees/does-not-exist`,
+        branchName,
+      );
 
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}?force=true` });
-      expect(res.statusCode).toBe(204);
+      expect((await del(app, row.id, "?force=true")).statusCode).toBe(204);
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect((listed.json() as { id: number }[]).some((t) => t.id === row.id)).toBe(false);
-
-      removeLabelSpy.mockRestore();
-      await app.close();
+      expect(await taskListed(app, row.id)).toBe(false);
     });
 
     // Review fix — if the row's status changes between checkTaskDeletable's
@@ -349,42 +293,32 @@ describe("local task DELETE (#729, #1014, #746)", () => {
     // removeLabel mock itself mutate the row's status mid-request — the
     // only await point between the read and the CAS write.
     it("says the label was already removed when a concurrent status change beats the delete", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-1014-race");
       const branchName = "mullion/task-9005";
-      const worktreePath = createTaskWorktree(cwd, branchName);
-      const app = await buildApp();
-      await connectPat(app, "ghp_abandon_race");
-      const githubWrite = await import("../../src/services/github-write.js");
+      const { cwd, app, githubWrite, worktreePath } = await linkedApp(
+        "widgets-1014-race",
+        "ghp_abandon_race",
+        branchName,
+      );
 
-      const projectId = await createProject(app, cwd);
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          issueNumber: 904,
-          title: "abandon me, but I race",
-          htmlUrl: "https://github.com/acme/widgets-1014-race/issues/904",
-          status: "failed",
-          failureReason: "session exited unexpectedly",
-          worktreePath,
-          branchName,
-        })
-        .returning()
-        .all();
+      const row = await failedLinkedTask(
+        app,
+        cwd,
+        "widgets-1014-race",
+        904,
+        "abandon me, but I race",
+        worktreePath,
+        branchName,
+      );
 
-      const removeLabelSpy = vi.spyOn(githubWrite, "removeLabel").mockImplementation(async () => {
+      vi.spyOn(githubWrite, "removeLabel").mockImplementation(async () => {
         app.db.update(tasks).set({ status: "backlog" }).where(eq(tasks.id, row.id)).run();
       });
 
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}?force=true` });
+      const res = await del(app, row.id, "?force=true");
       expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ message: expect.stringContaining("already removed") });
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect((listed.json() as { id: number }[]).some((t) => t.id === row.id)).toBe(true);
-
-      removeLabelSpy.mockRestore();
-      await app.close();
+      expect(await taskListed(app, row.id)).toBe(true);
     });
   });
 
@@ -395,55 +329,35 @@ describe("local task DELETE (#729, #1014, #746)", () => {
   // must never be treated as "confirmed untrackable").
   describe("DELETE of a done task (#746)", () => {
     it("deletes a done local task", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const projectId = await createProject(app, "/tmp/local-crud-done-1");
-      const [row] = app.db
-        .insert(tasks)
-        .values({ projectId, title: "finished local", status: "done" })
-        .returning()
-        .all();
+      const row = await insertTaskRow(app, { projectId, title: "finished local", status: "done" });
 
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}` });
-      expect(res.statusCode).toBe(204);
+      expect((await del(app, row.id)).statusCode).toBe(204);
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect((listed.json() as { id: number }[]).some((t) => t.id === row.id)).toBe(false);
-
-      await app.close();
+      expect(await taskListed(app, row.id)).toBe(false);
     });
 
     it("deletes a done GitHub-linked task once its issue is confirmed closed", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-746-done");
-      const app = await buildApp();
-      await connectPat(app, "ghp_delete_done_closed");
-      const githubWrite = await import("../../src/services/github-write.js");
-      const getIssueStateSpy = vi
-        .spyOn(githubWrite, "getIssueState")
-        .mockResolvedValue({ state: "closed", labels: ["mullion-done"], isPullRequest: false });
+      const { cwd, app, githubWrite } = await linkedApp(
+        "widgets-746-done",
+        "ghp_delete_done_closed",
+      );
+      issueState(githubWrite, "closed", ["mullion-done"]);
 
-      const projectId = await createProject(app, cwd);
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          issueNumber: 701,
-          title: "shipped",
-          htmlUrl: "https://github.com/acme/widgets-746-done/issues/701",
-          status: "done",
-          worktreePath: null,
-          branchName: "mullion/task-701",
-        })
-        .returning()
-        .all();
+      const row = await insertTaskRow(app, {
+        projectId: await createProject(app, cwd),
+        issueNumber: 701,
+        title: "shipped",
+        htmlUrl: "https://github.com/acme/widgets-746-done/issues/701",
+        status: "done",
+        worktreePath: null,
+        branchName: "mullion/task-701",
+      });
 
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}` });
-      expect(res.statusCode).toBe(204);
+      expect((await del(app, row.id)).statusCode).toBe(204);
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect((listed.json() as { id: number }[]).some((t) => t.id === row.id)).toBe(false);
-
-      getIssueStateSpy.mockRestore();
-      await app.close();
+      expect(await taskListed(app, row.id)).toBe(false);
     });
 
     // The regression test that justifies keeping the round-trip rather
@@ -452,58 +366,38 @@ describe("local task DELETE (#729, #1014, #746)", () => {
     // but doesn't cover a maintainer reopening and re-labeling it after
     // the task finished).
     it("refuses a done GitHub-linked task whose issue was reopened and relabeled", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-746-reopened");
-      const app = await buildApp();
-      await connectPat(app, "ghp_delete_done_reopened");
-      const githubWrite = await import("../../src/services/github-write.js");
-      const getIssueStateSpy = vi
-        .spyOn(githubWrite, "getIssueState")
-        .mockResolvedValue({ state: "open", labels: ["mullion-task"], isPullRequest: false });
+      const { cwd, app, githubWrite } = await linkedApp(
+        "widgets-746-reopened",
+        "ghp_delete_done_reopened",
+      );
+      issueState(githubWrite, "open", ["mullion-task"]);
 
-      const projectId = await createProject(app, cwd);
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          issueNumber: 702,
-          title: "reopened after shipping",
-          htmlUrl: "https://github.com/acme/widgets-746-reopened/issues/702",
-          status: "done",
-          branchName: "mullion/task-702",
-        })
-        .returning()
-        .all();
+      const row = await insertTaskRow(app, {
+        projectId: await createProject(app, cwd),
+        issueNumber: 702,
+        title: "reopened after shipping",
+        htmlUrl: "https://github.com/acme/widgets-746-reopened/issues/702",
+        status: "done",
+        branchName: "mullion/task-702",
+      });
 
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}` });
-      expect(res.statusCode).toBe(409);
+      expect((await del(app, row.id)).statusCode).toBe(409);
 
-      const listed = await app.inject({ method: "GET", url: "/api/tasks" });
-      expect((listed.json() as { id: number }[]).some((t) => t.id === row.id)).toBe(true);
-
-      getIssueStateSpy.mockRestore();
-      await app.close();
+      expect(await taskListed(app, row.id)).toBe(true);
     });
 
     it("refuses when a done task's issue state can't be confirmed (no GitHub connection)", async () => {
-      const cwd = createGitRepoWithRemote("acme", "widgets-746-noauth");
-      const app = await buildApp();
-      const projectId = await createProject(app, cwd);
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          issueNumber: 703,
-          title: "unconfirmable",
-          htmlUrl: "https://github.com/acme/widgets-746-noauth/issues/703",
-          status: "done",
-          branchName: "mullion/task-703",
-        })
-        .returning()
-        .all();
+      const { cwd, app } = await linkedApp("widgets-746-noauth");
+      const row = await insertTaskRow(app, {
+        projectId: await createProject(app, cwd),
+        issueNumber: 703,
+        title: "unconfirmable",
+        htmlUrl: "https://github.com/acme/widgets-746-noauth/issues/703",
+        status: "done",
+        branchName: "mullion/task-703",
+      });
 
-      const res = await app.inject({ method: "DELETE", url: `/api/tasks/${row.id}` });
-      expect(res.statusCode).toBe(409);
-      await app.close();
+      expect((await del(app, row.id)).statusCode).toBe(409);
     });
   });
 

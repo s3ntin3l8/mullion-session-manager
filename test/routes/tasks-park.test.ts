@@ -1,49 +1,27 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { sessions, tasks } from "../../src/db/schema.js";
-
-const tmpDb = path.join(os.tmpdir(), `tasks-park-${process.pid}.db`);
-const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
+import { describe, it, expect } from "vitest";
+import { sessions } from "../../src/db/schema.js";
+import { createTaskProject, insertTaskRow } from "../helpers/tasks-routes-harness.js";
+import { GET } from "../helpers/inject.js";
+import { buildTestApp } from "../helpers/app.js";
 
 // #2940 — a rate-limit park clears `sessionId`, so the board needs the reset
 // time and the task timeline needs the old worker sessions (not the review).
+// test/setup.ts gives the file its own database.
 describe("tasks route: rate-limit park fields", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
-  afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-  });
-
   it("exposes rateLimitUntil and workerSessionIds on both GETs", async () => {
-    const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "demo-park", cwd: "/tmp/demo-park" },
-    });
-    const projectId = project.json().id;
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/demo-park", "demo-park");
     const reset = new Date(Date.now() + 60 * 60 * 1000);
     reset.setMilliseconds(0);
 
-    const [row] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        issueNumber: 46,
-        title: "A parked task",
-        status: "ready",
-        rateLimitUntil: reset,
-        failureReason: "rate limited; held until the provider reset",
-      })
-      .returning({ id: tasks.id })
-      .all();
+    const row = await insertTaskRow(app, {
+      projectId,
+      issueNumber: 46,
+      title: "A parked task",
+      status: "ready",
+      rateLimitUntil: reset,
+      failureReason: "rate limited; held until the provider reset",
+    });
     const mk = (name: string) =>
       app.db
         .insert(sessions)
@@ -55,13 +33,8 @@ describe("tasks route: rate-limit park fields", () => {
     const second = mk(`Task #${row.id} · worker`);
 
     const expected = { rateLimitUntil: reset.toISOString(), workerSessionIds: [second] };
-    const list = (await app.inject({ method: "GET", url: "/api/tasks" })).json() as {
-      id: number;
-    }[];
+    const list = (await GET(app, "/api/tasks")).json() as { id: number }[];
     expect(list.find((t) => t.id === row.id)).toMatchObject(expected);
-    const single = await app.inject({ method: "GET", url: `/api/tasks/${row.id}` });
-    expect(single.json()).toMatchObject(expected);
-
-    await app.close();
+    expect((await GET(app, `/api/tasks/${row.id}`)).json()).toMatchObject(expected);
   });
 });
