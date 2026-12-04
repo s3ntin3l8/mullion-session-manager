@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll, onTestFinished } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -1401,6 +1401,9 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       agent.passthrough = true;
       const AGENT_TOKEN = "test-agent-token";
       const agentCwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-docker-agent-repo-"));
+      // onTestFinished runs its callbacks in reverse, so registering the removal
+      // before either buildTestApp() makes it run after both apps are closed.
+      onTestFinished(() => fs.rmSync(agentCwd, { recursive: true, force: true }));
       fs.mkdirSync(path.join(agentCwd, ".crs"));
       fs.writeFileSync(
         path.join(agentCwd, ".crs", "dock.json"),
@@ -1459,7 +1462,6 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(restart.json()).toEqual({ success: true });
 
       agent.passthrough = false;
-      fs.rmSync(agentCwd, { recursive: true, force: true });
     });
   });
 });
