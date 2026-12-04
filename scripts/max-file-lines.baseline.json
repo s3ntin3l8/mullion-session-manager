@@ -16,6 +16,7 @@
     "frontend/src/github/PrDetailView.test.tsx": 494,
     "frontend/src/BrowserPanel.test.tsx": 790,
     "frontend/src/settings/sections/Settings.devices.test.tsx": 805,
+    "frontend/src/settings/sections/StorageSection.test.tsx": 825,
     "test/plugins/control-socket.test.ts": 627,
     "test/routes/hosts.test.ts": 1144,
     "test/routes/internal.test.ts": 616,
@@ -26,7 +27,6 @@
   "files": {
     "frontend/src/api/types.ts": 903,
     "frontend/src/CommandPalette.tsx": 1053,
-    "frontend/src/settings/sections/StorageSection.test.tsx": 1271,
     "frontend/src/Sidebar.tsx": 796,
     "frontend/src/TerminalPane.tsx": 996,
     "src/cli/core.mjs": 180,
