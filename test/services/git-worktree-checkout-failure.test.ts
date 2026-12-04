@@ -77,6 +77,15 @@ describe("git's reason from a failed checkout or create", () => {
     expect(await resumeTaskWorktree(dotted, "mullion/task-1-x")).toBeNull();
     // The plain path resumes, so the ".." is what refused it.
     expect(await resumeTaskWorktree(repo, "mullion/task-1-x")).not.toBeNull();
+    // A caller-supplied baseDir gets the same guard and the same reason.
+    const badBase = await createWorktree({
+      cwd: repo,
+      baseRef: "main",
+      seed: "s1",
+      baseDir: `${repo}/sub/..`,
+    });
+    expect(badBase).toMatchObject({ created: false, reason: "invalid-base-dir" });
+    expect(badBase.detail).toMatch(/no '\.\.' segments/);
   });
 
   it("checkoutBranchWorktree: a branch the clone does not have", async () => {

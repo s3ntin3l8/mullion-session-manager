@@ -10,6 +10,7 @@ import {
   resolveDefaultBaseRefNoFetch,
 } from "./git-refs.js";
 import { getGitStatus } from "./git-status.js";
+import { isSafeAbsolutePath } from "./safe-path.js";
 import type { FastifyInstance } from "fastify";
 import { removeListedCheckout } from "./checkout-removal.js";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
@@ -420,7 +421,8 @@ export async function removeOrphanedDevWorktree(
   inUse: (worktreePath: string) => Promise<boolean>,
   registryDir: string,
 ): Promise<RemoveOrphanResult> {
-  if (!path.isAbsolute(requestedPath) || requestedPath.split(/[\\/]/).includes("..")) {
+  // The shared guard (safe-path.ts): absolute, with no raw ".." segment.
+  if (!isSafeAbsolutePath(requestedPath)) {
     return { removed: false, reason: "invalid-path" };
   }
   try {

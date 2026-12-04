@@ -401,7 +401,7 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
     return {
       created: false,
       reason: "invalid-base-dir",
-      detail: `baseDir "${baseDir}" is not a valid absolute path`,
+      detail: `baseDir "${baseDir}" must be an absolute path with no '..' segments`,
     };
 
   const dirName = sanitizeRefComponent(seed);
@@ -499,7 +499,8 @@ export async function checkoutBranchWorktree(
   const projectRoot = path.resolve(cwd);
 
   const baseDir = path.join(projectRoot, ".mullion-worktrees");
-  if (!isSafeAbsolutePath(baseDir)) return refuse(`"${baseDir}" is not a valid absolute path`);
+  if (!isSafeAbsolutePath(baseDir))
+    return refuse(`baseDir "${baseDir}" must be an absolute path with no '..' segments`);
 
   const worktreePath = dockPreviewWorktreePath(projectRoot, branch);
 
