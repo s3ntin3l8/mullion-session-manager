@@ -135,6 +135,22 @@ export function findRunningDockSession(
     .get();
 }
 
+/** Whether the control ever had a session tagged with its id, in any status. */
+function hadDockSession(app: FastifyInstance, projectId: number, controlId: string): boolean {
+  const row = app.db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.projectId, projectId),
+        eq(sessions.kind, "dock"),
+        eq(sessions.dockControlId, controlId),
+      ),
+    )
+    .get();
+  return row !== undefined;
+}
+
 /** #3051 — the session name a Docker log monitor runs under, as the operator's
  * Dock names it (frontend dockHelpers.ts's dockerSessionIdentity). */
 export function dockerLogsSessionName(control: DockerDockControl): string {
@@ -522,7 +538,14 @@ export async function stopDockControl(
     // #3051 — an untagged (auto-attached / legacy) Docker log monitor: its
     // session is found by its name, which needs the discovered control.
     const docker = await resolveDockerControl(app, projectId, controlId);
-    if (!docker.ok) return docker;
+    if (!docker.ok) {
+      // #3813 — a tail docks.start already started (and someone stopped) is
+      // known by its tagged row: a repeated stop is a no-op, not a 404, even
+      // once discovery no longer yields the control.
+      return controlId.startsWith("docker:") && hadDockSession(app, projectId, controlId)
+        ? { ok: true, value: { sessionId: null } }
+        : docker;
+    }
     const row = findActiveDockSession(app.db, projectId, dockerLogsSessionName(docker.value));
     if (!row) return { ok: true, value: { sessionId: null } };
     await killSession(app, row.id, "detach");

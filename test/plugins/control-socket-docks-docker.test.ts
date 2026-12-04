@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -104,13 +104,23 @@ describe("docks.* ops on Docker log monitors (#3051)", () => {
     );
     state.services = [service(cwdA, "alpha"), service(cwdB, "beta")];
   });
-  afterEach(() => {
+  let lastApp: FastifyInstance | undefined;
+  afterEach(async () => {
+    // The stored Docker-services setting outlives the app: switch it back on
+    // (afterEach runs before buildTestApp's onTestFinished close).
+    await lastApp?.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { dock: { dockerServices: true } },
+    });
+    lastApp = undefined;
     fs.rmSync(cwdA, { recursive: true, force: true });
     fs.rmSync(cwdB, { recursive: true, force: true });
   });
 
   async function setup() {
     const app = await buildTestApp();
+    lastApp = app;
     await app.ready();
     const mk = (name: string, cwd: string) =>
       Number(app.db.insert(projects).values({ name, cwd }).run().lastInsertRowid);
@@ -224,14 +234,6 @@ describe("docks.* ops on Docker log monitors (#3051)", () => {
     ],
   ])("stop kills a started tail when %s", async (_label, breakDiscovery) => {
     const { app, call } = await setup();
-    // The stored setting outlives this app: switch it back on afterwards.
-    onTestFinished(async () => {
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { dock: { dockerServices: true } },
-      });
-    });
     const started = await call("docks.start", { dockControlId: LOGS_ID });
     const sessionId = (started.result as { sessionId: number }).sessionId;
     expect((await call("docks.list", {})).result).toEqual(
@@ -243,8 +245,15 @@ describe("docks.* ops on Docker log monitors (#3051)", () => {
       result: { sessionId },
     });
     expect(status(app, sessionId)).toBe("killed");
-    // Nothing running and nothing discovered: the untagged path answers 404.
-    expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({ status: 404 });
+    // Already stopped: a second stop is a no-op, not a 404.
+    expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({
+      ok: true,
+      result: { sessionId: null },
+    });
+    // A Docker id that was never started still needs discovery: 404.
+    expect(await call("docks.stop", { dockControlId: "docker:alpha:db" })).toMatchObject({
+      status: 404,
+    });
     // A non-Docker id keeps the configured-control resolution.
     expect(await call("docks.stop", { dockControlId: "dev-server" })).toMatchObject({
       ok: true,
