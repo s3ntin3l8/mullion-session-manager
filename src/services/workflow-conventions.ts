@@ -317,14 +317,17 @@ export const WORKFLOW_CONVENTION_QUESTIONS: readonly WorkflowConventionQuestion[
 
 /**
  * Deterministic, pure assembly of the selected options' fragments into
- * a markdown bullet list (one `- ` item per fragment) — no I/O, no agent, no network. `answers` maps a question
- * id to the id of the option selected for it; a question with no entry (or
- * an unrecognized option id) is silently skipped, not defaulted — an
- * incomplete wizard run still produces valid, if shorter, prose rather than
- * guessing at an unanswered axis. Questions are walked in
- * WORKFLOW_CONVENTION_QUESTIONS's own fixed order, so the output is stable
- * across calls with the same `answers` regardless of key insertion order in
- * the object. Empty `answers` (or answers matching nothing) returns "".
+ * a markdown bullet list (one `- ` item per non-empty fragment) — no I/O, no
+ * agent, no network. `answers` maps a question id to the id of the option
+ * selected for it; a question with no entry (or an unrecognized option id) is
+ * silently skipped, not defaulted — an incomplete wizard run still produces
+ * valid, if shorter, prose rather than guessing at an unanswered axis. A
+ * recognized option whose fragment is empty (issueFiling's `freeform`) is an
+ * accepted answer that adds no guidance, so it contributes no bullet either.
+ * Questions are walked in WORKFLOW_CONVENTION_QUESTIONS's own fixed order, so
+ * the output is stable across calls with the same `answers` regardless of key
+ * insertion order in the object. Empty `answers`, answers matching nothing, or
+ * answers that select only empty fragments return "".
  */
 export function buildWorkflowConventionsText(answers: Record<string, string>): string {
   const fragments: string[] = [];

@@ -138,7 +138,7 @@ describe("buildWorkflowConventionsText", () => {
     expect(buildWorkflowConventionsText({ notARealQuestion: "whatever" })).toBe("");
   });
 
-  it("produces every option's fragment across the full v1 question set with no crash or empty fragment", () => {
+  it("produces every option's fragment across the full v1 question set, treating an empty fragment as 'say nothing'", () => {
     for (const question of WORKFLOW_CONVENTION_QUESTIONS) {
       for (const option of question.options) {
         const text = buildWorkflowConventionsText({ [question.id]: option.id });
