@@ -53,7 +53,7 @@ over. A Codex reply never sets `interrupt`, `updatedInput` or `updatedPermission
 **Breaks.** An unwanted blocking gate on plan exit, a double attention badge, a Codex
 reply that fails closed.
 
-**Check.** Run `test/hooks/forwarder-core.test.ts`.
+**Check.** Run `test/hooks/forwarder-core*.test.ts`.
 
 ## 4. Per-CLI launch flags: TOML inline table, shell-quoted, realpath, `taskId !== undefined`
 
