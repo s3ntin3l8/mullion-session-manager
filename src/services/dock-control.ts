@@ -407,7 +407,11 @@ async function startDockerLogControl(
 ): Promise<DockControlResult<{ sessionId: number; reused?: boolean }>> {
   const resolved = await resolveDockerControl(app, projectId, controlId);
   if (!resolved.ok) return resolved;
-  if (target.branch !== undefined || target.worktreePath !== undefined || target.hostId) {
+  if (
+    target.branch !== undefined ||
+    target.worktreePath !== undefined ||
+    target.hostId !== undefined
+  ) {
     return fail(
       400,
       "A Docker log monitor runs on the project's own host; branch, worktreePath and hostId do not apply",

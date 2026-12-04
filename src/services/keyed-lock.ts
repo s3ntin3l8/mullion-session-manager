@@ -22,7 +22,7 @@
 // against this function needs no such luck.
 //
 // No timeout on a queued `fn()` — a caller stuck behind a hung `fn()` waits
-// indefinitely. For `startStackSession`'s own use below, the unbounded wait
+// indefinitely. For `startStackSession`'s own use (routes/project-docker.ts), the unbounded wait
 // is inherited from `listOwnedScopes`'s `systemctl --user list-units` spawn
 // (session-process.ts), which has no timeout at all — `isMasterAlive`
 // already depended on that being fast; this lock just makes a hang there
@@ -36,7 +36,7 @@
 // isMasterAliveStateBatch/isMasterAliveBatch, not just this one — landed in
 // issue #1232. That fix
 // converts a hang into a fast, confident "unknown," which is exactly what
-// findActiveStackSession/startStackSession below now consult via
+// findActiveStackSession/startStackSession (routes/project-docker.ts) now consult via
 // `app.pty.isMasterAliveState` rather than the single-id `isMasterAlive`
 // boolean that existed at the time (removed, issue #1265) — that function's
 // own `?? false` posture would otherwise have folded a merely-slow D-Bus
