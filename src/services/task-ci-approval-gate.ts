@@ -45,8 +45,9 @@ import { holdCancelledCi, releaseCancelledCiPark } from "./task-ci-return-hold.j
  *       - every failed workflow run is one of `LOST_RUN_WORKFLOWS` (the known
  *         analysis workflows GitHub loses). A run that fails workflow
  *         validation (a broken `uses:` ref) also creates no job and no check
- *         run. Any other failed workflow blocks approval and is handled by
- *         the reconciler's red-CI return before this gate;
+ *         run. Other failed workflows block approval. Before this gate, the
+ *         reconciler can return eligible failures to the worker when it can
+ *         seed the worker and read the head's checks;
  *       - the head has check runs, GitHub answered, and the latest run of each
  *         check name satisfies the merge gate (success, skipped or neutral).
  *

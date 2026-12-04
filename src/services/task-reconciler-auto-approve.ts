@@ -94,15 +94,11 @@ import {
 //      sweep simply wins.
 // Anything else — no review agent configured (never ingests a verdict at
 // all), "changes-requested", "inconclusive", an unfinished Hermes review,
-// CI red/still running/absent — leaves the task in "reviewing" for a human,
-// exactly today's behavior...
-// EXCEPT one case #755 now closes: a red check (required or not — see
-// `attemptReturnRedCiToWorker`) returns the task to the worker
-// automatically, same as a "changes-requested" review round — even for a
-// project with no review agent configured at all (gate 2 would otherwise
-// never pass for those) and even when the verdict is "inconclusive" (gate 3
-// would otherwise never pass). See `attemptReturnRedCiToWorker`'s own doc
-// comment for why that check runs BEFORE gates 2/3, not folded into gate 4.
+// or CI still running/absent — can leave the task in "reviewing".
+// A red check (#755) or an eligible failed workflow with no red check (#3805)
+// can return the task to the worker or park it for a human. This runs before
+// gates 2/3 so it also covers projects without a review agent and tasks with
+// an "inconclusive" verdict. See `attemptReturnRedCiToWorker` for the conditions.
 //
 // Gate 4 deliberately has NO deadline, unlike resolveReviewCi's own
 // wait-then-proceed-anyway posture for spawning the reviewer in the first
@@ -138,7 +134,8 @@ import {
  * all — an unreadable required-checks list can no longer stall this gate.
  * #3805 — a failed workflow can have no red check run (e.g. validation
  * failed before GitHub created jobs). Return those failures too, except for
- * the known lost workflows that the approval gate handles.
+ * the known lost workflows that the approval gate handles and held workflows
+ * awaiting approval to run.
  *
  * Shares `autoReturnTask`'s round counter/cap with every other trigger
  * (#756's model). When the cap is already spent, posts one PR comment
@@ -226,10 +223,15 @@ async function attemptReturnRedCiToWorker(
   // but also `timed_out` and `action_required`, which GitHub's merge gate
   // blocks on just the same) — see its own doc comment.
   const redChecks = allCheckRuns.filter((c) => isRedCheckConclusion(c.conclusion));
+  // On a workflow run, action_required can mean GitHub is waiting for
+  // someone to approve the run. Leave it waiting without spending a round.
   const failedWorkflows =
     redChecks.length === 0 && current.status === "failure"
       ? current.runs.filter(
-          (r) => isRedCheckConclusion(r.conclusion) && !LOST_RUN_WORKFLOWS.includes(r.name),
+          (r) =>
+            r.conclusion !== "action_required" &&
+            isRedCheckConclusion(r.conclusion) &&
+            !LOST_RUN_WORKFLOWS.includes(r.name),
         )
       : [];
   const workflowOnly = failedWorkflows.length > 0;

@@ -308,6 +308,24 @@ describe("red CI on a head the worker was already returned for", () => {
       await app.close();
     });
 
+    it("keeps a workflow awaiting run approval in review without spending a round", async () => {
+      const taskId = await createCandidate(app);
+      mockCi().mockResolvedValueOnce({
+        ...startupFailure,
+        runs: [{ ...startupFailure.runs[0], conclusion: "action_required" }],
+      });
+
+      await reconcileTasks(app);
+
+      expect(getTask(app, taskId)).toMatchObject({
+        status: "reviewing",
+        autoReturnRounds: 0,
+        ciReturnHeadSha: null,
+        needsHumanReason: null,
+      });
+      expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
+    });
+
     it("waits for a readable check list, returns the worker, then parks on the same head", async () => {
       const taskId = await createCandidate(app);
       mockCi().mockResolvedValueOnce({ ...startupFailure, checkRuns: undefined });
