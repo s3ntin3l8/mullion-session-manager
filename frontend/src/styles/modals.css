@@ -1603,6 +1603,18 @@
   color: var(--fg);
   white-space: nowrap;
 }
+/* A step's note is a sentence (why it was skipped, what failed): it wraps
+   beside the label instead of running off the card. */
+.storage-tier-row:has(> .has-note) > span:first-child {
+  flex-shrink: 0;
+}
+.storage-tier-figure.has-note {
+  font-family: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+  min-width: 0;
+}
 .storage-tier-figure.pending {
   color: var(--dim);
 }

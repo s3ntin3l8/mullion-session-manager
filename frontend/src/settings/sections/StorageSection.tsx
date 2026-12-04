@@ -238,7 +238,9 @@ function CleanupProgress({ job, error }: { job: CleanupJob | null; error: string
               <div key={step.source} className="storage-tier-row">
                 <span>{step.label}</span>
                 <span
-                  className={`storage-tier-figure${step.state === "pending" ? " pending" : ""}`}
+                  className={`storage-tier-figure${step.state === "pending" ? " pending" : ""}${
+                    step.note ? " has-note" : ""
+                  }`}
                 >
                   {step.state === "done"
                     ? `freed ${formatBytes(step.reclaimedBytes)}${step.note ? `: ${step.note}` : ""}`

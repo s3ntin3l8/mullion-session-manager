@@ -214,15 +214,19 @@ describe("opencode-storage", () => {
         }
       });
 
-      it("isn't bothered by systemd's (sd-pam), whose descriptors are never listable", async () => {
-        if (process.getuid?.() === 0) return;
-        await unreadable(7, "(sd-pam)");
-        try {
-          expect(await findHolders(dbPath, procDir)).toEqual({ holders: [] });
-        } finally {
-          await restore(7);
-        }
-      });
+      // systemd's (sd-pam), an SSH login's own sshd process and ssh-agent.
+      it.each(["(sd-pam)", "sshd", "sshd-session", "ssh-agent"])(
+        "isn't bothered by %s, whose descriptors are never listable",
+        async (comm) => {
+          if (process.getuid?.() === 0) return;
+          await unreadable(7, comm);
+          try {
+            expect(await findHolders(dbPath, procDir)).toEqual({ holders: [] });
+          } finally {
+            await restore(7);
+          }
+        },
+      );
     });
 
     it("can't tell when one of this user's own processes can't be looked into", async () => {

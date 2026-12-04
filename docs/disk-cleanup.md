@@ -264,8 +264,9 @@ so it is deliberately narrow:
   "running", never as "nobody": the Settings page says it couldn't tell and
   what it couldn't look into (for example `cannot list /proc/1234/fd
 (EACCES)`), so a host where one process is unreadable (`hidepid`, a sandbox)
-  can be diagnosed. systemd's `(sd-pam)` helper, whose descriptors are never
-  listable and which can't be opencode, is the one exemption. Stop
+  can be diagnosed. A few helpers whose descriptors are never listable and
+  which can't be opencode are exempt: systemd's `(sd-pam)`, the per-login `sshd`
+  process (`sshd-session`/`sshd-auth` on OpenSSH 9.8+) and `ssh-agent`. Stop
   opencode (or its background service, or the container running it) and run the
   cleanup again.
 - **Room to work.** A `VACUUM` builds the compacted copy in a temporary file
