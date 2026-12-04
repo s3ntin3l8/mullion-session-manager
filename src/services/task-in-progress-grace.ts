@@ -32,8 +32,10 @@ import { PARKABLE_RATE_LIMIT_STATUSES, parkRateLimitedTask } from "./task-rate-l
 
 type TaskRow = typeof tasks.$inferSelect;
 
-/** A re-seeded round starts from a known head. A first attempt
- * (`lastAutoReturnReason` null) and a human reject do not. */
+/** A re-seeded round (`lastAutoReturnReason` set) starts from a known head.
+ * A human reject does not clear that reason, so it stays a seeded round;
+ * Reject snapshots `roundStartHeadSha` instead. A first attempt
+ * (`lastAutoReturnReason` null) does not. */
 function isSeededRound(task: { lastAutoReturnReason: string | null }): boolean {
   return task.lastAutoReturnReason !== null;
 }
@@ -41,18 +43,19 @@ function isSeededRound(task: { lastAutoReturnReason: string | null }): boolean {
 /**
  * The commit "did this round add anything?" compares the worktree HEAD to.
  *
- * A re-seeded round (`review`, `ci`, `suggestions`, `pr-comment`,
- * `conflict`) uses `roundStartHeadSha` — the head it was seeded against,
- * frozen by `autoReturnTask`. `lastReviewedHeadSha` is not that baseline:
- * ingest, the inconclusive flag and a human-push re-arm rewrite it for the
- * same head, so a committed round whose review was first ingested as
- * inconclusive would compare HEAD to itself and look empty, and a
- * human-push head written into that column would make an empty round look
- * ahead. Comparing to `baseSha` treats the previous round's commit as
- * progress, which is what let a rate-limited suggestions round complete on
- * the approval it carried. A seeded round with no recorded head returns
- * null: guessing `baseSha` would be that bug, and the caller fails open
- * instead. A first attempt compares to `baseSha`.
+ * A recorded `roundStartHeadSha` is the head this spell started from,
+ * frozen by `autoReturnTask` or by Reject (a human reject starts a spell
+ * without clearing `lastAutoReturnReason`). `lastReviewedHeadSha` is not
+ * that baseline: ingest, the inconclusive flag and a human-push re-arm
+ * rewrite it for the same head, so a committed round whose review was
+ * first ingested as inconclusive would compare HEAD to itself and look
+ * empty, and a human-push head written into that column would make an
+ * empty round look ahead. Comparing a seeded round to `baseSha` treats
+ * the previous round's commit as progress, which is what let a
+ * rate-limited suggestions round complete on the approval it carried. A
+ * seeded round with no recorded head returns null: guessing `baseSha`
+ * would be that bug, and the caller fails open instead. A first attempt
+ * with no recorded head compares to `baseSha`.
  *
  * The caller reads the worktree, never the pull request. A human push moves
  * the PR head and must not count as the worker's progress.
@@ -62,7 +65,12 @@ export function roundStartCompareSha(task: {
   roundStartHeadSha: string | null;
   baseSha: string | null;
 }): string | null {
-  if (isSeededRound(task)) return task.roundStartHeadSha;
+  // Prefer a recorded head even when this is not a seeded round: Reject of
+  // a first attempt snapshots the worktree, and ignoring that column would
+  // compare the new spell to baseSha and treat the previous commit as
+  // progress. A seeded round with nothing recorded must not guess baseSha.
+  if (task.roundStartHeadSha) return task.roundStartHeadSha;
+  if (isSeededRound(task)) return null;
   return task.baseSha;
 }
 

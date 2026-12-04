@@ -194,6 +194,33 @@ describe("detectReviewStall — a rate-limited round is not a stall (#3807)", ()
     await app.close();
   });
 
+  it("records the worktree head when it disagrees with the supplied and reviewed heads", async () => {
+    const app = await buildApp();
+    const task = await seed(app, {
+      lastReviewedHeadSha: "row-head",
+      roundStartHeadSha: "old-start",
+    });
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus("wt-head", true));
+    reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValue(true);
+    const { projects } = await import("../../src/db/schema.js");
+    const { eq } = await import("drizzle-orm");
+    const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get();
+    const { autoReturnTask } = await import("../../src/services/task-reconciler-auto-return.js");
+
+    const result = await autoReturnTask(app, task, project!, {
+      reason: "review",
+      seedPrompt: "fix the blocker",
+      roundStartHeadSha: "supplied-head",
+    });
+
+    expect(result.ok).toBe(true);
+    const row = await getTask(app, task.id);
+    // A refactor that prefers the supplied head, or the row's
+    // lastReviewedHeadSha, would land one of those two instead.
+    expect(row.roundStartHeadSha).toBe("wt-head");
+    await app.close();
+  });
+
   it("auto-returns a committed rate-limited round whose review requests changes", async () => {
     const app = await buildApp();
     const claimedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);

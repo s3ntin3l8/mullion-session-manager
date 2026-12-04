@@ -209,6 +209,25 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     await app.close();
   });
 
+  it("uses a recorded head for a first attempt, and baseSha only when none is recorded", () => {
+    // Reject of a first attempt snapshots the worktree without setting
+    // lastAutoReturnReason. Ignoring that column would compare to baseSha.
+    expect(
+      roundStartCompareSha({
+        lastAutoReturnReason: null,
+        roundStartHeadSha: REVIEWED,
+        baseSha: "abc",
+      }),
+    ).toBe(REVIEWED);
+    expect(
+      roundStartCompareSha({
+        lastAutoReturnReason: null,
+        roundStartHeadSha: null,
+        baseSha: "abc",
+      }),
+    ).toBe("abc");
+  });
+
   it("falls back to baseSha when a rate-limited fix-up has no recorded head", () => {
     expect(
       reviewingGateCompareSha({
@@ -319,6 +338,133 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     const row = await getTask(app, taskId);
     expect(row.status).toBe("reviewing");
     expect(row.approvalCarriedAt).not.toBeNull();
+    await app.close();
+  });
+
+  // A fix-up was seeded at A; the worker committed B; the cap stopped the
+  // auto-return, so a human Reject starts the next spell at B. The column
+  // must move to B — lastAutoReturnReason stays set — or a rate-limited
+  // turn with no new commit compares B to A, looks ahead, and is handed
+  // to review (then labelled no-progress once that unchanged head is ingested).
+  it("keeps a reject-started spell with a rate-limit stop and no new commit out of reviewing", async () => {
+    const app = await buildApp();
+    await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
+    });
+    const project = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: {
+        allowDuplicate: true,
+        createDir: true,
+        name: `p-reject-${Math.random()}`,
+        cwd: "/tmp",
+      },
+    });
+    const projectId = project.json().id as number;
+    const previousStart = "aaaaaaaa";
+    const reviewedHead = "reviewed";
+    const worktreeHead = "wt-head";
+    const [inserted] = app.db
+      .insert(tasks)
+      .values({
+        projectId,
+        title: "reject spell",
+        status: "reviewing",
+        worktreePath: "/tmp/mullion-task-worktree",
+        branchName: "mullion/task-999",
+        baseSha: "0000000111122223333444455556666777788889",
+        lastAutoReturnReason: "review",
+        lastReviewedHeadSha: reviewedHead,
+        roundStartHeadSha: previousStart,
+        autoReturnRounds: 1,
+        agentCommand: "claude",
+      })
+      .returning()
+      .all();
+    // The worktree is at the commit Reject sends the worker back from, which
+    // is not lastReviewedHeadSha and not the previous spell's start. The
+    // column must record the worktree; either fallback would look like progress.
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus(worktreeHead, true));
+
+    const rejected = await app.inject({
+      method: "POST",
+      url: `/api/tasks/${inserted.id}/reject`,
+      payload: {},
+    });
+    expect(rejected.statusCode).toBe(200);
+    const afterReject = await getTask(app, inserted.id);
+    expect(afterReject.status).toBe("in_progress");
+    expect(afterReject.roundStartHeadSha).toBe(worktreeHead);
+    expect(afterReject.lastAutoReturnReason).toBe("review");
+
+    const session = await app.inject({
+      method: "POST",
+      url: "/api/sessions",
+      payload: { projectId, command: "bash" },
+    });
+    const claimedAt = afterReject.claimedAt ?? new Date();
+    app.db
+      .update(tasks)
+      .set({
+        sessionId: session.json().id as number,
+        lastRateLimitAt: new Date(claimedAt.getTime() + 1_000),
+      })
+      .where(eq(tasks.id, inserted.id))
+      .run();
+    finished(app);
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, inserted.id);
+    expect(row.status).toBe("in_progress");
+    expect(row.needsHumanReason).not.toBe("no-progress");
+    expect(row.autoReturnRounds).toBe(1);
+    await app.close();
+  });
+
+  it("reject falls back to lastReviewedHeadSha when the worktree cannot be read", async () => {
+    const app = await buildApp();
+    const project = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: {
+        allowDuplicate: true,
+        createDir: true,
+        name: `p-reject-fallback-${Math.random()}`,
+        cwd: "/tmp",
+      },
+    });
+    const reviewedHead = "reviewed";
+    const [inserted] = app.db
+      .insert(tasks)
+      .values({
+        projectId: project.json().id as number,
+        title: "reject fallback",
+        status: "reviewing",
+        worktreePath: "/tmp/mullion-task-worktree",
+        lastReviewedHeadSha: reviewedHead,
+        roundStartHeadSha: "aaaaaaaa",
+        lastAutoReturnReason: "review",
+      })
+      .returning()
+      .all();
+    mockResolveHostGitStatus.mockResolvedValue({
+      ok: false,
+      reason: "unreachable",
+      detail: "connection refused",
+    });
+
+    const rejected = await app.inject({
+      method: "POST",
+      url: `/api/tasks/${inserted.id}/reject`,
+      payload: {},
+    });
+
+    expect(rejected.statusCode).toBe(200);
+    expect((await getTask(app, inserted.id)).roundStartHeadSha).toBe(reviewedHead);
     await app.close();
   });
 

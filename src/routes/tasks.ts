@@ -49,6 +49,7 @@ import { approveWorkflowChange } from "../services/task-workflow-gate.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
 import { taskConfigEditRefusal } from "../services/task-config-edit.js";
 import { deliverRejectFeedback } from "../services/task-reject.js";
+import { resolveRoundStartHeadSha } from "../services/task-reconciler-auto-return.js";
 import { readLiveWorkerState } from "../services/task-reseed.js";
 import { deleteTaskBranch, type TaskBranchDelete } from "../services/task-branch-delete.js";
 import { removeCheckoutForced } from "../services/checkout-removal.js";
@@ -1480,6 +1481,16 @@ export async function tasksRoute(app: FastifyInstance) {
           `The task's agent is waiting on a dialog (${waiting}) — answer it, then reject again`,
         );
       }
+      // #3807 — this is a new spell, same as claimedAt below, but
+      // lastAutoReturnReason is left as it is (a seeded round stays seeded).
+      // Without a fresh baseline the in_progress sweep compares the worktree
+      // to the previous spell's start and treats that spell's commit as
+      // progress, so a rate-limited reject turn with no new commit is handed
+      // to review and then labelled no-progress. The worktree HEAD is the
+      // commit this spell starts from; lastReviewedHeadSha (the head the
+      // rejected review covered) is the fallback when the worktree cannot
+      // be read.
+      const roundStartHeadSha = await resolveRoundStartHeadSha(app, existing);
       const updated = updateTask(
         app,
         taskId,
@@ -1503,6 +1514,7 @@ export async function tasksRoute(app: FastifyInstance) {
           // reject. Safe direction only — the agent may believe its budget
           // is nearly spent when it isn't — not the reverse.
           claimedAt: new Date(),
+          roundStartHeadSha,
           // Issue #1038 — Reject is exactly the escape hatch a capped,
           // announced task relies on (it doesn't spend a round, see
           // task-reconciler.ts's autoReturnRounds doc comment), so this is

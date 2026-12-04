@@ -477,22 +477,27 @@ Two extra conditions close real gaps a plain "finished" signal left open:
   gate compares the worktree HEAD with that commit instead of `baseSha`.
   A re-seeded round (`lastAutoReturnReason` of `review`, `ci`,
   `suggestions`, `pr-comment` or `conflict`) uses `roundStartHeadSha`,
-  the head `autoReturnTask` froze when it seeded the spell. It does not
-  use `lastReviewedHeadSha`: ingest, the inconclusive flag and a
-  human-push re-arm rewrite that column for the head a review covered or
-  a later push, so a committed round whose review was first ingested as
-  inconclusive would compare HEAD to itself and look empty, and a
-  human-push head written there would make an empty round look ahead.
-  A first attempt uses `baseSha`. A previous round's commit is not
-  progress, so a round that added nothing fails with the rate-limit
-  reason once grace has elapsed rather than advancing — including a
-  suggestions round, which must not complete on the approval it carried.
-  The comparison reads the worktree, never the pull request head, so a
-  human push that only moved the PR is not the worker's. An unreadable
-  worktree still fails open. A re-seeded round with no recorded
-  `roundStartHeadSha` falls back to `baseSha` for the same reason —
-  guessing would either fail a worker that may have committed or treat
-  the previous commit as progress.
+  the head the spell was seeded against. `autoReturnTask` freezes it
+  when it seeds; Reject freezes it too, to the worktree head (or
+  `lastReviewedHeadSha` when that cannot be read), because a human
+  reject starts a spell without clearing `lastAutoReturnReason`. The
+  reading side does not use `lastReviewedHeadSha`: ingest, the
+  inconclusive flag and a human-push re-arm rewrite that column for the
+  head a review covered or a later push, so a committed round whose
+  review was first ingested as inconclusive would compare HEAD to itself
+  and look empty, and a human-push head written there would make an
+  empty round look ahead. A first attempt with no recorded head uses
+  `baseSha`. A previous round's commit is not progress, so a round that
+  added nothing fails with the rate-limit reason once grace has elapsed
+  rather than advancing — including a suggestions round, which must not
+  complete on the approval it carried. The comparison reads the
+  worktree, never the pull request head, so a human push that only
+  moved the PR is not the worker's. An unreadable worktree still fails
+  open. A re-seeded round with no recorded `roundStartHeadSha` is not
+  compared to `baseSha` by the in_progress sweep — that would treat the
+  previous commit as progress — so the sweep answers unknown and fails
+  open. The reviewing gate, once grace has elapsed, does fall back to
+  `baseSha`: it must not invent a "no commits" failure.
 
   **Runs for every host now, not just the local one (`#1100`).** Before
   `#1100`, the check fell back to "advance anyway" unconditionally for every
@@ -1144,7 +1149,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   exactly what the auto-approve gate reads — so the task proceeds to the CI /
   auto-approve gates on the carried verdict. A suggestions round whose turn
   ended in a rate limit (`#3807`) and whose worktree head did not move past
-  `roundStartHeadSha` (the head the spell was seeded against, not
+  `roundStartHeadSha` (the head the spell was seeded against — auto-return or Reject — not
   `lastReviewedHeadSha`) does not take that transition: it stays in `in_progress`
   (parked until a known reset, otherwise until grace elapses and the gate
   fails it with the rate-limit reason). The

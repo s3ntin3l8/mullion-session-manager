@@ -54,10 +54,10 @@ export { DEFAULT_MAX_AUTO_RETURN_ROUNDS, resolveMaxAutoReturnRounds };
  * row's `lastReviewedHeadSha`) is the fallback when the worktree cannot be
  * read — failing open to "unknown" only when neither is available.
  */
-async function resolveRoundStartHeadSha(
+export async function resolveRoundStartHeadSha(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
-  supplied: string | null | undefined,
+  supplied?: string | null,
 ): Promise<string | null> {
   const fallback = supplied !== undefined ? supplied : task.lastReviewedHeadSha;
   if (!task.worktreePath) return fallback;
