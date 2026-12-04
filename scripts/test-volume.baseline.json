@@ -179,13 +179,6 @@
       "note": "1014 test code lines across 1 suite against a 236-line hook; #3734 tracks bringing this family back into balance."
     },
     {
-      "dir": "src/pty-host",
-      "stem": "pty-host",
-      "prodCode": 19,
-      "testCode": 425,
-      "note": "425 test code lines across 1 suite against a 19-line PTY host module; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "src/routes",
       "stem": "terminal",
       "prodCode": 241,
