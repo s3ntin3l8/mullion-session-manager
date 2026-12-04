@@ -8,6 +8,7 @@ import {
   createWorktree,
   gitStderrTail,
   isCheckoutFailure,
+  resumeTaskWorktree,
 } from "../../src/services/git-worktree.js";
 import { gitEnv } from "../../src/services/git-env.js";
 import { checkoutFailureDetail } from "../../src/services/dock-branch-checkout.js";
@@ -59,6 +60,32 @@ describe("git's reason from a failed checkout or create", () => {
   });
   afterEach(() => {
     fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  // Issue #3762 — the three entry points share safe-path.ts's guard, which
+  // scans the RAW path: a ".." segment is refused, and says so, even when it
+  // resolves back to this very repo (the old normalize-first shape accepted it).
+  it("refuses a cwd with a raw '..' segment at every entry point that takes one", async () => {
+    fs.mkdirSync(path.join(repo, "sub"));
+    git(repo, ["branch", "mullion/task-1-x"]);
+    const dotted = `${repo}/sub/..`;
+    const created = await createWorktree({ cwd: dotted, baseRef: "main", seed: "s1" });
+    expect(created).toMatchObject({ created: false, reason: "invalid-cwd" });
+    expect(created.detail).toMatch(/no '\.\.' segments/);
+    const checkout = await checkoutBranchWorktree(dotted, "main");
+    expect(isCheckoutFailure(checkout) && checkout.detail).toMatch(/no '\.\.' segments/);
+    expect(await resumeTaskWorktree(dotted, "mullion/task-1-x")).toBeNull();
+    // The plain path resumes, so the ".." is what refused it.
+    expect(await resumeTaskWorktree(repo, "mullion/task-1-x")).not.toBeNull();
+    // A caller-supplied baseDir gets the same guard and the same reason.
+    const badBase = await createWorktree({
+      cwd: repo,
+      baseRef: "main",
+      seed: "s1",
+      baseDir: `${repo}/sub/..`,
+    });
+    expect(badBase).toMatchObject({ created: false, reason: "invalid-base-dir" });
+    expect(badBase.detail).toMatch(/no '\.\.' segments/);
   });
 
   it("checkoutBranchWorktree: a branch the clone does not have", async () => {

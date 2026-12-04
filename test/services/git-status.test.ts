@@ -106,9 +106,15 @@ describe("getGitStatus", () => {
       expect(await getGitStatus(tmpDir)).toBeNull();
     });
 
-    it("rejects a relative or path-traversing cwd, same guard as getGitStatus", () => {
+    it("rejects a relative or path-traversing cwd, same guard as getGitStatus", async () => {
       expect(isGitRepo("relative/path")).toBe(false);
-      expect(isGitRepo(path.join(tmpDir, "..", "escape"))).toBe(false);
+      // Issue #3762 — a RAW ".." segment, even one that resolves back to a
+      // real repo (`path.join` would fold it away before the guard saw it).
+      initRepo(tmpDir);
+      fs.mkdirSync(path.join(tmpDir, "sub"));
+      expect(isGitRepo(tmpDir)).toBe(true);
+      expect(isGitRepo(`${tmpDir}/sub/..`)).toBe(false);
+      expect(await getGitStatus(`${tmpDir}/sub/..`)).toBeNull();
     });
   });
 

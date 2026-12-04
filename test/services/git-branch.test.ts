@@ -54,6 +54,12 @@ describe("readGitBranch", () => {
     expect(readGitBranch(path.relative(process.cwd(), tmpDir))).toBeNull();
   });
 
+  it("returns null for a cwd with a raw '..' segment, even one that resolves to the repo (#3762)", () => {
+    writeHead(path.join(tmpDir, ".git"), "ref: refs/heads/main\n");
+    fs.mkdirSync(path.join(tmpDir, "sub"));
+    expect(readGitBranch(`${tmpDir}/sub/..`)).toBeNull();
+  });
+
   it("returns null for a worktree checkout (branch resolved via hooks or git-status poll instead)", () => {
     // A `git worktree` checkout's `.git` is a *file* (not a directory)
     // containing `gitdir: <path>` — deliberately not followed: that path is
