@@ -35,7 +35,6 @@
     "src/routes/projects.ts": 953,
     "src/routes/tasks.ts": 1173,
     "src/services/pty-manager.ts": 1998,
-    "src/services/task-reconciler.ts": 386,
     "test/hooks/forwarder-core.test.ts": 2383,
     "test/hooks/opencode-plugin.test.ts": 1866,
     "test/mcp/client.test.ts": 1271,
