@@ -333,7 +333,10 @@ worktree session) and the project is your own; full scope passes
 `--project <id>`; without it on a full-scope connection (an auth-disabled
 host) each verb retries against `MULLION_SESSION_ID`'s own project and
 checkout. At session scope `.env` and `.env.*` are refused (403), through a
-symlink alias too; `.env.example` and `.env.sample` are allowed.
+symlink alias too; `.env.example` and `.env.sample` are allowed. There a write first
+reads the path to check for an alias, and when that read fails with anything
+but a 404 (a 413 or 415 for an oversized or non-UTF-8 file) the write is
+refused with that same status.
 
 - `file read <path>` — prints the file's content as-is (`--json` for
   `{path, content, size, mtimeMs}`).
