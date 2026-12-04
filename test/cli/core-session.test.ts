@@ -175,24 +175,6 @@ describe("runCommand", () => {
         });
       });
 
-      it("project targets asks projects.spawn_targets for the named or current session (#2110)", async () => {
-        const request = vi.fn(async () => ({ ok: true, result: [] }));
-        await runCommand(["project", "targets", "7"], {
-          client: fakeClient({ request }),
-          io: fakeIo(),
-        });
-        expect(request).toHaveBeenLastCalledWith("projects.spawn_targets", {
-          parentSessionId: "7",
-        });
-        await runCommand(["--session", "12", "project", "targets"], {
-          client: fakeClient({ request }),
-          io: fakeIo(),
-        });
-        expect(request).toHaveBeenLastCalledWith("projects.spawn_targets", {
-          parentSessionId: "12",
-        });
-      });
-
       it("session spawn-child sends --open and rejects other values (#1624)", async () => {
         const request = vi.fn(async () => ({ id: 5 }));
         const code = await runCommand(
@@ -225,39 +207,6 @@ describe("runCommand", () => {
         expect(client.request).toHaveBeenCalledWith("sessions.spawn_child", {
           command: "bash",
           parentSessionId: "9",
-        });
-      });
-
-      it("browser click retries with MULLION_SESSION_ID after the direct attempt 400s", async () => {
-        let calls = 0;
-        const client = fakeClient({
-          request: vi.fn(async (op, body) => {
-            calls += 1;
-            if (calls === 1) {
-              expect(op).toBe("browser.action");
-              expect(body).toEqual({ action: "click", ref: "e1" });
-              throw new MullionSocketError(400, "'sessionId' is required");
-            }
-            expect(body).toEqual({ action: "click", ref: "e1", sessionId: "42" });
-            return { ok: true };
-          }),
-        });
-        const io = fakeIo();
-        io.env = { MULLION_SESSION_ID: "42" };
-        await runCommand(["browser", "click", "--ref", "e1"], { client, io });
-        expect(calls).toBe(2);
-      });
-
-      it("browser click does not retry when --session was already given", async () => {
-        const client = fakeClient({ request: vi.fn(async () => ({ ok: true })) });
-        const io = fakeIo();
-        io.env = { MULLION_SESSION_ID: "42" };
-        await runCommand(["browser", "click", "--ref", "e1", "--session", "9"], { client, io });
-        expect(client.request).toHaveBeenCalledTimes(1);
-        expect(client.request).toHaveBeenCalledWith("browser.action", {
-          action: "click",
-          ref: "e1",
-          sessionId: "9",
         });
       });
     });

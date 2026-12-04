@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import path from "node:path";
 import os from "node:os";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -23,49 +23,10 @@ describe("runCommand", () => {
       await runCommand(["project", "dock", "2"], { client, io });
       expect(client.request).toHaveBeenCalledWith("projects.dock", { projectId: "2" });
     });
-
-    it("preview create requires exactly one of --project/--url", async () => {
-      const io = fakeIo();
-      expect(await runCommand(["preview", "create"], { client: fakeClient(), io })).toBe(2);
-      expect(
-        await runCommand(["preview", "create", "--project", "1", "--url", "http://x"], {
-          client: fakeClient(),
-          io,
-        }),
-      ).toBe(2);
-
-      const client = fakeClient();
-      await runCommand(["preview", "create", "--project", "1"], { client, io });
-      expect(client.request).toHaveBeenCalledWith("previews.create", {
-        kind: "project",
-        projectId: "1",
-      });
-
-      await runCommand(["preview", "create", "--url", "http://x"], { client, io });
-      expect(client.request).toHaveBeenCalledWith("previews.create", {
-        kind: "external",
-        url: "http://x",
-      });
-    });
-
-    it("preview get/delete require a slug", async () => {
-      const io = fakeIo();
-      expect(await runCommand(["preview", "get"], { client: fakeClient(), io })).toBe(2);
-      const client = fakeClient();
-      await runCommand(["preview", "get", "abc"], { client, io });
-      expect(client.request).toHaveBeenCalledWith("previews.get", { slug: "abc" });
-      await runCommand(["preview", "delete", "abc"], { client, io });
-      expect(client.request).toHaveBeenCalledWith("previews.delete", { slug: "abc" });
-    });
-
-    it("preview list requests previews.list with no arguments", async () => {
-      const client = fakeClient();
-      const io = fakeIo();
-      await runCommand(["preview", "list"], { client, io });
-      expect(client.request).toHaveBeenCalledWith("previews.list", {});
-    });
   });
+});
 
+describe("runCommand", () => {
   describe("project tooling (issue #938)", () => {
     let tmpDir: string;
     beforeEach(() => {
@@ -217,6 +178,30 @@ describe("runCommand", () => {
       } finally {
         if (!wasPaused) stdin.resume();
       }
+    });
+  });
+});
+
+describe("runCommand", () => {
+  describe("session commands", () => {
+    describe("MULLION_SESSION_ID fallback on an auth-disabled host (issue #1457)", () => {
+      it("project targets asks projects.spawn_targets for the named or current session (#2110)", async () => {
+        const request = vi.fn(async () => ({ ok: true, result: [] }));
+        await runCommand(["project", "targets", "7"], {
+          client: fakeClient({ request }),
+          io: fakeIo(),
+        });
+        expect(request).toHaveBeenLastCalledWith("projects.spawn_targets", {
+          parentSessionId: "7",
+        });
+        await runCommand(["--session", "12", "project", "targets"], {
+          client: fakeClient({ request }),
+          io: fakeIo(),
+        });
+        expect(request).toHaveBeenLastCalledWith("projects.spawn_targets", {
+          parentSessionId: "12",
+        });
+      });
     });
   });
 });

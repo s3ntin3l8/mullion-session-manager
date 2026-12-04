@@ -10,6 +10,7 @@ import {
   runCommand,
   CliUsageError,
 } from "../../src/cli/core.mjs";
+import { MullionSocketError } from "../../src/cli/client.mjs";
 import { fakeIo, fakeClient } from "../helpers/cli-core-fakes.js";
 
 // ---------------------------------------------------------------------------
@@ -613,6 +614,45 @@ describe("runCommand", () => {
       });
       expect(code).not.toBe(0);
       expect(io.stderr.write).toHaveBeenCalledWith(expect.stringContaining("no 'contents' field"));
+    });
+  });
+});
+
+describe("runCommand", () => {
+  describe("session commands", () => {
+    describe("MULLION_SESSION_ID fallback on an auth-disabled host (issue #1457)", () => {
+      it("browser click retries with MULLION_SESSION_ID after the direct attempt 400s", async () => {
+        let calls = 0;
+        const client = fakeClient({
+          request: vi.fn(async (op, body) => {
+            calls += 1;
+            if (calls === 1) {
+              expect(op).toBe("browser.action");
+              expect(body).toEqual({ action: "click", ref: "e1" });
+              throw new MullionSocketError(400, "'sessionId' is required");
+            }
+            expect(body).toEqual({ action: "click", ref: "e1", sessionId: "42" });
+            return { ok: true };
+          }),
+        });
+        const io = fakeIo();
+        io.env = { MULLION_SESSION_ID: "42" };
+        await runCommand(["browser", "click", "--ref", "e1"], { client, io });
+        expect(calls).toBe(2);
+      });
+
+      it("browser click does not retry when --session was already given", async () => {
+        const client = fakeClient({ request: vi.fn(async () => ({ ok: true })) });
+        const io = fakeIo();
+        io.env = { MULLION_SESSION_ID: "42" };
+        await runCommand(["browser", "click", "--ref", "e1", "--session", "9"], { client, io });
+        expect(client.request).toHaveBeenCalledTimes(1);
+        expect(client.request).toHaveBeenCalledWith("browser.action", {
+          action: "click",
+          ref: "e1",
+          sessionId: "9",
+        });
+      });
     });
   });
 });
