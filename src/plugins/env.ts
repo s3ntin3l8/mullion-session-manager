@@ -477,7 +477,7 @@ export const schema = {
     // The version a demo instance reports (and only a demo, see
     // `reportedVersion` in src/routes/server-info.ts): the release number
     // is part of every screenshot (the toolbar's version label), so a real one
-    // would make the README images and the committed visual baselines stale at
+    // would make the README images stale and move every visual-check shot at
     // each release. Set only by scripts/demo/instance.mjs; empty = the
     // package.json version.
     MULLION_DEMO_VERSION: {

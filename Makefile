@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help install install-hooks dev demo screenshots screenshots-landing screenshots-audit visual-check visual-baseline test test-backend test-coverage test-patch-coverage test-e2e verify-ui verify-dockview-restore verify-history-view verify-github-view lint typecheck typecheck-test format format-check build clean wt check-scope-leaks git-safe git-doctor
+.PHONY: help install install-hooks dev demo screenshots screenshots-landing screenshots-audit visual-check test test-backend test-coverage test-patch-coverage test-e2e verify-ui verify-dockview-restore verify-history-view verify-github-view lint typecheck typecheck-test format format-check build clean wt check-scope-leaks git-safe git-doctor
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -41,9 +41,6 @@ screenshots-audit: visual/.kit/run.sh ## Audit evidence into docs/audit/assets/$
 
 visual-check: visual/.kit/run.sh ## Before/after of a UI change: ROUTES=a,b BASE=ref (default origin/main) -> visual/.out/check
 	$(VISUAL_RUN) check $(if $(ROUTES),--routes "$(ROUTES)") $(if $(BASE),--base "$(BASE)") $(if $(FORCE),--force)
-
-visual-baseline: visual/.kit/run.sh ## Regenerate the committed baselines (visual/baselines)
-	$(VISUAL_RUN) baseline $(if $(FORCE),--force)
 
 test: ## Run tests (backend + frontend)
 	npm run test:all

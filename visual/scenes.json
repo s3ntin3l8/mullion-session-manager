@@ -23,7 +23,6 @@
       "path": "/",
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
-      "baseline": true,
       "steps": [
         {
           "click": "role=button[name=\"Add project\"] >> nth=-1"
@@ -79,7 +78,6 @@
       "path": "/",
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
-      "baseline": true,
       "steps": [
         {
           "click": "role=button[name=/^Tasks/] >> nth=0"
@@ -90,7 +88,7 @@
       ],
       "settle": 500,
       "emphasis": {
-        "css": ".discover-block { display: none !important; } button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; }"
+        "css": ".discover-block { display: none !important; }"
       }
     },
     {
@@ -108,7 +106,7 @@
       ],
       "settle": 500,
       "emphasis": {
-        "css": ".discover-block { display: none !important; } button[aria-label^=\"Notifications\"] .attention-badge { visibility: hidden !important; } .task-card { min-height: 220px !important; }"
+        "css": ".discover-block { display: none !important; } .task-card { min-height: 220px !important; }"
       }
     },
     {
@@ -116,7 +114,6 @@
       "path": "/",
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
-      "baseline": true,
       "steps": [
         {
           "click": "role=button[name=\"Add project\"] >> nth=-1"
@@ -141,7 +138,7 @@
         }
       ],
       "emphasis": {
-        "css": ".discover-block { display: none !important; } button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; }"
+        "css": ".discover-block { display: none !important; }"
       }
     },
     {
@@ -149,7 +146,6 @@
       "path": "/",
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
-      "baseline": true,
       "steps": [
         {
           "click": "role=button[name=\"Add project\"] >> nth=-1"
@@ -171,7 +167,7 @@
         }
       ],
       "emphasis": {
-        "css": ".discover-block { display: none !important; } button[aria-label^=\"Notifications\"] .attention-badge { visibility: hidden !important; }"
+        "css": ".discover-block { display: none !important; }"
       }
     },
     {
@@ -179,7 +175,6 @@
       "path": "/",
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
-      "baseline": true,
       "steps": [
         {
           "click": "role=button[name=\"Add project\"] >> nth=-1"
@@ -207,7 +202,7 @@
         }
       ],
       "emphasis": {
-        "css": ".discover-block { display: none !important; } button[aria-label^=\"Notifications\"] .attention-badge { visibility: hidden !important; }"
+        "css": ".discover-block { display: none !important; }"
       }
     },
     {
@@ -215,7 +210,6 @@
       "path": "/",
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
-      "baseline": true,
       "steps": [
         {
           "click": "role=button[name=\"Add project\"] >> nth=-1"
@@ -243,13 +237,12 @@
         }
       ],
       "emphasis": {
-        "css": ".discover-block { display: none !important; } button[aria-label^=\"Notifications\"] .attention-badge { visibility: hidden !important; }"
+        "css": ".discover-block { display: none !important; }"
       }
     },
     {
       "name": "tasks-tab",
       "path": "/",
-      "baseline": true,
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
       "steps": [
@@ -276,7 +269,6 @@
     {
       "name": "tasks-detail",
       "path": "/",
-      "baseline": true,
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
       "steps": [
@@ -309,7 +301,6 @@
     {
       "name": "tasks-host-choice",
       "path": "/",
-      "baseline": true,
       "tags": ["check", "audit"],
       "viewports": ["desktop"],
       "steps": [
@@ -348,7 +339,6 @@
     {
       "name": "tasks-workflow-approval",
       "path": "/",
-      "baseline": true,
       "tags": ["check", "audit"],
       "viewports": ["desktop"],
       "steps": [
@@ -416,9 +406,8 @@
         }
       ],
       "settle": 500,
-      "baseline": true,
       "emphasis": {
-        "css": ".discover-block { display: none !important; } button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; } .mobile-session-unread { visibility: hidden !important; }"
+        "css": ".discover-block { display: none !important; }"
       }
     },
     {
@@ -437,11 +426,7 @@
           "wait": 600
         }
       ],
-      "settle": 500,
-      "emphasis": {
-        "css": "button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; } .mobile-session-unread { visibility: hidden !important; }"
-      },
-      "baseline": true
+      "settle": 500
     },
     {
       "name": "phone-sidebar-view",
@@ -465,11 +450,7 @@
           "wait": 800
         }
       ],
-      "settle": 500,
-      "emphasis": {
-        "css": "button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; } .mobile-session-unread { visibility: hidden !important; }"
-      },
-      "baseline": true
+      "settle": 500
     },
     {
       "name": "phone-inbox",
@@ -491,11 +472,7 @@
           "wait": 600
         }
       ],
-      "settle": 500,
-      "emphasis": {
-        "css": "button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; } .mobile-session-unread { visibility: hidden !important; } .phone-inbox-page .notif-section-btn:first-child .notif-section-count { visibility: hidden !important; }"
-      },
-      "baseline": true
+      "settle": 500
     },
     {
       "name": "phone-settings",
@@ -519,11 +496,7 @@
           "wait": 600
         }
       ],
-      "settle": 500,
-      "emphasis": {
-        "css": "button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; } .mobile-session-unread { visibility: hidden !important; }"
-      },
-      "baseline": true
+      "settle": 500
     },
     {
       "name": "tasks-phone-detail",
@@ -547,11 +520,7 @@
           "wait": 800
         }
       ],
-      "settle": 500,
-      "emphasis": {
-        "css": "button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; } .mobile-session-unread { visibility: hidden !important; }"
-      },
-      "baseline": true
+      "settle": 500
     },
     {
       "name": "session-list",
@@ -566,11 +535,7 @@
         {
           "wait": 800
         }
-      ],
-      "baseline": true,
-      "emphasis": {
-        "css": "button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; } .mobile-session-unread { visibility: hidden !important; }"
-      }
+      ]
     },
     {
       "name": "terminal",
@@ -589,11 +554,7 @@
           "click": ".mobile-session-row-main:has-text(\"mobile demo\")"
         }
       ],
-      "settle": ".xterm-screen",
-      "baseline": true,
-      "emphasis": {
-        "css": "button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; } .mobile-session-unread { visibility: hidden !important; }"
-      }
+      "settle": ".xterm-screen"
     },
     {
       "name": "terminal-motion",
@@ -612,9 +573,6 @@
         }
       ],
       "settle": ".xterm-screen",
-      "emphasis": {
-        "css": "button[aria-label^=\"Notifications\"] .attention-badge, .phone-mode-inbox .attention-badge { visibility: hidden !important; } .mobile-session-unread { visibility: hidden !important; }"
-      },
       "tags": ["check", "audit"],
       "motion": "normal"
     },
@@ -702,8 +660,7 @@
       "settle": 500,
       "emphasis": {
         "css": ".discover-block { display: none !important; }"
-      },
-      "baseline": true
+      }
     },
     {
       "name": "desktop-narrow-sidebar",
@@ -763,8 +720,7 @@
       "settle": 500,
       "emphasis": {
         "css": ".discover-block { display: none !important; }"
-      },
-      "baseline": true
+      }
     },
     {
       "name": "tablet-tasks-reopen",
@@ -821,8 +777,7 @@
       "settle": 500,
       "emphasis": {
         "css": ".discover-block { display: none !important; }"
-      },
-      "baseline": true
+      }
     },
     {
       "name": "tablet-tasks-stacked",
@@ -873,8 +828,7 @@
       "settle": 500,
       "emphasis": {
         "css": ".discover-block { display: none !important; }"
-      },
-      "baseline": true
+      }
     },
     {
       "name": "tablet-notifications",
@@ -962,7 +916,6 @@
       "name": "devices-view",
       "path": "/",
       "tags": ["check", "audit"],
-      "baseline": true,
       "viewports": ["desktop"],
       "steps": [
         {
@@ -987,7 +940,6 @@
       "name": "devices-empty",
       "path": "/",
       "tags": ["check", "audit"],
-      "baseline": true,
       "viewports": ["desktop"],
       "steps": [
         {
@@ -1005,14 +957,13 @@
       ],
       "settle": 500,
       "emphasis": {
-        "css": ".discover-block { display: none !important; } button[aria-label^=\"Notifications\"] .attention-badge { visibility: hidden !important; }"
+        "css": ".discover-block { display: none !important; }"
       }
     },
     {
       "name": "devices-pair",
       "path": "/",
       "tags": ["check", "audit"],
-      "baseline": true,
       "viewports": ["desktop"],
       "steps": [
         {
@@ -1043,7 +994,6 @@
       "name": "devices-pair-hosts",
       "path": "/",
       "tags": ["check", "audit"],
-      "baseline": true,
       "viewports": ["desktop"],
       "steps": [
         {
@@ -1076,14 +1026,13 @@
       ],
       "settle": 500,
       "emphasis": {
-        "css": ".discover-block { display: none !important; } button[aria-label^=\"Notifications\"] .attention-badge { visibility: hidden !important; }"
+        "css": ".discover-block { display: none !important; }"
       }
     },
     {
       "name": "devices-screen-view",
       "path": "/",
       "tags": ["check", "audit"],
-      "baseline": true,
       "viewports": ["desktop", "fold"],
       "steps": [
         {
@@ -1108,7 +1057,6 @@
       "name": "devices-pair-qr",
       "path": "/",
       "tags": ["check", "audit"],
-      "baseline": true,
       "viewports": ["desktop"],
       "steps": [
         {
@@ -1134,7 +1082,6 @@
       "name": "devices-emulator",
       "path": "/",
       "tags": ["check", "audit"],
-      "baseline": true,
       "viewports": ["desktop"],
       "steps": [
         {
@@ -1231,7 +1178,6 @@
     {
       "name": "settings-devices",
       "path": "/",
-      "baseline": true,
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
       "steps": [
@@ -1258,7 +1204,6 @@
       "path": "/",
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
-      "baseline": true,
       "steps": [
         {
           "click": "role=button[name=\"Settings\"]"

@@ -97,7 +97,7 @@ const STUBBED_GETS = {
   // seeded remote "mac-mini" (src/services/demo-fixtures.ts), never connects,
   // so it is listed as unreachable and disabled. Here it is reachable, under
   // its real id so the backend still knows it. The primary's name is fixed,
-  // not the machine's hostname, so the baseline does not depend on where it
+  // not the machine's hostname, so the shot does not depend on where it
   // renders.
   "devices-pair-hosts": {
     "/api/devices/hosts": [

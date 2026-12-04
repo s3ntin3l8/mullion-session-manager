@@ -51,15 +51,13 @@ repo is live on the next run:
   - `codeql` needs `security-events: write`
   - `release-please` needs `contents: write` + `pull-requests: write`
   - `build-tarball` needs `contents: write` (to upload gh release assets)
-  - `visual-refresh` and `visual-baselines` need `contents: write` +
+  - `visual-refresh` needs `contents: write` +
     `pull-requests: write` + `actions: write`. `actions: write` is the unusual
     one: the callee pushes with `GITHUB_TOKEN` and then approves the pushed
     commit's held `pull_request` runs itself (see the `strict` note below), so a
     caller copied from the list above without it fails at startup. This repo's
     `visual-refresh.yml` calls the shared `visual-refresh` once for the README and
-    PWA images and `visual/baselines` together (`bot/refresh-visuals`,
-    `allow-json: true` with `json-paths: visual/baselines` because the baselines
-    carry JSON).
+    PWA images (`bot/refresh-visuals`).
 
 ## `ci-cd.yml` structure
 

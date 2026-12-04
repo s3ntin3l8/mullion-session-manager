@@ -79,16 +79,18 @@ sessions and deletes everything it created.
 
 The demo reports a fixed version (`DEMO_VERSION` in `scripts/demo/instance.mjs`, handed to the backend as
 `MULLION_DEMO_VERSION`), not the checkout's: the toolbar prints it, so a real one would change every screenshot and
-committed baseline at each release. Its fake GitHub offers the next minor, so the update banner still shows.
+visual-check shot at each release. Its fake GitHub offers the next minor, so the update banner still shows.
 
 Screenshots and visual checks run on [visual-kit](https://github.com/s3ntin3l8/visual-kit)
 (its `CONTRACT.md` is the spec), which needs Docker: it starts `make demo`, drives
 the scenes in `visual/scenes.json` in a pinned browser image, and stops the demo.
-`visual/Dockerfile` pins an exact kit release on purpose (the renderer is part of
-the baselines, so a floating tag would move them without a commit); Dependabot's
-weekly `docker` entry opens the bump PR; run `make visual-baseline` on it, whatever the
-version step (it rewrites `provenance.json`'s runner, which the kit's staleness check
-ignores for a patch release, and the PNGs only move if the pixels did).
+`visual/Dockerfile` pins an exact kit release on purpose (the renderer's browser and
+fonts are part of every shot, so a floating tag would move them without a commit);
+Dependabot's weekly `docker` entry opens the bump PR. Its visual check shows 0 changed
+by construction (both sides render in the new image), so look for the shift elsewhere:
+the next screenshot refresh PR (`bot/refresh-visuals`, or comment `/refresh-visuals`
+after the bump merges) and the drift check's job summary on `main`, which reports a
+commit that changes `visual/Dockerfile` without judging it.
 
 Besides Docker, the demo itself needs what every Mullion session needs: `dtach` and
 a running `systemd --user` manager, because each demo session is a dtach PTY in a
@@ -101,7 +103,6 @@ how the CI runner provides both.
 | `make screenshots`                                     | README images into `docs/screenshots/` (light and dark), plus the dark copies the PWA manifest lists in `frontend/public/screenshots/`      |
 | `make screenshots-landing OUT=<dir>`                   | landing-page stills and the terminal loop, for personal-landing's `npm run assets:sync` (the loop needs `ffmpeg`)                           |
 | `make visual-check [ROUTES=a,b] [BASE=ref]`            | renders the scenes tagged `check` before (merge base) and after your change into `visual/.out/check/`; `REPEAT=2` proves it repeats (below) |
-| `make visual-baseline`                                 | regenerates the committed `visual/baselines/` (the scenes flagged `"baseline": true`); commit them with the change that moved the page      |
 | `make screenshots-audit AUDIT=YYYY-MM-<scope>-<topic>` | every form factor into `docs/audit/assets/<slug>/` (local only)                                                                             |
 
 In CI the check also publishes `visual / health`, a separate, non-required check that goes red when a PR adds
@@ -120,24 +121,21 @@ own bug. App code (`frontend/`, `src/`) comes from the merge base, so a fix ther
 seam to know: `scripts/demo/env.mjs` imports `src/cli/sun-path.mjs`, so a PR that renames one of its exports and updates
 `env.mjs` leaves the base demo failing at import, and every shot then reads `new`. The same coupling shows when a PR changes the harness and the app together (the one that made the demo report a fixed version
 made the base show an "update available" banner the head did not, so most shots read `changed` once): the base is the
-merge base's app with the PR's harness, so judge such a PR by the baseline scenes, which are compared with the committed
-baselines instead.
+merge base's app with the PR's harness, so read such a PR's changed shots in the report against that cause (or land the
+harness change in its own PR first), and name the scenes it moves in `visual-expect`. After the merge the drift check
+below compares the commit with its parent, so nothing the PR's check already showed is reported again.
 
 These scheduled and on-demand workflows keep the images current without a local Docker (they call shared workflows in `s3ntin3l8/.github`):
 
 - **Weekly refresh** (`visual-refresh.yml`, Mondays, or run it from the Actions tab): regenerates the README and PWA
-  screenshots and the committed baselines, and only when an image differs from `main` by more than 20 px (re-renders are
-  never byte-identical), or `metrics.json` / `provenance.json` changed, opens or updates one
-  `chore(uiux): refresh screenshots and visual baselines` PR from `bot/refresh-visuals`, with a table per folder.
-  Accepting it moves the screenshots and the baselines together, so the visual check never compares against a stale
-  reference. The baselines part is the safety net for a UI PR that moved a baseline scene without updating
-  `visual/baselines/`; the right place to move a baseline is still the PR that moves the page: the visual-check comment
-  says so (it lists the baseline shots the PR changed and points at `/update-baselines`), and this PR only catches what
-  was forgotten.
+  screenshots, and only when an image differs from `main` by more than 20 px (re-renders are never byte-identical)
+  opens or updates one `chore(uiux): refresh screenshots` PR from `bot/refresh-visuals`, with a table per folder.
+  Nothing else is committed: the visual check compares a pull request with its merge base, and the drift check below
+  covers a change that lands on `main` without one, so there are no committed reference shots to keep current.
 - **`/refresh-visuals`** (or the older `/refresh-screenshots`): comment it on a pull request (write access) and the
   refresh above runs now instead of waiting for Monday. The comment only triggers the run: it regenerates the rolling
   `bot/refresh-visuals` branch from `main`, so nothing happens to the pull request you commented on, and a fork PR's
-  comment is accepted too (unlike `/update-baselines`). A commenter without write access gets a reply and a failed run.
+  comment is accepted too. A commenter without write access gets a reply and a failed run.
   Each refresh also puts this command in the bot pull request's description (the shared workflow's `footer` input) so
   it is easy to remember. If a refresh is already running, the new one waits behind it, but GitHub keeps only one
   waiting run per group: a second comment while one waits replaces it, so comment once and wait for that run.
@@ -155,14 +153,9 @@ These scheduled and on-demand workflows keep the images current without a local 
   `make visual-check REPEAT=2` proves only that the timing is stable: both captures share one order, so it cannot
   catch a reader left out of `serial`. For that, render once as committed, set `"workers": 1` in `visual/scenes.json`
   (there is no command-line switch for it), render again, compare the two, and revert.
-- **`/update-baselines`**: comment it on a pull request (write access, branch in this repository) and CI regenerates
-  `visual/baselines/` and pushes one commit of the images that really changed to that branch, then replies with the list.
-  Forks, closed PRs and commenters without write access are refused with a reply. Two ordinary outcomes also
-  reply: "the baselines already match, nothing to commit" (no commit is made), and "the branch moved while the
-  baselines rendered" (nothing is pushed: comment the command again).
 
-Both push with `GITHUB_TOKEN`, so the PR's `pull_request` runs would sit at `action_required` waiting for a maintainer to
-click "Approve and run"; the workflows approve them themselves, only for the commit they just pushed. If checks never start
+The refresh pushes with `GITHUB_TOKEN`, so the PR's `pull_request` runs would sit at `action_required` waiting for a maintainer to
+click "Approve and run"; the workflow approves them itself, only for the commit it just pushed. If checks never start
 on such a PR (the reply or the run log says no held run appeared), approve them by hand in the Actions tab.
 
 `visual/hooks.mjs` holds what a declarative scene cannot: the terminal scenes wait for

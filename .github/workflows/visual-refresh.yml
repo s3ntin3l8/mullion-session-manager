@@ -1,19 +1,12 @@
 name: Visual refresh
 
-# Weekly: regenerate the README and PWA screenshots (`make screenshots`) and the committed visual baselines
-# (`make visual-baseline`) and, only when an image changed by more than the pixel tolerance, open or update one
-# rolling pull request from `bot/refresh-visuals`. One pull request for both, so accepting the new screenshots also
-# moves the baselines the visual check compares against: they never drift apart. The baselines part is the safety net
-# for a UI PR that moved a baseline scene and forgot `/update-baselines`. The mechanics, the tolerance and the
-# self-approval of the PR's held checks live in the shared workflow in s3ntin3l8/.github (visual-refresh.yml);
-# `workflow_dispatch` runs it on demand, and so does a `/refresh-visuals` comment (or the older `/refresh-screenshots`)
-# on a pull request from a repository writer (OWNER, MEMBER or COLLABORATOR), the way `/update-baselines` works. Every
-# other comment skips it; `issue_comment` runs from the default branch, so a change here only takes effect once it is
-# merged.
-#
-# Both targets run in one `make`, screenshots first: when `screenshots` fails the baselines are not refreshed either,
-# and the run goes red. That keeps the two in step (one pull request moves both); the baselines safety net then waits
-# for a working screenshots render, which a red weekly run asks for anyway.
+# Weekly: regenerate the README and PWA screenshots (`make screenshots`) and, only when an image changed by more than
+# the pixel tolerance, open or update one rolling pull request from `bot/refresh-visuals`. The mechanics, the
+# tolerance and the self-approval of the PR's held checks live in the shared workflow in s3ntin3l8/.github
+# (visual-refresh.yml); `workflow_dispatch` runs it on demand, and so does a `/refresh-visuals` comment (or the older
+# `/refresh-screenshots`) on a pull request from a repository writer (OWNER, MEMBER or COLLABORATOR). Every other
+# comment skips it; `issue_comment` runs from the default branch, so a change here only takes effect once it is
+# merged. The branch keeps its `bot/refresh-visuals` name so an open refresh PR carries over.
 on:
   schedule:
     - cron: "17 5 * * 1"
@@ -40,12 +33,9 @@ jobs:
     uses: s3ntin3l8/.github/.github/workflows/visual-refresh.yml@main
     with:
       node-version: "26"
-      target: screenshots visual-baseline
-      paths: "docs/screenshots frontend/public/screenshots visual/baselines"
+      target: screenshots
+      paths: "docs/screenshots frontend/public/screenshots"
       branch: bot/refresh-visuals
-      title: "chore(uiux): refresh screenshots and visual baselines"
-      # The baselines carry metrics.json / provenance.json; the shared workflow refuses any other non-PNG change.
-      allow-json: true
-      json-paths: visual/baselines
+      title: "chore(uiux): refresh screenshots"
       command: /refresh-visuals
       footer: "Out of date? Comment `/refresh-visuals` on this pull request to regenerate it now (repository writers only)."
