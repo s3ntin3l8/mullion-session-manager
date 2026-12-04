@@ -15,7 +15,7 @@ import {
   fakePtyChildren,
   nodePtyMock,
   resetPtyManagerMocks,
-  waitForSpawn,
+  spawnSession,
 } from "../helpers/pty-manager-harness.js";
 
 vi.mock("node-pty", () => nodePtyMock());
@@ -42,14 +42,7 @@ describe("PtyManager", () => {
 
   describe("activity/attention signals (WS-6)", () => {
     it("reports idle with no activity yet, and stays idle for a single spawn-time burst", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       expect(session.toInfo()).toMatchObject({ activity: "idle", lastActivityAt: null });
 
@@ -63,14 +56,7 @@ describe("PtyManager", () => {
     });
 
     it("reports working once output has persisted for at least the sustain window", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -90,14 +76,7 @@ describe("PtyManager", () => {
     });
 
     it("reads as idle while output closely follows a keystroke, e.g. a TUI echoing what the user types (#97)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -121,14 +100,7 @@ describe("PtyManager", () => {
     });
 
     it("resumes reading as working once output persists well past the echo window, e.g. real agent output after a submit", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -151,14 +123,7 @@ describe("PtyManager", () => {
     });
 
     it("keeps accruing a single streak across gaps shorter than STREAK_GAP_MS, e.g. periodic status pings", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -179,14 +144,7 @@ describe("PtyManager", () => {
     });
 
     it("accepts a caller-supplied idle threshold (Settings -> Notifications & status)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -217,14 +175,7 @@ describe("PtyManager", () => {
     // directly with a synthetic `now` rather than waiting on the real
     // interval or faking real timers, per tick()'s own doc comment.
     it("does not set attention while a bell is still debouncing (PENDING_ATTENTION)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       expect(session.toInfo().attention).toBe(false);
       fakePtyChildren[0].emitData("done\x07");
@@ -233,14 +184,7 @@ describe("PtyManager", () => {
     });
 
     it("confirms attention once a bell's debounce window elapses with nothing to contradict it", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       fakePtyChildren[0].emitData("done\x07");
       session.tick(Date.now() + 2_000); // past ATTENTION_CONFIRM_MS.bell
@@ -251,14 +195,7 @@ describe("PtyManager", () => {
     });
 
     it("cancels a pending bell if plain output arrives before its debounce window elapses", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       fakePtyChildren[0].emitData("progress\x07"); // bell mid-work -> PENDING_ATTENTION
       // Output resumes before the bell's window elapses — that's itself
@@ -270,14 +207,7 @@ describe("PtyManager", () => {
     });
 
     it("keeps attention set when a confirmed bell is followed by silence", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       fakePtyChildren[0].emitData("done\x07");
       session.tick(Date.now() + 2_000); // confirms
@@ -298,14 +228,7 @@ describe("PtyManager", () => {
       // simulates a busy Ink-style TUI (Claude Code/Codex) ringing the bell
       // roughly every 200ms as an incidental part of normal rendering —
       // each one must just re-arm the pending window, never confirm.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       let lastBellAt = 0;
@@ -334,14 +257,7 @@ describe("PtyManager", () => {
     });
 
     it("confirms an OSC 9 notification faster than a bare bell (per-kind thresholds)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       fakePtyChildren[0].emitData("\x1b]9;Build finished\x07"); // OSC 9 notification
       session.tick(Date.now() + 1_000); // notification's own, shorter threshold
@@ -349,14 +265,7 @@ describe("PtyManager", () => {
     });
 
     it("does not yet confirm a bare bell at the 1s mark a notification would already confirm at", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       fakePtyChildren[0].emitData("done\x07");
       session.tick(Date.now() + 1_000); // still short of the bell's 2s threshold
@@ -366,14 +275,9 @@ describe("PtyManager", () => {
     });
 
     it("sets attention on a working->idle title transition (#98)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       fakePtyChildren[0].emitData("\x1b]2;Thinking…\x07"); // working title
       expect(session.toInfo().attention).toBe(false);
@@ -386,14 +290,9 @@ describe("PtyManager", () => {
     });
 
     it("does not set attention for an idle title with no prior working title observed", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       // First title this session has ever reported is already idle — there
       // was no "working" read to transition FROM, so this isn't the #98
@@ -403,14 +302,7 @@ describe("PtyManager", () => {
     });
 
     it("sets attention when a program exits alt-screen mode back to the shell prompt (#98)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       fakePtyChildren[0].emitData("\x1b[?1049h"); // enter alt-screen (e.g. an editor opening)
       expect(session.toInfo().attention).toBe(false);
@@ -420,28 +312,14 @@ describe("PtyManager", () => {
     });
 
     it("does not set attention on ENTERING alt-screen, only on exit", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       fakePtyChildren[0].emitData("\x1b[?1049h");
       expect(session.toInfo().attention).toBe(false);
     });
 
     it("sets attention after a sustained work streak goes silent for long enough (#98 sustained-silence-after-work)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -465,14 +343,7 @@ describe("PtyManager", () => {
     });
 
     it("does not fire the sustained-silence signal for a single spawn-time burst (not a real work streak)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -497,14 +368,9 @@ describe("PtyManager", () => {
       // so the byte-driven guess must stay silent even though the splash
       // render below looks byte-for-byte identical to the "real work streak"
       // case above.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       session.markHooksProven();
 
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -540,14 +406,9 @@ describe("PtyManager", () => {
       // dedicated "Codex (issue #252)" describe block below for that
       // adapter's own install coverage; the latch logic under test here is
       // adapter-agnostic.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -579,14 +440,9 @@ describe("PtyManager", () => {
       // — this must still surface attention eventually, covering a killed
       // agent process or crashed forwarder that never sends its Stop/"done"
       // hook message at all, despite having proven itself once already.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       session.markHooksProven();
 
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -614,14 +470,9 @@ describe("PtyManager", () => {
     });
 
     it("markHooksProven latches monotonically -- once proven, later ticks keep using the slow watchdog even across further activity", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       session.markHooksProven();
 
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -645,14 +496,7 @@ describe("PtyManager", () => {
     });
 
     it("issue #1228: a hookless session's silence event carries the last real scrollback line as context", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -686,14 +530,7 @@ describe("PtyManager", () => {
       // non-blank final line — a prior version of this code mistook this
       // for a truncated read and discarded that final line as a possibly
       // partial fragment, losing it entirely.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -717,14 +554,7 @@ describe("PtyManager", () => {
     });
 
     it("issue #1228: does not attach scrollback context for an alt-screen session (a TUI's redraw is not a meaningful line)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -750,14 +580,9 @@ describe("PtyManager", () => {
       // spawn — see the "PROVEN hook-active agent" test above for why this
       // alone is enough to change tick()'s behavior, independent of
       // hooksProven.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       session.markHooksProven();
 
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -786,14 +611,7 @@ describe("PtyManager", () => {
       // alt-screen and then produces genuinely zero further output could
       // still walk backward into TUI redraw bytes physically still sitting
       // in the ring.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -825,14 +643,7 @@ describe("PtyManager", () => {
     });
 
     it("issue #1296: still surfaces a real line written after exiting alt-screen (the watermark doesn't over-suppress)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -863,14 +674,7 @@ describe("PtyManager", () => {
       // chunk — exactly the shape #1296's own fix was conservative about:
       // it watermarked at the whole chunk's end, so "build succeeded" here
       // would have been excluded right along with the escape sequence.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -901,14 +705,7 @@ describe("PtyManager", () => {
       // longer than `data` itself when the match is found. Getting the carry
       // subtraction wrong (or dropping it) would misalign endIndex against
       // `data` and either throw or chop into "build succeeded" itself.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -942,14 +739,7 @@ describe("PtyManager", () => {
       // chunk — reopening #1296's bug from the other direction.
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
       try {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const pty = fakePtyChildren[0];
 
         // Flush the spawn-time nudge so it doesn't interfere below.
@@ -998,14 +788,7 @@ describe("PtyManager", () => {
       // because lastMeaningfulLine's own CSI-stripping (terminal-text.ts)
       // already collapses pure escape bytes to nothing, same as it would for
       // any other escape-only scrollback content.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -1029,14 +812,7 @@ describe("PtyManager", () => {
     });
 
     it("tracks the most recent OSC 0/2 title-change payload", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       expect(session.toInfo().lastTitle).toBeNull();
       fakePtyChildren[0].emitData("\x1b]2;waiting for input\x07");

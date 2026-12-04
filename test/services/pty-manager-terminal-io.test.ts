@@ -15,7 +15,7 @@ import {
   fakePtyChildren,
   nodePtyMock,
   resetPtyManagerMocks,
-  waitForSpawn,
+  spawnSession,
 } from "../helpers/pty-manager-harness.js";
 import {
   resetTerminalPalette,
@@ -53,14 +53,7 @@ describe("PtyManager", () => {
     afterEach(() => resetTerminalPalette());
 
     async function startSession() {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       return session;
     }
 
@@ -109,14 +102,7 @@ describe("PtyManager", () => {
   });
 
   it("writes input to the underlying pty", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     session.write("echo hi\n");
     expect(fakePtyChildren[0].writeSpy).toHaveBeenCalledWith("echo hi\n");
@@ -127,14 +113,7 @@ describe("PtyManager", () => {
   // write queue without bound.
   describe("write() backpressure (B9)", () => {
     it("drops writes once WRITE_BACKPRESSURE_MAX_BYTES is exceeded within the current window", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -158,14 +137,7 @@ describe("PtyManager", () => {
     });
 
     it("many rapid small messages within the window are capped the same way a single large paste is", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -185,14 +157,7 @@ describe("PtyManager", () => {
     });
 
     it("resets the cap once the window elapses, so a session recovers rather than staying capped forever", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -212,14 +177,7 @@ describe("PtyManager", () => {
     });
 
     it("still clears a confirmed attention flag on a dropped write — the user genuinely acted", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       // Same OUTPUT_IMMUNE_KINDS-confirmed attention flag the "focus-report
       // / mouse-report / OSC color-reply" test above exercises — only a
       // genuine keystroke (write()'s own isGenuineUserInput check) clears
@@ -249,14 +207,7 @@ describe("PtyManager", () => {
 
   describe("agent-driven input (sessions.prompt)", () => {
     it("writeAgentInput delivers bytes but, unlike write(), leaves a confirmed attention flag alone", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       session.emitHookEvent({ kind: "notification", title: "Permission needed", body: "" });
       expect(session.toInfo().attention).toBe(true);
 
@@ -270,14 +221,7 @@ describe("PtyManager", () => {
     });
 
     it("writeAgentInput reports a backpressure drop (and delivery when the window resets)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
         vi.setSystemTime(0);
@@ -293,14 +237,7 @@ describe("PtyManager", () => {
     });
 
     it("beginAgentTurn clears the previous turn's finished latch and stale error, emitting agent_prompt only on a real change", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       const reasons = () =>
         session
           .getEvents()
@@ -328,14 +265,7 @@ describe("PtyManager", () => {
     // judged an incomplete diff in the same worktree.
     describe("the turn source decides whether the WORK finished (issue #1735)", () => {
       async function sessionWith(): Promise<ReturnType<typeof manager.getOrCreate>> {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         return session;
       }
 
@@ -431,14 +361,7 @@ describe("PtyManager", () => {
     });
 
     it("beginAgentTurn does not run the attention 'userInput' clear", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       session.emitHookEvent({ kind: "notification", title: "Permission needed", body: "" });
       session.emitHookEvent({ kind: "progress", phase: "done" });
       session.beginAgentTurn();
@@ -446,14 +369,7 @@ describe("PtyManager", () => {
     });
 
     it("agentTurnInFlight: set by beginAgentTurn, cleared by a later turn end, by the staleness cap, or by a respawn", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.agentTurnInFlight).toBe(false);
 
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -479,14 +395,7 @@ describe("PtyManager", () => {
     });
 
     it("tracks the app's bracketed-paste mode", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.bracketedPaste).toBe(false);
       fakePtyChildren[0].emitData("\u001b[?2004h");
       expect(session.bracketedPaste).toBe(true);
@@ -496,14 +405,7 @@ describe("PtyManager", () => {
   });
 
   it("resize updates the tracked size and calls through to the pty", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     session.resize(120, 40);
     expect(fakePtyChildren[0].resizeSpy).toHaveBeenCalledWith(120, 40);
@@ -516,14 +418,10 @@ describe("PtyManager", () => {
   // exit path, reproduced in isolation with no dtach/nudge/worktree
   // involved). Session must never construct or resize below the floor.
   it("clamps an initial spawn size below the floor", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
+    const session = await spawnSession(manager, {
       cols: 10,
       rows: 2,
     });
-    await waitForSpawn(session);
 
     expect(session.toInfo().cols).toBe(40);
     expect(session.toInfo().rows).toBe(4);
@@ -533,14 +431,7 @@ describe("PtyManager", () => {
   });
 
   it("does not clamp an initial spawn size that's already at or above the floor", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     expect(session.toInfo().cols).toBe(80);
     expect(session.toInfo().rows).toBe(24);
@@ -549,14 +440,7 @@ describe("PtyManager", () => {
   });
 
   it("clamps a resize() call below the floor, and calls through to the pty with the clamped size", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     session.resize(10, 2);
     expect(fakePtyChildren[0].resizeSpy).toHaveBeenCalledWith(40, 4);
@@ -565,14 +449,7 @@ describe("PtyManager", () => {
   });
 
   it("does not clamp a resize() call that's already at or above the floor", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     session.resize(120, 40);
     expect(fakePtyChildren[0].resizeSpy).toHaveBeenCalledWith(120, 40);
@@ -585,14 +462,10 @@ describe("PtyManager", () => {
   // with no ceiling to catch it. MIN_TERMINAL_COLS/ROWS's own doc comment
   // covers the floor; this pins the analogous ceiling.
   it("clamps an initial spawn size above the ceiling", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
+    const session = await spawnSession(manager, {
       cols: 35_140,
       rows: 9_000,
     });
-    await waitForSpawn(session);
 
     expect(session.toInfo().cols).toBe(MAX_TERMINAL_COLS);
     expect(session.toInfo().rows).toBe(MAX_TERMINAL_ROWS);
@@ -601,14 +474,7 @@ describe("PtyManager", () => {
   });
 
   it("clamps a resize() call above the ceiling, and calls through to the pty with the clamped size", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     session.resize(35_140, 9_000);
     expect(fakePtyChildren[0].resizeSpy).toHaveBeenCalledWith(MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS);
@@ -623,14 +489,7 @@ describe("PtyManager", () => {
     // (both setImmediate-based) working exactly as in every other test here.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       const pty = fakePtyChildren[0];
 
       // Flush the spawn-time nudge (attachClient() -> RedrawNudge.trigger())
@@ -661,14 +520,7 @@ describe("PtyManager", () => {
     // the next test).
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       const pty = fakePtyChildren[0];
 
       await vi.advanceTimersByTimeAsync(700);
@@ -708,14 +560,7 @@ describe("PtyManager", () => {
     // survives a same-size resize() landing mid-cycle.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       const pty = fakePtyChildren[0];
 
       await vi.advanceTimersByTimeAsync(700);
@@ -756,14 +601,7 @@ describe("PtyManager", () => {
     // an already-scheduled grace-reset) the instant a new cycle starts.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       const pty = fakePtyChildren[0];
 
       await vi.advanceTimersByTimeAsync(700 + 500);

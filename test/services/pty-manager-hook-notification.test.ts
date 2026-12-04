@@ -14,7 +14,7 @@ import {
   destroyPtyManagerFixture,
   nodePtyMock,
   resetPtyManagerMocks,
-  waitForSpawn,
+  spawnSession,
 } from "../helpers/pty-manager-harness.js";
 
 vi.mock("node-pty", () => nodePtyMock());
@@ -41,14 +41,7 @@ describe("PtyManager", () => {
 
   describe("emitHookEvent (issue #176)", () => {
     it("notification: emits an attention event carrying title/body and flips SessionInfo.attention", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().attention).toBe(false);
 
       session.emitHookEvent({ kind: "notification", title: "Build done", body: "0 errors" });
@@ -71,14 +64,7 @@ describe("PtyManager", () => {
       // second bell while already confirmed) — but a hook notification's
       // title/body is never "nothing new", and emitAttentionSignalWithExtras()
       // must not silently drop it just because attention was already true.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "notification", title: "First", body: "one" });
       expect(session.toInfo().attention).toBe(true);
@@ -96,14 +82,7 @@ describe("PtyManager", () => {
     });
 
     it("notification: suppressed when a structured ask (question) is already pending and recent (issue #903)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "question", state: "started", header: "Stack menu" });
       const beforeCount = session.getEvents().filter((e) => e.kind === "attention").length;
@@ -119,14 +98,7 @@ describe("PtyManager", () => {
     });
 
     it("notification: still emits when a structured ask is pending but stale (issue #903 — must not silently swallow notifications forever)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "question", state: "started", header: "Stack menu" });
       // Simulate the D4-style stuck-latch case directly: questionState
@@ -158,14 +130,7 @@ describe("PtyManager", () => {
       // gap: nothing here retroactively suppresses an already-emitted row.
       // Documented as a known limitation on RECENT_STRUCTURED_ASK_MS's own
       // doc comment rather than silently untested.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({
         kind: "notification",
@@ -182,14 +147,7 @@ describe("PtyManager", () => {
     });
 
     it("notification: still emits when no structured ask is pending (fallback role preserved)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "notification", title: "opencode", body: "Build finished" });
 
@@ -200,14 +158,7 @@ describe("PtyManager", () => {
     });
 
     it("progress: emits a status_change event with the phase, no attention change", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "progress", phase: "thinking" });
 
@@ -219,14 +170,7 @@ describe("PtyManager", () => {
     });
 
     it("progress: forwards 'detail' into the status_change payload when present (issue #321)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({
         kind: "progress",
@@ -244,14 +188,7 @@ describe("PtyManager", () => {
     });
 
     it("progress (done): also flips attention via the authoritative agentIdle signal", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().attention).toBe(false);
 
       session.emitHookEvent({ kind: "progress", phase: "done" });
@@ -272,14 +209,7 @@ describe("PtyManager", () => {
     // Task call from the same turn) must NOT fire the premature "your move"
     // agentIdle ping, even though it still latches lastTurnEndedAt.
     it("progress (done) with outstanding backgroundTasks: latches lastTurnEndedAt but gates agentIdle", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({
         kind: "progress",
@@ -299,14 +229,7 @@ describe("PtyManager", () => {
     });
 
     it("a later progress message whose backgroundTasks have all drained fires the deferred agentIdle", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({
         kind: "progress",
@@ -340,14 +263,7 @@ describe("PtyManager", () => {
     // SubagentStop (not a further "progress" message — the parent's turn has
     // already ended) reports the outstanding list emptied.
     it("SubagentStop carrying a drained backgroundTasks list fires the deferred agentIdle with no intervening progress message", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "subagent", state: "started", agentType: "Explore" });
       session.emitHookEvent({
@@ -391,14 +307,7 @@ describe("PtyManager", () => {
     // subagent activity arrives afterward, since lastTurnEndedAt stays
     // latched until the next turn_start/keystroke.
     it("a plain subagent message with no backgroundTasks field does not re-fire agentIdle for an already-resolved turn end", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       // An ordinary Stop with no backgroundTasks at all — resolves and
       // schedules the deferred agentIdle ping, same as any plain "done".
@@ -425,14 +334,7 @@ describe("PtyManager", () => {
     // for a turn end that already got its ping — the one-shot guard
     // (turnEndPingSent) exists specifically for this.
     it("a SubagentStop re-reporting an already-drained backgroundTasks state does not re-fire agentIdle", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({
         kind: "progress",
@@ -475,14 +377,7 @@ describe("PtyManager", () => {
     });
 
     it("a fresh progress:done latch gets its own ping even if a prior latch's ping already fired and the user hasn't typed since", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       // First plain "done" — schedules the deferred ping; confirm it.
       session.emitHookEvent({ kind: "progress", phase: "done" });
@@ -503,14 +398,7 @@ describe("PtyManager", () => {
     });
 
     it("a progress:done with no backgroundTasks field (e.g. idle_prompt) does not wipe a previously-latched outstanding set", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({
         kind: "progress",
@@ -530,14 +418,7 @@ describe("PtyManager", () => {
     });
 
     it("turn_start clears a latched outstanding backgroundTasks set", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({
         kind: "progress",
@@ -555,14 +436,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: sticky needs_input (D4) — progress:done pairs its planState/permissionState/questionState resets with clearIfConfirmedKind, so a confirmed planReady no longer survives its own latch going idle", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "plan_ready", plan: "do the thing" });
       expect(session.toInfo()).toMatchObject({
@@ -602,14 +476,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: sticky needs_input (D4) — turn_start unconditionally clears the attention machine, closing the one orphan class progress:done's own paired clears can't reach: a bare, generic hookNotification with no owning per-state latch to pair a clear against", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       // No specific dialog behind this — a plain Notification hook message,
       // exactly the "hookNotification has no owning latch" case the stale

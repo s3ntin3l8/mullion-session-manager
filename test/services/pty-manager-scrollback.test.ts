@@ -15,7 +15,7 @@ import {
   fakePtyChildren,
   nodePtyMock,
   resetPtyManagerMocks,
-  waitForSpawn,
+  spawnSession,
 } from "../helpers/pty-manager-harness.js";
 
 vi.mock("node-pty", () => nodePtyMock());
@@ -55,28 +55,14 @@ describe("PtyManager", () => {
   // text scan.
   describe("getScrollbackTail", () => {
     it("returns everything (no preamble) when total scrollback is under the requested cap", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       fakePtyChildren[0].emitData("hello world");
 
       expect(session.getScrollbackTail(1024).toString()).toBe("hello world");
     });
 
     it("returns only the last N bytes when scrollback exceeds the requested cap", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       fakePtyChildren[0].emitData("a".repeat(100));
       fakePtyChildren[0].emitData("b".repeat(100));
       fakePtyChildren[0].emitData("c".repeat(100));
@@ -89,14 +75,7 @@ describe("PtyManager", () => {
     });
 
     it("never returns more than the requested cap even across many small chunks", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       for (let i = 0; i < 50; i++) fakePtyChildren[0].emitData(`chunk-${i}-`);
 
       const tail = session.getScrollbackTail(64);
@@ -107,14 +86,7 @@ describe("PtyManager", () => {
   });
 
   it("tracks alt-screen state and prepends a matching preamble on replay", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     // Enter alt-screen (e.g. a TUI starting up) with no matching exit yet —
     // the true state is alt, so replay should land a fresh xterm.js there
@@ -128,14 +100,7 @@ describe("PtyManager", () => {
   });
 
   it("tracks the legacy ?47 and ?1047 alt-screen pairs too", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b[?47h");
     expect(session.getScrollback().toString().startsWith("\x1b[?1049h")).toBe(true);
@@ -145,14 +110,7 @@ describe("PtyManager", () => {
   });
 
   it("uses the LAST switch in a chunk when a chunk contains more than one", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b[?1049h...\x1b[?1049l...\x1b[?1049h");
     expect(session.getScrollback().toString().startsWith("\x1b[?1049h")).toBe(true);
@@ -164,14 +122,7 @@ describe("PtyManager", () => {
     // leave `inAltScreen` stuck at its old value forever, since neither
     // half alone matches ALT_SCREEN_SWITCH. See carryPartialEscape in
     // attention-detect.ts.
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("TUI starting\x1b[?1049");
     // Split lands mid-sequence — tracked state must not have flipped yet.
@@ -187,14 +138,7 @@ describe("PtyManager", () => {
   });
 
   it("still tracks a split mouse-tracking DECSET across two chunks", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("enabling tracking\x1b[?100");
     fakePtyChildren[0].emitData("3h");
@@ -208,27 +152,13 @@ describe("PtyManager", () => {
     // detectCarry left over from the OLD attach-client's last chunk must
     // not be prepended to the NEW attach-client's first chunk after a
     // respawn — that byte sequence belongs to a stream that's gone.
-    const first = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(first);
+    await spawnSession(manager);
 
     // Leave a dangling partial alt-screen escape uncompleted, then kill.
     fakePtyChildren[0].emitData("TUI starting\x1b[?1049");
     fakePtyChildren[0].kill();
 
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
     expect(fakePtyChildren).toHaveLength(2);
 
     // The new attach-client's first chunk happens to complete what WOULD
@@ -240,55 +170,27 @@ describe("PtyManager", () => {
   // Live cwd tracking (issue: sidebar worktree display) — see detectCwdChange/
   // carryPartialOsc in attention-detect.ts.
   it("starts with liveCwd null until the shell emits an OSC 7 sequence", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     expect(session.toInfo().liveCwd).toBeNull();
   });
 
   it("sets liveCwd from an OSC 7 sequence in the PTY stream", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b]7;file:///home/user/worktree\x07");
     expect(session.toInfo().liveCwd).toBe("/home/user/worktree");
   });
 
   it("uses the LAST cwd when a chunk contains more than one OSC 7 sequence", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b]7;file:///first\x07some output\x1b]7;file:///second\x07");
     expect(session.toInfo().liveCwd).toBe("/second");
   });
 
   it("still tracks a cwd change when a PTY read splits the OSC 7 sequence across two chunks", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b]7;file:///home/user/wor");
     // Split lands mid-path — must not have picked up a bogus partial value.
@@ -305,26 +207,12 @@ describe("PtyManager", () => {
   });
 
   it("keeps liveCwd (true ongoing shell state) across a kill()+respawn, unlike the byte-stream carry", async () => {
-    const first = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(first);
+    await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b]7;file:///home/user/worktree\x07");
     fakePtyChildren[0].kill();
 
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
     expect(fakePtyChildren).toHaveLength(2);
 
     expect(session.toInfo().liveCwd).toBe("/home/user/worktree");
@@ -332,28 +220,14 @@ describe("PtyManager", () => {
 
   it("resets attentionState on respawn so a stale confirmedKind doesn't leak into the new incarnation", async () => {
     // Set up confirmed attention via a BEL byte + tick past its debounce window.
-    const first = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(first);
+    const first = await spawnSession(manager);
     fakePtyChildren[0].emitData("done\x07");
     first.tick(Date.now() + 2_000);
     expect(first.toInfo().attention).toBe(true);
 
     // Kill and respawn — the new session must have a fresh attention machine.
     fakePtyChildren[0].kill();
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
     expect(session.toInfo().attention).toBe(false);
     expect(session.toInfo().attentionKind).toBeNull();
     expect(session.toInfo().attentionAt).toBeNull();
@@ -365,14 +239,7 @@ describe("PtyManager", () => {
   // once the program's original enabling escape ages out of the scrollback
   // ring buffer. See MouseTrackingState's docstring in attention-detect.ts.
   it("tracks mouse-tracking state and prepends a matching preamble on replay", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b[?1003h\x1b[?1006h");
     // startsWith, not exact equality — the raw buffered bytes ALSO begin
@@ -385,14 +252,7 @@ describe("PtyManager", () => {
   });
 
   it("restores mouse tracking on replay even after the original enabling bytes are evicted from scrollback — the confirmed #93 bug", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b[?1003h\x1b[?1006h");
     // Push well past the 1 MiB scrollback cap so the enabling escape above
@@ -412,14 +272,7 @@ describe("PtyManager", () => {
   });
 
   it("does not resurrect mouse tracking that was explicitly disabled before reconnect", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b[?1003h\x1b[?1006h");
     fakePtyChildren[0].emitData("\x1b[?1003l\x1b[?1006l");
@@ -434,14 +287,7 @@ describe("PtyManager", () => {
   });
 
   it("replays the LAST protocol set when it changes mid-session", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b[?1000h");
     fakePtyChildren[0].emitData("\x1b[?1003h");
@@ -457,14 +303,7 @@ describe("PtyManager", () => {
   });
 
   it("omits the mouse preamble when a DECRST for any protocol code resets the whole protocol axis (xterm's own cross-code fall-through)", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     // ?1002h then ?1003h then ?1003l — real xterm.js ends at NONE here (its
     // DECRST case block falls through 9/1000/1002/1003 into one
@@ -483,14 +322,7 @@ describe("PtyManager", () => {
   });
 
   it("combines the alt-screen and mouse-tracking preambles correctly", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     fakePtyChildren[0].emitData("\x1b[?1049h\x1b[?1003h\x1b[?1006h");
 
@@ -504,14 +336,7 @@ describe("PtyManager", () => {
   it("suppresses scrollback capture during a redraw-nudge repaint but still delivers it live", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       const pty = fakePtyChildren[0];
 
       // Flush the spawn-time nudge (attachClient() -> RedrawNudge.trigger())
@@ -538,14 +363,7 @@ describe("PtyManager", () => {
   it("a requestRedraw() repaint does not clear a confirmed attention flag, and — follow-up to #275 (gap #3) — neither does ANY later cosmetic output; only a genuine decision does", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       const pty = fakePtyChildren[0];
       await vi.advanceTimersByTimeAsync(700 + 500); // flush the spawn-time nudge
 
@@ -579,14 +397,7 @@ describe("PtyManager", () => {
   });
 
   it("an agentIdle-confirmed flag, unlike hookNotification/reviewGate, still clears on plain output (informational, not a pending decision)", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
     const pty = fakePtyChildren[0];
 
     session.emitHookEvent({ kind: "progress", phase: "done" });
@@ -601,14 +412,7 @@ describe("PtyManager", () => {
   });
 
   it("a focus-report / mouse-report / OSC color-reply write() does not count as genuine user input and does not clear a confirmed flag", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     session.emitHookEvent({ kind: "notification", title: "Permission needed", body: "" });
     expect(session.toInfo().attention).toBe(true);
@@ -628,14 +432,7 @@ describe("PtyManager", () => {
   });
 
   it("a promoteRequest-confirmed flag is output-immune and clears only via Session.resolvePromote (gap #3)", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
     const pty = fakePtyChildren[0];
 
     session.emitHookEvent({ kind: "promote_request", summary: "Refactor the widget layer" });
@@ -657,14 +454,9 @@ describe("PtyManager", () => {
     // Session-level test proves the resulting attention behavior end to end:
     // same output-immunity gap #3 gives Claude Code's own Notification hook,
     // and the same auto-approved-permission resolution path gap #2 adds.
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
+    const session = await spawnSession(manager, {
       command: "opencode",
-      cols: 80,
-      rows: 24,
     });
-    await waitForSpawn(session);
     const pty = fakePtyChildren[0];
 
     session.emitHookEvent({
@@ -686,14 +478,9 @@ describe("PtyManager", () => {
   });
 
   it("notification_resolved does not dismiss a NEWER, unrelated confirmed flag (gated on confirmedKind)", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
+    const session = await spawnSession(manager, {
       command: "opencode",
-      cols: 80,
-      rows: 24,
     });
-    await waitForSpawn(session);
 
     session.emitHookEvent({ kind: "notification", title: "opencode", body: "Permission needed" });
     // A fresh review_gate supersedes the notification as the currently-

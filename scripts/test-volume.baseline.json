@@ -72,13 +72,6 @@
       "prodCode": 1403,
       "testCode": 5994,
       "note": "#3690 split the module into projects-*.ts (same family) and #3701 split `test/routes/projects.test.ts` to follow it (one suite per route module, the CRUD module's tests across projects.test.ts, projects-update and projects-webhooks/-duplicate-prevention; all the same family, so the ratio did not move); #3705 takes `test/routes/projects-docker.test.ts` (1,221 code lines)."
-    },
-    {
-      "dir": "src/services",
-      "stem": "pty-manager",
-      "prodCode": 1998,
-      "testCode": 8712,
-      "note": "the audit's F2's second row: the suite went from 7,504 code lines in one file to 8,712 across 24 while the module shrank to 1,998 — 3.69× to 4.36×. #3734 tracks bringing the suite down."
     }
   ]
 }

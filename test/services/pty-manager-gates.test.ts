@@ -15,6 +15,7 @@ import {
   fakePtyChildren,
   nodePtyMock,
   resetPtyManagerMocks,
+  spawnSession,
   waitForSpawn,
 } from "../helpers/pty-manager-harness.js";
 
@@ -42,14 +43,7 @@ describe("PtyManager", () => {
 
   describe("resolveGate (issue #178)", () => {
     it("Session.resolveGate flips gateState/clears gatePrompt and emits a review_gate event with the outcome", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "Deploy?" });
       const gateId = session.toInfo().gates[0].gateId;
 
@@ -80,14 +74,7 @@ describe("PtyManager", () => {
     });
 
     it("Session.resolveGate omits `reason` from the event payload when none is given", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "x" });
       const gateId = session.toInfo().gates[0].gateId;
 
@@ -99,14 +86,7 @@ describe("PtyManager", () => {
     });
 
     it("Session.resolveGate does not dismiss a NEWER, unrelated confirmed flag (gated on confirmedKind)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "Deploy?" });
       const gateId = session.toInfo().gates[0].gateId;
       // A fresh, unrelated permission request supersedes the reviewGate as
@@ -135,14 +115,7 @@ describe("PtyManager", () => {
     });
 
     it("Session.resolveGate is a silent no-op for an unknown gateId (already resolved, or never existed)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.resolveGate("nonexistent-gate", "approved"); // no prior "waiting" review_gate at all
 
@@ -171,14 +144,9 @@ describe("PtyManager", () => {
 
   describe("emitHookEvent (issue #176)", () => {
     it("plan_resolved: clears planState and a confirmed planReady attention signal", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       session.emitHookEvent({ kind: "plan_ready", plan: "1. Fix" });
       expect(session.toInfo()).toMatchObject({ planState: "pending", attention: true });
 
@@ -212,14 +180,9 @@ describe("PtyManager", () => {
     });
 
     it("PtyManager.markHooksProven() routes to the right session by id and is a no-op for an untracked id (gap #1)", async () => {
-      const a = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const a = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(a);
 
       expect(() => manager.markHooksProven("999")).not.toThrow();
 
@@ -240,14 +203,7 @@ describe("PtyManager", () => {
     });
 
     it("review_gate: waiting sets SessionInfo.gateState/gatePrompt; a resolved state clears the prompt", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo()).toMatchObject({ gateState: "idle", gatePrompt: null });
 
       session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "Deploy?" });
@@ -258,14 +214,7 @@ describe("PtyManager", () => {
     });
 
     it("the gatePrompt/gateAt summary keeps tracking the OLDEST gate, not the newest, once a second one arrives (Hermes review, PR #912)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "first command" });
       expect(session.toInfo()).toMatchObject({ gateState: "waiting", gatePrompt: "first command" });
@@ -295,14 +244,7 @@ describe("PtyManager", () => {
     });
 
     it("a genuine keystroke does NOT clear a waiting review_gate's attention badge, unlike hookNotification (concurrent-gates investigation)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({
         kind: "review_gate",
@@ -330,14 +272,7 @@ describe("PtyManager", () => {
     });
 
     it("a genuine keystroke DOES clear the badge when a newer immune kind has superseded reviewGate as confirmedKind, even though gateState still reads 'waiting' underneath it (Hermes review, PR #910)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "x" });
       expect(session.toInfo()).toMatchObject({ gateState: "waiting", attentionKind: "reviewGate" });
@@ -364,14 +299,7 @@ describe("PtyManager", () => {
     });
 
     it("permission_request state clears on progress:done", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().permissionState).toBe("idle");
 
       session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "npm install" });
@@ -382,14 +310,7 @@ describe("PtyManager", () => {
     });
 
     it("stop_failure error state clears on any progress event", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().errorState).toBe("idle");
 
       const eventsBefore = session.getEvents().length;

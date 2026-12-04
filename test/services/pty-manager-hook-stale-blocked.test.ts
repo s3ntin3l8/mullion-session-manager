@@ -15,7 +15,7 @@ import {
   fakePtyChildren,
   nodePtyMock,
   resetPtyManagerMocks,
-  waitForSpawn,
+  spawnSession,
 } from "../helpers/pty-manager-harness.js";
 
 vi.mock("node-pty", () => nodePtyMock());
@@ -45,14 +45,7 @@ describe("PtyManager", () => {
       it("a1: clears a stale permissionState past the TTL and emits status_change", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-          });
-          await waitForSpawn(session);
+          const session = await spawnSession(manager);
           const now = Date.now();
 
           session.emitHookEvent({
@@ -81,14 +74,7 @@ describe("PtyManager", () => {
       });
 
       it("fix: sticky needs_input (D4) — a stale permissionState sweep also drops the attention machine's permissionRequest-owned flag it confirmed", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now();
 
         // `now` pinned here (rather than emitHookEvent's own default
@@ -120,14 +106,7 @@ describe("PtyManager", () => {
       // CI's clock moved >1ms between the two reads. Pinning `now` well in
       // the past makes that drift deterministic.
       it("stamps latches with emitHookEvent's pinned now, not a fresh Date.now()", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now() - 5_000;
 
         session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "ls" }, now);
@@ -139,14 +118,7 @@ describe("PtyManager", () => {
       // Hermes review, PR #3528 — the busy tier's backgroundTasksAt is stamped
       // by the tracker's setBackgroundTasks, reached through the facade.
       it("stamps backgroundTasksAt with emitHookEvent's pinned now, too", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now() - 5_000;
 
         session.emitHookEvent(
@@ -166,14 +138,7 @@ describe("PtyManager", () => {
 
       // Hermes review round 2, PR #3528 — the blocked tier's gate latch.
       it("stamps gateAt with emitHookEvent's pinned now, and sweeps it on that clock", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now() - 5_000;
 
         session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "ok?" }, now);
@@ -186,14 +151,7 @@ describe("PtyManager", () => {
       // Hermes review round 3, PR #3528 — the deferred turn-end ping's settle
       // window (resolveDeferredTurnEnd -> agentIdle) runs on the same clock.
       it("settles the deferred agentIdle ping on emitHookEvent's pinned now", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now() - 5_000;
 
         session.emitHookEvent({ kind: "progress", phase: "done" }, now);
@@ -203,14 +161,7 @@ describe("PtyManager", () => {
       });
 
       it("fix: sticky needs_input (D4) — the stale sweep does NOT drop a hookNotification-confirmed flag with no dedicated latch behind it (deliberately left to keystroke/notification_resolved only)", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now();
 
         // A bare generic notification, nothing else pending — `hookNotification`
@@ -227,14 +178,7 @@ describe("PtyManager", () => {
       });
 
       it("a2: clears a stale planState past the TTL and emits status_change", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         session.emitHookEvent({ kind: "plan_ready", plan: "1. Fix bug" });
         const now = Date.now();
@@ -252,14 +196,7 @@ describe("PtyManager", () => {
       });
 
       it("a3: clears a stale gateState (waiting) past the TTL and emits status_change", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "Deploy?" });
         const now = Date.now();
@@ -274,14 +211,7 @@ describe("PtyManager", () => {
       });
 
       it("a4: clears a stale promoteState (pending) past the TTL and emits status_change", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         session.emitHookEvent({ kind: "promote_request", summary: "Refactor widget" });
         const now = Date.now();
@@ -296,14 +226,7 @@ describe("PtyManager", () => {
       });
 
       it("a5: clears a stale elicitationState past the TTL and emits status_change", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         session.emitHookEvent({ kind: "elicitation", state: "started", server: "my-mcp" });
         const now = Date.now();
@@ -323,14 +246,7 @@ describe("PtyManager", () => {
       it("a6: clears a stale compactState (compacting) past the TTL and emits status_change", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-          });
-          await waitForSpawn(session);
+          const session = await spawnSession(manager);
           const now = Date.now();
 
           session.emitHookEvent({ kind: "compact", state: "started", trigger: "auto" });
@@ -350,14 +266,7 @@ describe("PtyManager", () => {
       it("a7: resets stale subagentCount > 0 past the TTL and emits status_change", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-          });
-          await waitForSpawn(session);
+          const session = await spawnSession(manager);
           const now = Date.now();
 
           session.emitHookEvent({ kind: "subagent", state: "started", agentType: "Explore" });
@@ -386,14 +295,7 @@ describe("PtyManager", () => {
       it("issue #428: resets stale outstanding backgroundTasks past the TTL and emits status_change, without firing a possibly-false agentIdle ping", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-          });
-          await waitForSpawn(session);
+          const session = await spawnSession(manager);
           const now = Date.now();
 
           session.emitHookEvent({
@@ -425,14 +327,7 @@ describe("PtyManager", () => {
       });
 
       it("a8: busy latches (compactState) use busyMaxAgeMs, not blockedMaxAgeMs — past the short blocked TTL but within the longer busy TTL stays untouched", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now();
 
         session.emitHookEvent({ kind: "compact", state: "started", trigger: "auto" });
@@ -444,14 +339,7 @@ describe("PtyManager", () => {
       });
 
       it("a9: busy latches (subagentCount) use busyMaxAgeMs, not blockedMaxAgeMs — past the short blocked TTL but within the longer busy TTL stays untouched", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now();
 
         session.emitHookEvent({ kind: "subagent", state: "started", agentType: "Explore" });
@@ -464,14 +352,7 @@ describe("PtyManager", () => {
       it("a10: busy latches ARE cleared once past their own (longer) busyMaxAgeMs, even while a shorter blockedMaxAgeMs applies to blocked latches", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-          });
-          await waitForSpawn(session);
+          const session = await spawnSession(manager);
           const now = Date.now();
 
           session.emitHookEvent({ kind: "compact", state: "started", trigger: "auto" });
@@ -489,14 +370,7 @@ describe("PtyManager", () => {
       it("a11: a blocked latch past blockedMaxAgeMs is cleared even while a busy latch set at the same time is still within its own (longer) busyMaxAgeMs", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-          });
-          await waitForSpawn(session);
+          const session = await spawnSession(manager);
           const now = Date.now();
 
           session.emitHookEvent({
@@ -516,14 +390,7 @@ describe("PtyManager", () => {
       });
 
       it("b: recent blocked states are untouched by the sweep", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now();
 
         session.emitHookEvent({
@@ -557,14 +424,7 @@ describe("PtyManager", () => {
       it("c: stale state with recent PTY output (lastActivityAt > latch time) is NOT cleared", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-          });
-          await waitForSpawn(session);
+          const session = await spawnSession(manager);
           const start = Date.now();
           vi.setSystemTime(start);
 
@@ -596,14 +456,7 @@ describe("PtyManager", () => {
          * would permanently block the sweep. */
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-          });
-          await waitForSpawn(session);
+          const session = await spawnSession(manager);
           const latchTime = 100_000;
           vi.setSystemTime(latchTime);
 
@@ -637,14 +490,7 @@ describe("PtyManager", () => {
       it("d: only stale latches are cleared, recent ones remain — permission stale, plan recent", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-          });
-          await waitForSpawn(session);
+          const session = await spawnSession(manager);
           const start = Date.now();
           vi.setSystemTime(start);
 
@@ -672,14 +518,7 @@ describe("PtyManager", () => {
       it("e: stale subagentCount > 0 resets to 0 and clears subagentCountAt", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-          });
-          await waitForSpawn(session);
+          const session = await spawnSession(manager);
           const start = Date.now();
           vi.setSystemTime(start);
 
@@ -695,14 +534,7 @@ describe("PtyManager", () => {
       });
 
       it("f: clearStaleBlockedIfOlderThan returns false when nothing is stale", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now();
 
         // Nothing set at all

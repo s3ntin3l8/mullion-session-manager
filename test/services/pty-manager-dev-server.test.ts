@@ -15,6 +15,7 @@ import {
   fakePtyChildren,
   nodePtyMock,
   resetPtyManagerMocks,
+  spawnSession,
   waitForSpawn,
 } from "../helpers/pty-manager-harness.js";
 
@@ -55,26 +56,12 @@ describe("PtyManager dev-server detection (issue #404)", () => {
 
   describe("Session.detectDevServerPort", () => {
     it("returns null when no banner has appeared yet", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.detectDevServerPort(1)).toBeNull();
     });
 
     it("returns the port and emits a dev_server_detected event on first detection", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       fakePtyChildren[0].emitData(VITE_BANNER);
 
       expect(session.detectDevServerPort(7)).toBe("5173");
@@ -86,14 +73,7 @@ describe("PtyManager dev-server detection (issue #404)", () => {
     });
 
     it("does not re-emit for the SAME port on a second call (once per (session, port))", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       fakePtyChildren[0].emitData(VITE_BANNER);
 
       expect(session.detectDevServerPort(1)).toBe("5173");
@@ -105,14 +85,7 @@ describe("PtyManager dev-server detection (issue #404)", () => {
     });
 
     it("DOES re-offer a genuinely different port (a restart that lands on a new port)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       fakePtyChildren[0].emitData(VITE_BANNER);
       expect(session.detectDevServerPort(1)).toBe("5173");
 
@@ -124,26 +97,12 @@ describe("PtyManager dev-server detection (issue #404)", () => {
 
   describe("Session.acceptDevServerPort / dismissDevServerPort", () => {
     it("accept returns false when nothing is pending", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.acceptDevServerPort("5173")).toBe(false);
     });
 
     it("accept returns false for a stale/mismatched port", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       fakePtyChildren[0].emitData(VITE_BANNER);
       session.detectDevServerPort(1);
 
@@ -153,15 +112,9 @@ describe("PtyManager dev-server detection (issue #404)", () => {
     });
 
     it("accept clears pendingDevServerPort and emits an 'accepted' follow-up event", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
+      const session = await spawnSession(manager, {
         projectId: 1,
       });
-      await waitForSpawn(session);
       fakePtyChildren[0].emitData(VITE_BANNER);
       session.detectDevServerPort(1);
 
@@ -174,15 +127,9 @@ describe("PtyManager dev-server detection (issue #404)", () => {
     });
 
     it("dismiss clears pendingDevServerPort, emits a 'dismissed' event, and suppresses re-offering the SAME port", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
+      const session = await spawnSession(manager, {
         projectId: 1,
       });
-      await waitForSpawn(session);
       fakePtyChildren[0].emitData(VITE_BANNER);
       session.detectDevServerPort(1);
 
@@ -201,14 +148,7 @@ describe("PtyManager dev-server detection (issue #404)", () => {
     });
 
     it("dismiss returns false when the port doesn't match what's pending", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       fakePtyChildren[0].emitData(VITE_BANNER);
       session.detectDevServerPort(1);
 
@@ -236,14 +176,7 @@ describe("PtyManager dev-server detection (issue #404)", () => {
     });
 
     it("returns an empty array when nothing eligible has a banner yet", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      await spawnSession(manager);
       expect(manager.sweepDevServerDetection(new Map([["1", 1]]))).toEqual([]);
     });
   });
@@ -255,14 +188,7 @@ describe("PtyManager dev-server detection (issue #404)", () => {
     });
 
     it("delegates to the tracked session", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       fakePtyChildren[0].emitData(VITE_BANNER);
       manager.sweepDevServerDetection(new Map([["1", 1]]));
 

@@ -14,6 +14,8 @@ import {
   destroyPtyManagerFixture,
   nodePtyMock,
   resetPtyManagerMocks,
+  sessionOpts,
+  spawnSession,
   waitForSpawn,
 } from "../helpers/pty-manager-harness.js";
 import path from "node:path";
@@ -43,14 +45,7 @@ describe("PtyManager", () => {
 
   describe("emitHookEvent (issue #176)", () => {
     it("file_change: emits a file_change event with path and action", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "file_change", path: "src/index.ts", action: "modify" });
       // The git-ignore check (issue: sidebar worktree display's Part B) is
@@ -66,14 +61,7 @@ describe("PtyManager", () => {
     });
 
     it("review_gate (waiting): emits a review_gate event AND flips attention with the prompt attached", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().attention).toBe(false);
 
       session.emitHookEvent({
@@ -105,14 +93,7 @@ describe("PtyManager", () => {
       // (see Session.resolveGate's own doc comment) — this exercises the
       // defensive fallback in hook-handlers.ts's "review_gate" case, which
       // delegates to the SAME resolveGate() the web-UI path uses.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "x" });
       expect(session.toInfo().attention).toBe(true);
 
@@ -131,14 +112,7 @@ describe("PtyManager", () => {
     });
 
     it("an unrecognized kind is a no-op (extensibility, not a Phase 5 case anymore)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       // "fork"/"join" used to be recognized-but-unsurfaced kinds reserved for
       // Phase 5; they were deleted as dead code (no adapter ever emitted
@@ -156,14 +130,7 @@ describe("PtyManager", () => {
       // happens to collide with an inherited Object.prototype member
       // (`"constructor"`, `"__proto__"`, `"toString"`, ...) can't walk the
       // prototype chain and get invoked as if it were a real handler.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "constructor" } as unknown as HookMessage);
       session.emitHookEvent({ kind: "__proto__" } as unknown as HookMessage);
@@ -173,14 +140,7 @@ describe("PtyManager", () => {
     });
 
     it("session_start: a no-op even when it reaches emitHookEvent directly (it normally bypasses it entirely)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "session_start" });
 
@@ -188,14 +148,9 @@ describe("PtyManager", () => {
     });
 
     it("todo: emits a todo event carrying content/status/priority", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       session.emitHookEvent({
         kind: "todo",
@@ -220,14 +175,9 @@ describe("PtyManager", () => {
     // out of the events ring buffer (EVENTS_MAX) while the task is still
     // running.
     it("todo: sets currentTodo on pending/in_progress, and clears it unconditionally on a terminal status", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       session.emitHookEvent({
         kind: "todo",
@@ -258,14 +208,9 @@ describe("PtyManager", () => {
     });
 
     it("todo: a terminal update clears currentTodo even when it names a different item (forwarder-core.mjs's own completion fallback can)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       session.emitHookEvent({
         kind: "todo",
@@ -288,14 +233,9 @@ describe("PtyManager", () => {
     });
 
     it("session_diff: emits a session_diff event carrying the file list", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       session.emitHookEvent({
         kind: "session_diff",
@@ -311,14 +251,7 @@ describe("PtyManager", () => {
     });
 
     it("emitPrEvent records a pr_* event and refuses any other kind", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitPrEvent("pr_ci_failed", { number: 7 });
       const last = session.getEvents().at(-1);
@@ -329,22 +262,17 @@ describe("PtyManager", () => {
     });
 
     it("projectSessions lists a project's sessions with hook branch and probe dir", async () => {
-      const on = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-        projectId: 5,
-      });
-      const other = manager.getOrCreate({
-        id: "2",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-        projectId: 6,
-      });
+      const on = manager.getOrCreate(
+        sessionOpts({
+          projectId: 5,
+        }),
+      );
+      const other = manager.getOrCreate(
+        sessionOpts({
+          id: "2",
+          projectId: 6,
+        }),
+      );
       await waitForSpawn(on);
       await waitForSpawn(other);
       on.emitHookEvent({ kind: "git_branch", branch: "feat/foo" });
@@ -353,15 +281,10 @@ describe("PtyManager", () => {
       expect(manager.projectSessions(5)).toEqual([
         { id: "1", cwd: "/tmp", liveBranch: "feat/foo" },
       ]);
-      const third = manager.getOrCreate({
+      await spawnSession(manager, {
         id: "3",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
         projectId: 5,
       });
-      await waitForSpawn(third);
       expect(manager.projectSessions(5)).toContainEqual({
         id: "3",
         cwd: "/tmp",
@@ -372,15 +295,10 @@ describe("PtyManager", () => {
 
     it("repointProject re-keys a project's live sessions and leaves the others", async () => {
       const mk = async (id: string, projectId: number) => {
-        const s = manager.getOrCreate({
+        await spawnSession(manager, {
           id,
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
           projectId,
         });
-        await waitForSpawn(s);
       };
       await mk("1", 5);
       await mk("2", 5);
@@ -392,14 +310,7 @@ describe("PtyManager", () => {
     });
 
     it("git_branch: stores the branch in liveBranch and emits a status_change event", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().liveBranch).toBeNull();
 
       session.emitHookEvent({ kind: "git_branch", branch: "feat/foo" });
@@ -410,14 +321,7 @@ describe("PtyManager", () => {
     });
 
     it("git_branch with worktree: also updates liveCwd to the worktree path", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.liveCwd).toBeNull();
 
       session.emitHookEvent({
@@ -430,14 +334,7 @@ describe("PtyManager", () => {
     });
 
     it("cwd_changed: updates liveCwd and emits a status_change event", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.liveCwd).toBeNull();
 
       session.emitHookEvent({ kind: "cwd_changed", cwd: "/workspace/src" });
@@ -448,14 +345,9 @@ describe("PtyManager", () => {
     });
 
     it("cwd_changed: records the Claude transcript path and pins it to the session's own project dir (issue #2268)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       expect(session.getTranscriptSource()).toBeNull();
 
       session.emitHookEvent({
@@ -476,14 +368,10 @@ describe("PtyManager", () => {
 
     it("cwd_changed: a long cwd that Claude hashes yields no source rather than the whole projects dir (issue #2268)", async () => {
       const longCwd = `/tmp/${"d".repeat(240)}`;
-      const session = manager.getOrCreate({
-        id: "1",
+      const session = await spawnSession(manager, {
         cwd: longCwd,
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       expect(session.transcriptSourceBlocker()).toBeNull(); // nothing reported yet
       session.emitHookEvent({ kind: "cwd_changed", cwd: longCwd, transcriptPath: "/x/s.jsonl" });
       expect(session.getTranscriptSource()).toBeNull();
@@ -491,27 +379,13 @@ describe("PtyManager", () => {
     });
 
     it("cwd_changed: a transcript path is ignored for a CLI that does not write one (issue #2268)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       session.emitHookEvent({ kind: "cwd_changed", cwd: "/tmp", transcriptPath: "/x/s.jsonl" });
       expect(session.getTranscriptSource()).toBeNull();
     });
 
     it("permission_request: sets permissionState to pending and emits a permission_request event", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().permissionState).toBe("idle");
 
       session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "Run ls" });
@@ -529,14 +403,7 @@ describe("PtyManager", () => {
     });
 
     it("stop_failure: sets errorState to api_error and emits a stop_failure event", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().errorState).toBe("idle");
 
       session.emitHookEvent({
@@ -570,14 +437,7 @@ describe("PtyManager", () => {
     // staleErrorSeconds later TTLs errorState back to idle — silently
     // defeating the rate-limit grace window's whole reason for existing.
     it("stop_failure clears lastTurnEndedAt even when a same-turn progress:done just latched it (agy's Stop shape)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       // Mirrors mapAgyEvent's Stop case exactly: progress:done first, then
       // stop_failure, as two separate emitHookEvent calls (matching two
@@ -608,14 +468,7 @@ describe("PtyManager", () => {
     // top of the genuine "apiError" one, even though status derivation now
     // correctly says the turn isn't over.
     it("stop_failure cancels the already-scheduled agentIdle deferred ping from the same-turn progress:done (agy's Stop shape)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "progress", phase: "done", backgroundTasks: [] });
       session.emitHookEvent({
@@ -641,14 +494,7 @@ describe("PtyManager", () => {
     });
 
     it("stop_failure with no preceding progress:done leaves lastTurnEndedAt at its already-null default (Claude Code's real shape, unaffected)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().lastTurnEndedAt).toBeNull();
 
       session.emitHookEvent({ kind: "stop_failure", error: "rate_limit", errorType: "rate_limit" });

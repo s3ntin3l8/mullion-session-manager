@@ -17,7 +17,8 @@ import {
   ownedLine,
   resetPtyManagerMocks,
   scopeMocks,
-  waitForSpawn,
+  sessionOpts,
+  spawnSession,
 } from "../helpers/pty-manager-harness.js";
 import { spawn as spawnChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -108,14 +109,11 @@ describe("PtyManager", () => {
   // Issue #1734 — the codex home the rollout path is looked for under.
   describe("the codex home beside the rollout path (issue #1734)", () => {
     it("resolves the home from the SESSION's own environment", () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-        env: { CODEX_HOME: "/opt/session-home" },
-      });
+      const session = manager.getOrCreate(
+        sessionOpts({
+          env: { CODEX_HOME: "/opt/session-home" },
+        }),
+      );
       session.setCodexTranscriptPath("/opt/session-home/sessions/rollout-x.jsonl");
       expect(session.codexHome()).toBe("/opt/session-home");
     });
@@ -125,14 +123,11 @@ describe("PtyManager", () => {
       // from the env), then the persisted home. The persisted one must win —
       // it is the home the session's codex actually ran under, and the
       // session's own (unpersisted) environment can no longer tell us.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-        env: { CODEX_HOME: "/opt/backend-home" },
-      });
+      const session = manager.getOrCreate(
+        sessionOpts({
+          env: { CODEX_HOME: "/opt/backend-home" },
+        }),
+      );
       session.setCodexTranscriptPath("/opt/persisted-home/sessions/rollout-x.jsonl");
       session.setCodexTranscriptHome("/opt/persisted-home");
       expect(session.codexHome()).toBe("/opt/persisted-home");
@@ -143,13 +138,7 @@ describe("PtyManager", () => {
       // restarted inside the same PTY, possibly under a different
       // CODEX_HOME. Keeping the old home would reject the new path, and the
       // session would silently stop being watched.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const session = manager.getOrCreate(sessionOpts());
       session.setCodexTranscriptPath("/opt/home-a/sessions/rollout-x.jsonl");
       session.setCodexTranscriptHome("/opt/home-a");
       expect(session.codexHome()).toBe("/opt/home-a");
@@ -164,14 +153,7 @@ describe("PtyManager", () => {
   });
 
   it("creates and spawns a session on first getOrCreate", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     expect(fakePtyChildren).toHaveLength(1);
     expect(session.isAlive).toBe(true);
@@ -200,14 +182,7 @@ describe("PtyManager", () => {
     const callsBefore = vi.mocked(spawnChildProcess).mock.calls.length;
 
     try {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       expect(probeSpy).toHaveBeenCalledWith(socketFilePath);
 
@@ -275,13 +250,11 @@ describe("PtyManager", () => {
 
       // The spawn is what drops the stale verdict: bootstrapMaster
       // invalidates the owned-scopes cache once systemd-run settles.
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: sessionsDir,
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const session = manager.getOrCreate(
+        sessionOpts({
+          cwd: sessionsDir,
+        }),
+      );
       await session.spawnOutcome();
 
       await expect(manager.isMasterAliveState("1")).resolves.toBe("alive");
@@ -303,13 +276,11 @@ describe("PtyManager", () => {
         return ee as unknown as ReturnType<typeof spawnChildProcess>;
       });
 
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: missingCwd,
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const session = manager.getOrCreate(
+        sessionOpts({
+          cwd: missingCwd,
+        }),
+      );
 
       await expect(session.spawnOutcome()).rejects.toThrow(`cwd does not exist: ${missingCwd}`);
     });
@@ -327,13 +298,7 @@ describe("PtyManager", () => {
         return ee as unknown as ReturnType<typeof spawnChildProcess>;
       });
 
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const session = manager.getOrCreate(sessionOpts());
 
       await expect(session.spawnOutcome()).rejects.toThrow("spawn systemd-run ENOENT");
     });
@@ -352,13 +317,11 @@ describe("PtyManager", () => {
         return ee as unknown as ReturnType<typeof spawnChildProcess>;
       });
 
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: missingCwd,
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const session = manager.getOrCreate(
+        sessionOpts({
+          cwd: missingCwd,
+        }),
+      );
 
       await expect(session.spawnOutcome()).rejects.toThrow("spawn systemd-run EACCES");
     });
@@ -382,13 +345,11 @@ describe("PtyManager", () => {
         return ee as unknown as ReturnType<typeof spawnChildProcess>;
       });
 
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: fileCwd,
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const session = manager.getOrCreate(
+        sessionOpts({
+          cwd: fileCwd,
+        }),
+      );
 
       await expect(session.spawnOutcome()).rejects.toThrow(`cwd does not exist: ${fileCwd}`);
     });
@@ -421,13 +382,7 @@ describe("PtyManager", () => {
         return ee as unknown as ReturnType<typeof spawnChildProcess>;
       });
 
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const session = manager.getOrCreate(sessionOpts());
 
       await expect(session.spawnOutcome()).rejects.toThrow(
         /already exists and is running "\/usr\/bin\/dtach -n \/tmp\/pty-manager-filechange-test-abc123\/1\.sock \/bin\/zsh -lc bash"/,
@@ -451,13 +406,7 @@ describe("PtyManager", () => {
         return ee as unknown as ReturnType<typeof spawnChildProcess>;
       });
 
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const session = manager.getOrCreate(sessionOpts());
 
       await expect(session.spawnOutcome()).rejects.toThrow(
         `master bootstrap exited with code 1 (unit crs-session-${deriveInstanceId(sessionsDir)}-1)`,
@@ -466,45 +415,18 @@ describe("PtyManager", () => {
   });
 
   it("reuses the same session object and does not respawn while alive", async () => {
-    const first = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(first);
-    const second = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
+    const first = await spawnSession(manager);
+    const second = manager.getOrCreate(sessionOpts());
 
     expect(second).toBe(first);
     expect(fakePtyChildren).toHaveLength(1);
   });
 
   it("respawns a fresh attach-client if the tracked one died", async () => {
-    const first = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(first);
+    await spawnSession(manager);
     fakePtyChildren[0].kill();
 
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     expect(session.isAlive).toBe(true);
     expect(fakePtyChildren).toHaveLength(2);
@@ -517,25 +439,14 @@ describe("PtyManager", () => {
   // unchanged, so the respawned pty inherited the stale size instead of the
   // new caller's request.
   it("applies the requested cols/rows when reattaching to a dead session", async () => {
-    const first = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(first);
+    const first = await spawnSession(manager);
     fakePtyChildren[0].kill();
     expect(first.isAlive).toBe(false);
 
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
+    const session = await spawnSession(manager, {
       cols: 120,
       rows: 40,
     });
-    await waitForSpawn(session);
 
     expect(session).toBe(first);
     // attachClient() spawns the pty at the Session's own this.cols/this.rows
@@ -554,24 +465,13 @@ describe("PtyManager", () => {
   // discriminates "fix applies resize() but bypasses clampTerminalSize" from
   // "fix applies the clamp correctly" — not a redundant clamp test.
   it("clamps the requested cols/rows below the floor when reattaching to a dead session", async () => {
-    const first = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(first);
+    await spawnSession(manager);
     fakePtyChildren[0].kill();
 
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
+    const session = await spawnSession(manager, {
       cols: 10,
       rows: 2,
     });
-    await waitForSpawn(session);
 
     expect(fakePtyChildren[1].cols).toBe(40);
     expect(fakePtyChildren[1].rows).toBe(4);
@@ -587,14 +487,7 @@ describe("PtyManager", () => {
   const PRIMARY_PREAMBLE = "\x1b[?1049l";
 
   it("forwards data to subscribers and buffers it as scrollback", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     const received: Buffer[] = [];
     session.onData((chunk) => received.push(chunk));
@@ -606,14 +499,7 @@ describe("PtyManager", () => {
   });
 
   it("replays scrollback to a late subscriber without needing a new attach", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
     fakePtyChildren[0].emitData("existing output");
 
     // A second "viewer" joining later (e.g. a reconnecting browser tab)
@@ -623,14 +509,7 @@ describe("PtyManager", () => {
   });
 
   it("trims scrollback to the configured byte cap", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     // 1 MiB cap — push comfortably past it in large chunks. The preamble is
     // added on top of the cap (it's synthesized at read time, not buffered),
