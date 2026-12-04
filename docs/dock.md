@@ -432,7 +432,10 @@ reachable through the `docks.*` ops (`mullion dock list|start|stop|logs`, MCP
 `docker` payload; `docks.start` starts the log tail exactly as the Dock does
 (named `docker-logs:<containerName>`, `nameLocked`) and, when one is already
 running, returns that session with `reused: true` instead of starting a
-second; `docks.stop` and `docks.logs` find it by that name. A log monitor runs
+second; `docks.stop` and `docks.logs` find it by that name. `docks.stop` kills
+a tail started through `docks.start` by its tagged session row, so it still
+stops after the service is renamed or removed, Docker services are switched
+off, or discovery fails (#3813). A log monitor runs
 on the project's own host, so `branch`, `worktreePath` and `hostId` are
 refused, and `docks.switch` does not apply. An agent can only tail logs: the
 per-service and stack actions above (restart, stop, start, pull, apply,

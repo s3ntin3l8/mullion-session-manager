@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -203,6 +203,63 @@ describe("docks.* ops on Docker log monitors (#3051)", () => {
       result: { sessionId: id },
     });
     expect(status(app, id)).toBe("killed");
+    expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({
+      ok: true,
+      result: { sessionId: null },
+    });
+  });
+
+  // #3813 — the tagged row is stopped as-is, even once discovery no longer
+  // yields the control (service gone, Docker services off).
+  it.each([
+    ["discovery returns no services", async () => void (state.services = [])],
+    [
+      "Docker services are switched off",
+      async (app: FastifyInstance) =>
+        void (await app.inject({
+          method: "PATCH",
+          url: "/api/settings",
+          payload: { dock: { dockerServices: false } },
+        })),
+    ],
+  ])("stop kills a started tail when %s", async (_label, breakDiscovery) => {
+    const { app, call } = await setup();
+    // The stored setting outlives this app: switch it back on afterwards.
+    onTestFinished(async () => {
+      await app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { dock: { dockerServices: true } },
+      });
+    });
+    const started = await call("docks.start", { dockControlId: LOGS_ID });
+    const sessionId = (started.result as { sessionId: number }).sessionId;
+    expect((await call("docks.list", {})).result).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: LOGS_ID, source: "docker" })]),
+    );
+    await breakDiscovery(app);
+    expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({
+      ok: true,
+      result: { sessionId },
+    });
+    expect(status(app, sessionId)).toBe("killed");
+    // Nothing running and nothing discovered: the untagged path answers 404.
+    expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({ status: 404 });
+    // A non-Docker id keeps the configured-control resolution.
+    expect(await call("docks.stop", { dockControlId: "dev-server" })).toMatchObject({
+      ok: true,
+      result: { sessionId: null },
+    });
+    expect(await call("docks.stop", { dockControlId: "nope" })).toMatchObject({ status: 404 });
+  });
+
+  it("a second stop of a started tail returns null", async () => {
+    const { call } = await setup();
+    const started = await call("docks.start", { dockControlId: LOGS_ID });
+    const sessionId = (started.result as { sessionId: number }).sessionId;
+    expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({
+      result: { sessionId },
+    });
     expect(await call("docks.stop", { dockControlId: LOGS_ID })).toMatchObject({
       ok: true,
       result: { sessionId: null },

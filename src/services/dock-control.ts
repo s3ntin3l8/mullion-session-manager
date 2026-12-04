@@ -502,6 +502,14 @@ export async function stopDockControl(
   // A control started on another host is defined by THAT host's dock.json, so
   // it is checked there (#3425), not against the project host's.
   const running = findRunningDockSession(app, projectId, controlId);
+  // #3813 — a Docker log monitor started via docks.start is tagged with its
+  // id: stop that exact row, without re-discovering the control first. A
+  // renamed or removed service, Docker services switched off, or a transient
+  // docker failure must not orphan a live log tail behind a 404/503.
+  if (running && controlId.startsWith("docker:")) {
+    await killSession(app, running.id, "detach");
+    return { ok: true, value: { sessionId: running.id } };
+  }
   const project = getProjectRow(app, projectId);
   const runningHostId = running
     ? running.hostId && project && running.hostId !== project.hostId
@@ -511,7 +519,8 @@ export async function stopDockControl(
   const control = await resolveControl(app, projectId, controlId, runningHostId);
   if (!control.ok) {
     if (control.status !== 404) return control;
-    // #3051 — a Docker log monitor: its session is found by its name.
+    // #3051 — an untagged (auto-attached / legacy) Docker log monitor: its
+    // session is found by its name, which needs the discovered control.
     const docker = await resolveDockerControl(app, projectId, controlId);
     if (!docker.ok) return docker;
     const row = findActiveDockSession(app.db, projectId, dockerLogsSessionName(docker.value));
