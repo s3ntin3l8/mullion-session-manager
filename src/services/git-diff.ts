@@ -2,6 +2,7 @@ import { spawn as spawnChild, spawnSync } from "node:child_process";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
 import { isGitRepo } from "./git-status.js";
+import { runGitStdout } from "./git-run.js";
 // GitDiffStats now physically lives in src/shared/types.ts (hand-mirrored
 // 1:1 on the frontend — see frontend/src/api.ts's own re-export).
 // Re-exported below so every existing backend importer of this module keeps
@@ -29,12 +30,11 @@ export type { GitDiffStats };
 // uses as a rough "how much has changed" glance.
 
 const GIT_TIMEOUT_MS = 5_000;
-// B9 — see git-status.ts's identical constant for the full rationale
-// (shared across every runGit-shaped helper in this sibling group).
+// B9 — runDiffProcess's own SIGTERM-then-SIGKILL grace period, the same
+// value as git-run.ts's GIT_KILL_ESCALATION_MS (see there for the rationale).
 const KILL_ESCALATION_MS = 2_000;
 
-/** Runs `git -C <cwd> diff [baseRef]...HEAD --numstat`, capturing stdout on
- * `'close'`. When `baseRef` is provided, diffs the branch's work vs that base
+/** Runs `git -C <cwd> diff [baseRef]...HEAD --numstat`. When `baseRef` is provided, diffs the branch's work vs that base
  * (e.g. `origin/main`) instead of vs HEAD alone (uncommitted changes only).
  * Resolves `null` on any non-zero exit (including the common "unborn HEAD"
  * case — a repo with no commits yet has nothing to diff against), spawn
@@ -49,66 +49,18 @@ function runGitDiffNumstat(
   // Not for the sidebar poll, where the graph is a real speed-up.
   strict = false,
 ): Promise<string | null> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let settled = false;
-    const args = baseRef
-      ? ["-C", cwd, "diff", `${baseRef}...HEAD`, ...flags]
-      : ["-C", cwd, "diff", "HEAD", ...flags];
-    // Replace refs and grafts off: both let a local `.git` substitute objects,
-    // so the diff would describe content the push does not send — and the
-    // workflow-change gate (task-workflow-gate.ts) reads its "no workflow
-    // edits" verdict from this listing.
-    const child = spawnChild(
-      "git",
-      [...GIT_NO_AUTO_GC, ...(strict ? GIT_STRICT_HISTORY : []), ...args],
-      {
-        stdio: ["ignore", "pipe", "ignore"],
-        env: { ...gitEnv(), ...GIT_STRICT_HISTORY_ENV },
-      },
-    );
-
-    const onStdoutData = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    };
-    child.stdout?.on("data", onStdoutData);
-
-    // B9 — see git-status.ts's runGitStatus for the full rationale on both
-    // the escalation and the listener-detach-in-finish shape below.
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearKillTimer = () => {
-      if (killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-    };
-
-    const finish = (value: string | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.stdout?.off("data", onStdoutData);
-      resolve(value);
-    };
-
-    const timer = setTimeout(() => {
-      child.kill(); // SIGTERM
-      finish(null);
-      killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGKILL");
-        }
-      }, KILL_ESCALATION_MS);
-    }, GIT_TIMEOUT_MS);
-
-    child.on("error", () => {
-      clearKillTimer();
-      finish(null);
-    });
-    child.on("close", (code) => {
-      clearKillTimer();
-      finish(code === 0 ? stdout : null);
-    });
+  const args = baseRef ? ["diff", `${baseRef}...HEAD`, ...flags] : ["diff", "HEAD", ...flags];
+  // Replace refs and grafts off: both let a local `.git` substitute objects,
+  // so the diff would describe content the push does not send — and the
+  // workflow-change gate (task-workflow-gate.ts) reads its "no workflow
+  // edits" verdict from this listing.
+  return runGitStdout({
+    cwd,
+    args,
+    globalArgs: strict ? GIT_STRICT_HISTORY : [],
+    timeoutMs: GIT_TIMEOUT_MS,
+    capture: "stdout",
+    extraEnv: GIT_STRICT_HISTORY_ENV,
   });
 }
 
@@ -327,9 +279,8 @@ function runDiffProcess(args: string[]): Promise<{ out: string | null; code: num
       env: gitEnv(),
     });
 
-    // B9 — see git-status.ts's runGitStatus for the full rationale on the
-    // escalation/listener-detach shape shared with this file's sibling
-    // runGitDiffNumstat above.
+    // B9 — the same escalation/listener-detach shape as git-run.ts's
+    // contract (see there for the full rationale).
     let killTimer: ReturnType<typeof setTimeout> | null = null;
     const clearKillTimer = () => {
       if (killTimer) {

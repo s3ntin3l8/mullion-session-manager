@@ -1,8 +1,7 @@
-import { spawn as spawnChild } from "node:child_process";
 import path from "node:path";
-import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { isLockError, runGitResult, type GitResult } from "./git-run.js";
 import { isPlainBranchName, listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
-import { isLockError, runGitPull } from "./git-pull.js";
+import { runGitPull } from "./git-pull.js";
 import { isGitRepo } from "./git-status.js";
 import type { GitBranchOpReason, GitBranchOpResult, GitPullResult } from "../shared/types.js";
 
@@ -23,71 +22,11 @@ export type { GitBranchOpReason, GitBranchOpResult };
 const GIT_TIMEOUT_MS = 10_000;
 const FETCH_TIMEOUT_MS = 30_000;
 const REBASE_TIMEOUT_MS = 60_000;
-const KILL_ESCALATION_MS = 2_000;
 const DETAIL_MAX = 300;
 
-interface GitResult {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-}
-
-/** Same shape as git-pull.ts's own runGit (the per-file convention). */
+/** Runs `git -C <cwd> <args>` within `timeoutMs` (a fetch or a rebase gets longer). */
 function runGit(cwd: string, args: string[], timeoutMs = GIT_TIMEOUT_MS): Promise<GitResult> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const child = spawnChild("git", [...GIT_NO_AUTO_GC, "-C", cwd, ...args], {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: gitEnv(),
-    });
-
-    const onStdoutData = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    };
-    const onStderrData = (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    };
-    child.stdout?.on("data", onStdoutData);
-    child.stderr?.on("data", onStderrData);
-
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearKillTimer = () => {
-      if (killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-    };
-
-    const finish = (result: GitResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.stdout?.off("data", onStdoutData);
-      child.stderr?.off("data", onStderrData);
-      resolve(result);
-    };
-
-    const timer = setTimeout(() => {
-      child.kill(); // SIGTERM
-      finish({ code: null, stdout, stderr });
-      killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGKILL");
-        }
-      }, KILL_ESCALATION_MS);
-    }, timeoutMs);
-
-    child.on("error", (err) => {
-      clearKillTimer();
-      finish({ code: null, stdout, stderr: String(err) });
-    });
-    child.on("close", (code) => {
-      clearKillTimer();
-      finish({ code, stdout, stderr });
-    });
-  });
+  return runGitResult({ cwd, args, timeoutMs });
 }
 
 function failed(res: GitResult, fallback: string): GitBranchOpResult {

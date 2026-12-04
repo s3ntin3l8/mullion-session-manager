@@ -1,7 +1,7 @@
-import { spawn as spawnChild } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { GIT_NO_AUTO_GC, gitReadOnlyEnv } from "./git-env.js";
+import { gitReadOnlyEnv } from "./git-env.js";
+import { runGit } from "./git-run.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 // GitFileStatusCode/GitFileStatus/GitStatus now physically live in
 // src/shared/types.ts (hand-mirrored 1:1 on the frontend — see
@@ -28,13 +28,6 @@ export type { GitFileStatusCode, GitFileStatus, GitStatus };
 // every child_process call, not just PtyManager's.
 
 const GIT_TIMEOUT_MS = 5_000;
-// B9 — grace period after the initial SIGTERM before escalating to SIGKILL,
-// shared by every runGit-shaped helper in this file's sibling group
-// (git-refs.ts, git-worktree.ts, git-branch-delete.ts, git-diff.ts). Without
-// this, a process that ignores SIGTERM (a hung filesystem call, a signal
-// handler that swallows it) never actually dies — `child.kill()` alone only
-// requests termination, it doesn't guarantee it.
-const KILL_ESCALATION_MS = 2_000;
 
 /** Why a `git status` run produced nothing, for callers that want to tell the
  * user more than "not a git repository" (issue #1602). */
@@ -116,99 +109,33 @@ function classifyFailure(stderr: string): GitStatusFailure {
  * in the sidebar. Same capture shape as git-worktree.ts's own
  * `runGit`. */
 function runGitStatus(cwd: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const child = spawnChild(
-      "git",
-      [
-        ...GIT_NO_AUTO_GC,
-        "-C",
-        cwd,
-        "-c",
-        "core.quotepath=false",
-        "status",
-        "--porcelain=v2",
-        "--branch",
-        "-uall",
-      ],
-      {
-        stdio: ["ignore", "pipe", "pipe"],
-        env: gitReadOnlyEnv(),
-      },
-    );
-
-    const onStdoutData = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    };
-    const onStderrData = (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    };
-    child.stdout?.on("data", onStdoutData);
-    child.stderr?.on("data", onStderrData);
-
-    // B9 — armed only once the timeout fires (see below); cleared in
-    // 'close'/'error' regardless of whether finish() has already settled,
-    // since it guards the actual OS process, not the promise.
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearKillTimer = () => {
-      if (killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-    };
-
-    const finish = (value: string | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      // B9 — without this, a wedged process (killed but not yet reaped, or
-      // one that outright ignores SIGTERM) keeps its 'data' listeners live
-      // and keeps appending to `stdout`/`stderr` that nothing will ever read
-      // again.
-      child.stdout?.off("data", onStdoutData);
-      child.stderr?.off("data", onStderrData);
-      resolve(value);
-    };
-
-    const timer = setTimeout(() => {
-      child.kill(); // SIGTERM
+  return runGit({
+    cwd,
+    args: ["-c", "core.quotepath=false", "status", "--porcelain=v2", "--branch", "-uall"],
+    timeoutMs: GIT_TIMEOUT_MS,
+    env: gitReadOnlyEnv(),
+  }).then((out) => {
+    if (out.timedOut) {
       console.debug("[git-status] git status timed out", { cwd, timeoutMs: GIT_TIMEOUT_MS });
       failures.set(cwd, { reason: "timeout", message: "git status timed out" });
-      finish(null);
-      // B9 — escalate to SIGKILL if still alive after a grace period.
-      // `child.killed` only reflects whether a signal was successfully
-      // *sent*, not whether the process actually died, so check
-      // exitCode/signalCode instead.
-      killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGKILL");
-        }
-      }, KILL_ESCALATION_MS);
-    }, GIT_TIMEOUT_MS);
-
-    child.on("error", (err) => {
-      clearKillTimer();
-      console.debug("[git-status] git status spawn error", { cwd, err: String(err) });
+      return null;
+    }
+    if (out.spawnError) {
+      console.debug("[git-status] git status spawn error", { cwd, err: String(out.spawnError) });
       failures.set(cwd, { reason: "failed", message: "git could not be started" });
-      finish(null);
+      return null;
+    }
+    if (out.code === 0) {
+      failures.delete(cwd);
+      return out.stdout;
+    }
+    failures.set(cwd, classifyFailure(out.stderr));
+    console.debug("[git-status] git status exited non-zero", {
+      cwd,
+      code: out.code,
+      stderr: out.stderr.trim(),
     });
-    child.on("close", (code) => {
-      clearKillTimer();
-      if (!settled) {
-        if (code === 0) failures.delete(cwd);
-        else failures.set(cwd, classifyFailure(stderr));
-      }
-      if (code !== 0) {
-        console.debug("[git-status] git status exited non-zero", {
-          cwd,
-          code,
-          stderr: stderr.trim(),
-        });
-      }
-      finish(code === 0 ? stdout : null);
-    });
+    return null;
   });
 }
 

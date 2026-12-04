@@ -1,7 +1,12 @@
-// Shared git runner, extracted from git-push.ts so the clone service (git-clone.ts)
-// goes through the exact same never-throws, always-redacted plumbing instead of a
-// copy. `headerValue: null` runs git without an `http.extraHeader` (a public clone).
-import { spawn as spawnChild } from "node:child_process";
+// The one way Mullion's services spawn git (issue #3692): `runGit` and its
+// return-shape adapters below, plus `runGitCommand`, the credentialed runner
+// push/clone/fetch share (extracted from git-push.ts so they all go through the
+// same never-throws, always-redacted plumbing; `headerValue: null` runs git
+// without an `http.extraHeader`, as a public clone does).
+//
+// Imports node and git-env.ts only: remote-host-client.ts and the DB-less
+// modules that run on a remote agent depend on that.
+import { spawn as spawnChild, type StdioOptions } from "node:child_process";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 
 /** Strips every given secret from `text`, in order — used for both the raw
@@ -16,6 +21,274 @@ export function redact(text: string, ...secrets: string[]): string {
   return result;
 }
 
+// ---------------------------------------------------------------------------
+// The one git-invocation contract (issue #3692).
+//
+// Twelve modules used to spawn git through their own private helper, and the
+// copies drifted apart: different timeouts, environments, output caps and
+// kill policies. They all go through `runGit` below now. What still differs
+// between them is not hidden in a copy any more — it is a NAMED option on
+// `GitInvocation`, and each call site states the value it had:
+//
+//   timeoutMs / onTimeout   how long a call may run, and what happens then
+//   env / extraEnv          gitEnv() by default; the read-only env, the
+//                           strict-history env or an identity on top
+//   capture                 which of stdout/stderr is piped
+//   maxStdoutBytes          the output cap (git-log)
+//   input                   stdin (git-doctor)
+//   lockRetryDelaysMs       the lock retry around a write (git-pull)
+//
+// Every spawn carries GIT_NO_AUTO_GC first, so the "Mullion never triggers an
+// auto-gc" invariant holds for every caller by construction.
+// ---------------------------------------------------------------------------
+
+/** How long a timed-out git process gets to die on SIGTERM before SIGKILL. */
+export const GIT_KILL_ESCALATION_MS = 2_000;
+
+/**
+ * What happens when a call outruns `timeoutMs`:
+ *
+ * - `settle-then-escalate` (the default): resolve at once with what arrived
+ *   so far (`code: null`), SIGTERM the child, and SIGKILL it after
+ *   GIT_KILL_ESCALATION_MS if it is still alive.
+ * - `await-close-escalate`: SIGTERM, keep waiting for 'close' (so the outcome
+ *   carries the real exit), SIGKILL after GIT_KILL_ESCALATION_MS. The timers
+ *   are unref'd: a CLI run (git-doctor) must not be held open by them.
+ * - `native`: node's own `timeout` spawn option, which SIGTERMs once and
+ *   nothing more; the outcome is whatever 'close' reports (git-fetch,
+ *   git-init).
+ * - `kill-group`: the child is spawned `detached` (its own process group), and
+ *   the whole group is SIGKILLed at once and the call resolved — a pre-push
+ *   hook's own children die with it (runGitCommand).
+ */
+export type GitTimeoutPolicy =
+  "settle-then-escalate" | "await-close-escalate" | "native" | "kill-group";
+
+/** One git invocation. */
+export interface GitInvocation {
+  /** `-C <cwd>`; null when `args` carries its own `-C` (git-doctor). */
+  cwd: string | null;
+  args: readonly string[];
+  /** Global options placed after GIT_NO_AUTO_GC and before `-C` (GIT_STRICT_HISTORY). */
+  globalArgs?: readonly string[];
+  timeoutMs: number;
+  onTimeout?: GitTimeoutPolicy;
+  /** A line appended to stderr the moment the timeout fires. */
+  timeoutNote?: string;
+  /** The child's whole environment. Defaults to gitEnv(). */
+  env?: NodeJS.ProcessEnv;
+  /** Merged over `env` (an identity, GIT_STRICT_HISTORY_ENV). */
+  extraEnv?: NodeJS.ProcessEnv;
+  /** Which output is piped; the rest goes to /dev/null. Defaults to both. */
+  capture?: "stdout+stderr" | "stdout" | "none";
+  /** Past this many stdout bytes the child is killed and the call resolved, `overflowed`. */
+  maxStdoutBytes?: number;
+  /** Written to stdin, which is then closed. */
+  input?: string;
+  /**
+   * Re-run a call that failed on a lock another git process holds (see
+   * isLockError) after each of these pauses, in order. Absent: no retry.
+   */
+  lockRetryDelaysMs?: readonly number[];
+}
+
+/** What one invocation produced. Never a rejection. */
+export interface GitOutcome {
+  /** The exit code; null when it was killed, timed out or never started. */
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  overflowed: boolean;
+  /** Set when git could not be started at all. */
+  spawnError: Error | null;
+}
+
+/** The `{ code, stdout, stderr }` shape most git helpers return. */
+export interface GitResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+// A transient lock held by another git process (an agent's commit or fetch in
+// a sibling worktree). Retrying after a short pause is the right answer; the
+// lock file is never deleted, since it may belong to a live process.
+const LOCK_ERROR =
+  /index\.lock|cannot lock ref|Unable to create '[^']*\.lock'|Another git process/i;
+
+/** The pauses git-pull waits between attempts at a locked write (~2.6 s in all). */
+export const GIT_LOCK_RETRY_DELAYS_MS: readonly number[] = [300, 800, 1500];
+
+export function isLockError(stderr: string): boolean {
+  return LOCK_ERROR.test(stderr);
+}
+
+/** The stdio for `capture`, with stdin piped when there is `input` to write. */
+function stdioFor(capture: NonNullable<GitInvocation["capture"]>, input: boolean): StdioOptions {
+  const stdin = input ? "pipe" : "ignore";
+  if (capture === "none") return input ? [stdin, "ignore", "ignore"] : "ignore";
+  return [stdin, "pipe", capture === "stdout" ? "ignore" : "pipe"];
+}
+
+function spawnOnce(inv: GitInvocation): Promise<GitOutcome> {
+  return new Promise((resolve) => {
+    const policy = inv.onTimeout ?? "settle-then-escalate";
+    const stdio = stdioFor(inv.capture ?? "stdout+stderr", inv.input !== undefined);
+    const argv = [
+      ...(inv.globalArgs ?? []),
+      ...(inv.cwd === null ? [] : ["-C", inv.cwd]),
+      ...inv.args,
+    ];
+    let stdout = "";
+    let stderr = "";
+    let bytes = 0;
+    let settled = false;
+    let timedOut = false;
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const child = spawnChild("git", [...GIT_NO_AUTO_GC, ...argv], {
+      stdio,
+      env: { ...(inv.env ?? gitEnv()), ...inv.extraEnv },
+      ...(policy === "native" ? { timeout: inv.timeoutMs } : {}),
+      ...(policy === "kill-group" ? { detached: true } : {}),
+    });
+
+    const onStdout = (chunk: Buffer) => {
+      if (inv.maxStdoutBytes !== undefined) {
+        bytes += chunk.length;
+        if (bytes > inv.maxStdoutBytes) {
+          terminate();
+          finish({ code: null, overflowed: true });
+          return;
+        }
+      }
+      stdout += chunk.toString("utf8");
+    };
+    const onStderr = (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    };
+    child.stdout?.on("data", onStdout);
+    child.stderr?.on("data", onStderr);
+
+    const clearKillTimer = () => {
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+    };
+
+    // B9 — SIGTERM, then SIGKILL if it is still alive after a grace period.
+    // `child.killed` only says a signal was SENT, so exitCode/signalCode is
+    // what tells whether the process actually died.
+    const terminate = () => {
+      if (policy === "await-close-escalate") child.kill("SIGTERM");
+      else child.kill(); // SIGTERM
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, GIT_KILL_ESCALATION_MS);
+      if (policy === "await-close-escalate") killTimer.unref?.();
+    };
+
+    const finish = (
+      outcome: { code: number | null } & Partial<Pick<GitOutcome, "overflowed" | "spawnError">>,
+    ) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      // B9 — a wedged process (killed but not yet reaped, or one that
+      // ignores SIGTERM) must not keep appending to output nobody reads.
+      child.stdout?.off("data", onStdout);
+      child.stderr?.off("data", onStderr);
+      resolve({
+        code: outcome.code,
+        stdout,
+        stderr,
+        timedOut,
+        overflowed: outcome.overflowed ?? false,
+        spawnError: outcome.spawnError ?? null,
+      });
+    };
+
+    const timer =
+      policy === "native"
+        ? null
+        : setTimeout(() => {
+            timedOut = true;
+            if (inv.timeoutNote !== undefined) stderr += inv.timeoutNote;
+            if (policy === "kill-group") {
+              try {
+                if (child.pid) process.kill(-child.pid, "SIGKILL");
+                else child.kill("SIGKILL");
+              } catch {
+                // Process (group) may already be gone — nothing more to do.
+              }
+              finish({ code: null });
+              return;
+            }
+            terminate();
+            if (policy === "settle-then-escalate") finish({ code: null });
+          }, inv.timeoutMs);
+    if (policy === "await-close-escalate") timer?.unref?.();
+
+    child.on("error", (err: Error) => {
+      clearKillTimer();
+      finish({ code: null, spawnError: err });
+    });
+    child.on("close", (code: number | null) => {
+      clearKillTimer();
+      finish({ code });
+    });
+
+    if (inv.input !== undefined) child.stdin?.end(inv.input);
+  });
+}
+
+/**
+ * Runs `git [GIT_NO_AUTO_GC] [globalArgs] [-C cwd] <args>` and resolves with
+ * what it produced. Never rejects: a spawn error, a timeout and an oversize
+ * output are all in the outcome. With `lockRetryDelaysMs`, a failure whose
+ * stderr names a lock is retried after each pause in turn.
+ */
+export async function runGit(inv: GitInvocation): Promise<GitOutcome> {
+  let outcome = await spawnOnce(inv);
+  for (const delay of inv.lockRetryDelaysMs ?? []) {
+    if (outcome.code === 0 || !isLockError(outcome.stderr)) break;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    outcome = await spawnOnce(inv);
+  }
+  return outcome;
+}
+
+/**
+ * `runGit` as `{ code, stdout, stderr }`: a timeout keeps `code: null` and
+ * the output so far; a spawn error is `code: null` with the error as stderr.
+ */
+export async function runGitResult(inv: GitInvocation): Promise<GitResult> {
+  const out = await runGit(inv);
+  if (out.spawnError) return { code: null, stdout: out.stdout, stderr: String(out.spawnError) };
+  return { code: out.code, stdout: out.stdout, stderr: out.stderr };
+}
+
+/** `runGit` as stdout on a clean exit, null on anything else. */
+export async function runGitStdout(inv: GitInvocation): Promise<string | null> {
+  const out = await runGit(inv);
+  return out.code === 0 && !out.timedOut && !out.overflowed && !out.spawnError ? out.stdout : null;
+}
+
+/**
+ * `runGit` as `{ success, error? }` (git-fetch, git-init): the error is the
+ * spawn error's message, or `git <sub> exited with code <code>`.
+ */
+export async function runGitSuccess(
+  inv: GitInvocation,
+): Promise<{ success: boolean; error?: string }> {
+  const out = await runGit(inv);
+  if (out.spawnError) return { success: false, error: out.spawnError.message };
+  if (out.code === 0) return { success: true };
+  return { success: false, error: `git ${inv.args[0]} exited with code ${out.code}` };
+}
+
 /** Runs one git subcommand against `cwd` with the shared credential header,
  * env, and timeout/kill-group handling — shared by `pushBranch`'s pre-push
  * fetch, its sha lookup, and the push itself, so all three go through the
@@ -23,7 +296,7 @@ export function redact(text: string, ...secrets: string[]): string {
  * `{ ok: true, stdout }`; every failure path (spawn error, non-zero exit,
  * timeout) resolves `{ ok: false, detail }` with `detail` already redacted
  * of the token. */
-export function runGitCommand(
+export async function runGitCommand(
   cwd: string,
   args: string[],
   headerValue: string | null,
@@ -31,67 +304,32 @@ export function runGitCommand(
   encodedCredential: string,
   timeoutMs: number,
 ): Promise<{ ok: true; stdout: string } | { ok: false; detail: string }> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-
-    const child = spawnChild(
-      "git",
-      [
-        ...GIT_NO_AUTO_GC,
-        "-C",
-        cwd,
-        ...(headerValue === null ? [] : ["-c", `http.extraHeader=${headerValue}`]),
-        ...args,
-      ],
-      // `detached: true` puts `child` in its own process group so the
-      // timeout handler below can kill the whole group, not just the `git`
-      // process itself — a pre-push hook's own children (e.g. `go test`,
-      // `go install`) are otherwise left running past `child.kill()`.
-      { stdio: ["ignore", "pipe", "pipe"], env: gitEnv(), detached: true },
-    );
-
-    const finish = (result: { ok: true; stdout: string } | { ok: false; detail: string }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(result);
-    };
-
-    const timer = setTimeout(() => {
-      try {
-        if (child.pid) process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {
-        // Process (group) may already be gone — nothing more to do.
-      }
-      finish({ ok: false, detail: `git ${args[0]} timed out` });
-    }, timeoutMs);
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
-    child.on("error", (err) => {
-      finish({
-        ok: false,
-        detail: redact(`git ${args[0]} failed to start: ${err.message}`, token, encodedCredential),
-      });
-    });
-    child.on("close", (code) => {
-      if (code === 0) {
-        finish({ ok: true, stdout });
-        return;
-      }
-      finish({
-        ok: false,
-        detail: redact(stderr.trim() || `git ${args[0]} exited ${code}`, token, encodedCredential),
-      });
-    });
+  const out = await runGit({
+    cwd,
+    args: [...(headerValue === null ? [] : ["-c", `http.extraHeader=${headerValue}`]), ...args],
+    timeoutMs,
+    onTimeout: "kill-group",
   });
+  if (out.spawnError) {
+    return {
+      ok: false,
+      detail: redact(
+        `git ${args[0]} failed to start: ${out.spawnError.message}`,
+        token,
+        encodedCredential,
+      ),
+    };
+  }
+  if (out.timedOut) return { ok: false, detail: `git ${args[0]} timed out` };
+  if (out.code === 0) return { ok: true, stdout: out.stdout };
+  return {
+    ok: false,
+    detail: redact(
+      out.stderr.trim() || `git ${args[0]} exited ${out.code}`,
+      token,
+      encodedCredential,
+    ),
+  };
 }
 
 /** One `git clone` — generous: a large repo over a slow link. Lives here, not

@@ -77,7 +77,8 @@ const { getGitStatus, getGitStatusFailure, clearGitStatusCacheForTests } =
   await import("../../src/services/git-status.js");
 const { runGitFetch } = await import("../../src/services/git-fetch.js");
 const { runGitInit } = await import("../../src/services/git-init.js");
-const { runGitCommand } = await import("../../src/services/git-run.js");
+const { runGitCommand, runGit, GIT_LOCK_RETRY_DELAYS_MS } =
+  await import("../../src/services/git-run.js");
 const { inspectGitClone } = await import("../../src/services/git-doctor.js");
 
 let dir: string;
@@ -122,8 +123,6 @@ interface Case {
   onTimeout?: unknown;
   /** What the entry point returns when the first git call cannot start. */
   onSpawnError: unknown;
-  /** Whether it stops listening to the child's output once it has an answer. */
-  detaches?: boolean;
 }
 
 const SPAWN_ERROR = new Error("spawn git ENOENT");
@@ -259,7 +258,6 @@ const cases: Case[] = [
     options: () => ({ stdio: STDOUT_STDERR, env: gitEnv(), detached: true }),
     timeoutMs: 7_000,
     policy: "settle-sigkill",
-    detaches: false,
     onTimeout: { ok: false, detail: "git fetch timed out" },
     onSpawnError: { ok: false, detail: `git fetch failed to start: ${SPAWN_ERROR.message}` },
   },
@@ -363,14 +361,16 @@ describe.each(cases)("$name", (c) => {
     const { child } = calls[0];
     child.emit("error", SPAWN_ERROR);
     await result;
-    const left = c.detaches === false ? 1 : 0;
-    expect(child.stdout.listenerCount("data")).toBe(left);
-    expect(child.stderr.listenerCount("data")).toBe(left);
+    // runGitCommand used to keep its listeners (the one helper without B9's
+    // detach); it shares the contract's detach now, which no caller can see.
+    expect(child.stdout.listenerCount("data")).toBe(0);
+    expect(child.stderr.listenerCount("data")).toBe(0);
   });
 });
 
 describe("git-status's failure bookkeeping", () => {
   it("records a timeout and a spawn error the way it did", async () => {
+    autoFailFollowUps = false;
     const timedOut = getGitStatus(dir, { forceFresh: true });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(await timedOut).toBeNull();
@@ -457,5 +457,89 @@ describe("git-run (runGitCommand) without a pid", () => {
     calls[0].child.emit("close", 1);
     expect(await result).toEqual({ ok: false, detail: "remote: bad [redacted] and [redacted]" });
     expect(calls[0].argv).toEqual([...GIT_NO_AUTO_GC, "-C", dir, "push"]);
+  });
+});
+
+describe("the contract's named options", () => {
+  it("pipes stdin for input, and merges extraEnv over the env", async () => {
+    const result = runGit({
+      cwd: null,
+      args: ["hash-object", "--stdin"],
+      timeoutMs: 1_000,
+      capture: "none",
+      input: "x",
+      extraEnv: { GIT_TEST_MARK: "1" },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls[0].argv).toEqual([...GIT_NO_AUTO_GC, "hash-object", "--stdin"]);
+    expect(calls[0].options).toStrictEqual({
+      stdio: ["pipe", "ignore", "ignore"],
+      env: { ...gitEnv(), GIT_TEST_MARK: "1" },
+    });
+    expect(calls[0].child.stdin.end).toHaveBeenCalledWith("x");
+    calls[0].child.emit("close", 0);
+    expect(await result).toMatchObject({ code: 0, timedOut: false, spawnError: null });
+  });
+
+  it("retries a lock failure after each pause, and stops on success", async () => {
+    autoFailFollowUps = false;
+    const result = runGit({
+      cwd: dir,
+      args: ["merge", "--ff-only"],
+      timeoutMs: 10_000,
+      lockRetryDelaysMs: GIT_LOCK_RETRY_DELAYS_MS,
+    });
+    const lockFails = async (n: number) => {
+      await vi.advanceTimersByTimeAsync(0);
+      calls[n].child.stderr.emit(
+        "data",
+        Buffer.from("fatal: Unable to create 'x/.git/index.lock'\n"),
+      );
+      calls[n].child.emit("close", 128);
+    };
+    await lockFails(0);
+    await vi.advanceTimersByTimeAsync(GIT_LOCK_RETRY_DELAYS_MS[0] - 1);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(2);
+    await lockFails(1);
+    await vi.advanceTimersByTimeAsync(GIT_LOCK_RETRY_DELAYS_MS[1]);
+    calls[2].child.emit("close", 0);
+    expect(await result).toMatchObject({ code: 0 });
+    expect(calls).toHaveLength(3);
+  });
+
+  it("does not retry a failure that is not about a lock", async () => {
+    const result = runGit({
+      cwd: dir,
+      args: ["merge"],
+      timeoutMs: 10_000,
+      lockRetryDelaysMs: GIT_LOCK_RETRY_DELAYS_MS,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    calls[0].child.stderr.emit("data", Buffer.from("fatal: Not possible to fast-forward\n"));
+    calls[0].child.emit("close", 128);
+    expect(await result).toMatchObject({ code: 128 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("SIGKILLs the whole process group on a kill-group timeout", async () => {
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+    try {
+      const result = runGit({
+        cwd: dir,
+        args: ["push"],
+        timeoutMs: 1_000,
+        onTimeout: "kill-group",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      calls[0].child.pid = 4242;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(kill).toHaveBeenCalledWith(-4242, "SIGKILL");
+      expect(calls[0].child.killSpy).not.toHaveBeenCalled();
+      expect(await result).toMatchObject({ code: null, timedOut: true });
+    } finally {
+      kill.mockRestore();
+    }
   });
 });

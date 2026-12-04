@@ -1,4 +1,3 @@
-import { spawn as spawnChild } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -9,13 +8,8 @@ import {
 } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import {
-  GIT_NO_AUTO_GC,
-  gitEnv,
-  gitIdentityArgs,
-  gitIdentityEnv,
-  type GitIdentity,
-} from "./git-env.js";
+import { gitIdentityArgs, gitIdentityEnv, type GitIdentity } from "./git-env.js";
+import { runGitResult, type GitResult } from "./git-run.js";
 import { getGitStatus } from "./git-status.js";
 import { listWorktrees } from "./git-refs.js";
 import { copyWorktreeIncludeFromMain } from "./worktree-include.js";
@@ -66,76 +60,13 @@ import { isSafeAbsolutePath } from "./safe-path.js";
 // request value.
 
 const GIT_TIMEOUT_MS = 15_000;
-// B9 — see git-status.ts's identical constant for the full rationale
-// (shared across every runGit-shaped helper in this sibling group).
-const KILL_ESCALATION_MS = 2_000;
 
-interface GitResult {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-}
-
-/** Runs `git -C <cwd> <args>`, capturing stdout/stderr on `'close'`. Never
- * rejects — a spawn error or timeout resolves with `code: null` the same way
- * a non-zero exit does, so every caller can treat "didn't work" uniformly. */
+/** Runs `git -C <cwd> <args>`. Never rejects — a spawn error or timeout
+ * resolves with `code: null` the same way a non-zero exit does, so every
+ * caller can treat "didn't work" uniformly. `extraEnv` is merged over
+ * gitEnv() (the salvage commit's identity). */
 function runGit(cwd: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<GitResult> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const child = spawnChild("git", [...GIT_NO_AUTO_GC, "-C", cwd, ...args], {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...gitEnv(), ...extraEnv },
-    });
-
-    const onStdoutData = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    };
-    const onStderrData = (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    };
-    child.stdout?.on("data", onStdoutData);
-    child.stderr?.on("data", onStderrData);
-
-    // B9 — see git-status.ts's runGitStatus for the full rationale on both
-    // the escalation and the listener-detach-in-finish shape below.
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearKillTimer = () => {
-      if (killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-    };
-
-    const finish = (result: GitResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.stdout?.off("data", onStdoutData);
-      child.stderr?.off("data", onStderrData);
-      resolve(result);
-    };
-
-    const timer = setTimeout(() => {
-      child.kill(); // SIGTERM
-      finish({ code: null, stdout, stderr });
-      killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGKILL");
-        }
-      }, KILL_ESCALATION_MS);
-    }, GIT_TIMEOUT_MS);
-
-    child.on("error", (err) => {
-      clearKillTimer();
-      finish({ code: null, stdout, stderr: String(err) });
-    });
-    child.on("close", (code) => {
-      clearKillTimer();
-      finish({ code, stdout, stderr });
-    });
-  });
+  return runGitResult({ cwd, args, timeoutMs: GIT_TIMEOUT_MS, extraEnv });
 }
 
 // Same absolute-path + no-".."-segment guard as git-refs.ts/git-status.ts —

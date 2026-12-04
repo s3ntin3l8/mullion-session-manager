@@ -1,7 +1,6 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { runGit as runGitContract, type GitResult } from "./git-run.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "../shared/types.js";
 
 /**
@@ -36,9 +35,6 @@ import type { CloneHealth, RepairOutcome, RepairPlan } from "../shared/types.js"
 /** How long a single git call may run before it is abandoned. */
 const GIT_TIMEOUT_MS = 30_000;
 
-/** How long a timed-out git process gets to die on SIGTERM before SIGKILL. */
-const KILL_ESCALATION_MS = 2_000;
-
 /** How the caller wants progress reported. */
 export type DoctorLog = (line: string) => void;
 
@@ -46,13 +42,9 @@ export type DoctorLog = (line: string) => void;
  * live there and are re-exported from here. */
 export type { CloneHealth, RepairOutcome, RepairPlan };
 
-/** What one git invocation produced. */
-interface GitOutcome {
-  /** The exit code, or null when the process was killed before it finished. */
-  code: number | null;
-  stdout: string;
-  stderr: string;
-}
+/** What one git invocation produced: `code` is null when the process was
+ * killed before it finished. */
+type GitOutcome = GitResult;
 
 /**
  * Runs git and resolves with what it produced.
@@ -65,82 +57,23 @@ interface GitOutcome {
  * line on stderr, so a check that could not finish says so rather than
  * reporting an empty (and therefore "healthy") result.
  */
-function runGit(
+async function runGit(
   args: string[],
   opts: { input?: string; timeoutMs?: number } = {},
 ): Promise<GitOutcome> {
-  return new Promise((resolve, reject) => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    // The whole argv, for the messages: args[0] is usually "-C", which would
-    // make a diagnostic read "git -C timed out".
-    const what = args.join(" ");
-    const budgetMs = opts.timeoutMs ?? GIT_TIMEOUT_MS;
-
-    const child = spawn("git", [...GIT_NO_AUTO_GC, ...args], {
-      stdio: opts.input === undefined ? ["ignore", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
-      env: gitEnv(),
-    });
-
-    const onStdout = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    };
-    const onStderr = (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    };
-    child.stdout?.on("data", onStdout);
-    child.stderr?.on("data", onStderr);
-
-    const clearKillTimer = () => {
-      if (killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-    };
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      clearKillTimer();
-      child.stdout?.off("data", onStdout);
-      child.stderr?.off("data", onStderr);
-    };
-
-    const finish = (outcome: GitOutcome) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(outcome);
-    };
-
-    const timer = setTimeout(() => {
-      child.kill("SIGTERM");
-      stderr += `fatal: git ${what} timed out after ${budgetMs}ms\n`;
-      // SIGKILL if it ignores SIGTERM: `child.killed` only says the signal
-      // was sent, not that the process died.
-      killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGKILL");
-        }
-      }, KILL_ESCALATION_MS);
-      killTimer.unref?.();
-    }, budgetMs);
-    timer.unref?.();
-
-    child.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    });
-
-    child.on("close", (code) => {
-      finish({ code, stdout, stderr });
-    });
-
-    if (opts.input !== undefined) child.stdin?.end(opts.input);
+  // The whole argv, for the message: args[0] is usually "-C", which would
+  // make a diagnostic read "git -C timed out".
+  const budgetMs = opts.timeoutMs ?? GIT_TIMEOUT_MS;
+  const out = await runGitContract({
+    cwd: null,
+    args,
+    timeoutMs: budgetMs,
+    onTimeout: "await-close-escalate",
+    timeoutNote: `fatal: git ${args.join(" ")} timed out after ${budgetMs}ms\n`,
+    input: opts.input,
   });
+  if (out.spawnError) throw out.spawnError;
+  return { code: out.code, stdout: out.stdout, stderr: out.stderr };
 }
 
 /** Runs git, returning trimmed stdout. Throws when git exits non-zero. */

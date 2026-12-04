@@ -1,7 +1,6 @@
-import { spawn as spawnChild } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { runGitStdout } from "./git-run.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 // GitBranchInfo/GitWorktreeInfo now physically live in src/shared/types.ts
 // (hand-mirrored 1:1 on the frontend — see frontend/src/api.ts's own
@@ -38,63 +37,11 @@ export type { GitBranchInfo, GitWorktreeInfo };
 // (issue #3691), which is what this whole group uses now.
 
 const GIT_TIMEOUT_MS = 10_000;
-// B9 — see git-status.ts's identical constant for the full rationale
-// (shared across every runGit-shaped helper in this sibling group).
-const KILL_ESCALATION_MS = 2_000;
 
-/** Runs `git -C <cwd> <args>`, capturing stdout on `'close'`. Resolves `null`
- * on any non-zero exit, spawn error, or timeout. */
+/** Runs `git -C <cwd> <args>`. Resolves `null` on any non-zero exit, spawn
+ * error, or timeout. */
 function runGit(cwd: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let settled = false;
-    const child = spawnChild("git", [...GIT_NO_AUTO_GC, "-C", cwd, ...args], {
-      stdio: ["ignore", "pipe", "ignore"],
-      env: gitEnv(),
-    });
-
-    const onStdoutData = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    };
-    child.stdout?.on("data", onStdoutData);
-
-    // B9 — see git-status.ts's runGitStatus for the full rationale on both
-    // the escalation and the listener-detach-in-finish shape below.
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearKillTimer = () => {
-      if (killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-    };
-
-    const finish = (value: string | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.stdout?.off("data", onStdoutData);
-      resolve(value);
-    };
-
-    const timer = setTimeout(() => {
-      child.kill(); // SIGTERM
-      finish(null);
-      killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGKILL");
-        }
-      }, KILL_ESCALATION_MS);
-    }, GIT_TIMEOUT_MS);
-
-    child.on("error", () => {
-      clearKillTimer();
-      finish(null);
-    });
-    child.on("close", (code) => {
-      clearKillTimer();
-      finish(code === 0 ? stdout : null);
-    });
-  });
+  return runGitStdout({ cwd, args, timeoutMs: GIT_TIMEOUT_MS, capture: "stdout" });
 }
 
 /** Parses `%(upstream:track)`'s bracketed form into ahead/behind/gone —
