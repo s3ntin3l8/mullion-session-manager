@@ -2040,16 +2040,20 @@ A `reviewing` task whose PR ends on GitHub is ended by `endReviewingOnPrState`
 tick, `autoApprove` projects), the slow sweep `processReviewingPrState` (every
 10 minutes per task, the other projects) and the `pull_request` `closed`
 webhook. A **merged** PR ends `done` and a closed PR whose branch holds nothing
-beyond the base ends `done` (superseded), both at once. A PR **closed without
+beyond the base ends `done` (superseded), both at once (the diff is read when
+a window opens and when it expires, not in between, so a branch that empties
+mid-window ends `done` at expiry). A PR **closed without
 merging** ends `failed` ("PR closed without merging") only after a **10-minute
 grace window** (`CLOSED_PR_GRACE_MS`, #2140), because ending the task cleans up
 its worktree and sessions and cannot be undone. A PR closed by mistake, or
 closed to be reopened after a rebase, must survive that:
 
 - The first observation of the closed PR records its time in an in-memory
-  map and leaves the task `reviewing`. A `closed` webhook always (re)starts the
+  map and leaves the task `reviewing`. A `closed` webhook (re)starts the
   window, even over an older entry: the event proves the PR was open just
-  before, so it never ends the task by itself.
+  before. A redelivery of the same close (the entry is not older than the
+  payload's `closed_at`) leaves the window alone. A webhook never ends the task
+  by itself: its payload is the close as it happened, not the PR's state now.
 - A later poll at least 10 minutes after the first sighting ends the task. The
   slow sweep reads every task with an open window whatever its project's
   `autoApprove`, because the per-tick sweep skips some tasks (a held review

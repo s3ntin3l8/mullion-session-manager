@@ -342,6 +342,8 @@ export async function webhookRoutes(app: FastifyInstance) {
                     merged: "merged" in pr && pr.merged === true,
                     mergedAt:
                       "merged_at" in pr && typeof pr.merged_at === "string" ? pr.merged_at : null,
+                    closedAt:
+                      "closed_at" in pr && typeof pr.closed_at === "string" ? pr.closed_at : null,
                   },
                   { closeEvent: true },
                 ).catch((err) =>

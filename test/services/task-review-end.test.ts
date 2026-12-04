@@ -245,6 +245,34 @@ describe("task-review-end (#2103)", () => {
         expect(closedPrFirstSeenAtForTests(task.id)).toBe(later);
       });
 
+      it("a redelivered closed webhook (closed_at before the window) neither restarts nor ends it", async () => {
+        const task = withChanges();
+        const closedAt = new Date(T0 - 1000).toISOString();
+        const event = (now: number) =>
+          endReviewingOnPrState(
+            app,
+            task,
+            project,
+            { ...CLOSED, closedAt },
+            { now, closeEvent: true },
+          );
+        await event(T0);
+        expect(await event(T0 + 2 * CLOSED_PR_GRACE_MS)).toBe(false);
+        expect(closedPrFirstSeenAtForTests(task.id)).toBe(T0);
+        expect(reload(task.id).status).toBe("reviewing");
+      });
+
+      it("reads the diff only when the window opens or expires: a branch emptied mid-window ends done at expiry", async () => {
+        const task = withChanges();
+        await see(task, CLOSED, T0);
+        git(worktree, ["reset", "--hard", "main"]);
+        clearGitDiffStatsCacheForTests();
+        expect(await see(task, CLOSED, T0 + 1)).toBe(false);
+        expect(reload(task.id).status).toBe("reviewing");
+        expect(await see(task, CLOSED, T0 + CLOSED_PR_GRACE_MS)).toBe(true);
+        expect(reload(task.id).status).toBe("done");
+      });
+
       it("pruning drops the window of a task that left reviewing, so a return starts fresh", async () => {
         const task = withChanges();
         await see(task, CLOSED, T0);
