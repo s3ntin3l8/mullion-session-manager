@@ -100,6 +100,9 @@ describe("detectReviewStall — a rate-limited round is not a stall (#3807)", ()
         lastAutoReturnReason: "review",
         lastReviewVerdict: "changes-requested",
         lastReviewedHeadSha: "sha-reviewed",
+        // The head this spell was seeded against. Ingest rewrites
+        // lastReviewedHeadSha; this column is what the empty check reads.
+        roundStartHeadSha: "sha-reviewed",
         lastReviewVerdictAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
         claimedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
         ...extra,
@@ -127,6 +130,64 @@ describe("detectReviewStall — a rate-limited round is not a stall (#3807)", ()
 
     const row = await getTask(app, task.id);
     expect(row.reviewFindings).not.toBeNull();
+    expect(row.status).toBe("reviewing");
+    expect(row.autoReturnRounds).toBe(1);
+    expect(row.needsHumanReason).not.toBe("no-progress");
+    await app.close();
+  });
+
+  it("auto-returns a committed rate-limited round whose lastReviewedHeadSha equals the worktree HEAD", async () => {
+    const app = await buildApp();
+    const claimedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    // The inconclusive pass already recorded this round's commit as the
+    // reviewed head. The spell still started from sha-reviewed; that must
+    // not read as "added nothing" and strand the changes-requested return.
+    const task = await seed(app, {
+      claimedAt,
+      lastRateLimitAt: new Date(claimedAt.getTime() + 10 * 60_000),
+      reviewingAt: new Date(claimedAt.getTime() + 30 * 60_000),
+      lastReviewedHeadSha: "bbbbbbb",
+      roundStartHeadSha: "sha-reviewed",
+      lastReviewVerdictAt: new Date(Date.now() - 60_000),
+    });
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus("bbbbbbb", true));
+    mockGetPullRequestByNumber.mockResolvedValue({
+      number: 9,
+      htmlUrl: "https://github.com/o/r/pull/9",
+      nodeId: "PR_node9",
+      draft: false,
+      headSha: "bbbbbbb",
+    });
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, task.id);
+    expect(row.status).toBe("in_progress");
+    expect(row.autoReturnRounds).toBe(2);
+    expect(row.needsHumanReason).toBeNull();
+    // The next spell starts from the head this review covered, not from the
+    // head the inconclusive pass left on lastReviewedHeadSha alone.
+    expect(row.roundStartHeadSha).toBe("bbbbbbb");
+    await app.close();
+  });
+
+  it("does not spend a round when a human-push head was written into lastReviewedHeadSha", async () => {
+    const app = await buildApp();
+    const claimedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    // The worktree never moved. A human-push re-arm wrote a different head
+    // into lastReviewedHeadSha; that must not read as this round's progress.
+    const task = await seed(app, {
+      claimedAt,
+      lastRateLimitAt: new Date(claimedAt.getTime() + 60_000),
+      reviewingAt: new Date(claimedAt.getTime() + 120_000),
+      lastReviewedHeadSha: "human-push-head",
+      roundStartHeadSha: "sha-reviewed",
+    });
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus("sha-reviewed", true));
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, task.id);
     expect(row.status).toBe("reviewing");
     expect(row.autoReturnRounds).toBe(1);
     expect(row.needsHumanReason).not.toBe("no-progress");
@@ -188,24 +249,28 @@ describe("detectReviewStall — a rate-limited round is not a stall (#3807)", ()
     await app.close();
   });
 
-  it("skips the stall inside detectReviewStall for a worker stamp that predates the handoff", async () => {
+  it("skips the stall inside detectReviewStall for an empty rate-limited handoff", async () => {
+    const app = await buildApp();
     const claimedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    // HEAD, the seed head and the pull-request head are the same commit, so
+    // the no-progress arm would fire. The guard must answer first. A stub
+    // app fails open inside the lookup and hides that.
+    const task = await seed(app, {
+      claimedAt,
+      lastRateLimitAt: new Date(claimedAt.getTime() + 60_000),
+      reviewingAt: new Date(claimedAt.getTime() + 120_000),
+    });
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus("sha-reviewed", true));
+    const row = await getTask(app, task.id);
+
     const reason = await detectReviewStall(
-      { log: { warn: vi.fn(), info: vi.fn() } } as never,
-      {
-        claimedAt,
-        lastReviewVerdictAt: new Date(claimedAt.getTime() - 60_000),
-        lastRateLimitAt: new Date(claimedAt.getTime() + 60_000),
-        reviewingAt: new Date(claimedAt.getTime() + 120_000),
-        lastAutoReturnReason: "review",
-        lastReviewVerdict: "changes-requested",
-        lastReviewedHeadSha: "sha",
-        prNumber: 9,
-        reviewFindings: null,
-      } as never,
-      {} as never,
+      app,
+      row,
+      { id: row.projectId } as never,
       { verdict: "changes-requested", previous: [] } as never,
     );
+
     expect(reason).toBeNull();
+    await app.close();
   });
 });

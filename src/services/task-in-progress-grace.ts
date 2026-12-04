@@ -42,8 +42,13 @@ function isSeededRound(task: { lastAutoReturnReason: string | null }): boolean {
  * The commit "did this round add anything?" compares the worktree HEAD to.
  *
  * A re-seeded round (`review`, `ci`, `suggestions`, `pr-comment`,
- * `conflict`) uses `lastReviewedHeadSha` — the head it was seeded against.
- * Comparing to `baseSha` there treats the previous round's commit as
+ * `conflict`) uses `roundStartHeadSha` — the head it was seeded against,
+ * frozen by `autoReturnTask`. `lastReviewedHeadSha` is not that baseline:
+ * ingest, the inconclusive flag and a human-push re-arm rewrite it for the
+ * same head, so a committed round whose review was first ingested as
+ * inconclusive would compare HEAD to itself and look empty, and a
+ * human-push head written into that column would make an empty round look
+ * ahead. Comparing to `baseSha` treats the previous round's commit as
  * progress, which is what let a rate-limited suggestions round complete on
  * the approval it carried. A seeded round with no recorded head returns
  * null: guessing `baseSha` would be that bug, and the caller fails open
@@ -54,10 +59,10 @@ function isSeededRound(task: { lastAutoReturnReason: string | null }): boolean {
  */
 export function roundStartCompareSha(task: {
   lastAutoReturnReason: string | null;
-  lastReviewedHeadSha: string | null;
+  roundStartHeadSha: string | null;
   baseSha: string | null;
 }): string | null {
-  if (isSeededRound(task)) return task.lastReviewedHeadSha;
+  if (isSeededRound(task)) return task.roundStartHeadSha;
   return task.baseSha;
 }
 
@@ -70,7 +75,7 @@ export function roundStartCompareSha(task: {
  */
 export function reviewingGateCompareSha(task: {
   lastAutoReturnReason: string | null;
-  lastReviewedHeadSha: string | null;
+  roundStartHeadSha: string | null;
   lastRateLimitAt: Date | null;
   claimedAt: Date | null;
   baseSha: string | null;

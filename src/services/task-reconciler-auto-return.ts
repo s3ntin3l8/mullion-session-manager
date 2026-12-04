@@ -5,6 +5,8 @@ import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
 import { tasks } from "../db/schema.js";
+import { resolveHostGitStatus } from "./host-git.js";
+import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { recordTaskTransition } from "./task-state.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { reseedTaskIfSessionExited } from "./task-reseed.js";
@@ -43,6 +45,37 @@ import {
 export { DEFAULT_MAX_AUTO_RETURN_ROUNDS, resolveMaxAutoReturnRounds };
 
 /**
+ * The commit a new worker spell starts from (#3807).
+ *
+ * The worktree HEAD is the answer: a human push moves the pull request, not
+ * this directory, and ingest has not moved the worktree either. The porcelain
+ * hash is short; `resolveCommitsPastBase` compares with `startsWith`, so a
+ * short hash still matches the same commit. A caller-supplied head (or the
+ * row's `lastReviewedHeadSha`) is the fallback when the worktree cannot be
+ * read — failing open to "unknown" only when neither is available.
+ */
+async function resolveRoundStartHeadSha(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  supplied: string | null | undefined,
+): Promise<string | null> {
+  const fallback = supplied !== undefined ? supplied : task.lastReviewedHeadSha;
+  if (!task.worktreePath) return fallback;
+  try {
+    const hostId = resolveTaskWorkerHost(app, task);
+    const status = await resolveHostGitStatus(app, hostId, task.worktreePath);
+    const hash = status.ok && status.value.isRepo ? (status.value.status?.hash ?? null) : null;
+    return hash ?? fallback;
+  } catch (err) {
+    app.log.warn(
+      { err, taskId: task.id },
+      "task reconcile: could not read the worktree head to record the round start — the rate-limit check will fail open if no reviewed head is recorded",
+    );
+    return fallback;
+  }
+}
+
+/**
  * Sends a "reviewing" task back to its worker for one automatic round —
  * the mechanism shared by every auto-return trigger (see `AutoReturnReason`
  * above). Callers decide WHETHER a round is affordable
@@ -70,7 +103,7 @@ export { DEFAULT_MAX_AUTO_RETURN_ROUNDS, resolveMaxAutoReturnRounds };
  * session-reconciler.ts's session-death hook flipping it to "failed" with a
  * misleading "session exited" reason that has nothing to do with the real
  * re-seed failure. Rolling `status` back too undoes every write THIS call
- * itself made (status, the round, `lastAutoReturnReason`) — not
+ * itself made (status, the round, `lastAutoReturnReason`, `roundStartHeadSha`) — not
  * `reviewFindings`/`lastReviewVerdict`/the posted PR comment from an
  * earlier, already-committed step, which correctly survive — landing the
  * task back in "reviewing", invisible to the liveness/budget checks that
@@ -147,7 +180,19 @@ export async function autoReturnTask(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
-  opts: { reason: AutoReturnReason; seedPrompt: string; carryApproval?: boolean },
+  opts: {
+    reason: AutoReturnReason;
+    seedPrompt: string;
+    carryApproval?: boolean;
+    /**
+     * The commit this spell starts from. The review-ingest caller passes the
+     * head it just recorded: its in-memory `task.lastReviewedHeadSha` is the
+     * previous spell's, because the ingest write landed before this call.
+     * Omitted, the row's `lastReviewedHeadSha` is that head (CI, PR comment,
+     * conflict — those callers have not just overwritten it).
+     */
+    roundStartHeadSha?: string | null;
+  },
 ): Promise<{ ok: boolean }> {
   // A suggestions round (an approved review's leftover nits) spends nothing:
   // it's not a fix-up the cap is rationing, and it must stay possible even on
@@ -160,6 +205,13 @@ export async function autoReturnTask(
   // worker pushes has never been reviewed.
   const spendsRound = opts.reason !== "suggestions" && opts.reason !== "conflict";
   const roundAfter = task.autoReturnRounds + (spendsRound ? 1 : 0);
+  // #3807 — freeze the head this spell starts from. Ingest and a human-push
+  // re-arm rewrite lastReviewedHeadSha for the same head later, so a read
+  // of that column cannot answer "did this spell add a commit?". The
+  // worktree HEAD is that commit; a caller-supplied head (the review just
+  // covered) is only the fallback when the worktree cannot be read. Null
+  // is a recorded "unknown", not the previous spell's head left in place.
+  const roundStartHeadSha = await resolveRoundStartHeadSha(app, task, opts.roundStartHeadSha);
   const updated = app.db
     .update(tasks)
     .set({
@@ -185,6 +237,7 @@ export async function autoReturnTask(
       // comment (schema.ts) calls this "when did its current spell start";
       // this IS a new spell.
       claimedAt: new Date(),
+      roundStartHeadSha,
       // A suggestions round starts its rapid-exit ledger over, for every
       // caller that seeds one (nits and approved comment batches alike), and
       // keeps its prompt so a rapid exit can re-seed the same text. The
@@ -254,6 +307,7 @@ export async function autoReturnTask(
         // must not have moved either. Same "roll back together" reasoning
         // as every other field in this write.
         claimedAt: task.claimedAt,
+        roundStartHeadSha: task.roundStartHeadSha,
         // The suggestions rapid-exit ledger rolls back with the round: a
         // round that never started leaves no ledger behind.
         ...(opts.reason === "suggestions"

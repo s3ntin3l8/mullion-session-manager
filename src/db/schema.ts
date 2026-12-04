@@ -1391,6 +1391,18 @@ export const tasks = sqliteTable(
     // is self-correcting (the very next ingest overwrites it), not a signal
     // that needs resetting on every resume path.
     lastReviewedHeadSha: text("last_reviewed_head_sha"),
+    // #3807 — the commit the current worker spell was seeded against. Written
+    // by autoReturnTask when the round is seeded, and not by ingest, the
+    // inconclusive flag, or a human-push re-arm: those rewrite
+    // lastReviewedHeadSha (the head a review covered, or a later push), so
+    // that column is not a round-start baseline on the reading side. A
+    // rate-limited round's "did this spell add a commit?" check compares the
+    // worktree to this, not to lastReviewedHeadSha. Null on a seeded round
+    // means the head was not recorded; callers fail open rather than guess
+    // baseSha. A first attempt does not read it (it compares to baseSha).
+    // Rolled back with the rest of a failed re-seed. Not surfaced: the board
+    // has no use for it, same posture as a column the route does not select.
+    roundStartHeadSha: text("round_start_head_sha"),
     // #757 — the newest GitHub PR review comment (from an unresolved thread,
     // excluding Mullion's own review bot) already acted on by an auto-return
     // round. Prevents re-triggering a round for a comment already answered:

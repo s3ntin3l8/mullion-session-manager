@@ -476,17 +476,23 @@ Two extra conditions close real gaps a plain "finished" signal left open:
   turn ended in a rate limit, not a stamp left by an earlier round — the
   gate compares the worktree HEAD with that commit instead of `baseSha`.
   A re-seeded round (`lastAutoReturnReason` of `review`, `ci`,
-  `suggestions`, `pr-comment` or `conflict`) uses `lastReviewedHeadSha`,
-  the head it was seeded against; a first attempt uses `baseSha`. A
-  previous round's commit is not progress, so a round that added nothing
-  fails with the rate-limit reason once grace has elapsed rather than
-  advancing — including a suggestions round, which must not complete on
-  the approval it carried. The comparison reads the worktree, never the
-  pull request head, so a human push that only moved the PR is not the
-  worker's. An unreadable worktree still fails open. A re-seeded round
-  with no recorded `lastReviewedHeadSha` falls back to `baseSha` for the
-  same reason — guessing would either fail a worker that may have
-  committed or treat the previous commit as progress.
+  `suggestions`, `pr-comment` or `conflict`) uses `roundStartHeadSha`,
+  the head `autoReturnTask` froze when it seeded the spell. It does not
+  use `lastReviewedHeadSha`: ingest, the inconclusive flag and a
+  human-push re-arm rewrite that column for the head a review covered or
+  a later push, so a committed round whose review was first ingested as
+  inconclusive would compare HEAD to itself and look empty, and a
+  human-push head written there would make an empty round look ahead.
+  A first attempt uses `baseSha`. A previous round's commit is not
+  progress, so a round that added nothing fails with the rate-limit
+  reason once grace has elapsed rather than advancing — including a
+  suggestions round, which must not complete on the approval it carried.
+  The comparison reads the worktree, never the pull request head, so a
+  human push that only moved the PR is not the worker's. An unreadable
+  worktree still fails open. A re-seeded round with no recorded
+  `roundStartHeadSha` falls back to `baseSha` for the same reason —
+  guessing would either fail a worker that may have committed or treat
+  the previous commit as progress.
 
   **Runs for every host now, not just the local one (`#1100`).** Before
   `#1100`, the check fell back to "advance anyway" unconditionally for every
@@ -1137,8 +1143,9 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `reviewFindingsIngestedSessionId` still equals `reviewSessionId`, which is
   exactly what the auto-approve gate reads — so the task proceeds to the CI /
   auto-approve gates on the carried verdict. A suggestions round whose turn
-  ended in a rate limit (`#3807`) and whose worktree head did not move since
-  the round started does not take that transition: it stays in `in_progress`
+  ended in a rate limit (`#3807`) and whose worktree head did not move past
+  `roundStartHeadSha` (the head the spell was seeded against, not
+  `lastReviewedHeadSha`) does not take that transition: it stays in `in_progress`
   (parked until a known reset, otherwise until grace elapses and the gate
   fails it with the rate-limit reason). The
   signal is the rate limit, not elapsed time — the 60 s rapid-exit guard does
@@ -3171,11 +3178,14 @@ advances.
 
 If a rate-limited round still reaches `reviewing`, an auto-return is
 suppressed only when that round added no commits since it started — the
-same worktree comparison, not the stamp alone. A worker that committed and
-whose turn then ended in a rate limit advances, and a changes-requested
-review of that head auto-returns exactly as today; the stamp-vs-`reviewingAt`
-test by itself also matches that round and would leave it in `reviewing`
-with ingested findings, no auto-return and no reason for a human.
+same worktree comparison against `roundStartHeadSha`, not the stamp and
+not `lastReviewedHeadSha`. A later ingest of the same head (an inconclusive
+pass that records the worker's commit, then late findings) must not make
+that committed round look empty. A worker that committed and whose turn
+then ended in a rate limit advances, and a changes-requested review of
+that head auto-returns exactly as today; the stamp-vs-`reviewingAt` test
+by itself also matches that round and would leave it in `reviewing` with
+ingested findings, no auto-return and no reason for a human.
 `detectReviewStall` skips the same empty round, so it is not labelled
 `no-progress`. A stamp after `reviewingAt` is the review agent's, written
 to the same column, and does not suppress anything. A live `api_error` /

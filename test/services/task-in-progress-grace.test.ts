@@ -66,6 +66,7 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
       .set({
         lastAutoReturnReason: reason,
         lastReviewedHeadSha: REVIEWED,
+        roundStartHeadSha: REVIEWED,
         lastRateLimitAt: opts?.rateLimitAt ?? new Date(),
         autoReturnRounds: 1,
       })
@@ -212,7 +213,7 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     expect(
       reviewingGateCompareSha({
         lastAutoReturnReason: "review",
-        lastReviewedHeadSha: null,
+        roundStartHeadSha: null,
         lastRateLimitAt: new Date(),
         claimedAt: new Date(Date.now() - 1000),
         baseSha: "abc",
@@ -226,14 +227,14 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
       expect(
         roundStartCompareSha({
           lastAutoReturnReason: reason,
-          lastReviewedHeadSha: REVIEWED,
+          roundStartHeadSha: REVIEWED,
           baseSha: "abc",
         }),
       ).toBe(REVIEWED);
       expect(
         reviewingGateCompareSha({
           lastAutoReturnReason: reason,
-          lastReviewedHeadSha: REVIEWED,
+          roundStartHeadSha: REVIEWED,
           lastRateLimitAt: new Date(),
           claimedAt: new Date(Date.now() - 1000),
           baseSha: "abc",

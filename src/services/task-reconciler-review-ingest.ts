@@ -824,6 +824,9 @@ async function ingestReviewOutcome(
     await autoReturnTask(app, task, project, {
       reason: "suggestions",
       seedPrompt: suggestionsPrompt,
+      // The row still carries the previous spell's head: this ingest already
+      // wrote the head the worker is about to build on.
+      roundStartHeadSha: reviewedHeadSha ?? task.lastReviewedHeadSha,
     });
     return;
   }
@@ -861,7 +864,14 @@ async function ingestReviewOutcome(
         )
       : undefined,
   });
-  await autoReturnTask(app, task, project, { reason: "review", seedPrompt: prompt });
+  await autoReturnTask(app, task, project, {
+    reason: "review",
+    seedPrompt: prompt,
+    // Same as the suggestions return above: the in-memory row's
+    // lastReviewedHeadSha is the head this spell started from, not the head
+    // the worker is being sent back to.
+    roundStartHeadSha: reviewedHeadSha ?? task.lastReviewedHeadSha,
+  });
 }
 
 /**
