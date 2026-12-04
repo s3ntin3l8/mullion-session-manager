@@ -68,8 +68,10 @@ export async function parkRateLimitedTask(
   const row = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
   if (!row) return false;
 
-  const { reset, failure } = await readSessionRateLimitReset(app, row);
-  const message = failure?.message ?? task.rateLimitMessage;
+  const { reset, failure, resetFailure } = await readSessionRateLimitReset(app, row);
+  // Quote the event that stated the reset when one did: a newer reset-less
+  // soft-limit signal must not replace the text that explains the park.
+  const message = (resetFailure ?? failure)?.message ?? task.rateLimitMessage;
   if (reset === null) return false;
 
   if (row.status === "active") {

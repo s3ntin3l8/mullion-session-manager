@@ -460,6 +460,36 @@ seconds). `mapClaudeCodeStopFailure` maps `error === "rate_limit"` to
 absent); `parseClaudeCodeResetTime` (`src/services/claude-reset-time.ts`)
 parses the prose reset time and IANA timezone into a `Date`.
 
+`readRateLimitReset` (`src/services/rate-limit-reset.ts`) reads those persisted
+payloads through `recentStopFailures`: when `error` is a classification token
+(`"rate_limit"`) it uses the human `errorDetails` text, so the reset parsers see
+`"You've hit your 5-hour limit · resets 1:40pm (Europe/Berlin)"` rather than
+the literal `"rate_limit"`. Codex's synthesized event and agy keep their
+sentence in `error`, so the fallback is unchanged.
+
+**The soft usage limit fires no hook (issue #3806).** While a short grace
+allowance remains, Claude Code injects this sentence into the conversation as
+a user turn:
+
+```
+Usage limit reached; a short grace allowance remains, then this turn is cut off without warning.
+```
+
+No `StopFailure` arrives for it, so the session's error state and
+`lastRateLimitAt` would stay untouched. `detectClaudeUsageLimits`
+(`src/services/claude-usage-limit.ts`) reads a bounded tail of the session's
+own transcript on the reconcile timer, matches that exact sentence in a user
+turn, and emits a synthesized `stop_failure` with `error`, `errorDetails` and
+`errorType: "rate_limit"`. That records `lastRateLimitAt` so the normal grace
+window applies. The sentence states no reset, so the task is never parked on
+it — only the hard-limit `StopFailure` above supplies a park time. The sweep
+touches only sessions whose adapter reports the `claude-code` transcript
+format, dedupes the matched line exactly like the Codex sweep dedupes its
+`turn_id`, and never latches `hooksProven` from its own synthesized event.
+Like the Codex rollout sweep it only sees sessions live in this process's
+`PtyManager`; the hard-limit read is central `session_events`, so a remote-host
+Claude worker still gets the hard-limit park but not the soft-triggered grace.
+
 **The `--bare` caveat:** Claude Code's `--bare` flag ("Minimal mode: skip
 hooks, LSP, plugin credentials") disables every integration described above.
 If a user-authored launcher command includes `--bare` — e.g.

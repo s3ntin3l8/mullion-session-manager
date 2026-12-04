@@ -32,6 +32,7 @@ import {
   recheckAdoptedHookTokens,
   type RecheckAdoptedHookTokensResult,
 } from "../services/hook-token-adopt.js";
+import { detectClaudeUsageLimits } from "../services/claude-usage-limit.js";
 import { detectCodexRateLimits } from "../services/codex-rate-limit.js";
 import { reconcileTasks } from "../services/task-reconciler.js";
 import { fitsSunPath, maxSunPathBytes } from "../cli/sun-path.mjs";
@@ -876,6 +877,13 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
       // each read is a bounded tail read of one file.
       detectCodexRateLimits(app).catch((err) => {
         app.log.error({ err }, "codex rate-limit sweep failed");
+      });
+      // Issue #3806 — Claude Code's SOFT usage limit fires no hook at all; the
+      // sentence is injected into the transcript as a user turn. Same timer,
+      // same bounded-tail read as the Codex sweep, and it only ever touches a
+      // Claude Code session's own transcript.
+      detectClaudeUsageLimits(app).catch((err) => {
+        app.log.error({ err }, "claude usage-limit sweep failed");
       });
       if (!sessionReconcileRunning) {
         sessionReconcileRunning = true;

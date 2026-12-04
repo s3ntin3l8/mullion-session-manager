@@ -387,6 +387,8 @@ describe("parkRateLimitedTask (#2940)", () => {
       hostId?: string | null;
       error?: string;
       planReset: Date | null;
+      /** Seed an older event that stated a reset which has already passed. */
+      olderExpiredReset?: boolean;
     }) {
       const ctx = await setup("unused");
       // The cap tests above leave a cap of 0 in the shared database: inherit
@@ -408,11 +410,28 @@ describe("parkRateLimitedTask (#2940)", () => {
         .where(eq(sessions.id, ctx.session.id))
         .run();
       vi.spyOn(githubSync, "syncTaskTransition").mockResolvedValue(undefined);
+      if (opts.olderExpiredReset) {
+        // An older event that stated a reset which has already passed. The
+        // quota row below is newer, so `expired` must describe that row, not
+        // this one, or the MiniMax plan read is never asked (#3806 review).
+        ctx.app.db
+          .insert(sessionEvents)
+          .values({
+            sessionId: ctx.session.id,
+            seq: 1,
+            kind: "stop_failure",
+            ts: Date.now() - 3 * 3_600_000,
+            payload: JSON.stringify({
+              error: "RESOURCE_EXHAUSTED (code 429): Individual quota. Resets in 1h.",
+            }),
+          })
+          .run();
+      }
       ctx.app.db
         .insert(sessionEvents)
         .values({
           sessionId: ctx.session.id,
-          seq: 1,
+          seq: opts.olderExpiredReset ? 2 : 1,
           kind: "stop_failure",
           ts: Date.now(),
           payload: JSON.stringify({ error: opts.error ?? MCODE_QUOTA }),
@@ -439,6 +458,19 @@ describe("parkRateLimitedTask (#2940)", () => {
       expect(row.rateLimitUntil?.getTime()).toBe(Math.floor(planReset.getTime() / 1000) * 1000);
       expect(row.rateLimitMessage).toBe(MCODE_QUOTA);
       expect(sessionStatus()).toBe("killed");
+      await app.close();
+    });
+
+    it("still asks the plan when an older expired reset sits behind the quota", async () => {
+      const planReset = new Date(Date.now() + 2 * 3600_000);
+      const { app, projectId, session, task, load, read } = await minimaxSetup({
+        planReset,
+        olderExpiredReset: true,
+      });
+      expect(await parkRateLimitedTask(app, task, session.id, projectId)).toBe(true);
+      // The older reset's expiry must not skip the plan read.
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(load().rateLimitUntil?.getTime()).toBe(Math.floor(planReset.getTime() / 1000) * 1000);
       await app.close();
     });
 
