@@ -49,6 +49,34 @@ function warmUp(page) {
       }
       return projects.length > 0;
     }, "the GitHub poller's first pass");
+    // A session's Working/Idle chip turns Idle once it has printed nothing for
+    // notifications.idleThresholdSeconds of real time (30 s; the frozen clock
+    // does not cover it), so a shot taken right after the demo starts shows
+    // chips that a later shot would not. With "workers" the scenes no longer
+    // render at a fixed time after the start: wait until no session's state
+    // has changed for longer than the threshold, after which only a scene that
+    // makes a session print (serial ones) changes them.
+    const { notifications } = await waitUntil(
+      async () => (await api("/api/settings")).json(),
+      "the demo's settings",
+    );
+    const quietMs = (notifications.idleThresholdSeconds + 5) * 1000;
+    let last;
+    let since = Date.now();
+    await waitUntil(
+      async () => {
+        const sessions = await (await api("/api/sessions")).json();
+        const state = JSON.stringify(sessions.map((s) => [s.id, s.activity]));
+        if (state !== last) {
+          last = state;
+          since = Date.now();
+          return false;
+        }
+        return Date.now() - since >= quietMs;
+      },
+      "the sessions' Working/Idle state to settle",
+      quietMs + 120_000,
+    );
   })();
   return warmed;
 }
@@ -119,28 +147,73 @@ export async function beforeScene({ context, page, scene, cfg }) {
     );
   }
   const demoUrl = cfg.demo.url;
-  // Writes land now, and the layout the last scene saved (an open pane, say) is
-  // stored server-side, so every scene after it would start from that instead of
-  // a fresh workspace. Deleting the workspaces and reading the list back
-  // re-seeds the one default row with no layout, which is what a first load
-  // looks like. Session state is not reset: opening a session in `dashboard`
-  // clears its attention, so the bell's count differs between a lone run and a
-  // full one. The scenes that follow `dashboard` and are baselines hide the
-  // bell's count badge and the phone picker's unread pill (`emphasis.css` in
-  // scenes.json) instead. `session-list` and `terminal` still show live state
-  // (the Working/Idle chips depend on which held sessions earlier scenes
-  // released), so their baselines only match a full run, not a lone ROUTES run.
+  // The layout a scene saves (an open pane, say) is stored server-side in its
+  // workspace, so a scene reusing another's workspace would start from that
+  // instead of a fresh one. A serial scene renders alone (visual-kit "workers"),
+  // so it resets them all as before: deleting the workspaces and reading the
+  // list back re-seeds the one default row with no layout, which is what a first
+  // load looks like (and drops the workspaces the parallel scenes created). A
+  // parallel scene renders beside others and gets a workspace of its own
+  // instead, which its page is the only one to see.
+  if (scene.serial) await resetWorkspaces(context, demoUrl);
+  else await ownWorkspace(context, demoUrl);
+  // The disk banner would sit over every shot, and it reads the host's real
+  // free space: a "Critical disk space" banner (which cannot be dismissed) came
+  // and went between two captures on a nearly full disk. The page is told every
+  // filesystem is fine; the numbers stay real.
+  await context.route(
+    (url) => url.pathname === "/api/system-stats",
+    async (route) => {
+      const response = await route.fetch();
+      const stats = await response.json();
+      for (const filesystem of stats.filesystems ?? []) filesystem.severity = "normal";
+      return route.fulfill({ response, json: stats });
+    },
+  );
+  await context.addInitScript(normalizeRunDependentText);
+}
+
+// The default workspace's name (src/services/workspaces-store.ts) and the key
+// the dashboard keeps the active workspace under (frontend/src/lib/persistedState.ts).
+// Neither can drift silently: a renamed default shows up in every shot's
+// workspace switcher, and the page's list holds only the scene's workspace, so
+// the dashboard picks it even without the key.
+const DEFAULT_WORKSPACE_NAME = "Default";
+const ACTIVE_WORKSPACE_KEY = "crs.activeWorkspaceId";
+
+async function resetWorkspaces(context, demoUrl) {
   const workspaces = await (await context.request.get(`${demoUrl}/api/workspaces`)).json();
   for (const workspace of workspaces) {
     await context.request.delete(`${demoUrl}/api/workspaces/${workspace.id}`);
   }
   await context.request.get(`${demoUrl}/api/workspaces`);
-  // The low-disk banner would sit over every shot. The browser clock is frozen
-  // by scenes.json `clock`, so Date.now() here is the same instant the app sees.
-  await context.addInitScript(() => {
-    globalThis.localStorage.setItem("mullion:storage-warning-dismissed-at", String(Date.now()));
+}
+
+/**
+ * Creates a fresh workspace named like the default one, makes it the page's
+ * active workspace, and answers the page's workspace list with that row only,
+ * so neither the workspace switcher nor the layout shows another scene's.
+ */
+async function ownWorkspace(context, demoUrl) {
+  const created = await context.request.post(`${demoUrl}/api/workspaces`, {
+    data: { name: DEFAULT_WORKSPACE_NAME },
   });
-  await context.addInitScript(normalizeRunDependentText);
+  if (!created.ok())
+    throw new Error(`could not create the scene's workspace: HTTP ${created.status()}`);
+  const { id } = await created.json();
+  await context.route(
+    (url) => url.pathname === "/api/workspaces",
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const workspaces = await response.json();
+      return route.fulfill({ response, json: workspaces.filter((w) => w.id === id) });
+    },
+  );
+  await context.addInitScript(
+    ([key, value]) => globalThis.localStorage.setItem(key, value),
+    [ACTIVE_WORKSPACE_KEY, String(id)],
+  );
 }
 
 /**

@@ -144,10 +144,17 @@ These scheduled and on-demand workflows keep the images current without a local 
 - **Expected changes:** put `<!-- visual-expect: scene-a, scene-b -->` (scene names from `visual/scenes.json`) in the
   pull request description or in the issue it closes. The visual-check comment then sorts the changed scenes into
   expected, unexpected and expected-but-unchanged; an unexpected change needs a reason in the pull request or a fix.
-- **Base cache:** every push to `main` renders that commit as the base and caches it (the run also renders it as the
-  head, so it costs two renders), and a pull request whose merge base is cached renders only its own side. Scenes
-  render one at a time: `beforeScene` resets the demo's workspaces for every scene, so they cannot share the demo
-  (s3ntin3l8/mullion-session-manager#3759).
+- **Base cache:** every push to `main` renders that commit once and caches it as the base, and a pull request whose
+  merge base is cached renders only its own side.
+- **Parallel scenes:** `"workers": 3` in `visual/scenes.json` renders three shots at once against the one demo. Each
+  parallel scene gets a workspace of its own (`beforeScene` creates it and answers the page's workspace list with it
+  alone). A scene whose steps make a session print or clear its attention (opening or releasing a session), or whose
+  shot shows what those change (the bell, the notifications, the session list's chips), is `"serial": true`: serial
+  scenes render afterwards, one at a time in file order, and reset the workspaces as before. A new scene that opens a
+  session needs `serial`, and so does a scene that shows what a serial scene changes (it must stay after its writer).
+  `make visual-check REPEAT=2` proves only that the timing is stable: both captures share one order, so it cannot
+  catch a reader left out of `serial`. For that, render once as committed, set `"workers": 1` in `visual/scenes.json`
+  (there is no command-line switch for it), render again, compare the two, and revert.
 - **`/update-baselines`**: comment it on a pull request (write access, branch in this repository) and CI regenerates
   `visual/baselines/` and pushes one commit of the images that really changed to that branch, then replies with the list.
   Forks, closed PRs and commenters without write access are refused with a reply. Two ordinary outcomes also
