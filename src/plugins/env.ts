@@ -777,6 +777,30 @@ export const schema = {
       type: "string",
       default: "",
     },
+    // Use an Android SDK already installed on this host when DEVICE_ADB_PATH
+    // is empty (src/services/android-sdk-detect.ts): at boot, with the device
+    // panel on, the first of ANDROID_HOME, ANDROID_SDK_ROOT,
+    // ~/Library/Android/sdk (macOS) and ~/Android/Sdk (Linux) holding an
+    // executable platform-tools/adb fills the EMPTY DEVICE_* paths above from
+    // that SDK. An explicit value always wins. Off means "only what is
+    // configured", the pre-detection behaviour.
+    DEVICE_ANDROID_AUTODETECT: {
+      type: "boolean",
+      default: true,
+    },
+    // The Android SDK's own conventional variables, read here only as
+    // detection inputs for DEVICE_ANDROID_AUTODETECT (never as a substitute for
+    // DEVICE_ANDROID_SDK_ROOT). Generic names user tools read, so they pass
+    // through to sessions (SESSION_ENV_PASSTHROUGH_KEYS) instead of being
+    // stripped like Mullion's own keys.
+    ANDROID_HOME: {
+      type: "string",
+      default: "",
+    },
+    ANDROID_SDK_ROOT: {
+      type: "string",
+      default: "",
+    },
     // scrcpy stream tuning (src/services/device-manager.ts's
     // startScrcpySession). The emulator has no hardware H.264 encoder, so
     // every frame is encoded in software on the same guest vCPUs that render
@@ -1143,6 +1167,9 @@ declare module "fastify" {
       DEVICE_AVDMANAGER_PATH: string;
       DEVICE_SDKMANAGER_PATH: string;
       DEVICE_ANDROID_SDK_ROOT: string;
+      DEVICE_ANDROID_AUTODETECT: boolean;
+      ANDROID_HOME: string;
+      ANDROID_SDK_ROOT: string;
       DEVICE_DISCOVERY_ENABLED: boolean;
       MULLION_SOCKET_PATH: string;
       MULLION_SSH_AUTH_SOCK: string;

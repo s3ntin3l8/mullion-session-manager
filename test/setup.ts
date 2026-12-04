@@ -121,6 +121,10 @@ for (const key of Object.keys(schema.properties)) {
 // An empty DEVICE_ADB_PATH means "Android not configured" (#3436); suites that
 // enable the device panel expect the Android kinds, and spawn is always mocked.
 process.env.DEVICE_ADB_PATH = "/usr/bin/adb";
+// Android SDK detection reads the real home dir (~/Android/Sdk, ~/Library/
+// Android/sdk): off by default so a developer's own SDK never decides a test.
+// ANDROID_HOME/ANDROID_SDK_ROOT are schema keys, so the loop above removed them.
+process.env.DEVICE_ANDROID_AUTODETECT = "false";
 // ...and the per-session injections that are NOT schema keys (the hook
 // socket/token, MULLION_SESSION_ID, MULLION_WORKTREES_IN_DOT_WT, ...). A suite
 // run from inside a Mullion-hosted session inherits all of them, and a test

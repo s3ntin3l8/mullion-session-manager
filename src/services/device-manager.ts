@@ -139,6 +139,14 @@ export function unsupportedKindMessage(
 export const ANDROID_NOT_CONFIGURED_MESSAGE =
   "Android devices are not configured (set DEVICE_ADB_PATH).";
 
+/** The scrcpy-server to push: the configured path, else the resolver's
+ * (the plugin's on-demand download), else a refusal naming the setting. */
+async function scrcpyServerPathFor(opts: DeviceManagerOptions): Promise<string> {
+  if (opts.scrcpyServerPath) return opts.scrcpyServerPath;
+  if (opts.resolveScrcpyServerPath) return opts.resolveScrcpyServerPath();
+  throw new Error("DEVICE_SCRCPY_SERVER_PATH is not configured");
+}
+
 /** Whether the device panel does ANYTHING on `platform`. */
 export function isDevicePanelSupported(platform: NodeJS.Platform = process.platform): boolean {
   return deviceCapabilities(platform).size > 0;
@@ -165,6 +173,12 @@ export interface DeviceManagerOptions {
   adbServerPort: number;
   emulatorPath: string;
   scrcpyServerPath: string;
+  /** Supplies a scrcpy-server when `scrcpyServerPath` is empty: the plugin
+   * wires the pinned, checksummed download (services/scrcpy-server-fetch.ts),
+   * called on the first stream start rather than at boot. A rejection is the
+   * device start error as is, so it should name the manual fix. Absent (tests,
+   * and any caller that has decided) keeps the old "not configured" refusal. */
+  resolveScrcpyServerPath?: () => Promise<string>;
   /** scrcpy stream tuning — see env.ts's DEVICE_VIDEO_* comments. Optional
    * so a caller that doesn't care (tests) gets the same defaults as the env
    * schema. `0` means native size / uncapped fps. */
@@ -911,10 +925,9 @@ export class Device {
   private async startScrcpySession(adb: Adb): Promise<void> {
     // An unset DEVICE_SCRCPY_SERVER_PATH ("" = not configured) must fail as
     // an ordinary rejected spawn — `createReadStream("")` instead surfaces
-    // its ENOENT as an uncaught exception outside this promise chain.
-    if (!this.manager.scrcpyServerPath) {
-      throw new Error("DEVICE_SCRCPY_SERVER_PATH is not configured");
-    }
+    // its ENOENT as an uncaught exception outside this promise chain — unless
+    // the manager can fetch one (resolveScrcpyServerPath).
+    const serverPath = await scrcpyServerPathFor(this.manager);
     // createReadStream opens lazily, on a later turn. Nothing in this
     // function used to listen for its 'error', and AdbScrcpyClient.pushServer
     // (or a test mock of it) may never consume the stream — so a path that
@@ -923,7 +936,6 @@ export class Device {
     // uncaught 'error' event outside this promise. Wait for the open here.
     // The listener stays attached: an 'error' with no listener is thrown,
     // and a no-op after the open settles does not swallow other listeners.
-    const serverPath = this.manager.scrcpyServerPath;
     const nodeStream = createReadStream(serverPath);
     let opened = false;
     const openedOrFailed = new Promise<void>((resolve, reject) => {

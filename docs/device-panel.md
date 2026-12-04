@@ -11,8 +11,9 @@ can for the web via `mullion browser`.
 Gated by `DEVICE_ENABLED=true` (default off) — this needs real host
 provisioning most deployments won't have: `/dev/kvm` passthrough, an
 installed Android SDK emulator + system image, and the `scrcpy-server`
-binary (its path configured via `DEVICE_SCRCPY_SERVER_PATH`, empty by
-default — see [`configuration.md`](configuration.md)). See the
+binary (its path configured via `DEVICE_SCRCPY_SERVER_PATH`; when that is
+empty Mullion downloads the pinned release on first use — see
+[`configuration.md`](configuration.md)). See the
 `ansible-playbooks` repo's `lxc-kvm`/`android-sdk` roles. `DEVICE_ADB_SERVER_PORT`
 (default `5037`, adb's own universal default) is the TCP port the local adb
 server listens on — only worth changing if something else on the host
@@ -81,19 +82,43 @@ not listed. The `/api/devices` reads and the teardown routes (`POST
 /api/devices/:id/stop`, `DELETE /api/devices/:id`) stay open on purpose — an
 operator must be able to stop a device even where the panel cannot create one.
 
-On macOS the emulator binary is `~/Library/Android/sdk/emulator/emulator`
-(not on `PATH` by default) — set `DEVICE_EMULATOR_PATH` to it. Creating an AVD
-or installing a system image additionally needs the SDK's command-line tools
-(`avdmanager`, `sdkmanager`); without them those routes report so and existing
-AVDs still run.
+### An installed Android SDK (macOS with Android Studio)
+
+A Mac with Android Studio needs **no `DEVICE_*` Android lines** — just
+`DEVICE_ENABLED=true`. With `DEVICE_ADB_PATH` empty and
+`DEVICE_ANDROID_AUTODETECT` on (the default), Mullion looks at boot for an
+installed SDK, in this order: `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`,
+`~/Library/Android/sdk` (where Android Studio installs it on macOS) and
+`~/Android/Sdk` (Linux). The first one with an executable
+`platform-tools/adb` wins, and every **empty** path that exists in it is filled
+in: `DEVICE_ADB_PATH`, `DEVICE_EMULATOR_PATH` (`emulator/emulator`),
+`DEVICE_AVDMANAGER_PATH` and `DEVICE_SDKMANAGER_PATH`
+(`cmdline-tools/latest/bin/`) and `DEVICE_ANDROID_SDK_ROOT`. A value you set
+always wins, and the log says what was filled
+(`android sdk detected at <root>`). No SDK found leaves the host as it was:
+iOS-only, below. Detection is skipped on Windows. Creating an AVD or installing
+a system image needs the SDK's command-line tools (Android Studio → SDK
+Manager → "Android SDK Command-line Tools"); without them those routes report
+so and existing AVDs still run.
+
+The `scrcpy-server` binary is not part of the SDK. With
+`DEVICE_SCRCPY_SERVER_PATH` empty, the first Android stream start downloads
+scrcpy v3.3.3's `scrcpy-server-v3.3.3` release asset from GitHub — the
+protocol version `@yume-chan/adb-scrcpy` speaks — into
+`<SESSIONS_DIR>/scrcpy-server`. It is pinned by a sha256 in the code (a
+mismatch is refused), written atomically and reused afterwards; concurrent
+starts share one download, and nothing is fetched at boot, so an offline boot
+is not blocked. A failed download is that device's start error, naming
+`DEVICE_SCRCPY_SERVER_PATH` as the manual fix.
 
 ### iOS-only hosts (no Android SDK)
 
-An empty `DEVICE_ADB_PATH` means "Android is not configured" (#3436). Mullion
+An empty `DEVICE_ADB_PATH` that SDK detection (above) could not fill means
+"Android is not configured" (#3436). Mullion
 then starts no adb server, `features.deviceKinds` omits `physical` and
 `emulator`, `features.devicePlatforms` lists only `ios` (when the iOS Simulator
 is available) and any Android create/start answers "Android devices are not
-configured (set `DEVICE_ADB_PATH`)". A Mac with Xcode and no Android SDK can
+configured", naming where detection looked and `DEVICE_ADB_PATH`. A Mac with Xcode and no Android SDK can
 therefore enable just the simulator with `DEVICE_ENABLED=true`,
 `DEVICE_IOS_ENABLED=true` and `DEVICE_IDB_COMPANION_PATH`. A failing
 `adb start-server` (bad path, missing binary) is logged and never stops the

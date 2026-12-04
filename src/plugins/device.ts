@@ -18,6 +18,12 @@ import {
   resolveDeviceEmulatorLaunch,
 } from "../services/runtime-config.js";
 import { DEFAULT_SETTINGS, getStoredSettings } from "../services/settings.js";
+import {
+  androidSdkNotFoundReason,
+  applyAndroidSdkDetection,
+  type AndroidSdkDetection,
+} from "../services/android-sdk-detect.js";
+import { ensureScrcpyServer, scrcpyServerDownloadError } from "../services/scrcpy-server-fetch.js";
 
 // Decorates app.device with the emulator/adb-scrcpy manager (see
 // src/services/device-manager.ts). Modeled on src/plugins/browser.ts:
@@ -66,6 +72,12 @@ export const devicePlugin = fp(async (app: FastifyInstance) => {
   // and the reason a test can exercise the gate on any host by stubbing
   // process.platform (see test/services/scope.test.ts's own darwin case).
   const platform = process.platform;
+  // Before ANY DEVICE_* path is read: an installed Android SDK fills the empty
+  // ones in app.config (DEVICE_ANDROID_AUTODETECT), so everything below — and
+  // every route that reads app.config later — sees detected values exactly as
+  // it would configured ones. An explicit value is never overwritten.
+  const androidSdkDetection = applyAndroidSdkDetection(app, { platform });
+  app.decorate("androidSdkDetection", androidSdkDetection);
   const panelSupported = isDevicePanelSupported(platform);
   const capabilities = deviceCapabilities(platform);
   // Per-kind (issue #1854): physical devices work wherever the panel does at
@@ -93,7 +105,7 @@ export const devicePlugin = fp(async (app: FastifyInstance) => {
   const emulatorUnavailableMessage = !emulatorSupported
     ? unsupportedKindMessage("emulator", platform)
     : panelEnabled && !androidConfigured
-      ? ANDROID_NOT_CONFIGURED_MESSAGE
+      ? (androidSdkNotFoundReason(androidSdkDetection) ?? ANDROID_NOT_CONFIGURED_MESSAGE)
       : panelUnavailableMessage;
   if (!panelSupported) {
     app.log.info({ platform }, "[device] the device panel is not supported on this platform");
@@ -147,6 +159,13 @@ export const devicePlugin = fp(async (app: FastifyInstance) => {
     adbServerPort: app.config.DEVICE_ADB_SERVER_PORT,
     emulatorPath: app.config.DEVICE_EMULATOR_PATH,
     scrcpyServerPath: app.config.DEVICE_SCRCPY_SERVER_PATH,
+    // No configured scrcpy-server: fetch the pinned release into the
+    // configured sessions dir (not `sessionsDirs.current`, which may be a
+    // sun_path fallback under /tmp) on the first stream start.
+    resolveScrcpyServerPath: () =>
+      ensureScrcpyServer(app.config.SESSIONS_DIR).catch((err: unknown) => {
+        throw scrcpyServerDownloadError(err);
+      }),
     idbCompanionPath: app.config.DEVICE_IDB_COMPANION_PATH || undefined,
     videoMaxSize: app.config.DEVICE_VIDEO_MAX_SIZE,
     videoMaxFps: app.config.DEVICE_VIDEO_MAX_FPS,
@@ -260,6 +279,10 @@ declare module "fastify" {
     /** DEVICE_ENABLED AND emulator support — what the emulator/AVD routes gate on. */
     deviceEmulatorEnabled: boolean;
     deviceEmulatorUnavailableMessage: string;
+    /** What the boot-time Android SDK detection looked at and found
+     * (services/android-sdk-detect.ts); its `searched` list is empty when
+     * detection did not run. Feeds `androidSdkNotFoundReason`. */
+    androidSdkDetection: AndroidSdkDetection;
     /** The device kinds this platform supports (reported via /api/server-info). */
     deviceKinds: DeviceKind[];
   }
