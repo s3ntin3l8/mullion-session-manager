@@ -53,8 +53,8 @@ function cliGitEnv() {
 // `-c gc.auto=0` — issue #1851. The source of truth is
 // src/services/git-env.ts's GIT_NO_AUTO_GC; this file is copied into dist/
 // verbatim and cannot import that TypeScript module (see cliGitEnv's comment
-// above for the same constraint). test/cli/core.test.ts and
-// test/git-env-guard.test.ts fail if the copies drift.
+// above for the same constraint). test/git-env-guard.test.ts fails if the
+// copies drift.
 //
 // git asks "while I'm here, should I tidy up this repo?" after some porcelain
 // commands, and the background gc it can start can delete a loose object a

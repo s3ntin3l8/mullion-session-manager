@@ -5,7 +5,7 @@ import type * as ChildProcess from "node:child_process";
 import { pinnedPath } from "../helpers/pinned-path.js";
 
 // Integration test for the actual mullion.mjs subprocess entry point — the
-// thin spawned shim that core.test.ts/client.test.ts can't reach (those
+// thin spawned shim that core*.test.ts/client.test.ts can't reach (those
 // exercise the imported, coverage-counted core.mjs/client.mjs directly). A
 // real `node mullion.mjs` child process stands in for what a user/agent
 // actually invokes, against a real buildApp() control socket in this same
