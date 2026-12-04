@@ -31,23 +31,22 @@ const remoteEvent = (sessionId: number, seq: number): NotificationEvent =>
     payload: { phase: "done" },
   }) as NotificationEvent;
 
-describe("attachLocalEventsSocket with includeRemote (#2125)", () => {
-  async function setup() {
-    const app = await buildTestApp();
-    await app.ready();
-    const projectId = Number(
-      app.db.insert(projects).values({ name: "p", cwd: "/tmp/p" }).run().lastInsertRowid,
+/** A ready app with one project; `add(hostId)` inserts a session on that host. */
+async function setup() {
+  const app = await buildTestApp();
+  await app.ready();
+  const projectId = Number(
+    app.db.insert(projects).values({ name: "p", cwd: "/tmp/p" }).run().lastInsertRowid,
+  );
+  const add = (hostId = "remote-1") =>
+    Number(
+      app.db.insert(sessions).values({ projectId, command: "bash", cwd: "/tmp/p", hostId }).run()
+        .lastInsertRowid,
     );
-    const add = () =>
-      Number(
-        app.db
-          .insert(sessions)
-          .values({ projectId, command: "bash", cwd: "/tmp/p", hostId: "remote-1" })
-          .run().lastInsertRowid,
-      );
-    return { app, add };
-  }
+  return { app, add };
+}
 
+describe("attachLocalEventsSocket with includeRemote (#2125)", () => {
   it("streams a remote host's live events for the filtered session only", async () => {
     const { app, add } = await setup();
     const mine = add();
@@ -113,17 +112,8 @@ describe("attachLocalEventsSocket with includeRemote (#2125)", () => {
 
 describe("publishVerifiedRemoteEvent (#2125)", () => {
   it("publishes only what the reporting host owns, and nothing when nobody listens", async () => {
-    const app = await buildTestApp();
-    await app.ready();
-    const projectId = Number(
-      app.db.insert(projects).values({ name: "p", cwd: "/tmp/p" }).run().lastInsertRowid,
-    );
-    const onA = Number(
-      app.db
-        .insert(sessions)
-        .values({ projectId, command: "bash", cwd: "/tmp/p", hostId: "host-a" })
-        .run().lastInsertRowid,
-    );
+    const { app, add } = await setup();
+    const onA = add("host-a");
     const heard: NotificationEvent[] = [];
     const bus = app.remoteEventBus!;
     const event = remoteEvent(onA, 1);

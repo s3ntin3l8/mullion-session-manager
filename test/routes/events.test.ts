@@ -69,12 +69,18 @@ interface WireEvent {
   payload: Record<string, unknown>;
 }
 
-function collectJsonMessages(ws: WebSocket): WireEvent[] {
-  const messages: WireEvent[] = [];
-  ws.addEventListener("message", (event) => {
-    messages.push(JSON.parse(event.data as string) as WireEvent);
-  });
-  return messages;
+/**
+ * Opens /ws/events and waits for it to open (or close). `messages` is every
+ * frame parsed, typed as a bare NotificationEvent; `raw` is the same list
+ * untyped, for the `cursors`/`seen` control frames (issue #1427) that do not
+ * match that shape.
+ */
+async function openEvents(port: number) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
+  const raw: unknown[] = [];
+  ws.addEventListener("message", (event) => raw.push(JSON.parse(event.data as string)));
+  await waitForOpenOrClose(ws);
+  return { ws, raw, messages: raw as WireEvent[] };
 }
 
 describe("events route (/ws/events)", () => {
@@ -142,9 +148,7 @@ describe("events route (/ws/events)", () => {
     pty.emitData("\x1b]2;working\x07");
     await new Promise((resolve) => setTimeout(resolve, TITLE_CHANGE_EVENT_DEBOUNCE_MS + 200));
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const messages = collectJsonMessages(ws);
-    await waitForOpenOrClose(ws);
+    const { ws, messages } = await openEvents(port);
 
     // Issue #1427: the very first frame on any connection is now the
     // `cursors` frame (see the dedicated test below), sent before the
@@ -166,9 +170,7 @@ describe("events route (/ws/events)", () => {
     const { app, port } = await buildAndListen();
     const { pty } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const messages = collectJsonMessages(ws);
-    await waitForOpenOrClose(ws);
+    const { ws, messages } = await openEvents(port);
 
     // A working->idle title transition (#98) is a zero-threshold attention
     // signal (see ATTENTION_CONFIRM_MS in attention-detect.ts) — confirms
@@ -202,9 +204,7 @@ describe("events route (/ws/events)", () => {
     const { sessionId: sessionA, pty: ptyA } = await createProjectAndSession(app);
     const { sessionId: sessionB, pty: ptyB } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const messages = collectJsonMessages(ws);
-    await waitForOpenOrClose(ws);
+    const { ws, messages } = await openEvents(port);
 
     ptyA.emitData("\x1b]2;a1\x07");
     ptyB.emitData("\x1b]2;b1\x07");
@@ -225,8 +225,7 @@ describe("events route (/ws/events)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId } = await createProjectAndSession(app);
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    await waitForOpenOrClose(ws);
+    const { ws } = await openEvents(port);
 
     ws.send(JSON.stringify({ type: "seen", sessionId, seq: 1 }));
     ws.send("not json");
@@ -240,15 +239,7 @@ describe("events route (/ws/events)", () => {
     ws.close();
   });
 
-  // Issue #1427 — the server-owned read cursor. Uses raw parsed frames
-  // (not collectJsonMessages/WireEvent, which assumes every frame is a bare
-  // NotificationEvent) since a `cursors`/`seen` control frame doesn't match
-  // that shape.
-  function collectRawMessages(ws: WebSocket): unknown[] {
-    const messages: unknown[] = [];
-    ws.addEventListener("message", (event) => messages.push(JSON.parse(event.data as string)));
-    return messages;
-  }
+  // Issue #1427 — the server-owned read cursor, asserted on `raw` frames.
 
   it("sends a cursors frame before any replayed event, reflecting this session's head/seen", async () => {
     const { app, port } = await buildAndListen();
@@ -258,9 +249,7 @@ describe("events route (/ws/events)", () => {
     pty.emitData("\x1b]2;working\x07");
     await new Promise((resolve) => setTimeout(resolve, TITLE_CHANGE_EVENT_DEBOUNCE_MS + 200));
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const raw = collectRawMessages(ws);
-    await waitForOpenOrClose(ws);
+    const { ws, raw } = await openEvents(port);
 
     await waitUntil(() => raw.length > 0);
     const first = raw[0] as {
@@ -280,11 +269,10 @@ describe("events route (/ws/events)", () => {
     const { app, port } = await buildAndListen();
     await createProjectAndSession(app);
 
-    const ws1 = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const ws2 = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const raw1 = collectRawMessages(ws1);
-    const raw2 = collectRawMessages(ws2);
-    await Promise.all([waitForOpenOrClose(ws1), waitForOpenOrClose(ws2)]);
+    const [{ ws: ws1, raw: raw1 }, { ws: ws2, raw: raw2 }] = await Promise.all([
+      openEvents(port),
+      openEvents(port),
+    ]);
     await waitUntil(() => raw1.length > 0 && raw2.length > 0);
 
     const bootId1 = (raw1[0] as { bootId?: string }).bootId;
@@ -299,11 +287,10 @@ describe("events route (/ws/events)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId } = await createProjectAndSession(app);
 
-    const ws1 = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const ws2 = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const raw1 = collectRawMessages(ws1);
-    const raw2 = collectRawMessages(ws2);
-    await Promise.all([waitForOpenOrClose(ws1), waitForOpenOrClose(ws2)]);
+    const [{ ws: ws1, raw: raw1 }, { ws: ws2, raw: raw2 }] = await Promise.all([
+      openEvents(port),
+      openEvents(port),
+    ]);
 
     // Each connection gets its own cursors frame on connect — drain those
     // first so they aren't mistaken for the broadcast below.
@@ -325,10 +312,10 @@ describe("events route (/ws/events)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId } = await createProjectAndSession(app);
 
-    const ws1 = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const ws2 = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const raw2 = collectRawMessages(ws2);
-    await Promise.all([waitForOpenOrClose(ws1), waitForOpenOrClose(ws2)]);
+    const [{ ws: ws1 }, { ws: ws2, raw: raw2 }] = await Promise.all([
+      openEvents(port),
+      openEvents(port),
+    ]);
 
     ws1.send(JSON.stringify({ type: "seen", sessionId, seq: 5 }));
     await waitUntil(() => raw2.some((m) => (m as { type?: string }).type === "seen"));
@@ -355,8 +342,7 @@ describe("events route (/ws/events)", () => {
     const { app, port } = await buildAndListen();
     await createProjectAndSession(app);
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    await waitForOpenOrClose(ws);
+    const { ws } = await openEvents(port);
     ws.close();
     await new Promise((resolve) => setImmediate(resolve));
 
