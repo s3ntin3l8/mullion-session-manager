@@ -69,7 +69,7 @@ const { closeDb, getDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { resetUnknownVerdictWarningsForTests } =
   await import("../../src/services/commits-past-base.js");
-const { resetBudgetSalvageDeferralsForTests, UNKNOWN_VERDICT_DEFER_TICKS } =
+const { bumpUnknownVerdict, resetBudgetSalvageDeferralsForTests, UNKNOWN_VERDICT_DEFER_TICKS } =
   await import("../../src/services/task-budget-salvage.js");
 const { tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -263,5 +263,31 @@ describe("#2459 — the budget gate defers an unreadable worktree, bounded", () 
     } finally {
       process.env.MULLION_TASK_MASTER_ENABLED = "true";
     }
+  });
+});
+
+describe("#2459 — the consecutive-unknown map's cap never extends a deferral", () => {
+  const MIN = 60_000;
+  const claimedAt = new Date(0);
+  const task = (id: number) => ({ id, claimedAt }) as never;
+
+  beforeEach(() => resetBudgetSalvageDeferralsForTests());
+
+  it("counts per claim, and a re-claim starts a fresh spell", () => {
+    expect(bumpUnknownVerdict(task(1), 0)).toBe(1);
+    expect(bumpUnknownVerdict(task(1), MIN)).toBe(2);
+    expect(bumpUnknownVerdict({ id: 1, claimedAt: new Date(5) } as never, 2 * MIN)).toBe(1);
+  });
+
+  it("does not evict a live spell at the cap: a new task is not deferred instead", () => {
+    for (let id = 1; id <= 500; id++) bumpUnknownVerdict(task(id), 0);
+    expect(bumpUnknownVerdict(task(501), MIN)).toBe(UNKNOWN_VERDICT_DEFER_TICKS);
+    // The live spells kept their counts.
+    expect(bumpUnknownVerdict(task(1), MIN)).toBe(2);
+  });
+
+  it("evicts stale spells at the cap to make room", () => {
+    for (let id = 1; id <= 500; id++) bumpUnknownVerdict(task(id), 0);
+    expect(bumpUnknownVerdict(task(501), 31 * MIN)).toBe(1);
   });
 });
