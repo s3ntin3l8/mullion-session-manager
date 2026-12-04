@@ -14,9 +14,10 @@
  *    worktree, not the main checkout. Full scope may pass `sessionId` to pick a
  *    session's checkout the same way the editor panel does.
  *  - Dotenv files are refused at session scope (isDotenvPath) on read, write
- *    and stat. The check is lexical on the normalized basename; a read whose
- *    leaf turned out to be a symlink to a dotenv file is refused too, from the
- *    route's own `symlinkTarget`. Full scope is not gated.
+ *    and stat. The check is lexical on the normalized basename; a read or
+ *    write whose leaf turned out to be a symlink to a dotenv file is refused
+ *    too, from the route's own `symlinkTarget` (a write reads the path first).
+ *    Full scope is not gated.
  *  - `files.mkdir` and `files.delete` are full scope only: destructive
  *    directory operations stay with the operator.
  */
@@ -124,27 +125,47 @@ function pathRoute(
   };
 }
 
-async function readFile(ctx: OpContext): Promise<ReplyPayload> {
+/** The REST reply for GET /file on the op's target, or the early refusal. */
+async function getFile(ctx: OpContext): Promise<ReplyPayload> {
   const route = pathRoute("GET", "/file", { gated: true })(ctx);
   if (!("method" in route)) return route;
-  const reply = await injectAndShape(ctx.app, {
+  return injectAndShape(ctx.app, {
     method: route.method,
     url: route.url,
     headers: buildAuthHeaders(ctx.app),
   });
-  // A leaf symlink inside the project is followed by the route (an
-  // `env -> .env.local` alias); its resolved target is reported, so refuse
-  // the content rather than hand a dotenv file out under another name.
+}
+
+/** True when a session-scoped caller got `reply` for a path whose leaf the
+ * route followed (an `env -> .env.local` alias) to a dotenv file: the route
+ * reports the resolved target as `symlinkTarget`. */
+function isDotenvAlias(ctx: OpContext, reply: ReplyPayload): boolean {
+  if (!reply.ok || ctx.conn.scope !== "session") return false;
   const target = (reply.result as { symlinkTarget?: unknown } | undefined)?.symlinkTarget;
-  if (
-    reply.ok &&
-    ctx.conn.scope === "session" &&
-    typeof target === "string" &&
-    isDotenvPath(target)
-  ) {
-    return bad(403, DOTENV_REFUSED);
+  return typeof target === "string" && isDotenvPath(target);
+}
+
+async function readFile(ctx: OpContext): Promise<ReplyPayload> {
+  const reply = await getFile(ctx);
+  // Refuse the content rather than hand a dotenv file out under another name.
+  return isDotenvAlias(ctx, reply) ? bad(403, DOTENV_REFUSED) : reply;
+}
+
+const writeOp = routeOp(["full", "session"], pinned(writeRoute));
+
+/** files.write: at session scope, the route would follow a leaf symlink to a
+ * dotenv file (O_NOFOLLOW guards only the resolved path), so the same path is
+ * read first and the write refused when it aliases one, as files.read does.
+ * A failed pre-read (a 404 for `create`, or any other error) lets the write
+ * through to the route, which validates the path and reports its own error. */
+async function writeFile(ctx: OpContext): Promise<void> {
+  if (ctx.conn.scope === "session" && typeof ctx.body?.path === "string") {
+    if (isDotenvAlias(ctx, await getFile(ctx))) {
+      ctx.reply(bad(403, DOTENV_REFUSED));
+      return;
+    }
   }
-  return reply;
+  await writeOp.handler(ctx);
 }
 
 function writeRoute(ctx: OpContext): Route | ReplyPayload {
@@ -213,7 +234,8 @@ export const fileOps: Record<string, OpSpec> = {
     pinned(pathRoute("GET", "/file/stat", { gated: true })),
   ),
   "files.search": routeOp(["full", "session"], pinned(searchRoute)),
-  "files.write": routeOp(["full", "session"], pinned(writeRoute)),
+  // A raw OpSpec around writeOp: it reads the target first (writeFile).
+  "files.write": { scopes: ["full", "session"], handler: writeFile },
   "files.mkdir": routeOp(["full"], mkdirRoute),
   "files.delete": routeOp(["full"], pathRoute("DELETE", "/file", {})),
 };

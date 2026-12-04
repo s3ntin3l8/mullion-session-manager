@@ -284,8 +284,9 @@ session's working directory (its worktree, for a worktree session); full scope
 names `projectId` and may pass `sessionId`. At session scope `files.read`,
 `files.write` and `files.stat` refuse a dotenv path with 403: a normalized,
 case-insensitive basename of `.env` or `.env.*` (`./.env`, `sub/../.env` and
-`.ENV` included), except `.env.example` and `.env.sample`. A read whose leaf
-is a symlink to a dotenv file is refused too. `files.mkdir` and `files.delete`
+`.ENV` included), except `.env.example` and `.env.sample`. A read or write
+whose leaf is a symlink to a dotenv file is refused too (a write reads the
+path first and checks the route's `symlinkTarget`). `files.mkdir` and `files.delete`
 are full scope only. Body fields: `path` (all but `search`; optional for
 `list`), `content`/`create`/`expectedMtimeMs` (`write`), `query` (`search`).
 

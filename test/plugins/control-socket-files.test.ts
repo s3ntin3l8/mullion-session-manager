@@ -131,13 +131,18 @@ describe("files.* control-socket ops (#1570)", () => {
     expect(example).toMatchObject({ ok: true, result: { content: "SECRET=" } });
   });
 
-  it("session scope refuses a read through a symlink to a dotenv file", async () => {
-    const { session, call } = await setup();
+  it("session scope refuses a read or write through a symlink to a dotenv file", async () => {
+    const { session, full, call, projectA } = await setup();
     fs.symlinkSync(".env", path.join(cwdA, "alias.txt"));
-    expect(await call(session, "files.read", { path: "alias.txt" })).toMatchObject({
-      ok: false,
-      status: 403,
-    });
+    const statuses: unknown[] = [];
+    statuses.push((await call(session, "files.read", { path: "alias.txt" })).status);
+    statuses.push((await call(session, "files.write", { path: "alias.txt", content: "X" })).status);
+    expect(statuses).toEqual([403, 403]);
+    expect(fs.readFileSync(path.join(cwdA, ".env"), "utf8")).toBe("SECRET=1");
+    // Full scope is not gated, through an alias either.
+    const body = { projectId: String(projectA), path: "alias.txt", content: "X" };
+    expect(await call(full, "files.write", body)).toMatchObject({ ok: true });
+    expect(fs.readFileSync(path.join(cwdA, ".env"), "utf8")).toBe("X");
   });
 
   it("session scope may not name another project, nor mkdir or delete", async () => {

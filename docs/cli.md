@@ -330,8 +330,10 @@ Files in your own project (#1570), through the file editor's own routes
 limit and remote-host proxying are the editor panel's. At session scope paths
 are relative to your session's working directory (your worktree, for a
 worktree session) and the project is your own; full scope passes
-`--project <id>`. At session scope `.env` and `.env.*` are refused (403);
-`.env.example` and `.env.sample` are allowed.
+`--project <id>`; without it on a full-scope connection (an auth-disabled
+host) each verb retries against `MULLION_SESSION_ID`'s own project and
+checkout. At session scope `.env` and `.env.*` are refused (403), through a
+symlink alias too; `.env.example` and `.env.sample` are allowed.
 
 - `file read <path>` — prints the file's content as-is (`--json` for
   `{path, content, size, mtimeMs}`).
