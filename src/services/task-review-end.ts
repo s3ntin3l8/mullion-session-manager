@@ -7,7 +7,7 @@
 // the one place that decides which terminal state such a task gets, shared by
 // the reconciler's sweeps and the `pull_request` webhook.
 import type { FastifyInstance } from "fastify";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { tasks, type projects } from "../db/schema.js";
 import { clearMergeNeedsHumanReason, mergeRecordedSet } from "./task-merge-human.js";
 import { getDiffStats, getDefaultBaseRef } from "./git-diff.js";
@@ -35,6 +35,87 @@ export type ReviewEnd =
   | "superseded";
 
 const CLOSED_WITHOUT_MERGE_REASON = "PR closed without merging";
+
+// #2140 — a PR closed without merging ends its task only once it has stayed
+// closed for this long: a PR closed by mistake, or closed to be reopened after
+// a rebase, must not end the task (ending it cleans up the worktree, so there
+// is no coming back). In memory only: a restart restarts the window, which is
+// the safe direction.
+export const CLOSED_PR_GRACE_MS = 10 * 60_000;
+// Bounds the map below. At the cap the oldest entry is evicted, which only
+// restarts that task's window — never ends a task early.
+export const MAX_CLOSED_PR_ENTRIES = 500;
+/** taskId → when its PR was first seen closed without merging (epoch ms). */
+const closedPrFirstSeenAt = new Map<number, number>();
+
+/**
+ * Drops the grace entries of tasks that are no longer `reviewing` (approved,
+ * rejected, given up, auto-returned, deleted), so a task that later returns to
+ * `reviewing` starts a fresh window instead of inheriting a stale one. Run on
+ * every reconciler tick (`processReviewingPrState`) and on each closed
+ * sighting; one indexed query, and nothing at all while the map is empty.
+ */
+export function pruneClosedPrGrace(app: FastifyInstance): void {
+  if (closedPrFirstSeenAt.size === 0) return;
+  const ids = [...closedPrFirstSeenAt.keys()];
+  const live = new Set(
+    app.db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(inArray(tasks.id, ids), eq(tasks.status, "reviewing")))
+      .all()
+      .map((r) => r.id),
+  );
+  for (const id of ids) if (!live.has(id)) closedPrFirstSeenAt.delete(id);
+}
+
+/** Tasks currently waiting out a closed-PR grace window. */
+export function closedPrGraceTaskIds(): number[] {
+  return [...closedPrFirstSeenAt.keys()];
+}
+
+/**
+ * Starts (or restarts) a task's grace window at `now`. At the entry cap the
+ * oldest window is evicted, which only restarts that task's window.
+ */
+function openClosedPrWindow(taskId: number, now: number): void {
+  closedPrFirstSeenAt.delete(taskId);
+  if (closedPrFirstSeenAt.size >= MAX_CLOSED_PR_ENTRIES) {
+    const oldest = closedPrFirstSeenAt.keys().next().value;
+    if (oldest !== undefined) closedPrFirstSeenAt.delete(oldest);
+  }
+  closedPrFirstSeenAt.set(taskId, now);
+}
+
+/**
+ * Whether this closed observation (re)starts the task's window. A poll never
+ * resets an existing first-seen time, so a webhook and a reconciler tick can
+ * both observe it. A `closed` webhook (`closeEvent`) does restart it: it
+ * proves the PR was open just before, so an older entry describes a closure
+ * that a reopen (unseen by any poll) already undid — unless the entry is not
+ * older than the event's `closed_at`, which makes the delivery a GitHub retry
+ * of the close the window already covers.
+ */
+function opensClosedPrWindow(
+  first: number | undefined,
+  closeEvent: boolean,
+  closedAt: string | null | undefined,
+): boolean {
+  if (first === undefined) return true;
+  if (!closeEvent) return false;
+  const at = closedAt ? Date.parse(closedAt) : Number.NaN;
+  return Number.isNaN(at) || first < at;
+}
+
+/** Test hook: forget every closed-PR grace window. */
+export function clearClosedPrGraceForTests(): void {
+  closedPrFirstSeenAt.clear();
+}
+
+/** Test hook: when a task's PR was first seen closed, if it is in a window. */
+export function closedPrFirstSeenAtForTests(taskId: number): number | undefined {
+  return closedPrFirstSeenAt.get(taskId);
+}
 
 /**
  * True only when the task's branch is verifiably identical to the repo's
@@ -101,6 +182,9 @@ export async function endReviewingTask(
   // not the (possibly minutes later) moment a sweep noticed it.
   mergedAt?: Date | null,
 ): Promise<boolean> {
+  // Whatever happens below, the task is no longer waiting out a grace window:
+  // it either ends here or already left `reviewing` (a lost CAS).
+  closedPrFirstSeenAt.delete(task.id);
   const now = new Date();
   const terminal = end === "closed" ? ("failed" as const) : ("done" as const);
   const common = {
@@ -153,14 +237,27 @@ export async function endReviewingTask(
  * Applies GitHub's view of a reviewing task's PR. An open PR is none of this
  * module's business (returns `false`); a merged one ends `done`; one closed
  * without merging ends `done` ("superseded") when its branch holds nothing
- * beyond the base, else `failed`.
+ * beyond the base, else `failed` — but only once it has stayed closed for
+ * `CLOSED_PR_GRACE_MS` (#2140): the first observation starts the window and
+ * returns `false`, a later one past it ends the task, and a PR seen open (or
+ * merged) again clears the window. `closeEvent` marks a `closed` webhook,
+ * which (re)starts the window — unless it is a redelivery of the close the
+ * window already covers (`closedAt`) — and so never ends the task by itself.
+ * `now` is injectable for tests.
  */
 export async function endReviewingOnPrState(
   app: FastifyInstance,
   task: TaskRow,
   project: ProjectRow,
-  pr: { state: "open" | "closed"; merged: boolean; mergedAt?: string | null },
+  pr: {
+    state: "open" | "closed";
+    merged: boolean;
+    mergedAt?: string | null;
+    closedAt?: string | null;
+  },
+  opts: { now?: number; closeEvent?: boolean } = {},
 ): Promise<boolean> {
+  const now = opts.now ?? Date.now();
   if (pr.merged) {
     const at = pr.mergedAt ? new Date(pr.mergedAt) : null;
     return endReviewingTask(
@@ -171,7 +268,33 @@ export async function endReviewingOnPrState(
       at && !Number.isNaN(at.getTime()) ? at : null,
     );
   }
-  if (pr.state !== "closed") return false;
-  const superseded = await branchHasNothingToMerge(app, task);
-  return endReviewingTask(app, task, project, superseded ? "superseded" : "closed");
+  if (pr.state !== "closed") {
+    closedPrFirstSeenAt.delete(task.id);
+    return false;
+  }
+  pruneClosedPrGrace(app);
+  const first = closedPrFirstSeenAt.get(task.id);
+  const opening = opensClosedPrWindow(first, opts.closeEvent === true, pr.closedAt);
+  // A webhook replays the close as it happened, not the PR's state now (a
+  // redelivery may arrive after a reopen), so it never ends the task.
+  const expired =
+    !opening && !opts.closeEvent && first !== undefined && now - first >= CLOSED_PR_GRACE_MS;
+  // The diff is read only when a window opens (so superseded stays immediate)
+  // and when it expires, not on every tick in between: nothing new is learned
+  // mid-window, and each read costs several git subprocesses. A branch that
+  // empties during the window therefore ends `done` at expiry.
+  if ((opening || expired) && (await branchHasNothingToMerge(app, task))) {
+    return endReviewingTask(app, task, project, "superseded");
+  }
+  if (!expired) {
+    if (opening) {
+      openClosedPrWindow(task.id, now);
+      app.log.info(
+        { taskId: task.id, prNumber: task.prNumber },
+        "task reconcile: PR closed without merging — waiting out the grace window before ending the task",
+      );
+    }
+    return false;
+  }
+  return endReviewingTask(app, task, project, "closed");
 }

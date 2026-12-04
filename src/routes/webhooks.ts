@@ -321,8 +321,10 @@ export async function webhookRoutes(app: FastifyInstance) {
               }
             }
             // #2103 — a PR closed under a REVIEWING task (merged by hand, or
-            // closed without merging) is the end of that task. Not awaited:
-            // it may read the worktree's diff, and a webhook must answer fast.
+            // closed without merging) is the end of that task. A close without
+            // a merge only starts the grace window (#2140); the reconciler's
+            // later ticks end the task if it stays closed. Not awaited: it may
+            // read the worktree's diff, and a webhook must answer fast.
             if (prAction === "closed" && typeof pr === "object" && "number" in pr) {
               const prNumber = pr.number;
               const reviewing =
@@ -331,12 +333,20 @@ export async function webhookRoutes(app: FastifyInstance) {
                   : undefined;
               const taskProject = reviewing ? getProjectById(app, projectId) : undefined;
               if (reviewing && taskProject) {
-                void endReviewingOnPrState(app, reviewing, taskProject, {
-                  state: "closed",
-                  merged: "merged" in pr && pr.merged === true,
-                  mergedAt:
-                    "merged_at" in pr && typeof pr.merged_at === "string" ? pr.merged_at : null,
-                }).catch((err) =>
+                void endReviewingOnPrState(
+                  app,
+                  reviewing,
+                  taskProject,
+                  {
+                    state: "closed",
+                    merged: "merged" in pr && pr.merged === true,
+                    mergedAt:
+                      "merged_at" in pr && typeof pr.merged_at === "string" ? pr.merged_at : null,
+                    closedAt:
+                      "closed_at" in pr && typeof pr.closed_at === "string" ? pr.closed_at : null,
+                  },
+                  { closeEvent: true },
+                ).catch((err) =>
                   app.log.warn(
                     { err, taskId: reviewing.id, prNumber },
                     "webhook: ending a reviewing task from its closed PR failed",

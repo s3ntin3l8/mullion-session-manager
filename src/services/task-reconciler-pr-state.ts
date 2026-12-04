@@ -2,11 +2,16 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
-import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
-import { endIfRebaseEmptied, endReviewingOnPrState } from "./task-review-end.js";
+import {
+  closedPrGraceTaskIds,
+  endIfRebaseEmptied,
+  endReviewingOnPrState,
+  pruneClosedPrGrace,
+} from "./task-review-end.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
 import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { resolveRepoRef } from "./host-git.js";
@@ -67,11 +72,18 @@ const reviewingPrStateCheckedAt = new Map<number, number>();
 /**
  * #2103 — ends reviewing tasks whose PR was merged or closed without merging,
  * and tasks whose auto-rebase left nothing to merge, in projects that don't
- * run `autoApprove` (those are covered per tick by attemptAutoApprove).
+ * run `autoApprove` (those are covered per tick by attemptAutoApprove), plus
+ * any task waiting out a closed-PR grace window (#2140).
  */
 async function processReviewingPrState(app: FastifyInstance): Promise<void> {
   if (!resolveTaskMasterConfig(app).enabled) return;
+  // #2140 — forget closed-PR grace windows of tasks that left `reviewing`.
+  pruneClosedPrGrace(app);
   if (skipSweepIfGitHubRateLimited(app, "processReviewingPrState")) return;
+  // A task waiting out a closed-PR grace window is read here whatever its
+  // project's autoApprove: the auto-approve sweep skips some of its tasks
+  // (a held review post), and a `closed` webhook only starts the window.
+  const inGrace = closedPrGraceTaskIds();
 
   const rows = app.db
     .select({ task: tasks, project: projects })
@@ -82,7 +94,11 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
         eq(tasks.status, "reviewing"),
         // `auto_approve` is nullable with no default, so a freshly created
         // project holds NULL: that is "off" too, and `= false` alone skips it.
-        or(eq(projects.autoApprove, false), isNull(projects.autoApprove)),
+        or(
+          eq(projects.autoApprove, false),
+          isNull(projects.autoApprove),
+          inGrace.length > 0 ? inArray(tasks.id, inGrace) : undefined,
+        ),
         isNotNull(tasks.prNumber),
       ),
     )

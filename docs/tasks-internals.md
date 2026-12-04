@@ -2033,6 +2033,47 @@ untracked process). Sessions created before the column existed have no
 `warn` with its reason: a recurring `unlinked` line means a spawn path is
 still leaking, and the fix belongs there, not in the sweep.
 
+### Reviewing tasks whose PR ends (#2103, #2140)
+
+A `reviewing` task whose PR ends on GitHub is ended by `endReviewingOnPrState`
+(`task-review-end.ts`), from three observers: the auto-approve sweep (every
+tick, `autoApprove` projects), the slow sweep `processReviewingPrState` (every
+10 minutes per task, the other projects) and the `pull_request` `closed`
+webhook. A **merged** PR ends `done` and a closed PR whose branch holds nothing
+beyond the base ends `done` (superseded), both at once (the diff is read when
+a window opens and when it expires, not in between, so a branch that empties
+mid-window ends `done` at expiry). A PR **closed without
+merging** ends `failed` ("PR closed without merging") only after a **10-minute
+grace window** (`CLOSED_PR_GRACE_MS`, #2140), because ending the task cleans up
+its worktree and sessions and cannot be undone. A PR closed by mistake, or
+closed to be reopened after a rebase, must survive that:
+
+- The first observation of the closed PR records its time in an in-memory
+  map and leaves the task `reviewing`. A `closed` webhook (re)starts the
+  window, even over an older entry: the event proves the PR was open just
+  before. A redelivery of the same close (the entry is not older than the
+  payload's `closed_at`) leaves the window alone. A webhook never ends the task
+  by itself: its payload is the close as it happened, not the PR's state now.
+- A later poll at least 10 minutes after the first sighting ends the task. The
+  slow sweep reads every task with an open window whatever its project's
+  `autoApprove`, because the per-tick sweep skips some tasks (a held review
+  post). With the slow sweep's interval that is up to 20 minutes after the
+  close. While Task Master is disabled no sweep runs, so a window opened then
+  is finished once it is re-enabled.
+- A PR seen open or merged again clears the entry, and so does the task ending.
+  Each reconciler tick also drops the entries of tasks that left `reviewing`
+  (approve, reject, give-up, auto-return), so a task that comes back to
+  `reviewing` starts a fresh window.
+- The map is capped (`MAX_CLOSED_PR_ENTRIES`). At the cap the oldest entry is
+  evicted, which restarts that task's window and never ends a task early. A
+  restart of Mullion restarts every window, which is also the safe direction.
+- While a task waits out its window, the auto-approve sweep stops right after
+  the PR-state check: nothing after it (red-CI return, PR-comment return,
+  approve, merge) acts on a closed PR.
+
+The `reopened` webhook action is not handled. A task ended after its window
+stays ended.
+
 ### Approved tasks whose PR ends without Mullion's merge (#2865)
 
 The `→ done` sync leaves the issue open until the PR merges, so a PR that ends
