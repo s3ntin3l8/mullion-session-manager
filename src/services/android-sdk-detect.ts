@@ -52,14 +52,24 @@ export interface AndroidSdkDetectInputs {
   /** The ANDROID_HOME / ANDROID_SDK_ROOT values (from app.config); "" = unset. */
   androidHome: string;
   androidSdkRoot: string;
+  /** An explicit DEVICE_ANDROID_SDK_ROOT ("" = unset). When set it is the ONLY
+   * candidate: the tools must come from the SDK the operator named, never
+   * from a second SDK found elsewhere. */
+  configuredSdkRoot?: string;
 }
 
-/** Where to look, in order: the SDK's own variables first, then the default
- * install location Android Studio uses on this platform. None on Windows,
+/** Where to look, in order: an explicit DEVICE_ANDROID_SDK_ROOT alone when
+ * set; otherwise the SDK's own variables first, then the default install
+ * location Android Studio uses on this platform. The first with an adb wins,
+ * even if a later one has more of the SDK (an ANDROID_HOME that holds only
+ * platform-tools fills adb alone). None on Windows,
  * where the device panel does not run Android at all. Duplicates (ANDROID_HOME
  * pointing at the default location) are listed once. */
 export function androidSdkCandidates(inputs: AndroidSdkDetectInputs): AndroidSdkCandidate[] {
   if (inputs.platform === "win32") return [];
+  const configured = inputs.configuredSdkRoot?.trim() ?? "";
+  if (configured !== "")
+    return [{ label: "DEVICE_ANDROID_SDK_ROOT", dir: path.resolve(configured) }];
   const candidates: AndroidSdkCandidate[] = [];
   const add = (label: string, dir: string) => {
     const trimmed = dir.trim();
@@ -105,7 +115,10 @@ export function detectAndroidSdk(
   config: AndroidSdkConfig,
   inputs: AndroidSdkDetectInputs,
 ): AndroidSdkDetection {
-  const searched = androidSdkCandidates(inputs);
+  const searched = androidSdkCandidates({
+    ...inputs,
+    configuredSdkRoot: inputs.configuredSdkRoot ?? config.DEVICE_ANDROID_SDK_ROOT,
+  });
   const winner = searched.find((c) => isExecutableFile(path.join(c.dir, "platform-tools", "adb")));
   if (!winner) return { searched, root: null, filled: [] };
   const filled: AndroidSdkConfigKey[] = [];

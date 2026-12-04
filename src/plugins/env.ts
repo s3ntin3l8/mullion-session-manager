@@ -708,7 +708,8 @@ export const schema = {
     // idempotently at startup (device-manager.ts talks to the running
     // server directly over TCP via @yume-chan/adb-server-node-tcp after
     // that, never shells out to `adb` again). Empty (the default) means
-    // "not configured": no adb server is started and the Android device kinds
+    // "not configured" unless DEVICE_ANDROID_AUTODETECT finds an installed SDK
+    // to fill it from: no adb server is started and the Android device kinds
     // are not offered (an iOS-only Mac host leaves it unset, #3436).
     DEVICE_ADB_PATH: {
       type: "string",
@@ -745,8 +746,9 @@ export const schema = {
     // Absolute path to the scrcpy-server binary pushed onto the device
     // (ansible-playbooks' `android-sdk` role downloads and pins this — see
     // that role's own comment on why it's a plain checksummed download, not
-    // the @yume-chan/fetch-scrcpy-server package). Empty means "not
-    // configured," same posture as DEVICE_ADB_PATH.
+    // the @yume-chan/fetch-scrcpy-server package). Empty means Mullion
+    // fetches the same pinned, sha256-checked release on the first stream
+    // start (src/services/scrcpy-server-fetch.ts) into SESSIONS_DIR.
     DEVICE_SCRCPY_SERVER_PATH: {
       type: "string",
       default: "",

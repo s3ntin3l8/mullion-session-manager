@@ -10,6 +10,7 @@ import {
   ensurePinnedFile,
   ensureScrcpyServer,
   scrcpyServerDownloadError,
+  scrcpyServerResolver,
   type FetchLike,
 } from "../../src/services/scrcpy-server-fetch.js";
 
@@ -28,10 +29,19 @@ const PIN = {
 };
 
 /** A mocked fetch answering `body`; no real network is ever touched. */
-function serving(body: Uint8Array, init: { ok?: boolean; status?: number } = {}) {
+function serving(
+  body: Uint8Array,
+  init: { ok?: boolean; status?: number; contentLength?: number } = {},
+) {
   return vi.fn<FetchLike>(async () => ({
     ok: init.ok ?? true,
     status: init.status ?? 200,
+    headers: {
+      get: (name: string) =>
+        name === "content-length" && init.contentLength !== undefined
+          ? String(init.contentLength)
+          : null,
+    },
     arrayBuffer: async () => body.slice().buffer,
   }));
 }
@@ -50,13 +60,21 @@ describe("ensureScrcpyServer", () => {
   it("refuses a download whose sha256 is not the pinned one, and writes nothing", async () => {
     const fetchImpl = serving(PAYLOAD);
     await expect(ensureScrcpyServer(dir, fetchImpl)).rejects.toThrow(/expected .* refusing it/);
-    expect(fetchImpl).toHaveBeenCalledWith(SCRCPY_SERVER_URL);
+    // Bounded by a timeout, so a stalled server fails the start.
+    expect(fetchImpl).toHaveBeenCalledWith(SCRCPY_SERVER_URL, {
+      signal: expect.any(AbortSignal),
+    });
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 
   it("refuses an HTTP error", async () => {
     const fetchImpl = serving(PAYLOAD, { ok: false, status: 404 });
     await expect(ensureScrcpyServer(dir, fetchImpl)).rejects.toThrow(/HTTP 404/);
+  });
+
+  it("is the device manager's resolver, a failure naming the manual fix", async () => {
+    const failing = scrcpyServerResolver(dir, serving(PAYLOAD, { ok: false, status: 500 }));
+    await expect(failing()).rejects.toThrow(/HTTP 500.*set DEVICE_SCRCPY_SERVER_PATH/);
   });
 
   it("names DEVICE_SCRCPY_SERVER_PATH as the manual fix when it fails", () => {
@@ -110,6 +128,13 @@ describe("ensurePinnedFile", () => {
       ensurePinnedFile(dest, PIN, serving(PAYLOAD, { ok: false, status: 503 })),
     ).rejects.toThrow(/HTTP 503/);
     await expect(ensurePinnedFile(dest, PIN, serving(PAYLOAD))).resolves.toBe(dest);
+  });
+
+  it("refuses a declared length far larger than the asset before reading the body", async () => {
+    const fetchImpl = serving(PAYLOAD, { contentLength: 50 * 1024 * 1024 });
+    await expect(ensurePinnedFile(path.join(dir, "scrcpy-server"), PIN, fetchImpl)).rejects.toThrow(
+      /declares/,
+    );
   });
 
   it("refuses a body far larger than the asset", async () => {

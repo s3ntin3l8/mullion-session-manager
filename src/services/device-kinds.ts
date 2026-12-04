@@ -38,7 +38,9 @@ export function androidNotConfiguredMessage(app: FastifyInstance): string {
 
 /** Why {@link physicalDeviceEnabled} is false. */
 export function physicalDeviceUnavailableMessage(app: FastifyInstance): string {
-  return app.devicePanelEnabled ? androidNotConfiguredMessage(app) : app.devicePanelUnavailableMessage;
+  return app.devicePanelEnabled
+    ? androidNotConfiguredMessage(app)
+    : app.devicePanelUnavailableMessage;
 }
 
 /** Why this host cannot run an iOS Simulator, each naming the setting that

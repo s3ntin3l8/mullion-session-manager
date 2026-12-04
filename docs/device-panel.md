@@ -94,7 +94,10 @@ installed SDK, in this order: `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`,
 in: `DEVICE_ADB_PATH`, `DEVICE_EMULATOR_PATH` (`emulator/emulator`),
 `DEVICE_AVDMANAGER_PATH` and `DEVICE_SDKMANAGER_PATH`
 (`cmdline-tools/latest/bin/`) and `DEVICE_ANDROID_SDK_ROOT`. A value you set
-always wins, and the log says what was filled
+always wins — and an explicit `DEVICE_ANDROID_SDK_ROOT` is then the only SDK
+looked at, so the tools never come from a second SDK. The first candidate with
+an adb wins even when a later one is more complete (an `ANDROID_HOME` holding
+only platform-tools fills adb alone). The log says what was filled
 (`android sdk detected at <root>`). No SDK found leaves the host as it was:
 iOS-only, below. Detection is skipped on Windows. Creating an AVD or installing
 a system image needs the SDK's command-line tools (Android Studio → SDK

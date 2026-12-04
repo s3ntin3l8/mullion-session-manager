@@ -23,7 +23,7 @@ import {
   applyAndroidSdkDetection,
   type AndroidSdkDetection,
 } from "../services/android-sdk-detect.js";
-import { ensureScrcpyServer, scrcpyServerDownloadError } from "../services/scrcpy-server-fetch.js";
+import { scrcpyServerResolver } from "../services/scrcpy-server-fetch.js";
 
 // Decorates app.device with the emulator/adb-scrcpy manager (see
 // src/services/device-manager.ts). Modeled on src/plugins/browser.ts:
@@ -162,10 +162,7 @@ export const devicePlugin = fp(async (app: FastifyInstance) => {
     // No configured scrcpy-server: fetch the pinned release into the
     // configured sessions dir (not `sessionsDirs.current`, which may be a
     // sun_path fallback under /tmp) on the first stream start.
-    resolveScrcpyServerPath: () =>
-      ensureScrcpyServer(app.config.SESSIONS_DIR).catch((err: unknown) => {
-        throw scrcpyServerDownloadError(err);
-      }),
+    resolveScrcpyServerPath: scrcpyServerResolver(app.config.SESSIONS_DIR),
     idbCompanionPath: app.config.DEVICE_IDB_COMPANION_PATH || undefined,
     videoMaxSize: app.config.DEVICE_VIDEO_MAX_SIZE,
     videoMaxFps: app.config.DEVICE_VIDEO_MAX_FPS,

@@ -138,6 +138,33 @@ describe("detectAndroidSdk", () => {
     expect(detection.filled).toEqual(["DEVICE_ADB_PATH", "DEVICE_ANDROID_SDK_ROOT"]);
   });
 
+  it("looks only at an explicit DEVICE_ANDROID_SDK_ROOT, never mixing in a second SDK", () => {
+    const other = fakeSdk(path.join(tmp, "other"), { emulator: true });
+    const named = path.join(tmp, "named");
+    fs.mkdirSync(named);
+    const config = { ...emptyConfig(), DEVICE_ANDROID_SDK_ROOT: named };
+    const detection = detectAndroidSdk(config, {
+      platform: "linux",
+      homeDir: path.join(tmp, "nohome"),
+      androidHome: other,
+      androidSdkRoot: "",
+    });
+    expect(detection.searched).toEqual([{ label: "DEVICE_ANDROID_SDK_ROOT", dir: named }]);
+    expect(detection.root).toBeNull();
+    expect(config.DEVICE_EMULATOR_PATH).toBe("");
+    // With an adb in it, the named SDK supplies the tools.
+    fakeSdk(named);
+    expect(
+      detectAndroidSdk(config, {
+        platform: "linux",
+        homeDir: tmp,
+        androidHome: other,
+        androidSdkRoot: "",
+      }).root,
+    ).toBe(named);
+    expect(config.DEVICE_ADB_PATH).toBe(path.join(named, "platform-tools/adb"));
+  });
+
   it("does not accept an adb that is not executable", () => {
     const root = path.join(tmp, "sdk");
     fs.mkdirSync(path.join(root, "platform-tools"), { recursive: true });
@@ -224,9 +251,9 @@ describe("the device plugin applies detection at boot", () => {
     expect(androidNotConfiguredMessage(app)).toBe(
       "Android devices are not configured — no Android SDK found in ~/Android/Sdk; set DEVICE_ADB_PATH.",
     );
-    expect(
-      vi.mocked(spawnChildProcess).mock.calls.some((c) => c[1]?.[0] === "start-server"),
-    ).toBe(false);
+    expect(vi.mocked(spawnChildProcess).mock.calls.some((c) => c[1]?.[0] === "start-server")).toBe(
+      false,
+    );
   });
 
   it("does nothing with DEVICE_ANDROID_AUTODETECT=false", async () => {

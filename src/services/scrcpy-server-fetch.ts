@@ -30,11 +30,19 @@ export const SCRCPY_SERVER_FILENAME = "scrcpy-server";
 /** The real asset is ~90 KB; anything far larger is not it. */
 const MAX_BYTES = 8 * 1024 * 1024;
 
-export type FetchLike = (url: string) => Promise<{
+export type FetchLike = (
+  url: string,
+  init: { signal: AbortSignal },
+) => Promise<{
   ok: boolean;
   status: number;
+  headers?: { get(name: string): string | null };
   arrayBuffer(): Promise<ArrayBuffer>;
 }>;
+
+/** The whole download, headers and body: a device start waits on it, so a
+ * stalled server must fail it rather than leave the device "starting". */
+const DOWNLOAD_TIMEOUT_MS = 60_000;
 
 function sha256(data: Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
@@ -59,8 +67,12 @@ async function holdsPinned(file: string, pin: PinnedAsset): Promise<boolean> {
 
 async function download(dest: string, pin: PinnedAsset, fetchImpl: FetchLike): Promise<string> {
   if (await holdsPinned(dest, pin)) return dest;
-  const res = await fetchImpl(pin.url);
+  const res = await fetchImpl(pin.url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`GET ${pin.url} answered HTTP ${res.status}`);
+  const declared = Number(res.headers?.get("content-length") ?? NaN);
+  if (declared > MAX_BYTES) {
+    throw new Error(`GET ${pin.url} declares ${declared} bytes — not the pinned asset`);
+  }
   const body = new Uint8Array(await res.arrayBuffer());
   if (body.byteLength > MAX_BYTES) {
     throw new Error(`GET ${pin.url} returned ${body.byteLength} bytes — not the pinned asset`);
@@ -116,7 +128,7 @@ export function ensurePinnedFile(
  */
 export function ensureScrcpyServer(
   dataDir: string,
-  fetchImpl: FetchLike = (url) => fetch(url),
+  fetchImpl: FetchLike = (url, init) => fetch(url, init),
 ): Promise<string> {
   return ensurePinnedFile(
     path.join(path.resolve(dataDir), SCRCPY_SERVER_FILENAME),
@@ -132,4 +144,16 @@ export function scrcpyServerDownloadError(err: unknown): Error {
     `scrcpy-server v${SCRCPY_SERVER_VERSION} could not be downloaded (${detail}). Download it from ${SCRCPY_SERVER_URL} and set DEVICE_SCRCPY_SERVER_PATH to its path.`,
     { cause: err },
   );
+}
+
+/** The device manager's `resolveScrcpyServerPath`: the pinned download into
+ * `dataDir`, a failure turned into a start error naming the manual fix. */
+export function scrcpyServerResolver(
+  dataDir: string,
+  fetchImpl?: FetchLike,
+): () => Promise<string> {
+  return () =>
+    ensureScrcpyServer(dataDir, fetchImpl).catch((err: unknown) => {
+      throw scrcpyServerDownloadError(err);
+    });
 }
