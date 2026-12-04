@@ -13,30 +13,24 @@
 // not an app.register(): a registered plugin is deferred to the end of the
 // enclosing plugin, which would reorder the routes.
 //
-// discoveredServicesForProject and localProjectCwds live here because they are
-// shared with the /api/projects/:id/dock route in projects-launchers.ts;
-// importing them from here keeps project-docker.ts from importing a projects
-// route module, which projectsRoute itself mounts (an import cycle).
+// The per-project discovery (discoveredServicesForProject and friends) lives in
+// services/docker-discovery.ts (#3051): the /api/projects/:id/dock route in
+// projects-launchers.ts and services/dock-control.ts share it. It is
+// re-exported from here below.
 
 import type { FastifyInstance } from "fastify";
 import {
   findActiveDockSession,
   getProjectById,
-  listProjectCwdsOnHost,
   markActiveSessionExited,
 } from "../services/project-records.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { DOCKER_STACK_SESSION_NAME_PREFIX } from "../shared/constants.js";
 import { getStoredSettings } from "../services/settings.js";
 import { createSessionRecord } from "../services/session-lifecycle.js";
-import {
-  getComposeServices,
-  mapServicesToProject,
-  composeContextFlags,
-  toDockControls,
-  type ComposeService,
-  type DockerDockControl,
-} from "../services/docker-service-detect.js";
+import { composeContextFlags, type ComposeService } from "../services/docker-service-detect.js";
+import { discoveredServicesForProject } from "../services/docker-discovery.js";
+import { createKeyedLock } from "../services/keyed-lock.js";
 import {
   checkComposeUpdate,
   runServiceLifecycleAction,
@@ -48,128 +42,14 @@ import { getRemoteHostClient } from "../services/remote-host-client.js";
 import { resolveSessionHostId } from "../services/session-host.js";
 import type { SessionLiveness } from "../services/session-process.js";
 
-// Issue #1182 — a generic keyed async mutex: calls for the SAME key run one
-// at a time, in order; calls for different keys never wait on each other.
-// Each key gets its own promise CHAIN, not a coalescing cache — a later
-// call for a key waits for the earlier one to fully SETTLE before its own
-// `fn` runs, rather than sharing the earlier call's result (a coalescing
-// map, the shape git-status.ts/docker-service-detect.ts use elsewhere in
-// this repo, would hand both callers the same result — wrong here, since
-// startStackSession's second caller needs to see `reused: true`, not
-// whatever the first caller got).
-//
-// A module-level export (rather than defined inline in projectsRoute's
-// closure, where it originally lived) specifically so it's unit-testable
-// with fully controlled promises — see test/routes/projects-docker.test.ts.
-// The check-then-create race this exists to close (findActiveStackSession's
-// select, then createSessionRecord's insert) is a single-microtask-wide
-// window in a synchronous-SQLite codebase, which two `app.inject()` calls
-// racing under `Promise.all` don't reliably land in — Hermes review, PR
-// #1182: that HTTP-level test passed even with a reverted fix on one host,
-// because the two requests never actually interleaved there. A direct test
-// against this function needs no such luck.
-//
-// No timeout on a queued `fn()` — a caller stuck behind a hung `fn()` waits
-// indefinitely. For `startStackSession`'s own use below, the unbounded wait
-// is inherited from `listOwnedScopes`'s `systemctl --user list-units` spawn
-// (session-process.ts), which has no timeout at all — `isMasterAlive`
-// already depended on that being fast; this lock just makes a hang there
-// block every OTHER stack action on the same compose project too, not only
-// the one that triggered it. Deliberately not worked around here: racing a
-// timeout against `fn()` and moving on while it's still running would let a
-// second `fn()` start before the first's insert completes — reopening the
-// exact race this lock exists to close, just narrowed to the rare hang case
-// instead of closed. The correct fix is a timeout in `listOwnedScopes`
-// itself, which resolves for every caller of isMasterAliveState/
-// isMasterAliveStateBatch/isMasterAliveBatch, not just this one — landed in
-// issue #1232. That fix
-// converts a hang into a fast, confident "unknown," which is exactly what
-// findActiveStackSession/startStackSession below now consult via
-// `app.pty.isMasterAliveState` rather than the single-id `isMasterAlive`
-// boolean that existed at the time (removed, issue #1265) — that function's
-// own `?? false` posture would otherwise have folded a merely-slow D-Bus
-// round trip into the same branch as a session that's actually dead.
-export function createKeyedLock(): <T>(key: string, fn: () => Promise<T>) => Promise<T> {
-  const locks = new Map<string, Promise<unknown>>();
-  return function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const previous = locks.get(key) ?? Promise.resolve();
-    // `previous` is always this same function's own `tail` below, which is
-    // built to never reject — so `fn` only ever runs as the onFulfilled
-    // handler here, never as onRejected.
-    const run = previous.then(fn);
-    // Swallow so a failed run doesn't become an unhandled rejection via the
-    // map entry alone — the caller's own `run` promise still rejects.
-    const tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    locks.set(key, tail);
-    tail.finally(() => {
-      if (locks.get(key) === tail) locks.delete(key);
-    });
-    return run;
-  };
-}
-
-// Issue #73 — every registered project's cwd on the project's own host, used
-// to decide which project "owns" a discovered Compose service when project
-// directories nest (see docker-service-detect.ts's mapServicesToProject
-// doc comment for why the full list is needed rather than just the one
-// project's own cwd). Issue #3427: per host, since an agent's checkouts are
-// not in this process's filesystem.
-function projectCwdsOnHost(app: FastifyInstance, hostId: string): string[] {
-  return listProjectCwdsOnHost(app.db, hostId);
-}
-
-interface DockerDiscovery {
-  services: ComposeService[];
-  /** `docker compose` availability on the project's host when the agent reported
-   * it; undefined for a local project (toDockControls probes this host itself). */
-  composeAvailable?: boolean;
-}
-
-// Issue #73 — this project's own discovered Compose services. Shared by the
-// dock route in projects-launchers.ts and the docker routes here, so the discovery pass,
-// project-ownership mapping, and dedupe logic all live in exactly one place.
-// Issue #3427: a remote project's services come from its agent (asked for the
-// services under the project's cwd), then are mapped to the project here with
-// the same nesting rule. Throws when the agent cannot be reached.
-export async function discoverDockerForProject(
-  app: FastifyInstance,
-  project: { cwd: string; hostId: string },
-): Promise<DockerDiscovery> {
-  if (project.hostId === LOCAL_HOST_ID) {
-    const all = await getComposeServices();
-    return {
-      services: mapServicesToProject(all, project.cwd, projectCwdsOnHost(app, LOCAL_HOST_ID)),
-    };
-  }
-  const remote = await getRemoteHostClient(app, project.hostId).config.dockerServices(project.cwd);
-  return {
-    services: mapServicesToProject(
-      remote.services,
-      project.cwd,
-      projectCwdsOnHost(app, project.hostId),
-    ),
-    composeAvailable: remote.composeAvailable,
-  };
-}
-
-export async function discoveredServicesForProject(
-  app: FastifyInstance,
-  project: { cwd: string; hostId: string },
-): Promise<ComposeService[]> {
-  return (await discoverDockerForProject(app, project)).services;
-}
-
-/** The Docker-discovered dock controls for a project, on whichever host it lives. */
-export async function discoveredDockerControls(
-  app: FastifyInstance,
-  project: { cwd: string; hostId: string },
-): Promise<DockerDockControl[]> {
-  const { services, composeAvailable } = await discoverDockerForProject(app, project);
-  return toDockControls(services, composeAvailable);
-}
+// #3051 — moved to services/ so services/dock-control.ts can use them too;
+// re-exported for the callers and tests that import them from here.
+export { createKeyedLock } from "../services/keyed-lock.js";
+export {
+  discoverDockerForProject,
+  discoveredServicesForProject,
+  discoveredDockerControls,
+} from "../services/docker-discovery.js";
 
 export async function projectDockerRoute(app: FastifyInstance): Promise<void> {
   // Issue #73 — resolves `controlId` (the "docker:<project>:<service>" id

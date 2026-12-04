@@ -48,6 +48,11 @@ vi.mock("../../src/services/session-live-info.js", async (importOriginal) => {
     })),
   };
 });
+// #3051 — docks.list also asks Docker discovery; no real `docker` here.
+vi.mock("../../src/services/docker-service-detect.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, getComposeServices: async () => [] };
+});
 vi.mock("../../src/services/session-lifecycle.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {

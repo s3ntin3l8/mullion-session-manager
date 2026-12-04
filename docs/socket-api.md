@@ -200,7 +200,7 @@ split across two cells.
 | `projects.list`             | full            | `GET /api/projects`                                                                                       | `project list`                                                                | `list_projects`                                       |
 | `projects.actions`          | full, session   | `GET /api/projects/:id/actions`                                                                           | `project actions`                                                             | `list_actions`                                        |
 | `projects.spawn_targets`    | full, session   | — (answered from the DB; coordinators only, 403 otherwise)                                                | `project targets`                                                             | `list_spawn_targets`                                  |
-| `projects.dock`             | full            | `GET /api/projects/:id/dock`                                                                              | `project dock`; `dock start`† (Docker controls)                               | `start_dock_session`† (Docker controls)               |
+| `projects.dock`             | full            | `GET /api/projects/:id/dock`                                                                              | `project dock`                                                                | —                                                     |
 | `docks.list`                | full, session   | `GET /api/projects/:id/dock/controls`                                                                     | `dock list`                                                                   | `list_dock_controls`                                  |
 | `docks.start`               | full, session   | `POST /api/projects/:id/dock/controls/:controlId/start`                                                   | `dock start`†                                                                 | `start_dock_session`†                                 |
 | `docks.logs`                | full, session   | `GET /api/sessions/:id/scrollback?mode=rendered` (the control's running session)                          | `dock logs`                                                                   | `get_dock_logs`                                       |
@@ -252,9 +252,14 @@ resolves the control from the project's `.crs/dock.json`, launches it through
 `POST /api/sessions` and tags the session with `dock_control_id`.
 `docks.list`/`docks.start`/`docks.stop` are reachable at **session scope for
 the caller's own project only** (`resolveTargetProjectId`; another project is a
-403, an unknown or Docker-sourced control a 404). Only a Docker-discovered
-control, or `dock stop <sessionId>`, still goes through the full-scope
-`projects.dock` + `sessions.create` / `sessions.kill` path.
+403, an unknown control a 404). They cover the project's Docker **log
+monitors** too (#3051): `docks.list` includes them with `source: "docker"`,
+`docks.start` starts the `docker-logs:<containerName>` session as the Dock does
+(an already-running one is returned with `reused: true`, HTTP 200), and
+`docks.stop`/`docks.logs`/`docks.wait_for_output` find it by that name. Agents
+can list, start and stop log monitors but not Compose **stack actions**
+(`docker-stack:` sessions; their ids are a 404). Only `dock stop <sessionId>`
+still goes through the full-scope `sessions.kill` path.
 
 ‡ **`connection.info`** replies `{scope: "full" | "session"}`. The `mullion`
 MCP server asks it once per process, and caches a successful answer, to decide
@@ -296,10 +301,9 @@ view; an agent uses `docks.list` for its own project. Its response array (issue 
 with `source: "docker"` and a `docker: {...}` payload — a discovered
 Compose service, synthesized alongside `.crs/dock.json`'s own controls; see
 `docs/dock.md`'s "Docker Compose services" section for the full shape. This
-is transparent to every existing consumer of this op: for a
-Docker-discovered control (which `docks.start` 404s) the MCP
-`start_dock_session` tool and `mullion dock start` fall back to resolving it
-by `id` off this same list, so they start a compose log monitor as before. `previews.get`/`.delete` take
+is transparent to every existing consumer of this op. The MCP
+`start_dock_session` tool and `mullion dock start` no longer read it: a
+Docker log monitor is started through `docks.start` like any control (#3051). `previews.get`/`.delete` take
 `body.slug`.
 
 `projects.get_tooling` and `projects.set_tooling` are how the per-project

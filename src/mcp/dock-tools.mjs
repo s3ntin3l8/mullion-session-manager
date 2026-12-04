@@ -15,8 +15,8 @@ export function createDockTools({ normalizeWaitArgs, waitDefaultNote, waitTimeou
       "Start one of a project's dock controls (e.g. the dev server) — see list_dock_controls for " +
       "ids. From an agent session this works for your OWN project only (omit projectId); pass " +
       "branch to run it on that branch in a preview worktree, or host to run it on another host the " +
-      "project has a checkout on (e.g. a Mac agent). Docker-discovered controls need " +
-      "full scope (MULLION_AUTH_TOKEN).",
+      "project has a checkout on (e.g. a Mac agent). A Docker log monitor (source: docker) is " +
+      "started too, or its running session returned; Compose stack actions are not available.",
     inputSchema: {
       type: "object",
       required: ["dockControlId"],

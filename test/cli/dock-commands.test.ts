@@ -7,7 +7,7 @@ import { runCommand } from "../../src/cli/core.mjs";
 const DOCK_START_OPTS = { timeoutMs: DOCK_START_TIMEOUT_MS };
 
 // `mullion dock …` (#2494: list/start/stop go through the narrow `docks.*`
-// ops; a Docker-discovered control and a raw session id keep the legacy path).
+// ops, Docker log monitors included (#3051); a raw session id keeps the legacy path).
 
 function fakeIo() {
   return {
@@ -86,36 +86,23 @@ describe("mullion dock", () => {
     );
   });
 
-  it("dock start names a docker-sourced control's session by its stable containerName identity, not its title", async () => {
-    // Issue #73 follow-up plan (5b) — mirrors the identical MCP client
-    // test/fix; see that test's own comment for why command/title alone
-    // isn't a reliable session identity for a docker-sourced control.
+  it("dock start runs a Docker log monitor through docks.start, with no fallback (#3051)", async () => {
     const client = fakeClient({
       request: vi.fn(async (op: string) => {
         if (op === "docks.start") throw Object.assign(new Error("not found"), { status: 404 });
-        if (op === "projects.dock") {
-          return [
-            {
-              id: "docker:sanctuary:web",
-              title: "web",
-              command: "docker compose -p sanctuary logs -f web",
-              source: "docker",
-              docker: { containerName: "sanctuary-web" },
-            },
-          ];
-        }
-        return { id: 10 };
+        return [];
       }),
     });
     const io = fakeIo();
-    await runCommand(["dock", "start", "1", "docker:sanctuary:web"], { client, io });
-    expect(client.request).toHaveBeenCalledWith("sessions.create", {
-      projectId: "1",
-      command: "docker compose -p sanctuary logs -f web",
-      kind: "dock",
-      name: "docker-logs:sanctuary-web",
-      nameLocked: true,
-    });
+    // The server's 404 is the answer (a failed command), not a projects.dock lookup.
+    const code = await runCommand(["dock", "start", "1", "docker:sanctuary:web"], { client, io });
+    expect(code).toBe(1);
+    expect(client.request).toHaveBeenCalledTimes(1);
+    expect(client.request).toHaveBeenCalledWith(
+      "docks.start",
+      { projectId: "1", dockControlId: "docker:sanctuary:web" },
+      DOCK_START_OPTS,
+    );
   });
 
   it("dock start and switch carry --host as hostId (#3425)", async () => {
@@ -216,18 +203,6 @@ describe("mullion dock", () => {
     ).toBe(2);
     expect(await runCommand(["dock", "start", "web", "--branch"], { client, io })).toBe(2);
     expect(client.request).not.toHaveBeenCalled();
-  });
-
-  it("dock start errors clearly when the control id doesn't exist", async () => {
-    const client = fakeClient({
-      request: vi.fn(async (op: string) => {
-        if (op === "docks.start") throw Object.assign(new Error("not found"), { status: 404 });
-        return [];
-      }),
-    });
-    const io = fakeIo();
-    const code = await runCommand(["dock", "start", "1", "bogus"], { client, io });
-    expect(code).toBe(2);
   });
 
   it("dock stop <project> <control> and --control use docks.stop", async () => {

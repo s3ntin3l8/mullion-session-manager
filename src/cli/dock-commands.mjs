@@ -3,8 +3,8 @@ import { DOCK_START_TIMEOUT_MS } from "./client.mjs";
 // #2494 — `list`/`start`/`stop` go through the narrow `docks.*` ops, which an
 // agent session may call for its OWN project: a lone control id means "my
 // project's"; `<projectId> <controlId>` names the project (full scope).
-// A docker-discovered control (and a raw session id) stays on the legacy
-// full-scope path.
+// That includes the project's Docker log monitors (#3051); only `stop` by a
+// raw session id stays on the full-scope `sessions.kill` path.
 export function createDockCommands({ CliUsageError, requireOne }) {
   return {
     async list(client, args = []) {
@@ -50,8 +50,8 @@ export function createDockCommands({ CliUsageError, requireOne }) {
       const projectId = hasProject ? args[0] : undefined;
       const dockId = hasProject ? args[1] : args[0];
       if (dockId === undefined) throw new CliUsageError("dock control id is required");
-      try {
-        const result = await client.request(
+      return {
+        json: await client.request(
           "docks.start",
           {
             ...(projectId !== undefined ? { projectId } : {}),
@@ -60,36 +60,8 @@ export function createDockCommands({ CliUsageError, requireOne }) {
             ...(host !== undefined ? { hostId: host } : {}),
           },
           { timeoutMs: DOCK_START_TIMEOUT_MS },
-        );
-        return { json: result };
-      } catch (err) {
-        if (
-          err?.status !== 404 ||
-          projectId === undefined ||
-          branch !== undefined ||
-          host !== undefined
-        ) {
-          throw err;
-        }
-      }
-      const controls = await client.request("projects.dock", { projectId });
-      const control = controls.find((c) => c.id === dockId);
-      if (!control) throw new CliUsageError(`no dock control '${dockId}' for project ${projectId}`);
-      // A docker control is named by its stable containerName identity, not its
-      // title/command (dockHelpers.ts's dockerSessionIdentity; issue #73, 5b).
-      const identity = control.docker ? `docker-logs:${control.docker.containerName}` : null;
-      const body = {
-        projectId,
-        command: control.command,
-        kind: "dock",
-        name: identity ?? control.title,
-        ...(identity ? { nameLocked: true } : {}),
+        ),
       };
-      if (control.cwd !== undefined) body.cwd = control.cwd;
-      if (control.worktreeRefresh !== undefined) body.worktreeRefresh = control.worktreeRefresh;
-      if (control.env !== undefined) body.env = control.env;
-      const result = await client.request("sessions.create", body);
-      return { json: result };
     },
     // `logs <controlId>` (own project) / `logs <projectId> <controlId>`.
     async logs(client, args) {

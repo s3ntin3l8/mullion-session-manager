@@ -10,6 +10,12 @@
  * only — never by comparing `sessions.command`, which stays an opaque blob.
  * A dock session started before that column existed is therefore not found
  * (it shows as not running); stop it from the dashboard once.
+ *
+ * #3051 — a Docker-discovered control (`source: "docker"`, a Compose service's
+ * log monitor) is agent-controllable too: it is listed, started and stopped
+ * here. Its session is matched by its stable name, `docker-logs:<containerName>`
+ * (the identity the operator's Dock gives it), never by command. Compose stack
+ * actions (`docker-stack:` sessions) are not dock controls and stay out.
  */
 import type { FastifyInstance } from "fastify";
 import { realpathSync } from "node:fs";
@@ -27,6 +33,10 @@ import { withLiveStatus } from "./session-live-info.js";
 import { isSiblingWorktreeCwd } from "./session-cwd.js";
 import { getStoredSettings } from "./settings.js";
 import { controlInstalling, DOCK_CONTROL_INSTALLING } from "./dock-setup.js";
+import { discoveredDockerControls } from "./docker-discovery.js";
+import type { DockerDockControl } from "./docker-service-detect.js";
+import { createKeyedLock } from "./keyed-lock.js";
+import { findActiveDockSession } from "./project-records.js";
 
 export interface DockControlView {
   id: string;
@@ -35,6 +45,9 @@ export interface DockControlView {
   cwd?: string;
   port?: number;
   preview?: boolean;
+  /** #3051 — set on a Docker log monitor (a discovered Compose service). */
+  source?: "docker";
+  docker?: DockerDockControl["docker"];
   running: { sessionId: number; status: string; cwd: string | null } | null;
 }
 
@@ -73,7 +86,7 @@ function resolveLaunchBase(
 
 /** The project's configured (`.crs/dock.json` + global) controls, read from its
  * checkout on `hostId` (default: the project's own host). Docker-discovered
- * controls are not agent-controllable (see listing note). */
+ * controls are resolved separately (dockerLogControls). */
 export async function configuredControls(
   app: FastifyInstance,
   projectId: number,
@@ -122,6 +135,71 @@ export function findRunningDockSession(
     .get();
 }
 
+/** #3051 — the session name a Docker log monitor runs under, as the operator's
+ * Dock names it (frontend dockHelpers.ts's dockerSessionIdentity). */
+export function dockerLogsSessionName(control: DockerDockControl): string {
+  return `docker-logs:${control.docker.containerName}`;
+}
+
+/** The project's Docker log-monitor controls: none while Settings → Dock →
+ * Docker services is off (the same kill-switch the operator's Dock and the
+ * docker routes honour). Throws when the project's host cannot be asked. */
+async function dockerLogControls(
+  app: FastifyInstance,
+  project: { cwd: string; hostId: string },
+): Promise<DockerDockControl[]> {
+  if (!getStoredSettings(app.db).dock.dockerServices) return [];
+  return discoveredDockerControls(app, project);
+}
+
+/** A Docker log-monitor control of THIS project, by id. Only an id the
+ * project's own discovery produced resolves, so the session name derived from
+ * it can never point at a stack action's `docker-stack:` session. */
+async function resolveDockerControl(
+  app: FastifyInstance,
+  projectId: number,
+  controlId: string,
+): Promise<DockControlResult<DockerDockControl>> {
+  if (!controlId.startsWith("docker:")) return fail(404, "Dock control not found");
+  const project = getProjectRow(app, projectId);
+  if (!project) return fail(404, "Project not found");
+  let controls: DockerDockControl[];
+  try {
+    controls = await dockerLogControls(app, project);
+  } catch (err) {
+    app.log.warn({ hostId: project.hostId, err }, "docker discovery unavailable");
+    return fail(503, `Host ${project.hostId} is unreachable`);
+  }
+  const control = controls.find((c) => c.id === controlId);
+  return control ? { ok: true, value: control } : fail(404, "Dock control not found");
+}
+
+/** The active session of any dock control of the project: a configured one by
+ * `dock_control_id`, a Docker log monitor by its `docker-logs:` name. */
+export async function findRunningControlSession(
+  app: FastifyInstance,
+  projectId: number,
+  controlId: string,
+): Promise<typeof sessions.$inferSelect | undefined> {
+  const tagged = findRunningDockSession(app, projectId, controlId);
+  if (tagged || !controlId.startsWith("docker:")) return tagged;
+  const docker = await resolveDockerControl(app, projectId, controlId);
+  if (!docker.ok) return undefined;
+  return findActiveDockSession(app.db, projectId, dockerLogsSessionName(docker.value)) ?? undefined;
+}
+
+/** Live status of a dock session row, on whichever host it runs. */
+async function liveStatusOf(
+  app: FastifyInstance,
+  projectId: number,
+  row: typeof sessions.$inferSelect,
+): Promise<string> {
+  const project = getProjectRow(app, projectId)!;
+  const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
+  const live = await withLiveStatus(app, row, idleThresholdMs, row.hostId ?? project.hostId);
+  return live.sessionStatus;
+}
+
 export async function listDockControls(
   app: FastifyInstance,
   projectId: number,
@@ -146,6 +224,30 @@ export async function listDockControls(
       ...(control.port !== undefined ? { port: control.port } : {}),
       ...(control.preview !== undefined ? { preview: control.preview } : {}),
       running,
+    });
+  }
+  // #3051 — the Docker log monitors, under the configured controls (a
+  // configured control wins an id collision, as in the operator's Dock). A
+  // host that cannot be asked contributes none rather than failing the list.
+  let docker: DockerDockControl[] = [];
+  try {
+    docker = await dockerLogControls(app, project);
+  } catch (err) {
+    app.log.warn({ hostId: project.hostId, err }, "docker discovery unavailable");
+  }
+  const configuredIds = new Set(controls.value.map((c) => c.id));
+  for (const control of docker) {
+    if (configuredIds.has(control.id)) continue;
+    const row = findActiveDockSession(app.db, projectId, dockerLogsSessionName(control));
+    views.push({
+      id: control.id,
+      title: control.title,
+      command: control.command,
+      source: "docker",
+      docker: control.docker,
+      running: row
+        ? { sessionId: row.id, status: await liveStatusOf(app, projectId, row), cwd: row.cwd }
+        : null,
     });
   }
   return { ok: true, value: views };
@@ -274,28 +376,89 @@ async function validateTarget(
       };
 }
 
+/** A launch that did not produce a session, as the caller sees it: the status,
+ * a constant message (or the setup recipe's own outcome) and the known code. */
+function launchFailure(statusCode: number, body: LaunchOutcome): DockControlResult<never> {
+  const status = statusCode >= 400 ? statusCode : 502;
+  const message =
+    body.code === "setup_failed" && body.setupDetail !== undefined
+      ? body.setupDetail
+      : (LAUNCH_FAILURE[status] ?? `Failed to start (HTTP ${status}).`);
+  return fail(status, message, {
+    ...(body.code !== undefined ? { code: body.code } : {}),
+    ...(body.port !== undefined ? { port: body.port } : {}),
+    ...(body.holderSessionId !== undefined ? { holderSessionId: body.holderSessionId } : {}),
+  });
+}
+
+/** One Docker log-monitor start at a time per session name, so two concurrent
+ * starts cannot both see "not running" and launch two tails. */
+const withDockerLogsLock = createKeyedLock();
+
+/** #3051 — starts a Docker log monitor the way the operator's Dock does
+ * (`POST /api/sessions`, `kind: "dock"`, named by its `docker-logs:` identity
+ * with `nameLocked`), or returns the one already running (`reused: true`). */
+async function startDockerLogControl(
+  app: FastifyInstance,
+  projectId: number,
+  controlId: string,
+  target: StartTarget,
+  launch: LaunchSession,
+): Promise<DockControlResult<{ sessionId: number; reused?: boolean }>> {
+  const resolved = await resolveDockerControl(app, projectId, controlId);
+  if (!resolved.ok) return resolved;
+  if (
+    target.branch !== undefined ||
+    target.worktreePath !== undefined ||
+    target.hostId !== undefined
+  ) {
+    return fail(
+      400,
+      "A Docker log monitor runs on the project's own host; branch, worktreePath and hostId do not apply",
+    );
+  }
+  const control = resolved.value;
+  const name = dockerLogsSessionName(control);
+  return withDockerLogsLock(`${projectId}:${name}`, async () => {
+    const running = findActiveDockSession(app.db, projectId, name);
+    if (running) {
+      if ((await liveStatusOf(app, projectId, running)) !== "exited") {
+        return { ok: true, value: { sessionId: running.id, reused: true } };
+      }
+      await killSession(app, running.id, "detach");
+    }
+    const { statusCode, body } = await launch({
+      projectId,
+      command: control.command,
+      kind: "dock",
+      dockControlId: control.id,
+      name,
+      nameLocked: true,
+    });
+    if (statusCode !== 201 || typeof body.id !== "number") return launchFailure(statusCode, body);
+    return { ok: true, value: { sessionId: body.id } };
+  });
+}
+
 export async function startDockControl(
   app: FastifyInstance,
   projectId: number,
   controlId: string,
   target: StartTarget,
   launch: LaunchSession,
-): Promise<DockControlResult<{ sessionId: number }>> {
+): Promise<DockControlResult<{ sessionId: number; reused?: boolean }>> {
   const control = await resolveControl(app, projectId, controlId, target.hostId);
-  if (!control.ok) return control;
+  if (!control.ok) {
+    // Not a configured control: a Docker log monitor of the project, or a 404.
+    return control.status === 404
+      ? startDockerLogControl(app, projectId, controlId, target, launch)
+      : control;
+  }
   const running = findRunningDockSession(app, projectId, controlId);
   if (running) {
     // The row says active, but its process may have died before the
     // reconciler noticed: decide on live state, and reap a dead row.
-    const project = getProjectRow(app, projectId)!;
-    const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
-    const live = await withLiveStatus(
-      app,
-      running,
-      idleThresholdMs,
-      running.hostId ?? project.hostId,
-    );
-    if (live.sessionStatus !== "exited") {
+    if ((await liveStatusOf(app, projectId, running)) !== "exited") {
       return fail(409, "Dock control is already running", { sessionId: running.id });
     }
     await killSession(app, running.id, "detach");
@@ -324,18 +487,7 @@ export async function startDockControl(
     ...(c.env ? { env: c.env } : {}),
   };
   const { statusCode, body } = await launch(payload);
-  if (statusCode !== 201 || typeof body.id !== "number") {
-    const status = statusCode >= 400 ? statusCode : 502;
-    const message =
-      body.code === "setup_failed" && body.setupDetail !== undefined
-        ? body.setupDetail
-        : (LAUNCH_FAILURE[status] ?? `Failed to start (HTTP ${status}).`);
-    return fail(status, message, {
-      ...(body.code !== undefined ? { code: body.code } : {}),
-      ...(body.port !== undefined ? { port: body.port } : {}),
-      ...(body.holderSessionId !== undefined ? { holderSessionId: body.holderSessionId } : {}),
-    });
-  }
+  if (statusCode !== 201 || typeof body.id !== "number") return launchFailure(statusCode, body);
   return { ok: true, value: { sessionId: body.id } };
 }
 
@@ -357,7 +509,16 @@ export async function stopDockControl(
       : undefined
     : hostIdWhenStopped;
   const control = await resolveControl(app, projectId, controlId, runningHostId);
-  if (!control.ok) return control;
+  if (!control.ok) {
+    if (control.status !== 404) return control;
+    // #3051 — a Docker log monitor: its session is found by its name.
+    const docker = await resolveDockerControl(app, projectId, controlId);
+    if (!docker.ok) return docker;
+    const row = findActiveDockSession(app.db, projectId, dockerLogsSessionName(docker.value));
+    if (!row) return { ok: true, value: { sessionId: null } };
+    await killSession(app, row.id, "detach");
+    return { ok: true, value: { sessionId: row.id } };
+  }
   if (!running) return { ok: true, value: { sessionId: null } };
   await killSession(app, running.id, "detach");
   return { ok: true, value: { sessionId: running.id } };

@@ -187,8 +187,10 @@ Your **own project's** dock controls are session-reachable: `dock list/start/sto
 (MCP `list_dock_controls`, `start_dock_session`, `stop_dock_session`,
 `get_dock_logs`, `wait_for_dock_output`, `switch_dock_branch`), and you can
 edit the dock itself with `dock config get/set` (MCP `get_dock_config` /
-`set_dock_config`). Another project's dock, `project dock` (the merged operator
-view) and Docker-discovered controls stay **full scope**.
+`set_dock_config`). That includes the project's Docker log monitors
+(`source: "docker"`); Compose stack actions (up, down, restart, rebuild) are not
+available. Another project's dock and `project dock` (the merged operator view)
+stay **full scope**.
 
 If a dev server or branch preview dies in a fresh worktree because its
 dependencies are missing (`node_modules` absent), set your project's **setup
