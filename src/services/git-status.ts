@@ -2,6 +2,7 @@ import { spawn as spawnChild } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, gitReadOnlyEnv } from "./git-env.js";
+import { isSafeAbsolutePath } from "./safe-path.js";
 // GitFileStatusCode/GitFileStatus/GitStatus now physically live in
 // src/shared/types.ts (hand-mirrored 1:1 on the frontend — see
 // frontend/src/api.ts's own re-export). Re-exported below so every existing
@@ -334,16 +335,16 @@ const inFlight = new Map<string, Promise<GitStatus | null>>();
  * through `resolveWithinRoots`, never a raw request value) — this function
  * simply extracted the guard+existence-check `getGitStatus` already did
  * inline, so it inherits that guarantee rather than introducing a new one.
- * CodeQL's js/path-injection query re-flags the `existsSync` call below at
- * this new location regardless (alert #48) — the same "real mitigation, not
- * a recognized sanitizer shape" situation already dismissed on this guard's
- * prior locations (git-remote.ts's identical guard, alerts #12/#13; this
- * file's own pre-extraction inline check, PR #106/#111's precedent); dismiss
- * this one the same way rather than reshaping working, already-reviewed
- * code to satisfy the tool.
+ * The guard is the shared isSafeAbsolutePath (safe-path.ts): a relative cwd,
+ * or one with a ".." segment, is "not a repo" (issue #3762). CodeQL's
+ * js/path-injection query flags the `existsSync` call below regardless
+ * (alert #48) — it did so under the old inline `path.normalize` shape too,
+ * as it did git-remote.ts's (alerts #12/#13): neither shape is one the query
+ * models as a sanitizer. Dismissed in GHAS as a false positive rather than
+ * reshaping working, already-reviewed code to satisfy the tool.
  */
 export function isGitRepo(cwd: string): boolean {
-  if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes("..")) {
+  if (!isSafeAbsolutePath(cwd)) {
     return false;
   }
   return existsSync(path.join(cwd, ".git"));

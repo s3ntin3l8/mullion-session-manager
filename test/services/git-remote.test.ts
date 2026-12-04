@@ -80,6 +80,13 @@ describe("parseGitRemote", () => {
     expect(parseGitRemote(path.relative(process.cwd(), tmpDir))).toBeNull();
   });
 
+  it("returns null for a cwd with a raw '..' segment, even one that resolves to the repo (#3762)", () => {
+    writeGitConfig(tmpDir, '[remote "origin"]\n\turl = git@github.com:owner/repo.git\n');
+    fs.mkdirSync(path.join(tmpDir, "sub"));
+    expect(parseGitRemote(`${tmpDir}/sub/..`)).toBeNull();
+    expect(readOriginUrl(`${tmpDir}/sub/..`)).toBeNull();
+  });
+
   it("rejects an owner/repo containing characters outside GitHub's naming charset", () => {
     writeGitConfig(
       tmpDir,

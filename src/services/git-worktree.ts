@@ -359,16 +359,15 @@ export function deriveWorktreePath(cwd: string, seed: string, baseDir?: string):
  */
 export async function createWorktree(opts: CreateWorktreeOptions): Promise<CreateWorktreeResult> {
   const { cwd, baseRef, seed } = opts;
-  // This check keeps the INLINE `path.isAbsolute(...)` shape on purpose, the
-  // same as git-remote.ts's (see its own comment): it is the CodeQL-recognised
-  // js/path-injection sanitizer shape, and `cwd` here is caller-supplied and
-  // reaches git and fs sinks directly. The DERIVED paths below (baseDir,
-  // worktreePath) go through the shared isSafeAbsolutePath instead.
-  if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes(".."))
+  // `cwd` here is caller-supplied and reaches git and fs sinks directly, so
+  // it goes through the shared isSafeAbsolutePath (safe-path.ts) like the
+  // DERIVED paths below (baseDir, worktreePath): relative, or carrying a ".."
+  // segment, is refused (issue #3762).
+  if (!isSafeAbsolutePath(cwd))
     return {
       created: false,
       reason: "invalid-cwd",
-      detail: `cwd "${cwd}" is not a valid absolute path`,
+      detail: `cwd "${cwd}" must be an absolute path with no '..' segments`,
     };
   const projectRoot = path.resolve(cwd);
   // baseRef reaches `git worktree add`'s argv as the final positional
@@ -492,9 +491,9 @@ export async function checkoutBranchWorktree(
     detail,
     command,
   });
-  // The inline shape here is deliberate — see createWorktree's cwd check.
-  if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes(".."))
-    return refuse(`cwd "${cwd}" is not a valid absolute path`);
+  // The shared guard, as in createWorktree's cwd check.
+  if (!isSafeAbsolutePath(cwd))
+    return refuse(`cwd "${cwd}" must be an absolute path with no '..' segments`);
   if (branch.length === 0 || branch.startsWith("-"))
     return refuse(`"${branch}" is not a branch name`);
   const projectRoot = path.resolve(cwd);
@@ -1188,14 +1187,12 @@ export async function clearOrphanedTaskWorktree(
     // CodeQL's js/path-injection query still flags the two calls below even
     // with the containment check immediately above it — the same "real
     // mitigation, not a recognized sanitizer shape" situation git-status.ts's
-    // isGitRepo and git-remote.ts's parseGitRemote already document for this
-    // identical query (their guard is the "standard, CodeQL-recognized"
-    // shape — `!path.isAbsolute || normalize().includes("..")` — yet
-    // git-status.ts's own comment notes CodeQL re-flags it there too).
-    // `contained` re-derives that same absolute-path/no-".."-segment check
-    // via `isSafeAbsolutePath`, ANDed with an explicit `.mullion-worktrees/`
-    // prefix requirement — strictly narrower than the "recognized" shape,
-    // not weaker. Dismissed in GHAS as alerts #167 (existsSync below) and
+    // isGitRepo and git-remote.ts's readOriginUrl already document for this
+    // identical query (CodeQL flagged them under the old inline
+    // `!path.isAbsolute || normalize().includes("..")` shape too).
+    // `contained` applies the absolute-path/no-".."-segment check via
+    // `isSafeAbsolutePath`, ANDed with an explicit `.mullion-worktrees/`
+    // prefix requirement. Dismissed in GHAS as alerts #167 (existsSync below) and
     // #168 (rmSync below) rather than reshaping already-verified-safe code
     // to chase a query that doesn't model manual containment checks as
     // sanitizers. (A `codeql[...]` line comment here would be a real CodeQL
@@ -1301,8 +1298,8 @@ export async function resumeTaskWorktree(
   branchName: string,
   opts: { fromOrigin?: boolean } = {},
 ): Promise<WorktreeResult | null> {
-  // The inline shape here is deliberate — see createWorktree's cwd check.
-  if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes("..")) return null;
+  // The shared guard, as in createWorktree's cwd check.
+  if (!isSafeAbsolutePath(cwd)) return null;
   if (!TASK_BRANCH_NAME_RE.test(branchName)) return null;
   const projectRoot = path.resolve(cwd);
   const worktreePath = deriveWorktreePath(projectRoot, branchName);

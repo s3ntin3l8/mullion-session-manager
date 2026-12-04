@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { isSafeAbsolutePath } from "./safe-path.js";
 
 // Best-effort owner/repo derivation from a checkout's `origin` remote
 // (issue #27) — same "read-only, never throw, missing file is the normal
@@ -71,14 +72,13 @@ export function readOriginUrl(cwd: string): string | null {
   // `cwd` here is always meant to be an already-resolved absolute directory
   // (a project's own `cwd` column, or an agent-side value already passed
   // through resolveWithinRoots — see routes/projects.ts and
-  // routes/internal.ts). Reject a relative one outright rather than
-  // resolving it against this process's own cwd (whose value at call time
-  // isn't something a caller should be able to lean on) — the meaningful
-  // half of this guard. The `path.normalize` + `".."`-segment check is
-  // effectively a no-op for an already-absolute path specifically (Node
-  // collapses `..` during normalize before this ever runs), but is kept as
-  // the standard, CodeQL-recognized js/path-injection sanitizer shape.
-  if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes("..")) {
+  // routes/internal.ts). The shared isSafeAbsolutePath (safe-path.ts)
+  // rejects a relative one outright rather than resolving it against this
+  // process's own cwd (whose value at call time isn't something a caller
+  // should be able to lean on), and one with a ".." segment — scanned on the
+  // RAW path, so "/repo/sub/.." is refused rather than read as "/repo"
+  // (issue #3762). Either reads as "no origin here".
+  if (!isSafeAbsolutePath(cwd)) {
     return null;
   }
   const configPath = path.join(cwd, ".git", "config");

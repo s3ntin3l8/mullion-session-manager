@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { isSafeAbsolutePath } from "./safe-path.js";
 
 // Cheap, always-on branch-name lookup (issue #96) — a pure `.git/HEAD` read,
 // no `git` CLI shell-out, same "read-only, never throw, missing file is the
@@ -25,12 +26,13 @@ import path from "node:path";
  * which use the `git` CLI itself (which follows worktree redirects safely).
  */
 export function readGitBranch(cwd: string, opts: { allowDetached?: boolean } = {}): string | null {
-  // Same guard as parseGitRemote (git-remote.ts:57-70) — `cwd` here is
-  // always meant to be an already-resolved absolute directory (a project's
-  // own `cwd` column, or an agent-side value already passed through
-  // resolveWithinRoots), so a relative one is rejected outright rather than
-  // resolved against this process's own cwd.
-  if (!path.isAbsolute(cwd) || path.normalize(cwd).split(path.sep).includes("..")) {
+  // Same guard as readOriginUrl (git-remote.ts): the shared
+  // isSafeAbsolutePath (safe-path.ts). `cwd` here is always meant to be an
+  // already-resolved absolute directory (a project's own `cwd` column, or an
+  // agent-side value already passed through resolveWithinRoots), so a
+  // relative one — or one with a ".." segment (issue #3762) — is rejected
+  // outright, as "no branch", rather than resolved.
+  if (!isSafeAbsolutePath(cwd)) {
     return null;
   }
   const headPath = path.join(cwd, ".git", "HEAD");
