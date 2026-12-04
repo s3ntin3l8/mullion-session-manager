@@ -2047,13 +2047,19 @@ its worktree and sessions and cannot be undone. A PR closed by mistake, or
 closed to be reopened after a rebase, must survive that:
 
 - The first observation of the closed PR records its time in an in-memory
-  map and leaves the task `reviewing`. A `closed` webhook counts as that first
-  observation: it starts the window and never ends the task by itself.
-- A later observation at least 10 minutes after the first ends the task. With
-  the slow sweep that is its next read, up to 20 minutes after the close.
-- A PR seen open or merged again clears the entry. So does the task leaving
-  `reviewing` by any path (pruned on the next closed sighting), so a task that
-  comes back to `reviewing` starts a fresh window.
+  map and leaves the task `reviewing`. A `closed` webhook always (re)starts the
+  window, even over an older entry: the event proves the PR was open just
+  before, so it never ends the task by itself.
+- A later poll at least 10 minutes after the first sighting ends the task. The
+  slow sweep reads every task with an open window whatever its project's
+  `autoApprove`, because the per-tick sweep skips some tasks (a held review
+  post). With the slow sweep's interval that is up to 20 minutes after the
+  close. While Task Master is disabled no sweep runs, so a window opened then
+  is finished once it is re-enabled.
+- A PR seen open or merged again clears the entry, and so does the task ending.
+  Each reconciler tick also drops the entries of tasks that left `reviewing`
+  (approve, reject, give-up, auto-return), so a task that comes back to
+  `reviewing` starts a fresh window.
 - The map is capped (`MAX_CLOSED_PR_ENTRIES`). At the cap the oldest entry is
   evicted, which restarts that task's window and never ends a task early. A
   restart of Mullion restarts every window, which is also the safe direction.

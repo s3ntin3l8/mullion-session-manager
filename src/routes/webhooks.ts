@@ -333,12 +333,18 @@ export async function webhookRoutes(app: FastifyInstance) {
                   : undefined;
               const taskProject = reviewing ? getProjectById(app, projectId) : undefined;
               if (reviewing && taskProject) {
-                void endReviewingOnPrState(app, reviewing, taskProject, {
-                  state: "closed",
-                  merged: "merged" in pr && pr.merged === true,
-                  mergedAt:
-                    "merged_at" in pr && typeof pr.merged_at === "string" ? pr.merged_at : null,
-                }).catch((err) =>
+                void endReviewingOnPrState(
+                  app,
+                  reviewing,
+                  taskProject,
+                  {
+                    state: "closed",
+                    merged: "merged" in pr && pr.merged === true,
+                    mergedAt:
+                      "merged_at" in pr && typeof pr.merged_at === "string" ? pr.merged_at : null,
+                  },
+                  { closeEvent: true },
+                ).catch((err) =>
                   app.log.warn(
                     { err, taskId: reviewing.id, prNumber },
                     "webhook: ending a reviewing task from its closed PR failed",

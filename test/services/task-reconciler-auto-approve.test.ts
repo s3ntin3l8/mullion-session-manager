@@ -156,6 +156,38 @@ describe("reconcileTasks — auto-approve sweep", () => {
         expect(reviewEnd.closedPrFirstSeenAtForTests(taskId)).toBeUndefined();
       });
 
+      it("the slow sweep finishes a webhook-started window for an autoApprove task the per-tick sweep skips", async () => {
+        const app = await openTestApp();
+        const { taskId } = await createAutoApproveCandidate(app);
+        // A held review post makes processAutoApprovals skip the task.
+        app.db
+          .update(tasks)
+          .set({ needsHumanReason: "review-post-failed" })
+          .where(eq(tasks.id, taskId))
+          .run();
+        const task = await getTask(app, taskId);
+        const project = app.db
+          .select()
+          .from(projects)
+          .where(eq(projects.id, task.projectId))
+          .get()!;
+        await reviewEnd.endReviewingOnPrState(
+          app,
+          task,
+          project,
+          { state: "closed", merged: false },
+          {
+            closeEvent: true,
+          },
+        );
+        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ state: "closed", merged: false }));
+        mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+
+        await tickPastGrace(app);
+
+        expect((await getTask(app, taskId)).status).toBe("failed");
+      });
+
       it("marks a task done and merged when its PR was merged out of band", async () => {
         const app = await openTestApp();
         const { taskId } = await createAutoApproveCandidate(app);
