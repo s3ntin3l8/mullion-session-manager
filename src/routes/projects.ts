@@ -110,8 +110,8 @@ import {
 import { listHosts } from "../services/host-registry.js";
 import type { PlacementConstraintsBody, DiscoveredProject } from "../shared/types.js";
 export type { PlacementConstraintsBody, DiscoveredProject } from "../shared/types.js";
-// Re-exported where they lived before #3690, for their existing importers.
-export { isValidDevServerUrl, pingDevServer } from "./projects-dev-status.js";
+// Re-exported where it lived before #3690, for test/routes/ping-dev-server.test.ts.
+export { pingDevServer } from "./projects-dev-status.js";
 
 /** Issues #2123 / #2124 — a list of project ids (an empty one is stored as null). */
 const PROJECT_ID_LIST_SCHEMA = {

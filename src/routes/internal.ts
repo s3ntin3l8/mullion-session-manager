@@ -5,7 +5,7 @@ import {
 import { getPinnedDispatcher } from "../services/pinned-connect.js";
 import type { FastifyInstance } from "fastify";
 import { Readable } from "node:stream";
-import { pingDevServer } from "./projects.js";
+import { pingDevServer } from "./projects-dev-status.js";
 import { registerProbeRoutes } from "./internal-probes.js";
 import {
   acceptAttachStream,

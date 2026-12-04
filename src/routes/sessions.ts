@@ -27,7 +27,7 @@ import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { removeCheckoutForced } from "../services/checkout-removal.js";
 import { parseHostCwds, projectCwdOnHost } from "../services/placement.js";
 import type { SessionInfo } from "../services/pty-manager.js";
-import { isValidDevServerUrl } from "./projects.js";
+import { isValidDevServerUrl } from "./projects-dev-status.js";
 import { addressForAgent, previewForAddress } from "../services/browser-handoff.js";
 import { checkDockPortConflict } from "../services/dock-port-check.js";
 import { getOrCreateProjectPreview } from "../services/preview-registry.js";
