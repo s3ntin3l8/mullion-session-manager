@@ -63,8 +63,8 @@ export function connect(path: string): Promise<net.Socket> {
 }
 
 /** Resolves once `socket` closes (server-initiated destroy, in every test
- * below) — the thing every "was this connection rejected" assertion here
- * actually waits on. */
+ * that uses it) — the thing every "was this connection rejected" assertion
+ * in hooks.test.ts actually waits on. */
 export function waitForClose(socket: net.Socket): Promise<void> {
   return new Promise((resolve) => {
     if (socket.destroyed) {
@@ -76,8 +76,9 @@ export function waitForClose(socket: net.Socket): Promise<void> {
 }
 
 /** Resolves with the first complete newline-terminated line the server
- * writes back (issue #173's error-reply path) — used by the "malformed
- * message gets an error reply but stays open" tests below. */
+ * writes back (issue #173's error-reply path) — used by hooks.test.ts's
+ * "malformed message gets an error reply but stays open" tests, and by every
+ * hooks-*.test.ts suite that reads a reply. */
 export function waitForLine(socket: net.Socket): Promise<string> {
   return new Promise((resolve) => {
     let buffer = "";
