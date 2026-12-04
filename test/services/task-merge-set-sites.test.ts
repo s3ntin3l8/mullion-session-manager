@@ -63,9 +63,9 @@ const NOT_A_TASKS_WRITE = [
   "services/github-write.ts#getMergedClosingPullRequest",
   "services/github-write.ts#listClosedPullRequests",
   "services/task-review-gate.ts#fetchCurrentCiStatus",
-  "services/task-reconciler.ts#finishTaskForMergedPr",
-  "services/task-reconciler.ts#fetchPrLifecycle",
-  "services/task-reconciler.ts#endReviewingFromPr",
+  "services/task-reconciler-merge.ts#finishTaskForMergedPr",
+  "services/task-reconciler-pr-state.ts#fetchPrLifecycle",
+  "services/task-reconciler-pr-state.ts#endReviewingFromPr",
   "services/task-store.ts#TASK_ROW_COLUMNS",
 ];
 
@@ -105,7 +105,7 @@ describe("merge-recording sites", () => {
       "routes/webhooks.ts",
       "services/task-github-sync.ts",
       "services/task-merged.ts",
-      "services/task-reconciler.ts",
+      "services/task-reconciler-merge.ts",
       "services/task-review-end.ts",
     ]);
   });

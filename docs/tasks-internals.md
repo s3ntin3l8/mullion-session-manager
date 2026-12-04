@@ -971,7 +971,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
 
   A missing file is treated as **inconclusive**, not "no findings" and not
   "approved" — but not on the very first tick that observes it missing.
-  `task-reconciler.ts`'s `processReviewingTasks` only accepts a missing file
+  `task-reconciler-review-ingest.ts`'s `processReviewingTasks` only accepts a missing file
   as genuinely absent once the review session has either `exited` (nothing
   more can ever be written) or been alive past `REVIEW_FINDINGS_GRACE_MS`
   (30 minutes — a real review commonly runs the repo's own verification
@@ -2033,7 +2033,7 @@ behind `main` merges as it is; GitHub reports `mergeable_state: "behind"` only
 under a `strict` rule, which makes the `behind` row below dormant.
 Approving instead sets
 `tasks.mergeRequestedAt` (the durable _intent_), and a reconciler sweep
-(`processMergeRequests`, task-reconciler.ts) lands the merge asynchronously,
+(`processMergeRequests`, task-reconciler-merge.ts) lands the merge asynchronously,
 once GitHub allows it:
 
 | PR state (`mergeable_state`)     | Sweep action                                                                                                                      |
@@ -2587,7 +2587,7 @@ only ever fires downstream of a task PR actually merging, so it requires
 `mergeOnApprove` too; with `mergeOnApprove` off, no task PR ever merges
 through Mullion and this setting is a no-op.
 
-A second reconciler sweep, `processReleaseRequests` (task-reconciler.ts, runs
+A second reconciler sweep, `processReleaseRequests` (task-reconciler-release.ts, runs
 every tick right after `processMergeRequests`), groups every task with
 `releaseRequestedAt` set **by project** and, once no task on that project has
 landed for **10 minutes** (`RELEASE_QUIET_MS` — a quiet window, not a "wait

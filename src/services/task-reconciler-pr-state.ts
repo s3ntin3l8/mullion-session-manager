@@ -1,0 +1,125 @@
+// The reviewing-PR-state safety net, split out of task-reconciler.ts (#3686).
+// `reconcileTasks` (task-reconciler.ts) sequences it; the order is
+// load-bearing.
+
+import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import { projects, tasks } from "../db/schema.js";
+import { resolveTaskMasterConfig } from "./task-config.js";
+import { endIfRebaseEmptied, endReviewingOnPrState } from "./task-review-end.js";
+import { mergeRetryBackoff } from "./task-merge-backoff.js";
+import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
+import { resolveRepoRef } from "./host-git.js";
+import { resolveGitHubToken } from "./github-integration.js";
+import { getPullRequestByNumber } from "./github-write.js";
+import { isGitHubRateLimited } from "./github-fetch.js";
+import { autoApproveRetryBackoff, skipSweepIfGitHubRateLimited } from "./task-reconciler-shared.js";
+
+/**
+ * #2103 — just the PR's lifecycle (state, merged, merge time): one REST call,
+ * unlike `fetchCurrentCiStatus`, which also reads the Actions runs. For the
+ * slow sweep, which only needs to know whether the PR ended.
+ */
+async function fetchPrLifecycle(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+): Promise<{ prState: "open" | "closed"; merged: boolean; mergedAt: string | null } | null> {
+  if (task.prNumber === null) return null;
+  const repoRef = await resolveRepoRef(app, project);
+  if (!repoRef) return null;
+  const token = await resolveGitHubToken(app, repoRef, "read");
+  if (!token) return null;
+  const pr = await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber);
+  return { prState: pr.state, merged: pr.merged, mergedAt: pr.mergedAt };
+}
+
+/**
+ * #2103 — ends a reviewing task whose PR is merged/closed, then forgets its
+ * retry bookkeeping. `current` is what `fetchCurrentCiStatus` already read.
+ */
+async function endReviewingFromPr(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  current: { prState: "open" | "closed"; merged: boolean; mergedAt: string | null },
+): Promise<boolean> {
+  const ended = await endReviewingOnPrState(app, task, project, {
+    state: current.prState,
+    merged: current.merged,
+    mergedAt: current.mergedAt,
+  });
+  if (ended) {
+    autoApproveRetryBackoff.clear(task.id);
+    mergeRetryBackoff.clear(task.id);
+  }
+  return ended;
+}
+
+// #2103 — how often the all-projects reviewing sweep re-reads one task's PR.
+// Projects with autoApprove already read it every tick; this is the slow
+// safety net for the rest, so a closed PR is noticed within minutes without a
+// per-tick GitHub call per reviewing task.
+const REVIEWING_PR_STATE_INTERVAL_MS = 10 * 60_000;
+const MAX_REVIEWING_PR_STATE_CHECKS_PER_SWEEP = 10;
+const reviewingPrStateCheckedAt = new Map<number, number>();
+
+/**
+ * #2103 — ends reviewing tasks whose PR was merged or closed without merging,
+ * and tasks whose auto-rebase left nothing to merge, in projects that don't
+ * run `autoApprove` (those are covered per tick by attemptAutoApprove).
+ */
+async function processReviewingPrState(app: FastifyInstance): Promise<void> {
+  if (!resolveTaskMasterConfig(app).enabled) return;
+  if (skipSweepIfGitHubRateLimited(app, "processReviewingPrState")) return;
+
+  const rows = app.db
+    .select({ task: tasks, project: projects })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .where(
+      and(
+        eq(tasks.status, "reviewing"),
+        // `auto_approve` is nullable with no default, so a freshly created
+        // project holds NULL: that is "off" too, and `= false` alone skips it.
+        or(eq(projects.autoApprove, false), isNull(projects.autoApprove)),
+        isNotNull(tasks.prNumber),
+      ),
+    )
+    .all();
+
+  // Forget tasks that left `reviewing` by any path (approve/reject/give-up
+  // included), so the throttle map never outlives the tasks it describes.
+  const live = new Set(rows.map((r) => r.task.id));
+  for (const id of reviewingPrStateCheckedAt.keys()) {
+    if (!live.has(id)) reviewingPrStateCheckedAt.delete(id);
+  }
+
+  const now = Date.now();
+  let checked = 0;
+  for (const { task, project } of rows) {
+    if (checked >= MAX_REVIEWING_PR_STATE_CHECKS_PER_SWEEP) return;
+    if (isGitHubRateLimited()) return;
+    const last = reviewingPrStateCheckedAt.get(task.id);
+    if (last !== undefined && now - last < REVIEWING_PR_STATE_INTERVAL_MS) continue;
+    checked++;
+    reviewingPrStateCheckedAt.set(task.id, now);
+    try {
+      const current = await fetchPrLifecycle(app, task, project);
+      if (current && (await endReviewingFromPr(app, task, project, current))) {
+        reviewingPrStateCheckedAt.delete(task.id);
+        continue;
+      }
+      if (await endIfRebaseEmptied(app, task, project, now, REBASE_ATTEMPT_STALE_MS)) {
+        reviewingPrStateCheckedAt.delete(task.id);
+      }
+    } catch (err) {
+      app.log.warn(
+        { err, taskId: task.id, prNumber: task.prNumber },
+        "task reconcile: reviewing PR-state check failed — retrying later",
+      );
+    }
+  }
+}
+
+export { endReviewingFromPr, processReviewingPrState };

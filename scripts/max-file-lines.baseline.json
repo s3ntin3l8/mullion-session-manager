@@ -5,6 +5,7 @@
   "recordedAtMeaning": "the commit whose tree these sizes were measured from — the fork point this branch started from. The baseline is the RECORD of the giants and the fallback reference when there is no git reference commit; when there is one, the guard measures against the reference commit instead, and that already absorbs the default branch's own growth.",
   "pins": {
     "src/mcp/tools.mjs": 140,
+    "src/services/task-reconciler.ts": 386,
     "frontend/src/UnifiedBoard.test.tsx": 751,
     "test/cli/core.test.ts": 139,
     "frontend/src/dock/DockMonitor.test.tsx": 757,
@@ -34,7 +35,6 @@
     "src/routes/projects.ts": 953,
     "src/routes/tasks.ts": 1173,
     "src/services/pty-manager.ts": 1998,
-    "src/services/task-reconciler.ts": 2572,
     "test/hooks/forwarder-core.test.ts": 2383,
     "test/hooks/opencode-plugin.test.ts": 1866,
     "test/mcp/client.test.ts": 1271,

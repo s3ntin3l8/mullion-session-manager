@@ -1,0 +1,302 @@
+// Auto-return: sending a reviewing task back to its worker, split out of
+// task-reconciler.ts (#3686). Shared by every auto-return trigger.
+
+import { and, eq } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import type { projects } from "../db/schema.js";
+import { tasks } from "../db/schema.js";
+import { recordTaskTransition } from "./task-state.js";
+import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
+import { reseedTaskIfSessionExited } from "./task-reseed.js";
+import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
+
+// #772's roadmap follow-up — a task's auto-return budget was previously
+// hardcoded to exactly one round, gated on a changes-requested review
+// verdict alone. This is the shared model every automatic "send it back to
+// the worker" trigger now registers against, so the cap/give-up posture and
+// the DB write itself exist in exactly one place rather than drifting
+// across a growing list of triggers (review feedback here; a red
+// CI check and an unresolved PR review comment are later triggers on the
+// same model — see the roadmap plan).
+export type AutoReturnReason = "review" | "ci" | "pr-comment" | "suggestions" | "conflict";
+
+// `via` naming for recordTaskTransition — kept distinct from
+// AutoReturnReason itself (rather than reusing the reason string directly)
+// so a future reason can pick its own `via` wording without also having to
+// match a stable enum value stored durably on the row.
+const AUTO_RETURN_VIA: Record<AutoReturnReason, string> = {
+  review: "review-feedback",
+  ci: "ci-feedback",
+  "pr-comment": "pr-comment-feedback",
+  suggestions: "suggestions-feedback",
+  conflict: "conflict-feedback",
+};
+
+// The round cap lives in its own module: the review spawner needs it too, and
+// it used to import THIS module for the sake of one helper — an import cycle
+// between two services (issue #2414). Re-exported here, so every existing
+// importer keeps its path.
+import {
+  DEFAULT_MAX_AUTO_RETURN_ROUNDS,
+  resolveMaxAutoReturnRounds,
+} from "./task-auto-return-rounds.js";
+export { DEFAULT_MAX_AUTO_RETURN_ROUNDS, resolveMaxAutoReturnRounds };
+
+/**
+ * Sends a "reviewing" task back to its worker for one automatic round —
+ * the mechanism shared by every auto-return trigger (see `AutoReturnReason`
+ * above). Callers decide WHETHER a round is affordable
+ * (`resolveMaxAutoReturnRounds` vs. `task.autoReturnRounds`) before calling
+ * this; it does not check the cap itself and always spends one round once
+ * it runs.
+ *
+ * CAS on `status = "reviewing"` — a concurrent approve/reject/give-up
+ * racing this call simply wins outright; this function then does nothing
+ * further and returns `{ ok: false }`.
+ *
+ * On a failed re-seed (`reseedTaskIfSessionExited` returning `false` —
+ * terminate/spawn error, or ITS OWN lost race against a still-later
+ * transition), BOTH the round increment and the "reviewing" -> "in_progress"
+ * status write are rolled back, CAS'd on the exact `autoReturnRounds` value
+ * this call itself just wrote, so a genuinely later attempt can still use
+ * the round. Issue #973 — this used to leave `status` at "in_progress" (a
+ * quirk carried over from the review-feedback loop this function was
+ * extracted from, Hermes review PR #580, deliberately preserved rather than
+ * fixed at the time) while `sessionId` still pointed at the OLD session
+ * `reseedTaskIfSessionExited` was trying to replace. task-state.ts treats
+ * "in_progress" as session-liveness-dependent ("agent's turn ended / session
+ * died") but "reviewing" as not, so an "in_progress" task left pointing at a
+ * dead-or-dying `sessionId` for any length of time is exposed to
+ * session-reconciler.ts's session-death hook flipping it to "failed" with a
+ * misleading "session exited" reason that has nothing to do with the real
+ * re-seed failure. Rolling `status` back too undoes every write THIS call
+ * itself made (status, the round, `lastAutoReturnReason`) — not
+ * `reviewFindings`/`lastReviewVerdict`/the posted PR comment from an
+ * earlier, already-committed step, which correctly survive — landing the
+ * task back in "reviewing", invisible to the liveness/budget checks that
+ * only run against "claimed"/"in_progress". For a level-triggered reason
+ * ("ci", "pr-comment" — re-evaluated against live external state every
+ * sweep) this also acts as a natural retry: the next tick calls this
+ * function again as long as the underlying condition persists, with no
+ * separate retry/backoff mechanism needed. "review" is edge-triggered on a
+ * findings file appearing (already unlinked and ingest-marked by the time
+ * this runs), so a failure there does NOT self-retry — it still needs a
+ * human to notice the stalled "reviewing" task — but at least no longer
+ * masquerades as an unrelated session death.
+ *
+ * This closes the INDEFINITE version of that exposure (a re-seed that fails
+ * outright and returns), but on its own did not close the WINDOW between
+ * the forward CAS above and this rollback — which spans the entire re-seed
+ * attempt, `force: true`'s own terminate-then-spawn included. The incident
+ * this fixes (task 258971, PR #136, 2026-09-02) actually raced inside that
+ * window, not after it: `reseedTaskIfSessionExited`'s `terminate()` call
+ * hung for a full 90s systemd `TimeoutStopSec` (the prior session's process
+ * wasn't responding to SIGTERM) before being SIGKILLed, and a concurrent
+ * `reconcileExitedSessions` tick landed 27s into that hang and treated the
+ * scope's `deactivating` state identically to "genuinely gone." That tick
+ * flipped the task to "failed" via session-death 63 seconds before this
+ * function's own rollback ran, AND removed the task's worktree via
+ * `removeWorktreeIfClean`. The re-seed's OWN spawn — already in flight,
+ * re-seeding into that exact SAME worktree path per this function's own doc
+ * comment above — then ran with a `cwd` that no longer existed, surfacing as
+ * the misleading "spawn systemd-run ENOENT" the original bug report opened
+ * on (Node/libuv blames the command, not a missing `cwd`); systemd-run
+ * itself was never missing.
+ *
+ * Two changes since have closed the mechanism that produced the incident.
+ * #1001 (issues #987/#988's first pass): `reseedTaskIfSessionExited`'s force
+ * path now flips the still-active session to "killed" — CAS'd — BEFORE
+ * awaiting `terminate()`, not after, so it drops out of
+ * `reconcileExitedSessions`'s own `status = "active"` candidate query for
+ * the entire stop window rather than just after it; and the liveness
+ * primitives (`isMasterAliveState`/`isMasterAliveStateBatch`, formerly
+ * `isMasterAlive`/`isMasterAliveBatch` — session-process.ts) now treat
+ * `deactivating` as alive, a second layer for any termination that doesn't
+ * go through that kill-CAS. #988's follow-up closes the specific
+ * SELECT-vs-kill-CAS staleness those two left open: `reconcileExitedSessions`'s
+ * own SELECT can still cache an "active" snapshot of this exact session a
+ * moment before the kill-CAS above lands, and if the terminating process
+ * responds to SIGTERM fast enough, its later liveness check
+ * legitimately observes "not alive" against that stale snapshot.
+ * `session-reconciler.ts` now CASes its own flip-to-"exited" write on
+ * `status = "active"` too, and skips the task-failure/worktree-removal block
+ * entirely when that CAS loses — the "in flight" recording this comment used
+ * to say was missing, implemented as the session row's own status rather
+ * than a new column. This does NOT claim every theoretical interleaving is
+ * closed — e.g. a `terminate()` call that itself throws (a remote host RPC
+ * failure, not a slow-but-successful stop) reverts the kill-CAS back to
+ * "active" so the standard reconciler can determine the truth on its own;
+ * if that reconciler's own liveness check then genuinely reports "not
+ * alive" for the same session, failing the task via session-death is the
+ * correct outcome (the process really is gone), not a race this fix needs
+ * to prevent — re-seeding already gave up by that point.
+ *
+ * By the time this function's own rollback runs today, `status:
+ * "in_progress"` in its CAS below still correctly no-ops if the task
+ * somehow already left `in_progress` some other way — belt-and-suspenders,
+ * not the load-bearing fix anymore.
+ *
+ * Deliberately does NOT call `syncTaskTransition` for this rollback (unlike
+ * the real "in_progress -> reviewing" transition elsewhere in this file,
+ * which does): the forward "reviewing -> in_progress" write just above
+ * ALSO skips it, so GitHub's own labels/comments never left "reviewing" in
+ * the first place — syncing here would post a duplicate "Task ready for
+ * review" comment for a review that was already announced.
+ */
+export async function autoReturnTask(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  opts: { reason: AutoReturnReason; seedPrompt: string; carryApproval?: boolean },
+): Promise<{ ok: boolean }> {
+  // A suggestions round (an approved review's leftover nits) spends nothing:
+  // it's not a fix-up the cap is rationing, and it must stay possible even on
+  // a task that has used every round it had. It also marks the approval as
+  // carried, so the worker's return skips the review (see the
+  // `in_progress -> reviewing` transition).
+  // A "conflict" return (a PR that cannot merge, handed back before its review
+  // was dispatched) spends nothing either: no review ran, so no fix-up round
+  // was used. Unlike a suggestions round it carries no approval — the head the
+  // worker pushes has never been reviewed.
+  const spendsRound = opts.reason !== "suggestions" && opts.reason !== "conflict";
+  const roundAfter = task.autoReturnRounds + (spendsRound ? 1 : 0);
+  const updated = app.db
+    .update(tasks)
+    .set({
+      status: "in_progress",
+      autoReturnRounds: roundAfter,
+      approvalCarriedAt:
+        (opts.carryApproval ?? false) || opts.reason === "suggestions" ? new Date() : null,
+      lastAutoReturnReason: opts.reason,
+      // Issue #1038 — every caller of autoReturnTask already gated on
+      // !capReached, so this is null already in every designed path; clear
+      // it explicitly anyway so this write is the one place that can never
+      // leave a stale announcement behind if that invariant ever slips.
+      autoReturnCapAnnouncedAt: null,
+      ...CLEARED_NEEDS_HUMAN,
+      // Issue #1357 — this is a fresh worker spell (a new session, per
+      // reseedTaskIfSessionExited's force:true just below), same reasoning
+      // as reject's own claimedAt reset (routes/tasks.ts): leaving the
+      // ORIGINAL claimedAt here would let the budget-exceeded check
+      // (below, in the main reconcile loop) measure its deadline from
+      // whenever the task first entered in_progress — potentially hours
+      // before this review round even started — and fail the freshly
+      // re-seeded session before it ever gets a turn. claimedAt's own doc
+      // comment (schema.ts) calls this "when did its current spell start";
+      // this IS a new spell.
+      claimedAt: new Date(),
+      // A suggestions round starts its rapid-exit ledger over, for every
+      // caller that seeds one (nits and approved comment batches alike), and
+      // keeps its prompt so a rapid exit can re-seed the same text. The
+      // backoff stamp is shared with the rebase consumer, so it is cleared too.
+      ...(opts.reason === "suggestions"
+        ? {
+            suggestionsSeedPrompt: opts.seedPrompt,
+            suggestionsRapidExits: 0,
+            rapidExitRetryAfter: null,
+            rateLimitMessage: null,
+          }
+        : {}),
+    })
+    .where(and(eq(tasks.id, task.id), eq(tasks.status, "reviewing")))
+    .run();
+  if (updated.changes === 0) return { ok: false };
+  // The auto-approve retry backoff is per review round: attempts made while
+  // the previous round was still waiting on its verdict/CI must not carry
+  // into the next `reviewing` stint.
+  resetAutoApproveBackoff(task.id);
+
+  recordTaskTransition(app, {
+    taskId: task.id,
+    projectId: project.id,
+    from: "reviewing",
+    to: "in_progress",
+    via: AUTO_RETURN_VIA[opts.reason],
+  });
+
+  // force: true — nobody is watching an automated auto-return round the way
+  // a human reviewing a reject is; see reseedTaskIfSessionExited's own doc
+  // comment on why force is the right default for every unattended caller.
+  const reseeded = await reseedTaskIfSessionExited(
+    app,
+    task,
+    project,
+    opts.seedPrompt,
+    `task auto-return (${opts.reason})`,
+    { force: true },
+  );
+  if (!reseeded) {
+    const rolledBack = app.db
+      .update(tasks)
+      .set({
+        // Issue #973 — restores "reviewing", not just the round: see this
+        // function's own doc comment on why leaving "in_progress" behind
+        // with a stale `sessionId` let an unrelated session-death event
+        // clobber the task with the wrong failure reason.
+        status: "reviewing",
+        autoReturnRounds: task.autoReturnRounds,
+        approvalCarriedAt: task.approvalCarriedAt,
+        // Fresh subagent review, PR #774 — a rolled-back attempt means no
+        // auto-return round actually completed, so leaving this set to
+        // whatever reason the earlier CAS just wrote would contradict this
+        // column's own doc comment (schema.ts): "which trigger most
+        // recently drove an auto-return round" — this one didn't.
+        lastAutoReturnReason: task.lastAutoReturnReason,
+        // Issue #1038 — status and the round roll back together; this rides
+        // along for the same reason (see the main write's own comment
+        // above) — restores the pre-attempt value rather than assuming
+        // null, though every designed caller already had it null here.
+        autoReturnCapAnnouncedAt: task.autoReturnCapAnnouncedAt,
+        needsHumanReason: task.needsHumanReason,
+        ciHoldNote: task.ciHoldNote,
+        // Issue #1357 — claimedAt rolls back too: a failed re-seed means no
+        // new spell actually started, so the clock the budget check reads
+        // must not have moved either. Same "roll back together" reasoning
+        // as every other field in this write.
+        claimedAt: task.claimedAt,
+        // The suggestions rapid-exit ledger rolls back with the round: a
+        // round that never started leaves no ledger behind.
+        ...(opts.reason === "suggestions"
+          ? {
+              suggestionsSeedPrompt: task.suggestionsSeedPrompt,
+              suggestionsRapidExits: task.suggestionsRapidExits,
+              rapidExitRetryAfter: task.rapidExitRetryAfter,
+            }
+          : {}),
+      })
+      // Adding `status = "in_progress"` here (issue #973) is a real
+      // semantic change, not just a tighter guard: status and the round now
+      // roll back TOGETHER or not at all. If a concurrent transition
+      // already moved the task off "in_progress" (approve/reject/give-up
+      // landing in the gap between the CAS above and here), this CAS loses
+      // and the round stays spent — weakening #580's original "a failed
+      // re-seed must never silently burn the round" promise for that one
+      // race. That's the right trade: the alternative would be writing
+      // `status: "reviewing"` back onto a task a concurrent call already
+      // moved to "failed"/"done"/elsewhere, resurrecting a resolved task
+      // out from under whoever resolved it — worse than losing one round.
+      .where(
+        and(
+          eq(tasks.id, task.id),
+          eq(tasks.status, "in_progress"),
+          eq(tasks.autoReturnRounds, roundAfter),
+        ),
+      )
+      .run();
+    if (rolledBack.changes > 0) {
+      recordTaskTransition(app, {
+        taskId: task.id,
+        projectId: project.id,
+        from: "in_progress",
+        to: "reviewing",
+        via: "reconcile",
+        context: { reason: opts.reason },
+      });
+    }
+    app.log.warn(
+      { taskId: task.id, reason: opts.reason, rolledBack: rolledBack.changes > 0 },
+      "task reconcile: auto-return re-seed failed — rolled back the spent auto-return round and status so a later attempt can still use it",
+    );
+  }
+  return { ok: reseeded };
+}
