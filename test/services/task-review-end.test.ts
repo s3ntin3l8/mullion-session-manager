@@ -10,8 +10,16 @@ import { clearGitDiffStatsCacheForTests } from "../../src/services/git-diff.js";
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
-const { branchHasNothingToMerge, endIfRebaseEmptied, endReviewingTask, endReviewingOnPrState } =
-  await import("../../src/services/task-review-end.js");
+const {
+  branchHasNothingToMerge,
+  endIfRebaseEmptied,
+  endReviewingTask,
+  endReviewingOnPrState,
+  CLOSED_PR_GRACE_MS,
+  MAX_CLOSED_PR_ENTRIES,
+  clearClosedPrGraceForTests,
+  closedPrFirstSeenAtForTests,
+} = await import("../../src/services/task-review-end.js");
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() }).toString().trim();
@@ -71,6 +79,7 @@ describe("task-review-end (#2103)", () => {
     git(worktree, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
     git(worktree, ["checkout", "-b", "mullion/task-1-x"]);
     clearGitDiffStatsCacheForTests();
+    clearClosedPrGraceForTests();
   });
 
   describe("branchHasNothingToMerge", () => {
@@ -186,14 +195,79 @@ describe("task-review-end (#2103)", () => {
       expect(reload(task.id).status).toBe("done");
     });
 
-    it("a closed PR whose branch still holds changes ends failed", async () => {
-      fs.writeFileSync(path.join(worktree, "b.txt"), "b\n");
-      git(worktree, ["add", "-A"]);
-      git(worktree, ["commit", "-m", "more", "--no-verify"]);
-      clearGitDiffStatsCacheForTests();
-      const task = insertTask();
-      await endReviewingOnPrState(app, task, project, { state: "closed", merged: false });
-      expect(reload(task.id).status).toBe("failed");
+    describe("closed without merging: the grace window (#2140)", () => {
+      const CLOSED = { state: "closed", merged: false } as const;
+      const T0 = 1_000_000;
+      const withChanges = () => {
+        fs.writeFileSync(path.join(worktree, "b.txt"), "b\n");
+        git(worktree, ["add", "-A"]);
+        git(worktree, ["commit", "-m", "more", "--no-verify"]);
+        clearGitDiffStatsCacheForTests();
+        return insertTask();
+      };
+
+      it("the first sighting only starts the window; still closed after it ends failed", async () => {
+        const task = withChanges();
+        expect(await endReviewingOnPrState(app, task, project, CLOSED, T0)).toBe(false);
+        expect(
+          await endReviewingOnPrState(app, task, project, CLOSED, T0 + CLOSED_PR_GRACE_MS - 1),
+        ).toBe(false);
+        expect(reload(task.id).status).toBe("reviewing");
+        expect(
+          await endReviewingOnPrState(app, task, project, CLOSED, T0 + CLOSED_PR_GRACE_MS),
+        ).toBe(true);
+        const row = reload(task.id);
+        expect(row.status).toBe("failed");
+        expect(row.failureReason).toBe("PR closed without merging");
+        expect(closedPrFirstSeenAtForTests(task.id)).toBeUndefined();
+      });
+
+      it("closed then reopened inside the window leaves the task reviewing and restarts the window", async () => {
+        const task = withChanges();
+        await endReviewingOnPrState(app, task, project, CLOSED, T0);
+        await endReviewingOnPrState(app, task, project, { state: "open", merged: false }, T0 + 1);
+        expect(closedPrFirstSeenAtForTests(task.id)).toBeUndefined();
+        const later = T0 + CLOSED_PR_GRACE_MS;
+        expect(await endReviewingOnPrState(app, task, project, CLOSED, later)).toBe(false);
+        expect(reload(task.id).status).toBe("reviewing");
+        expect(closedPrFirstSeenAtForTests(task.id)).toBe(later);
+      });
+
+      it("a task that left reviewing drops its window, so a return to reviewing starts fresh", async () => {
+        const task = withChanges();
+        await endReviewingOnPrState(app, task, project, CLOSED, T0);
+        app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, task.id)).run();
+        // Another task's sighting prunes the entries of tasks no longer reviewing.
+        await endReviewingOnPrState(app, insertTask({ worktreePath: null }), project, CLOSED, T0);
+        expect(closedPrFirstSeenAtForTests(task.id)).toBeUndefined();
+      });
+
+      it("is bounded: past the cap the oldest window is evicted (restarted), never ended", async () => {
+        const many = Array.from({ length: MAX_CLOSED_PR_ENTRIES + 1 }, () =>
+          insertTask({ worktreePath: null }),
+        );
+        for (const t of many) await endReviewingOnPrState(app, t, project, CLOSED, T0);
+        expect(closedPrFirstSeenAtForTests(many[0].id)).toBeUndefined();
+        expect(closedPrFirstSeenAtForTests(many[1].id)).toBe(T0);
+        expect(closedPrFirstSeenAtForTests(many[MAX_CLOSED_PR_ENTRIES].id)).toBe(T0);
+        expect(reload(many[0].id).status).toBe("reviewing");
+      });
+
+      it("merged ends immediately, even mid-window", async () => {
+        const task = withChanges();
+        await endReviewingOnPrState(app, task, project, CLOSED, T0);
+        expect(
+          await endReviewingOnPrState(
+            app,
+            task,
+            project,
+            { state: "closed", merged: true },
+            T0 + 1,
+          ),
+        ).toBe(true);
+        expect(reload(task.id).status).toBe("done");
+        expect(closedPrFirstSeenAtForTests(task.id)).toBeUndefined();
+      });
     });
 
     it("a merged PR ends done and merged without consulting the diff", async () => {

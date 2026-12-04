@@ -2033,6 +2033,37 @@ untracked process). Sessions created before the column existed have no
 `warn` with its reason: a recurring `unlinked` line means a spawn path is
 still leaking, and the fix belongs there, not in the sweep.
 
+### Reviewing tasks whose PR ends (#2103, #2140)
+
+A `reviewing` task whose PR ends on GitHub is ended by `endReviewingOnPrState`
+(`task-review-end.ts`), from three observers: the auto-approve sweep (every
+tick, `autoApprove` projects), the slow sweep `processReviewingPrState` (every
+10 minutes per task, the other projects) and the `pull_request` `closed`
+webhook. A **merged** PR ends `done` and a closed PR whose branch holds nothing
+beyond the base ends `done` (superseded), both at once. A PR **closed without
+merging** ends `failed` ("PR closed without merging") only after a **10-minute
+grace window** (`CLOSED_PR_GRACE_MS`, #2140), because ending the task cleans up
+its worktree and sessions and cannot be undone. A PR closed by mistake, or
+closed to be reopened after a rebase, must survive that:
+
+- The first observation of the closed PR records its time in an in-memory
+  map and leaves the task `reviewing`. A `closed` webhook counts as that first
+  observation: it starts the window and never ends the task by itself.
+- A later observation at least 10 minutes after the first ends the task. With
+  the slow sweep that is its next read, up to 20 minutes after the close.
+- A PR seen open or merged again clears the entry. So does the task leaving
+  `reviewing` by any path (pruned on the next closed sighting), so a task that
+  comes back to `reviewing` starts a fresh window.
+- The map is capped (`MAX_CLOSED_PR_ENTRIES`). At the cap the oldest entry is
+  evicted, which restarts that task's window and never ends a task early. A
+  restart of Mullion restarts every window, which is also the safe direction.
+- While a task waits out its window, the auto-approve sweep stops right after
+  the PR-state check: nothing after it (red-CI return, PR-comment return,
+  approve, merge) acts on a closed PR.
+
+The `reopened` webhook action is not handled. A task ended after its window
+stays ended.
+
 ### Approved tasks whose PR ends without Mullion's merge (#2865)
 
 The `→ done` sync leaves the issue open until the PR merges, so a PR that ends

@@ -719,6 +719,10 @@ async function attemptAutoApprove(
   // #2103 — a PR that was merged or closed is the end of this task; without
   // this the sweep polled it forever (and kept resetting its own backoff).
   if (current && (await endReviewingFromPr(app, task, project, current))) return;
+  // #2140 — a PR closed without merging that is still inside its grace window
+  // is left alone: nothing below (red-CI return, PR comments, approve/merge)
+  // may act on a closed PR. It ends, or resumes once reopened, on a later tick.
+  if (current && current.prState === "closed" && !current.merged) return;
   // The branch a rebase emptied (the change landed on the base another way)
   // keeps an OPEN PR with nothing in it; this is where autoApprove projects,
   // the only ones that auto-rebase, notice it once the window has ended.

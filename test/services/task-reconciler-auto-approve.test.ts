@@ -39,6 +39,7 @@ const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks, autoReturnTask } = await import("../../src/services/task-reconciler.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
+const reviewEnd = await import("../../src/services/task-review-end.js");
 
 const {
   mockStopHermesRun,
@@ -104,7 +105,17 @@ describe("reconcileTasks — auto-approve sweep", () => {
     });
 
     describe("a reviewing task whose PR ended (#2103)", () => {
-      it("fails a task whose PR was closed without merging, and clears its rebase bookkeeping", async () => {
+      // #2140 — a closed-without-merge PR ends the task only on an observation
+      // at least CLOSED_PR_GRACE_MS after the first one; the reconciler reads
+      // Date.now(), so only Date is faked to step past the window.
+      beforeEach(() => reviewEnd.clearClosedPrGraceForTests());
+      afterEach(() => vi.useRealTimers());
+      const tickPastGrace = async (app: Awaited<ReturnType<typeof openTestApp>>) => {
+        vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + reviewEnd.CLOSED_PR_GRACE_MS });
+        await reconcileTasks(app);
+      };
+
+      it("holds a closed PR through its grace window without approving, then fails the task and clears its rebase bookkeeping", async () => {
         const app = await openTestApp();
         const { taskId } = await createAutoApproveCandidate(app);
         app.db
@@ -119,12 +130,30 @@ describe("reconcileTasks — auto-approve sweep", () => {
         mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
 
         await reconcileTasks(app);
+        expect((await getTask(app, taskId)).status).toBe("reviewing");
+        // Nothing past the PR-state check may act on a closed PR.
+        expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
+
+        await tickPastGrace(app);
 
         const row = await getTask(app, taskId);
         expect(row.status).toBe("failed");
         expect(row.failureReason).toBe("PR closed without merging");
         expect(row.rebaseStartedAt).toBeNull();
         expect(row.mergeError).toBeNull();
+      });
+
+      it("a PR closed and reopened inside the window leaves the task reviewing", async () => {
+        const app = await openTestApp();
+        const { taskId } = await createAutoApproveCandidate(app, { autoApprove: false });
+        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ state: "closed", merged: false }));
+        mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+        await reconcileTasks(app);
+        mockGetPullRequestByNumber.mockResolvedValue(mockPr());
+        await tickPastGrace(app);
+
+        expect((await getTask(app, taskId)).status).toBe("reviewing");
+        expect(reviewEnd.closedPrFirstSeenAtForTests(taskId)).toBeUndefined();
       });
 
       it("marks a task done and merged when its PR was merged out of band", async () => {
@@ -141,28 +170,24 @@ describe("reconcileTasks — auto-approve sweep", () => {
         expect(row.archivedAt).not.toBeNull();
       });
 
-      it("the slow sweep ends a closed PR in a project WITHOUT autoApprove", async () => {
-        const app = await openTestApp();
-        const { taskId } = await createAutoApproveCandidate(app, { autoApprove: false });
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ state: "closed", merged: false }));
-        mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+      it.each([false, null])(
+        "the slow sweep ends a closed PR after its window in a project whose autoApprove is %s",
+        async (autoApprove) => {
+          const app = await openTestApp();
+          const { taskId, projectId } = await createAutoApproveCandidate(app, {
+            autoApprove: false,
+          });
+          app.db.update(projects).set({ autoApprove }).where(eq(projects.id, projectId)).run();
+          mockGetPullRequestByNumber.mockResolvedValue(mockPr({ state: "closed", merged: false }));
+          mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
 
-        await reconcileTasks(app);
+          await reconcileTasks(app);
+          expect((await getTask(app, taskId)).status).toBe("reviewing");
+          await tickPastGrace(app);
 
-        expect((await getTask(app, taskId)).status).toBe("failed");
-      });
-
-      it("the slow sweep also covers a project whose autoApprove is NULL (the default)", async () => {
-        const app = await openTestApp();
-        const { taskId, projectId } = await createAutoApproveCandidate(app, { autoApprove: false });
-        app.db.update(projects).set({ autoApprove: null }).where(eq(projects.id, projectId)).run();
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ state: "closed", merged: false }));
-        mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-
-        await reconcileTasks(app);
-
-        expect((await getTask(app, taskId)).status).toBe("failed");
-      });
+          expect((await getTask(app, taskId)).status).toBe("failed");
+        },
+      );
 
       it("records the PR's own merge time, not the moment the sweep noticed", async () => {
         const app = await openTestApp();

@@ -1672,7 +1672,7 @@ describe("webhook routes", () => {
       fs.rmSync(cwd, { recursive: true, force: true });
     });
 
-    it("fails a REVIEWING task whose PR is closed without merging (#2103)", async () => {
+    it("a closed-without-merge webhook only starts a REVIEWING task's grace window (#2103, #2140)", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-closed-reviewing");
       const app = await buildApp();
       const [project] = app.db
@@ -1710,15 +1710,12 @@ describe("webhook routes", () => {
       });
       expect(res.statusCode).toBe(200);
 
-      // The ending reads the worktree's diff first, so it lands asynchronously.
-      await vi.waitFor(() => {
-        const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-        expect(row.status).toBe("failed");
-      });
+      // It only starts the grace window (#2140): the reconciler's later
+      // observation ends the task (see task-review-end.test.ts).
+      const { closedPrFirstSeenAtForTests } = await import("../../src/services/task-review-end.js");
+      await vi.waitFor(() => expect(closedPrFirstSeenAtForTests(task.id)).toBeTypeOf("number"));
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.failureReason).toBe("PR closed without merging");
-      expect(row.rebaseStartedAt).toBeNull();
-      expect(row.mergeError).toBeNull();
+      expect(row.status).toBe("reviewing");
       expect(row.mergedAt).toBeNull();
 
       await app.close();
