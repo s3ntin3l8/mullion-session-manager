@@ -11,10 +11,14 @@
  * same split).
  *
  * Import-order constraint: this module must NOT gain a runtime `src/` import
- * at module top level. The suites import it BEFORE their `vi.mock(...)`
- * factories run, so a `src/` module loaded from here could pull in the real
- * node-pty before the mock is registered. `closeDb` is therefore imported
- * dynamically inside the lifecycle hook below.
+ * at module top level. Its `mockProjectsSpawn` is what the suites' hoisted
+ * `vi.mock("node:child_process", ...)` factories call, so this module is
+ * loaded while that mock is being built; a `src/` module loaded from here
+ * would import `node:child_process` (or `node-pty`) before the mock exists.
+ * `closeDb` is therefore imported dynamically inside the lifecycle hook
+ * below. The rule is about modules a mock factory reaches: a plain fixture
+ * helper such as test/helpers/same-repo-checkouts.ts may import `src/` at
+ * top level, because `vi.mock` is hoisted above every import of the suite.
  */
 import { vi, beforeAll, afterAll } from "vitest";
 import fs from "node:fs";
@@ -70,8 +74,7 @@ export const GIT_INIT_FAIL_MARKER = "route-git-init-fail";
  * bindings, so the CALL stays in the test file and only the module it builds
  * lives here.
  */
-export function mockProjectsSpawn(mod: unknown) {
-  const actual = mod as typeof ChildProcess;
+export function mockProjectsSpawn(actual: typeof ChildProcess) {
   return {
     ...actual,
     spawn: vi.fn((command: string, args?: readonly string[], options?: object) => {
