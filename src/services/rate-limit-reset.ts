@@ -8,6 +8,7 @@ import { and, desc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { readCodexRateLimitSignal } from "../hooks/codex-rollout.mjs";
 import { sessionEvents } from "../db/schema.js";
+import { parseClaudeCodeResetTime } from "./claude-reset-time.js";
 import { parseCodexResetTime } from "./codex-reset-time.js";
 import { parseRelativeResetDuration } from "./relative-reset-duration.js";
 import { commandIsMcode, commandIsOpencode } from "./hook-adapters/index.js";
@@ -15,11 +16,37 @@ import { LOCAL_HOST_ID } from "./host-registry.js";
 import { isMinimaxPlanQuota, minimaxPlanResetReader } from "./minimax-plan-reset.js";
 import { resolveSessionHostId } from "./session-host.js";
 
-/** The session's latest persisted `stop_failure` event: the hook's own `error`
+/** A CLI's short, stable failure classification (Claude Code's `"rate_limit"`,
+ * `"429"`, `"overloaded"`, ...), as opposed to a human-readable sentence. */
+const CLASSIFICATION_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+/**
+ * The human-readable text of a persisted `stop_failure` payload.
+ *
+ * Claude Code sends the classification in `error` and the sentence with the
+ * reset in `errorDetails` (forwarder-core.mjs's `mapClaudeCodeStopFailure`) —
+ * e.g. `{ error: "rate_limit", errorDetails: "You've hit your 5-hour limit ·
+ * resets 1:40pm (Europe/Berlin)" }`. Asking the reset parsers to read the
+ * literal `"rate_limit"` is how a Claude quota went unparked (#3806).
+ *
+ * The fallback to `error` is deliberate: Codex's synthesized event
+ * (`codex-rate-limit.ts`) and agy put the sentence in `error` itself, and a
+ * human sentence is not a classification token.
+ */
+function readStopFailureMessage(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const { error, errorDetails } = payload as { error?: unknown; errorDetails?: unknown };
+  const detail = typeof errorDetails === "string" && errorDetails ? errorDetails : null;
+  const text = typeof error === "string" && error ? error : null;
+  if (detail !== null && text !== null && CLASSIFICATION_TOKEN.test(text)) return detail;
+  return text ?? detail;
+}
+
+/** The session's latest persisted `stop_failure` event: its human-readable
  * text and when it fired. agy states its reset there ("Resets in 102h16m12s",
  * relative to `at`); every CLI's text is what the card quotes. Read from
  * `session_events`, which outlives the session's in-memory error state. */
-function readStopFailure(
+export function readStopFailure(
   app: FastifyInstance,
   sessionId: number,
 ): { message: string | null; at: number } | null {
@@ -32,8 +59,7 @@ function readStopFailure(
     .get();
   if (!event) return null;
   try {
-    const error = (JSON.parse(event.payload ?? "{}") as { error?: unknown }).error;
-    return { message: typeof error === "string" && error ? error : null, at: event.ts };
+    return { message: readStopFailureMessage(JSON.parse(event.payload ?? "{}")), at: event.ts };
   } catch {
     return { message: null, at: event.ts };
   }
@@ -46,8 +72,9 @@ export function formatResetUtc(reset: Date): string {
 /**
  * When the session's provider quota returns, if it said so: a future reset
  * parsed from its latest stop_failure event (Codex's "try again at …",
- * anchored to the event's own time; agy's "Resets in …"), else from the live
- * Codex rollout. `reset` is null when there is none, or it is already past.
+ * anchored to the event's own time; agy's "Resets in …"; Claude Code's
+ * "resets 1:40pm (Europe/Berlin)"), else from the live Codex rollout. `reset`
+ * is null when there is none, or it is already past.
  * Read from `session_events`, so it outlives the session's in-memory error
  * state (which `staleErrorSeconds` clears) — the auto-rebase hold depends on
  * that (task-auto-rebase.ts).
@@ -66,7 +93,8 @@ export function readRateLimitReset(app: FastifyInstance, sessionId: number): Rat
   const reset =
     (at
       ? (parseCodexResetTime(failure!.message, at) ??
-        parseRelativeResetDuration(failure!.message, at))
+        parseRelativeResetDuration(failure!.message, at) ??
+        parseClaudeCodeResetTime(failure!.message, at))
       : null) ?? readRolloutReset(app, sessionId);
   const ahead = reset !== null && reset.getTime() > Date.now();
   return { reset: ahead ? reset : null, expired: reset !== null && !ahead, failure };

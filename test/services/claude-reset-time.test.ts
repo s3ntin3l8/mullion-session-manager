@@ -25,6 +25,18 @@ describe("parseClaudeCodeResetTime", () => {
     expect(parsed!.getTime()).toBe(1795023000 * 1000);
   });
 
+  it("parses the exact live reset text from the rate-limit parks (#3806)", () => {
+    // The stop_failure this issue was filed from, read by readStopFailure
+    // from `errorDetails`.
+    const now = new Date("2026-12-04T11:49:16.000Z");
+    expect(
+      parseClaudeCodeResetTime(
+        "You've hit your 5-hour limit · resets 1:40pm (Europe/Berlin)",
+        now,
+      )?.toISOString(),
+    ).toBe("2026-12-04T12:40:00.000Z");
+  });
+
   it("rolls a time-only reset forward to the next day when already past today", () => {
     // 22:00 Europe/Berlin (21:00Z in winter) -> "resets 1:30am (Europe/Berlin)" is next day 00:30Z
     const now = new Date("2026-11-30T21:00:00.000Z");
