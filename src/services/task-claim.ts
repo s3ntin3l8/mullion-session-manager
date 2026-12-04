@@ -287,6 +287,10 @@ export async function enqueueTask(
       // into a new claim cannot ride them into a second wait.
       retryHostId: null,
       retryStrandedOnHost: false,
+      // #3809 — a kept branch is a park's resume, and keeps the interrupted
+      // round's seed for dispatchQueuedRetry. A fresh claim is a new spell:
+      // a marker left on the row must not ride into it.
+      ...(keptBranch === null ? { resumeSeedPrompt: null } : {}),
     };
     if (opts.agent !== undefined) patch.agent = opts.agent;
     if (opts.reviewAgent !== undefined) patch.reviewAgent = opts.reviewAgent;
@@ -1436,7 +1440,11 @@ export async function dispatchQueuedRetry(
       })
       .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
       .run();
-    return { reserved: true as const, branchName: current.branchName };
+    return {
+      reserved: true as const,
+      branchName: current.branchName,
+      resumeSeedPrompt: current.resumeSeedPrompt,
+    };
   });
 
   if (!reservation.reserved) {
@@ -1459,6 +1467,14 @@ export async function dispatchQueuedRetry(
     return { ok: false, reason: "not-queued" };
   }
   const branchName = reservation.branchName;
+  // #3809 — a rate-limit park interrupted an auto-return round: resume THAT
+  // round (its stored seed, its carried approval), not a generic retry. Only
+  // on the host the round ran on: the stored seed names that host's worktree
+  // and sessions-dir paths, so a re-placed resume falls back to the retry
+  // prompt and a fresh review, which is today's behaviour. The marker stays
+  // on the row either way; the round's end (or the next spell) clears it.
+  const resumeSeed = decision.kind === "replace" ? null : reservation.resumeSeedPrompt || null;
+  const roundResume = resumeSeed ? {} : { approvalCarriedAt: null, resumeSeedPrompt: null };
   recordTaskTransition(app, {
     taskId,
     projectId: project.id,
@@ -1671,36 +1687,41 @@ export async function dispatchQueuedRetry(
     // a retry looks like a fresh start on a mysteriously non-empty tree.
     // #939/#1016 — same resolve-once, fail-open context as claimTask's own
     // spawn above.
-    const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-    const prompt = buildWorkerPrompt({
-      task: {
-        ...task,
-        comments: issueContext?.comments,
-        parent: issueContext?.parent,
-        siblings: issueContext?.siblings,
-      },
-      branchName,
-      worktreePath: worktree.path,
-      budgetMinutes: taskMasterConfig.budgetMinutes,
-      mode: "retry",
-      reusedWorktree: worktree.reused === true,
-      agentCommand: command,
-      delegation: resolveWorkerDelegation(app, command, task),
-      // #778 — resolved against the OWNING host's own sessionsDir; see
-      // task-reconciler.ts's spawnReviewAgentNow for the full rationale.
-      commitTitlePath: project.conventionalCommitTitles
-        ? taskCommitTitlePath(
-            await resolveSessionsDirWithFallback(app, backend, {
-              taskId: task.id,
-              // Issue #1724 — the retry runs on the host that holds the
-              // task's worktree, so that is the host whose sessions dir
-              // the commit title path belongs to.
-              hostId: workerHostId,
-            }),
-            task.id,
-          )
-        : undefined,
-    });
+    // #3809 — a park resume replays the interrupted round's own seed; the
+    // retry prompt (and its issue context) is built only without one.
+    const issueContext =
+      resumeSeed === null ? await resolveTaskIssueContextSafe(app, task, project) : undefined;
+    const prompt =
+      resumeSeed ??
+      buildWorkerPrompt({
+        task: {
+          ...task,
+          comments: issueContext?.comments,
+          parent: issueContext?.parent,
+          siblings: issueContext?.siblings,
+        },
+        branchName,
+        worktreePath: worktree.path,
+        budgetMinutes: taskMasterConfig.budgetMinutes,
+        mode: "retry",
+        reusedWorktree: worktree.reused === true,
+        agentCommand: command,
+        delegation: resolveWorkerDelegation(app, command, task),
+        // #778 — resolved against the OWNING host's own sessionsDir; see
+        // task-reconciler.ts's spawnReviewAgentNow for the full rationale.
+        commitTitlePath: project.conventionalCommitTitles
+          ? taskCommitTitlePath(
+              await resolveSessionsDirWithFallback(app, backend, {
+                taskId: task.id,
+                // Issue #1724 — the retry runs on the host that holds the
+                // task's worktree, so that is the host whose sessions dir
+                // the commit title path belongs to.
+                hostId: workerHostId,
+              }),
+              task.id,
+            )
+          : undefined,
+      });
     // Issue #2491 — the same resolution as the claim spawn, so a model picked
     // after the failure reaches the retried worker (and `tasks.model` records
     // what this attempt ran with).
@@ -1766,7 +1787,8 @@ export async function dispatchQueuedRetry(
           // Issue #1038 — same stale-announcement clears as the success patch.
           autoReturnCapAnnouncedAt: null,
           ...CLEARED_NEEDS_HUMAN,
-          approvalCarriedAt: null,
+          // #3809 — a park resume keeps the round's approval and marker.
+          ...roundResume,
           // #3807 — same baseline as the success patch below. An adopted
           // spawn is still this spell's start.
           roundStartHeadSha,
@@ -1825,7 +1847,9 @@ export async function dispatchQueuedRetry(
       // fresh in_progress run.
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
-      approvalCarriedAt: null,
+      // #3809 — a park resume keeps the interrupted round's carried approval
+      // (and its marker, for a second park); a retry clears both.
+      ...roundResume,
     };
     app.db.update(tasks).set(patch).where(eq(tasks.id, taskId)).run();
     committed = true;

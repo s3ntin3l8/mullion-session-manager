@@ -803,6 +803,7 @@ describe("a worker that exits within seconds", () => {
         lastAutoReturnReason: "suggestions",
         approvalCarriedAt: seededAt,
         suggestionsSeedPrompt: "apply the nits",
+        resumeSeedPrompt: "apply the nits",
         suggestionsRapidExits: opts.exits ?? 0,
       })
       .returning()
@@ -824,6 +825,8 @@ describe("a worker that exits within seconds", () => {
     expect(row.status).toBe("in_progress");
     expect(row.suggestionsRapidExits).toBe(1);
     expect(row.rapidExitRetryAfter).not.toBeNull();
+    // #3809 — the round is still running: its park-resume marker stays.
+    expect(row.resumeSeedPrompt).toBe("apply the nits");
     expect(reseed).not.toHaveBeenCalled();
 
     app.db
@@ -1204,6 +1207,8 @@ describe("a worker that exits within seconds", () => {
 
     expect(getTask(app, task.id).status).toBe("reviewing");
     expect(getTask(app, task.id).rapidExitRetryAfter).toBeNull();
+    // #3809 — the ended round's park-resume marker goes with it.
+    expect(getTask(app, task.id).resumeSeedPrompt).toBeNull();
   });
 
   it("flags a second rapid exit for a human and keeps the approval carried", async () => {
@@ -1273,6 +1278,7 @@ describe("a worker that exits within seconds", () => {
     // for a later ingest to move.
     expect(row.roundStartHeadSha).toBe("sha-head");
     expect(row.suggestionsSeedPrompt).toBe("NEW comments-batch prompt");
+    expect(row.resumeSeedPrompt).toBe("NEW comments-batch prompt");
     expect(row.suggestionsRapidExits).toBe(0);
     expect(row.rapidExitRetryAfter).toBeNull();
 

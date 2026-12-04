@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `resume_seed_prompt` text;

@@ -243,6 +243,10 @@ export async function autoReturnTask(
       // this IS a new spell.
       claimedAt: new Date(),
       roundStartHeadSha,
+      // #3809 — every reason keeps its seed, so a rate-limit park's resume
+      // (dispatchQueuedRetry) replays this round instead of a retry prompt.
+      // Cleared when the round ends (handoffInProgressWorker).
+      resumeSeedPrompt: opts.seedPrompt,
       // A suggestions round starts its rapid-exit ledger over, for every
       // caller that seeds one (nits and approved comment batches alike), and
       // keeps its prompt so a rapid exit can re-seed the same text. The
@@ -313,6 +317,7 @@ export async function autoReturnTask(
         // as every other field in this write.
         claimedAt: task.claimedAt,
         roundStartHeadSha: task.roundStartHeadSha,
+        resumeSeedPrompt: task.resumeSeedPrompt,
         // The suggestions rapid-exit ledger rolls back with the round: a
         // round that never started leaves no ledger behind.
         ...(opts.reason === "suggestions"
