@@ -201,7 +201,8 @@ describe("agentTranscriptScript", () => {
       cols: 80,
       rows: 24,
       cwd: dir,
-      env: { PATH: pinnedPath(), TERM: "dumb" },
+      // A TERM `clear` emits for, so the check below also covers `clear` being held.
+      env: { PATH: pinnedPath(), TERM: "xterm-256color" },
     });
     let out = "";
     term.onData((d) => (out += d));
@@ -213,7 +214,10 @@ describe("agentTranscriptScript", () => {
       while (!out.includes("second line") && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 50));
       }
-      expect(out).toContain("first line\r\n");
+      // `clear` comes out after the attach too, ahead of the transcript.
+      const cleared = out.indexOf("\u001b[2J");
+      expect(cleared).toBeGreaterThanOrEqual(0);
+      expect(out.indexOf("first line\r\n")).toBeGreaterThan(cleared);
       expect(out).toContain("second line");
     } finally {
       term.kill("SIGKILL");

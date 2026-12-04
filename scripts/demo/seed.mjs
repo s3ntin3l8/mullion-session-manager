@@ -124,7 +124,9 @@ const ATTACH_GATE_TIMEOUT_S = 10;
 // client: dtach's `-r winch` redraw on attach, then the backend's spawn-time
 // redraw nudge (a resize dip and restore, redraw-nudge.ts) a few hundred ms
 // later, so a script whose trap was installed after the attach still sees one.
-// Only on a tty: run from a pipe (the tests, by hand) it prints at once.
+// Only on a tty: with stdout redirected (the tests, a hand-run into a file or
+// pipe) it prints at once. Run by hand in a terminal, it waits for a resize or
+// the fallback.
 const attachGate =
   `if [ -t 1 ]; then\n` +
   `  attached=\n` +
