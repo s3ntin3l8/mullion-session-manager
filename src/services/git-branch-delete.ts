@@ -1,7 +1,6 @@
-import { spawn as spawnChild } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { runGitResult, type GitResult } from "./git-run.js";
 import { isPlainBranchName, listWorktrees } from "./git-refs.js";
 import type { DeleteBranchResult } from "../shared/types.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
@@ -9,10 +8,9 @@ export type { DeleteBranchReason, DeleteBranchResult } from "../shared/types.js"
 
 // Branch *deletion* (issue #442) — the mutating counterpart to git-refs.ts's
 // read-only listBranches(). git-refs.ts is read-only enumeration by design
-// (its own header comment), so this mutation gets its own file with its own
-// private runGit copy — the repo's stated per-file convention: there's no
-// shared spawn wrapper, only the shared gitEnv() (#205's env-leak fix, still
-// routed through on every call below).
+// (its own header comment), so this mutation gets its own file. Every call
+// goes through git-run.ts's one git contract (#3692), which applies the
+// shared gitEnv() (#205's env-leak fix) to each of them.
 //
 // `task-branch` is deliberately NOT one of this file's DeleteBranchReason
 // values — that guard needs the tasks DB table, which this file has no
@@ -20,76 +18,11 @@ export type { DeleteBranchReason, DeleteBranchResult } from "../shared/types.js"
 // standalone). It's enforced one layer up, in routes/projects.ts.
 
 const GIT_TIMEOUT_MS = 10_000;
-// B9 — see git-status.ts's identical constant for the full rationale
-// (shared across every runGit-shaped helper in this sibling group).
-const KILL_ESCALATION_MS = 2_000;
 
-interface GitResult {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-}
-
-/** Runs `git -C <cwd> <args>`, capturing stdout/stderr on `'close'`. Never
- * rejects — a spawn error or timeout resolves with `code: null` the same way
- * a non-zero exit does. Same shape as git-worktree.ts's own runGit. */
+/** Runs `git -C <cwd> <args>`. Never rejects — a spawn error or timeout
+ * resolves with `code: null` the same way a non-zero exit does. */
 function runGit(cwd: string, args: string[]): Promise<GitResult> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const child = spawnChild("git", [...GIT_NO_AUTO_GC, "-C", cwd, ...args], {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: gitEnv(),
-    });
-
-    const onStdoutData = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    };
-    const onStderrData = (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    };
-    child.stdout?.on("data", onStdoutData);
-    child.stderr?.on("data", onStderrData);
-
-    // B9 — see git-status.ts's runGitStatus for the full rationale on both
-    // the escalation and the listener-detach-in-finish shape below.
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearKillTimer = () => {
-      if (killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-    };
-
-    const finish = (result: GitResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.stdout?.off("data", onStdoutData);
-      child.stderr?.off("data", onStderrData);
-      resolve(result);
-    };
-
-    const timer = setTimeout(() => {
-      child.kill(); // SIGTERM
-      finish({ code: null, stdout, stderr });
-      killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGKILL");
-        }
-      }, KILL_ESCALATION_MS);
-    }, GIT_TIMEOUT_MS);
-
-    child.on("error", (err) => {
-      clearKillTimer();
-      finish({ code: null, stdout, stderr: String(err) });
-    });
-    child.on("close", (code) => {
-      clearKillTimer();
-      finish({ code, stdout, stderr });
-    });
-  });
+  return runGitResult({ cwd, args, timeoutMs: GIT_TIMEOUT_MS });
 }
 
 /** Rejects a name that's empty, starts with "-" (git would otherwise

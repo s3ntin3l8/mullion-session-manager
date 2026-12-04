@@ -1,6 +1,5 @@
-import { spawn as spawnChild } from "node:child_process";
 import path from "node:path";
-import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { runGitStdout } from "./git-run.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 
 // Commit history for the right sidebar's Git view: a paged `git log` (the
@@ -12,7 +11,6 @@ import { isSafeAbsolutePath } from "./safe-path.js";
 // not trusted from the route.
 
 const GIT_TIMEOUT_MS = 10_000;
-const KILL_ESCALATION_MS = 2_000;
 const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 const MAX_DIFF_BYTES = 256 * 1024;
 export const MAX_LOG_PAGE = 200;
@@ -49,56 +47,14 @@ export interface CommitDetail {
 
 /** Runs `git -C <cwd> <args>`; resolves null on non-zero exit, error, timeout or oversize output. */
 function runGit(cwd: string, args: string[], maxBytes = MAX_BUFFER_BYTES): Promise<string | null> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let bytes = 0;
-    let settled = false;
-    // `log.showSignature=false`: a user's gitconfig can make log/show prepend a
-    // `gpg:` verification block to every record, which would break parsing.
-    const child = spawnChild(
-      "git",
-      [...GIT_NO_AUTO_GC, "-C", cwd, "-c", "log.showSignature=false", ...args],
-      {
-        stdio: ["ignore", "pipe", "ignore"],
-        env: gitEnv(),
-      },
-    );
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    const finish = (value: string | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.stdout?.off("data", onData);
-      resolve(value);
-    };
-    const kill = () => {
-      child.kill();
-      killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      }, KILL_ESCALATION_MS);
-    };
-    const onData = (chunk: Buffer) => {
-      bytes += chunk.length;
-      if (bytes > maxBytes) {
-        kill();
-        finish(null);
-        return;
-      }
-      stdout += chunk.toString("utf8");
-    };
-    child.stdout?.on("data", onData);
-    const timer = setTimeout(() => {
-      kill();
-      finish(null);
-    }, GIT_TIMEOUT_MS);
-    child.on("error", () => {
-      if (killTimer) clearTimeout(killTimer);
-      finish(null);
-    });
-    child.on("close", (code) => {
-      if (killTimer) clearTimeout(killTimer);
-      finish(code === 0 ? stdout : null);
-    });
+  // `log.showSignature=false`: a user's gitconfig can make log/show prepend a
+  // `gpg:` verification block to every record, which would break parsing.
+  return runGitStdout({
+    cwd,
+    args: ["-c", "log.showSignature=false", ...args],
+    timeoutMs: GIT_TIMEOUT_MS,
+    capture: "stdout",
+    maxStdoutBytes: maxBytes,
   });
 }
 

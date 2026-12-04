@@ -1,6 +1,6 @@
-import { spawn as spawnChild } from "node:child_process";
 import fs from "node:fs";
-import { GIT_NO_AUTO_GC, gitEnv, gitReadOnlyEnv } from "./git-env.js";
+import { gitEnv, gitReadOnlyEnv } from "./git-env.js";
+import { GIT_LOCK_RETRY_DELAYS_MS, isLockError, runGitResult, type GitResult } from "./git-run.js";
 import { isGitRepo } from "./git-status.js";
 import type { GitPullReason, GitPullResult } from "../shared/types.js";
 
@@ -17,99 +17,22 @@ export type { GitPullReason, GitPullResult };
 const FETCH_TIMEOUT_MS = 30_000;
 const MERGE_TIMEOUT_MS = 10_000;
 const STATUS_TIMEOUT_MS = 5_000;
-const KILL_ESCALATION_MS = 2_000;
-
-interface GitResult {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-}
 
 function runGit(
   cwd: string,
   args: string[],
   timeoutMs = 10_000,
-  spawnEnv: NodeJS.ProcessEnv = gitEnv(),
+  env: NodeJS.ProcessEnv = gitEnv(),
 ): Promise<GitResult> {
-  return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const child = spawnChild("git", [...GIT_NO_AUTO_GC, "-C", cwd, ...args], {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: spawnEnv,
-    });
-
-    const onStdoutData = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    };
-    const onStderrData = (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    };
-    child.stdout?.on("data", onStdoutData);
-    child.stderr?.on("data", onStderrData);
-
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearKillTimer = () => {
-      if (killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-    };
-
-    const finish = (result: GitResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.stdout?.off("data", onStdoutData);
-      child.stderr?.off("data", onStderrData);
-      resolve(result);
-    };
-
-    const timer = setTimeout(() => {
-      child.kill(); // SIGTERM
-      finish({ code: null, stdout, stderr });
-      killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGKILL");
-        }
-      }, KILL_ESCALATION_MS);
-    }, timeoutMs);
-
-    child.on("error", (err) => {
-      clearKillTimer();
-      finish({ code: null, stdout, stderr: String(err) });
-    });
-    child.on("close", (code) => {
-      clearKillTimer();
-      finish({ code, stdout, stderr });
-    });
-  });
+  return runGitResult({ cwd, args, timeoutMs, env });
 }
 
-// A transient lock held by another git process (an agent's commit or fetch in
-// a sibling worktree). Retrying after a short pause is the right answer; the
-// lock file is never deleted, since it may belong to a live process.
-const LOCK_ERROR =
-  /index\.lock|cannot lock ref|Unable to create '[^']*\.lock'|Another git process/i;
-const LOCK_RETRY_DELAYS_MS = [300, 800, 1500];
+// The lock retry is the contract's own `lockRetryDelaysMs` option (#3692);
+// isLockError moved with it and is re-exported here for existing importers.
+export { isLockError };
 
-export function isLockError(stderr: string): boolean {
-  return LOCK_ERROR.test(stderr);
-}
-
-async function runGitWithLockRetry(
-  cwd: string,
-  args: string[],
-  timeoutMs: number,
-): Promise<GitResult> {
-  let res = await runGit(cwd, args, timeoutMs);
-  for (const delay of LOCK_RETRY_DELAYS_MS) {
-    if (res.code === 0 || !isLockError(res.stderr)) break;
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    res = await runGit(cwd, args, timeoutMs);
-  }
-  return res;
+function runGitWithLockRetry(cwd: string, args: string[], timeoutMs: number): Promise<GitResult> {
+  return runGitResult({ cwd, args, timeoutMs, lockRetryDelaysMs: GIT_LOCK_RETRY_DELAYS_MS });
 }
 
 // How old a lock file must be before Pull calls it orphaned. A deliberate

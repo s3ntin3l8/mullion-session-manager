@@ -1,6 +1,4 @@
-import { spawn } from "node:child_process";
-import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
-import { runGitCommand } from "./git-run.js";
+import { runGitCommand, runGitSuccess } from "./git-run.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 
 const FETCH_TIMEOUT_MS = 30_000;
@@ -35,24 +33,11 @@ export async function runGitFetch(
     );
     return result.ok ? { success: true } : { success: false, error: result.detail };
   }
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn("git", [...GIT_NO_AUTO_GC, "-C", cwd, "fetch", "--quiet", "--prune"], {
-        env: gitEnv(),
-        stdio: "ignore",
-        timeout: FETCH_TIMEOUT_MS,
-      });
-      child.on("close", (code) => {
-        if (code === 0) resolve();
-        else reject(new Error(`git fetch exited with code ${code}`));
-      });
-      child.on("error", reject);
-    });
-    return { success: true };
-  } catch (err) {
-    return {
-      success: false,
-      error: err instanceof Error ? err.message : String(err),
-    };
-  }
+  return runGitSuccess({
+    cwd,
+    args: ["fetch", "--quiet", "--prune"],
+    timeoutMs: FETCH_TIMEOUT_MS,
+    onTimeout: "native",
+    capture: "none",
+  });
 }

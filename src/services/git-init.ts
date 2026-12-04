@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { runGitSuccess } from "./git-run.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 
 const INIT_TIMEOUT_MS = 10_000;
@@ -19,24 +18,11 @@ export async function runGitInit(cwd: string): Promise<{ success: boolean; error
   if (!isSafeAbsolutePath(cwd)) {
     return { success: false, error: "cwd must be an absolute path with no '..' segments" };
   }
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn("git", [...GIT_NO_AUTO_GC, "-C", cwd, "init", "--quiet"], {
-        env: gitEnv(),
-        stdio: "ignore",
-        timeout: INIT_TIMEOUT_MS,
-      });
-      child.on("close", (code) => {
-        if (code === 0) resolve();
-        else reject(new Error(`git init exited with code ${code}`));
-      });
-      child.on("error", reject);
-    });
-    return { success: true };
-  } catch (err) {
-    return {
-      success: false,
-      error: err instanceof Error ? err.message : String(err),
-    };
-  }
+  return runGitSuccess({
+    cwd,
+    args: ["init", "--quiet"],
+    timeoutMs: INIT_TIMEOUT_MS,
+    onTimeout: "native",
+    capture: "none",
+  });
 }
