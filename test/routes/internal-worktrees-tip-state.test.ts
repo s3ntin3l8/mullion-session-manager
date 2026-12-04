@@ -103,6 +103,14 @@ describe("GET /internal/git-worktree/tip-state (#2135)", () => {
     });
     const res = await tipState(`cwd=${encodeURIComponent(cwd)}&branch=gone`);
     expect(res.json()).toMatchObject({ branchSha: null });
+    const plain = fs.mkdtempSync(path.join(env.projectsRoot, "not-a-repo-"));
+    expect((await tipState(`cwd=${encodeURIComponent(plain)}&branch=main`)).json()).toEqual({
+      headSha: null,
+      branchSha: null,
+      operationInProgress: false,
+      baseRef: null,
+      filesChanged: null,
+    });
   });
 
   it.each([
