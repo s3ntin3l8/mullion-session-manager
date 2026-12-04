@@ -21,7 +21,7 @@
     "test/plugins/control-socket.test.ts": 627,
     "test/routes/hosts.test.ts": 1144,
     "test/routes/internal.test.ts": 616,
-    "test/routes/projects.test.ts": 976,
+    "test/routes/projects.test.ts": 919,
     "test/routes/sessions.test.ts": 394,
     "test/services/task-claim.test.ts": 753,
     "test/services/task-promote.test.ts": 676,

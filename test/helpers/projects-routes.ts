@@ -20,7 +20,7 @@
  * helper such as test/helpers/same-repo-checkouts.ts may import `src/` at
  * top level, because `vi.mock` is hoisted above every import of the suite.
  */
-import { vi, beforeAll, afterAll } from "vitest";
+import { vi, beforeAll, beforeEach, afterAll } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -97,19 +97,49 @@ export function mockProjectsSpawn(actual: typeof ChildProcess) {
 
 /**
  * The per-file database lifecycle: a fresh SQLite file for the suite, removed
- * again when it ends. There is deliberately no per-test reset — the suites
+ * again when it ends. By default there is no per-test reset — those suites
  * were written against one database shared by every test in the file, and
  * the blocks that need a clean slate reset it themselves.
  *
+ * `perTest: true` gives every test an empty database instead (#3785), so a
+ * suite whose tests each build and close their own app does not depend on
+ * the rows an earlier test left behind, and passes under
+ * `--sequence.shuffle`. It relies on the previous test's app being closed
+ * (buildTestApp), which closes the connection the file is replaced under.
+ *
  * `suiteSlug` keeps each suite's database file apart from its siblings'.
  */
-export function useProjectsDb(suiteSlug: string): void {
+export function useProjectsDb(suiteSlug: string, opts: { perTest?: boolean } = {}): void {
   const tmpDb = path.join(os.tmpdir(), `projects-${suiteSlug}-test-${process.pid}.db`);
 
   beforeAll(() => {
     fs.rmSync(tmpDb, { force: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
   });
+
+  if (opts.perTest) {
+    // Migrate once into a template and copy it per test: re-running the
+    // whole drizzle chain for every test costs ~100 ms each.
+    const template = `${tmpDb}.template`;
+    beforeAll(async () => {
+      const { ensureDb, closeDb } = await import("../../src/db/client.js");
+      // getDb() returns an already-open connection as is, so close any
+      // first: otherwise the migration would land in that database instead.
+      closeDb();
+      fs.rmSync(template, { force: true });
+      ensureDb(`file:${template}`);
+      closeDb();
+    });
+    beforeEach(async () => {
+      const { closeDb } = await import("../../src/db/client.js");
+      closeDb();
+      for (const suffix of ["-wal", "-shm"]) fs.rmSync(tmpDb + suffix, { force: true });
+      fs.copyFileSync(template, tmpDb);
+    });
+    afterAll(() => {
+      for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(template + suffix, { force: true });
+    });
+  }
 
   afterAll(async () => {
     const { closeDb } = await import("../../src/db/client.js");
