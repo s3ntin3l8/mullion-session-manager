@@ -1290,7 +1290,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
 (<budget/stall reason>): <excerpt>`. The excerpt is the screen's last
   error-looking line, or its JSON `message`, as Codex prints its API errors.
   It is redacted (`sanitizeDiagnosticText`), capped at 200 characters and
-  neutralised for the issue comment (no `@` mentions, no `#123` links, no
+  neutralised for the issue comment (no `@` mentions, no `#123`/`GH-123` or URL links, no
   backticks or angle brackets). The full redacted screen leads
   `failureDiagnostics`. An unreadable or empty screen keeps the generic reason.
 - **Merge-tied reasons.** `tasks.needsHumanReason` also takes

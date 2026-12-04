@@ -279,7 +279,7 @@ describe("reconcileTasks — worker never started", () => {
     {
       screen: "readable",
       reason:
-        /^worker never started a turn \(budget exceeded after 120 minutes\): The 'gpt-6\.2-sol' model is not supported for @\u200Bowner #\u200B12$/,
+        /^worker never started a turn \(budget exceeded after 120 minutes\): The 'gpt-6\.2-sol' model is not supported for @\u200Bowner #\u200B12 GH-\u200B3 https:\u200B\/\/x\.io$/,
     },
     { screen: "unreadable", reason: /^budget exceeded after 120 minutes$/ },
   ] as const)(
@@ -288,7 +288,7 @@ describe("reconcileTasks — worker never started", () => {
       const { app, taskId } = await setup();
       await reconcileTasks(app);
       expect((await getTask(app, taskId)).needsHumanReason).toBe("worker-not-started");
-      const error = `{"type":"error","status":400,"message":"The 'gpt-6.2-sol' model is not supported for @owner #12","code":"model_not_found"}`;
+      const error = `{"type":"error","status":400,"message":"The 'gpt-6.2-sol' model is not supported for @owner #12 GH-3 https://x.io","code":"model_not_found"}`;
       if (screen === "readable")
         vi.mocked(render.renderScrollback).mockResolvedValue(
           `Switch to gpt-6-luna?\n${error}\n› 1. Yes\n`,

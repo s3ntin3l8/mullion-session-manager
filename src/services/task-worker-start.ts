@@ -106,7 +106,7 @@ const JSON_MESSAGE_RE = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/;
 /**
  * One line from a startup screen for a failure reason, which is posted as-is
  * to the GitHub issue: redacted, capped, and unable to mention a user, link an
- * issue, open a code span or an HTML comment. Prefers the last line that reads
+ * issue or URL, open a code span or an HTML comment. Prefers the last line that reads
  * like an error (and its JSON `message`, as Codex prints its API errors).
  */
 function startupFailureExcerpt(screen: string): string {
@@ -119,6 +119,8 @@ function startupFailureExcerpt(screen: string): string {
   return capDiagnostics(excerpt, STARTUP_REASON_MAX_CHARS)
     .replace(/@(?=[a-zA-Z0-9_/-])/g, "@\u200B")
     .replace(/#(?=\d)/g, "#\u200B")
+    .replace(/\bGH-(?=\d)/gi, (m) => `${m}\u200B`)
+    .replaceAll("://", ":\u200B//")
     .replaceAll("`", "'")
     .replaceAll("<", "‹")
     .replaceAll(">", "›");
