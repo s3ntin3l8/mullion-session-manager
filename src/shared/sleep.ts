@@ -27,6 +27,9 @@ export function sleep(ms: number): Promise<void> {
  * the process alive on its own. */
 export function sleepUnref(ms: number): Promise<void> {
   return new Promise((resolve) => {
-    setTimeout(resolve, ms).unref();
+    const timer = setTimeout(resolve, ms);
+    // Always a Node Timeout here; the guard only keeps an accidental browser
+    // import (where setTimeout returns a number) from throwing.
+    if (typeof timer.unref === "function") timer.unref();
   });
 }

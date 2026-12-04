@@ -328,7 +328,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 // non-plain-object value (including null) replace outright rather than
 // merging element-wise — a `projectRoots: []` patch should empty the list,
 // not no-op against defaults. (isPlainObject: src/shared/is-plain-object.ts.)
-//
+
 // A patch leaf only ever replaces a base leaf of the same JS type — a
 // `{"terminal":{"fontSize":"huge"}}` or `{"terminal":5}` patch must not
 // persist and silently corrupt a field/subtree forever (getStoredSettings
