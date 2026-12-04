@@ -139,9 +139,9 @@
     {
       "dir": "src/routes",
       "stem": "projects",
-      "prodCode": 1365,
+      "prodCode": 1403,
       "testCode": 6174,
-      "note": "#3701 splits `test/routes/projects.test.ts` (2,828 code lines) and #3690 splits the module behind it; #3705 takes `test/routes/projects-docker.test.ts` (1,221 code lines)."
+      "note": "#3690 split the module into projects-*.ts (same family); #3701 splits `test/routes/projects.test.ts` (2,828 code lines) and #3705 takes `test/routes/projects-docker.test.ts` (1,221 code lines)."
     },
     {
       "dir": "src/routes",
