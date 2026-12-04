@@ -89,7 +89,7 @@ export async function projectsDevStatusRoute(app: FastifyInstance) {
           // agent or a version-skewed one rejecting the (new) query-param
           // shape both collapse to "not online" rather than a 500 — same
           // "never propagate a proxy failure as this route's own 500"
-          // posture as the currentBranch/ruleFiles remote lookups above,
+          // posture as the currentBranch/ruleFiles remote lookups in projects.ts,
           // just returning false here instead of omitting a field, since
           // there's no partial-response shape for a single boolean. Logged
           // distinctly (Hermes review, PR #533) so "agent never responded"

@@ -14,9 +14,9 @@
 // enclosing plugin, which would reorder the routes.
 //
 // discoveredServicesForProject and localProjectCwds live here because they are
-// shared with the /api/projects/:id/dock route that stays in projects.ts;
-// importing them from here avoids an import cycle (projects.ts ->
-// project-docker.ts -> projects.ts).
+// shared with the /api/projects/:id/dock route in projects-launchers.ts;
+// importing them from here keeps project-docker.ts from importing a projects
+// route module, which projectsRoute itself mounts (an import cycle).
 
 import type { FastifyInstance } from "fastify";
 import {
@@ -129,7 +129,7 @@ interface DockerDiscovery {
 }
 
 // Issue #73 — this project's own discovered Compose services. Shared by the
-// dock route in projects.ts and the docker routes here, so the discovery pass,
+// dock route in projects-launchers.ts and the docker routes here, so the discovery pass,
 // project-ownership mapping, and dedupe logic all live in exactly one place.
 // Issue #3427: a remote project's services come from its agent (asked for the
 // services under the project's cwd), then are mapped to the project here with

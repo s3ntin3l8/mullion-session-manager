@@ -14,8 +14,8 @@
 //
 // Every route here follows the exact hostId-branching triple every other
 // project-scoped filesystem route in this repo uses (see agent-rules.ts's
-// own file header, and projects.ts's /api/projects/:id/actions and
-// .../dock): primary reads/writes locally, a remote-hosted project proxies
+// own file header, and projects-launchers.ts's /api/projects/:id/actions
+// and .../dock): primary reads/writes locally, a remote-hosted project proxies
 // through /internal/dock-config on that host — a project's `.crs/dock.json`
 // is a property of whichever filesystem it lives on, so a remote-hosted
 // project's config has to round-trip through that host, never the primary's.
