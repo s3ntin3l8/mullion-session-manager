@@ -28,9 +28,8 @@ import { epicColourVar, epicUrl } from "./taskLanes.js";
 import { TaskSessionSlot } from "./TaskSessionSlot.js";
 import {
   isQuotaExhausted,
-  isRateLimitParked,
   quotaExhaustedText,
-  rateLimitResumeText,
+  rateLimitParkStripText,
   reviewRunState,
 } from "../taskStatusModel.js";
 
@@ -117,6 +116,8 @@ export function TaskCard({
   // A task can be started fresh MORE THAN ONCE, so every one of those
   // branches is named — not just the newest.
   const abandonedBranches = describeAbandonedBranches(task.abandonedBranches);
+  // #3810 — still a park after the reset, until a claim clears the park reason.
+  const rateLimitStrip = rateLimitParkStripText(task);
 
   // Matched client-side against the project's unfiltered PR list, same
   // posture as Sidebar.tsx's own matchedPr (its doc comment explains why:
@@ -560,16 +561,17 @@ export function TaskCard({
           host, a worktree git cannot cut, a required host that is not
           eligible yet) is still retried, so this is a waiting notice, not the
           terminal failure above. Cleared when the task dispatches. */}
-      {/* #2940 — parked until the provider's usage limit resets; resumes by itself.
+      {/* #2940 / #3810 — parked until the provider's usage limit resets, and
+          still parked after the reset until a claim actually resumes it.
           The provider's own text (often several repeated sentences) stays in
           the tooltip: the card line already says everything a glance needs. */}
-      {isRateLimitParked(task) && task.rateLimitUntil && (
+      {rateLimitStrip && (
         <div
           className="task-card-dispatch-reason"
           title={task.rateLimitMessage ?? task.failureReason ?? undefined}
         >
           <ClockIcon size={11} />
-          Rate limited · resumes {rateLimitResumeText(task.rateLimitUntil)}
+          {rateLimitStrip}
         </div>
       )}
       {/* #3234 — the quota resets beyond the park limit: failed, with the reset.
