@@ -20,7 +20,9 @@ import type { tasks } from "../db/schema.js";
 import { resolveCommitsPastBase, type CommitsPastBase } from "./commits-past-base.js";
 import type { SessionInfo } from "./pty-manager.js";
 import type { SessionStatus } from "./session-status.js";
+import { resolveTaskWorkerHost } from "./session-live-info.js";
 import {
+  handedOffRoundEndedInRateLimit,
   isRateLimitGraceActive,
   isTaskInRateLimitGrace,
   recordRateLimitEvent,
@@ -30,19 +32,22 @@ import { PARKABLE_RATE_LIMIT_STATUSES, parkRateLimitedTask } from "./task-rate-l
 
 type TaskRow = typeof tasks.$inferSelect;
 
-/** Review and CI fix-ups are seeded against a known head. Other spells
- * (a first attempt, a PR-comment round, a human reject) compare to baseSha. */
-function isReviewOrCiFixup(task: { lastAutoReturnReason: string | null }): boolean {
-  return task.lastAutoReturnReason === "review" || task.lastAutoReturnReason === "ci";
+/** A re-seeded round starts from a known head. A first attempt
+ * (`lastAutoReturnReason` null) and a human reject do not. */
+function isSeededRound(task: { lastAutoReturnReason: string | null }): boolean {
+  return task.lastAutoReturnReason !== null;
 }
 
 /**
  * The commit "did this round add anything?" compares the worktree HEAD to.
  *
- * A review/CI fix-up uses `lastReviewedHeadSha` — the head the round was
- * seeded against. Comparing to `baseSha` there treats the previous round's
- * commit as progress. A fix-up with no recorded head returns null: guessing
- * `baseSha` would be that bug, and the caller fails open instead.
+ * A re-seeded round (`review`, `ci`, `suggestions`, `pr-comment`,
+ * `conflict`) uses `lastReviewedHeadSha` — the head it was seeded against.
+ * Comparing to `baseSha` there treats the previous round's commit as
+ * progress, which is what let a rate-limited suggestions round complete on
+ * the approval it carried. A seeded round with no recorded head returns
+ * null: guessing `baseSha` would be that bug, and the caller fails open
+ * instead. A first attempt compares to `baseSha`.
  *
  * The caller reads the worktree, never the pull request. A human push moves
  * the PR head and must not count as the worker's progress.
@@ -52,7 +57,7 @@ export function roundStartCompareSha(task: {
   lastReviewedHeadSha: string | null;
   baseSha: string | null;
 }): string | null {
-  if (isReviewOrCiFixup(task)) return task.lastReviewedHeadSha;
+  if (isSeededRound(task)) return task.lastReviewedHeadSha;
   return task.baseSha;
 }
 
@@ -83,13 +88,44 @@ async function resolveSinceRoundStart(
   hostId: string,
 ): Promise<CommitsPastBase> {
   const sha = roundStartCompareSha(task);
-  // A review/CI fix-up whose head was never recorded cannot be answered.
+  // A seeded round whose head was never recorded cannot be answered.
   // "unknown", not "none": guessing baseSha would call the previous round's
   // commit progress, and "none" would fail a worker that may have committed.
-  if (isReviewOrCiFixup(task) && sha === null) {
+  if (isSeededRound(task) && sha === null) {
     return { state: "unknown", detail: "no round-start sha" };
   }
   return resolveCommitsPastBase(app, task, hostId, sha ?? undefined);
+}
+
+/**
+ * A worker round that reached reviewing after ending in a rate limit, and
+ * that added no commits since the round started.
+ *
+ * Only this case suppresses an auto-return and a no-progress stall. A round
+ * that committed — before the limit or after it — is reviewed exactly as
+ * today; the stamp alone also matches that round and would leave it in
+ * reviewing with findings, no auto-return and no reason for a human. An
+ * unreadable worktree is not this case: failing open keeps a committed
+ * round from being stranded. No worktree at all is a resolved "nothing was
+ * committed", the same answer `resolveCommitsPastBase` gives.
+ */
+export async function rateLimitedEmptyHandoff(
+  app: FastifyInstance,
+  task: TaskRow,
+): Promise<boolean> {
+  if (!handedOffRoundEndedInRateLimit(task)) return false;
+  if (!task.worktreePath) return true;
+  try {
+    const hostId = resolveTaskWorkerHost(app, task);
+    const commits = await resolveSinceRoundStart(app, task, hostId);
+    return commits.state === "none";
+  } catch (err) {
+    app.log.warn(
+      { err, taskId: task.id },
+      "task reconcile: could not tell whether a rate-limited round committed — not suppressing its review",
+    );
+    return false;
+  }
 }
 
 export async function decideInProgressRateLimit(args: {
@@ -151,7 +187,8 @@ export async function decideInProgressRateLimit(args: {
   // TTL-cleared case (`errorState` idle) and a finished turn that ended in
   // a rate limit this round are the ones that need the durable signal.
   // Progress is commits since the round started, not since the original
-  // base: a fix-up's previous commit must not read as this round's work.
+  // base: a previous round's commit must not read as this round's work,
+  // including a suggestions round seeded from the approved head.
   const inGrace = isTaskInRateLimitGrace(task, graceMinutes);
   if (thisRound || inGrace) {
     const commits = await resolveSinceRoundStart(app, task, hostId);

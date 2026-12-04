@@ -474,16 +474,19 @@ Two extra conditions close real gaps a plain "finished" signal left open:
   **A rate-limited round is measured from the commit it started from
   (`#3807`).** When `lastRateLimitAt` postdates `claimedAt` — this round's
   turn ended in a rate limit, not a stamp left by an earlier round — the
-  gate compares the worktree HEAD with that commit instead of `baseSha`:
-  `lastReviewedHeadSha` for a review or CI fix-up (`lastAutoReturnReason`
-  of `review` or `ci`), otherwise `baseSha`. A previous round's commit is
-  not progress, so a fix-up that added nothing fails with the rate-limit
-  reason once grace has elapsed rather than advancing. The comparison reads
-  the worktree, never the pull request head, so a human push that only
-  moved the PR is not the worker's. An unreadable worktree still fails
-  open. A fix-up with no recorded `lastReviewedHeadSha` falls back to
-  `baseSha` for the same reason — guessing would either fail a worker that
-  may have committed or treat the previous commit as progress.
+  gate compares the worktree HEAD with that commit instead of `baseSha`.
+  A re-seeded round (`lastAutoReturnReason` of `review`, `ci`,
+  `suggestions`, `pr-comment` or `conflict`) uses `lastReviewedHeadSha`,
+  the head it was seeded against; a first attempt uses `baseSha`. A
+  previous round's commit is not progress, so a round that added nothing
+  fails with the rate-limit reason once grace has elapsed rather than
+  advancing — including a suggestions round, which must not complete on
+  the approval it carried. The comparison reads the worktree, never the
+  pull request head, so a human push that only moved the PR is not the
+  worker's. An unreadable worktree still fails open. A re-seeded round
+  with no recorded `lastReviewedHeadSha` falls back to `baseSha` for the
+  same reason — guessing would either fail a worker that may have
+  committed or treat the previous commit as progress.
 
   **Runs for every host now, not just the local one (`#1100`).** Before
   `#1100`, the check fell back to "advance anyway" unconditionally for every
@@ -1133,7 +1136,15 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   of nulling them**: no review agent is respawned, and
   `reviewFindingsIngestedSessionId` still equals `reviewSessionId`, which is
   exactly what the auto-approve gate reads — so the task proceeds to the CI /
-  auto-approve gates on the carried verdict. A fresh review's ingest, a human
+  auto-approve gates on the carried verdict. A suggestions round whose turn
+  ended in a rate limit (`#3807`) and whose worktree head did not move since
+  the round started does not take that transition: it stays in `in_progress`
+  (parked until a known reset, otherwise until grace elapses and the gate
+  fails it with the rate-limit reason). The
+  signal is the rate limit, not elapsed time — the 60 s rapid-exit guard does
+  not cover a quota-limited CLI that takes longer to wind down. A round that
+  committed, or that finished without a rate limit (the worker agreed with
+  nothing), still completes on the carried verdict. A fresh review's ingest, a human
   Reject, and Retry all clear the marker. **Escape hatch:** the suggestions
   prompt names a file (`taskRereviewRequestPath`, keyed by the ingested verdict's
   timestamp, outside the worktree) the worker writes a reason to when its fix
@@ -2681,7 +2692,10 @@ once **all** of the following hold:
    (`reviewFindingsIngestedSessionId === reviewSessionId` — the _latest_
    round's verdict, not a stale one from an earlier round).
    A suggestions round that carried its approval (see above) keeps both
-   pointers, so it passes this gate on the verdict it already earned.
+   pointers, so it passes this gate on the verdict it already earned —
+   unless the suggestions turn ended in a rate limit without moving the
+   worktree head (`#3807`), in which case it never returns to `reviewing`
+   and this gate does not run on an unapplied approval.
 3. That round's verdict (`tasks.lastReviewVerdict`, written alongside
    ingestion by `processReviewingTasks`) is approving (`isApprovingVerdict`),
    **and its review has landed on GitHub** (`tasks.reviewPostPending` is
@@ -3039,7 +3053,10 @@ was posted as part of. When _every_ new comment in a round belongs to an
 (comments rendered as the suggestions), no round spent, allowed on a task at
 its cap, and the approval carried (see
 [Review agent mechanics](#review-agent-mechanics)) so the worker's return does
-not trigger a re-review. Requiring Task Master's own approval keeps an external
+not trigger a re-review. A return that ended in a rate limit without moving
+the worktree head does not complete that carry (`#3807`); it is held, and
+parked when a reset is known, on the rate-limit signal rather than the 60 s
+rapid-exit guard. Requiring Task Master's own approval keeps an external
 `APPROVED` review from resuming a changes-requested task past its cap. A reply
 under such a review is its own `COMMENTED` review, so it — and any batch that
 mixes the two — takes the ordinary `pr-comment` path below.
@@ -3152,11 +3169,15 @@ earlier round does not block a genuinely finished turn. A worker that
 committed since the round started — before the limit or after it — still
 advances.
 
-If a rate-limited round still reaches `reviewing`, `detectReviewStall`
-skips it when `lastRateLimitAt` postdates `claimedAt` and does not postdate
-`reviewingAt` (a stamp after the handoff is the review agent's, written to
-the same column, not the worker's). The round is not labelled `no-progress`,
-and `wantsAutoReturn` is false for the same predicate, so no auto-return
-round is spent. A live `api_error` / `rate_limit` still holds even when the
-worker already committed: the turn has not ended, and that commit advances
-once the turn reads as finished.
+If a rate-limited round still reaches `reviewing`, an auto-return is
+suppressed only when that round added no commits since it started — the
+same worktree comparison, not the stamp alone. A worker that committed and
+whose turn then ended in a rate limit advances, and a changes-requested
+review of that head auto-returns exactly as today; the stamp-vs-`reviewingAt`
+test by itself also matches that round and would leave it in `reviewing`
+with ingested findings, no auto-return and no reason for a human.
+`detectReviewStall` skips the same empty round, so it is not labelled
+`no-progress`. A stamp after `reviewingAt` is the review agent's, written
+to the same column, and does not suppress anything. A live `api_error` /
+`rate_limit` still holds even when the worker already committed: the turn
+has not ended, and that commit advances once the turn reads as finished.

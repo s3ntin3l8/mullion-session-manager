@@ -35,7 +35,8 @@ vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { reviewingGateCompareSha } = await import("../../src/services/task-in-progress-grace.js");
+const { reviewingGateCompareSha, roundStartCompareSha } =
+  await import("../../src/services/task-in-progress-grace.js");
 const { tasks, sessionEvents } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
@@ -217,5 +218,121 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
         baseSha: "abc",
       }),
     ).toBe("abc");
+  });
+
+  it.each(["suggestions", "pr-comment", "conflict"] as const)(
+    "measures a %s round from the reviewed head, not the original base",
+    (reason) => {
+      expect(
+        roundStartCompareSha({
+          lastAutoReturnReason: reason,
+          lastReviewedHeadSha: REVIEWED,
+          baseSha: "abc",
+        }),
+      ).toBe(REVIEWED);
+      expect(
+        reviewingGateCompareSha({
+          lastAutoReturnReason: reason,
+          lastReviewedHeadSha: REVIEWED,
+          lastRateLimitAt: new Date(),
+          claimedAt: new Date(Date.now() - 1000),
+          baseSha: "abc",
+        }),
+      ).toBe(REVIEWED);
+    },
+  );
+
+  // Longer than RAPID_EXIT_MS (60s). The live suggestions case took 63s, so a
+  // guard on elapsed time would not hold it.
+  async function suggestionsRound(opts?: { rateLimited?: boolean }) {
+    const claimedAt = new Date(Date.now() - 90_000);
+    const { app, taskId, sessionId } = await fixup("review", {
+      claimedAt,
+      rateLimitAt: new Date(claimedAt.getTime() + 60_000),
+    });
+    app.db
+      .update(tasks)
+      .set({
+        lastAutoReturnReason: "suggestions",
+        approvalCarriedAt: claimedAt,
+        reviewSessionId: sessionId,
+        lastReviewVerdict: "approved-with-suggestions",
+        lastReviewVerdictAt: new Date(claimedAt.getTime() - 60_000),
+        suggestionsSeedPrompt: "apply the nits",
+        prNumber: 9,
+        agentCommand: "claude",
+        ...(opts?.rateLimited === false ? { lastRateLimitAt: null } : {}),
+      })
+      .where(eq(tasks.id, taskId))
+      .run();
+    return { app, taskId, sessionId };
+  }
+
+  it("does not complete a rate-limited suggestions round whose head did not move", async () => {
+    const { app, taskId } = await suggestionsRound();
+    finished(app);
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus(REVIEWED_SHORT, true));
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, taskId);
+    // Held, not handed to review, so the carried approval cannot auto-approve.
+    expect(row.status).toBe("in_progress");
+    expect(row.approvalCarriedAt).not.toBeNull();
+    expect(row.suggestionsSeedPrompt).toBe("apply the nits");
+    await app.close();
+  });
+
+  it("parks that suggestions round when a reset is known, instead of completing it", async () => {
+    const { app, taskId, sessionId } = await suggestionsRound();
+    vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+    app.db
+      .insert(sessionEvents)
+      .values({
+        sessionId,
+        seq: 1,
+        kind: "stop_failure",
+        ts: Date.now(),
+        payload: JSON.stringify({ error: "RESOURCE_EXHAUSTED. Resets in 5h." }),
+      })
+      .run();
+    finished(app);
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus(REVIEWED_SHORT, true));
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, taskId);
+    expect(row.status).toBe("ready");
+    expect(row.rateLimitUntil).not.toBeNull();
+    expect(row.approvalCarriedAt).not.toBeNull();
+    await app.close();
+  });
+
+  it("advances a suggestions round that committed before the limit", async () => {
+    const { app, taskId } = await suggestionsRound();
+    finished(app);
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus(NEW_COMMIT, true));
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, taskId);
+    expect(row.status).toBe("reviewing");
+    expect(row.approvalCarriedAt).not.toBeNull();
+    await app.close();
+  });
+
+  it("completes a suggestions round that agreed with nothing and was not rate-limited", async () => {
+    const { app, taskId } = await suggestionsRound({ rateLimited: false });
+    finished(app);
+    // Past base, at the reviewed head: a legitimately empty return. Only a
+    // rate-limited one may not complete.
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus(REVIEWED_SHORT, true));
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, taskId);
+    expect(row.status).toBe("reviewing");
+    expect(row.approvalCarriedAt).not.toBeNull();
+    await app.close();
   });
 });

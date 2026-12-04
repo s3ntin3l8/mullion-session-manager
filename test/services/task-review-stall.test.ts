@@ -15,6 +15,7 @@ import {
   mockGithubFactory,
   setupReconcilerTestLifecycle,
   getTask,
+  gitStatus,
   mockFinishedSessionIds,
   writeFindings,
 } from "../helpers/task-reconciler-harness.js";
@@ -37,7 +38,12 @@ const { reconcileTasks } = await import("../../src/services/task-reconciler.js")
 const { detectReviewStall } = await import("../../src/services/task-review-stall.js");
 const { tasks } = await import("../../src/db/schema.js");
 
-const { mockResolveRepoRef, mockResolveGitHubToken, mockGetPullRequestByNumber } = reconcilerMocks;
+const {
+  mockResolveRepoRef,
+  mockResolveGitHubToken,
+  mockGetPullRequestByNumber,
+  mockResolveHostGitStatus,
+} = reconcilerMocks;
 
 const BLOCKER_JSON = JSON.stringify({
   verdict: "changes-requested",
@@ -113,6 +119,9 @@ describe("detectReviewStall — a rate-limited round is not a stall (#3807)", ()
       lastRateLimitAt: new Date(claimedAt.getTime() + 60_000),
       reviewingAt: new Date(claimedAt.getTime() + 120_000),
     });
+    // HEAD is still the reviewed head: this round added nothing. An unreadable
+    // worktree fails open and must not be what keeps the round from returning.
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus("sha-reviewed", true));
 
     await reconcileTasks(app);
 
@@ -121,6 +130,34 @@ describe("detectReviewStall — a rate-limited round is not a stall (#3807)", ()
     expect(row.status).toBe("reviewing");
     expect(row.autoReturnRounds).toBe(1);
     expect(row.needsHumanReason).not.toBe("no-progress");
+    await app.close();
+  });
+
+  it("auto-returns a committed rate-limited round whose review requests changes", async () => {
+    const app = await buildApp();
+    const claimedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const task = await seed(app, {
+      claimedAt,
+      lastRateLimitAt: new Date(claimedAt.getTime() + 10 * 60_000),
+      reviewingAt: new Date(claimedAt.getTime() + 30 * 60_000),
+    });
+    // The worker committed, then the turn ended in the limit. The stamp is
+    // before the handoff; that must not swallow the changes-requested return.
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus("bbbbbbb", true));
+    mockGetPullRequestByNumber.mockResolvedValue({
+      number: 9,
+      htmlUrl: "https://github.com/o/r/pull/9",
+      nodeId: "PR_node9",
+      draft: false,
+      headSha: "sha-moved-on",
+    });
+
+    await reconcileTasks(app);
+
+    const row = await getTask(app, task.id);
+    expect(row.status).toBe("in_progress");
+    expect(row.autoReturnRounds).toBe(2);
+    expect(row.needsHumanReason).toBeNull();
     await app.close();
   });
 

@@ -43,11 +43,11 @@ import { resolveRepoRef } from "./host-git.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import { getPRsStatus } from "./github.js";
 import {
-  handedOffRoundEndedInRateLimit,
   isRateLimitGraceActive,
   isTaskInRateLimitGrace,
   recordRateLimitEvent,
 } from "./task-rate-limit-grace.js";
+import { rateLimitedEmptyHandoff } from "./task-in-progress-grace.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
@@ -556,11 +556,11 @@ async function ingestReviewOutcome(
   // still be told WHY it's stuck (see cappedNote below) rather than
   // silently doing nothing, which was the pre-#756 behavior once a
   // task had already spent its one round.
-  // #3807 — a worker round that ended in a rate limit must not spend another
-  // auto-return. detectReviewStall skips the same round so it is not labelled
-  // no-progress; this gate is what stops the spend, because a skipped stall
-  // (null) would otherwise auto-return.
-  const rateLimitedHandoff = handedOffRoundEndedInRateLimit(task);
+  // #3807 — a rate-limited round that added nothing must not spend another
+  // auto-return. A round that committed is reviewed exactly as today; the
+  // stamp alone also matches that round. A skipped stall (null) would
+  // otherwise auto-return the empty one.
+  const rateLimitedEmpty = await rateLimitedEmptyHandoff(app, task);
   const wantsAutoReturn =
     finished &&
     parsed !== null &&
@@ -569,7 +569,7 @@ async function ingestReviewOutcome(
     task.worktreePath !== null &&
     task.agentCommand !== null &&
     commandSupportsSeed(task.agentCommand) &&
-    !rateLimitedHandoff;
+    !rateLimitedEmpty;
   const maxRounds = resolveMaxAutoReturnRounds(project, resolvedTaskMaster.maxAutoReturnRounds);
   const capReached = task.autoReturnRounds >= maxRounds;
   // A loop that has stopped converging asks a human rather than
