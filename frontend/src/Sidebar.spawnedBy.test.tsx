@@ -11,10 +11,9 @@ import {
 } from "./test/sidebarHarness.js";
 import { store } from "./test/sidebarStoreMock.js";
 
-// U3 (audit finding — "nothing degrades gracefully past ~20 sessions") —
-// covers the sidebar's new search/chip filter, persisted project collapse
-// state, and the above-threshold virtualized rendering path
-// (VirtualizedProjectTree in Sidebar.tsx). The store mock, render helpers and
+// The sidebar's "spawned by" marker for a child session placed in another
+// project than its coordinator's (#3456), split from Sidebar.test.tsx. The
+// store mock, render helpers and
 // per-test hooks are shared with the other Sidebar suites:
 // test/sidebarStoreMock.ts and test/sidebarHarness.tsx (#3799).
 vi.mock("./store/index.js", async () =>
@@ -23,7 +22,7 @@ vi.mock("./store/index.js", async () =>
 
 // SourceControlSection has its own store surface (activePanelId,
 // fetchProjectGit, a module-level setState call) unrelated to anything this
-// file tests — stubbed away rather than grown into the mock above, same
+// file tests — stubbed away rather than grown into the shared store mock, same
 // "stub the unrelated child" pattern Dock.test.tsx uses for TerminalPane and
 // UnifiedBoard.test.tsx uses for TaskDetail.
 vi.mock("./SourceControlSection.js", () => ({

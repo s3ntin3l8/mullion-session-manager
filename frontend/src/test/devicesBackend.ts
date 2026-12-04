@@ -15,9 +15,10 @@ import { resetStore } from "./resetStore.js";
 // exercises Settings -> Devices against a fake GET/POST/DELETE /api/devices
 // backend (through the real `devices` store slice, not a mocked one), so the
 // component/store/api wiring the plan's own risk list calls out is what's
-// under test here, not a hand-picked mock. The fake backend mirrors the
-// hard-delete rework: DELETE removes the row, POST /:id/stop keeps it
-// killed, POST /:id/start brings it back.
+// under test in those suites, not a hand-picked mock. The fake backend
+// mirrors the hard-delete rework: DELETE removes the row, POST /:id/stop
+// keeps it killed, POST /:id/start brings it back.
+
 // Mock WebSocket for the install/license WS hooks.
 export class MockWebSocket {
   static instances: MockWebSocket[] = [];
@@ -79,7 +80,7 @@ export interface DevicesBackend {
   unexpectedCalls: string[];
   /** Registers the suite's beforeEach/afterEach: resets the state above,
    * stubs `fetch` and `WebSocket`, and asserts no unexpected request. Call
-   * it inside the `describe`, where the hooks used to be declared. */
+   * it inside the suite's `describe`, before its own hooks and tests. */
   install(): void;
 }
 
@@ -235,7 +236,7 @@ export function createDevicesBackend(): DevicesBackend {
             return jsonResponse(404, { message: "not found" });
           // Mirrors routes/devices.ts's own DELETE handler: two-phase (teardown,
           // then REMOVE the row). The row is GONE from the list afterwards —
-          // the hard-delete rework is exactly what makes its delete test
+          // the hard-delete rework is exactly what makes the suites' delete test
           // possible.
           backend.devicesDb = backend.devicesDb.filter((d) => d.id !== id);
           return jsonResponse(204);

@@ -18,7 +18,7 @@ vi.mock("./store/index.js", async () =>
 
 // SourceControlSection has its own store surface (activePanelId,
 // fetchProjectGit, a module-level setState call) unrelated to anything this
-// file tests — stubbed away rather than grown into the mock above, same
+// file tests — stubbed away rather than grown into the shared store mock, same
 // "stub the unrelated child" pattern Dock.test.tsx uses for TerminalPane and
 // UnifiedBoard.test.tsx uses for TaskDetail.
 vi.mock("./SourceControlSection.js", () => ({
