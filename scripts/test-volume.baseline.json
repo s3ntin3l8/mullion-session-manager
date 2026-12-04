@@ -4,13 +4,6 @@
   "prodFloor": 100,
   "families": [
     {
-      "dir": "src/plugins",
-      "stem": "auth",
-      "prodCode": 89,
-      "testCode": 1073,
-      "note": "1073 test code lines across 1 suite against a 89-line plugin; #3734 tracks bringing this family back into balance."
-    },
-    {
       "dir": "src/routes",
       "stem": "browser",
       "prodCode": 625,
