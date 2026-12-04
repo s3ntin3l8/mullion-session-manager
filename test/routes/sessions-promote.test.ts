@@ -70,7 +70,7 @@ describe("sessions route: promoting a session into a worktree", () => {
         .find((s: { id: number }) => s.id === id).status;
     const branchList = (cwd: string, branch: string) =>
       execFileSync("git", ["branch", "--list", branch], { cwd, env: gitEnv() }).toString().trim();
-    const finalCommand = () => lastSystemdRun(spawnChildProcess).args.at(-1)!;
+    const finalCommand = () => lastSystemdRun(spawnChildProcess).args!.at(-1)!;
     const guideBlock = (app: SessionsRouteApp, id: number) =>
       buildAgentGuideBlock(
         sessionAgentGuidePath(path.dirname(app.pty.hookSocketPath), String(id)),

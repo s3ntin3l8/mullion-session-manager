@@ -33,7 +33,7 @@ describe("POST /api/sessions records the model that launches", () => {
     expect(res.statusCode).toBe(201);
     expect(res.json().model).toBe("opusplan");
     const { args } = lastSystemdRun(spawnChildProcess);
-    expect((args[args.length - 1].match(/--model/g) ?? []).length).toBe(1);
+    expect((args?.at(-1)?.match(/--model/g) ?? []).length).toBe(1);
   });
 
   for (const { title, body, model } of [

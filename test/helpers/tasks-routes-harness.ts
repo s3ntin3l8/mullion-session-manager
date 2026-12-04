@@ -319,13 +319,7 @@ export async function readSessionRow(app: TestApp, id: number) {
 }
 
 /** POST /api/sessions and return the new session's id. */
-export async function createSessionId(
-  app: TestApp,
-  payload: Record<string, unknown>,
-): Promise<number> {
-  const res = await app.inject({ method: "POST", url: "/api/sessions", payload });
-  return res.json().id as number;
-}
+export { createSessionId } from "./inject.js";
 
 /** Whether GET /api/tasks lists the task with this id. */
 export async function taskListed(app: TestApp, id: number): Promise<boolean> {

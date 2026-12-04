@@ -104,7 +104,7 @@ describe("sessions route: explicit model validation", () => {
       expect(res.json().model).toBe("opusplan");
 
       const { args } = lastSystemdRun(spawnChildProcess);
-      expect(args[args.length - 1]).toContain("--model 'opusplan'");
+      expect(args?.at(-1)).toContain("--model 'opusplan'");
     });
 
     for (const { title, body } of [

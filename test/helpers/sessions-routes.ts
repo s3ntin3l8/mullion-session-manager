@@ -305,13 +305,14 @@ export function waitForAlive(app: SessionsRouteApp, projectId: number): Promise<
  * so this module never imports `node:child_process` itself).
  */
 export function lastSystemdRun(spawnMock: unknown): {
-  args: string[];
+  /** Undefined when no `systemd-run` spawn was recorded. */
+  args: string[] | undefined;
   env?: Record<string, string>;
 } {
   const calls = (spawnMock as { mock: { calls: unknown[][] } }).mock.calls;
   const call = calls.findLast(([command]) => command === "systemd-run");
   return {
-    args: call?.[1] as string[],
+    args: call?.[1] as string[] | undefined,
     env: (call?.[2] as { env?: Record<string, string> } | undefined)?.env,
   };
 }
@@ -376,13 +377,7 @@ export async function appWithGitProject() {
 }
 
 /** POST /api/sessions with this payload and return the new session's id. */
-export async function createSessionId(
-  app: SessionsRouteApp,
-  payload: Record<string, unknown>,
-): Promise<number> {
-  const res = await app.inject({ method: "POST", url: "/api/sessions", payload });
-  return res.json().id as number;
-}
+export { createSessionId } from "./inject.js";
 
 /**
  * Make the mocked `systemd-run` master bootstrap exit 1 — every time, or only

@@ -38,3 +38,12 @@ export const PUT = (app: Injectable, url: string, payload?: object, headers?: He
   send(app, "PUT", url, payload, headers);
 export const DELETE = (app: Injectable, url: string, payload?: object, headers?: Headers) =>
   send(app, "DELETE", url, payload, headers);
+
+/** POST /api/sessions with `payload` and return the new session's id. */
+export async function createSessionId(
+  app: Injectable,
+  payload: Record<string, unknown>,
+): Promise<number> {
+  const res = await POST(app, "/api/sessions", payload);
+  return res.json().id as number;
+}

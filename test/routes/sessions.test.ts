@@ -174,7 +174,7 @@ describe("sessions route: creating and listing a session", () => {
       expect(created.json().initialPromptApplied).toBe(applied);
 
       const { args } = lastSystemdRun(spawnChildProcess);
-      expect(args[args.length - 1]).toBe(argv);
+      expect(args?.at(-1)).toBe(argv);
     });
 
   it("omits initialPromptApplied when no seedPrompt is given at all", async () => {
