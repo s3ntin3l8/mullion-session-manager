@@ -1,0 +1,71 @@
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+import { vi } from "vitest";
+import { gitEnv } from "../../src/services/git-env.js";
+import type { SessionBackend } from "../../src/services/session-backend.js";
+import { nullTaskFileReads } from "./null-task-file-reads.js";
+import { inertBranchOps } from "./inert-branch-ops.js";
+
+// Shared by the claimTask/retryTask suites (`test/services/task-claim.test.ts`,
+// `task-claim-placement.test.ts`, `task-claim-retry.test.ts`), split from one
+// file in #3702. Each suite keeps its own `vi.mock` calls.
+
+// `resolveBackend` returns the WHOLE SessionBackend interface, so a fake
+// remote backend has to satisfy all of it — a fake missing members would
+// fail at runtime with a TypeError that reads like a product bug rather
+// than a test-double gap. The members these tests never exercise are inert
+// stubs; the ones they do are passed in as overrides.
+export function fakeSessionBackend(overrides: Partial<SessionBackend>): SessionBackend {
+  return {
+    spawn: vi.fn().mockResolvedValue({}),
+    liveStatus: vi.fn().mockResolvedValue({}),
+    liveness: vi.fn().mockResolvedValue({}),
+    compareWorktreePaths: vi.fn().mockResolvedValue([]),
+    terminate: vi.fn().mockResolvedValue(undefined),
+    getScrollback: vi.fn().mockResolvedValue(Buffer.alloc(0)),
+    getRenderedScrollback: vi.fn().mockResolvedValue(""),
+    getTranscript: vi.fn().mockResolvedValue({ ok: false, status: 404, error: "not running" }),
+    listSessionProcesses: vi.fn().mockResolvedValue([]),
+    uploadImage: vi.fn().mockResolvedValue({ path: "/remote/upload" }),
+    uploadFile: vi.fn().mockResolvedValue({ path: "/remote/upload.bin" }),
+    resolveReviewGate: vi.fn().mockResolvedValue(false),
+    acknowledgeAttention: vi.fn().mockResolvedValue(false),
+    prompt: vi.fn().mockResolvedValue({ ok: true, outputOffset: 0 }),
+    waitOutput: vi.fn().mockResolvedValue({ notRunning: true }),
+    createWorktree: vi.fn().mockResolvedValue(null),
+    checkoutBranchWorktree: vi.fn().mockResolvedValue(null),
+    removeWorktree: vi.fn().mockResolvedValue(false),
+    syncWorktree: vi.fn().mockResolvedValue(false),
+    resumeTaskWorktree: vi.fn().mockResolvedValue(null),
+    listTaskWorktreeDirs: vi.fn().mockResolvedValue([]),
+    stashSeed: vi.fn().mockResolvedValue(undefined),
+    resolvePendingPromote: vi.fn().mockResolvedValue(false),
+    removeWorktreeIfClean: vi.fn().mockResolvedValue({ removed: false, reason: "not-a-repo" }),
+    pruneWorktrees: vi.fn().mockResolvedValue({ removed: [], skipped: [] }),
+    clearOrphanedTaskWorktree: vi.fn().mockResolvedValue({ cleared: true }),
+    deleteBranch: vi.fn().mockResolvedValue({ deleted: false, reason: "no-such-branch" }),
+    ...inertBranchOps(),
+    removeListedWorktree: vi.fn().mockResolvedValue({ removed: false, reason: "not-listed" }),
+    pruneWorktreeMetadata: vi.fn().mockResolvedValue({ pruned: false }),
+    readTaskReviewFindings: vi.fn().mockResolvedValue(null),
+    deleteTaskReviewFindings: vi.fn().mockResolvedValue(undefined),
+    resolveSessionsDir: vi.fn().mockResolvedValue("/remote/sessions"),
+    ...nullTaskFileReads(),
+    ...overrides,
+  };
+}
+
+export function git(cwd: string, args: string[]) {
+  execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() });
+}
+
+export function createGitRepo(): string {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "task-claim-test-repo-"));
+  git(cwd, ["init", "-b", "main"]);
+  fs.writeFileSync(path.join(cwd, "a.txt"), "a");
+  git(cwd, ["add", "-A"]);
+  git(cwd, ["commit", "-m", "initial", "--no-verify"]);
+  return cwd;
+}
