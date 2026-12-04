@@ -13,6 +13,12 @@ import { LOCAL_HOST_ID } from "../../../../src/shared/constants.js";
 import { normalizeAvdHardware } from "../../../../src/shared/avd-hardware.js";
 import { useAsyncData } from "../../hooks/useAsyncData.js";
 import { Dropdown, Row, SecondaryButton, TextInput } from "../../ui/primitives.js";
+import {
+  canRunEmulators,
+  hostOptionLabel,
+  hostUnavailableReason,
+  noHostReason,
+} from "../../deviceHostSupport.js";
 import { ErrorText } from "../../ui/ErrorText.js";
 import { NewSimulatorForm } from "./NewSimulatorForm.js";
 import { SimulatorPicker } from "./SimulatorPicker.js";
@@ -186,8 +192,58 @@ export function DeviceCreateForm({
   const hasIosHost = iosHosts.length > 0;
   const effectiveCreatePlatform: DevicePlatform = platform;
 
+  const hostOptions = useMemo(() => {
+    if (effectiveCreatePlatform === "ios") {
+      if (iosHosts.length < 2) return [];
+      return iosHosts.map((h) => ({ value: h.hostId, label: h.name, disabled: false }));
+    }
+    // Every host is listed, so the picker is honest about each; one that
+    // cannot run an emulator is disabled, and says why in a few words.
+    if (!deviceHosts || deviceHosts.length < 2) return [];
+    return deviceHosts.map((h) => ({
+      value: h.hostId,
+      label: hostOptionLabel(h, "emulator"),
+      disabled: !canRunEmulators(h),
+    }));
+  }, [deviceHosts, effectiveCreatePlatform, iosHosts]);
+  const singleRemoteIosHost =
+    effectiveCreatePlatform === "ios" &&
+    iosHosts.length === 1 &&
+    iosHosts[0].hostId !== LOCAL_HOST_ID
+      ? iosHosts[0]
+      : null;
+  const showHostPicker = hostOptions.length > 1;
+  // Until the user picks one, the first host that can run an emulator (the
+  // primary may have no emulator of its own while an agent has), as the
+  // pairing flow does.
+  const effectiveHostId =
+    effectiveCreatePlatform === "ios"
+      ? iosHosts.some((h) => h.hostId === createHostId)
+        ? createHostId
+        : (iosHosts[0]?.hostId ?? LOCAL_HOST_ID)
+      : hostOptions.some((o) => o.value === createHostId && !o.disabled)
+        ? createHostId
+        : (hostOptions.find((o) => !o.disabled)?.value ?? LOCAL_HOST_ID);
+  // The Android host's name for the AVD row ("this machine" for the primary),
+  // and why it cannot run an emulator, in full: its own reason, or, when no
+  // host can, each one's. Mirrors the iOS section's reason (#3510).
+  const androidHost = deviceHosts?.find((h) => h.hostId === effectiveHostId);
+  const androidHostLabel =
+    effectiveHostId === LOCAL_HOST_ID
+      ? "this machine"
+      : (androidHost?.name ?? "the selected machine");
+  const emulatorReason =
+    effectiveCreatePlatform !== "android" || !deviceHosts
+      ? null
+      : deviceHosts.some(canRunEmulators)
+        ? androidHost
+          ? hostUnavailableReason(androidHost, "emulator")
+          : null
+        : noHostReason(deviceHosts, "emulator");
+  const hostQuery = effectiveHostId === LOCAL_HOST_ID ? undefined : effectiveHostId;
+
   useAsyncData(
-    () => api.listAvds().then(({ avds: list }) => list),
+    () => api.listAvds(hostQuery).then(({ avds: list }) => list),
     (list) => {
       setAvds(list);
       setAvdsLoaded(true);
@@ -201,13 +257,21 @@ export function DeviceCreateForm({
       setAvdsError(err instanceof ApiError ? err.message : "Could not load AVDs");
       setAvdsLoaded(true);
     },
-    [effectiveCreatePlatform],
-    { enabled: effectiveCreatePlatform === "android" },
+    [effectiveCreatePlatform, hostQuery],
+    {
+      enabled: effectiveCreatePlatform === "android",
+      // Another host's AVDs are not this one's: nothing from the last host shows.
+      onStart: () => {
+        setAvds([]);
+        setAvdsLoaded(false);
+        setAvdsError(null);
+      },
+    },
   );
 
   useAsyncData(
     () =>
-      Promise.all([api.listSystemImages(), api.listDeviceProfiles()]).then(
+      Promise.all([api.listSystemImages(hostQuery), api.listDeviceProfiles(hostQuery)]).then(
         ([imagesResult, profilesResult]) => ({ imagesResult, profilesResult }),
       ),
     ({ imagesResult, profilesResult }) => {
@@ -224,7 +288,7 @@ export function DeviceCreateForm({
       );
       setProvisioningLoaded(true);
     },
-    [newAvdOpen],
+    [newAvdOpen, hostQuery],
     { enabled: newAvdOpen },
   );
 
@@ -235,7 +299,7 @@ export function DeviceCreateForm({
   useAsyncData(
     async () => {
       if (!newAvdOpenRef.current) return null;
-      const { systemImages: images } = await api.listSystemImages();
+      const { systemImages: images } = await api.listSystemImages(hostQuery);
       return images;
     },
     (images) => {
@@ -251,45 +315,6 @@ export function DeviceCreateForm({
     [installStatus],
     { enabled: installStatus === "done" },
   );
-
-  const hostOptions = useMemo(() => {
-    if (effectiveCreatePlatform === "ios") {
-      if (iosHosts.length < 2) return [];
-      return iosHosts.map((h) => ({ value: h.hostId, label: h.name, disabled: false }));
-    }
-    if (!deviceHosts || deviceHosts.length < 2) return [];
-    return deviceHosts.flatMap((h) => {
-      if (h.status === "unsupported") {
-        return [
-          {
-            value: h.hostId,
-            label: `${h.name} — unsupported (agent needs an update)`,
-            disabled: true,
-          },
-        ];
-      }
-      if (h.status === "unreachable") {
-        return [{ value: h.hostId, label: `${h.name} — unreachable`, disabled: true }];
-      }
-      if (!h.deviceKinds.includes("emulator")) return [];
-      return [{ value: h.hostId, label: h.name, disabled: false }];
-    });
-  }, [deviceHosts, effectiveCreatePlatform, iosHosts]);
-  const singleRemoteIosHost =
-    effectiveCreatePlatform === "ios" &&
-    iosHosts.length === 1 &&
-    iosHosts[0].hostId !== LOCAL_HOST_ID
-      ? iosHosts[0]
-      : null;
-  const showHostPicker = hostOptions.length > 1;
-  const effectiveHostId =
-    effectiveCreatePlatform === "ios"
-      ? iosHosts.some((h) => h.hostId === createHostId)
-        ? createHostId
-        : (iosHosts[0]?.hostId ?? LOCAL_HOST_ID)
-      : hostOptions.some((o) => o.value === createHostId && !o.disabled)
-        ? createHostId
-        : LOCAL_HOST_ID;
 
   useAsyncData(
     () => api.listSimulators(effectiveHostId),
@@ -436,6 +461,7 @@ export function DeviceCreateForm({
         ...(sdcard ? { sdcardSize: sdcard } : {}),
         ...(ram ? { ramSize: ram } : {}),
         ...(data ? { dataPartitionSize: data } : {}),
+        ...(hostQuery ? { hostId: hostQuery } : {}),
       })
       .then((created) => {
         const warning = created.warning ?? null;
@@ -446,7 +472,7 @@ export function DeviceCreateForm({
         setDataPartitionSize("");
         setAvdName(trimmedName);
         return api
-          .listAvds()
+          .listAvds(hostQuery)
           .then(({ avds: list }) => {
             setAvds(list);
             setAvdsLoaded(true);
@@ -514,7 +540,7 @@ export function DeviceCreateForm({
       >
         <div className="create-modal-body">
           {showHostPicker && (
-            <CompactField label="Host">
+            <CompactField label="Host" hint={emulatorReason ?? undefined}>
               <Dropdown
                 ariaLabel="Host"
                 options={hostOptions}
@@ -523,12 +549,19 @@ export function DeviceCreateForm({
               />
             </CompactField>
           )}
+          {!showHostPicker && emulatorReason && (
+            <p className="create-modal-field-hint" role="note">
+              {emulatorReason}
+            </p>
+          )}
           {!avdsLoaded ? (
             <div className="settings-readonly-value">Loading virtual devices…</div>
           ) : (
             <CompactField
               label="Virtual device"
-              hint={newAvdOpen ? undefined : "An Android virtual device (AVD) on this machine."}
+              hint={
+                newAvdOpen ? undefined : `An Android virtual device (AVD) on ${androidHostLabel}.`
+              }
             >
               <Dropdown
                 ariaLabel="Virtual device"
@@ -685,7 +718,7 @@ export function DeviceCreateForm({
           desc={
             effectiveCreatePlatform === "ios"
               ? "The machine that runs this simulator. The simulator list below is from this machine."
-              : "The machine that runs this emulator. The virtual device below is chosen from this machine's list; its name is resolved on the host you pick here."
+              : "The machine that runs this emulator. The virtual devices below are this machine's own."
           }
         >
           {singleRemoteIosHost ? (
@@ -699,6 +732,11 @@ export function DeviceCreateForm({
             />
           )}
         </Row>
+      )}
+      {emulatorReason && (
+        <div role="note" style={{ fontSize: "0.71875rem", color: "var(--dim)", marginTop: 4 }}>
+          {emulatorReason}
+        </div>
       )}
       {effectiveCreatePlatform === "ios" ? (
         <>
@@ -752,7 +790,7 @@ export function DeviceCreateForm({
           {avdsLoaded && avds.length > 0 && (
             <Row
               label="Virtual device"
-              desc="An Android virtual device (AVD) on this machine. Listing AVDs on other hosts is not supported yet."
+              desc={`An Android virtual device (AVD) on ${androidHostLabel}.`}
             >
               <Dropdown
                 options={avds.map((n) => ({ value: n, label: n }))}
@@ -763,7 +801,7 @@ export function DeviceCreateForm({
           )}
           {avdsLoaded && !avdsError && avds.length === 0 && !newAvdOpen && (
             <div style={{ fontSize: "0.71875rem", color: "var(--dim)", marginTop: 4 }}>
-              No virtual devices on this machine yet. Create one below.
+              No virtual devices on {androidHostLabel} yet. Create one below.
             </div>
           )}
           {avdsError && <ErrorText style={{ marginTop: 8 }}>{avdsError}</ErrorText>}

@@ -62,10 +62,22 @@ export interface DiscoveredDevice {
 }
 
 /** Why a host does not offer a device platform it could run (#3510): one
- * line naming the setting to change. Today only iOS, on a macOS host; absent
- * for a platform the host cannot run at all, and from an agent that predates it. */
+ * line naming the setting to change. Each key is absent when there is no
+ * reason, and from an agent that predates it; a caller falls back to generic
+ * text then. */
 export interface DeviceUnavailable {
+  /** Why iOS Simulators are not offered, on a macOS host only: a platform that
+   * cannot run iOS at all sends nothing. */
   ios?: string;
+  /** Why no Android device (paired phone or emulator) is offered: the host's
+   * platform cannot run one, the panel is off, or DEVICE_ADB_PATH is unset. */
+  android?: string;
+  /** A few words for a host picker's option, beside {@link android}
+   * ("Android not set up"). */
+  androidShort?: string;
+  /** Why phones pair here but emulators cannot run (DEVICE_EMULATOR_PATH is
+   * unset). Never sent with {@link android}, which covers emulators too. */
+  androidEmulator?: string;
 }
 
 export interface DeviceHostEntry {

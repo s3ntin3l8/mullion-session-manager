@@ -87,6 +87,21 @@ function deviceStreamQuery(id: string, query: DeviceWsQuery): Record<string, str
   };
 }
 
+const UNAVAILABLE_KEYS = ["ios", "android", "androidShort", "androidEmulator"] as const;
+
+/** The reasons an agent sent, keeping only non-empty strings under a known
+ * key: an agent's answer is not trusted to be well formed. Undefined when none
+ * is left. */
+function wellFormedUnavailable(raw: unknown): DeviceUnavailable | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const out: DeviceUnavailable = {};
+  for (const key of UNAVAILABLE_KEYS) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value === "string" && value !== "") out[key] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function createDevicesClient({ request, openChannel }: DevicesClientDeps) {
   return {
     /** The device kinds and platforms this host can run, or null when the agent
@@ -95,12 +110,11 @@ export function createDevicesClient({ request, openChannel }: DevicesClientDeps)
     async kinds(): Promise<HostDeviceSupport | null> {
       try {
         const res = await request<DeviceKindsResponse>("/internal/devices/kinds");
-        const ios = res.unavailable?.ios;
+        const unavailable = wellFormedUnavailable(res.unavailable);
         return {
           deviceKinds: res.deviceKinds,
           platforms: res.platforms ?? (res.deviceKinds.length > 0 ? ["android"] : []),
-          // Only a string is passed on: an agent's answer is not trusted to be well formed.
-          ...(typeof ios === "string" && ios !== "" ? { unavailable: { ios } } : {}),
+          ...(unavailable ? { unavailable } : {}),
           ...(res.qrPairing === true ? { qrPairing: true as const } : {}),
         };
       } catch (err) {

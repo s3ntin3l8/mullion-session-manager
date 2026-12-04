@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DeviceCreateForm } from "./DeviceCreateForm.js";
-import type { Device, SystemImage } from "../../api/index.js";
+import type { Device, DeviceHostEntry, SystemImage } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { mockFetch } from "../../test/mockFetch.js";
 import { resetStore } from "../../test/resetStore.js";
@@ -65,12 +65,12 @@ describe("DeviceCreateForm, compact", () => {
     vi.unstubAllGlobals();
   });
 
-  const renderForm = () =>
+  const renderForm = (deviceHosts: DeviceHostEntry[] = []) =>
     render(
       <DeviceCreateForm
         compact
         platform="android"
-        deviceHosts={[]}
+        deviceHosts={deviceHosts}
         devices={[]}
         installStatus=""
         onCreated={onCreated}
@@ -151,6 +151,58 @@ describe("DeviceCreateForm, compact", () => {
       },
     ]);
     expect(devicePosts).toEqual([{ avdName: "Tablet_API_35" }]);
+  });
+
+  it("makes the AVD on the host that can run it, and says why the other cannot", async () => {
+    const NO_EMULATOR = "Android emulators are not configured — set DEVICE_EMULATOR_PATH.";
+    const urls: string[] = [];
+    const fetchMock = vi.mocked(fetch);
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) => {
+      urls.push(String(input));
+      return base(input, init);
+    });
+    renderForm([
+      {
+        hostId: "local",
+        name: "Primary",
+        status: "ok",
+        deviceKinds: ["physical", "emulator"],
+        platforms: ["android"],
+        unavailable: { androidEmulator: NO_EMULATOR },
+      },
+      { hostId: "h-pc", name: "pc", status: "ok", deviceKinds: ["emulator"], platforms: [] },
+    ]);
+    const host = await findField("Host");
+    expect(host).toHaveTextContent("pc");
+    expect(await screen.findByText("An Android virtual device (AVD) on pc.")).toBeInTheDocument();
+    await pickNewAvd();
+    await findField("System image");
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "New virtual device name" }),
+      "Tablet_API_35",
+    );
+    await create();
+    await waitFor(() => expect(avdPosts).toHaveLength(1));
+    expect(avdPosts[0]).toMatchObject({ name: "Tablet_API_35", hostId: "h-pc" });
+    expect(urls).toContain("/api/avds?hostId=h-pc");
+    expect(urls).toContain("/api/system-images?hostId=h-pc");
+    // The host in use can run emulators: the primary's reason is not shown.
+    expect(screen.queryByText(NO_EMULATOR)).toBeNull();
+  });
+
+  it("shows the only host's reason when it cannot run an emulator", async () => {
+    renderForm([
+      {
+        hostId: "local",
+        name: "Primary",
+        status: "ok",
+        deviceKinds: ["physical", "emulator"],
+        platforms: ["android"],
+        unavailable: { androidEmulator: "Set DEVICE_EMULATOR_PATH." },
+      },
+    ]);
+    expect(await screen.findByRole("note")).toHaveTextContent("Set DEVICE_EMULATOR_PATH.");
   });
 
   it("retries only the device when it fails after the AVD was made", async () => {

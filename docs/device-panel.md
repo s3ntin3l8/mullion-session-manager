@@ -99,6 +99,43 @@ therefore enable just the simulator with `DEVICE_ENABLED=true`,
 `adb start-server` (bad path, missing binary) is logged and never stops the
 backend; the first real Android operation reports it.
 
+### Why a host offers no Android devices
+
+A host that cannot pair a phone or run an emulator says why.
+`GET /internal/devices/kinds` (agent) and each entry of `GET /api/devices/hosts`
+(primary, which passes an agent's answer through) carry optional
+`unavailable.android` (no Android device at all) or `unavailable.androidEmulator`
+(phones pair, emulators cannot run), each naming the setting that fixes it, plus
+`unavailable.androidShort`, a few words for a host picker. One function builds
+them (`androidUnavailableReason()` in `src/services/device-kinds.ts`); the first
+condition that holds wins:
+
+| Reason shown                                                                          | Picker says              | Fix                                                                                                              |
+| ------------------------------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| Android devices are not supported on Windows hosts yet.                               | not supported on Windows | None yet: the platform has no Android capability (`DEVICE_PLATFORM_CAPABILITIES`). Sent even with the panel off. |
+| Device panel is disabled — set DEVICE_ENABLED=true.                                   | device panel off         | Set `DEVICE_ENABLED=true` and restart.                                                                           |
+| Android devices are not configured (set DEVICE_ADB_PATH).                             | Android not set up       | Set `DEVICE_ADB_PATH` to the SDK's `platform-tools/adb` and restart.                                             |
+| Android emulators are not configured — set DEVICE_EMULATOR_PATH … (`androidEmulator`) | cannot run emulators     | Set `DEVICE_EMULATOR_PATH` to the SDK's `emulator/emulator` and restart. Phones still pair.                      |
+
+A platform that supports phones but not emulators would send its own
+`androidEmulator` line ("Emulator devices are not supported on …"); none does
+today. The demo instance sends no Android reason.
+
+The Android SDK paths (`DEVICE_ADB_PATH`, `DEVICE_EMULATOR_PATH` and, to make
+AVDs, `DEVICE_AVDMANAGER_PATH`/`DEVICE_SDKMANAGER_PATH`) must currently be set by
+hand in an agent host's `.env`. Nothing finds an installed SDK on its own.
+
+Where it shows: the pairing flow's Host picker labels a host that cannot pair
+(`macbook — Android not set up`) and, when the host in use or the only host
+cannot pair, shows the full reason under the picker. The emulator form
+(Settings → Devices and the sidebar's) lists every host, disables those that
+cannot run an emulator, and shows the reason the same way. When no host can pair
+or run an emulator, the sidebar's ＋ **Add a device** entry is disabled with the
+reason as its tooltip, and the empty state says it once under its buttons. An
+agent that predates the field sends no reason, and the pickers fall back to
+`cannot pair devices` / `cannot run emulators`
+(`frontend/src/deviceHostSupport.ts`).
+
 ### iOS Simulator
 
 The iOS Simulator driver (`src/services/device-drivers/ios-simulator.ts`, with its
@@ -128,7 +165,7 @@ simulator, `GET /internal/devices/kinds` (agent) and each entry of `GET
 optional `unavailable: { ios: "<reason>" }`, and Settings → Devices shows it
 under the iOS Simulator section as `Mac (<host name>): <reason>`, even when no
 host can run iOS (the section is otherwise hidden). The reason is the first
-condition that fails, checked in this order (`localDeviceUnavailable()` in
+condition that fails, checked in this order (`localDeviceSupport()` in
 `src/services/device-kinds.ts`):
 
 | Reason shown                                                             | Fix                                                                                    |
@@ -765,10 +802,12 @@ host's AVD list before inserting a row ([#3272](https://github.com/s3ntin3l8/mul
 `/internal/ws/system-image-install`, and `/internal/ws/sdk-licenses` routes over
 the inbound transport ([#3299](https://github.com/s3ntin3l8/mullion-session-manager/issues/3299)).
 
-Not covered yet: the Settings create form still lists only the primary's AVDs
-(wiring its Host picker to `hostId` is not yet implemented); the SDK system
-images list and its licences modal still target the primary — their `?hostId=`
-support is API-only until the panel gains a Host picker; and the panel's
+The emulator form (Settings → Devices and the sidebar's) passes its Host
+picker's `hostId` to these routes, so the AVDs, system images and device
+profiles it lists, and a new AVD it makes, are the picked host's own. Not
+covered yet: Settings' SDK system image installer and its licences modal still
+target the primary — their `?hostId=` support is API-only until that panel
+gains a Host picker; and the panel's
 socket to an agent reached only over the outbound channel needs a `device`
 stream kind ([#3273](https://github.com/s3ntin3l8/mullion-session-manager/issues/3273)).
 

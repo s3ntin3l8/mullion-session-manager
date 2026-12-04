@@ -15,6 +15,7 @@ import { emulatorsOn, useServerInfo } from "../settings/useServerInfo.js";
 import { useDeviceHosts } from "../hooks/useDeviceHosts.js";
 import type { Device } from "../api/index.js";
 import { addDeviceActions, addDeviceMenuItems, usePairedDevice } from "./devicesViewActions.js";
+import type { AddDeviceOptions } from "./devicesViewActions.js";
 import { VIEW_TITLES } from "./viewTitles.js";
 import type { HostGlobalViewProps } from "./views.js";
 
@@ -129,6 +130,37 @@ export function DevicesSidebarView({ actions, paneDeviceIds }: HostGlobalViewPro
   }
 
   return (
+    <DevicesList
+      actions={actions}
+      paneDeviceIds={paneDeviceIds}
+      phone={phone}
+      emulatorOn={emulatorOn}
+      highlightId={paired.highlightId}
+      overflow={overflow}
+    />
+  );
+}
+
+// The list, with the ＋ menu. Its own component so the hosts are polled only
+// while it shows (the pair and emulator modes read them themselves): the ＋'s
+// entries are disabled, with the hosts' reason, when no host can pair a phone
+// or run an emulator.
+function DevicesList({
+  actions,
+  paneDeviceIds,
+  phone,
+  emulatorOn,
+  highlightId,
+  overflow,
+}: Pick<HostGlobalViewProps, "actions" | "paneDeviceIds"> & {
+  phone: boolean;
+  emulatorOn: boolean;
+  highlightId: number | null;
+  overflow: KebabMenuItem[];
+}) {
+  const hosts = useDeviceHosts();
+  const opts = { emulatorOn, hosts };
+  return (
     <div className="devices-sidebar-view">
       <SidebarHeader
         label={VIEW_TITLES.devices}
@@ -137,7 +169,7 @@ export function DevicesSidebarView({ actions, paneDeviceIds }: HostGlobalViewPro
             key: "add",
             label: ADD_LABEL,
             icon: PlusIcon,
-            menu: addDeviceMenuItems(actions, { emulatorOn }),
+            menu: addDeviceMenuItems(actions, opts),
           },
         ]}
         overflow={overflow}
@@ -145,11 +177,11 @@ export function DevicesSidebarView({ actions, paneDeviceIds }: HostGlobalViewPro
       <SidebarDevices
         showHeader={false}
         onOpenDevice={actions.onOpenDevice}
-        highlightId={paired.highlightId}
+        highlightId={highlightId}
         paneDeviceIds={paneDeviceIds ?? undefined}
         // Dragging a row into the grid pops it out there; the phone has no grid.
         draggable={!phone}
-        empty={<DevicesEmptyState actions={actions} emulatorOn={emulatorOn} />}
+        empty={<DevicesEmptyState actions={actions} opts={opts} />}
         loadFailed={<EmptyStateNote>Couldn't load devices.</EmptyStateNote>}
       />
     </div>
@@ -189,39 +221,62 @@ function EmulatorCreate({
 
 function noop() {}
 
+const PAIR_OFF_NOTE_ID = "devices-pair-off";
 const EMULATORS_OFF_NOTE_ID = "devices-emulators-off";
+
+// A reason as a sentence: the hosts' own end in a period, EMULATORS_OFF does not.
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 function DevicesEmptyState({
   actions,
-  emulatorOn,
-}: Pick<HostGlobalViewProps, "actions"> & { emulatorOn: boolean }) {
+  opts,
+}: Pick<HostGlobalViewProps, "actions"> & { opts: AddDeviceOptions }) {
   // The ＋ menu's first two entries, as buttons: an iOS simulator needs a Mac
   // host, so it stays in the menu.
-  const [pair, emulator] = addDeviceActions(actions, { emulatorOn });
+  const [pair, emulator] = addDeviceActions(actions, opts);
+  // One host's Android reason covers both entries: said once, described by both.
+  const sameReason = emulator.unavailable === pair.unavailable;
   return (
     <EmptyState className="devices-empty">
       <EmptyStateBody>
         No devices yet. Pair your phone or create an emulator to see its screen here.
       </EmptyStateBody>
       <EmptyStateActions>
-        <button type="button" className="ui-empty-state-btn-primary" onClick={pair.run}>
+        {/* aria-disabled, not disabled: each stays focusable, and its reason
+            below is its description (the ＋ menu's entry does the same). */}
+        <button
+          type="button"
+          className="ui-empty-state-btn-primary"
+          onClick={pair.unavailable ? undefined : pair.run}
+          aria-disabled={pair.unavailable ? true : undefined}
+          aria-describedby={pair.unavailable ? PAIR_OFF_NOTE_ID : undefined}
+        >
           {pair.label}
         </button>
-        {/* aria-disabled, not disabled: it stays focusable, and the reason
-            below is its description (the ＋ menu's entry does the same). */}
         <button
           type="button"
           className="ui-empty-state-btn-secondary"
           onClick={emulator.unavailable ? undefined : emulator.run}
           aria-disabled={emulator.unavailable ? true : undefined}
-          aria-describedby={emulator.unavailable ? EMULATORS_OFF_NOTE_ID : undefined}
+          aria-describedby={
+            emulator.unavailable
+              ? sameReason
+                ? PAIR_OFF_NOTE_ID
+                : EMULATORS_OFF_NOTE_ID
+              : undefined
+          }
         >
           {emulator.label}
         </button>
       </EmptyStateActions>
-      {emulator.unavailable && (
+      {pair.unavailable && (
         <EmptyStateNote>
-          <span id={EMULATORS_OFF_NOTE_ID}>{emulator.unavailable}.</span>
+          <span id={PAIR_OFF_NOTE_ID}>{sentence(pair.unavailable)}</span>
+        </EmptyStateNote>
+      )}
+      {emulator.unavailable && !sameReason && (
+        <EmptyStateNote>
+          <span id={EMULATORS_OFF_NOTE_ID}>{sentence(emulator.unavailable)}</span>
         </EmptyStateNote>
       )}
     </EmptyState>

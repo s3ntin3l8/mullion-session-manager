@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { DevicesSidebarView } from "./DevicesSidebarView.js";
 import type { RightSidebarActions } from "./views.js";
-import type { Device } from "../api/index.js";
+import type { Device, DeviceHostEntry } from "../api/index.js";
 import { jsonResponse } from "../test/jsonResponse.js";
 import { mockFetch } from "../test/mockFetch.js";
 import { resetStore } from "../test/resetStore.js";
@@ -29,6 +29,7 @@ describe("DevicesSidebarView (#3012)", () => {
   // QR pairing (#3745): off by default (the flow falls back to the code tab);
   // a test turns it on to pair through the QR tab.
   let qrOn = false;
+  let hostsDb: DeviceHostEntry[] = [];
   const onOpenDevice = vi.fn();
   const onOpenSettings = vi.fn();
   const actions = { onOpenDevice, onOpenSettings } as unknown as RightSidebarActions;
@@ -39,13 +40,14 @@ describe("DevicesSidebarView (#3012)", () => {
     onOpenSettings.mockClear();
     failStart = false;
     qrOn = false;
+    hostsDb = [];
     db = [
       device({ id: 1, name: "Pixel" }),
       device({ id: 2, name: "Tablet", status: "killed", live: null }),
     ];
     const { fetchMock } = mockFetch({
       "GET /api/devices": () => jsonResponse(200, db),
-      "GET /api/devices/hosts": () => jsonResponse(200, []),
+      "GET /api/devices/hosts": () => jsonResponse(200, hostsDb),
       // No phone discovery here: the flow falls back from the QR tab to the
       // pairing code (#3745), which these tests drive.
       "POST /api/devices/qr-pairing": () =>
@@ -222,6 +224,53 @@ describe("DevicesSidebarView (#3012)", () => {
         within(await openAddMenu()).getByRole("menuitem", { name: "Add an iOS simulator" }),
       );
       expect(onOpenSettings).toHaveBeenCalledWith("devices");
+    });
+
+    it("the ＋ menu's entries say why when no host can pair or run an emulator", async () => {
+      const NOT_SET_UP = "Android devices are not configured (set DEVICE_ADB_PATH).";
+      hostsDb = [
+        {
+          hostId: "local",
+          name: "macbook",
+          status: "ok",
+          deviceKinds: [],
+          platforms: [],
+          unavailable: { android: NOT_SET_UP, androidShort: "Android not set up" },
+        },
+      ];
+      renderView();
+      const menu = await openAddMenu();
+      const pair = await within(menu).findByRole("menuitem", { name: "Pair a phone" });
+      await waitFor(() => expect(pair).toHaveAttribute("aria-disabled", "true"));
+      expect(pair).toHaveAttribute("title", NOT_SET_UP);
+      const emulator = within(menu).getByRole("menuitem", { name: "Create an emulator" });
+      expect(emulator).toHaveAttribute("title", NOT_SET_UP);
+    });
+
+    it("the empty state says a shared reason once, for both buttons", async () => {
+      const WINDOWS = "Android devices are not supported on Windows hosts yet.";
+      hostsDb = [
+        {
+          hostId: "local",
+          name: "desktop",
+          status: "ok",
+          deviceKinds: [],
+          platforms: [],
+          unavailable: { android: WINDOWS },
+        },
+      ];
+      db = [];
+      resetStore({ devices: [] });
+      renderView();
+      const pair = await screen.findByRole("button", { name: "Pair a phone" });
+      await waitFor(() => expect(pair).toHaveAttribute("aria-disabled", "true"));
+      expect(pair).toHaveAccessibleDescription(WINDOWS);
+      expect(
+        screen.getByRole("button", { name: "Create an emulator" }),
+      ).toHaveAccessibleDescription(WINDOWS);
+      expect(screen.getAllByText(WINDOWS)).toHaveLength(1);
+      await userEvent.click(pair);
+      expect(useDashboardStore.getState().devicesView).toEqual({ mode: "list" });
     });
 
     describe("creating an emulator (#3749)", () => {

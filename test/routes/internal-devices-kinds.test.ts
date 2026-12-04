@@ -9,11 +9,13 @@ import fs from "node:fs";
 import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import {
+  ANDROID_EMULATOR_NOT_CONFIGURED_REASON,
   IOS_COMPANION_NOT_EXECUTABLE_REASON,
   IOS_COMPANION_UNSET_REASON,
   IOS_DISABLED_REASON,
   IOS_XCODE_REASON,
 } from "../../src/services/device-kinds.js";
+import { ANDROID_NOT_CONFIGURED_MESSAGE } from "../../src/services/device-manager.js";
 import { seedAgentIdentity } from "../helpers/internal-routes.js";
 import { agentAuth } from "../helpers/agent-identity.js";
 
@@ -43,7 +45,7 @@ vi.mock("../../src/services/host-capabilities.js", async (importOriginal) => {
 
 const tmpDb = path.join(os.tmpdir(), `internal-devices-kinds-test-${process.pid}.db`);
 
-describe("GET /internal/devices/kinds — why iOS is unavailable", () => {
+describe("GET /internal/devices/kinds — why a platform is unavailable", () => {
   let originalPlatform: NodeJS.Platform;
   let tmpDir: string;
   let companion: string;
@@ -60,6 +62,8 @@ describe("GET /internal/devices/kinds — why iOS is unavailable", () => {
     process.env.DEVICE_ENABLED = "true";
     process.env.DEVICE_IOS_ENABLED = "true";
     process.env.DEVICE_IDB_COMPANION_PATH = companion;
+    // Android fully configured, so each case below shows only its own reason.
+    process.env.DEVICE_EMULATOR_PATH = "/opt/android-sdk/emulator/emulator";
     getCachedCapabilities.mockReset().mockResolvedValue(["xcode"]);
   });
 
@@ -75,6 +79,7 @@ describe("GET /internal/devices/kinds — why iOS is unavailable", () => {
       "DEVICE_ENABLED",
       "DEVICE_IOS_ENABLED",
       "DEVICE_IDB_COMPANION_PATH",
+      "DEVICE_EMULATOR_PATH",
     ]) {
       delete process.env[key];
     }
@@ -109,6 +114,8 @@ describe("GET /internal/devices/kinds — why iOS is unavailable", () => {
     expect(body.platforms).toEqual([]);
     expect(body.unavailable).toEqual({
       ios: "Device panel is disabled — set DEVICE_ENABLED=true.",
+      android: "Device panel is disabled — set DEVICE_ENABLED=true.",
+      androidShort: "device panel off",
     });
   });
 
@@ -159,9 +166,30 @@ describe("GET /internal/devices/kinds — why iOS is unavailable", () => {
     }
   });
 
-  it("reports no reason on Linux, with the panel on or off", async () => {
+  it("reports no iOS reason on Linux, with the panel on or off", async () => {
     expect(await kinds("linux")).not.toHaveProperty("unavailable");
     process.env.DEVICE_ENABLED = "false";
-    expect(await kinds("linux")).not.toHaveProperty("unavailable");
+    expect((await kinds("linux")).unavailable).not.toHaveProperty("ios");
+  });
+
+  it("says why Android is unavailable, one setting per reason", async () => {
+    process.env.DEVICE_EMULATOR_PATH = "";
+    expect((await kinds("linux")).unavailable).toEqual({
+      androidEmulator: ANDROID_EMULATOR_NOT_CONFIGURED_REASON,
+    });
+    process.env.DEVICE_ADB_PATH = "";
+    try {
+      expect((await kinds("linux")).unavailable).toEqual({
+        android: ANDROID_NOT_CONFIGURED_MESSAGE,
+        androidShort: "Android not set up",
+      });
+    } finally {
+      process.env.DEVICE_ADB_PATH = "/usr/bin/adb";
+    }
+    process.env.DEVICE_ENABLED = "false";
+    expect((await kinds("win32")).unavailable).toEqual({
+      android: "Android devices are not supported on Windows hosts yet.",
+      androidShort: "not supported on Windows",
+    });
   });
 });

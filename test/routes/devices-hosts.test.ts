@@ -62,10 +62,13 @@ describe("GET /api/devices/hosts", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
     delete process.env.DEVICE_ENABLED;
+    delete process.env.DEVICE_EMULATOR_PATH;
   });
 
   async function build() {
     process.env.DEVICE_ENABLED = "true";
+    // A fully configured Linux primary, which has no reason of its own to give.
+    process.env.DEVICE_EMULATOR_PATH = "/opt/android-sdk/emulator/emulator";
     return buildTestAppOnPlatform("linux");
   }
   const get = (app: Awaited<ReturnType<typeof build>>) =>
@@ -142,6 +145,27 @@ describe("GET /api/devices/hosts", () => {
       deviceKinds: [],
       platforms: [],
       unavailable: { ios: "Device panel is disabled — set DEVICE_ENABLED=true." },
+    });
+  });
+
+  it("passes a remote host's reason for offering no Android through", async () => {
+    const app = await build();
+    const host = {
+      id: createPairedHost(app, { hostname: "desktop", name: "desktop" }).hostId,
+    };
+    const unavailable = {
+      android: "Android devices are not supported on Windows hosts yet.",
+      androidShort: "not supported on Windows",
+    };
+    kindsByHost.set(host.id, async () => ({ deviceKinds: [], platforms: [], unavailable }));
+    const body: DeviceHostEntry[] = (await get(app)).json();
+    expect(body[1]).toEqual({
+      hostId: host.id,
+      name: "desktop",
+      status: "ok",
+      deviceKinds: [],
+      platforms: [],
+      unavailable,
     });
   });
 

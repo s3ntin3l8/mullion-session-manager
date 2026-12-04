@@ -64,8 +64,8 @@ const STUBBED_GETS = {
   // /api/devices is the one request that fills the store's device list
   // (store/slices/devices.ts).
   "devices-empty": { "/api/devices": [] },
-  // Two hosts that can both pair a phone, in the pairing flow's Host picker
-  // (#3763). The demo's own answer has a picker too, but its second host, the
+  // Two hosts that can both pair a phone, and a third that cannot, in the
+  // pairing flow's Host picker (#3763). The demo's own answer has a picker too, but its second host, the
   // seeded remote "mac-mini" (src/services/demo-fixtures.ts), never connects,
   // so it is listed as unreachable and disabled. Here it is reachable, under
   // its real id so the backend still knows it. The primary's name is fixed,
@@ -86,6 +86,19 @@ const STUBBED_GETS = {
         status: "ok",
         deviceKinds: ["emulator", "physical"],
         platforms: ["android", "ios"],
+      },
+      // A Windows host cannot pair a phone: disabled, with its few words. Not
+      // a registered host, which a stubbed GET does not need.
+      {
+        hostId: "9b3e1f4a-6c2d-4e8b-8a7f-1c5d9e2b4f60",
+        name: "desktop",
+        status: "ok",
+        deviceKinds: [],
+        platforms: [],
+        unavailable: {
+          android: "Android devices are not supported on Windows hosts yet.",
+          androidShort: "not supported on Windows",
+        },
       },
     ],
   },

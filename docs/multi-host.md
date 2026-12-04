@@ -1325,8 +1325,11 @@ lives. Every route on the primary resolves the device's host through a
   the primary and every registered agent in parallel (5 s timeout, 10 s cache)
   and returns `{hostId, name, status, deviceKinds, platforms, unavailable?}`
   (`status` is `ok`, `unsupported`, or `unreachable`; `unavailable.ios` is a
-  macOS host's reason for offering no iOS Simulator, #3510, passed through from
-  the agent and omitted when there is none).
+  macOS host's reason for offering no iOS Simulator, #3510;
+  `unavailable.android`, `androidShort` and `androidEmulator` say why a host
+  offers no Android device, or no emulator — see `docs/device-panel.md`, "Why a
+  host offers no Android devices". Each is passed through from the agent, only
+  as a non-empty string, and omitted when there is none).
 - **`platforms` on `GET /internal/devices/kinds`.** The agent serves
   `/internal/devices*` behind the same auth as every other `/internal/*` route
   and reports `{deviceKinds, platforms, unavailable?}` at `GET /internal/devices/kinds`

@@ -54,7 +54,7 @@ const IOS_UNSUPPORTED = Symbol("ios-unsupported");
  * `DEVICE_IDB_COMPANION_PATH` is an executable file — on a platform that
  * supports `ios-simulator` (macOS) at all. Off macOS the answer is
  * {@link IOS_UNSUPPORTED}: iOS is not a thing there, so there is nothing to fix.
- * Does not check the device panel; {@link localDeviceUnavailable} does.
+ * Does not check the device panel; {@link localDeviceSupport} does.
  */
 async function iosSimulatorUnavailableReason(
   app: FastifyInstance,
@@ -81,6 +81,65 @@ export async function iosSimulatorAvailable(app: FastifyInstance): Promise<boole
   return (await iosSimulatorUnavailableReason(app)) === null;
 }
 
+/** Why a host that pairs phones cannot run an emulator: the panel's one
+ * emulator setting left unset. Names the setting, as the iOS reasons do. */
+export const ANDROID_EMULATOR_NOT_CONFIGURED_REASON =
+  "Android emulators are not configured — set DEVICE_EMULATOR_PATH to the Android SDK's emulator binary.";
+
+const PLATFORM_NAMES: Partial<Record<NodeJS.Platform, string>> = {
+  win32: "Windows",
+  darwin: "macOS",
+  linux: "Linux",
+};
+
+/** The Android half of {@link DeviceUnavailable}. */
+export type AndroidUnavailable = Pick<
+  DeviceUnavailable,
+  "android" | "androidShort" | "androidEmulator"
+>;
+
+/**
+ * Why this host offers no Android device, or only paired phones and no
+ * emulator; `{}` when it offers both. The first match wins:
+ *
+ * 1. the platform cannot run any Android kind (Windows, from
+ *    DEVICE_PLATFORM_CAPABILITIES) — sent even with the panel off, since
+ *    turning it on would not help;
+ * 2. the device panel is off (DEVICE_ENABLED);
+ * 3. Android is not configured (an empty DEVICE_ADB_PATH, #3436);
+ * 4. phones pair but emulators cannot run: the platform has no emulator
+ *    support, or DEVICE_EMULATOR_PATH is empty (`androidEmulator`).
+ *
+ * The one place these reasons are built, so a change to one (say, a hint
+ * about where an installed SDK was found) lands in every surface. Nothing on
+ * the demo instance, whose Android kinds are fixtures.
+ */
+export function androidUnavailableReason(app: FastifyInstance): AndroidUnavailable {
+  if (app.config.MULLION_DEMO) return {};
+  if (!isDeviceKindSupported("physical") && !isDeviceKindSupported("emulator")) {
+    const name = PLATFORM_NAMES[process.platform] ?? process.platform;
+    return {
+      android: `Android devices are not supported on ${name} hosts yet.`,
+      androidShort: `not supported on ${name}`,
+    };
+  }
+  if (!app.devicePanelEnabled) {
+    return { android: app.devicePanelUnavailableMessage, androidShort: "device panel off" };
+  }
+  if (!app.deviceKinds.includes("physical")) {
+    return { android: ANDROID_NOT_CONFIGURED_MESSAGE, androidShort: "Android not set up" };
+  }
+  // Panel off and Android unconfigured are handled above, so what is left is a
+  // platform without emulator support (deviceKinds then lacks "emulator").
+  if (!app.deviceKinds.includes("emulator")) {
+    return { androidEmulator: app.deviceEmulatorUnavailableMessage };
+  }
+  if (app.config.DEVICE_EMULATOR_PATH.trim() === "") {
+    return { androidEmulator: ANDROID_EMULATOR_NOT_CONFIGURED_REASON };
+  }
+  return {};
+}
+
 /** The device platforms this host can run right now: Android when any Android
  * kind is available, iOS when the simulator is. Empty when the panel is off. */
 export async function localDevicePlatforms(app: FastifyInstance): Promise<DevicePlatform[]> {
@@ -100,11 +159,12 @@ export function withUnavailable(unavailable: DeviceUnavailable | undefined): {
 }
 
 /** What this host can run, and why it does not offer a platform it could
- * (#3510): today only iOS, on a macOS host. One derivation feeds both
- * `platforms` and `unavailable`, so the iOS probe runs once per answer. No
- * reason is given when iOS is available, nor on a platform that cannot run it
- * at all — the platform is checked before the panel, so a Linux host with the
- * panel off reports nothing — nor on the demo instance. */
+ * (#3510): iOS on a macOS host, and Android anywhere
+ * ({@link androidUnavailableReason}). One derivation feeds both `platforms` and
+ * `unavailable`, so the iOS probe runs once per answer. No iOS reason is given
+ * when iOS is available, nor on a platform that cannot run it at all — the
+ * platform is checked before the panel, so a Linux host with the panel off
+ * reports no iOS reason — nor on the demo instance. */
 export interface LocalDeviceSupport {
   deviceKinds: DeviceKind[];
   platforms: DevicePlatform[];
@@ -128,13 +188,17 @@ export function localQrPairingAvailable(app: FastifyInstance): boolean {
 
 export async function localDeviceSupport(app: FastifyInstance): Promise<LocalDeviceSupport> {
   const deviceKinds = localDeviceKinds(app);
+  const android = androidUnavailableReason(app);
   if (!app.devicePanelEnabled) {
     // The panel is the setting to change, and no probe runs while it is off.
     const iosPossible = !app.config.MULLION_DEMO && isDeviceKindSupported("ios-simulator");
     return {
       deviceKinds,
       platforms: [],
-      ...(iosPossible ? { unavailable: { ios: app.devicePanelUnavailableMessage } } : {}),
+      ...withUnavailable({
+        ...(iosPossible ? { ios: app.devicePanelUnavailableMessage } : {}),
+        ...android,
+      }),
     };
   }
   const reason = await iosSimulatorUnavailableReason(app);
@@ -144,7 +208,7 @@ export async function localDeviceSupport(app: FastifyInstance): Promise<LocalDev
   return {
     deviceKinds,
     platforms,
-    ...(typeof reason === "string" ? { unavailable: { ios: reason } } : {}),
+    ...withUnavailable({ ...(typeof reason === "string" ? { ios: reason } : {}), ...android }),
     ...(localQrPairingAvailable(app) ? { qrPairing: true as const } : {}),
   };
 }
