@@ -7,8 +7,8 @@
       "dir": "src/routes",
       "stem": "browser",
       "prodCode": 625,
-      "testCode": 5176,
-      "note": "#3705 splits `test/routes/browser-automation.test.ts` (1,341 code lines), the largest suite in this family; the family's other suites are the browser routes' own."
+      "testCode": 4954,
+      "note": "#3705 split `test/routes/browser-automation.test.ts` (1,341 code lines) into `browser-automation.test.ts` and the `-features`, `-download` and `-frame` suites, with the Playwright fakes moved to test/helpers/browser-automation-fakes.ts; the family's other suites are the browser routes' own, and #3734 tracks bringing it back into balance."
     },
     {
       "dir": "frontend/src/dock",

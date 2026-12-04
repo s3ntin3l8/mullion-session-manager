@@ -33,7 +33,8 @@
     "test/hooks/forwarder-core.test.ts": 402,
     "test/hooks/opencode-plugin.test.ts": 725,
     "test/plugins/hooks.test.ts": 679,
-    "test/routes/webhooks.test.ts": 382
+    "test/routes/webhooks.test.ts": 382,
+    "test/routes/browser-automation.test.ts": 337
   },
   "files": {
     "frontend/src/api/types.ts": 903,
@@ -47,7 +48,6 @@
     "src/services/pty-manager.ts": 1998,
     "test/mcp/client.test.ts": 1271,
     "test/plugins/preview-proxy.test.ts": 1240,
-    "test/routes/browser-automation.test.ts": 1341,
     "test/routes/project-setup.test.ts": 1483,
     "test/routes/projects-docker.test.ts": 1177,
     "test/scripts/install.test.ts": 1381,
