@@ -290,9 +290,10 @@ async function failActiveTaskWithDiagnostics(
  *    worker stay silent past `WORKER_STALL_MS` and then past
  *    `NUDGE_TURN_GRACE_MS` after a stall nudge.
  *  - on entering "reviewing" (either path above), opens a draft PR
- *    (maybeOpenDraftPR above — best-effort, never blocks the transition)
- *    and spawns the configured review agent if one is set (see
- *    maybeSpawnReviewAgent above) — advisory only, in the worker's own
+ *    (maybeOpenDraftPR, task-reconciler-draft-pr.ts — best-effort, never
+ *    blocks the transition) and spawns the configured review agent if one
+ *    is set (see processPendingReviewSpawns,
+ *    task-reconciler-review-spawn.ts) — advisory only, in the worker's own
  *    worktree.
  *
  * Does NOT otherwise touch "reviewing" tasks — the roadmap's own
@@ -300,10 +301,10 @@ async function failActiveTaskWithDiagnostics(
  * is over, the work is committed on its branch, still promotable), so
  * reviewing tasks have no liveness/budget dependency here. That's #282's
  * job for claimed/in_progress specifically (session-reconciler.ts), and
- * approve/reject/give-up's job for reviewing. `processReviewingTasks` above
- * is the one narrow exception — it reads a finished REVIEW session's
- * output, never the worker session's, and never fails or terminates
- * anything.
+ * approve/reject/give-up's job for reviewing. `processReviewingTasks`
+ * (task-reconciler-review-ingest.ts) is the one narrow exception — it reads
+ * a finished REVIEW session's output, never the worker session's, and
+ * never fails or terminates anything.
  *
  * Grouped one liveStatus call per host, same shape as
  * session-reconciler.ts's reconcileExitedSessions — a host that's merely

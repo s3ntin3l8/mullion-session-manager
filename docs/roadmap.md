@@ -672,7 +672,7 @@ Once the Task Master is operational, the remaining frontier is **team-scale orch
 - **Done** — Automatic versioning after tasks land (`#744`). The manual half
   ships a GitHub panel Release section (detect release-please, trigger a run,
   merge the release PR once green); the automatic half — the per-project
-  `autoTagRelease` toggle and `processReleaseRequests` (task-reconciler.ts),
+  `autoTagRelease` toggle and `processReleaseRequests` (task-reconciler-release.ts),
   a quiet-window-batched sweep that merges the release PR once a task's own
   PR merge lands — closes the loop from task PR merge through release-please
   through a merged release. See `docs/tasks.md`'s "Autorelease after tasks
