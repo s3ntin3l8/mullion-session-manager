@@ -357,11 +357,10 @@ async function createBranchPreview(
       opts.forkPullRequest,
     );
     if (!fetched.ok) throw hostFailure(fetched, `fetch pull request #${opts.forkPullRequest}`);
-    if (!fetched.value) {
-      throw new BranchPreviewError(
-        "start_failed",
-        `Could not fetch the head of pull request #${opts.forkPullRequest} from origin`,
-      );
+    if (!fetched.value.ok) {
+      const { detail } = fetched.value;
+      const message = `Could not fetch the head of pull request #${opts.forkPullRequest} from origin`;
+      throw new BranchPreviewError("start_failed", detail ? `${message} — ${detail}` : message);
     }
   } else if (opts.fastForward) {
     await ensureBranch(app, hostId, project.cwd, branch, { fastForward: true });

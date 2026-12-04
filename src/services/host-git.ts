@@ -31,6 +31,7 @@ import {
   resyncStaleWorktree,
   type ClearStalePreviewWorktreeResult,
   type CommitWipChangesResult,
+  type FetchForkPreviewBranchResult,
   type ResyncStaleWorktreeResult,
 } from "./git-worktree.js";
 import { allocatePreviewPort } from "./preview-port.js";
@@ -457,7 +458,7 @@ export async function fetchHostForkPreviewBranch(
   hostId: string,
   cwd: string,
   prNumber: number,
-): Promise<HostGitResult<boolean>> {
+): Promise<HostGitResult<FetchForkPreviewBranchResult>> {
   if (hostId === LOCAL_HOST_ID) {
     return { ok: true, value: await fetchForkPreviewBranch(cwd, prNumber) };
   }

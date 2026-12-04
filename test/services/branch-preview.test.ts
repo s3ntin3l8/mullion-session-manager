@@ -355,7 +355,10 @@ describe("branch previews (issues #2016/#2018)", () => {
     expect(create).toHaveBeenCalledTimes(1);
 
     git(origin, "update-ref", "-d", "refs/pull/62/head");
-    await expect(open()).rejects.toMatchObject({ code: "start_failed" });
+    await expect(open()).rejects.toMatchObject({
+      code: "start_failed",
+      message: expect.stringContaining("Origin did not advertise refs/pull/62/head"),
+    });
   });
 
   it("shares one create between concurrent requests for the same branch", async () => {

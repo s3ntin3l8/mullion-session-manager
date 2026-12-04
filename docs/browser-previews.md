@@ -565,7 +565,12 @@ no-recipe hint).
 branch for a same-repo PR and `mullion/pr-<number>` for a fork PR. Reopening
 a fork PR preview fetches the pull ref again, including after a force-push.
 With `worktreeRefresh` enabled, a running preview follows the updated local
-ref on its next refresh tick. Both endpoints reuse previews by (project, branch)
+ref on its next refresh tick. A fork PR is untrusted code, and its setup
+recipe and preview command run on the project's host. The reserved local
+`mullion/pr-<number>` branch remains in branch lists after the PR closes
+and can be deleted when the preview is no longer needed.
+
+Both endpoints reuse previews by (project, branch)
 using the database row and the bound session's live state, so reuse survives
 a Mullion restart. A dead session is restarted under the same slug. A
 `dock-preview-*` worktree it left behind is recut from the branch's tip, and

@@ -107,10 +107,15 @@ describe("agent routes for a remote branch preview (#3428)", () => {
       expect(res.statusCode).toBe(200);
       return res.json();
     };
-    await expect(createGitClient({ request }).fetchForkPreviewBranch(cwd, 62)).resolves.toBe(true);
+    const client = createGitClient({ request });
+    await expect(client.fetchForkPreviewBranch(cwd, 62)).resolves.toEqual({ ok: true });
     expect(git(cwd, "rev-parse", "refs/heads/mullion/pr-62")).toBe(
       git(cwd, "rev-parse", "refs/heads/main"),
     );
+    await expect(client.fetchForkPreviewBranch(cwd, 63)).resolves.toMatchObject({
+      ok: false,
+      detail: "Origin did not advertise refs/pull/63/head",
+    });
     expect((await post(url, { cwd, prNumber: 62.5 })).statusCode).toBe(400);
     expect((await post(url, { cwd: path.dirname(root), prNumber: 62 })).statusCode).toBe(400);
   });

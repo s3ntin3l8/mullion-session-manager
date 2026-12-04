@@ -803,6 +803,13 @@ describe("projects route", () => {
             "mullion/pr-62",
             { forkPullRequest: 62 },
           ]);
+
+          const invalid = await app.inject({
+            method: "POST",
+            url: `/api/projects/${id}/github/prs/9007199254740992/preview`,
+          });
+          expect(invalid.statusCode).toBe(400);
+          expect(start).toHaveBeenCalledTimes(1);
         } finally {
           start.mockRestore();
           fs.rmSync(projectCwd, { recursive: true, force: true });

@@ -678,7 +678,7 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
       const { cwd, prNumber } = request.body;
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
-      return { ok: await fetchForkPreviewBranch(resolvedCwd, prNumber) };
+      return fetchForkPreviewBranch(resolvedCwd, prNumber);
     },
   );
 
