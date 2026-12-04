@@ -460,9 +460,9 @@ seconds). `mapClaudeCodeStopFailure` maps `error === "rate_limit"` to
 absent); `parseClaudeCodeResetTime` (`src/services/claude-reset-time.ts`)
 parses the prose reset time and IANA timezone into a `Date`.
 
-`readStopFailure` (`src/services/rate-limit-reset.ts`) reads that persisted
-payload: when `error` is a classification token (`"rate_limit"`) it uses the
-human `errorDetails` text, so the reset parsers see
+`readRateLimitReset` (`src/services/rate-limit-reset.ts`) reads those persisted
+payloads through `recentStopFailures`: when `error` is a classification token
+(`"rate_limit"`) it uses the human `errorDetails` text, so the reset parsers see
 `"You've hit your 5-hour limit · resets 1:40pm (Europe/Berlin)"` rather than
 the literal `"rate_limit"`. Codex's synthesized event and agy keep their
 sentence in `error`, so the fallback is unchanged.

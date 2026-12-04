@@ -3112,19 +3112,21 @@ worker (#2930); the budget is the backstop again once grace has elapsed,
 not during it.
 
 Parking until the provider's reset is `parkRateLimitedTask`
-(`task-rate-limit-park.ts`): when the latest `stop_failure` names a future
-reset, the worker is killed and the task goes `ready` with `rateLimitUntil`
-set. The reset text comes from the event's human-readable field — for Claude
-Code that is `errorDetails`, not the `"rate_limit"` classification token in
-`error`. Codex's "try again at …", agy's "Resets in …", and Claude Code's
-"resets 1:40pm (Europe/Berlin)" are each parsed relative to the event's own
-timestamp (a time-only reset read later would roll a day forward), and a
-missing/unparseable/expired reset leaves the task on the grace-only path
-rather than inventing a time. The read walks the recent `stop_failure` rows
-newest-first and uses the newest one that states a reset, so a later
-reset-less event — the synthesized soft-limit signal below — cannot hide the
-hard limit's park time. A soft Claude Code usage limit states no reset, so it
-records `lastRateLimitAt` and gets grace, never a park.
+(`task-rate-limit-park.ts`): when the latest `stop_failure` that states a reset
+names a future one, the worker is killed and the task goes `ready` with
+`rateLimitUntil` set. The reset text comes from that event's human-readable
+field — for Claude Code that is `errorDetails`, not the `"rate_limit"`
+classification token in `error`. Codex's "try again at …", agy's "Resets in …",
+and Claude Code's "resets 1:40pm (Europe/Berlin)" are each parsed relative to
+the event's own timestamp (a time-only reset read later would roll a day
+forward), and a missing/unparseable/expired reset leaves the task on the
+grace-only path rather than inventing a time. The read walks the recent
+`stop_failure` rows newest-first for the newest one that states a reset, so a
+later reset-less event — the synthesized soft-limit signal below — cannot hide
+the hard limit's park time; `expired` still describes only the latest event, so
+an older passed reset cannot make a newer reset-less failure look expired. A
+soft Claude Code usage limit states no reset, so it records `lastRateLimitAt`
+and gets grace, never a park.
 
 Independent of `staleErrorSeconds` —
 the durable task-row anchor decouples the grace window from the session's

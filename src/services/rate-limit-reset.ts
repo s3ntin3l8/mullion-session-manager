@@ -78,11 +78,6 @@ function recentStopFailures(
   });
 }
 
-/** The session's latest persisted `stop_failure` event. */
-export function readStopFailure(app: FastifyInstance, sessionId: number): StopFailureEvent | null {
-  return recentStopFailures(app, sessionId, 1)[0] ?? null;
-}
-
 export function formatResetUtc(reset: Date): string {
   return reset.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
@@ -90,9 +85,17 @@ export function formatResetUtc(reset: Date): string {
 /** What a reset read found. */
 export interface RateLimitResetRead {
   reset: Date | null;
-  /** A reset was stated and has already passed: rate-limited, but the quota is back. */
+  /** The newest `stop_failure` states a reset that has already passed:
+   * rate-limited, but the quota is back. */
   expired: boolean;
+  /** The session's newest `stop_failure` event, whatever it says. Its `at`
+   * decides whether a failure belongs to this attempt; its text is what the
+   * card quotes when no event stated a reset. */
   failure: { message: string | null; at: number } | null;
+  /** The newest event that states a parsable reset (and so supplies `reset`),
+   * or null when none does. Kept apart from `failure` so a later reset-less
+   * event neither hides the reset nor gets quoted as the park's reason. */
+  resetFailure: { message: string | null; at: number } | null;
 }
 
 /**
@@ -113,18 +116,26 @@ export function readRateLimitReset(app: FastifyInstance, sessionId: number): Rat
   // after the hard-limit event that named the reset, so returning only the
   // newest row would mask the park time for the rest of the session.
   const failures = recentStopFailures(app, sessionId, STOP_FAILURE_SCAN_LIMIT);
-  let failure = failures[0] ?? null;
+  const latest = failures[0] ?? null;
+  let resetFailure: StopFailureEvent | null = null;
   let reset: Date | null = null;
   for (const candidate of failures) {
     const parsed = parseStopFailureReset(candidate);
     if (parsed === null) continue;
-    failure = candidate;
+    resetFailure = candidate;
     reset = parsed;
     break;
   }
   if (reset === null) reset = readRolloutReset(app, sessionId);
-  const ahead = reset !== null && reset.getTime() > Date.now();
-  return { reset: ahead ? reset : null, expired: reset !== null && !ahead, failure };
+  const now = Date.now();
+  const ahead = reset !== null && reset.getTime() > now;
+  // `expired` describes the session's latest event only. An older event's
+  // reset may have passed while the newest one (a reset-less soft-limit or
+  // MiniMax quota signal) has not stated one; deriving `expired` from the
+  // older row would short-circuit the MiniMax plan read (#3806 review).
+  const latestReset = latest === null ? null : parseStopFailureReset(latest);
+  const expired = latestReset !== null && latestReset.getTime() <= now;
+  return { reset: ahead ? reset : null, expired, failure: latest, resetFailure };
 }
 
 /** The reset a single event states, anchored to the event's own timestamp. */

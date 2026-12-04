@@ -1,6 +1,6 @@
 // #3806 — a Claude Code StopFailure puts the classification in `error` and
-// the human sentence (with the reset) in `errorDetails`. readStopFailure used
-// to return the literal "rate_limit", so every reset parser saw a token
+// the human sentence (with the reset) in `errorDetails`. The reset read used
+// to see the literal "rate_limit", so every reset parser saw a token
 // instead of a message and a Claude quota could never park.
 import { describe, expect, it, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
@@ -16,8 +16,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 const { sessionEvents, sessions } = await import("../../src/db/schema.js");
-const { readRateLimitReset, readStopFailure } =
-  await import("../../src/services/rate-limit-reset.js");
+const { readRateLimitReset } = await import("../../src/services/rate-limit-reset.js");
 
 // The exact event Task 1833223 persisted when it hit Claude's 5-hour limit.
 const LIVE_PAYLOAD = {
@@ -60,12 +59,12 @@ function stopFailure(
     .run();
 }
 
-describe("readStopFailure (#3806)", () => {
+describe("the persisted stop_failure text (#3806)", () => {
   it("reads the human errorDetails when error is a classification token", async () => {
     const { app, session } = await setupSession();
     stopFailure(app, session.id, LIVE_PAYLOAD);
 
-    expect(readStopFailure(app, session.id)).toEqual({
+    expect(readRateLimitReset(app, session.id).failure).toEqual({
       message: LIVE_PAYLOAD.errorDetails,
       at: expect.any(Number),
     });
@@ -81,7 +80,7 @@ describe("readStopFailure (#3806)", () => {
       error: "429",
       errorDetails: LIVE_PAYLOAD.errorDetails,
     });
-    expect(readStopFailure(app, session.id)?.message).toBe(LIVE_PAYLOAD.errorDetails);
+    expect(readRateLimitReset(app, session.id).failure?.message).toBe(LIVE_PAYLOAD.errorDetails);
   });
 
   it("keeps the error text for Codex's synthesized event and agy's sentence", async () => {
@@ -91,11 +90,11 @@ describe("readStopFailure (#3806)", () => {
     stopFailure(app, session.id, {
       error: "exceeded retry limit, last status: 429 Too Many Requests",
     });
-    expect(readStopFailure(app, session.id)?.message).toContain("429");
+    expect(readRateLimitReset(app, session.id).failure?.message).toContain("429");
 
     const agy = "RESOURCE_EXHAUSTED (code 429): Individual quota. Resets in 5h.";
     stopFailure(app, session.id, { error: agy });
-    expect(readStopFailure(app, session.id)?.message).toBe(agy);
+    expect(readRateLimitReset(app, session.id).failure?.message).toBe(agy);
   });
 });
 
@@ -165,12 +164,34 @@ describe("readRateLimitReset reads Claude Code's reset (#3806)", () => {
       });
 
       const read = readRateLimitReset(app, session.id);
-      // The newer reset-less row did not replace the stated park time.
-      expect(read.failure?.message).toBe(LIVE_PAYLOAD.errorDetails);
+      // The newer reset-less row did not replace the stated park time, and the
+      // park still quotes the event that named it.
+      expect(read.failure?.message).toBe(SOFT_LIMIT_SENTENCE);
+      expect(read.resetFailure?.message).toBe(LIVE_PAYLOAD.errorDetails);
       expect(read.reset?.toISOString()).toBe("2026-12-04T12:40:00.000Z");
       expect(read.expired).toBe(false);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("does not inherit an older expired reset onto a newer reset-less event", async () => {
+    const { app, session } = await setupSession();
+    // An older agy-style event whose stated reset has already passed, then a
+    // newer reset-less event (a soft-limit or MiniMax plan signal). Deriving
+    // `expired` from the older row would short-circuit the MiniMax plan read.
+    stopFailure(
+      app,
+      session.id,
+      { error: "RESOURCE_EXHAUSTED (code 429): Individual quota. Resets in 1h." },
+      Date.now() - 3 * 3_600_000,
+    );
+    stopFailure(app, session.id, { error: SOFT_LIMIT_SENTENCE, errorDetails: SOFT_LIMIT_SENTENCE });
+
+    const read = readRateLimitReset(app, session.id);
+    expect(read.reset).toBeNull();
+    expect(read.expired).toBe(false);
+    expect(read.failure?.message).toBe(SOFT_LIMIT_SENTENCE);
+    expect(read.resetFailure?.message).toContain("Resets in 1h.");
   });
 });

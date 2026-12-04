@@ -26,8 +26,7 @@ describe("parseClaudeCodeResetTime", () => {
   });
 
   it("parses the exact live reset text from the rate-limit parks (#3806)", () => {
-    // The stop_failure this issue was filed from, read by readStopFailure
-    // from `errorDetails`.
+    // The stop_failure this issue was filed from, read from `errorDetails`.
     const now = new Date("2026-12-04T11:49:16.000Z");
     expect(
       parseClaudeCodeResetTime(
