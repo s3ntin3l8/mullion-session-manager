@@ -100,7 +100,8 @@ export function spawnServer(env: NodeJS.ProcessEnv = {}): ChildProcessWithoutNul
 
 /** A reply as the server tests read it: every field a test touches is
  * declared, and the ones only some results carry are typed as present for
- * brevity. */
+ * brevity — so `tools`, `content` and `inputRequests` typecheck on any reply,
+ * whether or not that kind of result actually carries them. */
 export type McpReply = {
   id: number;
   result?: {

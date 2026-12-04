@@ -24,11 +24,14 @@ describe("hosts route (issue #26)", () => {
   });
 
   // What a test opened, closed after it in reverse order (an app before the
-  // agent stub it talks to), whether or not the test got to the end.
+  // agent stub it talks to), whether or not the test got to the end. A
+  // closer that throws skips neither the others nor the env restore.
   const closers: Array<() => Promise<unknown>> = [];
   afterEach(async () => {
-    for (const close of closers.splice(0).reverse()) await close();
+    let failure: unknown;
+    for (const close of closers.splice(0).reverse()) await close().catch((e) => (failure ??= e));
     vi.unstubAllEnvs();
+    if (failure) throw failure;
   });
   async function open() {
     const app = await buildApp();
@@ -748,23 +751,15 @@ describe("hosts route (issue #26)", () => {
       routes: Record<string, { status: number; body: unknown }>,
     ) => connectedHost(name, stubAgent(routes), "http://127.0.0.1:1");
 
-    it("400s the local host for both routes", async () => {
+    it.each([
+      ["400s the local host for both routes", "local", 400],
+      ["404s an unknown host for both routes", "does-not-exist", 404],
+    ])("%s", async (_title, id, code) => {
       const app = await open();
-      const status = await app.inject({ method: "GET", url: "/api/hosts/local/update" });
-      const apply = await app.inject({ method: "POST", url: "/api/hosts/local/update/apply" });
-      expect(status.statusCode).toBe(400);
-      expect(apply.statusCode).toBe(400);
-    });
-
-    it("404s an unknown host for both routes", async () => {
-      const app = await open();
-      const status = await app.inject({ method: "GET", url: "/api/hosts/does-not-exist/update" });
-      const apply = await app.inject({
-        method: "POST",
-        url: "/api/hosts/does-not-exist/update/apply",
-      });
-      expect(status.statusCode).toBe(404);
-      expect(apply.statusCode).toBe(404);
+      const status = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
+      const apply = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
+      expect(status.statusCode).toBe(code);
+      expect(apply.statusCode).toBe(code);
     });
 
     it("reports upToDate when the agent is already on the primary's version, skipping the release lookup", async () => {

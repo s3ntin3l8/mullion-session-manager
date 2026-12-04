@@ -47,9 +47,9 @@ describe("removed legacy host entry points (issue #3535)", () => {
   // it, with the same 60 s budget the close had inside the test.
   let app: App | undefined;
   afterEach(async () => {
+    delete process.env.MULLION_ENROLLMENT_SECRET; // first: restored even if the close throws
     await app?.close();
     app = undefined;
-    delete process.env.MULLION_ENROLLMENT_SECRET;
   }, 60_000);
 
   it("POST /api/hosts no longer exists (404)", async () => {
