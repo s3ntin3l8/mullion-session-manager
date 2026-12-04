@@ -472,7 +472,7 @@ describe("#2416 — the states that used to be swallowed", () => {
   });
 
   describe("the budget gate — an unreadable worktree still fails the task, but says why", () => {
-    it("fails the task as before, and logs that the commits were unknown", async () => {
+    it("fails the task after the deferral, and logs that the commits were unknown", async () => {
       process.env.MULLION_TASK_BUDGET_MINUTES = "1";
       const app = await buildApp();
       try {
@@ -486,10 +486,10 @@ describe("#2416 — the states that used to be swallowed", () => {
         // The worker host cannot be reached — the lookup resolved NOTHING.
         mockResolveHostGitStatus.mockResolvedValue(unreachable());
 
-        await reconcileTasks(app);
+        for (let tick = 0; tick < 3; tick++) await reconcileTasks(app);
 
-        // The outcome is unchanged: a task whose commits cannot be verified
-        // is not salvaged, so it fails on budget.
+        // A task whose commits cannot be verified is not salvaged, so it
+        // fails on budget once #2459's three-tick deferral runs out.
         const row = await getTask(app, taskId);
         expect(row.status).toBe("failed");
         expect(row.failureReason).toContain("budget exceeded");
