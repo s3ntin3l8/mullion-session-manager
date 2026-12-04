@@ -100,6 +100,7 @@ type NudgeTask = Pick<
   | "lastRateLimitAt"
   | "branchName"
   | "sessionId"
+  | "needsHumanReason"
 >;
 
 /** The nudges already sent in the task's CURRENT in_progress spell. */
@@ -118,15 +119,24 @@ type NudgeGuardResult =
 
 // `task` is the tick's start-of-tick snapshot and typing cannot be undone:
 // re-read the row so a Reject/Retry that landed meanwhile gets no continuation.
+function readFreshTaskRow(app: FastifyInstance, taskId: number) {
+  const [fresh] = app.db
+    .select({
+      status: tasks.status,
+      sessionId: tasks.sessionId,
+      needsHumanReason: tasks.needsHumanReason,
+    })
+    .from(tasks)
+    .where(eq(tasks.id, taskId))
+    .all();
+  return fresh;
+}
+
 function isTaskRowStillInProgress(
   app: FastifyInstance,
   task: Pick<NudgeTask, "id" | "sessionId">,
 ): boolean {
-  const [fresh] = app.db
-    .select({ status: tasks.status, sessionId: tasks.sessionId })
-    .from(tasks)
-    .where(eq(tasks.id, task.id))
-    .all();
+  const fresh = readFreshTaskRow(app, task.id);
   return Boolean(fresh && fresh.status === "in_progress" && fresh.sessionId === task.sessionId);
 }
 
@@ -326,7 +336,8 @@ function isTurnOpenInSpell(
  * Nudges, and if still silent past `NUDGE_TURN_GRACE_MS` fails, an `in_progress`
  * worker whose turn is still open in the current spell, has no outstanding
  * background tasks or active subagents, is not in rate-limit grace, and has
- * produced no output for at least `WORKER_STALL_MS`.
+ * produced no output for at least `WORKER_STALL_MS`. Never a worker flagged
+ * `worker-not-started`: its budget is the backstop, with a truthful reason.
  */
 export async function nudgeStalledWorker(
   app: FastifyInstance,
@@ -336,6 +347,9 @@ export async function nudgeStalledWorker(
 ): Promise<StallNudgeResult> {
   if (
     task.status !== "in_progress" ||
+    // #3811 — a worker that never started a turn sits on a startup prompt:
+    // a human may answer it, Mullion must not type into it.
+    task.needsHumanReason === "worker-not-started" ||
     info === null ||
     info.alive === false ||
     !isTurnOpenInSpell(info, task) ||
@@ -376,7 +390,14 @@ export async function nudgeStalledWorker(
     return stallNudgedAt !== null ? { action: "fail", silentMinutes } : { action: "none" };
   }
 
-  if (!isTaskRowStillInProgress(app, task)) {
+  // Fresh: this tick's checkWorkerStarted may have just set the flag.
+  const fresh = readFreshTaskRow(app, task.id);
+  if (
+    !fresh ||
+    fresh.status !== "in_progress" ||
+    fresh.sessionId !== task.sessionId ||
+    fresh.needsHumanReason === "worker-not-started"
+  ) {
     return { action: "none" };
   }
 

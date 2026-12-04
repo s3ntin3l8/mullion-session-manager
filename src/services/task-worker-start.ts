@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, isNull, notInArray } from "drizzle-orm";
 import type { sessions } from "../db/schema.js";
 import { tasks } from "../db/schema.js";
 import type { SessionBackend } from "./session-backend.js";
@@ -9,14 +9,21 @@ import { broadcastTaskEvent } from "./task-events.js";
 import { insertSessionEvents } from "./event-history.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { registerTaskTransitionListener } from "./task-state.js";
+import {
+  capDiagnostics,
+  FAILURE_DIAGNOSTICS_MAX_CHARS,
+  sanitizeDiagnosticText,
+} from "./task-failure-diagnostics.js";
 
 const startedLocalWorkers = new WeakSet<object>();
 
 type Task = typeof tasks.$inferSelect;
 type Session = typeof sessions.$inferSelect;
 
+// The flag stays on a FAILED row (#3811): the failure it led to names it, and
+// every way out of "failed" is a transition that clears it here.
 registerTaskTransitionListener((app, { taskId, to }) => {
-  if (to !== "in_progress") {
+  if (to !== "in_progress" && to !== "failed") {
     app.db
       .update(tasks)
       .set(CLEARED_NEEDS_HUMAN)
@@ -30,7 +37,12 @@ export function clearStoppedWorkerWarnings(app: FastifyInstance): void {
   app.db
     .update(tasks)
     .set(CLEARED_NEEDS_HUMAN)
-    .where(and(ne(tasks.status, "in_progress"), eq(tasks.needsHumanReason, "worker-not-started")))
+    .where(
+      and(
+        notInArray(tasks.status, ["in_progress", "failed"]),
+        eq(tasks.needsHumanReason, "worker-not-started"),
+      ),
+    )
     .run();
 }
 
@@ -64,6 +76,88 @@ async function turnStarted(
   if (!transcript.ok) return null;
   if (transcript.entries.some((entry) => entry.role === "user")) return true;
   return transcript.more ? null : false;
+}
+
+/** The worker's last 12 rendered screen lines; `"(empty screen)"` for a blank
+ * screen, null when the screen cannot be read. */
+async function readStartupScreen(
+  backend: SessionBackend,
+  sessionId: number,
+): Promise<string | null> {
+  try {
+    return (
+      (await backend.getRenderedScrollback(String(sessionId)))
+        .trimEnd()
+        .split("\n")
+        .slice(-12)
+        .join("\n")
+        .slice(-4000) || "(empty screen)"
+    );
+  } catch {
+    return null;
+  }
+}
+
+const STARTUP_REASON_MAX_CHARS = 200;
+const STARTUP_ERROR_LINE_RE =
+  /error|not supported|unsupported|denied|invalid|fail|unauthori[sz]ed|forbidden|expired|log ?in|not found/i;
+const JSON_MESSAGE_RE = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/;
+
+/**
+ * One line from a startup screen for a failure reason, which is posted as-is
+ * to the GitHub issue: redacted, capped, and unable to mention a user, link an
+ * issue, open a code span or an HTML comment. Prefers the last line that reads
+ * like an error (and its JSON `message`, as Codex prints its API errors).
+ */
+function startupFailureExcerpt(screen: string): string {
+  const lines = sanitizeDiagnosticText(screen)
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const line = lines.findLast((l) => STARTUP_ERROR_LINE_RE.test(l)) ?? lines.at(-1) ?? "";
+  const excerpt = JSON_MESSAGE_RE.exec(line)?.[1] ?? line;
+  return capDiagnostics(excerpt, STARTUP_REASON_MAX_CHARS)
+    .replace(/@(?=[a-zA-Z0-9_/-])/g, "@\u200B")
+    .replace(/#(?=\d)/g, "#\u200B")
+    .replaceAll("`", "'")
+    .replaceAll("<", "‹")
+    .replaceAll(">", "›");
+}
+
+/**
+ * #3811 — the truthful failure for a worker that never started a turn and is
+ * now failed by the budget or stall path: the startup screen names why, the
+ * generic reason does not. Null (keep today's reason) when the task is not
+ * flagged or the screen cannot be read. Call while the session is still alive.
+ */
+export async function workerNotStartedFailure(
+  app: FastifyInstance,
+  taskId: number,
+  sessionId: number,
+  backend: SessionBackend,
+  baseReason: string,
+  diagnostics: string | null,
+): Promise<{ failureReason: string; failureDiagnostics: string } | null> {
+  // Fresh: this tick's checkWorkerStarted may have set the flag after the
+  // caller's snapshot was read.
+  const [row] = app.db
+    .select({ needsHumanReason: tasks.needsHumanReason })
+    .from(tasks)
+    .where(eq(tasks.id, taskId))
+    .all();
+  if (row?.needsHumanReason !== "worker-not-started") return null;
+  const screen = await readStartupScreen(backend, sessionId);
+  if (screen === null || screen === "(empty screen)") return null;
+  const excerpt = startupFailureExcerpt(screen);
+  if (!excerpt) return null;
+  const startup = `Worker never started a turn (worker-not-started). Startup screen:\n${sanitizeDiagnosticText(screen)}`;
+  return {
+    failureReason: `worker never started a turn (${baseReason}): ${excerpt}`,
+    failureDiagnostics: capDiagnostics(
+      diagnostics ? `${startup}\n\n${diagnostics}` : startup,
+      FAILURE_DIAGNOSTICS_MAX_CHARS,
+    ),
+  };
 }
 
 export async function checkWorkerStarted(
@@ -106,18 +200,8 @@ export async function checkWorkerStarted(
       return;
     }
     if (timeoutMinutes === 0 || task.needsHumanReason !== null) return;
-    let screen = "(screen unavailable)";
-    try {
-      screen =
-        (await backend.getRenderedScrollback(String(session.id)))
-          .trimEnd()
-          .split("\n")
-          .slice(-12)
-          .join("\n")
-          .slice(-4000) || "(empty screen)";
-    } catch {
-      /* Screen diagnostics must not suppress the warning. */
-    }
+    // Screen diagnostics must not suppress the warning.
+    const screen = (await readStartupScreen(backend, session.id)) ?? "(screen unavailable)";
     const changed = app.db
       .update(tasks)
       .set({ needsHumanReason: "worker-not-started" })

@@ -1,18 +1,18 @@
 import { checkWorkerStarted, clearStoppedWorkerWarnings } from "./task-worker-start.js";
-import { and, eq, inArray } from "drizzle-orm";
+import { failActiveTaskWithDiagnostics } from "./task-active-failure.js";
+import { eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
 import type { SessionInfo } from "./pty-manager.js";
 // createSessionRecord is pure business logic filed under services/
 // (session-lifecycle.ts) precisely so a service can reuse it directly.
-import { killSession } from "./session-lifecycle.js";
 import { sweepTaskSessions } from "./task-orphan-sessions.js";
 import { repairExited, resolveTaskWorkerHost } from "./session-live-info.js";
 import { retryUnpushedExistingPrs } from "./task-unpushed-pr.js";
 import { returnSuggestionsRoundOnBudget } from "./task-suggestions-budget.js";
 import { decideDirtyWorktree } from "./task-dirty-worktree.js";
 import { healUntrackedLocalSession, TASK_WORKER_STATUSES } from "./session-adopt.js";
-import { resolveBackend, type SessionBackend } from "./session-backend.js";
+import { resolveBackend } from "./session-backend.js";
 import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
 import { isShellTailHandoff, turnFinishedSinceClaim } from "./task-turn-signals.js";
 import { getStoredSettings } from "./settings.js";
@@ -25,12 +25,9 @@ import { decideInProgressRateLimit, reviewingGateCompareSha } from "./task-in-pr
 import { handoffInProgressWorker } from "./task-in-progress-handoff.js";
 // #2416 — one throttle policy for the reconciler's "this state is stuck"
 // warnings, instead of a copy per lookup.
-import { killDiags, removeFailedTaskWorktree } from "./task-gate-failure.js";
 import { nudgeStalledWorker } from "./task-nudge.js";
 import { parseBlockedBy } from "./task-dependencies.js";
-import { syncTaskTransition } from "./task-github-sync.js";
 import { retryPendingReviewPosts } from "./task-review-post.js";
-import { recordTaskTransition } from "./task-state.js";
 import { reannounceInconclusiveReviewsAfterGrace } from "./task-late-findings.js";
 export { resetMergeBackoff } from "./task-merge-backoff.js";
 import { recheckAdoptedSeeds } from "./task-reseed.js";
@@ -191,71 +188,6 @@ export async function checkReviewingGate(
     ok: false,
     failureReason: `${rateLimitPrefix}agent ended its turn with no commits on ${task.branchName}${detail}${blockedNote}`,
   };
-}
-
-/**
- * Shared failure-cleanup path for active (`claimed` / `in_progress`) tasks
- * failed by the reconciler (`budget-exceeded` or `worker-stalled`). Captures
- * diagnostics before killing the session, transitions the row via CAS, records
- * the transition, syncs GitHub, and removes a clean failed worktree.
- */
-async function failActiveTaskWithDiagnostics(
-  app: FastifyInstance,
-  params: {
-    task: typeof tasks.$inferSelect;
-    session: typeof sessions.$inferSelect;
-    project: typeof projects.$inferSelect;
-    hostId: string;
-    backend: SessionBackend;
-    now: Date;
-    failureReason: string;
-    via: "budget-exceeded" | "worker-stalled";
-    context: Record<string, unknown>;
-    label: string;
-  },
-): Promise<void> {
-  const { task, session, project, hostId, backend, now, failureReason, via, context, label } =
-    params;
-  // The scrollback dies with the PTY, so read it before the kill.
-  // Best-effort and bounded: null on any failure or timeout.
-  const diagnostics = await killDiags(app, task, session, backend, now);
-  const updated = app.db
-    .update(tasks)
-    .set({
-      status: "failed",
-      failureReason,
-      failureDiagnostics: diagnostics,
-      completedAt: now,
-    })
-    .where(and(eq(tasks.id, task.id), inArray(tasks.status, ["claimed", "in_progress"])))
-    .run();
-  if (updated.changes === 0) return;
-  recordTaskTransition(app, {
-    taskId: task.id,
-    projectId: project.id,
-    // Narrowed by the WHERE clause above (`inArray(..., ["claimed", "in_progress"])`).
-    from: task.status as "claimed" | "in_progress",
-    to: "failed",
-    via,
-    context,
-  });
-  // killSession, not a bare backend.terminate — same reasoning as failReviewingGate:
-  // this task just left claimed/in_progress for good, and a bare terminate would
-  // leave the session "active" until the 30s reconciler notices, never "killed."
-  await killSession(app, session.id).catch((err) => {
-    app.log.warn(
-      { err, taskId: task.id, sessionId: session.id },
-      `task reconcile: failed to kill ${label} session`,
-    );
-  });
-  await syncTaskTransition(
-    app,
-    { ...task, status: "failed", failureReason, failureDiagnostics: diagnostics, completedAt: now },
-    project,
-    "failed",
-  );
-  // 6.8/#283 — best-effort; a dirty tree is left in place for inspection.
-  await removeFailedTaskWorktree(app, task, project, hostId, `${label} failure`);
 }
 
 /**
