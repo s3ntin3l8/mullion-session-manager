@@ -235,7 +235,7 @@ describe("claudeCodeAdapter.prepareLaunch (issue #174)", () => {
     expect(mcpEnv({ ...ctx, browserEnabled: true }).MULLION_BROWSER_ENABLED).toBe("1");
   });
 
-  it("sets MULLION_MCP_CONFIRM on the MCP server env only for ctx.mcpConfirm outside Task Master", () => {
+  it("sets MULLION_MCP_CONFIRM on the MCP server env only for ctx.mcpConfirm outside Task Master and skip-permissions", () => {
     const plan = (c: typeof ctx) => claudeCodeAdapter.prepareLaunch(c);
     const mcpEnv = (c: typeof ctx) =>
       JSON.parse(plan(c).settingsFiles?.[1].contents ?? "{}").mcpServers.mullion.env;
@@ -245,10 +245,10 @@ describe("claudeCodeAdapter.prepareLaunch (issue #174)", () => {
     expect(mcpEnv({ ...ctx, mcpConfirm: true, taskId: 0 })).not.toHaveProperty(
       "MULLION_MCP_CONFIRM",
     );
-    // Claude Code's elicitation dialog is independent of tool permissions,
-    // so a skip-permissions session still asks.
-    expect(mcpEnv({ ...ctx, mcpConfirm: true, skipPermissions: true }).MULLION_MCP_CONFIRM).toBe(
-      "1",
+    // A skip-permissions session never asks: the human launched it so as
+    // not to be asked, kill_child_session's confirm included.
+    expect(mcpEnv({ ...ctx, mcpConfirm: true, skipPermissions: true })).not.toHaveProperty(
+      "MULLION_MCP_CONFIRM",
     );
     // Only the MCP server's own env, never the whole session's.
     expect(plan({ ...ctx, mcpConfirm: true }).envAdditions ?? {}).not.toHaveProperty(

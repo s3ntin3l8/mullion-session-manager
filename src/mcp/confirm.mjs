@@ -11,7 +11,8 @@
 // extra control-socket call), so the tool behaves exactly as before:
 //   - the launching adapter set MULLION_MCP_CONFIRM=1 (`ctx.confirm`): the
 //     sessions.confirmDestructiveMcpTools setting is on and the session is
-//     neither a Task Master session nor an agent-spawned child;
+//     not a Task Master session, an agent-spawned child or a skip-permissions
+//     launch;
 //   - the client declared form elicitation in `initialize`;
 //   - for a full-scope-only op, this connection really is full scope (asked
 //     once via the connection.info op); at session scope the op would 403
