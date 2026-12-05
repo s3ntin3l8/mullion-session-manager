@@ -102,7 +102,61 @@ export async function spawnSelfUpdate(
   app: FastifyInstance,
   body: ApplyUpdateBody,
 ): Promise<SpawnSelfUpdateResult> {
-  const mullionHome = app.config.MULLION_HOME;
+  return spawnSelfUpdateCore(
+    {
+      mullionHome: app.config.MULLION_HOME,
+      // Resolved from *this* long-lived process's own cgroup (or an explicit
+      // MULLION_SERVICE_UNIT override) — self-update.sh can't do this detection
+      // itself, since it runs inside the wrapper scope/job below, not the app's
+      // own service. This is what makes the final restart target the service
+      // actually installed on this host, even if it was renamed after install
+      // (see src/services/service-unit.ts). On macOS this is the launchd LABEL
+      // rather than a systemd unit name (issue #1718).
+      resolveServiceUnit: () =>
+        resolveServiceUnit({
+          override: app.config.MULLION_SERVICE_UNIT,
+          role: app.config.MULLION_ROLE,
+        }),
+      log: app.log,
+    },
+    body,
+  );
+}
+
+/** The logger surface the spawn path uses — Fastify's pino logger satisfies it. */
+export interface UpdateLog {
+  info(obj: unknown, msg?: string): void;
+  warn(obj: unknown, msg?: string): void;
+  error(obj: unknown, msg?: string): void;
+  debug(obj: unknown, msg?: string): void;
+}
+
+export interface SelfUpdateContext {
+  /** The install root ($MULLION_HOME); empty means "not a versioned-release install". */
+  mullionHome: string;
+  /** The service the update's last step restarts. Called only once the update is
+   * actually about to be spawned. */
+  resolveServiceUnit: () => string;
+  log: UpdateLog;
+  /** The node self-update.sh builds and smoke-checks against. Defaults to this
+   * process's own (on Windows, `toolNodePath()`). */
+  nodePath?: string;
+  /** The updater's environment (and where Windows looks up Git Bash). Defaults
+   * to this process's own, which in the daemon already carries the `.env`. */
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * The Fastify-independent half of {@link spawnSelfUpdate} (issue #2194): the
+ * routes and `mullion-host update` share it, so both take the same lock, the
+ * same 409 and the same detached spawn.
+ */
+export async function spawnSelfUpdateCore(
+  ctx: SelfUpdateContext,
+  body: ApplyUpdateBody,
+): Promise<SpawnSelfUpdateResult> {
+  const { mullionHome, log } = ctx;
+  const env = ctx.env ?? process.env;
   if (mullionHome.trim() === "") {
     return {
       ok: false,
@@ -158,18 +212,8 @@ export async function spawnSelfUpdate(
     };
   }
 
-  // Resolved from *this* long-lived process's own cgroup (or an explicit
-  // MULLION_SERVICE_UNIT override) — self-update.sh can't do this detection
-  // itself, since it runs inside the wrapper scope/job below, not the app's
-  // own service. This is what makes the final restart target the service
-  // actually installed on this host, even if it was renamed after install
-  // (see src/services/service-unit.ts). On macOS this is the launchd LABEL
-  // rather than a systemd unit name (issue #1718).
-  const serviceUnit = resolveServiceUnit({
-    override: app.config.MULLION_SERVICE_UNIT,
-    role: app.config.MULLION_ROLE,
-  });
-  app.log.info({ serviceUnit, version }, "resolved service for self-update restart");
+  const serviceUnit = ctx.resolveServiceUnit();
+  log.info({ serviceUnit, version }, "resolved service for self-update restart");
 
   // Detached exactly like pty-manager.ts's bootstrapMaster spawns a dtach
   // master: outside this process's own service, so it survives the restart
@@ -187,12 +231,12 @@ export async function spawnSelfUpdate(
     assetUrl,
     checksumUrl,
     mullionHome,
-    process.execPath,
+    ctx.nodePath ?? process.execPath,
     serviceUnit,
   ];
 
   if (process.platform === "darwin") {
-    const launched = await launchOneShotUpdateJob(app, mullionHome, version, scriptArgs);
+    const launched = await launchOneShotUpdateJob(log, mullionHome, version, scriptArgs);
     if (!launched.ok) {
       return { ok: false, status: 500, message: launched.message };
     }
@@ -204,13 +248,13 @@ export async function spawnSelfUpdate(
     // Windows path in that spelling as it is, where a backslash is an escape.
     // The version, the URLs and the task name are not paths.
     const slashed = (p: string): string => p.replaceAll("\\", "/");
-    const launched = launchWindowsUpdater(app, mullionHome, version, [
+    const launched = launchWindowsUpdater(log, env, mullionHome, version, [
       slashed(scriptPath),
       version,
       assetUrl,
       checksumUrl,
       slashed(mullionHome),
-      slashed(toolNodePath()),
+      slashed(ctx.nodePath ?? toolNodePath()),
       serviceUnit,
     ]);
     if (!launched.ok) {
@@ -223,10 +267,10 @@ export async function spawnSelfUpdate(
   const child = spawnChild(
     "systemd-run",
     ["--user", "--scope", "--collect", "-u", wrapperUnitName, "--", ...scriptArgs],
-    { cwd: mullionHome, env: process.env, stdio: "ignore" },
+    { cwd: mullionHome, env, stdio: "ignore" },
   );
   child.on("error", (err) => {
-    app.log.error({ err, wrapperUnitName }, "failed to launch self-update.sh");
+    log.error({ err, wrapperUnitName }, "failed to launch self-update.sh");
   });
   child.unref();
 
@@ -287,14 +331,15 @@ export function openUpdateLog(logPath: string): number {
  * goes to logs/update-<version>.log: a detached process has no console.
  */
 function launchWindowsUpdater(
-  app: FastifyInstance,
+  log: UpdateLog,
+  env: NodeJS.ProcessEnv,
   mullionHome: string,
   version: string,
   scriptArgs: string[],
 ): { ok: true } | { ok: false; message: string } {
   let bash: string;
   try {
-    bash = sessionShell();
+    bash = sessionShell(env);
   } catch (err) {
     if (err instanceof NoSessionShellError) return { ok: false, message: err.message };
     throw err;
@@ -306,20 +351,20 @@ function launchWindowsUpdater(
     logFd = openUpdateLog(logPath);
   } catch (err) {
     const message = `could not open the update log at ${logPath}: ${err instanceof Error ? err.message : String(err)}`;
-    app.log.error({ err, logPath }, "failed to prepare the Windows update");
+    log.error({ err, logPath }, "failed to prepare the Windows update");
     return { ok: false, message };
   }
 
   try {
     const child = spawnChild(bash, ["-l", ...scriptArgs], {
       cwd: mullionHome,
-      env: process.env,
+      env,
       detached: true,
       windowsHide: true,
       stdio: ["ignore", logFd, logFd],
     });
     child.on("error", (err) => {
-      app.log.error({ err, bash, logPath }, "failed to launch self-update.sh");
+      log.error({ err, bash, logPath }, "failed to launch self-update.sh");
       // The caller has already been told 202, and the updater that would have
       // written the status never ran: say so there, or the UI waits on an
       // update that is not happening.
@@ -328,13 +373,13 @@ function launchWindowsUpdater(
     child.unref();
   } catch (err) {
     const message = `could not start the updater: ${err instanceof Error ? err.message : String(err)}`;
-    app.log.error({ err, bash }, "failed to launch self-update.sh");
+    log.error({ err, bash }, "failed to launch self-update.sh");
     return { ok: false, message };
   } finally {
     // The child has its own copy of the handle.
     fs.closeSync(logFd);
   }
-  app.log.info({ bash, logPath }, "launched the Windows update");
+  log.info({ bash, logPath }, "launched the Windows update");
   return { ok: true };
 }
 
@@ -352,7 +397,7 @@ function launchWindowsUpdater(
  * removes it and boots itself out when it finishes.
  */
 async function launchOneShotUpdateJob(
-  app: FastifyInstance,
+  log: UpdateLog,
   mullionHome: string,
   version: string,
   scriptArgs: string[],
@@ -365,7 +410,7 @@ async function launchOneShotUpdateJob(
     fs.writeFileSync(plistPath, renderUpdateJobPlist(label, scriptArgs, logDir), "utf8");
   } catch (err) {
     const message = `could not write the update job plist at ${plistPath}: ${err instanceof Error ? err.message : String(err)}`;
-    app.log.error({ err, plistPath }, "failed to prepare the launchd update job");
+    log.error({ err, plistPath }, "failed to prepare the launchd update job");
     return { ok: false, message };
   }
 
@@ -391,12 +436,12 @@ async function launchOneShotUpdateJob(
   const bootout = await runLaunchctl(["bootout", `${domain}/${label}`], {
     cwd: mullionHome,
     deadline,
-    app,
+    log,
   });
   if (!bootout.ok) {
     // Not fatal on its own — the bootstrap below may still succeed (the
     // label was simply not loaded) — but it is not silent either.
-    app.log.warn(
+    log.warn(
       { label, reason: bootout.message },
       "could not boot the previous launchd update job out before bootstrapping the new one",
     );
@@ -411,11 +456,11 @@ async function launchOneShotUpdateJob(
   const gone = await waitForLaunchdLabelGone(`${domain}/${label}`, {
     cwd: mullionHome,
     deadline,
-    app,
+    log,
   });
   if (!gone.ok) {
     const message = `the launchd update job's label (${label}) did not unload in time — not starting the update: ${gone.message}`;
-    app.log.error({ label, plistPath, message }, "failed to launch the launchd update job");
+    log.error({ label, plistPath, message }, "failed to launch the launchd update job");
     return { ok: false, message };
   }
 
@@ -426,14 +471,14 @@ async function launchOneShotUpdateJob(
   const result = await runLaunchctl(["bootstrap", domain, plistPath], {
     cwd: mullionHome,
     deadline,
-    app,
+    log,
   });
   if (!result.ok) {
     const message = `launchctl could not start the update job (${label}): ${result.message}`;
-    app.log.error({ label, plistPath, message }, "failed to launch the launchd update job");
+    log.error({ label, plistPath, message }, "failed to launch the launchd update job");
     return { ok: false, message };
   }
-  app.log.info({ label, plistPath }, "launched the launchd update job");
+  log.info({ label, plistPath }, "launched the launchd update job");
   return { ok: true };
 }
 
@@ -504,7 +549,7 @@ const LAUNCHCTL_PROBE_MIN_BUDGET_MS = 50;
  */
 function runLaunchctl(
   args: string[],
-  options: { cwd: string; deadline: number; app: FastifyInstance; minBudgetMs?: number },
+  options: { cwd: string; deadline: number; log: UpdateLog; minBudgetMs?: number },
 ): Promise<{ ok: true } | { ok: false; message: string; exitCode?: number }> {
   return new Promise((resolve) => {
     const remaining = Math.max(0, options.deadline - Date.now());
@@ -561,7 +606,7 @@ function runLaunchctl(
     // drained, so launchd's error text is in `output` by then.
     child.on("close", (code) => {
       const text = output.trim();
-      if (text) options.app.log.debug({ args, output: text }, "launchctl output");
+      if (text) options.log.debug({ args, output: text }, "launchctl output");
       // `code` is null when the child was killed by a signal rather than
       // exiting on its own — that is a non-zero outcome, but with no exit
       // STATUS to report, so `exitCode` stays undefined (the probe below
@@ -605,7 +650,7 @@ function runLaunchctl(
  */
 async function waitForLaunchdLabelGone(
   target: string,
-  options: { cwd: string; deadline: number; app: FastifyInstance },
+  options: { cwd: string; deadline: number; log: UpdateLog },
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   // The bootstrap that follows needs the floor, so the wait may only use
   // what is left above it.
@@ -630,7 +675,7 @@ async function waitForLaunchdLabelGone(
     const probe = await runLaunchctl(["print", target], {
       cwd: options.cwd,
       deadline: waitUntil,
-      app: options.app,
+      log: options.log,
       minBudgetMs: LAUNCHCTL_PROBE_MIN_BUDGET_MS,
     });
     // exit 0 → still registered; a non-zero exit → launchctl ran and says it

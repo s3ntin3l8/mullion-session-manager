@@ -3,6 +3,13 @@ import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { WebSocket as NodeWebSocket } from "ws";
 import { identityStatePath, loadAgentIdentity } from "../services/agent-identity.js";
+import {
+  agentStatusPath,
+  createAgentStatusPublisher,
+  isVersionString,
+  primaryOriginOf,
+} from "../services/agent-status-file.js";
+import { appVersion } from "../services/app-version.js";
 import { createMuxConnection, type MuxConnection } from "../services/ssh-agent-mux.js";
 import { serveChannel, type AgentStreamHandlers } from "../services/agent-channel-streams.js";
 import { acceptControlRelayConnection } from "./control-relay.js";
@@ -154,6 +161,30 @@ export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
   })();
   const statePath = identityStatePath(app.config.SESSIONS_DIR);
 
+  // Issue #2194 — publish the channel state to a file next to the identity, so
+  // `mullion-host status` (and the desktop tray through it) can read it. The
+  // primary's version comes from its `ready` frame when it sends one.
+  let primaryVersion: string | null = null;
+  let loggedPublishError = false;
+  const publisher = createAgentStatusPublisher({
+    filePath: agentStatusPath(app.config.SESSIONS_DIR),
+    version: appVersion,
+    primaryOrigin: primaryOriginOf(app.config.MULLION_PRIMARY_URL),
+    onError: (err) => {
+      if (loggedPublishError) return;
+      loggedPublishError = true;
+      app.log.warn({ err }, "[agent-channel] could not write agent-status.json");
+    },
+  });
+  const publish = (): void =>
+    publisher.publish({
+      state: status.state,
+      hostId: status.hostId,
+      connectedAt: status.connectedAt,
+      lastError: status.lastError,
+      primaryVersion,
+    });
+
   let stopped = false;
   let attempt = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -172,6 +203,7 @@ export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
     status.lastError = error;
     status.connectedAt = null;
     status.carriedOperations = [];
+    publish();
     schedule(delayMs);
   }
 
@@ -190,6 +222,7 @@ export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
     }
     status.hostId = identity.hostId;
     status.state = "connecting";
+    publish();
     const ws = new NodeWebSocket(channelUrl, {
       handshakeTimeout: AGENT_CHANNEL_HANDSHAKE_TIMEOUT_MS,
       maxPayload: 4 * 1024 * 1024,
@@ -264,6 +297,10 @@ export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
         status.connectedAt = Date.now();
         // Report what the primary says it carries over this channel.
         status.carriedOperations = frame.carriedOperations ?? [];
+        // Optional: an older primary omits it. Shape-checked, since it is
+        // persisted and shown.
+        primaryVersion = isVersionString(frame.primaryVersion) ? frame.primaryVersion : null;
+        publish();
         // We dialed, so we are the "odd" side (the primary accepts as "even").
         mux = createMuxConnection(ws, {
           channelIdParity: "odd",
@@ -295,6 +332,7 @@ export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
     ws.once("error", (err) => {
       // 'close' follows; remember why for status.
       status.lastError = err.message;
+      publish();
       finish(err.message);
     });
     // A primary that accepts the socket but never replies.
@@ -314,6 +352,9 @@ export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
     mux?.close();
     socket?.terminate();
     status.state = "idle";
+    status.connectedAt = null;
+    publish();
+    publisher.flush();
   });
 });
 

@@ -55,6 +55,18 @@ describeOnLinux("deploy/install.sh", () => {
       expect(fs.realpathSync(path.join(fakeHome, ".local", "bin", "mullion"))).toBe(
         fs.realpathSync(path.join(mullionHome, "releases", "9.9.9", "dist", "cli", "mullion.mjs")),
       );
+      // Issue #2194 — install.json on Linux too, written atomically (no temp left).
+      expect(JSON.parse(fs.readFileSync(path.join(mullionHome, "install.json"), "utf8"))).toEqual({
+        role: "primary",
+        version: "9.9.9",
+        home: homeReal,
+        envFile: `${homeReal}/.env`,
+        logFile: `${homeReal}/logs/mullion.log`,
+        service: "mullion.service",
+        node: path.join(binDir, "node"),
+        hostCli: [path.join(binDir, "node"), `${homeReal}/current/dist/cli/host.mjs`],
+      });
+      expect(fs.existsSync(path.join(mullionHome, "install.json.tmp"))).toBe(false);
     });
 
     it("substitutes every CHANGEME placeholder in the generated agent unit", async () => {

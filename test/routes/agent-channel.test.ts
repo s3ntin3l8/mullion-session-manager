@@ -16,6 +16,7 @@ import {
 import { overrideCredentialRecheckForTests } from "../../src/routes/agent-channel.js";
 import { isChannelHostBound } from "../../src/services/agent-channel-tunnel.js";
 import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
+import { appVersion } from "../../src/services/app-version.js";
 import { AgentChannelCloseCode } from "../../src/shared/agent-channel.js";
 
 const tmpDb = path.join(os.tmpdir(), `agent-channel-test-${process.pid}.db`);
@@ -26,6 +27,7 @@ interface Reply {
   code?: string;
   carriedOperations?: string[];
   negotiatedOperations?: string[];
+  primaryVersion?: string;
 }
 
 const open: NodeWebSocket[] = [];
@@ -104,6 +106,8 @@ describe("GET /ws/agent-channel (#2450)", () => {
     // Request/response operations ride the channel once both ends negotiate it.
     expect(r.carriedOperations).toEqual(["channel-requests", "channel-streams"]);
     expect(r.negotiatedOperations).toContain("sessions");
+    // #2194: the agent persists it for `mullion-host status`'s update target.
+    expect(r.primaryVersion).toBe(appVersion);
     expect(app.agentChannels.get(id.hostId)?.hostId).toBe(id.hostId);
   });
 

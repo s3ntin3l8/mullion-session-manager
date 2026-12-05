@@ -353,6 +353,46 @@ if [ -f "$CURRENT_LINK/dist/cli/mullion.mjs" ]; then
     ln -s "$CURRENT_LINK/dist/cli/mullion.mjs" ~/.local/bin/mullion
   fi
 fi
+# install.json (issue #2194): how the desktop tray and `mullion-host` find this
+# install. Its version follows the release `current` now points at; an install
+# set up before every platform got the file gets one here. Best-effort and
+# atomic (temp file + rename): a reader never sees half of it, and a failure
+# here must not fail an update that has already switched releases.
+MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_VERSION="$VERSION" MULLION_JSON_SERVICE="$UNIT_NAME" \
+  MULLION_JSON_NODE="$NODE_EXEC_PATH" "$NODE_EXEC_PATH" -e '
+    const fs = require("fs");
+    const e = process.env;
+    const home = e.MULLION_JSON_HOME;
+    const file = home + "/install.json";
+    let info = null;
+    try { info = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+    if (!info || typeof info !== "object") {
+      let role = "primary";
+      try {
+        const env = require("util").parseEnv(fs.readFileSync(home + "/.env", "utf8"));
+        if (env.MULLION_ROLE === "agent") role = "agent";
+      } catch {}
+      info = {
+        role,
+        home,
+        envFile: home + "/.env",
+        logFile: home + "/logs/mullion.log",
+        service: e.MULLION_JSON_SERVICE,
+        node: e.MULLION_JSON_NODE,
+        hostCli: [e.MULLION_JSON_NODE, home + "/current/dist/cli/host.mjs"],
+      };
+    }
+    info.version = e.MULLION_JSON_VERSION;
+    // A file from before every platform had one (Windows only, without these
+    // two) gains them here, since routine updates never re-run install.sh.
+    if (!info.service) info.service = info.taskName || e.MULLION_JSON_SERVICE;
+    if (!Array.isArray(info.hostCli)) {
+      info.hostCli = [info.node || e.MULLION_JSON_NODE, home + "/current/dist/cli/host.mjs"];
+    }
+    fs.writeFileSync(file + ".tmp", JSON.stringify(info, null, 2) + "\n");
+    fs.renameSync(file + ".tmp", file);
+  ' || echo "WARNING: could not update $MULLION_HOME/install.json" >&2
+
 # Sessions survive: dtach masters run in their own transient systemd --user
 # scopes (pty-manager.ts's bootstrapMaster), outside this unit's cgroup, so
 # KillMode=control-group only stops the app process itself. The DB migrates

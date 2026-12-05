@@ -6,7 +6,8 @@
   "license": "AGPL-3.0-or-later",
   "main": "dist/server.js",
   "bin": {
-    "mullion": "dist/cli/mullion.mjs"
+    "mullion": "dist/cli/mullion.mjs",
+    "mullion-host": "dist/cli/host.mjs"
   },
   "engines": {
     "node": ">=26"

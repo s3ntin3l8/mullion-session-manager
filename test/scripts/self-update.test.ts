@@ -504,6 +504,33 @@ exec /bin/rm "$@"
       "--user daemon-reload",
       "--user restart fake-mullion.service",
     ]);
+    // Issue #2194 — an install without install.json gets one, at the new version.
+    expect(
+      JSON.parse(fs.readFileSync(path.join(mullionHome, "install.json"), "utf8")),
+    ).toMatchObject({
+      role: "primary",
+      version: "9.9.9",
+      service: "fake-mullion.service",
+      hostCli: [expect.any(String), `${mullionHome}/current/dist/cli/host.mjs`],
+    });
+  });
+
+  it("keeps an existing install.json, moves its version and fills in service and hostCli", async () => {
+    const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
+    // The shape a Windows install written before #2194 has.
+    const info = { role: "agent", version: "1.0.0", taskName: "Mullion-agent", node: "/n" };
+    fs.writeFileSync(path.join(mullionHome, "install.json"), JSON.stringify(info));
+    await runScript({
+      version: "9.9.9",
+      assetUrl: `file://${tarballPath}`,
+      checksumUrl: `file://${checksumPath}`,
+    });
+    expect(JSON.parse(fs.readFileSync(path.join(mullionHome, "install.json"), "utf8"))).toEqual({
+      ...info,
+      version: "9.9.9",
+      service: "Mullion-agent",
+      hostCli: ["/n", `${mullionHome}/current/dist/cli/host.mjs`],
+    });
   });
 
   // The darwin branch of fail(): a failed update must not leave its launchd

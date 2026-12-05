@@ -1054,9 +1054,12 @@ re-registers the task and moves `current` to the newest release.
   or administrator rights; Git Bash's `ln -s` would silently make a copy);
 - `logs/mullion.log`, rotated at 10 MiB to `mullion.log.1`: a scheduled task
   has no console, so this is where the server's output goes;
-- `install.json`, which says which role, version, task, `.env` and log this is
-  — for a program (a tray app, a script) that needs to find the install
-  without knowing the layout. It points at the `.env`; it carries none of it;
+- `install.json`, which says which role, version, task (`taskName`, and
+  `service` as on every platform), `.env` and log this is, and how to run
+  `mullion-host` (`hostCli`) — for a program (a tray app, a script) that needs
+  to find the install without knowing the layout. It points at the `.env`; it
+  carries none of it. macOS and Linux installs get the same file (issue
+  #2194; see "Machine-level commands (`mullion-host`)");
 - a `mullion` launcher script in `~/bin`, which Git Bash's login shell puts on
   `PATH` — so a session finds it (`~/.local/bin`, where the other platforms
   link the CLI, is not on Git Bash's `PATH`);
@@ -1459,6 +1462,118 @@ primary logs once at startup how many such hosts there are. Use **Re-pair** in
 the host row menu and redeem the host-bound code on the agent (`install.sh`
 with `MULLION_AGENT_PAIRING_CODE_STDIN=1`). See
 [`docs/multi-host.md`](../docs/multi-host.md#upgrading-hosts-that-need-re-pair).
+
+## Machine-level commands (`mullion-host`)
+
+`mullion-host` (issue #2194) is the command a program on the machine itself
+(the desktop tray, a script) runs to see and act on the local install. It
+needs no session: it is not the `mullion` CLI, which talks to a running
+server on behalf of a hosted session. It finds the install from its own
+location (`<home>/releases/<v>/dist/cli/host.mjs`), or from `--home DIR`.
+`install.json` names the exact command as `hostCli`, an argv array: the
+install's own node, then `<home>/current/dist/cli/host.mjs`.
+
+| Command                                                                                              | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mullion-host status [--json]`                                                                       | Reports the install: role, version, service, whether it runs (`GET /ready` on the configured `HOST`/`PORT`, loopback for a wildcard), sessions, pairing, the agent's channel, the dashboard URL and any available update. Exits 0 even when nothing is running: state is data, not an error.                                                                                                                                                                                                                                                                                                  |
+| `mullion-host pair <primary-url> [--name N] [--advertise-url URL] [--force] [--no-restart] [--json]` | Pairs this agent with the primary at `<primary-url>`: an http(s) base URL with no credentials, query or fragment (a path prefix is kept, as `install.sh`'s `MULLION_AGENT_PRIMARY_URL` allows). It reads the code from the **first line of stdin** only, and refuses a code given as an argument without echoing it. It redeems the code (reusing `pairing-request.json`, so a retry converges on the same host), points `MULLION_PRIMARY_URL` in the `.env` at the primary if it named another one, then restarts the service. An already-paired agent is refused unless `--force` is given. |
+| `mullion-host update [--json]`                                                                       | Starts updating to `status`'s `update.targetVersion`. It uses the same self-update path, lock and phases as the dashboard's **Update**. An agent follows its primary's version; a primary follows GitHub's latest release. It refuses when there is no target, or the target is the installed version.                                                                                                                                                                                                                                                                                        |
+
+`deploy/install.sh`'s pairing step runs `mullion-host pair … --force
+--no-restart`. It decides "already paired" itself, with
+`MULLION_AGENT_PAIRING_FORCE`, and starts the service later. A failed pair
+still ends the installer with exit 6 behind
+`error: pairing failed: <reason>`, where `<reason>` is `mullion-host`'s own
+last stderr line (issue #3854).
+
+**`MULLION_AGENT_PRIMARY_URL` is stricter than before.** Through
+`mullion-host pair`, a URL with a query string (`?…`) or a fragment (`#…`) is
+refused (exit 6 from `install.sh`), as is one carrying credentials
+(`user:pass@`). A path prefix and a trailing `/` are still fine.
+
+**Forks: set `MULLION_UPDATE_REPO` on agents too.** An agent updates to its
+primary's version, but it looks that release up in its **own**
+`MULLION_UPDATE_REPO`, from its own `.env`. On an install that publishes
+releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
+`mullion-host update` resolves the version in the upstream repository.
+
+**`status --json`** prints one object:
+
+```json
+{
+  "schemaVersion": 1,
+  "installed": true,
+  "role": "agent",
+  "version": "1.2.3",
+  "home": "/Users/me/opt/mullion",
+  "service": "com.mullion.agent",
+  "running": true,
+  "sessions": { "alive": 2, "tracked": 3 },
+  "paired": true,
+  "channel": {
+    "state": "ready",
+    "primaryOrigin": "https://mullion.example.com",
+    "connectedAt": 1767225600000,
+    "lastError": null,
+    "updatedAt": 1767225600000
+  },
+  "dashboardUrl": "https://mullion.example.com",
+  "update": { "available": true, "targetVersion": "1.3.0" },
+  "updatePhase": "idle"
+}
+```
+
+- `sessions` is null unless `/ready` answered 200.
+- `paired` means the identity file is present and well-formed. It is always
+  `false` on a primary, and its content is never printed.
+- `channel` (agent only) comes from `agent-status.json`, which the daemon
+  writes next to its identity in `SESSIONS_DIR`. It holds the channel state,
+  the primary's origin and the primary's version, never a credential. It is
+  null when the service is not running, because a stopped daemon leaves its
+  last state behind. `channel.state` is one of `idle`, `connecting`, `ready`,
+  `backoff`, `rejected` or `superseded`.
+- `dashboardUrl` is the primary's origin on an agent. On a primary it is
+  `MULLION_PUBLIC_URL`, or `http://localhost:<PORT>`.
+- `update` is null when no target is known. On an agent, the target is the
+  primary's version from its handshake; a primary from before #2194 does not
+  send one. On a primary, the latest release is cached in
+  `data/update-check.json` for an hour (a failure for five minutes), and
+  `status` never waits more than about 2 s for GitHub.
+- `updatePhase` is the phase in `.update-status.json` (`idle` when no update
+  has run).
+
+**`pair --json` and `update --json`.** Every line carries `schemaVersion`.
+`pair` prints one object per step, in the installers' shape
+(`{"schemaVersion":1,"step":"pair|env|restart","status":"start|ok|skip|log|fail","detail":"…"}`),
+and ends with `{"step":"done","status":"ok|fail","exitCode":N}`, plus
+`hostId` once pairing has succeeded. `update` prints one object:
+`{"status":"started","exitCode":0,"version":"1.3.0","phase":"downloading"}`,
+or `{"status":"fail","exitCode":N,"error":"…"}`.
+
+**Exit codes:**
+
+| Code | Meaning                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------- |
+| 0    | OK (for `status`, also "installed but not running" and "not installed")                                       |
+| 1    | Unexpected error                                                                                              |
+| 2    | Bad arguments (including a pairing code on the command line, or a bad primary URL)                            |
+| 3    | Not installed (`pair`, `update`)                                                                              |
+| 4    | `pair`: already paired, and `--force` was not given                                                           |
+| 5    | `pair`: the code is invalid, expired or already used (HTTP 400/401)                                           |
+| 6    | `pair`: rate-limited (HTTP 429); retry later                                                                  |
+| 7    | `pair`: the primary is unreachable, timed out or failed (5xx)                                                 |
+| 8    | `pair`: a login gateway answered (3xx); use the primary's direct address                                      |
+| 9    | `pair`: paired, but the service restart failed — do not retry `pair` (the code is spent); restart the service |
+| 10   | `pair`: this install is a primary                                                                             |
+| 11   | `update`: no update target, or already on it                                                                  |
+| 12   | `update`: an update is already in progress (the routes' 409)                                                  |
+| 13   | `update`: the target release could not be resolved, or has no asset                                           |
+| 14   | `update`: the update could not be started                                                                     |
+
+**`schemaVersion` policy.** An added field does not bump it, so a reader
+ignores fields it does not know. Removing or renaming a field, or changing
+what one means, bumps it. The tray treats a version it does not know as
+"update Mullion to use this".
 
 ## What still needs a real, live check
 

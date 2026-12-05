@@ -19,8 +19,11 @@ types live in `src/shared/agent-channel.ts`.
 1. The agent opens the WebSocket and sends, within 10 s, one JSON text frame:
    `{"type":"auth","hostId","credential","protocol":{protocolVersion,operations,launchOptions}}`.
    `protocol` is exactly what the agent serves on `GET /internal/protocol`.
-2. The primary replies `{"type":"ready","hostId","protocolVersion","negotiatedOperations","carriedOperations"}`
+2. The primary replies `{"type":"ready","hostId","protocolVersion","negotiatedOperations","carriedOperations","primaryVersion"?}`
    or `{"type":"error","code","message"}` and closes.
+   - `primaryVersion` (optional, #2194): the primary's release version. Older
+     primaries omit it. The agent records it in `agent-status.json` as the
+     version it updates to (`mullion-host status` / `update`).
    - `negotiatedOperations`: operations both ends know (support, not use).
    - `carriedOperations`: operations actually carried by this channel.
      `channel-requests` and/or `channel-streams` for each one both ends

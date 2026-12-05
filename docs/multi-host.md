@@ -261,7 +261,12 @@ else — never a durable credential or the enrollment secret, and the code is
 never logged. A link with another scheme or action, a non-http(s) `url`, a
 `url` carrying userinfo (`user:pass@`), a code that is not 64 lowercase hex
 characters, or any extra parameter is invalid and the Helper must refuse it;
-a valid `url` is reduced to its origin. `parsePairingLink`
+a valid `url` is reduced to its origin. A primary served under a path prefix
+therefore keeps it only where the agent already knows it: `mullion-host pair`
+given the bare origin, while the `.env`'s `MULLION_PRIMARY_URL` names that
+origin with a prefix, redeems against that prefixed base URL and leaves the
+`.env` as it is; a fresh install takes the full base URL as
+`MULLION_AGENT_PRIMARY_URL`. `parsePairingLink`
 (`src/shared/pairing-link.ts`) is the reference for the Helper's own parser
 (the dashboard only builds, displays and copies the link). The `url` is the
 primary's `MULLION_PUBLIC_URL` when set (see `deploy/README.md`), otherwise
@@ -320,9 +325,13 @@ A `baseUrl` an older Helper still sends is accepted and ignored: a host
 stores no address (issue #3619).
 
 `200` returns `host_id`, `session_id`, `expires_at` and
-`machine_credential`, exactly as `/api/internal/register` does; the Helper
-persists `{host_id, machine_credential}` and from then on registers with
-those (`machineCredential` + `hostId`), never the code. Every failure —
+`machine_credential`, exactly as `/api/internal/register` does. Whoever
+redeems the code is the agent daemon's own install, never the Helper: the
+Helper hands the code on stdin to `mullion-host pair` (or to the installer),
+which persists `{hostId, machineCredential}` in the daemon's
+`agent-identity.json`. The daemon owns that credential from then on — it
+registers with it and rotates it — and the Helper never holds it (issue
+#2194; see deploy/README.md, "Machine-level commands (`mullion-host`)"). Every failure —
 unknown, malformed, expired, cancelled or replayed code — is the same `401`,
 so the response does not say which. `400` is a malformed body.
 

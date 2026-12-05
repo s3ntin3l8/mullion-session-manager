@@ -424,6 +424,45 @@ fs.writeFileSync(
     });
   });
 
+  // Issue #2194 — a release that ships `mullion-host` pairs through it: the
+  // code on stdin, --force (this script already decided) and --no-restart (the
+  // service is started further down), never the code in argv.
+  it("pairs through mullion-host when the release ships it", async () => {
+    const pairingCode = "ab".repeat(32); // pragma: allowlist secret
+    const home = freshHome();
+    const cli = path.join(home, "releases", "9.9.9", "dist", "cli", "host.mjs");
+    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    fs.writeFileSync(
+      cli,
+      `import fs from "node:fs";
+import path from "node:path";
+const stdin = fs.readFileSync(0, "utf8");
+fs.writeFileSync(path.join(path.dirname(process.argv[1]), "call.json"), JSON.stringify({ argv: process.argv.slice(2), stdin }));
+const sessions = path.join(process.argv[process.argv.indexOf("--home") + 1], "data", "sessions");
+fs.mkdirSync(sessions, { recursive: true });
+fs.writeFileSync(path.join(sessions, "agent-identity.json"), JSON.stringify({ hostId: "via-cli", machineCredential: "cd".repeat(32) }));
+`,
+    );
+    await run(home, { ...ansibleEnv, MULLION_AGENT_PAIRING_CODE_STDIN: "1" }, `${pairingCode}\n`);
+    const call = JSON.parse(fs.readFileSync(path.join(path.dirname(cli), "call.json"), "utf8"));
+    expect(call.argv).toEqual([
+      "pair",
+      "https://primary.example.com",
+      "--home",
+      fs.realpathSync(home),
+      "--force",
+      "--no-restart",
+      "--name",
+      "agent-1",
+    ]);
+    expect(call.stdin).toBe(`${pairingCode}\n`);
+    expect(JSON.parse(fs.readFileSync(identityFile(home), "utf8")).hostId).toBe("via-cli");
+    expect(JSON.parse(fs.readFileSync(path.join(home, "install.json"), "utf8"))).toMatchObject({
+      role: "agent",
+      service: "mullion-agent.service",
+    });
+  });
+
   it("refuses an empty stdin pairing code instead of writing a credential-less .env", async () => {
     const home = freshHome();
     await expect(
@@ -1051,6 +1090,58 @@ const arg = (name) => {
       expect(failure?.code).toBe(6);
       expect(failure?.stderr).toContain("error: pairing failed: pairing failed with HTTP 401");
       expect(`${failure?.stdout}${failure?.stderr}`).not.toContain(PAIR_CODE);
+    } finally {
+      await primary.close();
+    }
+  });
+
+  // Issue #2194 — with the REAL `mullion-host pair` (its TypeScript source,
+  // loaded through tsx) as the release's helper, a refused code and a refused
+  // URL each end in exit 6 behind a reason line that is the command's own
+  // message — not usage text, and not a "==> " progress line.
+  function writeRealHostCli(home: string) {
+    const repo = fileURLToPath(new URL("../..", import.meta.url));
+    const cli = path.join(home, "releases", "9.9.9", "dist", "cli", "host.mjs");
+    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    fs.writeFileSync(
+      cli,
+      `const { register } = await import(${JSON.stringify(path.join(repo, "node_modules/tsx/dist/esm/api/index.mjs"))});
+register();
+const { main } = await import(${JSON.stringify(path.join(repo, "src/host-cli/main.ts"))});
+process.exitCode = await main(process.argv.slice(2), { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr });
+`,
+    );
+  }
+
+  it("exits 6 with mullion-host's own reason when pairing through it fails", async () => {
+    const home = freshHome();
+    writeRealHostCli(home);
+    const primary = await startFakePrimary();
+    try {
+      const failRun = (url: string, extra: Record<string, string> = {}) =>
+        run(home, pairingRun(url, extra), `${PAIR_CODE}\n`).then(
+          () => null,
+          (err: { code?: number; stdout?: string; stderr?: string }) => err,
+        );
+      await run(home, pairingRun(primary.url), `${PAIR_CODE}\n`);
+      expect(primary.pairRequests).toHaveLength(1);
+
+      // The code is spent now: the primary answers 401.
+      const refused = await failRun(primary.url, { MULLION_AGENT_PAIRING_FORCE: "1" });
+      expect(refused?.code).toBe(6);
+      expect(refused?.stderr).toContain(
+        "error: pairing failed: Pairing failed: the pairing code is invalid, expired, or already used (HTTP 401)",
+      );
+      expect(`${refused?.stdout}${refused?.stderr}`).not.toContain(PAIR_CODE);
+
+      // A query string is refused before anything is sent.
+      const badUrl = await failRun(`${primary.url}/?x=1`, { MULLION_AGENT_PAIRING_FORCE: "1" });
+      expect(badUrl?.code).toBe(6);
+      expect(badUrl?.stderr).toMatch(
+        /error: pairing failed: the primary must be an http\(s\) URL .*no credentials, query or fragment$/m,
+      );
+      expect(badUrl?.stderr).not.toMatch(/Usage: mullion-host/);
+      expect(primary.pairRequests).toHaveLength(2);
     } finally {
       await primary.close();
     }

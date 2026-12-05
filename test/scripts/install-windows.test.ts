@@ -164,8 +164,10 @@ if [ "$1" = "-s" ]; then echo MINGW64_NT-10.0-26200; else echo Windows; fi
         home: homeReal,
         envFile: `${homeReal}/.env`,
         logFile: `${homeReal}/logs/mullion.log`,
+        service: "Mullion-agent",
         taskName: "Mullion-agent",
         node: path.join(binDir, "node"),
+        hostCli: [path.join(binDir, "node"), `${homeReal}/current/dist/cli/host.mjs`],
       });
       // It points at the .env; it must not carry what is in it.
       expect(JSON.stringify(info)).not.toMatch(/TOKEN|SECRET/i);
