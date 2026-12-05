@@ -118,6 +118,12 @@ describe("GET /internal/git-worktree/tip-state (#2135)", () => {
     ["an option-shaped branch", () => `cwd=${encodeURIComponent(cwd)}&branch=--output%3Dx`],
     ["an option-shaped base", () => `cwd=${encodeURIComponent(cwd)}&branch=main&base=--output%3Dx`],
     ["revision syntax in the base", () => `cwd=${encodeURIComponent(cwd)}&branch=main&base=HEAD~1`],
+    ["HEAD as the base", () => `cwd=${encodeURIComponent(cwd)}&branch=main&base=HEAD`],
+    ["@ as the base", () => `cwd=${encodeURIComponent(cwd)}&branch=main&base=%40`],
+    [
+      "a reflog position as the base",
+      () => `cwd=${encodeURIComponent(cwd)}&branch=main&base=%40%7B0%7D`,
+    ],
   ])("rejects %s with a 400", async (_label, query) => {
     expect((await tipState(query())).statusCode).toBe(400);
   });

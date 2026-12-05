@@ -99,7 +99,7 @@ async function checkedOutElsewhere(cwd: string, branch: string): Promise<string 
 /** A ref NAME, not revision syntax: on top of isPlainBranchName, no reflog
  * (`@{…}`) or peel (`^{…}`) braces, and no bare `@`/`HEAD`, which name a
  * position rather than a branch. Each value is still a single argv entry. */
-function isRefName(name: string): boolean {
+export function isRefName(name: string): boolean {
   return isPlainBranchName(name) && !/[{}]/.test(name) && name !== "@" && name !== "HEAD";
 }
 
