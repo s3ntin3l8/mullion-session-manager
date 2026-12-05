@@ -19,6 +19,11 @@ export const ExitCode = {
   UpdateInProgress: 12,
   ReleaseLookupFailed: 13,
   UpdateFailed: 14,
+  // agent configure (issue #3855)
+  PrimaryChangeRefused: 15,
+  // wrapper refresh (issue #3855)
+  WrapperNotActive: 16,
+  WrapperBuildFailed: 17,
 } as const;
 
 export type ExitCodeValue = (typeof ExitCode)[keyof typeof ExitCode];

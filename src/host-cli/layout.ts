@@ -24,6 +24,13 @@ export interface InstallJson {
   taskName?: string;
   node?: string;
   hostCli?: string[];
+  /** macOS only (issue #3784): the "Mullion Server.app" wrapper. */
+  macosAppWrapper?: {
+    path?: string;
+    state?: string;
+    nodeSource?: string | null;
+    nodeSha256?: string | null;
+  };
 }
 
 export interface InstallLayout {
@@ -156,20 +163,30 @@ export function isInstalled(home: string | null): home is string {
  * rename, so the tray never sees a partial file.
  */
 export async function setEnvValue(envFile: string, key: string, value: string): Promise<void> {
+  await setEnvValues(envFile, { [key]: value });
+}
+
+/** `setEnvValue` for several keys at once: one read, one atomic write. */
+export async function setEnvValues(envFile: string, values: Record<string, string>): Promise<void> {
   const raw = fs.readFileSync(envFile, "utf8");
   const lines = raw.split(/\r?\n/);
   if (lines.at(-1) === "") lines.pop();
   const out: string[] = [];
-  let replaced = false;
-  const matcher = new RegExp(`^\\s*(export\\s+)?${key}\\s*=`);
+  const replaced = new Set<string>();
+  const keys = Object.keys(values);
+  const matchers = keys.map((key) => ({
+    key,
+    re: new RegExp(`^\\s*(export\\s+)?${key}\\s*=`),
+  }));
   for (const line of lines) {
-    if (matcher.test(line)) {
-      if (!replaced) out.push(`${key}=${value}`);
-      replaced = true;
+    const hit = matchers.find((m) => m.re.test(line));
+    if (!hit) {
+      out.push(line);
       continue;
     }
-    out.push(line);
+    if (!replaced.has(hit.key)) out.push(`${hit.key}=${values[hit.key]}`);
+    replaced.add(hit.key);
   }
-  if (!replaced) out.push(`${key}=${value}`);
+  for (const key of keys) if (!replaced.has(key)) out.push(`${key}=${values[key]}`);
   await savePrivateFileAtomic(envFile, `${out.join("\n")}\n`);
 }
