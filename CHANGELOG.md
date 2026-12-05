@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.75](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.74...v0.3.75) (2026-12-05)
+
+
+### Features
+
+* **deploy:** link the desktop tray's stable installers from releases and the Add-host card ([#3864](https://github.com/s3ntin3l8/mullion-session-manager/issues/3864)) ([21ea741](https://github.com/s3ntin3l8/mullion-session-manager/commit/21ea7418bb92a559db3fd17c56f70e2aed1f2eeb))
+* **hosts:** mullion-host agent configure and macOS wrapper passthrough ([#3871](https://github.com/s3ntin3l8/mullion-session-manager/issues/3871)) ([f9e2337](https://github.com/s3ntin3l8/mullion-session-manager/commit/f9e23375ad38c739752003fd5e60b87ebcac8550))
+* **hosts:** report update-status staleness in mullion-host status --json ([#3870](https://github.com/s3ntin3l8/mullion-session-manager/issues/3870)) ([ad926c9](https://github.com/s3ntin3l8/mullion-session-manager/commit/ad926c9e0daf32c9c37041f5ab4dc929d37a054e)), closes [#3865](https://github.com/s3ntin3l8/mullion-session-manager/issues/3865)
+* **macos:** run the launchd server from a signed Mullion Server.app wrapper ([#3866](https://github.com/s3ntin3l8/mullion-session-manager/issues/3866)) ([8d565a9](https://github.com/s3ntin3l8/mullion-session-manager/commit/8d565a95719fc77280de3d90f890a2a0e03b5c3c))
+
+
+### Bug Fixes
+
+* **browser:** isolate the browser data directory in every test suite ([#3869](https://github.com/s3ntin3l8/mullion-session-manager/issues/3869)) ([e33475e](https://github.com/s3ntin3l8/mullion-session-manager/commit/e33475e88f98426c067a78bbe477c5c9292f09e4))
+* **projects:** close the duplicate-merge confirm when a re-read drops the pair, and refresh the row counts ([#3868](https://github.com/s3ntin3l8/mullion-session-manager/issues/3868)) ([3eaeeac](https://github.com/s3ntin3l8/mullion-session-manager/commit/3eaeeaca5bd7fd8657dad2cb13c05eb71e33586b))
+
 ## [0.3.74](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.73...v0.3.74) (2026-12-05)
 
 
