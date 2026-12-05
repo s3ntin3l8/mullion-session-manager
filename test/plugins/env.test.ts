@@ -2,24 +2,26 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Fastify from "fastify";
 import { buildApp } from "../../src/app.js";
-import { loadDotenvOverrides, setDotenvPathForTests } from "../../src/plugins/env.js";
+import { envPlugin, loadDotenvOverrides, setDotenvPathForTests } from "../../src/plugins/env.js";
 
 describe("env plugin", () => {
   // Load-bearing: PORT/LOG_LEVEL are set by "respects environment variable
   // overrides" below and must be cleared before the next test in this file
-  // runs. DATABASE_URL restores the per-file value test/setup.ts assigns
-  // (which "loads with default values" clears to assert the schema default).
+  // runs. Restore the per-file DATABASE_URL, BROWSER_DATA_DIR and SESSIONS_DIR
+  // from test/setup.ts after the tests that exercise their schema defaults.
   // DB_ENCRYPTION_KEY/CORS_ORIGIN/RATE_LIMIT_* are backstops only — no test
   // in this file currently sets them via process.env, since test/setup.ts's
   // global reset already keeps them clean per file; kept here in case a
-  // future test in this file does. BROWSER_DATA_DIR goes back to its per-file
-  // value: global-setup.ts fails the run if the default is ever used.
+  // future test in this file does.
+  const databaseUrl = process.env.DATABASE_URL;
   const browserDataDir = process.env.BROWSER_DATA_DIR;
+  const sessionsDir = process.env.SESSIONS_DIR;
   afterEach(async () => {
     delete process.env.PORT;
     delete process.env.LOG_LEVEL;
-    delete process.env.DATABASE_URL;
+    process.env.DATABASE_URL = databaseUrl;
     delete process.env.DB_ENCRYPTION_KEY;
     delete process.env.CORS_ORIGIN;
     delete process.env.RATE_LIMIT_MAX;
@@ -28,17 +30,16 @@ describe("env plugin", () => {
     delete process.env.BROWSER_MAX_INSTANCES;
     delete process.env.BROWSER_FRAMERATE;
     process.env.BROWSER_DATA_DIR = browserDataDir;
+    process.env.SESSIONS_DIR = sessionsDir;
   });
 
   it("loads with default values (NODE_ENV may be set by test runner)", async () => {
-    // Clear the per-file DATABASE_URL injected by test/setup.ts to assert the
-    // schema default is applied. No other var needs the same treatment here:
-    // test/setup.ts now clears every other schema-defined config var once per
-    // test file too, so a developer's shell (PORT, DB_ENCRYPTION_KEY,
-    // PREVIEW_BASE_HOST, ...) never leaks into app.config in the first place.
+    // Load only the env plugin so app.config gets the schema defaults without
+    // opening the checkout's database or initializing its browser data dir.
     delete process.env.DATABASE_URL;
     delete process.env.BROWSER_DATA_DIR;
-    const app = await buildApp();
+    const app = Fastify();
+    await app.register(envPlugin);
     expect(app.config.PORT).toBe(3000);
     expect(app.config.HOST).toBe("127.0.0.1");
     expect(app.config.LOG_LEVEL).toBe("info");
@@ -147,13 +148,14 @@ describe("env plugin", () => {
   it.each(["", "   "])(
     "normalizes blank SESSIONS_DIR=%j to the schema default",
     async (blankValue) => {
+      // Exercise env normalization without initializing the checkout's sessions directory.
       process.env.SESSIONS_DIR = blankValue;
+      const app = Fastify();
       try {
-        const app = await buildApp();
+        await app.register(envPlugin);
         expect(app.config.SESSIONS_DIR).toBe("./data/sessions");
-        await app.close();
       } finally {
-        delete process.env.SESSIONS_DIR;
+        await app.close();
       }
     },
   );

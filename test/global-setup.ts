@@ -32,10 +32,22 @@ import {
 } from "./helpers/scope-guard.js";
 
 const ROOT = path.resolve(__dirname, "..");
+const REAL_DATA_DIR = path.join(ROOT, "data");
+// The schema default of DATABASE_URL and SQLite's WAL sidecars.
+const REAL_DB_FILES = ["app.db", "app.db-wal", "app.db-shm"];
 // The schema default of BROWSER_DATA_DIR. test/setup.ts gives every file its
 // own; a suite that reaches this one shares it with every other suite, and
 // BrowserManager sweeps a project's downloads there by id on launch and close.
-const REAL_BROWSER_DATA_DIR = path.join(ROOT, "data", "browsers");
+const REAL_BROWSER_DATA_DIR = path.join(REAL_DATA_DIR, "browsers");
+
+function snapshotPaths(dir: string, paths: string[]): string[] {
+  return paths
+    .flatMap((p) => {
+      const st = fs.lstatSync(path.join(dir, p), { throwIfNoEntry: false });
+      return st ? [`${p} (${st.size}b, mtime ${st.mtimeMs})`] : [];
+    })
+    .sort();
+}
 
 /**
  * `dir` itself and every path under it with its size and mtime, sorted, so a
@@ -43,19 +55,14 @@ const REAL_BROWSER_DATA_DIR = path.join(ROOT, "data", "browsers");
  */
 function listTree(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
-  const paths = [".", ...(fs.readdirSync(dir, { recursive: true }) as string[])];
-  return paths
-    .map((p) => {
-      const st = fs.lstatSync(path.join(dir, p), { throwIfNoEntry: false });
-      return st ? `${p} (${st.size}b, mtime ${st.mtimeMs})` : p;
-    })
-    .sort();
+  return snapshotPaths(dir, [".", ...(fs.readdirSync(dir, { recursive: true }) as string[])]);
 }
 
 let configPath: string | null = null;
 let before = "";
 let indexBefore: IndexSnapshot | null = null;
 let browserDataBefore: string[] = [];
+let databaseBefore: string[] = [];
 let suiteTmpDir: string | null = null;
 let scopeGuard: ScopeGuard | null = null;
 let origPath: string | undefined;
@@ -68,6 +75,7 @@ export function setup(): void {
   if (configPath) before = snapshotConfig(configPath);
   indexBefore = snapshotIndex(ROOT);
   browserDataBefore = listTree(REAL_BROWSER_DATA_DIR);
+  databaseBefore = snapshotPaths(REAL_DATA_DIR, REAL_DB_FILES);
 
   // Snapshot caller process environment so teardown() can cleanly restore it
   origTmpDir = process.env.TMPDIR;
@@ -106,6 +114,17 @@ export function teardown(): void {
     for (const check of [
       () => configPath && assertConfigUnchanged(configPath, before),
       () => assertIndexIntact(ROOT, indexBefore),
+      () => {
+        const after = snapshotPaths(REAL_DATA_DIR, REAL_DB_FILES);
+        if (after.join("\n") === databaseBefore.join("\n")) return;
+        const msg =
+          `The run changed the real database at ${path.join(REAL_DATA_DIR, "app.db")} or its SQLite sidecars ` +
+          `(before: ${databaseBefore.join(", ") || "none"}; after: ${after.join(", ") || "none"}). ` +
+          "Check that suites keep the per-file DATABASE_URL from test/setup.ts. A dev server running " +
+          "in this checkout writes there too: MULLION_TEST_ALLOW_REAL_DATABASE=1 makes this a warning.";
+        if (process.env.MULLION_TEST_ALLOW_REAL_DATABASE) console.warn(msg);
+        else throw new Error(msg);
+      },
       () => {
         const after = listTree(REAL_BROWSER_DATA_DIR);
         if (after.join("\n") === browserDataBefore.join("\n")) return;
