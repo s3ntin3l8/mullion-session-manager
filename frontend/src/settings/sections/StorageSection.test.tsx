@@ -642,7 +642,8 @@ describe("Settings -> Storage", () => {
       const row = (await screen.findByText("opencode database")).closest(
         ".storage-tier-row",
       ) as HTMLElement;
-      expect(row).toHaveTextContent("15 GiB");
+      // The label renders while the figure still reads "measuring…": wait for it.
+      await waitFor(() => expect(row).toHaveTextContent("15 GiB"));
       expect(screen.getByText(/17 GiB/)).toBeInTheDocument();
       expect(screen.getByText(/skipped whenever opencode is running/)).toBeInTheDocument();
       unmount();
