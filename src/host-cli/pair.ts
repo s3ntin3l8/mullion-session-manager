@@ -30,16 +30,16 @@ export type StepStatus = "start" | "ok" | "skip" | "log" | "fail";
 export type Emit = (step: string, status: StepStatus, detail?: string) => void;
 
 /**
- * Whether the .env's MULLION_PRIMARY_URL already names `base`. A bare origin
- * (what a pairing link carries: `parsePairingLink` reduces its url to the
- * origin) also matches an existing value on that origin with a path prefix, so
- * pairing from a link does not strip the prefix the channel URL needs.
+ * The primary base URL to pair with. A bare origin (what a pairing link
+ * carries: `parsePairingLink` reduces its url to the origin) given for a
+ * primary the .env already names on that origin WITH a path prefix means that
+ * prefixed base: the redeem and the daemon's channel both need the prefix, and
+ * the link could not carry it. Anything else is the argument as given.
  */
-export function sameEnoughPrimary(existing: string, base: string): boolean {
+export function effectivePrimaryBase(existing: string, base: string): string {
   const current = normalizePrimaryBase(existing);
-  if (current === null) return false;
-  if (current === base) return true;
-  return new URL(base).pathname === "/" && new URL(current).origin === base;
+  if (current === null || current === base) return base;
+  return new URL(base).pathname === "/" && new URL(current).origin === base ? current : base;
 }
 
 export interface PairDeps {
@@ -89,10 +89,8 @@ export async function runPair(
     return { exitCode: ExitCode.AlreadyPaired };
   }
 
-  if (
-    new URL(opts.origin).protocol === "http:" &&
-    !isLoopbackHostname(new URL(opts.origin).hostname)
-  ) {
+  const base = effectivePrimaryBase(layout.env.MULLION_PRIMARY_URL ?? "", opts.origin);
+  if (new URL(base).protocol === "http:" && !isLoopbackHostname(new URL(base).hostname)) {
     emit(
       "pair",
       "log",
@@ -100,11 +98,11 @@ export async function runPair(
     );
   }
 
-  emit("pair", "start", `redeeming the pairing code with ${opts.origin}`);
+  emit("pair", "start", `redeeming the pairing code with ${base}`);
   let hostId: string;
   try {
     ({ hostId } = await (deps.redeem ?? redeemPairingCode)({
-      primaryUrl: opts.origin,
+      primaryUrl: base,
       code,
       sessionsDir: layout.sessionsDir,
       name: opts.name,
@@ -123,11 +121,11 @@ export async function runPair(
   // issued the identity. A missing .env is install.sh's to write.
   if (!layout.envExists) {
     emit("env", "skip", `${layout.envFile} does not exist yet`);
-  } else if (sameEnoughPrimary(layout.env.MULLION_PRIMARY_URL ?? "", opts.origin)) {
+  } else if (normalizePrimaryBase(layout.env.MULLION_PRIMARY_URL ?? "") === base) {
     emit("env", "skip", "MULLION_PRIMARY_URL already names this primary");
   } else {
     try {
-      await setEnvValue(layout.envFile, "MULLION_PRIMARY_URL", opts.origin);
+      await setEnvValue(layout.envFile, "MULLION_PRIMARY_URL", base);
       emit("env", "ok", `set MULLION_PRIMARY_URL in ${layout.envFile}`);
     } catch (err) {
       emit("env", "fail", err instanceof Error ? err.message : String(err));

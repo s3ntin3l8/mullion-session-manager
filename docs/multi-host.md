@@ -263,8 +263,9 @@ never logged. A link with another scheme or action, a non-http(s) `url`, a
 characters, or any extra parameter is invalid and the Helper must refuse it;
 a valid `url` is reduced to its origin. A primary served under a path prefix
 therefore keeps it only where the agent already knows it: `mullion-host pair`
-given the bare origin leaves an existing `MULLION_PRIMARY_URL` on that origin
-(prefix included) as it is, and a fresh install takes the full base URL as
+given the bare origin, while the `.env`'s `MULLION_PRIMARY_URL` names that
+origin with a prefix, redeems against that prefixed base URL and leaves the
+`.env` as it is; a fresh install takes the full base URL as
 `MULLION_AGENT_PRIMARY_URL`. `parsePairingLink`
 (`src/shared/pairing-link.ts`) is the reference for the Helper's own parser
 (the dashboard only builds, displays and copies the link). The `url` is the

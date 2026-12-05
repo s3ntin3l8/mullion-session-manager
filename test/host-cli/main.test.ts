@@ -66,6 +66,9 @@ describe("mullion-host command line", () => {
       }
     }
     expect(() => parseArgs(["status", "--home"])).toThrow(/needs a value/);
+    for (const flag of ["--name", "--advertise-url", "--home"]) {
+      expect(() => parseArgs(["pair", "https://p", flag, CODE])).toThrow(/read from stdin/);
+    }
     expect(() => parseArgs(["status", "--secret=x"])).toThrow(/unknown option --secret$/);
   });
 
@@ -145,7 +148,11 @@ describe("mullion-host command line", () => {
       "https://p.example.com/?x=1",
       "https://p.example.com/#x",
     ]) {
-      expect(await main(["pair", origin, "--home", home], io().io)).toBe(ExitCode.BadArguments);
+      const t = io();
+      expect(await main(["pair", origin, "--home", home], t.io)).toBe(ExitCode.BadArguments);
+      // The reason is the LAST stderr line, bare: install.sh reports it as is.
+      expect(t.err().trim().split("\n").at(-1)).toMatch(/^the primary must be an http\(s\) URL/);
+      expect(t.err()).not.toMatch(/Usage:/);
     }
     expect(await main(["pair"], io().io)).toBe(ExitCode.BadArguments);
     // A path prefix is a base URL install.sh accepts: kept, not dropped.

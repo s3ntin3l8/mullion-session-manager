@@ -168,6 +168,21 @@ function saveUpdateCache(file: string, cache: UpdateCache): void {
   }
 }
 
+/**
+ * The update a primary's check result offers to the INSTALLED version. One
+ * place for it: a cached result (a stale one answers while GitHub fails) may
+ * predate the last update, so its own `updateAvailable` is not trusted alone.
+ */
+export function primaryUpdateFor(
+  result: UpdateCheckResult,
+  installed: string | null,
+): { available: boolean; targetVersion: string | null } {
+  return {
+    available: result.updateAvailable && result.latestVersion !== installed,
+    targetVersion: result.latestVersion,
+  };
+}
+
 export interface StatusDeps {
   probe?: ReadyProbe;
   checkLatest: LatestReleaseCheck;
@@ -195,7 +210,14 @@ export function notInstalledStatus(home: string | null): HostStatus {
 export async function collectStatus(home: string | null, deps: StatusDeps): Promise<HostStatus> {
   if (!isInstalled(home)) return notInstalledStatus(home);
   const layout = loadLayout(home, deps.platform);
-  const ready = await (deps.probe ?? probeReady)(`${localBaseUrl(layout.env)}/ready`);
+  // The /ready probe and a primary's GitHub check run side by side, so the
+  // worst case is the longer budget (about 2 s), not their sum.
+  const [ready, latest] = await Promise.all([
+    (deps.probe ?? probeReady)(`${localBaseUrl(layout.env)}/ready`),
+    layout.role === "primary"
+      ? primaryUpdateCheck(layout, deps.checkLatest)
+      : Promise.resolve(null),
+  ]);
   const running = ready !== null;
   const body = ready?.body as { sessions?: { alive?: unknown; tracked?: unknown } } | null;
   const sessions =
@@ -225,10 +247,7 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
     const target = isVersionString(file?.primaryVersion) ? file.primaryVersion : null;
     if (target) update = { available: target !== layout.version, targetVersion: target };
   } else {
-    const result = await primaryUpdateCheck(layout, deps.checkLatest);
-    if (result) {
-      update = { available: result.updateAvailable, targetVersion: result.latestVersion };
-    }
+    if (latest) update = primaryUpdateFor(latest, layout.version);
   }
 
   return {

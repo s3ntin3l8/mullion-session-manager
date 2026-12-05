@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
-import { runPair, sameEnoughPrimary, type PairOptions } from "../../src/host-cli/pair.js";
+import { effectivePrimaryBase, runPair, type PairOptions } from "../../src/host-cli/pair.js";
 import { loadLayout } from "../../src/host-cli/layout.js";
 import { restartCommand, restartService } from "../../src/host-cli/service.js";
 import { ExitCode } from "../../src/host-cli/exit-codes.js";
@@ -159,17 +159,40 @@ describe("mullion-host pair", () => {
   });
 });
 
-describe("which MULLION_PRIMARY_URL already names the primary", () => {
-  it("keeps a same-origin path prefix when given the bare origin a pairing link carries", () => {
-    expect(sameEnoughPrimary("https://h.example.com/base/", "https://h.example.com")).toBe(true);
-    expect(sameEnoughPrimary("https://h.example.com/base", "https://h.example.com/base")).toBe(
-      true,
+describe("the base URL a pair redeems against", () => {
+  it("is the .env's prefixed base when given the bare origin a pairing link carries", () => {
+    const h = "https://h.example.com";
+    expect(effectivePrimaryBase(`${h}/base/`, h)).toBe(`${h}/base`);
+    expect(effectivePrimaryBase(`${h}/base`, `${h}/base`)).toBe(`${h}/base`);
+    expect(effectivePrimaryBase(`${h}/a`, `${h}/b`)).toBe(`${h}/b`);
+    expect(effectivePrimaryBase("https://other.example.com/base", h)).toBe(h);
+    expect(effectivePrimaryBase("", h)).toBe(h);
+  });
+
+  it("redeems against the prefixed base and leaves the .env alone", async () => {
+    const home = makeHome(dirs, {
+      env: { MULLION_ROLE: "agent", MULLION_PRIMARY_URL: "https://h.example.com/base" },
+    });
+    const before = fs.readFileSync(path.join(home, ".env"), "utf8");
+    const redeem = vi.fn(async () => ({ hostId: "h" }));
+    const r = recorder();
+    const out = await runPair(
+      loadLayout(home),
+      CODE,
+      opts({ origin: "https://h.example.com", restart: false }),
+      r.emit,
+      { redeem },
     );
-    expect(sameEnoughPrimary("https://h.example.com/a", "https://h.example.com/b")).toBe(false);
-    expect(sameEnoughPrimary("https://other.example.com/base", "https://h.example.com")).toBe(
-      false,
+    expect(out.exitCode).toBe(ExitCode.Ok);
+    expect(redeem).toHaveBeenCalledWith(
+      expect.objectContaining({ primaryUrl: "https://h.example.com/base" }),
     );
-    expect(sameEnoughPrimary("", "https://h.example.com")).toBe(false);
+    expect(fs.readFileSync(path.join(home, ".env"), "utf8")).toBe(before);
+    expect(r.lines).toContainEqual([
+      "env",
+      "skip",
+      "MULLION_PRIMARY_URL already names this primary",
+    ]);
   });
 });
 

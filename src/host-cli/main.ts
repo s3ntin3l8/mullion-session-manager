@@ -92,6 +92,11 @@ export function parseArgs(argv: string[]): ParsedArgs {
     } else if (VALUE_FLAGS.has(arg)) {
       const value = rest[i + 1];
       if (value === undefined) throw new UsageError(`${arg} needs a value`);
+      if (looksLikeCode(value)) {
+        throw new UsageError(
+          "a pairing code is read from stdin, never from the command line — the argument was refused (and not echoed)",
+        );
+      }
       i++;
       if (arg === "--home") parsed.home = value;
       if (arg === "--name") parsed.name = value;
@@ -170,23 +175,30 @@ async function runPairCommand(
   if (args.positionals.length !== 1) {
     return usage(io, "pair takes exactly one argument, the primary's URL");
   }
-  const origin = normalizePrimaryBase(args.positionals[0]!);
-  if (origin === null) {
-    return usage(
-      io,
-      "the primary must be an http(s) URL (scheme://host[:port][/path]) with no credentials, query or fragment",
-    );
-  }
+  // A failure's detail goes to stderr BARE, as the last line, and no usage
+  // text follows it: install.sh reports the last unindented stderr line as
+  // "error: pairing failed: <reason>" (issue #3854), so that line must be the
+  // reason itself.
   const emit = (step: string, status: StepStatus, detail?: string): void => {
     if (args.json) jsonLine(io, { step, status, ...(detail ? { detail } : {}) });
-    else if (detail)
-      (status === "fail" || status === "log" ? io.stderr : io.stdout).write(`==> ${detail}\n`);
+    else if (!detail) return;
+    else if (status === "fail") io.stderr.write(`${detail}\n`);
+    else (status === "log" ? io.stderr : io.stdout).write(`==> ${detail}\n`);
   };
   const finish = (exitCode: number, extra: Record<string, unknown> = {}): number => {
     if (args.json)
       jsonLine(io, { step: "done", status: exitCode === 0 ? "ok" : "fail", exitCode, ...extra });
     return exitCode;
   };
+  const origin = normalizePrimaryBase(args.positionals[0]!);
+  if (origin === null) {
+    emit(
+      "pair",
+      "fail",
+      "the primary must be an http(s) URL (scheme://host[:port][/path]) with no credentials, query or fragment",
+    );
+    return finish(ExitCode.BadArguments);
+  }
   if (!isInstalled(home)) {
     emit("pair", "fail", "Mullion is not installed here");
     return finish(ExitCode.NotInstalled);

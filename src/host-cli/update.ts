@@ -13,7 +13,7 @@ import {
 import type { ReleaseByTagResult } from "../services/update-checker.js";
 import { ExitCode, type ExitCodeValue } from "./exit-codes.js";
 import type { InstallLayout } from "./layout.js";
-import { primaryUpdateCheck, type LatestReleaseCheck } from "./status.js";
+import { primaryUpdateCheck, primaryUpdateFor, type LatestReleaseCheck } from "./status.js";
 
 // Issue #2194 — `mullion-host update`: start the same self-update the dashboard
 // does, through the same spawn path (spawnSelfUpdateCore), so the lock, the
@@ -89,7 +89,7 @@ async function resolveTarget(
       error: "could not check for the latest release",
     };
   }
-  if (!result.updateAvailable || !result.latestVersion || result.latestVersion === layout.version) {
+  if (!primaryUpdateFor(result, layout.version).available || !result.latestVersion) {
     return { exitCode: ExitCode.NoUpdateTarget, error: "already on the latest release" };
   }
   if (!result.assetUrl || !result.checksumUrl) {

@@ -6,6 +6,7 @@ import {
   formatStatus,
   localBaseUrl,
   primaryUpdateCheck,
+  primaryUpdateFor,
   updateCachePath,
   type ReadyProbe,
 } from "../../src/host-cli/status.js";
@@ -145,6 +146,38 @@ describe("mullion-host status", () => {
     expect(failing).toHaveBeenCalledTimes(1);
     const s = await collectStatus(home, { probe: down, checkLatest: failing });
     expect(s.dashboardUrl).toBe("https://m.example.com");
+  });
+
+  it("runs the /ready probe and the GitHub check side by side, not one after the other", async () => {
+    const home = makeHome(dirs, { env: { MULLION_ROLE: "primary" } });
+    let probeSettled = false;
+    let probeSettledWhenChecked: boolean | null = null;
+    const probe: ReadyProbe = () =>
+      new Promise((resolve) =>
+        setTimeout(() => {
+          probeSettled = true;
+          resolve(null);
+        }, 30),
+      );
+    const check = vi.fn(async () => {
+      probeSettledWhenChecked = probeSettled;
+      return latest("1.4.0");
+    });
+    await collectStatus(home, { probe, checkLatest: check });
+    expect(probeSettledWhenChecked).toBe(false);
+  });
+
+  it("never offers the installed version as an update, even from a stale cache", async () => {
+    // A cached answer from before the last update, kept by a recent failure.
+    const home = makeHome(dirs, { version: "1.4.0", env: { MULLION_ROLE: "primary" } });
+    fs.mkdirSync(path.dirname(updateCachePath(home)), { recursive: true });
+    fs.writeFileSync(
+      updateCachePath(home),
+      JSON.stringify({ checkedAt: Date.now(), error: "offline", result: latest("1.4.0", "1.2.3") }),
+    );
+    const s = await collectStatus(home, { probe: down, checkLatest: noCheck });
+    expect(s.update).toEqual({ available: false, targetVersion: "1.4.0" });
+    expect(primaryUpdateFor(latest("1.4.0", "1.2.3"), "1.2.3").available).toBe(true);
   });
 
   it("probes loopback for a wildcard bind", () => {

@@ -1095,6 +1095,58 @@ const arg = (name) => {
     }
   });
 
+  // Issue #2194 — with the REAL `mullion-host pair` (its TypeScript source,
+  // loaded through tsx) as the release's helper, a refused code and a refused
+  // URL each end in exit 6 behind a reason line that is the command's own
+  // message — not usage text, and not a "==> " progress line.
+  function writeRealHostCli(home: string) {
+    const repo = fileURLToPath(new URL("../..", import.meta.url));
+    const cli = path.join(home, "releases", "9.9.9", "dist", "cli", "host.mjs");
+    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    fs.writeFileSync(
+      cli,
+      `const { register } = await import(${JSON.stringify(path.join(repo, "node_modules/tsx/dist/esm/api/index.mjs"))});
+register();
+const { main } = await import(${JSON.stringify(path.join(repo, "src/host-cli/main.ts"))});
+process.exitCode = await main(process.argv.slice(2), { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr });
+`,
+    );
+  }
+
+  it("exits 6 with mullion-host's own reason when pairing through it fails", async () => {
+    const home = freshHome();
+    writeRealHostCli(home);
+    const primary = await startFakePrimary();
+    try {
+      const failRun = (url: string, extra: Record<string, string> = {}) =>
+        run(home, pairingRun(url, extra), `${PAIR_CODE}\n`).then(
+          () => null,
+          (err: { code?: number; stdout?: string; stderr?: string }) => err,
+        );
+      await run(home, pairingRun(primary.url), `${PAIR_CODE}\n`);
+      expect(primary.pairRequests).toHaveLength(1);
+
+      // The code is spent now: the primary answers 401.
+      const refused = await failRun(primary.url, { MULLION_AGENT_PAIRING_FORCE: "1" });
+      expect(refused?.code).toBe(6);
+      expect(refused?.stderr).toContain(
+        "error: pairing failed: Pairing failed: the pairing code is invalid, expired, or already used (HTTP 401)",
+      );
+      expect(`${refused?.stdout}${refused?.stderr}`).not.toContain(PAIR_CODE);
+
+      // A query string is refused before anything is sent.
+      const badUrl = await failRun(`${primary.url}/?x=1`, { MULLION_AGENT_PAIRING_FORCE: "1" });
+      expect(badUrl?.code).toBe(6);
+      expect(badUrl?.stderr).toMatch(
+        /error: pairing failed: the primary must be an http\(s\) URL .*no credentials, query or fragment$/m,
+      );
+      expect(badUrl?.stderr).not.toMatch(/Usage: mullion-host/);
+      expect(primary.pairRequests).toHaveLength(2);
+    } finally {
+      await primary.close();
+    }
+  });
+
   // The reason is the helper's own message, never a stack frame of a crash.
   it("takes the pairing reason from the last unindented stderr line", async () => {
     const home = freshHome();

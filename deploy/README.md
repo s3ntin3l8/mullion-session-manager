@@ -1481,7 +1481,21 @@ install's own node, then `<home>/current/dist/cli/host.mjs`.
 
 `deploy/install.sh`'s pairing step runs `mullion-host pair … --force
 --no-restart`. It decides "already paired" itself, with
-`MULLION_AGENT_PAIRING_FORCE`, and starts the service later.
+`MULLION_AGENT_PAIRING_FORCE`, and starts the service later. A failed pair
+still ends the installer with exit 6 behind
+`error: pairing failed: <reason>`, where `<reason>` is `mullion-host`'s own
+last stderr line (issue #3854).
+
+**`MULLION_AGENT_PRIMARY_URL` is stricter than before.** Through
+`mullion-host pair`, a URL with a query string (`?…`) or a fragment (`#…`) is
+refused (exit 6 from `install.sh`), as is one carrying credentials
+(`user:pass@`). A path prefix and a trailing `/` are still fine.
+
+**Forks: set `MULLION_UPDATE_REPO` on agents too.** An agent updates to its
+primary's version, but it looks that release up in its **own**
+`MULLION_UPDATE_REPO`, from its own `.env`. On an install that publishes
+releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
+`mullion-host update` resolves the version in the upstream repository.
 
 **`status --json`** prints one object:
 
