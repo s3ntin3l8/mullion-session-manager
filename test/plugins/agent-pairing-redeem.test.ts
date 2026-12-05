@@ -12,7 +12,7 @@ import {
   loadAgentIdentity,
   saveAgentIdentity,
 } from "../../src/services/agent-identity.js";
-import { redeemPairingCode } from "../../src/services/agent-pairing-redeem.js";
+import { PairingError, redeemPairingCode } from "../../src/services/agent-pairing-redeem.js";
 import { main as runAgentPair, parseArgs, readFirstLineFromStdin } from "../../src/agent-pair.js";
 
 const tmpDb = path.join(os.tmpdir(), `agent-pairing-redeem-${process.pid}.db`);
@@ -515,6 +515,40 @@ describe("headless agent pairing-code redeem (issue #3437)", () => {
     await expect(
       redeemPairingCode({ primaryUrl: "http://primary.invalid", code: validCode, sessionsDir }),
     ).rejects.toThrow(/did not include a valid machine identity/);
+  });
+
+  // Issue #2194 — `mullion-host pair` maps the failure class to an exit code.
+  it.each([
+    [401, "invalid-code"],
+    [400, "invalid-code"],
+    [429, "rate-limited"],
+    [302, "login-gateway"],
+    [503, "network"],
+  ])("classifies HTTP %i as %s", async (status, kind) => {
+    newSessionsDir();
+    vi.stubGlobal("fetch", async () => new Response(null, { status }));
+    const err = await redeemPairingCode({
+      primaryUrl: "http://primary.invalid",
+      code: "a".repeat(64), // pragma: allowlist secret
+      sessionsDir,
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PairingError);
+    expect((err as PairingError).kind).toBe(kind);
+  });
+
+  it("classifies an unreachable primary and a malformed code", async () => {
+    newSessionsDir();
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("fetch failed");
+    });
+    const opts = { primaryUrl: "http://primary.invalid", sessionsDir };
+    await expect(redeemPairingCode({ ...opts, code: "a".repeat(64) })).rejects.toMatchObject({
+      kind: "network",
+      message: "fetch failed",
+    });
+    await expect(redeemPairingCode({ ...opts, code: "nope" })).rejects.toMatchObject({
+      kind: "invalid-code",
+    });
   });
 
   it("agent-pair CLI parses args, reads the first line from stdin, and redeems a pairing code", async () => {

@@ -424,6 +424,45 @@ fs.writeFileSync(
     });
   });
 
+  // Issue #2194 — a release that ships `mullion-host` pairs through it: the
+  // code on stdin, --force (this script already decided) and --no-restart (the
+  // service is started further down), never the code in argv.
+  it("pairs through mullion-host when the release ships it", async () => {
+    const pairingCode = "ab".repeat(32); // pragma: allowlist secret
+    const home = freshHome();
+    const cli = path.join(home, "releases", "9.9.9", "dist", "cli", "host.mjs");
+    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    fs.writeFileSync(
+      cli,
+      `import fs from "node:fs";
+import path from "node:path";
+const stdin = fs.readFileSync(0, "utf8");
+fs.writeFileSync(path.join(path.dirname(process.argv[1]), "call.json"), JSON.stringify({ argv: process.argv.slice(2), stdin }));
+const sessions = path.join(process.argv[process.argv.indexOf("--home") + 1], "data", "sessions");
+fs.mkdirSync(sessions, { recursive: true });
+fs.writeFileSync(path.join(sessions, "agent-identity.json"), JSON.stringify({ hostId: "via-cli", machineCredential: "cd".repeat(32) }));
+`,
+    );
+    await run(home, { ...ansibleEnv, MULLION_AGENT_PAIRING_CODE_STDIN: "1" }, `${pairingCode}\n`);
+    const call = JSON.parse(fs.readFileSync(path.join(path.dirname(cli), "call.json"), "utf8"));
+    expect(call.argv).toEqual([
+      "pair",
+      "https://primary.example.com",
+      "--home",
+      fs.realpathSync(home),
+      "--force",
+      "--no-restart",
+      "--name",
+      "agent-1",
+    ]);
+    expect(call.stdin).toBe(`${pairingCode}\n`);
+    expect(JSON.parse(fs.readFileSync(identityFile(home), "utf8")).hostId).toBe("via-cli");
+    expect(JSON.parse(fs.readFileSync(path.join(home, "install.json"), "utf8"))).toMatchObject({
+      role: "agent",
+      service: "mullion-agent.service",
+    });
+  });
+
   it("refuses an empty stdin pairing code instead of writing a credential-less .env", async () => {
     const home = freshHome();
     await expect(

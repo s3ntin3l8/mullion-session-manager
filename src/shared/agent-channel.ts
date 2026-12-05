@@ -212,6 +212,9 @@ export interface AgentChannelReadyFrame {
    * and "channel-streams" (#2571) once both ends negotiate them. Never claim
    * one earlier. */
   carriedOperations: string[];
+  /** The primary's own release version (#2194). Optional: older primaries omit
+   * it, and the agent treats its absence as "unknown". */
+  primaryVersion?: string;
 }
 
 export interface AgentChannelErrorFrame {

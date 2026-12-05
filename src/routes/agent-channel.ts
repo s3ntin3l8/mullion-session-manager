@@ -4,6 +4,7 @@ import { checkMachineCredential, markChannelConnected } from "../services/host-r
 import { createMuxConnection } from "../services/ssh-agent-mux.js";
 import { bindChannelHost, unbindChannelHost } from "../services/agent-channel-tunnel.js";
 import { AGENT_OPERATIONS, localProtocolInfo } from "../shared/agent-protocol.js";
+import { appVersion } from "../services/app-version.js";
 import {
   AGENT_CHANNEL_HANDSHAKE_TIMEOUT_MS,
   AGENT_CHANNEL_MAX_BUFFERED_BYTES,
@@ -199,6 +200,7 @@ export async function agentChannelRoute(app: FastifyInstance) {
           protocolVersion: localProtocolInfo().protocolVersion,
           negotiatedOperations: negotiated,
           carriedOperations: carried,
+          primaryVersion: appVersion,
         };
         socket.send(JSON.stringify(ready));
         app.agentChannels.set(hostId, entry);

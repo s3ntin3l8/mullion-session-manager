@@ -643,9 +643,13 @@ if [ "$ROLE" = "agent" ] && ! is_blank "${MULLION_AGENT_PAIRING_CODE:-}"; then
       echo "error: MULLION_AGENT_PAIRING_CODE requires MULLION_AGENT_PRIMARY_URL (or MULLION_PRIMARY_URL in $MULLION_HOME/.env) to be set." >&2
       exit 1
     fi
+    # Issue #2194 — the pairing step is `mullion-host pair`, the same command
+    # the desktop tray runs, so there is one implementation of it. A release
+    # from before that command still ships dist/agent-pair.js.
+    PAIR_CLI="$MULLION_HOME/current/dist/cli/host.mjs"
     PAIR_SCRIPT="$MULLION_HOME/current/dist/agent-pair.js"
-    if [ ! -f "$PAIR_SCRIPT" ]; then
-      echo "error: pairing helper not found at $PAIR_SCRIPT — upgrade to a release that supports pairing codes." >&2
+    if [ ! -f "$PAIR_CLI" ] && [ ! -f "$PAIR_SCRIPT" ]; then
+      echo "error: pairing helper not found at $PAIR_CLI — upgrade to a release that supports pairing codes." >&2
       exit 1
     fi
     echo "==> Redeeming pairing code with primary"
@@ -655,7 +659,14 @@ if [ "$ROLE" = "agent" ] && ! is_blank "${MULLION_AGENT_PAIRING_CODE:-}"; then
         echo "WARNING: SESSIONS_DIR ($PAIR_SESSIONS_DIR) is relative, so the paired agent-identity.json will be written inside $MULLION_HOME/current and orphaned on the next release upgrade. Set SESSIONS_DIR to an absolute path outside the release directory (for example $MULLION_HOME/data/sessions) in $MULLION_HOME/.env." >&2
         ;;
     esac
-    PAIR_ARGS=(--primary-url "$PAIR_PRIMARY_URL" --sessions-dir "$PAIR_SESSIONS_DIR")
+    # --force: the already-paired decision was made above (with this script's
+    # own MULLION_AGENT_PAIRING_FORCE semantics). --no-restart: the service is
+    # (re)started further down, once its definition is written.
+    if [ -f "$PAIR_CLI" ]; then
+      PAIR_ARGS=("$PAIR_CLI" pair "$PAIR_PRIMARY_URL" --home "$MULLION_HOME" --force --no-restart)
+    else
+      PAIR_ARGS=("$PAIR_SCRIPT" --primary-url "$PAIR_PRIMARY_URL" --sessions-dir "$PAIR_SESSIONS_DIR")
+    fi
     if [ -n "${MULLION_AGENT_NAME:-}" ]; then
       PAIR_ARGS+=(--name "$MULLION_AGENT_NAME")
     fi
@@ -667,9 +678,11 @@ if [ "$ROLE" = "agent" ] && ! is_blank "${MULLION_AGENT_PAIRING_CODE:-}"; then
     # the bootstraps (mullion-install.sh --json, mullion-install.ps1) can tell it
     # from any other installer failure. They key on the line AND the status: a
     # bare 6 alone could be a leaked curl status ("couldn't resolve host").
-    # The helper's messages never carry the code.
+    # The helper's messages never carry the code. PAIR_ARGS starts with the
+    # helper itself (mullion-host, or agent-pair.js on an older release); both
+    # end a failure with the bare reason as their last unindented stderr line.
     PAIR_ERR="$(mktemp)"
-    if ! printf '%s\n' "$MULLION_AGENT_PAIRING_CODE" | ( cd "$MULLION_HOME/current" && "$NODE_PATH" "$PAIR_SCRIPT" "${PAIR_ARGS[@]}" ) 2>"$PAIR_ERR"; then
+    if ! printf '%s\n' "$MULLION_AGENT_PAIRING_CODE" | ( cd "$MULLION_HOME/current" && "$NODE_PATH" "${PAIR_ARGS[@]}" ) 2>"$PAIR_ERR"; then
       # The last line that is not indented: the helper's own error message,
       # never a stack frame ("    at ...") of an unexpected crash.
       PAIR_REASON="$(grep -v '^[[:space:]]' "$PAIR_ERR" | sed '/^$/d' | tail -n 1 || true)"
@@ -1278,25 +1291,6 @@ elif [ "$PLATFORM_KIND" = "windows" ]; then
     exit 1
   fi
 
-  # install.json: how a program (a tray app, a script) finds this install
-  # without reimplementing the layout — which role, which task, where the
-  # .env and the log are. No secrets: the .env itself stays where it is.
-  MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_ROLE="$ROLE" MULLION_JSON_VERSION="$VERSION" \
-    MULLION_JSON_TASK="$TASK_NAME" MULLION_JSON_NODE="$(native_path "$NODE_PATH")" \
-    "$NODE_PATH" -e '
-      const e = process.env;
-      const info = {
-        role: e.MULLION_JSON_ROLE,
-        version: e.MULLION_JSON_VERSION,
-        home: e.MULLION_JSON_HOME,
-        envFile: e.MULLION_JSON_HOME + "/.env",
-        logFile: e.MULLION_JSON_HOME + "/logs/mullion.log",
-        taskName: e.MULLION_JSON_TASK,
-        node: e.MULLION_JSON_NODE,
-      };
-      require("fs").writeFileSync(e.MULLION_JSON_HOME + "/install.json", JSON.stringify(info, null, 2) + "\n");
-    '
-
   echo "==> Done. Status:"
   schtasks //Query //TN "$TASK_NAME" //FO LIST || true
 else
@@ -1377,6 +1371,41 @@ else
   echo "==> Done. Status:"
   systemctl --user --no-pager status "$UNIT_NAME" || true
 fi
+
+# install.json: how a program (the desktop tray, a script) finds this install
+# without reimplementing the layout — which role, which service, where the .env
+# and the log are, and how to run `mullion-host` (issue #2194; Windows-only
+# before it). No secrets: the .env itself stays where it is. Written through a
+# temp file and a rename, so a reader never sees half of it. `taskName` is the
+# Windows-only name the first version of this file used; `service` names the
+# same thing on every platform.
+case "$PLATFORM_KIND" in
+  launchd) INSTALL_SERVICE="com.mullion.$ROLE" ;;
+  windows) INSTALL_SERVICE="Mullion-$ROLE" ;;
+  *) if [ "$ROLE" = "primary" ]; then INSTALL_SERVICE="mullion.service"; else INSTALL_SERVICE="mullion-agent.service"; fi ;;
+esac
+MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_ROLE="$ROLE" MULLION_JSON_VERSION="$VERSION" \
+  MULLION_JSON_SERVICE="$INSTALL_SERVICE" MULLION_JSON_NODE="$(native_path "$NODE_PATH")" \
+  MULLION_JSON_WINDOWS="$([ "$PLATFORM_KIND" = "windows" ] && echo 1)" \
+  "$NODE_PATH" -e '
+    const fs = require("fs");
+    const e = process.env;
+    const home = e.MULLION_JSON_HOME;
+    const info = {
+      role: e.MULLION_JSON_ROLE,
+      version: e.MULLION_JSON_VERSION,
+      home,
+      envFile: home + "/.env",
+      logFile: home + "/logs/mullion.log",
+      service: e.MULLION_JSON_SERVICE,
+      ...(e.MULLION_JSON_WINDOWS ? { taskName: e.MULLION_JSON_SERVICE } : {}),
+      node: e.MULLION_JSON_NODE,
+      hostCli: [e.MULLION_JSON_NODE, home + "/current/dist/cli/host.mjs"],
+    };
+    const file = home + "/install.json";
+    fs.writeFileSync(file + ".tmp", JSON.stringify(info, null, 2) + "\n");
+    fs.renameSync(file + ".tmp", file);
+  '
 
 if [ "$ROLE" = "primary" ]; then
   # Absolute paths, not repo-relative ones: on the clone path the operator

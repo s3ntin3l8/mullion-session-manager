@@ -320,9 +320,13 @@ A `baseUrl` an older Helper still sends is accepted and ignored: a host
 stores no address (issue #3619).
 
 `200` returns `host_id`, `session_id`, `expires_at` and
-`machine_credential`, exactly as `/api/internal/register` does; the Helper
-persists `{host_id, machine_credential}` and from then on registers with
-those (`machineCredential` + `hostId`), never the code. Every failure —
+`machine_credential`, exactly as `/api/internal/register` does. Whoever
+redeems the code is the agent daemon's own install, never the Helper: the
+Helper hands the code on stdin to `mullion-host pair` (or to the installer),
+which persists `{hostId, machineCredential}` in the daemon's
+`agent-identity.json`. The daemon owns that credential from then on — it
+registers with it and rotates it — and the Helper never holds it (issue
+#2194; see deploy/README.md, "Machine-level commands (`mullion-host`)"). Every failure —
 unknown, malformed, expired, cancelled or replayed code — is the same `401`,
 so the response does not say which. `400` is a malformed body.
 

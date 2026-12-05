@@ -7,6 +7,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { WebSocketServer, type WebSocket } from "ws";
 import { agentChannelClientPlugin } from "../../src/plugins/agent-channel-client.js";
 import { saveAgentIdentity, identityStatePath } from "../../src/services/agent-identity.js";
+import { agentStatusPath, readAgentStatusFile } from "../../src/services/agent-status-file.js";
 import { createMuxConnection } from "../../src/services/ssh-agent-mux.js";
 import {
   AGENT_CHANNEL_AUTH_HEADER,
@@ -368,6 +369,37 @@ describe("agent channel client (#2450)", () => {
     const n = primary.connections();
     await new Promise((r) => setTimeout(r, 1300));
     expect(primary.connections()).toBe(n);
+  });
+
+  it("publishes its state to agent-status.json without the credential (#2194)", async () => {
+    const primary = await startPrimary((_f, ws) =>
+      ws.send(
+        JSON.stringify({
+          type: "ready",
+          hostId: "host-1",
+          protocolVersion: 1,
+          negotiatedOperations: [],
+          carriedOperations: [],
+          primaryVersion: "9.9.9",
+        }),
+      ),
+    );
+    const app = await startAgent(primary.url.replace("http://", "http://user:pw@")); // pragma: allowlist secret
+    const file = agentStatusPath(app.config.SESSIONS_DIR);
+    await waitUntil(() => readAgentStatusFile(file)?.state === "ready");
+    const raw = fs.readFileSync(file, "utf8");
+    expect(raw).not.toContain("c".repeat(64));
+    expect(raw).not.toContain("pw@");
+    expect(JSON.parse(raw)).toMatchObject({
+      schemaVersion: 1,
+      hostId: "host-1",
+      primaryOrigin: primary.url,
+      primaryVersion: "9.9.9",
+      lastError: null,
+    });
+    await app.close();
+    apps.splice(apps.indexOf(app), 1);
+    expect(readAgentStatusFile(file)).toMatchObject({ state: "idle", connectedAt: null });
   });
 
   describe("plain-text primary warning", () => {

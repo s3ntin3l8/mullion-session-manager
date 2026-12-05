@@ -162,6 +162,16 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
       expect(
         log.some((line) => line.includes("bootout") && line.includes("com.mullion.agent")),
       ).toBe(false);
+      // Issue #2194 — install.json on macOS too, naming the launchd label.
+      const homeReal = fs.realpathSync(mullionHome);
+      const info = JSON.parse(fs.readFileSync(path.join(mullionHome, "install.json"), "utf8"));
+      expect(info).toMatchObject({
+        role: "primary",
+        version: "9.9.9",
+        service: "com.mullion.primary",
+        hostCli: [path.join(binDir, "node"), `${homeReal}/current/dist/cli/host.mjs`],
+      });
+      expect(info).not.toHaveProperty("taskName");
     });
 
     it("gives the job a PATH that can resolve dtach", async () => {

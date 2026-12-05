@@ -1,0 +1,263 @@
+import path from "node:path";
+import { identityStatePath, loadAgentIdentity } from "../services/agent-identity.js";
+import {
+  agentStatusPath,
+  primaryOriginOf,
+  readAgentStatusFile,
+  writeFileAtomicSync,
+} from "../services/agent-status-file.js";
+import { readStatus } from "../services/update-apply.js";
+import type { UpdateCheckResult } from "../shared/types.js";
+import { isInstalled, loadLayout, readJsonFile, type InstallLayout } from "./layout.js";
+
+// Issue #2194 — `mullion-host status`: what the desktop tray shows. State is
+// data here, not an error: a stopped or unpaired install is a normal answer.
+// Never prints the machine credential or anything read from the identity file
+// beyond "it is there and well-formed".
+
+export const HOST_CLI_SCHEMA_VERSION = 1;
+
+export interface HostStatus {
+  schemaVersion: number;
+  installed: boolean;
+  role: "primary" | "agent" | null;
+  version: string | null;
+  home: string | null;
+  service: string | null;
+  running: boolean;
+  sessions: { alive: number; tracked: number } | null;
+  paired: boolean;
+  channel: {
+    state: string;
+    primaryOrigin: string | null;
+    connectedAt: number | null;
+    lastError: string | null;
+    updatedAt: number;
+  } | null;
+  dashboardUrl: string | null;
+  update: { available: boolean; targetVersion: string | null } | null;
+  updatePhase: string | null;
+}
+
+export type ReadyProbe = (url: string) => Promise<{ status: number; body: unknown } | null>;
+
+/** GET /ready with a short timeout; null when nothing answers. */
+export const probeReady: ReadyProbe = async (url) => {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(1500), redirect: "manual" });
+    let body: unknown = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    return { status: res.status, body };
+  } catch {
+    return null;
+  }
+};
+
+/** The loopback address to reach a server bound to `host` (a wildcard binds loopback too). */
+export function localBaseUrl(env: Record<string, string>): string {
+  const port = Number(env.PORT) || 3000;
+  let host = (env.HOST ?? "").trim() || "127.0.0.1";
+  if (host === "0.0.0.0" || host === "*") host = "127.0.0.1";
+  if (host === "::" || host === "[::]") host = "::1";
+  const literal = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return `http://${literal}:${port}`;
+}
+
+export function dashboardUrlFor(layout: InstallLayout): string | null {
+  if (layout.role === "agent") {
+    return primaryOriginOf(layout.env.MULLION_PRIMARY_URL ?? "");
+  }
+  const publicUrl = primaryOriginOf(layout.env.MULLION_PUBLIC_URL ?? "");
+  if (publicUrl) return publicUrl;
+  const port = Number(layout.env.PORT) || 3000;
+  return `http://localhost:${port}`;
+}
+
+// The primary's own update check, cached in a file: `status` is polled by the
+// tray, and GitHub's unauthenticated budget is 60 requests an hour per IP.
+const UPDATE_CACHE_FILE = "update-check.json";
+export const UPDATE_CACHE_TTL_MS = 60 * 60 * 1000;
+export const UPDATE_FAILURE_TTL_MS = 5 * 60 * 1000;
+export const UPDATE_CHECK_BUDGET_MS = 2000;
+
+interface UpdateCache {
+  checkedAt: number;
+  result?: UpdateCheckResult;
+  error?: string;
+}
+
+export type LatestReleaseCheck = (
+  repo: string,
+  currentVersion: string,
+) => Promise<UpdateCheckResult>;
+
+export function updateCachePath(home: string): string {
+  return path.join(home, "data", UPDATE_CACHE_FILE);
+}
+
+/**
+ * The latest-release check result for a primary: from the cache file while it
+ * is fresh, otherwise from GitHub within `budgetMs` (a stale cache answers when
+ * GitHub does not). `force` skips the cache (what `update` uses).
+ */
+export async function primaryUpdateCheck(
+  layout: InstallLayout,
+  check: LatestReleaseCheck,
+  opts: { now?: number; budgetMs?: number; force?: boolean } = {},
+): Promise<UpdateCheckResult | null> {
+  if (!layout.version) return null;
+  const now = opts.now ?? Date.now();
+  const cacheFile = updateCachePath(layout.home);
+  const cached = readJsonFile<UpdateCache>(cacheFile);
+  const age = cached ? now - cached.checkedAt : Infinity;
+  if (cached && !opts.force) {
+    // A recent failure is not retried on every poll; the last good answer stands.
+    if (cached.error && age < UPDATE_FAILURE_TTL_MS) return cached.result ?? null;
+    if (
+      !cached.error &&
+      cached.result &&
+      age < UPDATE_CACHE_TTL_MS &&
+      cached.result.currentVersion === layout.version
+    ) {
+      return cached.result;
+    }
+  }
+
+  const repo = layout.env.MULLION_UPDATE_REPO?.trim() || "s3ntin3l8/mullion-session-manager";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), opts.budgetMs ?? UPDATE_CHECK_BUDGET_MS);
+    timer.unref?.();
+  });
+  try {
+    const outcome = await Promise.race([check(repo, layout.version), timeout]);
+    if (outcome === "timeout") return cached?.result ?? null;
+    saveUpdateCache(cacheFile, { checkedAt: now, result: outcome });
+    return outcome;
+  } catch (err) {
+    saveUpdateCache(cacheFile, {
+      checkedAt: now,
+      error: err instanceof Error ? err.message : String(err),
+      ...(cached?.result ? { result: cached.result } : {}),
+    });
+    return cached?.result ?? null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function saveUpdateCache(file: string, cache: UpdateCache): void {
+  try {
+    writeFileAtomicSync(file, `${JSON.stringify(cache, null, 2)}\n`, 0o644);
+  } catch {
+    // A cache that cannot be written only costs another check next time.
+  }
+}
+
+export interface StatusDeps {
+  probe?: ReadyProbe;
+  checkLatest: LatestReleaseCheck;
+  platform?: NodeJS.Platform;
+}
+
+export function notInstalledStatus(home: string | null): HostStatus {
+  return {
+    schemaVersion: HOST_CLI_SCHEMA_VERSION,
+    installed: false,
+    role: null,
+    version: null,
+    home,
+    service: null,
+    running: false,
+    sessions: null,
+    paired: false,
+    channel: null,
+    dashboardUrl: null,
+    update: null,
+    updatePhase: null,
+  };
+}
+
+export async function collectStatus(home: string | null, deps: StatusDeps): Promise<HostStatus> {
+  if (!isInstalled(home)) return notInstalledStatus(home);
+  const layout = loadLayout(home, deps.platform);
+  const ready = await (deps.probe ?? probeReady)(`${localBaseUrl(layout.env)}/ready`);
+  const running = ready !== null;
+  const body = ready?.body as { sessions?: { alive?: unknown; tracked?: unknown } } | null;
+  const sessions =
+    ready?.status === 200 &&
+    typeof body?.sessions?.alive === "number" &&
+    typeof body.sessions.tracked === "number"
+      ? { alive: body.sessions.alive, tracked: body.sessions.tracked }
+      : null;
+
+  let paired = false;
+  let channel: HostStatus["channel"] = null;
+  let update: HostStatus["update"] = null;
+  if (layout.role === "agent") {
+    paired = loadAgentIdentity(identityStatePath(layout.sessionsDir)) !== null;
+    const file = readAgentStatusFile(agentStatusPath(layout.sessionsDir));
+    // A stopped daemon leaves its last state behind: only a running one's is live.
+    if (file && running) {
+      channel = {
+        state: file.state,
+        primaryOrigin: file.primaryOrigin ?? null,
+        connectedAt: file.connectedAt ?? null,
+        lastError: file.lastError ?? null,
+        updatedAt: file.updatedAt,
+      };
+    }
+    // Agents follow the primary's version (routes/hosts.ts), not GitHub's latest.
+    const target = typeof file?.primaryVersion === "string" ? file.primaryVersion : null;
+    if (target) update = { available: target !== layout.version, targetVersion: target };
+  } else {
+    const result = await primaryUpdateCheck(layout, deps.checkLatest);
+    if (result) {
+      update = { available: result.updateAvailable, targetVersion: result.latestVersion };
+    }
+  }
+
+  return {
+    schemaVersion: HOST_CLI_SCHEMA_VERSION,
+    installed: true,
+    role: layout.role,
+    version: layout.version,
+    home: layout.home,
+    service: layout.service,
+    running,
+    sessions,
+    paired,
+    channel,
+    dashboardUrl: dashboardUrlFor(layout),
+    update,
+    updatePhase: readStatus(layout.home).phase ?? null,
+  };
+}
+
+export function formatStatus(s: HostStatus): string {
+  if (!s.installed) {
+    return `Mullion is not installed${s.home ? ` at ${s.home}` : ""}.\n`;
+  }
+  const lines = [
+    `Mullion ${s.version ?? "(unknown version)"} — ${s.role} at ${s.home}`,
+    `Service:   ${s.service} (${s.running ? "running" : "not running"})`,
+  ];
+  if (s.sessions)
+    lines.push(`Sessions:  ${s.sessions.alive} alive / ${s.sessions.tracked} tracked`);
+  if (s.role === "agent") {
+    lines.push(`Paired:    ${s.paired ? "yes" : "no"}`);
+    if (s.channel) {
+      lines.push(
+        `Channel:   ${s.channel.state}${s.channel.lastError ? ` (${s.channel.lastError})` : ""}`,
+      );
+    }
+  }
+  if (s.dashboardUrl) lines.push(`Dashboard: ${s.dashboardUrl}`);
+  if (s.update?.available) lines.push(`Update:    ${s.update.targetVersion} available`);
+  if (s.updatePhase && s.updatePhase !== "idle") lines.push(`Updating:  ${s.updatePhase}`);
+  return `${lines.join("\n")}\n`;
+}

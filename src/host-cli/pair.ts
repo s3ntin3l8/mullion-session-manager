@@ -1,0 +1,137 @@
+import { identityStatePath, loadAgentIdentity } from "../services/agent-identity.js";
+import {
+  PairingError,
+  redeemPairingCode,
+  type PairingErrorKind,
+  type RedeemPairingCodeOptions,
+  type RedeemPairingCodeResult,
+} from "../services/agent-pairing-redeem.js";
+import { primaryOriginOf } from "../services/agent-status-file.js";
+import { isLoopbackHostname } from "../services/browser-handoff.js";
+import { ExitCode, type ExitCodeValue } from "./exit-codes.js";
+import { setEnvValue, type InstallLayout } from "./layout.js";
+import { restartService } from "./service.js";
+
+// Issue #2194 — `mullion-host pair`: the one implementation of the pairing step
+// (deploy/install.sh calls it too). The code arrives on stdin only; the tray
+// never redeems it or holds the credential itself, it hands the code over and
+// the daemon owns the identity from then on.
+
+export interface PairOptions {
+  origin: string;
+  name?: string;
+  advertiseUrl?: string;
+  force: boolean;
+  /** deploy/install.sh restarts the service itself, after it has been written. */
+  restart: boolean;
+}
+
+export type StepStatus = "start" | "ok" | "skip" | "log" | "fail";
+export type Emit = (step: string, status: StepStatus, detail?: string) => void;
+
+export interface PairDeps {
+  redeem?: (opts: RedeemPairingCodeOptions) => Promise<RedeemPairingCodeResult>;
+  restart?: (service: string) => Promise<{ ok: true } | { ok: false; message: string }>;
+}
+
+const EXIT_BY_KIND: Record<PairingErrorKind, ExitCodeValue> = {
+  "invalid-code": ExitCode.InvalidCode,
+  "rate-limited": ExitCode.RateLimited,
+  "login-gateway": ExitCode.LoginGateway,
+  network: ExitCode.Network,
+  "invalid-response": ExitCode.Network,
+};
+
+export interface PairOutcome {
+  exitCode: ExitCodeValue;
+  hostId?: string;
+}
+
+export async function runPair(
+  layout: InstallLayout,
+  code: string,
+  opts: PairOptions,
+  emit: Emit,
+  deps: PairDeps = {},
+): Promise<PairOutcome> {
+  // Only an install that says it is a primary is refused: a fresh agent install
+  // pairs before its .env and install.json exist.
+  const declaredRole = layout.installJson?.role ?? layout.env.MULLION_ROLE;
+  if (declaredRole === "primary") {
+    emit("pair", "fail", "this install is a primary; only an agent can be paired");
+    return { exitCode: ExitCode.NotAnAgent };
+  }
+  if (!code) {
+    emit("pair", "fail", "the pairing code must be provided on the first line of stdin");
+    return { exitCode: ExitCode.BadArguments };
+  }
+
+  const identityFile = identityStatePath(layout.sessionsDir);
+  if (!opts.force && loadAgentIdentity(identityFile) !== null) {
+    emit(
+      "pair",
+      "fail",
+      `already paired (${identityFile} exists); pass --force to re-pair on purpose`,
+    );
+    return { exitCode: ExitCode.AlreadyPaired };
+  }
+
+  if (
+    new URL(opts.origin).protocol === "http:" &&
+    !isLoopbackHostname(new URL(opts.origin).hostname)
+  ) {
+    emit(
+      "pair",
+      "log",
+      "WARNING: primary URL is plain http://; the pairing code and machine credential are sent unencrypted. Use https:// outside a trusted network.",
+    );
+  }
+
+  emit("pair", "start", `redeeming the pairing code with ${opts.origin}`);
+  let hostId: string;
+  try {
+    ({ hostId } = await (deps.redeem ?? redeemPairingCode)({
+      primaryUrl: opts.origin,
+      code,
+      sessionsDir: layout.sessionsDir,
+      name: opts.name,
+      advertiseUrl: opts.advertiseUrl,
+    }));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    emit("pair", "fail", message);
+    return {
+      exitCode: err instanceof PairingError ? EXIT_BY_KIND[err.kind] : ExitCode.Unexpected,
+    };
+  }
+  emit("pair", "ok", `paired host ${hostId}`);
+
+  // The daemon dials MULLION_PRIMARY_URL: it must name the primary that just
+  // issued the identity. A missing .env is install.sh's to write.
+  if (!layout.envExists) {
+    emit("env", "skip", `${layout.envFile} does not exist yet`);
+  } else if (primaryOriginOf(layout.env.MULLION_PRIMARY_URL ?? "") === opts.origin) {
+    emit("env", "skip", "MULLION_PRIMARY_URL already names this primary");
+  } else {
+    try {
+      await setEnvValue(layout.envFile, "MULLION_PRIMARY_URL", opts.origin);
+      emit("env", "ok", `set MULLION_PRIMARY_URL in ${layout.envFile}`);
+    } catch (err) {
+      emit("env", "fail", err instanceof Error ? err.message : String(err));
+      return { exitCode: ExitCode.Unexpected, hostId };
+    }
+  }
+
+  if (!opts.restart) {
+    emit("restart", "skip", "--no-restart");
+    return { exitCode: ExitCode.Ok, hostId };
+  }
+  emit("restart", "start", `restarting ${layout.service}`);
+  const restarted = await (deps.restart ?? ((s: string) => restartService(s)))(layout.service);
+  if (!restarted.ok) {
+    emit("restart", "fail", restarted.message);
+    return { exitCode: ExitCode.RestartFailed, hostId };
+  }
+  emit("restart", "ok", `restarted ${layout.service}`);
+  return { exitCode: ExitCode.Ok, hostId };
+}
