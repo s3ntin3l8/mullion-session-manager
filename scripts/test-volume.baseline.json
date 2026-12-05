@@ -9,7 +9,7 @@
       "prodCode": 625,
       "testCode": 4954,
       "helperCode": 339,
-      "note": "#3705 split `test/routes/browser-automation.test.ts` (1,341 code lines) into `browser-automation.test.ts` and the `-features`, `-download` and `-frame` suites, with the Playwright fakes moved to test/helpers/browser-automation-fakes.ts; the family's other suites are the browser routes' own, and #3734 tracks bringing it back into balance. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use is 340 lines, which takes it from 7.93x on its suites alone to 8.47x. Re-recorded for that, not for any new test."
+      "note": "#3705 split `test/routes/browser-automation.test.ts` (1,341 code lines) into `browser-automation.test.ts` and the `-features`, `-download` and `-frame` suites, with the Playwright fakes moved to test/helpers/browser-automation-fakes.ts; the family's other suites are the browser routes' own, and #3734 tracks bringing it back into balance. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use was 340 lines when recorded (339 once #3734’s eleven-family PR changed which families share them), which takes it from 7.93x on its suites alone to 8.47x. Re-recorded for that, not for any new test."
     },
     {
       "dir": "frontend/src/dock",
