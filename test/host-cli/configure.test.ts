@@ -2,7 +2,12 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import { envValueProblem, runConfigure, validateConfigure } from "../../src/host-cli/configure.js";
+import {
+  envValueProblem,
+  protectedDirs,
+  runConfigure,
+  validateConfigure,
+} from "../../src/host-cli/configure.js";
 import { ExitCode } from "../../src/host-cli/exit-codes.js";
 import { loadLayout } from "../../src/host-cli/layout.js";
 import { makeHome, rmAll } from "./fixtures.js";
@@ -167,5 +172,17 @@ describe("mullion-host agent configure", () => {
       values: { PROJECTS_ROOTS: "C:\\code" },
     });
     expect(envValueProblem(" padded", "linux")).toMatch(/whitespace/);
+  });
+
+  it("checks an override against the dirs the agent itself protects", () => {
+    const home = makeHome(dirs, { env: { ...AGENT_ENV, DATABASE_URL: "file:./data/m.db" } });
+    const layout = loadLayout(home);
+    expect(protectedDirs(layout)).toEqual(
+      expect.arrayContaining([
+        home,
+        layout.sessionsDir,
+        path.join(home, "current", "data", "m.db"),
+      ]),
+    );
   });
 });

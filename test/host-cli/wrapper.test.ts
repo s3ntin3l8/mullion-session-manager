@@ -121,6 +121,8 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
     });
     expect(stale.macosAppWrapper?.stale).toBe(true);
     expect(formatStatus(stale)).toMatch(/wrapper refresh/);
+    const moved = { ...stale.macosAppWrapper!, plistPointsAtWrapper: false };
+    expect(formatStatus({ ...stale, macosAppWrapper: moved })).toMatch(/re-run the installer/);
 
     setup("opt-out");
     expect(await checkWrapper(loadLayout(home, "darwin"), "darwin", run)).toBeNull();

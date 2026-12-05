@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import { identityStatePath, loadAgentIdentity } from "../services/agent-identity.js";
 import { readProjectsRootsOverride } from "../services/agent-projects-roots.js";
 import { ExitCode, type ExitCodeValue } from "./exit-codes.js";
@@ -120,6 +122,20 @@ export function validateConfigure(
   return { values };
 }
 
+/**
+ * The directories the agent itself refuses as project roots — what
+ * `protectedAgentDirs` derives from app.config, from the .env here — so an
+ * override the agent would reject is not reported as effective.
+ */
+export function protectedDirs(layout: InstallLayout): string[] {
+  const dirs = [path.join(os.homedir(), ".mullion"), layout.home, layout.sessionsDir];
+  const db = (layout.env.DATABASE_URL ?? "").trim();
+  if (db.startsWith("file:")) {
+    dirs.push(path.resolve(layout.home, "current", db.slice("file:".length)));
+  }
+  return dirs;
+}
+
 function envFlag(value: string | undefined): boolean {
   return /^(1|true|yes|on)$/i.test((value ?? "").trim());
 }
@@ -143,7 +159,8 @@ export async function runConfigure(
   deps: ConfigureDeps = {},
 ): Promise<ConfigureOutcome> {
   const platform = deps.platform ?? process.platform;
-  const readRootsOverride = deps.readRootsOverride ?? (() => readProjectsRootsOverride());
+  const readRootsOverride =
+    deps.readRootsOverride ?? (() => readProjectsRootsOverride(protectedDirs(layout)));
   const fail = (exitCode: ExitCodeValue, error: string): ConfigureOutcome => ({
     exitCode,
     error,

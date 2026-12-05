@@ -278,8 +278,10 @@ describe("mullion-host command line", () => {
     expect(await main(argv, linux.io, { platform: "linux" })).toBe(ExitCode.BadArguments);
     expect(JSON.parse(linux.out())).toMatchObject({ status: "fail", error: /macOS-only/ });
     expect(await main(["wrapper", "--home", home], io().io, {})).toBe(ExitCode.BadArguments);
-    const flags = ["wrapper", "refresh", "--force"];
-    expect(await main(flags, io().io, { platform: "darwin" })).toBe(ExitCode.BadArguments);
+    for (const extra of [["--force"], ["--name", "x"], ["--projects-roots", "/a"]]) {
+      const flags = ["wrapper", "refresh", ...extra];
+      expect(await main(flags, io().io, { platform: "darwin" })).toBe(ExitCode.BadArguments);
+    }
     expect(await main(["wrapper", "refresh"], io().io, { home: null, platform: "darwin" })).toBe(
       ExitCode.NotInstalled,
     );

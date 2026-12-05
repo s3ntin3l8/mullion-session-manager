@@ -216,8 +216,9 @@ export function notInstalledStatus(home: string | null): HostStatus {
 export async function collectStatus(home: string | null, deps: StatusDeps): Promise<HostStatus> {
   if (!isInstalled(home)) return notInstalledStatus(home);
   const layout = loadLayout(home, deps.platform);
-  // The /ready probe and a primary's GitHub check run side by side, so the
-  // worst case is the longer budget (about 2 s), not their sum.
+  // The /ready probe, a primary's GitHub check and (macOS) the wrapper check
+  // run side by side, so the worst case is the longest budget, not their sum:
+  // about 2 s, or WRAPPER_CHECK_TIMEOUT_MS (5 s) when the wrapper check hangs.
   const [ready, latest, macosAppWrapper] = await Promise.all([
     (deps.probe ?? probeReady)(`${localBaseUrl(layout.env)}/ready`),
     layout.role === "primary"
@@ -302,6 +303,9 @@ export function formatStatus(s: HostStatus): string {
 
 function formatWrapper(w: MacosAppWrapperStatus): string {
   if (w.state !== "active") return `${w.state} (the job runs node directly)`;
+  if (!w.plistPointsAtWrapper) {
+    return "the LaunchAgent no longer runs the wrapper — re-run the installer";
+  }
   if (!w.exists || !w.signatureValid) {
     return "missing or damaged — run `mullion-host wrapper refresh`";
   }

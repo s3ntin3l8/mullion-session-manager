@@ -364,7 +364,8 @@ async function runWrapperRefreshCommand(
     if (fields.restarted) io.stdout.write("==> Restarted the job\n");
     return exitCode;
   };
-  if (args.force || args.noRestart) {
+  const extra = [args.force, args.noRestart, args.name, args.advertiseUrl, args.primaryUrl];
+  if ([...extra, args.projectsRoots].some((v) => v !== undefined && v !== false)) {
     return usage(io, "wrapper refresh takes no options other than --json");
   }
   if (platform !== "darwin") {
