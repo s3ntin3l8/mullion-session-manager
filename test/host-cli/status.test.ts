@@ -5,13 +5,16 @@ import {
   collectStatus,
   formatStatus,
   localBaseUrl,
+  notInstalledStatus,
   primaryUpdateCheck,
   primaryUpdateFor,
   updateCachePath,
+  updateStatusOf,
   type ReadyProbe,
 } from "../../src/host-cli/status.js";
+import { STALE_STATUS_SECONDS } from "../../src/services/update-apply.js";
 import { homeFromModulePath, loadLayout, resolveSessionsDir } from "../../src/host-cli/layout.js";
-import type { UpdateCheckResult } from "../../src/shared/types.js";
+import type { UpdateCheckResult, UpdateStatus } from "../../src/shared/types.js";
 import { makeHome, rmAll } from "./fixtures.js";
 
 // Issue #2194 — `mullion-host status`: not installed, installed-not-running,
@@ -178,6 +181,75 @@ describe("mullion-host status", () => {
     const s = await collectStatus(home, { probe: down, checkLatest: noCheck });
     expect(s.update).toEqual({ available: false, targetVersion: "1.4.0" });
     expect(primaryUpdateFor(latest("1.4.0", "1.2.3"), "1.2.3").available).toBe(true);
+  });
+
+  describe("updateStatus (#3865)", () => {
+    const writeUpdateStatus = (home: string, status: object) =>
+      fs.writeFileSync(path.join(home, ".update-status.json"), JSON.stringify(status));
+    const primary = { env: { MULLION_ROLE: "primary" } };
+    const cached = async () => latest("1.2.3");
+
+    it("a missing status file gives null", async () => {
+      const home = makeHome(dirs, primary);
+      const s = await collectStatus(home, { probe: down, checkLatest: cached });
+      expect(s.updateStatus).toBeNull();
+      expect(s.updatePhase).toBe("idle");
+      expect(notInstalledStatus(null).updateStatus).toBeNull();
+    });
+
+    it("a fresh in-flight phase is not stale", async () => {
+      const home = makeHome(dirs, primary);
+      const updatedAt = Math.floor(Date.now() / 1000) - 60;
+      writeUpdateStatus(home, { phase: "downloading", version: "1.3.0", updatedAt });
+      const s = await collectStatus(home, { probe: down, checkLatest: cached });
+      expect(s.updateStatus).toEqual({ phase: "downloading", updatedAt, stale: false });
+      expect(s.updatePhase).toBe("downloading");
+      expect(formatStatus(s)).toMatch(/Updating:\s+downloading\n/);
+    });
+
+    it("an in-flight phase older than STALE_STATUS_SECONDS is stale, and says so", async () => {
+      const home = makeHome(dirs, primary);
+      const updatedAt = Math.floor(Date.now() / 1000) - STALE_STATUS_SECONDS - 60;
+      writeUpdateStatus(home, { phase: "installing", updatedAt });
+      const s = await collectStatus(home, { probe: down, checkLatest: cached });
+      expect(s.updateStatus).toEqual({ phase: "installing", updatedAt, stale: true });
+      // Kept unchanged for older consumers.
+      expect(s.updatePhase).toBe("installing");
+      expect(formatStatus(s)).toMatch(
+        /installing — looks interrupted.*\n\s+run `mullion-host update` to retry/,
+      );
+    });
+
+    it("an in-flight phase without a timestamp is stale; a finished one never is", () => {
+      expect(updateStatusOf({ phase: "restarting" })).toEqual({
+        phase: "restarting",
+        updatedAt: null,
+        stale: true,
+      });
+      const corrupt = { phase: "installing", updatedAt: "abc" } as unknown as UpdateStatus;
+      expect(updateStatusOf(corrupt)).toEqual({
+        phase: "installing",
+        updatedAt: null,
+        stale: true,
+      });
+      expect(updateStatusOf({ phase: "done", updatedAt: 1 })).toEqual({
+        phase: "done",
+        updatedAt: 1,
+        stale: false,
+      });
+    });
+
+    it("an unparseable status file gives null", async () => {
+      const home = makeHome(dirs, primary);
+      fs.writeFileSync(path.join(home, ".update-status.json"), "{not json");
+      const s = await collectStatus(home, { probe: down, checkLatest: cached });
+      expect(s.updateStatus).toBeNull();
+      expect(s.updatePhase).toBe("idle");
+      writeUpdateStatus(home, {});
+      expect((await collectStatus(home, { probe: down, checkLatest: cached })).updateStatus).toBe(
+        null,
+      );
+    });
   });
 
   it("probes loopback for a wildcard bind", () => {

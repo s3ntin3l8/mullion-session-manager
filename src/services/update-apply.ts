@@ -40,6 +40,21 @@ function statusFilePath(mullionHome: string): string {
   return path.join(mullionHome, ".update-status.json");
 }
 
+/** Issue #3865 — the status file as written, or null when it is missing,
+ * unparseable or has no phase: what `mullion-host status --json` reports as
+ * `updateStatus: null`. */
+export function readStatusFile(mullionHome: string): UpdateStatus | null {
+  try {
+    const raw = fs.readFileSync(statusFilePath(mullionHome), "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || typeof (parsed as UpdateStatus).phase !== "string")
+      return null;
+    return parsed as UpdateStatus;
+  } catch {
+    return null;
+  }
+}
+
 /** Best-effort read — a missing or unparseable status file just means "no
  * update has ever run here," not an error worth surfacing. */
 export function readStatus(mullionHome: string): UpdateStatus {
