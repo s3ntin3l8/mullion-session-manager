@@ -307,7 +307,7 @@ describe("reconcileTasks — worker never started", () => {
       expect(row.needsHumanReason).toBe("worker-not-started");
       if (screen === "readable")
         expect(row.failureDiagnostics).toMatch(
-          /^Worker never started a turn \(worker-not-started\)\. Startup screen:\nSwitch to gpt-6-luna\?\n\{"type":"error"[^\n]*model_not_found"\}\n› 1\. Yes\n\nAgent: /,
+          /^Agent: [\s\S]*\n\nWorker never started a turn \(worker-not-started\)\. Startup screen:\nSwitch to gpt-6-luna\?\n\{"type":"error"[^\n]*model_not_found"\}\n› 1\. Yes$/,
         );
       await app.close();
     },

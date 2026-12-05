@@ -11,6 +11,7 @@ import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { registerTaskTransitionListener } from "./task-state.js";
 import {
   capDiagnostics,
+  FAILURE_DIAGNOSTICS_COMMENT_MAX_CHARS,
   FAILURE_DIAGNOSTICS_MAX_CHARS,
   sanitizeDiagnosticText,
 } from "./task-failure-diagnostics.js";
@@ -152,13 +153,18 @@ export async function workerNotStartedFailure(
   if (screen === null || screen === "(empty screen)") return null;
   const excerpt = startupFailureExcerpt(screen);
   if (!excerpt) return null;
-  const startup = `Worker never started a turn (worker-not-started). Startup screen:\n${sanitizeDiagnosticText(screen)}`;
+  // The startup section gets its own budget and goes after the structured
+  // snapshot, so neither is the other's truncation collateral. The screen's
+  // tail is kept: the error is printed last.
+  const sanitized = sanitizeDiagnosticText(screen);
+  const header = "Worker never started a turn (worker-not-started). Startup screen:\n";
+  const room = FAILURE_DIAGNOSTICS_COMMENT_MAX_CHARS - header.length;
+  const startup = `${header}${sanitized.length > room ? `…${sanitized.slice(-(room - 1))}` : sanitized}`;
   return {
     failureReason: `worker never started a turn (${baseReason}): ${excerpt}`,
-    failureDiagnostics: capDiagnostics(
-      diagnostics ? `${startup}\n\n${diagnostics}` : startup,
-      FAILURE_DIAGNOSTICS_MAX_CHARS,
-    ),
+    failureDiagnostics: diagnostics
+      ? `${capDiagnostics(diagnostics, FAILURE_DIAGNOSTICS_MAX_CHARS - startup.length - 2)}\n\n${startup}`
+      : startup,
   };
 }
 
@@ -217,7 +223,7 @@ export async function checkWorkerStarted(
       )
       .run();
     if (!changed.changes) return;
-    const note = `${screen}\nWorker has not started a turn after ${timeoutMinutes} minutes. Check its terminal for a startup prompt.`;
+    const note = `${sanitizeDiagnosticText(screen)}\nWorker has not started a turn after ${timeoutMinutes} minutes. Check its terminal for a startup prompt.`;
     if (!hostId || hostId === "local") {
       app.pty.get(String(session.id))?.emitTaskStartupNote?.(note);
     } else {
