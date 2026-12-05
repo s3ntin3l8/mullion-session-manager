@@ -30,9 +30,10 @@
 #          the bundle exists, was built from a binary with the same SHA-256,
 #          and still passes `codesign --verify --strict`, it is left untouched
 #          (verified, never re-signed), so an existing grant survives a
-#          reinstall. A bundle that fails the verify is rebuilt. Otherwise it is rebuilt in a temp dir, signed, verified
-#          and only then moved into place, and a rebuilt bundle needs its
-#          privacy permissions granted again. Exits non-zero, leaving any
+#          reinstall. Any other bundle (none yet, a changed node, or one that
+#          fails the verify) is rebuilt in a temp dir, signed and verified,
+#          and only then moved into place; a rebuilt bundle needs its privacy
+#          permissions granted again. Exits non-zero, leaving any
 #          existing bundle as it was, when it cannot build or sign.
 #          --json prints {"path","state","rebuilt","nodeSource","nodeSha256"}.
 #   check  Reports the wrapper's state. --json prints exactly one object:
