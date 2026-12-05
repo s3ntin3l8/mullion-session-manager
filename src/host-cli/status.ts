@@ -7,8 +7,13 @@ import {
   readAgentStatusFile,
   writeFileAtomicSync,
 } from "../services/agent-status-file.js";
-import { readStatus } from "../services/update-apply.js";
-import type { UpdateCheckResult } from "../shared/types.js";
+import {
+  IN_FLIGHT_PHASES,
+  isStale,
+  readStatusFile,
+  STALE_STATUS_SECONDS,
+} from "../services/update-apply.js";
+import type { UpdateCheckResult, UpdateStatus } from "../shared/types.js";
 import { isInstalled, loadLayout, readJsonFile, type InstallLayout } from "./layout.js";
 import { checkWrapper, type MacosAppWrapperStatus, type ScriptRunner } from "./wrapper.js";
 
@@ -41,6 +46,8 @@ export interface HostStatus {
   updatePhase: string | null;
   /** macOS: the Mullion Server.app wrapper (issue #3855); null elsewhere. */
   macosAppWrapper: MacosAppWrapperStatus | null;
+  /** Issue #3865: the status file with its age; null when there is none. */
+  updateStatus: { phase: string; updatedAt: number | null; stale: boolean } | null;
 }
 
 export type ReadyProbe = (url: string) => Promise<{ status: number; body: unknown } | null>;
@@ -210,6 +217,7 @@ export function notInstalledStatus(home: string | null): HostStatus {
     update: null,
     updatePhase: null,
     macosAppWrapper: null,
+    updateStatus: null,
   };
 }
 
@@ -258,6 +266,7 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
     if (latest) update = primaryUpdateFor(latest, layout.version);
   }
 
+  const updateFile = readStatusFile(layout.home);
   return {
     schemaVersion: HOST_CLI_SCHEMA_VERSION,
     installed: true,
@@ -271,8 +280,29 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
     channel,
     dashboardUrl: dashboardUrlFor(layout),
     update,
-    updatePhase: readStatus(layout.home).phase ?? null,
+    // One read for both fields: self-update.sh truncates and rewrites the file,
+    // so two reads could straddle a write and disagree.
+    updatePhase: updateFile?.phase ?? "idle",
     macosAppWrapper,
+    updateStatus: updateStatusOf(updateFile),
+  };
+}
+
+/**
+ * `.update-status.json` as `status --json` reports it. `stale` uses the same
+ * isStale() as the update routes, and like them only for an in-flight phase:
+ * an in-flight phase not rewritten for STALE_STATUS_SECONDS is an update that
+ * died (a reboot or kill mid-phase), and `update` accepts a new apply then.
+ */
+export function updateStatusOf(file: UpdateStatus | null): HostStatus["updateStatus"] {
+  if (!file) return null;
+  // A corrupt timestamp counts as none, so it reads as interrupted, not fresh.
+  const updatedAt = Number.isFinite(file.updatedAt) ? (file.updatedAt as number) : null;
+  return {
+    phase: file.phase,
+    updatedAt,
+    stale:
+      IN_FLIGHT_PHASES.has(file.phase) && isStale({ ...file, updatedAt: updatedAt ?? undefined }),
   };
 }
 
@@ -296,7 +326,14 @@ export function formatStatus(s: HostStatus): string {
   }
   if (s.dashboardUrl) lines.push(`Dashboard: ${s.dashboardUrl}`);
   if (s.update?.available) lines.push(`Update:    ${s.update.targetVersion} available`);
-  if (s.updatePhase && s.updatePhase !== "idle") lines.push(`Updating:  ${s.updatePhase}`);
+  if (s.updateStatus?.stale) {
+    lines.push(
+      `Updating:  ${s.updateStatus.phase} — looks interrupted (no progress for over ${STALE_STATUS_SECONDS / 60} minutes)`,
+      "           run `mullion-host update` to retry",
+    );
+  } else if (s.updatePhase && s.updatePhase !== "idle") {
+    lines.push(`Updating:  ${s.updatePhase}`);
+  }
   if (s.macosAppWrapper) lines.push(`Wrapper:   ${formatWrapper(s.macosAppWrapper)}`);
   return `${lines.join("\n")}\n`;
 }

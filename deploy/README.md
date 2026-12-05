@@ -1628,8 +1628,9 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   },
   "dashboardUrl": "https://mullion.example.com",
   "update": { "available": true, "targetVersion": "1.3.0" },
-  "updatePhase": "idle",
-  "macosAppWrapper": null
+  "updatePhase": "done",
+  "macosAppWrapper": null,
+  "updateStatus": { "phase": "done", "updatedAt": 1767225600, "stale": false }
 }
 ```
 
@@ -1662,6 +1663,16 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   changed since the wrapper was built: run `wrapper refresh`, then grant Full
   Disk Access again. So do `exists: false` or `signatureValid: false` on an
   `active` wrapper.
+- `updateStatus` is that same file with its age: `phase`, `updatedAt` (Unix
+  **seconds**, as `self-update.sh` writes it, or null when the file has none)
+  and `stale`. It is null when the file is missing, unreadable or has no
+  `phase`. `stale` is true when an in-flight phase (`downloading`,
+  `installing`, `verifying`, `restarting`) has not been rewritten for 30
+  minutes (`STALE_STATUS_SECONDS`, the same check the update routes use), or
+  carries no usable `updatedAt` at all: the update died mid-phase (a reboot
+  or a kill), and `mullion-host update` will start a new one. A finished or
+  failed phase is never stale. The human-readable output says the update looks
+  interrupted. The field is additive, so `schemaVersion` stays 1.
 
 **`pair --json` and `update --json`.** Every line carries `schemaVersion`.
 `pair` prints one object per step, in the installers' shape
