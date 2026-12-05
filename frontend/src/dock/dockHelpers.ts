@@ -582,17 +582,8 @@ export function dockMonitorMinWidthPx(fontSize: number, padding: number): number
   );
 }
 
-// Dock log-streaming resize fix — every dock monitor was permanently below
-// pty-manager.ts's MIN_TERMINAL_ROWS (10), on ANY dock height, because
-// nothing derived a floor for the vertical axis the way dockMonitorMinWidthPx
-// above does for the horizontal one. Confirmed live: a real dock monitor's
-// own GeometryMessage echo read `{"cols":63,"rows":10,"minCols":40,
-// "minRows":10}` — rows floored exactly at the minimum — which latches
-// TerminalPane's `cappedBelowFloor` permanently true, which in turn skips
-// `applyClampedFit()` on every subsequent resize (see that function's own
-// comment for why), leaving the terminal's real rendered grid larger than
-// its clipped container instead of ever being re-fit down to it.
-//
+// The dock reserves enough height for the server's row floor at the
+// configured font so the terminal can fit without clipping.
 // `PX_PER_ROW_AT_14PX` is, like PX_PER_COL_AT_14PX above, anchored to a real
 // measured data point — a live xterm pane's own
 // `term._core._renderService.dimensions.css.cell` at Geist Mono 14px read
@@ -621,7 +612,7 @@ export function terminalCellPx(fontSize: number): { cellWidth: number; cellHeigh
 // MIN_TERMINAL_COLS above is; the frontend has no build-time import for it
 // (see pty-manager.ts's own comment on why only MAX_TERMINAL_COLS/ROWS are
 // genuinely shared).
-const MIN_TERMINAL_ROWS = 10;
+const MIN_TERMINAL_ROWS = 4;
 // .dock-monitor-header's own fixed CSS height (empty-states.css).
 const DOCK_MONITOR_HEADER_HEIGHT_PX = 28;
 
@@ -644,8 +635,8 @@ function terminalContentHeightPx(rows: number, fontSize: number, padding: number
  * dock terminal can hold pty-manager.ts's MIN_TERMINAL_ROWS at the user's
  * live font settings — the vertical counterpart to dockMonitorMinWidthPx
  * above. See that function's own doc comment for why a STATIC floor isn't
- * enough (font size/padding are user-configurable) and this one's own
- * comment above for the measurement and mechanism this fixes.
+ * enough (font size/padding are user-configurable) and the comment above
+ * PX_PER_ROW_AT_14PX for the cell height measurement.
  *
  * Unlike the width derivation, this needs no addon-fit reserve:
  * FitAddon.proposeDimensions() only subtracts its fixed overview-ruler
@@ -654,9 +645,8 @@ function terminalContentHeightPx(rows: number, fontSize: number, padding: number
  * referenced CSS derivation) — there is no vertical analogue to reserve
  * space for.
  *
- * This is the BODY-only floor — see dockMonitorFullMinHeightPx below for
- * why the header has to be added on top of it, and why that combined total,
- * not this one alone, is what actually goes on the DOM.
+ * This is the body-only floor applied to `.dock-log-pane`, which has no
+ * monitor header.
  */
 export function dockMonitorMinHeightPx(fontSize: number, padding: number): number {
   return terminalContentHeightPx(MIN_TERMINAL_ROWS, fontSize, padding);
@@ -677,11 +667,8 @@ export function dockMonitorMinHeightPx(fontSize: number, padding: number): numbe
  * would be the exact review-caught "wrong number" bug its own history
  * warns about.
  *
- * Kept, unused in production, purely as a regression canary:
- * dockHelpers.test.ts pins this at 231 (14px/4px), and its staying green
- * across the rework is the signal that dockMonitorMinHeightPx itself was
- * re-homed onto `.dock-log-pane` unchanged, not silently redefined along
- * the way. Safe to delete once that signal has served its purpose.
+ * Kept as a regression canary. dockHelpers.test.ts pins the combined
+ * height at 118px with a 14px font and 4px padding.
  */
 export function dockMonitorFullMinHeightPx(fontSize: number, padding: number): number {
   return (
@@ -696,11 +683,8 @@ export function dockMonitorFullMinHeightPx(fontSize: number, padding: number): n
 // TerminalPane's cappedBelowFloor permanently true. It is not a comfortable
 // DEFAULT — the server clamps UP to MIN_TERMINAL_ROWS regardless of what the
 // client asks for (pty-manager.ts's clampTerminalSize), so a pane sized to
-// exactly this floor renders exactly 10 rows, permanently, at whatever font
-// size still fits — the same "permanently shrunk" regime
-// dockMonitorMinWidthPx's own doc comment describes escaping on the
-// horizontal axis. COMFORT_LOG_ROWS targets a genuinely readable log pane —
-// double the hard floor — using the identical per-row cell math.
+// exactly this floor has room for the minimum four rows. COMFORT_LOG_ROWS
+// targets a taller default using the identical per-row cell math.
 const COMFORT_LOG_ROWS = 16;
 
 /**

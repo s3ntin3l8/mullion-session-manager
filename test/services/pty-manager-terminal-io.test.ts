@@ -521,15 +521,15 @@ describe("PtyManager", () => {
       cwd: "/tmp",
       command: "bash",
       cols: 10,
-      rows: 5,
+      rows: 2,
     });
     await waitForSpawn(session);
 
     expect(session.toInfo().cols).toBe(40);
-    expect(session.toInfo().rows).toBe(10);
+    expect(session.toInfo().rows).toBe(4);
     // attachClient() spawns the pty at the (already-clamped) tracked size.
     expect(fakePtyChildren[0].cols).toBe(40);
-    expect(fakePtyChildren[0].rows).toBe(10);
+    expect(fakePtyChildren[0].rows).toBe(4);
   });
 
   it("does not clamp an initial spawn size that's already at or above the floor", async () => {
@@ -558,10 +558,10 @@ describe("PtyManager", () => {
     });
     await waitForSpawn(session);
 
-    session.resize(10, 5);
-    expect(fakePtyChildren[0].resizeSpy).toHaveBeenCalledWith(40, 10);
+    session.resize(10, 2);
+    expect(fakePtyChildren[0].resizeSpy).toHaveBeenCalledWith(40, 4);
     expect(session.toInfo().cols).toBe(40);
-    expect(session.toInfo().rows).toBe(10);
+    expect(session.toInfo().rows).toBe(4);
   });
 
   it("does not clamp a resize() call that's already at or above the floor", async () => {

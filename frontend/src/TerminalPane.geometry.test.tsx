@@ -72,7 +72,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
   // processed (a stale `session.size`, e.g. left over from a previous,
   // differently-sized attach) — that stale echo used to arm a shrink
   // against itself, on an ordinary, comfortably-wide docked pane that was
-  // never anywhere near the real 40x10 floor. Reproduces the real attach
+  // never anywhere near the real 40x4 floor. Reproduces the real attach
   // frame order (routes/terminal.ts's attachSocketToSession): a stale
   // geometry echo sent before this client's own resize is processed, then a
   // second echo confirming what the client actually asked for.
@@ -91,7 +91,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 126, rows: 42, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 126, rows: 42, minCols: 40, minRows: 4 }),
         });
       }
     });
@@ -106,7 +106,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 90, rows: 30, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 90, rows: 30, minCols: 40, minRows: 4 }),
         });
       }
     });
@@ -115,23 +115,21 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
 
   it("resizes xterm to the server's applied geometry and flags the pane as too small when it exceeds what fits", () => {
     stubFakeWebSocket(true);
-    // Simulates a pane whose viewport only fits a 20x8 grid — smaller than
-    // pty-manager.ts's 40x10 floor, e.g. a freshly-floated session at
-    // dockview's own 300x300 default (constants.js) or a heavily-split pane.
+    // A heavily split pane can fit a grid below the server's 40x4 floor.
     mockInitialTermSize.cols = 20;
-    mockInitialTermSize.rows = 8;
+    mockInitialTermSize.rows = 3;
     renderPane();
 
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 10, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 40, rows: 4, minCols: 40, minRows: 4 }),
         });
       }
     });
 
     const term = getLatestTermInstance();
-    expect(term.resize).toHaveBeenCalledWith(40, 10);
+    expect(term.resize).toHaveBeenCalledWith(40, 4);
     expect(screen.getByText("Pane too small")).toBeInTheDocument();
   });
 
@@ -177,13 +175,13 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 10, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 40, rows: 9, minCols: 40, minRows: 4 }),
         });
       }
     });
 
     const term = getLatestTermInstance();
-    // 25/40 = 0.625 cols ratio (the binding constraint over 9/10 = 0.9);
+    // 25/40 = 0.625 cols ratio (the binding constraint over 9/4);
     // 14 * 0.625 = 8.75, floored to 8 — at MIN_RENDER_FONT_SIZE, not below
     // it, so still achievable.
     expect(term.options.fontSize).toBe(8);
@@ -228,14 +226,14 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 10, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 40, rows: 9, minCols: 40, minRows: 4 }),
         });
       }
     });
     const term = getLatestTermInstance();
     expect(term.options.fontSize).toBe(8); // same shrink as the test above
 
-    // The container genuinely widens — 50x20 comfortably fits the 40x10
+    // The container genuinely widens — 50x20 comfortably fits the 40x4
     // floor even at the full configured 14px font, unlike the earlier
     // 25x9 (which only fit once shrunk). Several settle callbacks queued
     // since the resize->tick->re-measure->resize chain can take a few
@@ -254,16 +252,16 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     expect(screen.queryByText("Pane too small")).not.toBeInTheDocument();
   });
 
-  it("is a no-op when the server's geometry already matches the fitted grid", () => {
+  it("is a no-op when the server echoes a fitted five-row grid", () => {
     stubFakeWebSocket(true);
     mockInitialTermSize.cols = 40;
-    mockInitialTermSize.rows = 10;
+    mockInitialTermSize.rows = 5;
     renderPane();
 
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 10, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 40, rows: 5, minCols: 40, minRows: 4 }),
         });
       }
     });
@@ -287,7 +285,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 10, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 40, rows: 4, minCols: 40, minRows: 4 }),
         });
       }
     });
@@ -317,7 +315,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 80, rows: 24, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 80, rows: 24, minCols: 40, minRows: 4 }),
         });
       }
     });
@@ -360,7 +358,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     stubFakeWebSocket(true);
     const resizeObserver = stubManualResizeObserver();
     mockInitialTermSize.cols = 20;
-    mockInitialTermSize.rows = 8;
+    mockInitialTermSize.rows = 3;
 
     renderPane();
     act(() => {
@@ -370,19 +368,19 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 10, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 40, rows: 4, minCols: 40, minRows: 4 }),
         });
       }
     });
 
     const term = getLatestTermInstance();
-    expect(term.resize).toHaveBeenCalledWith(40, 10);
+    expect(term.resize).toHaveBeenCalledWith(40, 4);
     // Simulate the resize having actually taken effect, the same way the
     // deferred-connect tests above simulate fitCallbackQueue's re-measure —
     // the mocked term.resize (unlike the real xterm.js one) doesn't mutate
     // cols/rows itself.
     term.cols = 40;
-    term.rows = 10;
+    term.rows = 4;
 
     const sendsAfterGeometry = fakeWsSend.mock.calls.length;
     act(() => {
@@ -411,11 +409,11 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
   it("does not re-fit (and re-shrink) a still-too-small container on a later layout event", () => {
     stubFakeWebSocket(true);
     const resizeObserver = stubManualResizeObserver();
-    // The container can only ever fit 20x8 — unlike the previous test, this
+    // The container can only ever fit 20x3 — unlike the previous test, this
     // stays true for the rest of the test (nothing widens the container),
     // so proposeDimensions() keeps reporting the same too-small size.
     mockInitialTermSize.cols = 20;
-    mockInitialTermSize.rows = 8;
+    mockInitialTermSize.rows = 3;
 
     renderPane();
     act(() => {
@@ -425,14 +423,14 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 10, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 40, rows: 4, minCols: 40, minRows: 4 }),
         });
       }
     });
     const term = getLatestTermInstance();
-    expect(term.resize).toHaveBeenCalledWith(40, 10);
+    expect(term.resize).toHaveBeenCalledWith(40, 4);
     term.cols = 40;
-    term.rows = 10;
+    term.rows = 4;
 
     const fitAddon = getLatestFitAddonInstance();
     const fitCallsAfterGeometry = fitAddon.fit.mock.calls.length;
@@ -442,7 +440,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     // terminal right back down to what the (unchanged) container reports.
     fitCallbackQueue.push(() => {
       term.cols = 20;
-      term.rows = 8;
+      term.rows = 3;
     });
 
     act(() => {
@@ -451,7 +449,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
 
     expect(fitAddon.fit.mock.calls.length).toBe(fitCallsAfterGeometry);
     expect(term.cols).toBe(40);
-    expect(term.rows).toBe(10);
+    expect(term.rows).toBe(4);
     expect(fakeWsSend.mock.calls.length).toBe(sendsAfterGeometry);
   });
 
@@ -462,7 +460,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     stubFakeWebSocket(true);
     const resizeObserver = stubManualResizeObserver();
     mockInitialTermSize.cols = 20;
-    mockInitialTermSize.rows = 8;
+    mockInitialTermSize.rows = 3;
 
     renderPane();
     act(() => {
@@ -471,13 +469,13 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 10, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 40, rows: 4, minCols: 40, minRows: 4 }),
         });
       }
     });
     const term = getLatestTermInstance();
     term.cols = 40;
-    term.rows = 10;
+    term.rows = 4;
 
     // The container widens past the floor — proposeDimensions() (and the
     // real fit() it stands in for) now reports 80x24.
@@ -514,7 +512,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     stubFakeWebSocket(true);
     const resizeObserver = stubManualResizeObserver();
     mockInitialTermSize.cols = 20;
-    mockInitialTermSize.rows = 8;
+    mockInitialTermSize.rows = 3;
 
     renderPane();
     act(() => {
@@ -523,19 +521,19 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 10, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 40, rows: 4, minCols: 40, minRows: 4 }),
         });
       }
     });
     const term = getLatestTermInstance();
     term.cols = 40;
-    term.rows = 10;
+    term.rows = 4;
     expect(screen.getByText("Pane too small")).toBeInTheDocument();
 
     // The container grows to EXACTLY the floor — fit() would compute the
-    // same 40x10 the pty is already running at, a true no-op.
+    // same 40x4 the pty is already running at, a true no-op.
     mockInitialTermSize.cols = 40;
-    mockInitialTermSize.rows = 10;
+    mockInitialTermSize.rows = 4;
     const sendsBeforeGrow = fakeWsSend.mock.calls.length;
 
     act(() => {
@@ -546,11 +544,11 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     expect(fakeWsSend.mock.calls.length).toBe(sendsBeforeGrow);
   });
 
-  it("down-fits from backend default 80 cols to mobile container size (45 cols) without showing Pane too small", () => {
+  it("fits a 45x5 mobile pane at the configured font after a stale attach echo", () => {
     stubFakeWebSocket(true);
     const resizeObserver = stubManualResizeObserver();
     mockInitialTermSize.cols = 45;
-    mockInitialTermSize.rows = 24;
+    mockInitialTermSize.rows = 5;
 
     renderPane();
     act(() => {
@@ -560,27 +558,26 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     const term = getLatestTermInstance();
     fitCallbackQueue.push(() => {
       term.cols = 45;
-      term.rows = 24;
+      term.rows = 5;
     });
 
-    // Backend echoes initial 80x24 session geometry with 40x10 floor
+    // Backend echoes initial 80x24 session geometry with 40x4 floor
     const sendsBeforeEcho = fakeWsSend.mock.calls.length;
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
         handler({
-          data: JSON.stringify({ type: "geometry", cols: 80, rows: 24, minCols: 40, minRows: 10 }),
+          data: JSON.stringify({ type: "geometry", cols: 80, rows: 24, minCols: 40, minRows: 4 }),
         });
       }
     });
 
-    // Container is 45 cols >= 40 floor, so "Pane too small" must NOT show
     expect(screen.queryByText("Pane too small")).not.toBeInTheDocument();
 
-    expect(term.cols).toBe(45);
+    expect([term.cols, term.rows, term.options.fontSize]).toEqual([45, 5, 14]);
     const resizeMessages = fakeWsSend.mock.calls
       .slice(sendsBeforeEcho)
-      .map(([data]) => JSON.parse(data as string) as { type?: string; cols?: number });
-    expect(resizeMessages.some((m) => m.type === "resize" && m.cols === 45)).toBe(true);
+      .map(([data]) => JSON.parse(data as string));
+    expect(resizeMessages).toContainEqual({ type: "resize", cols: 45, rows: 5 });
   });
 });
 
@@ -669,7 +666,7 @@ describe("TerminalPane grid-size ceiling (dock monitor resize-runaway)", () => {
             cols: 35_140,
             rows: 9_000,
             minCols: 40,
-            minRows: 10,
+            minRows: 4,
           }),
         });
       }

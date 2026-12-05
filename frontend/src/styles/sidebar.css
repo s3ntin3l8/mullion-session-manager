@@ -1783,6 +1783,12 @@ button.discover-header:hover {
   isolation: isolate;
 }
 
+/* Let the terminal fit the visible workspace when the mobile keyboard is up.
+   The desktop Dock drag floor can exceed the remaining workspace height. */
+:root[data-keyboard="up"] .app:is([data-tier="phone"], .key-bar) .dockview-container {
+  min-height: 0;
+}
+
 /* Dockview's own theme classes (dockview.css) set --dv-* directly on this
    element, which always wins over an inherited value of the same name no
    matter how it's set upstream — so these overrides must match or beat that

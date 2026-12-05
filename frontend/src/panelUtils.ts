@@ -316,8 +316,8 @@ export function presentNewPanel(
 
 // dockview's own DEFAULT_FLOATING_GROUP_POSITION is a bare 300x300
 // (constants.js) — comfortably enough for chrome-only panels, but a
-// terminal panel's xterm instance fits inside that at well under
-// pty-manager.ts's MIN_TERMINAL_COLS/ROWS floor (40x10) even at the
+// terminal panel's xterm instance fits fewer than the server's 40
+// minimum columns at that width even at the
 // terminal settings' default fontSize (14px, AppearanceSection.tsx), and
 // gets worse at any larger size the fontSize slider allows (10-20px). Below
 // that floor the pty keeps running at the floored size regardless — see
@@ -325,7 +325,7 @@ export function presentNewPanel(
 // xterm grid silently drifts from what the pty is actually drawing, and
 // input from a viewport smaller than that grid reads as "the terminal
 // stopped responding" (issue: small panes/floating windows ignoring
-// input). 720x460 clears 40x10 with margin at every allowed fontSize.
+// input). 720x460 clears 40x4 with margin at every allowed fontSize.
 // Applied to every panel kind opened via desktopPositioning below, not
 // just terminal ones — a timeline/task-detail panel squeezed into
 // 300x300 is unusable too, even though only a terminal pane is actually

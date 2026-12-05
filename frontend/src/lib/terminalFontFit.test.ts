@@ -8,6 +8,10 @@ describe("computeFitFontSize", () => {
     expect(computeFitFontSize(14, 40, 10, 40, 10)).toEqual({ fontSize: 14, achievable: true });
   });
 
+  it("keeps the configured size in a five-row pane that fits the server floor", () => {
+    expect(computeFitFontSize(14, 45, 5, 40, 4)).toEqual({ fontSize: 14, achievable: true });
+  });
+
   it("shrinks proportionally to the tighter of the two axes", () => {
     // 20/40 = 0.5 cols ratio, 8/10 = 0.8 rows ratio — cols is the binding
     // constraint, so the font scales by 0.5, not 0.8.

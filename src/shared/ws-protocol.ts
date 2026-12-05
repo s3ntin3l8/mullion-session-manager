@@ -47,7 +47,7 @@ export interface ExitedMessage {
 }
 
 // pty-manager.ts's Session floors cols/rows at MIN_TERMINAL_COLS/ROWS
-// (currently 40x10) — a client-requested size below that (a small split, or
+// (currently 40x4) — a client-requested size below that (a small split, or
 // dockview's own 300x300 default floating-group size) is silently clamped
 // server-side, so a ResizeMessage's cols/rows can never be trusted as the
 // terminal's actual applied geometry. This is the server's echo of what was
