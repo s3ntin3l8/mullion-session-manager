@@ -43,7 +43,7 @@ vi.mock("node-pty", () => ({
 const GENERATE_STDOUT =
   `<<<MULLION_SKILL_START>>>\n---\nname: gendemo\n---\nReal invariant.\n<<<MULLION_SKILL_END>>>\n` +
   // Issue #943 — the description now carries CODEX_REVIEWER_DELEGATION_CLAUSE
-  // verbatim, same as scaffold-generate.test.ts's own validOutput() fixture
+  // verbatim, same as the scaffold-generate suites' validOutput() fixture
   // and every real generation turn now must — parseGeneratedOutput rejects
   // a reviewer missing it.
   `<<<MULLION_REVIEWER_START>>>\n---\nname: gendemo-reviewer\ndescription: "Review changes. ${CODEX_REVIEWER_DELEGATION_CLAUSE}"\n---\nRead .claude/skills/gendemo/SKILL.md first.\n<<<MULLION_REVIEWER_END>>>\n` +
@@ -78,7 +78,7 @@ vi.mock("node:child_process", async (importOriginal) => {
     // avoiding. `bwrap` itself always fails here (simulating a host without
     // a usable bwrap) so isSandboxCapable() resolves false and
     // defaultSpawnGenerationTurn falls back to its plain, unsandboxed
-    // execFile call — sandboxing itself is scaffold-generate.test.ts's own
+    // execFile call — sandboxing itself is scaffold-generate-sandbox*.test.ts's
     // job, not this integration suite's. Any OTHER bin (the generation
     // agent's own CLI, e.g. "claude") returns a well-formed generation-turn
     // stdout instead of ever actually running.

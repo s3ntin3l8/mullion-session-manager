@@ -7,8 +7,8 @@
       "dir": "src/routes",
       "stem": "browser",
       "prodCode": 625,
-      "testCode": 5176,
-      "note": "#3705 splits `test/routes/browser-automation.test.ts` (1,341 code lines), the largest suite in this family; the family's other suites are the browser routes' own."
+      "testCode": 4954,
+      "note": "#3705 split `test/routes/browser-automation.test.ts` (1,341 code lines) into `browser-automation.test.ts` and the `-features`, `-download` and `-frame` suites, with the Playwright fakes moved to test/helpers/browser-automation-fakes.ts; the family's other suites are the browser routes' own, and #3734 tracks bringing it back into balance."
     },
     {
       "dir": "frontend/src/dock",
@@ -16,13 +16,6 @@
       "prodCode": 385,
       "testCode": 3088,
       "note": "#3699 split `frontend/src/dock/DockMonitor.test.tsx` (2,875 code lines) into DockMonitor.test/.docker/.worktree/.a11y (the `.branchPicker` suite folded into `.worktree`), with the shared fake backend moved out of the family to `frontend/src/test/dockMonitorHarness.tsx` (~75 code lines) and the per-file imports, mocks and wrappers it needs coming back in, so the family's test code only fell from 3,096 to 3,088; #3734 tracks bringing the family itself back into balance."
-    },
-    {
-      "dir": "src/services",
-      "stem": "remote-host-client",
-      "prodCode": 247,
-      "testCode": 1811,
-      "note": "#3705 splits `test/services/remote-host-client.test.ts` (1,412 code lines). The production side of this family is the two-line façade plus the per-domain facets behind it, so the ratio reads high even before this suite is counted."
     },
     {
       "dir": "src/services",
@@ -42,8 +35,8 @@
       "dir": "src/routes",
       "stem": "previews",
       "prodCode": 218,
-      "testCode": 1056,
-      "note": "1056 test code lines across 3 suites against a 218-line route module (1250 before #3734's first pass deduplicated them); #3734 tracks bringing this family back into balance."
+      "testCode": 1021,
+      "note": "1021 test code lines across 3 suites against a 218-line route module (1250 before #3734's first pass deduplicated them); #3734 tracks bringing this family back into balance."
     },
     {
       "dir": "frontend/src",
@@ -62,16 +55,16 @@
     {
       "dir": "src/routes",
       "stem": "webhooks",
-      "prodCode": 435,
-      "testCode": 2009,
-      "note": "#3705 splits `test/routes/webhooks.test.ts` (1,807 code lines), the largest suite in this family."
+      "prodCode": 443,
+      "testCode": 1977,
+      "note": "#3705 split `test/routes/webhooks.test.ts` (1,807 code lines) into `webhooks.test.ts` and the `webhooks-task-ingest`, `-merge-signal` and `-dependency-claiming` suites, with the shared harness in test/helpers/webhooks-routes.ts; the move shrank the family slightly but does not bring it under the limit, so #3734 tracks the rest."
     },
     {
       "dir": "src/routes",
       "stem": "projects",
       "prodCode": 1403,
-      "testCode": 5994,
-      "note": "#3690 split the module into projects-*.ts (same family) and #3701 split `test/routes/projects.test.ts` to follow it (one suite per route module, the CRUD module's tests across projects.test.ts, projects-update and projects-webhooks/-duplicate-prevention; all the same family, so the ratio did not move); #3705 takes `test/routes/projects-docker.test.ts` (1,221 code lines)."
+      "testCode": 5839,
+      "note": "#3690 split the module into projects-*.ts (same family) and #3701 split `test/routes/projects.test.ts` to follow it (one suite per route module, the CRUD module's tests across projects.test.ts, projects-update and projects-webhooks/-duplicate-prevention; all the same family, so the ratio did not move); #3705 split `test/routes/projects-docker.test.ts` (1,221 code lines) into it and projects-docker-actions.test.ts with the harness in test/helpers/projects-docker-harness.ts, and moved the createKeyedLock unit tests to test/routes/project-docker.test.ts, the module they test (6168 -> 6013; 5839 once #3835 shortened the projects-docker suites). #3734 tracks the rest."
     }
   ]
 }

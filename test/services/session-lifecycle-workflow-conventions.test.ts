@@ -203,7 +203,7 @@ describe("session-lifecycle.ts — global workflow-conventions injection (issue 
   // Issue #1208 — a SECOND, independent opt-out layered on top of
   // injectWorkflowConventions: it touches only this gate, never the resolvers
   // or conventionsDrifted (that discrimination is covered in
-  // test/routes/project-setup.test.ts, where drift is actually exercised).
+  // test/routes/project-setup-conventions.test.ts, where drift is actually exercised).
   it("writes no per-session file when suppressConventionsInjectionAfterScaffold is true, even with non-empty global text and injectWorkflowConventions null", async () => {
     const app = await buildApp();
     const projectId = await createProject(app);

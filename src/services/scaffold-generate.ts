@@ -1616,7 +1616,7 @@ export function wrapWithSandbox(
 export type SandboxCapabilityProbe = () => Promise<boolean>;
 
 /** Exported purely so the test suite's own synchronous `describeIfBwrap`
- * gate (see test/services/scaffold-generate.test.ts) can run the IDENTICAL
+ * gate (see test/services/scaffold-generate-sandbox-probe.test.ts) can run the IDENTICAL
  * invocation this probe uses, rather than hand-duplicating a second,
  * possibly-divergent flag list that could pass or fail differently from
  * the real thing. There is no real scratch worktree at probe time, so

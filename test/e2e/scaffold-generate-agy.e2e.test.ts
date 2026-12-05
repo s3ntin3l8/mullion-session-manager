@@ -17,7 +17,7 @@
 //
 // Same "probe binary presence only, skip cleanly otherwise" idiom as
 // test/e2e/opencode-permission-merge.e2e.test.ts's `describeIfOpencode` —
-// deliberately NOT scaffold-generate.test.ts's own `describeIfBwrap` gate,
+// deliberately NOT scaffold-generate-sandbox-probe.test.ts's `describeIfBwrap` gate,
 // which runs its probe synchronously at module load. That's free for a
 // trivial `/bin/true` bwrap smoke test but would be a real, paid model
 // call here if this test's own gate did the same — so this only checks

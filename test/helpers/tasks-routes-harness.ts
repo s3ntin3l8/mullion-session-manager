@@ -155,7 +155,7 @@ export function createGitRepo(): string {
   return cwd;
 }
 
-// #729 — same shape as webhooks.test.ts's own createMatchingGitRepo: an
+// #729 — same shape as webhooks-routes.ts's own createMatchingGitRepo: an
 // `origin` remote pointing at owner/repo, so `resolveRepoRef` (parseGitRemote
 // under the hood) resolves this project to a real repo the DELETE route's
 // isIssueStillTrackable check can query.
@@ -166,7 +166,7 @@ export function createGitRepoWithRemote(owner: string, repo: string): string {
 }
 
 // #729 — a stubbed PAT connection (real network call spied out), same
-// pattern as webhooks.test.ts's own connectPat, so resolveGitHubToken has
+// pattern as webhooks-routes.ts's own connectPat, so resolveGitHubToken has
 // something to hand back before isIssueStillTrackable's getIssueState spy
 // takes over.
 export async function connectPat(app: TestApp, token: string) {
