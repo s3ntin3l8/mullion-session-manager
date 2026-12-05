@@ -27,7 +27,8 @@ import {
   type StoredStateFields,
   type StoredStateHost,
 } from "./session-state-persistence.js";
-import { SessionErrorState, defineErrorHookAccessors } from "./session-error-state.js";
+import { SessionErrorState } from "./session-error-state.js";
+import { buildHookContext } from "./session-hook-context.js";
 import { sweepStaleLatches, isLatchStale, type StaleLatch } from "./stale-latch-sweep.js";
 import { TerminalModeTracker } from "./terminal-mode-tracker.js";
 import { buildSessionEnv } from "./session-env.js";
@@ -607,7 +608,7 @@ export class Session {
   // The shell's last-announced cwd via OSC 7 — see SessionInfo.liveCwd's
   // docstring. `null` until the first OSC 7 sequence arrives (or forever, for
   // a shell without the injected integration hook).
-  private _liveCwd: string | null = null;
+  _liveCwd: string | null = null;
 
   get liveCwd(): string | null {
     return this._liveCwd;
@@ -628,7 +629,7 @@ export class Session {
   // file_change events landing in `this.events` in the order they actually
   // arrived, even though emitHookEvent() itself stays synchronous for every
   // other message kind.
-  private fileChangeQueue: Promise<void> = Promise.resolve();
+  fileChangeQueue: Promise<void> = Promise.resolve();
   // Perf audit finding B8(3) — memoizes isPathGitIgnoredCached's
   // check-ignore results (both a directory-level "is this whole directory
   // excluded" answer and, for a directory that isn't, per-file answers —
@@ -642,7 +643,7 @@ export class Session {
   // LRU) — a session realistically touches at most a few hundred distinct
   // directories/files over its lifetime, nowhere near a memory concern, and
   // it's fully discarded at kill() either way.
-  private gitIgnoreDirCache = new Map<string, boolean>();
+  gitIgnoreDirCache = new Map<string, boolean>();
   // The redraw-nudge state machine itself (Milestone 1's Risk 1, hardened by
   // #107 — see redraw-nudge.ts's own header comment for why Claude's
   // Ink-based TUI needs a real dip/restore resize on attach, not just
@@ -709,9 +710,14 @@ export class Session {
   // ms-epoch of the last agent prompt (beginAgentTurn); see agentTurnInFlight.
   private agentPromptAt: number | null = null;
   // Lazily-built, then reused for every hook message — see emitHookEvent().
+  // The hook-driven state fields that facade proxies onto (HookContextSource
+  // in session-hook-context.ts: liveCwd/liveBranch, the gate/promote/
+  // permission/plan/question/elicitation/compact/subagent latches, attention,
+  // gates, error, endedReason/exitCode, hookNow) are non-private ONLY so that
+  // module can reach them (#2403). Nothing else should touch them directly.
   private hookContext: SessionHookContext | null = null;
   // The `now` of the emitHookEvent() call currently dispatching.
-  private hookNow = 0;
+  hookNow = 0;
   // PR 33b (Wave 6) — the attention state machine's own live state
   // (`attention.state`, issue #171/#98) plus issue #428's outstanding-
   // background-task tracking (`backgroundTasks`/`backgroundTasksAt`/
@@ -726,7 +732,7 @@ export class Session {
   // being reached through the same SessionHookContext. Constructed in the
   // constructor body below (not as a field initializer) so `this.id` is
   // already assigned by the time it's built.
-  private readonly attention: AttentionTracker;
+  readonly attention: AttentionTracker;
   // Minimal review gate (Phase 2, issue #178) — see SessionInfo.gateState's
   // doc comment for the state meanings. Set from emitHookEvent's
   // "review_gate" case and from resolveGate() below; read by toInfo().
@@ -753,7 +759,7 @@ export class Session {
   // renders from.
   // The registry owns the live pendingGates map and the derived
   // gateState/gatePrompt/gateAt summary — see gate-registry.ts.
-  private readonly gates = new GateRegistry({
+  readonly gates = new GateRegistry({
     emitEvent: (kind, payload) => this.emitEvent(kind, payload),
     clearReviewGateAttention: () => this.attention.clearIfConfirmedKind("reviewGate"),
   });
@@ -761,12 +767,12 @@ export class Session {
   // Issue #271, option 2 — see SessionInfo.promoteState's doc comment. Set
   // from emitHookEvent's "promote_request" case and from resolvePromote()
   // below; read by toInfo().
-  private promoteState: "idle" | "pending" | "accepted" | "declined" = "idle";
-  private promoteSummary: string | null = null;
-  private promoteSuggestedBaseRef: string | null = null;
-  private promoteAt: number | null = null;
-  private permissionState: "idle" | "pending" = "idle";
-  private permissionAt: number | null = null;
+  promoteState: "idle" | "pending" | "accepted" | "declined" = "idle";
+  promoteSummary: string | null = null;
+  promoteSuggestedBaseRef: string | null = null;
+  promoteAt: number | null = null;
+  permissionState: "idle" | "pending" = "idle";
+  permissionAt: number | null = null;
   // Fix: status-clearing-semantics — the tool name from the permission_request
   // that set permissionState to "pending" (or null once resolved/never set).
   // Claude Code has no "permission granted" hook, so a completed tool call
@@ -778,49 +784,49 @@ export class Session {
   // accepted residual edge this leaves (two same-named tools in one parallel
   // batch). Cleared everywhere permissionState resets to "idle", including by
   // the "tool_done" case itself once a release actually happens.
-  private pendingPermissionTool: string | null = null;
-  private planState: "idle" | "pending" = "idle";
-  private planAt: number | null = null;
+  pendingPermissionTool: string | null = null;
+  planState: "idle" | "pending" = "idle";
+  planAt: number | null = null;
   // Issue #3274 — errorState/errorAt/errorDetail are one latch. Public names
   // and the .state.json keys stay the three fields on SessionErrorState.
-  private error = new SessionErrorState();
+  error = new SessionErrorState();
   private clearError(): void {
     this.error.clear();
   }
-  private endedReason: string | null = null;
+  endedReason: string | null = null;
   // Issue #2069 — "port N in use", derived once from the output of a session
   // whose process has ended without a hook-reported reason. undefined = not
   // scanned yet (a live session is never scanned: its output isn't final).
   private portInUseEndedReason: string | null | undefined = undefined;
-  private exitCode: number | null = null;
-  private _liveBranch: string | null = null;
+  exitCode: number | null = null;
+  _liveBranch: string | null = null;
   // Issue #271 follow-up — see SessionInfo.agentSessionId's own doc comment.
-  private _agentSessionId: string | null = null;
+  _agentSessionId: string | null = null;
   // Issue #2268 — Claude Code's conversation file, reported by the `cwd_changed`
   // hook. Not persisted: every Claude hook repeats it, so a restarted backend
   // relearns it on the session's next hook.
-  private _agentTranscriptPath: string | null = null;
+  _agentTranscriptPath: string | null = null;
   // Rich statuses (issue: extend surfaced session statuses) — see each
   // field's own doc comment on SessionInfo above for what it means; toInfo()
   // reads these straight through (or, for attentionKind, off attentionState
   // directly — see that field's own doc comment for why).
-  private lastAssistantMessage: string | null = null;
-  private currentTodo: { content: string; status: string } | null = null;
-  private compactState: "idle" | "compacting" = "idle";
-  private compactAt: number | null = null;
-  private subagentCount = 0;
-  private subagentCountAt: number | null = null;
+  lastAssistantMessage: string | null = null;
+  currentTodo: { content: string; status: string } | null = null;
+  compactState: "idle" | "compacting" = "idle";
+  compactAt: number | null = null;
+  subagentCount = 0;
+  subagentCountAt: number | null = null;
   // Phase 5 (Track A) — keyed by agentId. Purely additive to subagentCount
   // above (see SubagentInfo's doc comment for why they can legitimately
   // disagree in length).
   private subagents = new Map<string, SubagentInfo>();
-  private elicitationState: "idle" | "pending" = "idle";
-  private elicitationServer: string | null = null;
-  private elicitationAt: number | null = null;
+  elicitationState: "idle" | "pending" = "idle";
+  elicitationServer: string | null = null;
+  elicitationAt: number | null = null;
   // OpenCode v2 question events — see SessionInfo.questionState's doc comment.
-  private questionState: "idle" | "pending" = "idle";
-  private questionHeader: string | null = null;
-  private questionAt: number | null = null;
+  questionState: "idle" | "pending" = "idle";
+  questionHeader: string | null = null;
+  questionAt: number | null = null;
   // lastTurnEndedAt/backgroundTasks/backgroundTasksAt/turnEndPingSent moved
   // to the composed AttentionTracker (this.attention) above — issue #428's
   // outstanding-background-task tracking is part of the attention machine's
@@ -2109,292 +2115,6 @@ export class Session {
    * layer already accepts verbatim (extensibility) is likewise a no-op here
    * until a later phase teaches this method about it.
    */
-  /**
-   * PR 33a (Wave 6) — builds the narrow `SessionHookContext` facade the
-   * HOOK_HANDLERS table (hook-handlers.ts) operates over, one per
-   * emitHookEvent() call. A plain `this` can't be passed directly: Session's
-   * state fields/methods below are `private`, and TypeScript refuses to
-   * assign a class instance to a structurally-matching external interface
-   * when the class has private members the interface doesn't know about
-   * (confirmed empirically — `Session` is "not assignable" to
-   * `SessionHookContext` with `this` passed raw). Each accessor here is a
-   * thin proxy onto the real private field/method — this is the ONE place
-   * that boundary is crossed, so every handler in hook-handlers.ts stays
-   * provably scoped to just what's declared on SessionHookContext, not
-   * Session's full surface.
-   */
-  private buildHookContext(): SessionHookContext {
-    // The object literal's own get/set accessors below each have their OWN
-    // dynamic `this` (bound to the ctx object itself, not this Session) —
-    // an arrow function is the only way to close over the real Session
-    // instance from inside them, hence capturing it under a plain name here.
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const self = this;
-    // errorState/errorAt/errorDetail are defined onto this object (they live
-    // on this.error). A spread would copy values and drop the setters. The
-    // base is built first so its type is not contextually forced to
-    // SessionHookContext before those three accessors exist.
-    const base: Omit<SessionHookContext, "errorState" | "errorAt" | "errorDetail"> = {
-      get id() {
-        return self.id;
-      },
-      get cwd() {
-        return self.cwd;
-      },
-      get liveCwd() {
-        return self._liveCwd;
-      },
-      set liveCwd(v: string | null) {
-        self._liveCwd = v;
-      },
-      get liveBranch() {
-        return self._liveBranch;
-      },
-      set liveBranch(v: string | null) {
-        self._liveBranch = v;
-      },
-      get agentSessionId() {
-        return self._agentSessionId;
-      },
-      set agentSessionId(v: string | null) {
-        self._agentSessionId = v;
-      },
-      get agentTranscriptPath() {
-        return self._agentTranscriptPath;
-      },
-      set agentTranscriptPath(v: string | null) {
-        self._agentTranscriptPath = v;
-      },
-      get fileChangeQueue() {
-        return self.fileChangeQueue;
-      },
-      set fileChangeQueue(v: Promise<void>) {
-        self.fileChangeQueue = v;
-      },
-      get gitIgnoreDirCache() {
-        return self.gitIgnoreDirCache;
-      },
-      get gateState() {
-        return self.gates.state;
-      },
-      set gateState(v) {
-        self.gates.state = v;
-      },
-      get gatePrompt() {
-        return self.gates.prompt;
-      },
-      set gatePrompt(v) {
-        self.gates.prompt = v;
-      },
-      get gateAt() {
-        return self.gates.at;
-      },
-      set gateAt(v) {
-        self.gates.at = v;
-      },
-      get promoteState() {
-        return self.promoteState;
-      },
-      set promoteState(v) {
-        self.promoteState = v;
-      },
-      get promoteSummary() {
-        return self.promoteSummary;
-      },
-      set promoteSummary(v) {
-        self.promoteSummary = v;
-      },
-      get promoteSuggestedBaseRef() {
-        return self.promoteSuggestedBaseRef;
-      },
-      set promoteSuggestedBaseRef(v) {
-        self.promoteSuggestedBaseRef = v;
-      },
-      get promoteAt() {
-        return self.promoteAt;
-      },
-      set promoteAt(v) {
-        self.promoteAt = v;
-      },
-      get permissionState() {
-        return self.permissionState;
-      },
-      set permissionState(v) {
-        self.permissionState = v;
-      },
-      get now() {
-        return self.hookNow;
-      },
-      get permissionAt() {
-        return self.permissionAt;
-      },
-      set permissionAt(v) {
-        self.permissionAt = v;
-      },
-      get pendingPermissionTool() {
-        return self.pendingPermissionTool;
-      },
-      set pendingPermissionTool(v) {
-        self.pendingPermissionTool = v;
-      },
-      get planState() {
-        return self.planState;
-      },
-      set planState(v) {
-        self.planState = v;
-      },
-      get planAt() {
-        return self.planAt;
-      },
-      set planAt(v) {
-        self.planAt = v;
-      },
-      get questionState() {
-        return self.questionState;
-      },
-      set questionState(v) {
-        self.questionState = v;
-      },
-      get questionHeader() {
-        return self.questionHeader;
-      },
-      set questionHeader(v) {
-        self.questionHeader = v;
-      },
-      get questionAt() {
-        return self.questionAt;
-      },
-      set questionAt(v) {
-        self.questionAt = v;
-      },
-      get elicitationState() {
-        return self.elicitationState;
-      },
-      set elicitationState(v) {
-        self.elicitationState = v;
-      },
-      get elicitationServer() {
-        return self.elicitationServer;
-      },
-      set elicitationServer(v) {
-        self.elicitationServer = v;
-      },
-      get elicitationAt() {
-        return self.elicitationAt;
-      },
-      set elicitationAt(v) {
-        self.elicitationAt = v;
-      },
-      get lastAssistantMessage() {
-        return self.lastAssistantMessage;
-      },
-      set lastAssistantMessage(v) {
-        self.lastAssistantMessage = v;
-      },
-      get currentTodo() {
-        return self.currentTodo;
-      },
-      set currentTodo(v) {
-        self.currentTodo = v;
-      },
-      get lastTurnEndedAt() {
-        return self.attention.lastTurnEndedAt;
-      },
-      set lastTurnEndedAt(v) {
-        self.attention.lastTurnEndedAt = v;
-      },
-      // Issue #1735 — who authored the current turn. See
-      // AttentionTracker.turnPromptSource's own doc comment.
-      get turnPromptSource() {
-        return self.attention.turnPromptSource;
-      },
-      set turnPromptSource(v) {
-        self.attention.turnPromptSource = v;
-      },
-      // Issue #1735 — the last turn end that meant "the agent's work is
-      // done". See AttentionTracker.workFinishedAt's own doc comment.
-      get workFinishedAt() {
-        return self.attention.workFinishedAt;
-      },
-      set workFinishedAt(v) {
-        self.attention.workFinishedAt = v;
-      },
-      get turnEndPingSent() {
-        return self.attention.turnEndPingSent;
-      },
-      set turnEndPingSent(v) {
-        self.attention.turnEndPingSent = v;
-      },
-      get backgroundTasks() {
-        return self.attention.backgroundTasks;
-      },
-      set backgroundTasks(v) {
-        self.attention.backgroundTasks = v;
-      },
-      get backgroundTasksAt() {
-        return self.attention.backgroundTasksAt;
-      },
-      set backgroundTasksAt(v) {
-        self.attention.backgroundTasksAt = v;
-      },
-      get compactState() {
-        return self.compactState;
-      },
-      set compactState(v) {
-        self.compactState = v;
-      },
-      get compactAt() {
-        return self.compactAt;
-      },
-      set compactAt(v) {
-        self.compactAt = v;
-      },
-      get subagentCount() {
-        return self.subagentCount;
-      },
-      set subagentCount(v) {
-        self.subagentCount = v;
-      },
-      get subagentCountAt() {
-        return self.subagentCountAt;
-      },
-      set subagentCountAt(v) {
-        self.subagentCountAt = v;
-      },
-      get endedReason() {
-        return self.endedReason;
-      },
-      set endedReason(v) {
-        self.endedReason = v;
-      },
-      get exitCode() {
-        return self.exitCode;
-      },
-      set exitCode(v) {
-        self.exitCode = v;
-      },
-      emitEvent: (kind, payload) => self.emitEvent(kind, payload),
-      emitAttentionSignalWithExtras: (kind, extras) =>
-        self.attention.emitAttentionSignalWithExtras(kind, extras, self.hookNow),
-      emitAttentionSignalDeferred: (kind, extras, alsoEmit) =>
-        self.attention.emitAttentionSignalDeferred(kind, extras, alsoEmit, self.hookNow),
-      cancelDeferred: (kind) => self.attention.cancelDeferred(kind),
-      markStateDirty: () => self.stateFile.schedule(),
-      clearIfConfirmedKind: (kind) => self.attention.clearIfConfirmedKind(kind, self.hookNow),
-      clearAttention: () => self.attention.clearAttention(self.hookNow),
-      resolveDeferredTurnEnd: () => self.attention.resolveDeferredTurnEnd(self.hookNow),
-      setBackgroundTasks: (tasks) => self.attention.setBackgroundTasks(tasks, self.hookNow),
-      bumpSubagentActivity: (agentId, kind) => self.bumpSubagentActivity(agentId, kind),
-      recordSubagentStart: (agentId, agentType, now) =>
-        self.recordSubagentStart(agentId, agentType, now),
-      recordSubagentStop: (agentId, summary, now) => self.recordSubagentStop(agentId, summary, now),
-      registerPendingGate: (gid, prompt) => self.registerPendingGate(gid, prompt, self.hookNow),
-      resolveGate: (gateId, decision, reason) => self.resolveGate(gateId, decision, reason),
-      pendingGateIds: () => self.pendingGateIds(),
-    };
-    return defineErrorHookAccessors(base, self.error);
-  }
-
   // `now` defaults to Date.now() (identical production behavior) — a
   // parameter purely so tests can drive a settle-window-eligible hook
   // message (permission_request/tool_failure/api_error) and later
@@ -2429,7 +2149,7 @@ export class Session {
     // PR 33a (Wave 6) — was a 24-case switch; now a thin dispatch through
     // HOOK_HANDLERS (hook-handlers.ts), one entry per hook kind, each
     // operating over the narrow SessionHookContext built by
-    // buildHookContext() above rather than a full Session. A kind with no
+    // buildHookContext() (session-hook-context.ts) rather than a full Session. A kind with no
     // entry (`"browser_action"`, or any future/unrecognized kind — see
     // HOOK_HANDLERS' own doc comment for why a missing key is never an
     // error) is a silent no-op, same as the original switch's
@@ -2441,7 +2161,15 @@ export class Session {
       // ~60 accessor closures per message; the only per-call input it needs
       // is `now`, passed through hookNow (saved/restored so a handler that
       // re-enters emitHookEvent can't clobber the outer call's clock).
-      this.hookContext ??= this.buildHookContext();
+      this.hookContext ??= buildHookContext(this, {
+        emitEvent: (kind, payload) => this.emitEvent(kind, payload),
+        markStateDirty: () => this.stateFile.schedule(),
+        bumpSubagentActivity: (agentId, kind) => this.bumpSubagentActivity(agentId, kind),
+        recordSubagentStart: (agentId, agentType, now) =>
+          this.recordSubagentStart(agentId, agentType, now),
+        recordSubagentStop: (agentId, summary, now) =>
+          this.recordSubagentStop(agentId, summary, now),
+      });
       const prevNow = this.hookNow;
       this.hookNow = now;
       try {
