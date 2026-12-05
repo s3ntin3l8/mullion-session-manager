@@ -46,6 +46,10 @@ export const staticPlugin = fp(async (app: FastifyInstance) => {
     // (`cache-control: public, max-age=0`), so those keep being revalidated
     // on every request.
     maxAge: 0,
+    // @fastify/static 11 made "ignore" the default; stated here so a future
+    // dot-named build artifact (e.g. `.well-known/`) 404s at the point of
+    // intent rather than by an upstream default nobody chose.
+    dotfiles: "ignore",
     setHeaders: (reply, filePath) => {
       const relative = path.relative(root, filePath);
       if (relative === "assets" || relative.startsWith(ASSETS_DIR_PREFIX)) {
