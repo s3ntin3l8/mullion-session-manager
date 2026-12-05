@@ -33,7 +33,6 @@ function waitForOpenOrClose(ws: WebSocket): Promise<"open" | "close"> {
 }
 
 describe("browser route (/ws/browser/:sessionId)", () => {
-
   async function buildAndListen(browserEnabled = true) {
     if (browserEnabled) process.env.BROWSER_ENABLED = "true";
     else delete process.env.BROWSER_ENABLED;
