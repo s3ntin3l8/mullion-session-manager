@@ -1028,4 +1028,51 @@ const arg = (name) => {
       await primary.close();
     }
   });
+
+  // Issue #3854 — a failed redeem exits 6 behind an "error: pairing failed:"
+  // line, so the bootstraps can report it apart from any other failure.
+  it("exits 6 with the reason when the primary refuses the code", async () => {
+    const home = freshHome();
+    writeRedeemHelper(home);
+
+    const primary = await startFakePrimary();
+    try {
+      await run(home, pairingRun(primary.url), `${PAIR_CODE}\n`);
+      // Re-pair on purpose with the now-spent code: the primary answers 401.
+      const failure = await run(
+        home,
+        pairingRun(primary.url, { MULLION_AGENT_PAIRING_FORCE: "1" }),
+        `${PAIR_CODE}\n`,
+      ).then(
+        () => null,
+        (err: { code?: number; stdout?: string; stderr?: string }) => err,
+      );
+
+      expect(failure?.code).toBe(6);
+      expect(failure?.stderr).toContain("error: pairing failed: pairing failed with HTTP 401");
+      expect(`${failure?.stdout}${failure?.stderr}`).not.toContain(PAIR_CODE);
+    } finally {
+      await primary.close();
+    }
+  });
+
+  // The reason is the helper's own message, never a stack frame of a crash.
+  it("takes the pairing reason from the last unindented stderr line", async () => {
+    const home = freshHome();
+    const helper = path.join(home, "releases", "9.9.9", "dist", "agent-pair.js");
+    fs.mkdirSync(path.dirname(helper), { recursive: true });
+    fs.writeFileSync(
+      helper,
+      'process.stderr.write("Error: Pairing failed with HTTP 401\\n    at run (redeem.js:1:1)\\n");\nprocess.exit(1);\n',
+    );
+
+    const failure = await run(home, pairingRun("http://127.0.0.1:9"), `${PAIR_CODE}\n`).then(
+      () => null,
+      (err: { code?: number; stderr?: string }) => err,
+    );
+
+    expect(failure?.code).toBe(6);
+    expect(failure?.stderr).toContain("error: pairing failed: Error: Pairing failed with HTTP 401");
+    expect(failure?.stderr).not.toMatch(/error: pairing failed: +at /);
+  });
 });

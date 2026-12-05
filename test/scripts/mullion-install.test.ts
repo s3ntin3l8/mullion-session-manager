@@ -21,7 +21,7 @@ import fs from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { pinnedPath } from "../helpers/pinned-path.js";
+import { pinnedPath, TRUSTED_SYSTEM_DIRS as TRUSTED_DIRS } from "../helpers/pinned-path.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -41,6 +41,7 @@ let scratchDir: string;
 let tarballPath: string;
 let checksumPath: string;
 let argsFile: string;
+let codeFile: string;
 let curlLog: string;
 
 /**
@@ -84,9 +85,21 @@ case "$url" in
 esac
 `;
 
-/** The fixture's stand-in for the release's own deploy/install.sh. */
+/**
+ * The fixture's stand-in for the release's own deploy/install.sh. It records
+ * its arguments and, like the real one, takes the pairing code from the first
+ * line of stdin when MULLION_AGENT_PAIRING_CODE_STDIN=1 — recording it, so a
+ * test can prove it arrived. The MULLION_TEST_INSTALLER_* knobs make it print
+ * (stdout, stderr) and exit as a test needs.
+ */
 const FAKE_INSTALLER = `#!/usr/bin/env bash
 printf '%s\\n' "$@" >"$MULLION_TEST_INSTALLER_ARGS"
+if [ "\${MULLION_AGENT_PAIRING_CODE_STDIN:-}" = 1 ]; then
+  IFS= read -r code || true
+  printf '%s' "$code" >"$MULLION_TEST_INSTALLER_CODE"
+fi
+if [ -n "\${MULLION_TEST_INSTALLER_STDOUT:-}" ]; then printf '%s\\n' "$MULLION_TEST_INSTALLER_STDOUT"; fi
+if [ -n "\${MULLION_TEST_INSTALLER_STDERR:-}" ]; then printf '%s\\n' "$MULLION_TEST_INSTALLER_STDERR" >&2; fi
 exit "\${MULLION_TEST_INSTALLER_EXIT:-0}"
 `;
 
@@ -107,8 +120,8 @@ function sha256Of(file: string): string {
   return stdout.split(/\s+/)[0];
 }
 
-function runBootstrap(args: string[], env: Record<string, string> = {}) {
-  return execFileAsync("sh", [BOOTSTRAP, ...args], {
+function runBootstrap(args: string[], env: Record<string, string> = {}, stdin = "") {
+  const pending = execFileAsync("sh", [BOOTSTRAP, ...args], {
     timeout: 30_000,
     env: {
       ...process.env,
@@ -118,10 +131,17 @@ function runBootstrap(args: string[], env: Record<string, string> = {}) {
       MULLION_TEST_TARBALL: tarballPath,
       MULLION_TEST_CHECKSUM: checksumPath,
       MULLION_TEST_INSTALLER_ARGS: argsFile,
+      MULLION_TEST_INSTALLER_CODE: codeFile,
       MULLION_TEST_CURL_LOG: curlLog,
       ...env,
     },
   });
+  // A run that exits before reading stdin (--help, an early argument error)
+  // may close the pipe first; the EPIPE that write then raises is expected,
+  // not an uncaught error.
+  pending.child.stdin?.on("error", () => {});
+  pending.child.stdin?.end(stdin);
+  return pending;
 }
 
 /** Runs a command expected to fail, and hands back what it printed. */
@@ -144,6 +164,7 @@ beforeEach(() => {
   tarballPath = path.join(outDir, TARBALL_NAME);
   checksumPath = path.join(outDir, `${TARBALL_NAME}.sha256`);
   argsFile = path.join(tmpDir, "installer-args.txt");
+  codeFile = path.join(tmpDir, "installer-code.txt");
   curlLog = path.join(tmpDir, "curl.log");
 
   for (const dir of [binDir, fixtureDir, outDir, scratchDir]) {
@@ -260,5 +281,268 @@ describe("deploy/mullion-install.sh", () => {
     // the tarball was never fetched. Asserting only the stderr and the exit
     // status would not catch a script that diagnosed it AFTER downloading.
     expect(fs.existsSync(curlLog)).toBe(false);
+  });
+});
+
+// Issue #3854 — the machine-readable mode the desktop tray drives: the same
+// event stream and exit-code table as the Windows bootstrap's -Json, and the
+// pairing code taken from stdin, never from an argument.
+describe("deploy/mullion-install.sh --json", () => {
+  const PAIRING_CODE = "7c".repeat(32); // pragma: allowlist secret
+
+  interface Event {
+    step: string;
+    status: string;
+    detail: string;
+    exitCode?: number;
+    [key: string]: unknown;
+  }
+
+  /** Every stdout line must be one JSON object — nothing else may leak out. */
+  function eventsOf(stdout: string): Event[] {
+    return stdout
+      .split("\n")
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as Event);
+  }
+
+  const stepsOf = (events: Event[]) => events.map((e) => `${e.step}:${e.status}`);
+  const forwardedArgs = () =>
+    fs
+      .readFileSync(argsFile, "utf8")
+      .split("\n")
+      .filter((l) => l.length > 0);
+
+  let root: string;
+  beforeEach(() => {
+    // The JSON mode checks for Node itself (and reads install.json with it);
+    // the pinned PATH does not carry the test's own.
+    fs.symlinkSync(process.execPath, path.join(binDir, "node"));
+    root = path.join(tmpDir, "home");
+    fs.mkdirSync(root);
+  });
+
+  async function failedJson(args: string[], env: Record<string, string> = {}, stdin = "") {
+    const failure = await failureOf(runBootstrap(["--json", ...args], env, stdin));
+    return { ...failure, events: eventsOf(failure.stdout) };
+  }
+
+  it("streams the steps and ends with done carrying install.json", async () => {
+    fs.writeFileSync(
+      path.join(root, "install.json"),
+      JSON.stringify({ role: "agent", version: "9.9.9", home: root, taskName: "Mullion-agent" }),
+    );
+
+    const { stdout, stderr } = await runBootstrap(["--json", "--role", "agent", root], {
+      MULLION_TEST_INSTALLER_STDOUT: "==> installing",
+    });
+    const events = eventsOf(stdout);
+
+    expect(stderr).toBe("");
+    expect(stepsOf(events)).toEqual([
+      "platform:start",
+      "platform:ok",
+      "node:start",
+      "node:skip",
+      "fetch:start",
+      "fetch:log",
+      "fetch:ok",
+      "install:start",
+      "install:log",
+      "install:ok",
+      "done:ok",
+    ]);
+    expect(events.find((e) => e.step === "install" && e.status === "log")?.detail).toBe(
+      "==> installing",
+    );
+    expect(events.at(-1)).toMatchObject({
+      step: "done",
+      status: "ok",
+      role: "agent",
+      version: "9.9.9",
+      home: root,
+      taskName: "Mullion-agent",
+    });
+    // --json is this script's own flag: install.sh would reject it.
+    expect(forwardedArgs()).toEqual(["--role", "agent", root]);
+  });
+
+  it("reports {role, version, home} read from the install when it wrote no install.json", async () => {
+    fs.mkdirSync(path.join(root, "releases", VERSION), { recursive: true });
+    fs.symlinkSync(path.join(root, "releases", VERSION), path.join(root, "current"));
+    fs.writeFileSync(path.join(root, ".env"), "MULLION_ROLE=agent\nPORT=3000\n");
+
+    const { stdout } = await runBootstrap(["--json", "--role", "agent", root]);
+    const done = eventsOf(stdout).at(-1)!;
+
+    expect(done).toMatchObject({
+      step: "done",
+      status: "ok",
+      role: "agent",
+      version: VERSION,
+      home: fs.realpathSync(root),
+    });
+  });
+
+  it("keeps every line valid JSON whatever the installer prints", async () => {
+    const nasty = 'say "hi" \\ path\twith tab \u001b[32mgreen\u001b[0m\r';
+    const { stdout } = await runBootstrap(["--json", root], {
+      MULLION_TEST_INSTALLER_STDOUT: nasty,
+      MULLION_TEST_INSTALLER_STDERR: "a warning on stderr",
+    });
+    const logs = eventsOf(stdout)
+      .filter((e) => e.step === "install" && e.status === "log")
+      .map((e) => e.detail);
+
+    expect(logs).toContain('say "hi" \\ path\twith tab [32mgreen[0m');
+    // The installer's stderr is folded into the same stream.
+    expect(logs).toContain("a warning on stderr");
+  });
+
+  it("hands the pairing code from stdin to install.sh, never in argv or output", async () => {
+    const { stdout, stderr } = await runBootstrap(
+      ["--json", "--pairing-code-stdin", "--role", "agent", root],
+      { MULLION_AGENT_PRIMARY_URL: "https://primary.example" },
+      `${PAIRING_CODE}\nignored second line\n`,
+    );
+
+    expect(fs.readFileSync(codeFile, "utf8")).toBe(PAIRING_CODE);
+    const args = forwardedArgs();
+    expect(args).toEqual(["--role", "agent", root]);
+    expect(args.join(" ")).not.toContain(PAIRING_CODE);
+    expect(stdout + stderr).not.toContain(PAIRING_CODE);
+    expect(eventsOf(stdout).at(-1)).toMatchObject({ step: "done", status: "ok" });
+  });
+
+  it("also takes --pairing-code-stdin without --json", async () => {
+    const { stdout, stderr } = await runBootstrap(
+      ["--pairing-code-stdin", "--role=agent", root],
+      { MULLION_AGENT_PRIMARY_URL: "https://primary.example" },
+      `${PAIRING_CODE}\n`,
+    );
+
+    expect(fs.readFileSync(codeFile, "utf8")).toBe(PAIRING_CODE);
+    expect(forwardedArgs()).toEqual(["--role=agent", root]);
+    expect(stdout + stderr).not.toContain(PAIRING_CODE);
+    // The human output is the human one.
+    expect(stdout).toContain(`==> Mullion ${VERSION} installed.`);
+  });
+
+  it("refuses --pairing-code-stdin for a primary with exit 2, before any download", async () => {
+    const res = await failedJson(["--pairing-code-stdin", root]);
+
+    expect(res.code).toBe(2);
+    expect(res.events.at(-1)).toMatchObject({ step: "platform", status: "fail", exitCode: 2 });
+    expect(fs.existsSync(curlLog)).toBe(false);
+  });
+
+  it("reports a pairing failure as exit 6 with the reason", async () => {
+    const res = await failedJson(
+      ["--pairing-code-stdin", "--role", "agent", root],
+      {
+        MULLION_AGENT_PRIMARY_URL: "https://primary.example",
+        MULLION_TEST_INSTALLER_STDERR: "error: pairing failed: Pairing failed with HTTP 401",
+        MULLION_TEST_INSTALLER_EXIT: "6",
+      },
+      `${PAIRING_CODE}\n`,
+    );
+
+    expect(res.code).toBe(6);
+    expect(res.events.at(-1)).toEqual({
+      step: "install",
+      status: "fail",
+      detail: "Pairing failed with HTTP 401",
+      exitCode: 6,
+    });
+    expect(res.stdout + res.stderr).not.toContain(PAIRING_CODE);
+  });
+
+  it.each([
+    ["any other installer failure", "1"],
+    // A bare 6 without the pairing line is not a pairing failure (it could
+    // be a leaked curl status).
+    ["a bare status 6", "6"],
+  ])("reports %s as exit 4", async (_label, status) => {
+    const res = await failedJson([root], { MULLION_TEST_INSTALLER_EXIT: status });
+
+    expect(res.code).toBe(4);
+    expect(res.events.at(-1)).toMatchObject({
+      step: "install",
+      status: "fail",
+      exitCode: 4,
+      detail: `the release installer exited with status ${status}`,
+    });
+  });
+
+  it("reports a checksum mismatch as exit 3, installing nothing", async () => {
+    writeChecksum("0".repeat(64));
+    const res = await failedJson([root]);
+
+    expect(res.code).toBe(3);
+    expect(res.events.at(-1)).toMatchObject({ step: "fetch", status: "fail", exitCode: 3 });
+    expect(res.events.at(-1)!.detail).toContain("checksum verification FAILED");
+    expect(fs.existsSync(argsFile)).toBe(false);
+  });
+
+  it("reports a release that cannot be resolved as exit 3", async () => {
+    const res = await failedJson([root], {
+      MULLION_TEST_LATEST_URL: "https://github.com/s3ntin3l8/mullion-session-manager/releases",
+    });
+
+    expect(res.code).toBe(3);
+    expect(res.events.at(-1)).toMatchObject({ step: "fetch", status: "fail", exitCode: 3 });
+  });
+
+  it("reports a failed download as exit 3", async () => {
+    const res = await failedJson([root], { MULLION_TEST_TARBALL: path.join(tmpDir, "missing") });
+
+    expect(res.code).toBe(3);
+    expect(res.events.at(-1)).toMatchObject({ step: "fetch", status: "fail", exitCode: 3 });
+    expect(res.events.at(-1)!.detail).toContain("could not download");
+  });
+
+  it.each([[["--help", "--json"]], [["--json", "--help"]]])(
+    "keeps stdout free of the usage text for %j",
+    async (args) => {
+      const { stdout, stderr } = await runBootstrap(args);
+
+      expect(stdout).toBe("");
+      expect(stderr).toContain("usage: mullion-install.sh");
+      expect(fs.existsSync(curlLog)).toBe(false);
+    },
+  );
+
+  it("reports a missing install root as exit 2, before any network call", async () => {
+    const res = await failedJson(["--role", "agent"]);
+
+    expect(res.code).toBe(2);
+    expect(res.events.at(-1)).toMatchObject({ step: "platform", status: "fail", exitCode: 2 });
+    expect(fs.existsSync(curlLog)).toBe(false);
+  });
+
+  it("reports a missing Node as exit 2, before any network call", async () => {
+    // A PATH that holds the tools the script needs, and no node.
+    const tools = path.join(tmpDir, "tools");
+    fs.mkdirSync(tools);
+    fs.copyFileSync(path.join(binDir, "curl"), path.join(tools, "curl"));
+    fs.chmodSync(path.join(tools, "curl"), 0o755);
+    for (const bin of ["sh", "bash", "tar", "sha256sum", "shasum", "uname", "sed", "tr", "cat"]) {
+      const found = TRUSTED_DIRS.map((d) => path.join(d, bin)).find((p) => fs.existsSync(p));
+      if (found) fs.symlinkSync(found, path.join(tools, bin));
+    }
+
+    const res = await failedJson([root], { PATH: tools });
+
+    expect(res.code).toBe(2);
+    expect(res.events.at(-1)).toMatchObject({ step: "node", status: "fail", exitCode: 2 });
+    expect(fs.existsSync(curlLog)).toBe(false);
+  });
+
+  it("ends with an unexpected fail line on an error no step covers", async () => {
+    // mktemp -d cannot create its directory: nothing handles that by name.
+    const res = await failedJson([root], { TMPDIR: path.join(tmpDir, "does-not-exist") });
+
+    expect(res.code).toBe(1);
+    expect(res.events.at(-1)).toMatchObject({ step: "unexpected", status: "fail", exitCode: 1 });
   });
 });

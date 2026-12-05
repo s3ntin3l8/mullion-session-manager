@@ -699,6 +699,44 @@ Two things worth knowing:
   downloads it again into the install root (~9 MB in total). That is the
   price of keeping `install.sh` free of a second code path.
 
+**For a program driving it** (the desktop tray, a provisioning script; issue
+#3854): `--json` makes stdout one JSON object per line and nothing else, the
+same stream the Windows bootstrap's `-Json` writes —
+`{"step":"…","status":"start|ok|skip|log|fail","detail":"…"}` for the steps
+`platform`, `node`, `fetch`, `install` (the release installer's output, stdout
+and stderr, one `log` line per line) and `done`. The last line is either
+`done`/`ok` carrying the contents of the install's `install.json` (or, for a
+release that writes none, `{role, version, home}` read from the install) or a
+`fail` line with `exitCode`; an unexpected error is a `fail` line whose step is
+`unexpected` (exit `1`, or `130`/`143` for a run interrupted by SIGINT/SIGTERM).
+The exit status under `--json` is the table below; without it the
+output is the human one and the exit status is the installer's own.
+
+| Exit | Meaning                                                                                                                                         |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | installed                                                                                                                                       |
+| `1`  | unexpected failure                                                                                                                              |
+| `2`  | bad arguments or platform (no install root, a missing `bash`/`curl`/`tar`/checksum tool or Node, `--pairing-code-stdin` without `--role agent`) |
+| `3`  | the release could not be resolved, downloaded, verified or unpacked                                                                             |
+| `4`  | the release's installer failed                                                                                                                  |
+| `6`  | pairing failed — the code was invalid, expired or rate-limited, or the primary refused it; the reason is the `fail` line's `detail`             |
+
+To pair in the same run, give the primary's URL in `MULLION_AGENT_PRIMARY_URL`
+and the one-time code on the **first line of stdin**, with
+`--pairing-code-stdin` (the same as `MULLION_AGENT_PAIRING_CODE_STDIN=1`;
+agent role only). stdin is handed to the release's installer as it is, so the
+code never appears in an argument or in the output; `MULLION_AGENT_PAIRING_FORCE=1`
+re-pairs a host that is already paired:
+
+```sh
+printf '%s\n' "$CODE" | MULLION_AGENT_PRIMARY_URL=https://mullion.example.com \
+  sh mullion-install.sh --json --pairing-code-stdin --role agent ~/opt/mullion
+```
+
+`install.sh` itself exits `6` behind an `error: pairing failed: <reason>` line
+when the redeem fails; both bootstraps key on that line, so a release older
+than this reports a pairing failure as `4`.
+
 The clone path stays supported — it is the automation path (Ansible, config
 management) and the one the repo's own tests exercise.
 
@@ -944,6 +982,8 @@ system-wide:
 | `-AdvertiseUrl`                                                                                 | the URL the primary should use to reach this agent (see below)                                                                                                                                                              |
 | `-BindHost`, `-Port`                                                                            | the address and port the agent listens on (written to the `.env` as `HOST` and `PORT`; default `127.0.0.1:3000`, see below)                                                                                                 |
 | `-Version`                                                                                      | install this release instead of the latest (`0.3.51`)                                                                                                                                                                       |
+| `-PairingCodeFromStdin`                                                                         | pair in the same run: read the one-time pairing code from the first line of stdin and hand it to the installer through its stdin (never a command line or the output); requires `-PrimaryUrl` (exit `2` otherwise)          |
+| `-PairingForce`                                                                                 | re-pair a host that is already paired (`MULLION_AGENT_PAIRING_FORCE=1`)                                                                                                                                                     |
 | `MULLION_AGENT_ENROLLMENT_TOKEN` / `MULLION_AGENT_ENROLLMENT_TOKEN_STDIN=1` / `-TokenFromStdin` | **removed** (issue #3577): accepted only so an old caller does not break, prints one notice, and is otherwise ignored. Enroll with a one-time pairing code instead (`MULLION_AGENT_PAIRING_CODE_STDIN=1` for the installer) |
 | `-Uninstall` `[-Purge]` `[-Force]`                                                              | see below                                                                                                                                                                                                                   |
 | `-Json`                                                                                         | machine-readable output (below)                                                                                                                                                                                             |
@@ -958,12 +998,16 @@ either `done`/`ok` carrying the contents of `install.json` (plus `gitBash`) or a
 `unexpected`. Exit status:
 `0` done; `1` unexpected failure; `2` unsupported platform or arguments; `3` a
 download or its checksum failed; `4` the release's installer failed; `5` an
-uninstall was refused because sessions are still running.
+uninstall was refused because sessions are still running; `6` pairing failed —
+the code was invalid, expired or rate-limited, or the primary refused it, with
+the reason in the `fail` line's `detail` (issue #3854). `mullion-install.sh
+--json` (above) has the same stream and the same table.
 
 **Registering the agent on the primary.** Generate a one-time pairing code
 (Settings → Hosts → Add host, or an automation token that mints one), give the
 installer the primary's `-PrimaryUrl` and pipe the code in with
-`MULLION_AGENT_PAIRING_CODE_STDIN=1`; it redeems the code once into
+`-PairingCodeFromStdin` (it reads the first line of stdin itself and passes it
+on through the installer's stdin, never in an argument); it redeems the code once into
 `agent-identity.json` and the agent registers itself each time it starts
 ([docs/multi-host.md](../docs/multi-host.md)). An agent that is not paired
 has no credential and does not boot: the primary reaches an agent only over the
