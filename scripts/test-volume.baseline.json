@@ -4,22 +4,6 @@
   "prodFloor": 100,
   "families": [
     {
-      "dir": "src/routes",
-      "stem": "browser",
-      "prodCode": 625,
-      "testCode": 4954,
-      "helperCode": 339,
-      "note": "#3705 split `test/routes/browser-automation.test.ts` (1,341 code lines) into `browser-automation.test.ts` and the `-features`, `-download` and `-frame` suites, with the Playwright fakes moved to test/helpers/browser-automation-fakes.ts; the family's other suites are the browser routes' own, and #3734 tracks bringing it back into balance. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use was 340 lines when recorded (339 once #3734’s eleven-family PR changed which families share them), which takes it from 7.93x on its suites alone to 8.47x. Re-recorded for that, not for any new test."
-    },
-    {
-      "dir": "frontend/src/dock",
-      "stem": "DockMonitor",
-      "prodCode": 385,
-      "testCode": 3088,
-      "helperCode": 85,
-      "note": "#3699 split `frontend/src/dock/DockMonitor.test.tsx` (2,875 code lines) into DockMonitor.test/.docker/.worktree/.a11y (the `.branchPicker` suite folded into `.worktree`), with the shared fake backend moved out of the family to `frontend/src/test/dockMonitorHarness.tsx` (~75 code lines) and the per-file imports, mocks and wrappers it needs coming back in, so the family's test code only fell from 3,096 to 3,088; #3734 tracks bringing the family itself back into balance. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use is 85 lines, which takes it from 8.02x on its suites alone to 8.24x. Re-recorded for that, not for any new test."
-    },
-    {
       "dir": "src/services",
       "stem": "task-reconciler",
       "prodCode": 2743,

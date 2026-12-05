@@ -6,7 +6,6 @@ import { EventEmitter } from "node:events";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
 import { pendingBrowserCloses, previews, projects, sessions } from "../../src/db/schema.js";
 import { AGENT_OPERATIONS, PROTOCOL_VERSION } from "../../src/shared/agent-protocol.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
@@ -57,7 +56,6 @@ class FakeBrowser extends EventEmitter {
 }
 vi.mock("playwright", () => ({ chromium: { launch: vi.fn(async () => new FakeBrowser()) } }));
 
-const tmpDb = path.join(os.tmpdir(), `browser-legacy-jar-${process.pid}.db`);
 const TOKEN = "browser-legacy-jar-token";
 type App = Awaited<ReturnType<typeof buildApp>>;
 
@@ -74,8 +72,6 @@ describe("legacy browser cookie jar and mixed-version closes (#2701)", () => {
       .sort();
 
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.BROWSER_ENABLED = "true";
     dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "bl-jar-data-"));
     process.env.BROWSER_DATA_DIR = dataRoot;
@@ -83,10 +79,7 @@ describe("legacy browser cookie jar and mixed-version closes (#2701)", () => {
   });
   afterAll(async () => {
     await primary.close();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
     fs.rmSync(dataRoot, { recursive: true, force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.BROWSER_ENABLED;
     delete process.env.BROWSER_DATA_DIR;
   });

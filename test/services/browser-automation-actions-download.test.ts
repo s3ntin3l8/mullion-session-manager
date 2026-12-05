@@ -3,14 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import type * as ChildProcess from "node:child_process";
 import {
+  browserSession,
   FakeDownload,
-  createProjectAndSession,
-  launchedPages,
   useBrowserAutomationDb,
 } from "../helpers/browser-automation-fakes.js";
 
-// The browser-automation route harness (fakes, mocks, DB lifecycle) is shared;
-// see test/helpers/browser-automation-fakes.ts and browser-automation.test.ts.
+// The action engine (browser-automation-actions.ts), driven through POST
+// /api/sessions/:id/browser, which only resolves the session's target and
+// hands the body over. The harness (fakes, mocks, DB lifecycle) is shared;
+// see test/helpers/browser-automation-fakes.ts and browser-automation-actions.test.ts.
 vi.mock("node-pty", async () =>
   (await import("../helpers/browser-automation-fakes.js")).mockNodePty(),
 );
@@ -25,26 +26,20 @@ vi.mock("playwright", async () =>
 
 const { buildApp } = await import("../../src/app.js");
 const { clampDownloadTimeoutMs, clampDownloadMaxBytes } =
-  await import("../../src/routes/browser-automation.js");
+  await import("../../src/services/browser-automation-actions.js");
 
 describe("browser automation API (issue #183)", () => {
   useBrowserAutomationDb("download");
 
   describe("download action (issue #381, 3.10)", () => {
     it("returns immediately when a download is already buffered — no waiting", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
 
       page.emit("download", new FakeDownload("report.csv"));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
       const start = Date.now();
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download", timeout_ms: 5000 },
-      });
+      const res = await act({ action: "download", timeout_ms: 5000 });
       const elapsed = Date.now() - start;
 
       expect(res.statusCode).toBe(200);
@@ -57,19 +52,13 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("waits up to timeout_ms for a download that arrives after the call, and returns it", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
 
       setTimeout(() => {
         page.emit("download", new FakeDownload("late.csv"));
       }, 100);
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download", timeout_ms: 2000 },
-      });
+      const res = await act({ action: "download", timeout_ms: 2000 });
 
       expect(res.statusCode).toBe(200);
       expect(res.json().downloads).toHaveLength(1);
@@ -79,14 +68,9 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("returns an empty list when the timeout elapses with no download", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
+      const { app, act } = await browserSession(buildApp);
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download", timeout_ms: 100 },
-      });
+      const res = await act({ action: "download", timeout_ms: 100 });
 
       expect(res.statusCode).toBe(200);
       expect(res.json().downloads).toEqual([]);
@@ -115,17 +99,11 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("includes contents as base64 when requested and within max_bytes", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       page.emit("download", new FakeDownload("small.csv", Buffer.from("a,b,c\n1,2,3")));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download", contents: true },
-      });
+      const res = await act({ action: "download", contents: true });
 
       expect(res.statusCode).toBe(200);
       const [entry] = res.json().downloads;
@@ -136,17 +114,11 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("omits contents and sets truncated: true when the file exceeds max_bytes, without truncating the base64 string itself", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       page.emit("download", new FakeDownload("big.bin", Buffer.alloc(2048, 1)));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download", contents: true, max_bytes: 1024 },
-      });
+      const res = await act({ action: "download", contents: true, max_bytes: 1024 });
 
       expect(res.statusCode).toBe(200);
       const [entry] = res.json().downloads;
@@ -164,9 +136,7 @@ describe("browser automation API (issue #183)", () => {
       // control socket's 2 MiB line cap. The running budget must instead
       // truncate whichever entries don't fit in the CUMULATIVE 1 MiB, not
       // just check each one against the per-entry cap in isolation.
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       const chunk = Buffer.alloc(400 * 1024, 1); // 400 KiB each, well under 1 MiB alone
       page.emit("download", new FakeDownload("first.bin", chunk));
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -175,11 +145,7 @@ describe("browser automation API (issue #183)", () => {
       page.emit("download", new FakeDownload("third.bin", chunk));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download", contents: true },
-      });
+      const res = await act({ action: "download", contents: true });
 
       expect(res.statusCode).toBe(200);
       const downloads = res.json().downloads;
@@ -202,19 +168,13 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("clamps an over-cap max_bytes down to the 1 MiB hard cap rather than exceeding it", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       // Bigger than 1 MiB — must still be reported truncated even though the
       // caller asked for a max_bytes far above the hard cap.
       page.emit("download", new FakeDownload("huge.bin", Buffer.alloc(2 * 1024 * 1024, 1)));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download", contents: true, max_bytes: 100 * 1024 * 1024 },
-      });
+      const res = await act({ action: "download", contents: true, max_bytes: 100 * 1024 * 1024 });
 
       expect(res.statusCode).toBe(200);
       const [entry] = res.json().downloads;
@@ -225,17 +185,11 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("omits both contents and truncated when contents wasn't requested at all", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       page.emit("download", new FakeDownload("plain.csv"));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download" },
-      });
+      const res = await act({ action: "download" });
 
       expect(res.statusCode).toBe(200);
       const [entry] = res.json().downloads;
@@ -246,19 +200,13 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("returns downloads newest-first", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       page.emit("download", new FakeDownload("first.csv"));
       await new Promise((resolve) => setTimeout(resolve, 20));
       page.emit("download", new FakeDownload("second.csv"));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download" },
-      });
+      const res = await act({ action: "download" });
 
       expect(res.statusCode).toBe(200);
       const filenames = res.json().downloads.map((d: { filename: string }) => d.filename);
@@ -268,25 +216,15 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("clear removes exactly the returned entries, by identity, not the whole buffer", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       page.emit("download", new FakeDownload("a.csv"));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
-      const res1 = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download", clear: true },
-      });
+      const res1 = await act({ action: "download", clear: true });
       expect(res1.statusCode).toBe(200);
       expect(res1.json().downloads).toHaveLength(1);
 
-      const res2 = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download", timeout_ms: 50 },
-      });
+      const res2 = await act({ action: "download", timeout_ms: 50 });
       expect(res2.statusCode).toBe(200);
       expect(res2.json().downloads).toEqual([]);
 
@@ -294,9 +232,7 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("clear does not drop a download that completes concurrently, between reading and clearing", async () => {
-      const app = await buildApp();
-      const { sessionId, target } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, target, page, act } = await browserSession(buildApp);
       page.emit("download", new FakeDownload("existing.csv"));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -321,11 +257,7 @@ describe("browser automation API (issue #183)", () => {
         return originalIndexOf(...args);
       }) as typeof originalIndexOf;
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download", clear: true },
-      });
+      const res = await act({ action: "download", clear: true });
 
       expect(res.statusCode).toBe(200);
       expect(res.json().downloads.map((d: { filename: string }) => d.filename)).toEqual([
@@ -340,17 +272,11 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("sanitizes a suggestedFilename containing '../' and path separators before saving", async () => {
-      const app = await buildApp();
-      const { sessionId, projectId, target } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, projectId, target, page, act } = await browserSession(buildApp);
       page.emit("download", new FakeDownload("../../../etc/passwd"));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "download" },
-      });
+      const res = await act({ action: "download" });
 
       expect(res.statusCode).toBe(200);
       const [entry] = res.json().downloads;
@@ -373,9 +299,7 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("evicts the oldest entries beyond the 50-entry cap and deletes their files from disk", async () => {
-      const app = await buildApp();
-      const { target } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, target, page } = await browserSession(buildApp);
       const managed = await app.browser.getOrLaunch(target);
 
       // Poll for each download's own entry to land before firing the next

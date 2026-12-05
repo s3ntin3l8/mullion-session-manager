@@ -1,25 +1,35 @@
 // @vitest-environment jsdom
-// DockMonitor's worktree/branch selector: the U5/U8/Hermes-round-1
-// relaunch-race regressions, its keyboard nav, and (issue #2495) the
-// searchable branch picker. Split out of DockMonitor.test.tsx (#3699), whose
+// DockMonitor's worktree/branch selector, U8's confirm-before-kill on the
+// row, and (issue #2495) the searchable branch picker. The relaunch races and
+// preview-worktree resolution moved to useDockProject.worktree.test.tsx, the
+// picker's keyboard nav to ../ui/CustomSelect.dockWorktree.test.tsx (#3734). Split out of DockMonitor.test.tsx (#3699), whose
 // header comment explains why the selector suites mount the full `<Dock>`
 // through the fake backend in ../test/dockMonitorHarness.tsx; the branch
 // picker suite below renders DockMonitor directly instead.
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { mockTerminalPaneFactory } from "../test/dockTerminalPaneMock.js";
 import {
-  mockTerminalPaneFactory,
-  PROJECT,
-  DEV_LAUNCH,
   dockByProject,
+  getSelectedWorktreeValue,
+  getWorktreeOptionValues,
+  renderDock,
+  selectWorktreeOption,
+  setupStore,
   installDockHarness,
 } from "../test/dockMonitorHarness.js";
+import {
+  DEV_LAUNCH,
+  MAIN_WORKTREE,
+  MULTI_WORKTREE,
+  makeRunningDockSession,
+} from "../test/dockFixtures.js";
 import { Dock } from "../Dock.js";
 import { DockMonitor } from "./DockMonitor.js";
 import { useDashboardStore } from "../store/index.js";
 import { ApiError, DEFAULT_SETTINGS } from "../api/index.js";
-import type { DockControl, GitBranchesResult, Session } from "../api/index.js";
+import type { DockControl, Session } from "../api/index.js";
 import type { CustomSelectOption } from "../ui/CustomSelect.js";
 import { makeSession } from "../test/fixtures.js";
 
@@ -29,73 +39,12 @@ vi.mock("../TerminalPane.js", () => mockTerminalPaneFactory());
 
 describe("Dock", () => {
   installDockHarness();
-  // Helpers for interacting with CustomSelect in tests.
-  async function selectWorktreeOption(
-    u: ReturnType<typeof userEvent.setup>,
-    c: HTMLElement,
-    value: string,
-  ) {
-    const wrapper = c.querySelector(".dock-monitor-worktree-select") as HTMLElement;
-    await u.click(wrapper.querySelector(".custom-select-trigger")!);
-    await waitFor(() => {
-      expect(document.querySelector(".custom-select-menu")).toBeInTheDocument();
-    });
-    const items = document.querySelectorAll(".custom-select-item");
-    const target = Array.from(items).find((el) => el.getAttribute("data-value") === value);
-    if (target) await u.click(target);
-  }
-
-  function getSelectedWorktreeValue(c: HTMLElement): string | null {
-    const wrapper = c.querySelector(".dock-monitor-worktree-select") as HTMLElement;
-    return (
-      wrapper.querySelector(".custom-select-trigger")?.getAttribute("data-selected-value") ?? null
-    );
-  }
-
-  function getWorktreeOptionValues(): string[] {
-    const items = document.querySelectorAll(".custom-select-item");
-    return Array.from(items).map((el) => el.getAttribute("data-value")!);
-  }
 
   describe("worktree selector", () => {
-    const MAIN_WORKTREE: GitBranchesResult = {
-      branches: [{ name: "main", isCurrent: true }],
-      worktrees: [{ path: "/home/x/mullion", branch: "main", isMain: true }],
-      remoteBranches: [],
-    };
-
-    const MULTI_WORKTREE: GitBranchesResult = {
-      branches: [
-        { name: "main", isCurrent: false },
-        { name: "feature-x", isCurrent: true },
-      ],
-      worktrees: [
-        { path: "/home/x/mullion", branch: "main", isMain: true },
-        {
-          path: "/home/x/mullion/.mullion-worktrees/feature-x",
-          branch: "feature-x",
-          isMain: false,
-        },
-      ],
-      remoteBranches: [],
-    };
-
-    function setupStore(overrides: Partial<Parameters<typeof useDashboardStore.setState>[0]> = {}) {
-      useDashboardStore.setState({
-        projects: [PROJECT],
-        sessions: [],
-        createSession: vi.fn().mockResolvedValue({}),
-        deleteSession: vi.fn().mockResolvedValue(undefined),
-        ...overrides,
-      });
-    }
-
     it("shows no worktree selector when gitBranchesByProject is undefined (not yet fetched)", async () => {
       dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
       setupStore({ gitBranchesByProject: {} });
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
+      const { container } = renderDock();
 
       await screen.findByText("Dev server");
       expect(container.querySelector(".dock-monitor-worktree-select")).not.toBeInTheDocument();
@@ -104,9 +53,7 @@ describe("Dock", () => {
     it("shows no worktree selector when project has only the main checkout", async () => {
       dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
       setupStore({ gitBranchesByProject: { 1: MAIN_WORKTREE } });
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
+      const { container } = renderDock();
 
       await screen.findByText("Dev server");
       expect(container.querySelector(".dock-monitor-worktree-select")).not.toBeInTheDocument();
@@ -115,9 +62,7 @@ describe("Dock", () => {
     it("shows a worktree selector when project has multiple worktrees", async () => {
       dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
       setupStore({ gitBranchesByProject: { 1: MULTI_WORKTREE } });
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
+      const { container } = renderDock();
 
       await screen.findByText("Dev server");
 
@@ -127,10 +72,7 @@ describe("Dock", () => {
     it("lists all worktree branches in the selector", async () => {
       dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
       setupStore({ gitBranchesByProject: { 1: MULTI_WORKTREE } });
-      const user = userEvent.setup();
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
+      const { container, user } = renderDock();
 
       await screen.findByText("Dev server");
 
@@ -148,9 +90,7 @@ describe("Dock", () => {
     it("defaults to the main checkout worktree", async () => {
       dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
       setupStore({ gitBranchesByProject: { 1: MULTI_WORKTREE } });
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
+      const { container } = renderDock();
 
       await screen.findByText("Dev server");
 
@@ -161,8 +101,7 @@ describe("Dock", () => {
       dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
       const createSession = vi.fn().mockResolvedValue({});
       setupStore({ createSession, gitBranchesByProject: { 1: MULTI_WORKTREE } });
-      const user = userEvent.setup();
-      render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+      const { user } = renderDock();
 
       const header = (await screen.findByText("Dev server")).closest(".dock-monitor-header")!;
       await user.click(header);
@@ -177,10 +116,7 @@ describe("Dock", () => {
       dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
       const createSession = vi.fn().mockResolvedValue({});
       setupStore({ createSession, gitBranchesByProject: { 1: MULTI_WORKTREE } });
-      const user = userEvent.setup();
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
+      const { container, user } = renderDock();
 
       await screen.findByText("Dev server");
       await selectWorktreeOption(user, container, "/home/x/mullion/.mullion-worktrees/feature-x");
@@ -199,9 +135,7 @@ describe("Dock", () => {
       const createSession = vi.fn().mockResolvedValue({});
       const deleteSession = vi.fn().mockResolvedValue(undefined);
       setupStore({ createSession, deleteSession, gitBranchesByProject: { 1: MULTI_WORKTREE } });
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
+      const { container } = renderDock();
 
       await screen.findByText("Dev server");
 
@@ -230,242 +164,6 @@ describe("Dock", () => {
       expect(screen.getByText("on")).toBeInTheDocument();
     });
 
-    it("kills and restarts the session when worktree selection changes while running", async () => {
-      dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
-      const createSession = vi.fn().mockResolvedValue({});
-      const deleteSession = vi.fn().mockResolvedValue(undefined);
-      setupStore({ createSession, deleteSession, gitBranchesByProject: { 1: MULTI_WORKTREE } });
-      const user = userEvent.setup();
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
-
-      await screen.findByText("Dev server");
-
-      const runningSession: Session = makeSession({
-        id: 99,
-        command: "npm run dev",
-        cwd: "/home/x/mullion",
-        kind: "dock",
-        activity: "idle",
-        sessionStatus: "idle",
-        sessionStatusSeverity: "dormant",
-      });
-      useDashboardStore.setState({
-        sessions: [runningSession],
-        gitBranchesByProject: { 1: MULTI_WORKTREE },
-      });
-
-      // Wait for the component to re-render with the running session
-      await waitFor(() => {
-        expect(screen.getByText("on")).toBeInTheDocument();
-      });
-
-      await selectWorktreeOption(user, container, "/home/x/mullion/.mullion-worktrees/feature-x");
-
-      expect(deleteSession).toHaveBeenCalledWith(99);
-      expect(createSession).toHaveBeenCalledWith(1, "npm run dev", {
-        cwd: "/home/x/mullion/.mullion-worktrees/feature-x",
-        ...DEV_LAUNCH,
-      });
-    });
-
-    function makeRunningDockSession(overrides: Partial<Session> = {}): Session {
-      return {
-        id: 99,
-        projectId: 1,
-        parentSessionId: null,
-        name: null,
-        nameLocked: false,
-        command: "npm run dev",
-        cwd: "/home/x/mullion",
-        env: null,
-        liveCwd: null,
-        previewBranch: null,
-        kind: "dock",
-        status: "active",
-        // Issue #1727 — the session's host: the raw column (null = inherits
-        // its project's) and the resolved one the host badge shows.
-        hostId: null,
-        resolvedHostId: "local",
-        // Issue #1852 — the placement decision's own words; null when
-        // nothing was decided here (a test session's default).
-        placementReason: null,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        lastAttachedAt: null,
-        alive: true,
-        subscriberCount: 0,
-        activity: "idle",
-        lastActivityAt: null,
-        attention: false,
-        attentionAt: null,
-        lastTitle: null,
-        gateState: "idle",
-        gates: [],
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        endedReason: null,
-        liveBranch: null,
-        exitCode: null,
-        attentionKind: null,
-        errorDetail: null,
-        lastAssistantMessage: null,
-        currentTodo: null,
-        compactState: "idle",
-        subagentCount: 0,
-        subagents: [],
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        stateRestored: true,
-        staleHooks: false,
-        restoredVersion: null,
-        sessionStatus: "idle",
-        sessionStatusSeverity: "dormant",
-        sessionStatusDetail: null,
-        hookEmits: [],
-        pendingDevServerPort: null,
-        outstandingBackgroundTasks: [],
-        sessionStatusAttentionRequired: false,
-        ...overrides,
-      };
-    }
-
-    // U5 regression — the original bug: Dock.tsx's switch handler decided
-    // whether to relaunch by re-reading `sessions` off the store AFTER
-    // awaiting `deleteSession`, but the REAL `store.deleteSession`
-    // (store.ts) itself awaits `refreshSessions()` before resolving — so by
-    // the time that check ran, the just-deleted row already read "killed"
-    // and the relaunch branch was unreachable. Every OTHER test in this
-    // file mocks `deleteSession` as a bare `vi.fn().mockResolvedValue(...)`
-    // that never touches `sessions` at all, which can't catch this — it
-    // would pass identically whether the fix was in place or not. This one
-    // mocks `deleteSession` to actually mutate `sessions` to "killed" the
-    // same way the real store action does, so it fails against the
-    // original code and passes against the fix.
-    it("U5 — relaunches at the new worktree even though the just-deleted row already reads 'killed' by the time the check runs", async () => {
-      dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
-      const createSession = vi.fn().mockResolvedValue({});
-      const deleteSession = vi.fn(async (id: number) => {
-        useDashboardStore.setState((s) => ({
-          sessions: s.sessions.map((sess) =>
-            sess.id === id ? { ...sess, status: "killed" as const } : sess,
-          ),
-        }));
-      });
-      setupStore({ createSession, deleteSession, gitBranchesByProject: { 1: MULTI_WORKTREE } });
-      const user = userEvent.setup();
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
-      await screen.findByText("Dev server");
-
-      useDashboardStore.setState({
-        sessions: [makeRunningDockSession()],
-        gitBranchesByProject: { 1: MULTI_WORKTREE },
-      });
-      await waitFor(() => expect(screen.getByText("on")).toBeInTheDocument());
-
-      await selectWorktreeOption(user, container, "/home/x/mullion/.mullion-worktrees/feature-x");
-
-      await waitFor(() => expect(deleteSession).toHaveBeenCalledWith(99));
-      await waitFor(() =>
-        expect(createSession).toHaveBeenCalledWith(1, "npm run dev", {
-          cwd: "/home/x/mullion/.mullion-worktrees/feature-x",
-          ...DEV_LAUNCH,
-        }),
-      );
-    });
-
-    // U5 nuance — the ORIGINAL code's live-state re-check existed to avoid
-    // relaunching a monitor the user manually toggled off during the async
-    // delete-then-relaunch window. The fix preserves that with a
-    // toggleGenRef bumped only by an explicit header click, not by
-    // re-deriving from session status. This proves the preserved intent:
-    // clicking the header (which, with confirmBeforeKill off, kills
-    // immediately) WHILE the worktree-switch's own delete is in flight must
-    // suppress that switch's pending relaunch.
-    it("U5 nuance — a manual header click during the in-flight switch suppresses the pending relaunch", async () => {
-      dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
-      const createSession = vi.fn().mockResolvedValue({});
-      let deleteCalls = 0;
-      let resolveSwitchDelete: (() => void) | undefined;
-      const markKilled = (id: number) =>
-        useDashboardStore.setState((s) => ({
-          sessions: s.sessions.map((sess) =>
-            sess.id === id ? { ...sess, status: "killed" as const } : sess,
-          ),
-        }));
-      const deleteSession = vi.fn((id: number) => {
-        deleteCalls += 1;
-        if (deleteCalls === 1) {
-          // The switch's own delete — deliberately stays pending (not
-          // mutating `sessions` yet) until resolveSwitchDelete() fires
-          // below, the same "sessions still reads active mid-flight" window
-          // the real store.deleteSession has during its own network round
-          // trip, before its refreshSessions() call lands.
-          return new Promise<void>((resolve) => {
-            resolveSwitchDelete = () => {
-              markKilled(id);
-              resolve();
-            };
-          });
-        }
-        // The header's own manual kill (this test's second deleteSession
-        // call) — resolves immediately, same as this file's other mocks.
-        markKilled(id);
-        return Promise.resolve();
-      });
-      setupStore({
-        createSession,
-        deleteSession,
-        gitBranchesByProject: { 1: MULTI_WORKTREE },
-        settings: {
-          ...DEFAULT_SETTINGS,
-          sessions: { ...DEFAULT_SETTINGS.sessions, confirmBeforeKill: false },
-        },
-      });
-      const user = userEvent.setup();
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
-      await screen.findByText("Dev server");
-
-      useDashboardStore.setState({
-        sessions: [makeRunningDockSession()],
-        gitBranchesByProject: { 1: MULTI_WORKTREE },
-      });
-      await waitFor(() => expect(screen.getByText("on")).toBeInTheDocument());
-
-      // Kicks off the switch's own deleteSession call, which hangs (still
-      // "on" in the UI) until resolveSwitchDelete() fires below.
-      await selectWorktreeOption(user, container, "/home/x/mullion/.mullion-worktrees/feature-x");
-      await waitFor(() => expect(deleteSession).toHaveBeenCalledTimes(1));
-      expect(screen.getByText("on")).toBeInTheDocument();
-
-      // The user manually clicks the stream-toggle tag (still reads "on" —
-      // the switch's own delete hasn't resolved yet) while that switch is
-      // in flight — confirmBeforeKill is off, so this kills immediately.
-      // Dock master-detail rework — killing moved from the row body to this
-      // tag; see DockMonitor.tsx's own header comment on the split.
-      await user.click(screen.getByText("on"));
-      expect(deleteSession).toHaveBeenCalledTimes(2);
-
-      // Now let the switch's own delete resolve.
-      resolveSwitchDelete?.();
-      await waitFor(() => expect(deleteSession).toHaveBeenCalledTimes(2));
-
-      // Neither the manual click (a kill, not a start) nor the switch's own
-      // now-superseded relaunch should ever call createSession.
-      await new Promise((r) => setTimeout(r, 0));
-      expect(createSession).not.toHaveBeenCalled();
-    });
-
     describe("U8 — confirm before killing a running dock monitor from its header", () => {
       it("arms on the first click instead of killing immediately, then kills on a second click", async () => {
         dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
@@ -479,8 +177,7 @@ describe("Dock", () => {
             sessions: { ...DEFAULT_SETTINGS.sessions, confirmBeforeKill: true },
           },
         });
-        const user = userEvent.setup();
-        render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+        const { user } = renderDock();
         await screen.findByText("Dev server");
 
         useDashboardStore.setState({ sessions: [makeRunningDockSession()] });
@@ -516,8 +213,7 @@ describe("Dock", () => {
             sessions: { ...DEFAULT_SETTINGS.sessions, confirmBeforeKill: true },
           },
         });
-        const user = userEvent.setup();
-        render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+        const { user } = renderDock();
         const header = await screen.findByText("Dev server");
 
         await user.click(header);
@@ -534,8 +230,7 @@ describe("Dock", () => {
         dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
         const createSession = vi.fn().mockRejectedValue(new Error("Host is unreachable"));
         setupStore({ createSession, gitBranchesByProject: {} });
-        const user = userEvent.setup();
-        render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+        const { user } = renderDock();
         const header = await screen.findByText("Dev server");
 
         await user.click(header);
@@ -593,8 +288,7 @@ describe("Dock", () => {
           }),
         );
         setupStore({ createSession, gitBranchesByProject: {} });
-        const user = userEvent.setup();
-        render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+        const { user } = renderDock();
 
         await user.click(await screen.findByText("Dev server"));
         expect(await screen.findByText(/in use by another process/)).toBeInTheDocument();
@@ -633,368 +327,13 @@ describe("Dock", () => {
         useDashboardStore.setState({ sessions: [runningSession] });
 
         const user = userEvent.setup();
-        render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+        renderDock();
 
         const onTag = await screen.findByText("on");
         await user.click(onTag);
 
         expect(deleteSession).toHaveBeenCalledWith(99);
         expect(await screen.findByText("Failed to kill — try again")).toBeInTheDocument();
-      });
-    });
-
-    // Hermes review round 1 (suggestion) — the toggleGenRef generation
-    // counter previously only advanced on an explicit header click, so two
-    // rapid worktree switches on the same control could race: each starts
-    // its own delete-then-relaunch IIFE, and if both deletes resolved, the
-    // FIRST switch's relaunch could still fire (at its own, now-stale
-    // path) after the SECOND switch had already moved the select on to a
-    // newer one. The fix bumps the counter at the START of every switch
-    // too, not just on a manual header toggle.
-    it("Hermes review round 1 — a second, newer worktree switch invalidates a still in-flight first switch's relaunch", async () => {
-      dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
-      const createSession = vi.fn().mockResolvedValue({});
-      const resolvers: Array<() => void> = [];
-      const deleteSession = vi.fn((id: number) => {
-        return new Promise<void>((resolve) => {
-          resolvers.push(() => {
-            useDashboardStore.setState((s) => ({
-              sessions: s.sessions.map((sess) =>
-                sess.id === id ? { ...sess, status: "killed" as const } : sess,
-              ),
-            }));
-            resolve();
-          });
-        });
-      });
-      const THREE_WORKTREE: GitBranchesResult = {
-        branches: [
-          { name: "main", isCurrent: false },
-          { name: "feature-x", isCurrent: false },
-          { name: "feature-y", isCurrent: true },
-        ],
-        worktrees: [
-          { path: "/home/x/mullion", branch: "main", isMain: true },
-          {
-            path: "/home/x/mullion/.mullion-worktrees/feature-x",
-            branch: "feature-x",
-            isMain: false,
-          },
-          {
-            path: "/home/x/mullion/.mullion-worktrees/feature-y",
-            branch: "feature-y",
-            isMain: false,
-          },
-        ],
-        remoteBranches: [],
-      };
-      setupStore({ createSession, deleteSession, gitBranchesByProject: { 1: THREE_WORKTREE } });
-      const user = userEvent.setup();
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
-      await screen.findByText("Dev server");
-
-      useDashboardStore.setState({
-        sessions: [makeRunningDockSession()],
-        gitBranchesByProject: { 1: THREE_WORKTREE },
-      });
-      await waitFor(() => expect(screen.getByText("on")).toBeInTheDocument());
-
-      // First switch — its own deleteSession call stays pending.
-      await selectWorktreeOption(user, container, "/home/x/mullion/.mullion-worktrees/feature-x");
-      await waitFor(() => expect(deleteSession).toHaveBeenCalledTimes(1));
-
-      // Before the first switch's delete resolves, a second, newer switch
-      // starts — its own deleteSession call also stays pending. Both
-      // target the same still-running session id (99): the first switch
-      // hasn't mutated `sessions` yet (its own delete is still in flight),
-      // so the select still reads this session as running.
-      await selectWorktreeOption(user, container, "/home/x/mullion/.mullion-worktrees/feature-y");
-      await waitFor(() => expect(deleteSession).toHaveBeenCalledTimes(2));
-
-      // Resolve the FIRST switch's delete now — its relaunch must be
-      // suppressed (superseded by the second switch), not fire at the
-      // stale feature-x path.
-      resolvers[0]!();
-      await waitFor(() => expect(createSession).not.toHaveBeenCalled());
-
-      // Resolve the SECOND (newer) switch's delete — its relaunch, at
-      // feature-y, is the only one that should ever fire.
-      resolvers[1]!();
-      await waitFor(() =>
-        expect(createSession).toHaveBeenCalledWith(1, "npm run dev", {
-          cwd: "/home/x/mullion/.mullion-worktrees/feature-y",
-          ...DEV_LAUNCH,
-        }),
-      );
-      expect(createSession).toHaveBeenCalledTimes(1);
-    });
-
-    // PR #341 review: preview worktrees are checked out with a detached
-    // HEAD (git-worktree.ts's checkoutBranchWorktree), so listWorktrees
-    // reports `branch: null` for one — it must be filtered out of the
-    // worktree options (else it'd show up a second time, labeled by its raw
-    // path) while its "<branch> (preview)" option stays available. A
-    // running preview session's `cwd` is therefore never an option value,
-    // so the select must resolve through the session's `previewBranch`
-    // field instead — with a non-blank fallback when that's null.
-    describe("preview worktrees (detached HEAD)", () => {
-      const PREVIEW_WORKTREE_PATH =
-        "/home/x/mullion/.mullion-worktrees/dock-preview-feature-y-abc123";
-
-      const WITH_PREVIEW: GitBranchesResult = {
-        branches: [
-          { name: "main", isCurrent: true },
-          { name: "feature-y", isCurrent: false },
-        ],
-        worktrees: [
-          { path: "/home/x/mullion", branch: "main", isMain: true },
-          { path: PREVIEW_WORKTREE_PATH, branch: null, isMain: false },
-        ],
-        remoteBranches: [],
-      };
-
-      function makeRunningSession(overrides: Partial<Session>): Session {
-        return {
-          id: 99,
-          projectId: 1,
-          parentSessionId: null,
-          name: null,
-          nameLocked: false,
-          command: "npm run dev",
-          cwd: null,
-          env: null,
-          liveCwd: null,
-          previewBranch: null,
-          kind: "dock",
-          status: "active",
-          // Issue #1727 — the session's host: the raw column (null = inherits
-          // its project's) and the resolved one the host badge shows.
-          hostId: null,
-          resolvedHostId: "local",
-          // Issue #1852 — the placement decision's own words; null when
-          // nothing was decided here (a test session's default).
-          placementReason: null,
-          createdAt: "2026-01-01T00:00:00.000Z",
-          lastAttachedAt: null,
-          alive: true,
-          subscriberCount: 0,
-          activity: "idle",
-          lastActivityAt: null,
-          attention: false,
-          attentionAt: null,
-          lastTitle: null,
-          gateState: "idle",
-          gates: [],
-          gatePrompt: null,
-          promoteState: "idle",
-          promoteSummary: null,
-          promoteSuggestedBaseRef: null,
-          permissionState: "idle",
-          planState: "idle",
-          errorState: "idle",
-          endedReason: null,
-          liveBranch: null,
-          exitCode: null,
-          attentionKind: null,
-          errorDetail: null,
-          lastAssistantMessage: null,
-          currentTodo: null,
-          compactState: "idle",
-          subagentCount: 0,
-          subagents: [],
-          elicitationState: "idle",
-          elicitationServer: null,
-          lastTurnEndedAt: null,
-          sessionStatus: "idle",
-          sessionStatusSeverity: "dormant",
-          sessionStatusDetail: null,
-          hookEmits: [],
-          pendingDevServerPort: null,
-          outstandingBackgroundTasks: [],
-          sessionStatusAttentionRequired: false,
-          stateRestored: true,
-          staleHooks: false,
-          restoredVersion: null,
-          ...overrides,
-        };
-      }
-
-      it("excludes the preview worktree's raw path from the select options, keeping the branch option", async () => {
-        dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
-        setupStore({ gitBranchesByProject: { 1: WITH_PREVIEW } });
-        const user = userEvent.setup();
-        const { container } = render(
-          <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-        );
-
-        await screen.findByText("Dev server");
-
-        const wrapper = container.querySelector(".dock-monitor-worktree-select") as HTMLElement;
-        (wrapper.querySelector(".custom-select-trigger") as HTMLButtonElement).focus();
-        await user.keyboard("{ArrowDown}");
-        await waitFor(() => {
-          expect(document.querySelector(".custom-select-menu")).toBeInTheDocument();
-        });
-        const options = getWorktreeOptionValues();
-
-        expect(options).toContain("/home/x/mullion");
-        expect(options).toContain("branch:feature-y");
-        expect(options).not.toContain(PREVIEW_WORKTREE_PATH);
-      });
-
-      it("resolves a running preview session to its branch option via previewBranch", async () => {
-        dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
-        setupStore({ gitBranchesByProject: { 1: WITH_PREVIEW } });
-        const { container } = render(
-          <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-        );
-        await screen.findByText("Dev server");
-
-        useDashboardStore.setState({
-          sessions: [
-            makeRunningSession({ cwd: PREVIEW_WORKTREE_PATH, previewBranch: "feature-y" }),
-          ],
-          gitBranchesByProject: { 1: WITH_PREVIEW },
-        });
-
-        await waitFor(() => {
-          expect(getSelectedWorktreeValue(container)).toBe("branch:feature-y");
-        });
-      });
-
-      it("falls back to the main checkout, never blank, when a running preview session has no previewBranch (server restart)", async () => {
-        dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
-        setupStore({ gitBranchesByProject: { 1: WITH_PREVIEW } });
-        const { container } = render(
-          <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-        );
-        await screen.findByText("Dev server");
-
-        useDashboardStore.setState({
-          sessions: [makeRunningSession({ cwd: PREVIEW_WORKTREE_PATH, previewBranch: null })],
-          gitBranchesByProject: { 1: WITH_PREVIEW },
-        });
-
-        await waitFor(() => {
-          expect(getSelectedWorktreeValue(container)).toBe("/home/x/mullion");
-        });
-      });
-    });
-
-    describe("keyboard navigation", () => {
-      beforeEach(() => {
-        dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
-      });
-
-      it("opens the menu via ArrowDown and focuses the first option", async () => {
-        setupStore({ gitBranchesByProject: { 1: MULTI_WORKTREE } });
-        const user = userEvent.setup();
-        const { container } = render(
-          <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-        );
-        await screen.findByText("Dev server");
-
-        const wrapper = container.querySelector(".dock-monitor-worktree-select") as HTMLElement;
-        const trigger = wrapper.querySelector(".custom-select-trigger") as HTMLButtonElement;
-        trigger.focus();
-        await user.keyboard("{ArrowDown}");
-
-        expect(document.querySelector(".custom-select-menu")).toBeInTheDocument();
-        expect(trigger.getAttribute("aria-expanded")).toBe("true");
-        expect(document.querySelector(".custom-select-item.focused")).toBeInTheDocument();
-        expect(trigger.getAttribute("aria-activedescendant")).toBe("custom-select-opt-0");
-      });
-
-      it("selects the focused option via Enter, updating the selected value", async () => {
-        setupStore({ gitBranchesByProject: { 1: MULTI_WORKTREE } });
-        const user = userEvent.setup();
-        const { container } = render(
-          <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-        );
-        await screen.findByText("Dev server");
-
-        const wrapper = container.querySelector(".dock-monitor-worktree-select") as HTMLElement;
-        const trigger = wrapper.querySelector(".custom-select-trigger") as HTMLButtonElement;
-        trigger.focus();
-
-        // ArrowDown twice navigates from main (index 0) to feature-x (index 1)
-        await user.keyboard("{ArrowDown}{ArrowDown}");
-        await user.keyboard("{Enter}");
-
-        // Menu closes and the selected value updates
-        expect(trigger.getAttribute("data-selected-value")).toBe(
-          "/home/x/mullion/.mullion-worktrees/feature-x",
-        );
-      });
-
-      it("closes the menu via Escape", async () => {
-        setupStore({ gitBranchesByProject: { 1: MULTI_WORKTREE } });
-        const user = userEvent.setup();
-        const { container } = render(
-          <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-        );
-        await screen.findByText("Dev server");
-
-        const wrapper = container.querySelector(".dock-monitor-worktree-select") as HTMLElement;
-        const trigger = wrapper.querySelector(".custom-select-trigger") as HTMLButtonElement;
-        trigger.focus();
-        await user.keyboard("{ArrowDown}");
-        expect(document.querySelector(".custom-select-menu")).toBeInTheDocument();
-
-        await user.keyboard("{Escape}");
-        expect(trigger.getAttribute("aria-expanded")).toBe("false");
-      });
-
-      it("closes the menu via Tab", async () => {
-        setupStore({ gitBranchesByProject: { 1: MULTI_WORKTREE } });
-        const user = userEvent.setup();
-        const { container } = render(
-          <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-        );
-        await screen.findByText("Dev server");
-
-        const wrapper = container.querySelector(".dock-monitor-worktree-select") as HTMLElement;
-        const trigger = wrapper.querySelector(".custom-select-trigger") as HTMLButtonElement;
-        trigger.focus();
-        await user.keyboard("{ArrowDown}");
-        expect(document.querySelector(".custom-select-menu")).toBeInTheDocument();
-
-        await user.keyboard("{Tab}");
-        expect(trigger.getAttribute("aria-expanded")).toBe("false");
-      });
-
-      it("navigates up and down through options via arrow keys", async () => {
-        setupStore({ gitBranchesByProject: { 1: MULTI_WORKTREE } });
-        const user = userEvent.setup();
-        const { container } = render(
-          <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-        );
-        await screen.findByText("Dev server");
-
-        const wrapper = container.querySelector(".dock-monitor-worktree-select") as HTMLElement;
-        const trigger = wrapper.querySelector(".custom-select-trigger") as HTMLButtonElement;
-        trigger.focus();
-        await user.keyboard("{ArrowDown}");
-
-        // Down moves from main (0) to feature-x (1)
-        await user.keyboard("{ArrowDown}");
-        let focused = document.querySelectorAll(".custom-select-item.focused");
-        expect(focused).toHaveLength(1);
-        expect(trigger.getAttribute("aria-activedescendant")).toBe("custom-select-opt-1");
-
-        // Up moves back to main (0)
-        await user.keyboard("{ArrowUp}");
-        focused = document.querySelectorAll(".custom-select-item.focused");
-        expect(focused).toHaveLength(1);
-        expect(trigger.getAttribute("aria-activedescendant")).toBe("custom-select-opt-0");
-
-        // Up wraps around to last option
-        await user.keyboard("{ArrowUp}");
-        focused = document.querySelectorAll(".custom-select-item.focused");
-        expect(focused).toHaveLength(1);
-        expect(trigger.getAttribute("aria-activedescendant")).toBe("custom-select-opt-1");
       });
     });
   });

@@ -4,8 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
-import { projects, sessionBrowsers, sessions } from "../../src/db/schema.js";
+import { pendingBrowserCloses, projects, sessionBrowsers, sessions } from "../../src/db/schema.js";
 import { getRemoteHostClient } from "../../src/services/remote-host-client.js";
 import type * as RemoteHostClientModule from "../../src/services/remote-host-client.js";
 import {
@@ -33,7 +32,6 @@ import {
   proxyToRemoteBrowser,
   REMOTE_BROWSER_OPEN_TIMEOUT_MS,
 } from "../../src/routes/browser.js";
-import { pendingBrowserCloses } from "../../src/db/schema.js";
 import { BrowserManager } from "../../src/services/browser-manager.js";
 import { EventEmitter } from "node:events";
 import { seedHostResponse } from "../helpers/hosts.js";
@@ -41,7 +39,6 @@ import { seedHostResponse } from "../helpers/hosts.js";
 // Issue #2448 — the browser is bound to the session's execution target (host +
 // checkout), the same target for the panel and the agent's automation, and
 // never falls back to the project's host or checkout.
-const tmpDb = path.join(os.tmpdir(), `browser-targets-test-${process.pid}.db`);
 
 // Fastify plugins (like browserAutomationRoutes) receive an encapsulated child
 // FastifyInstance, which would otherwise get its own clientCache entry; route
@@ -56,22 +53,19 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   };
 });
 
+const NO_TARGETS = AGENT_OPERATIONS.filter((op) => op !== "browser-targets");
+
 describe("browser execution targets", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
   let n = 0;
 
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.BROWSER_ENABLED = "true";
     app = await buildApp();
     rootApp = app;
   });
   afterAll(async () => {
     await app.close();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.BROWSER_ENABLED;
   });
   afterEach(() => vi.restoreAllMocks());
@@ -79,13 +73,22 @@ describe("browser execution targets", () => {
     app.db.delete(pendingBrowserCloses).run();
   });
 
-  async function addHost() {
+  const snapshot = (sessionId: number) =>
+    app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/browser`,
+      payload: { action: "snapshot" },
+    });
+  /** A host, negotiated with `operations` when given. */
+  async function addHost(operations?: readonly string[]) {
     const res = await seedHostResponse(app, {
       name: `bt-host-${++n}`,
       baseUrl: "http://127.0.0.1:1",
       token: "t".repeat(24),
     });
-    return res.json().id as string;
+    const hostId = res.json().id as string;
+    if (operations) negotiate(hostId, operations);
+    return hostId;
   }
   function negotiate(hostId: string, operations: readonly string[]) {
     app.hostAgentTracker?.record(hostId, {
@@ -121,8 +124,7 @@ describe("browser execution targets", () => {
   }
 
   it("gives two sessions in one checkout the same target (one shared browser)", async () => {
-    const a = await addHost();
-    negotiate(a, AGENT_OPERATIONS);
+    const a = await addHost(AGENT_OPERATIONS);
     const projectId = addProject("/work/p", a);
     const s1 = addSession(projectId, "/work/p", a);
     const s2 = addSession(projectId, "/work/p/sub", a);
@@ -136,10 +138,8 @@ describe("browser execution targets", () => {
   });
 
   it("keeps the same path on two hosts apart, and only the project's host is legacy", async () => {
-    const a = await addHost();
-    const b = await addHost();
-    negotiate(a, AGENT_OPERATIONS);
-    negotiate(b, AGENT_OPERATIONS);
+    const a = await addHost(AGENT_OPERATIONS);
+    const b = await addHost(AGENT_OPERATIONS);
     const projectId = addProject("/work/p", a, { [b]: "/work/p" });
     const onA = await resolveSessionBrowserTarget(
       app,
@@ -159,10 +159,8 @@ describe("browser execution targets", () => {
   });
 
   it("keeps an existing binding when the session's placement later changes", async () => {
-    const a = await addHost();
-    const b = await addHost();
-    negotiate(a, AGENT_OPERATIONS);
-    negotiate(b, AGENT_OPERATIONS);
+    const a = await addHost(AGENT_OPERATIONS);
+    const b = await addHost(AGENT_OPERATIONS);
     const projectId = addProject("/work/p", a, { [b]: "/work/p" });
     const sessionId = addSession(projectId, "/work/p", a);
     const first = await resolveSessionBrowserTarget(app, projectId, sessionId);
@@ -173,8 +171,7 @@ describe("browser execution targets", () => {
   });
 
   it("resolves a pre-target binding row to the project default", async () => {
-    const a = await addHost();
-    negotiate(a, AGENT_OPERATIONS);
+    const a = await addHost(AGENT_OPERATIONS);
     const projectId = addProject("/work/p", a);
     const sessionId = addSession(projectId, "/work/p/wt", a);
     app.db
@@ -188,11 +185,7 @@ describe("browser execution targets", () => {
   });
 
   it("refuses a session on a host without per-target browsers, never falling back", async () => {
-    const a = await addHost();
-    negotiate(
-      a,
-      AGENT_OPERATIONS.filter((op) => op !== "browser-targets"),
-    );
+    const a = await addHost(NO_TARGETS);
     const projectId = addProject("/work/p", a);
     const sessionId = addSession(projectId, "/work/p", a);
     const result = await resolveSessionBrowserTarget(app, projectId, sessionId);
@@ -220,10 +213,8 @@ describe("browser execution targets", () => {
   });
 
   it("automation forwards a remote session's own target (host, checkout), not the project's", async () => {
-    const a = await addHost();
-    const b = await addHost();
-    negotiate(a, AGENT_OPERATIONS);
-    negotiate(b, AGENT_OPERATIONS);
+    const a = await addHost(AGENT_OPERATIONS);
+    const b = await addHost(AGENT_OPERATIONS);
     const projectId = addProject("/work/p", a, { [b]: "/srv/p" });
     const onB = addSession(projectId, "/srv/p", b);
     const calls: { host: string; target: unknown }[] = [];
@@ -235,11 +226,7 @@ describe("browser execution targets", () => {
         },
       );
     }
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${onB}/browser`,
-      payload: { action: "snapshot" },
-    });
+    const res = await snapshot(onB);
     expect(res.statusCode).toBe(200);
     expect(calls).toEqual([
       { host: b, target: { projectId, hostId: b, checkoutRoot: "/srv/p", legacy: false } },
@@ -247,19 +234,11 @@ describe("browser execution targets", () => {
   });
 
   it("automation reports an unsupported older host as 501 and sends nothing", async () => {
-    const a = await addHost();
-    negotiate(
-      a,
-      AGENT_OPERATIONS.filter((op) => op !== "browser-targets"),
-    );
+    const a = await addHost(NO_TARGETS);
     const projectId = addProject("/work/p", a);
     const sessionId = addSession(projectId, "/work/p", a);
     const spy = vi.spyOn(getRemoteHostClient(app, a).browser, "action");
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/browser`,
-      payload: { action: "snapshot" },
-    });
+    const res = await snapshot(sessionId);
     expect(res.statusCode).toBe(501);
     expect(spy).not.toHaveBeenCalled();
   });
@@ -267,11 +246,7 @@ describe("browser execution targets", () => {
   it("a session whose directory left the project is refused, not served the project's browser", async () => {
     const projectId = addProject("/tmp", "local");
     const sessionId = addSession(projectId, "/definitely/elsewhere", "local");
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/browser`,
-      payload: { action: "snapshot" },
-    });
+    const res = await snapshot(sessionId);
     expect(res.statusCode).toBe(400);
   });
 
@@ -356,7 +331,7 @@ describe("browser execution targets", () => {
         protocol: {
           protocolVersion: PROTOCOL_VERSION,
           legacy: false,
-          operations: AGENT_OPERATIONS.filter((op) => op !== "browser-targets"),
+          operations: NO_TARGETS,
           launchOptions: ["browserTarget"],
         },
       });
@@ -368,8 +343,7 @@ describe("browser execution targets", () => {
 
   describe("cleanup", () => {
     it("closes a remote target on its agent only when the last session using it ends", async () => {
-      const a = await addHost();
-      negotiate(a, AGENT_OPERATIONS);
+      const a = await addHost(AGENT_OPERATIONS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const s1 = addSession(projectId, "/work/p", a);
       const s2 = addSession(projectId, "/work/p", a);
@@ -390,11 +364,7 @@ describe("browser execution targets", () => {
     });
 
     it("leaves a remote target alone when its host predates per-target browsers", async () => {
-      const a = await addHost();
-      negotiate(
-        a,
-        AGENT_OPERATIONS.filter((op) => op !== "browser-targets"),
-      );
+      const a = await addHost(NO_TARGETS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const s1 = addSession(projectId, "/work/p", a);
       recordSessionBrowserBinding(app, s1, {
@@ -440,8 +410,7 @@ describe("browser execution targets", () => {
     });
 
     it("reports a binding whose host was removed unavailable, but keeps one on an offline host", async () => {
-      const a = await addHost();
-      negotiate(a, AGENT_OPERATIONS);
+      const a = await addHost(AGENT_OPERATIONS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const sessionId = addSession(projectId, "/work/p", a);
       const target = { projectId, hostId: a, checkoutRoot: "/work/p", legacy: false };
@@ -476,8 +445,7 @@ describe("browser execution targets", () => {
     }
 
     it("a failed remote proxy leaves no binding; an established one records it", async () => {
-      const a = await addHost();
-      negotiate(a, AGENT_OPERATIONS);
+      const a = await addHost(AGENT_OPERATIONS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const failed = addSession(projectId, "/work/p", a);
       const ok = addSession(projectId, "/work/p", a);
@@ -503,8 +471,7 @@ describe("browser execution targets", () => {
     });
 
     it("does not close a target while an attach to it is in flight", async () => {
-      const a = await addHost();
-      negotiate(a, AGENT_OPERATIONS);
+      const a = await addHost(AGENT_OPERATIONS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const s1 = addSession(projectId, "/work/p", a);
       const target = { projectId, hostId: a, checkoutRoot: "/work/p", legacy: false };
@@ -520,11 +487,7 @@ describe("browser execution targets", () => {
 
   describe("pending remote closes (issue #2641)", () => {
     it("retries an offline host's close when it returns, and keeps a leak visible once it gives up", async () => {
-      const a = await addHost();
-      negotiate(
-        a,
-        AGENT_OPERATIONS.filter((op) => op !== "browser-targets"),
-      );
+      const a = await addHost(NO_TARGETS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const s1 = addSession(projectId, "/work/p", a);
       const target = { projectId, hostId: a, checkoutRoot: "/work/p", legacy: false };
@@ -554,11 +517,7 @@ describe("browser execution targets", () => {
     });
 
     it("gives up after a day, reports the leak, and drops a close for a target that is bound again", async () => {
-      const a = await addHost();
-      negotiate(
-        a,
-        AGENT_OPERATIONS.filter((op) => op !== "browser-targets"),
-      );
+      const a = await addHost(NO_TARGETS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const s1 = addSession(projectId, "/work/p", a);
       const target = { projectId, hostId: a, checkoutRoot: "/work/p", legacy: false };
@@ -660,8 +619,7 @@ describe("browser execution targets", () => {
     });
 
     it("a remote upstream that never opens times out without an uncaught exception", async () => {
-      const a = await addHost();
-      negotiate(a, AGENT_OPERATIONS);
+      const a = await addHost(AGENT_OPERATIONS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const target = { projectId, hostId: a, checkoutRoot: "/work/p", legacy: false };
       const up = fakeUpstream();
@@ -689,8 +647,7 @@ describe("browser execution targets", () => {
     });
 
     it("a remote binding insert that throws inside the open listener is contained and releases the target", async () => {
-      const a = await addHost();
-      negotiate(a, AGENT_OPERATIONS);
+      const a = await addHost(AGENT_OPERATIONS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const target = { projectId, hostId: a, checkoutRoot: "/work/p", legacy: false };
       const up = fakeUpstream();
@@ -706,8 +663,7 @@ describe("browser execution targets", () => {
     });
 
     it("records a remote automation binding only after the agent took the call", async () => {
-      const a = await addHost();
-      negotiate(a, AGENT_OPERATIONS);
+      const a = await addHost(AGENT_OPERATIONS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const failing = addSession(projectId, "/work/p", a);
       const working = addSession(projectId, "/work/p", a);
@@ -715,19 +671,11 @@ describe("browser execution targets", () => {
         .spyOn(getRemoteHostClient(app, a).browser, "action")
         .mockRejectedValueOnce(new Error("agent unreachable"))
         .mockResolvedValue({ ok: true });
-      const failed = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${failing}/browser`,
-        payload: { action: "snapshot" },
-      });
+      const failed = await snapshot(failing);
       expect(failed.statusCode).toBe(502);
       expect(listSessionBrowserBindings(app, failing)).toHaveLength(0);
 
-      const ok = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${working}/browser`,
-        payload: { action: "snapshot" },
-      });
+      const ok = await snapshot(working);
       expect(ok.statusCode).toBe(200);
       expect(call).toHaveBeenCalledTimes(2);
       expect(listSessionBrowserBindings(app, working)).toHaveLength(1);
@@ -746,11 +694,7 @@ describe("browser execution targets", () => {
         legacy: false,
       });
       fs.rmSync(worktree, { recursive: true });
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "snapshot" },
-      });
+      const res = await snapshot(sessionId);
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({ code: "binding_unavailable" });
       expect(res.json().message).toMatch(/mullion browser unbind/);
@@ -783,11 +727,7 @@ describe("browser execution targets", () => {
     });
 
     it("re-arms a gave-up close when a new plain close for the target is requested", async () => {
-      const a = await addHost();
-      negotiate(
-        a,
-        AGENT_OPERATIONS.filter((op) => op !== "browser-targets"),
-      );
+      const a = await addHost(NO_TARGETS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const target = { projectId, hostId: a, checkoutRoot: "/work/p", legacy: false };
       const s1 = addSession(projectId, "/work/p", a);
@@ -861,8 +801,7 @@ describe("browser execution targets", () => {
     });
 
     it("asks a remote host to forget the checkout, and retries when it cannot", async () => {
-      const a = await addHost();
-      negotiate(a, AGENT_OPERATIONS);
+      const a = await addHost(AGENT_OPERATIONS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const post = vi
         .spyOn(getRemoteHostClient(app, a).browser, "post")
@@ -879,8 +818,7 @@ describe("browser execution targets", () => {
     });
 
     it("re-arms a gave-up close when a forget request escalates it", async () => {
-      const a = await addHost();
-      negotiate(a, AGENT_OPERATIONS);
+      const a = await addHost(AGENT_OPERATIONS);
       const projectId = addProject("/work/p", "local", { [a]: "/work/p" });
       const post = vi
         .spyOn(getRemoteHostClient(app, a).browser, "post")

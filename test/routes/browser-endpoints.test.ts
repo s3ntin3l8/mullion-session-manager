@@ -6,7 +6,6 @@ import { execFileSync } from "node:child_process";
 import Fastify from "fastify";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
 import { previews, projects, sessionBrowsers, sessions } from "../../src/db/schema.js";
 import { AGENT_OPERATIONS, PROTOCOL_VERSION } from "../../src/shared/agent-protocol.js";
 import { BrowserManager, type BrowserTarget } from "../../src/services/browser-manager.js";
@@ -28,7 +27,6 @@ import { pairedAgentEnv } from "../helpers/agent-identity.js";
 // binds a browser, from the preview it serves, and is the same on the primary,
 // on the agent and on a close. These tests go through the real primary routes
 // and a real, listening agent app (no mock of the client or `requireOperation`).
-const tmpDb = path.join(os.tmpdir(), `browser-endpoints-test-${process.pid}.db`);
 const TOKEN = "browser-endpoints-agent-token";
 
 type App = Awaited<ReturnType<typeof buildApp>>;
@@ -55,8 +53,6 @@ describe("browser endpoints (#2688)", () => {
   let n = 0;
 
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.BROWSER_ENABLED = "true";
     const prev: Record<string, string | undefined> = {};
     const agentEnv = {
@@ -82,9 +78,6 @@ describe("browser endpoints (#2688)", () => {
   afterAll(async () => {
     await primary.close();
     await agent.close();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.BROWSER_ENABLED;
   });
   afterEach(() => vi.restoreAllMocks());

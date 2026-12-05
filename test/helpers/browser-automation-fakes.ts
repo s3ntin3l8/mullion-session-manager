@@ -1,7 +1,8 @@
 /**
- * Shared harness for the browser-automation route suites
- * (test/routes/browser-automation.test.ts and the `browser-automation-*`
- * suites split out of it, issue #3705): the Playwright fakes, the
+ * Shared harness for the browser automation suites
+ * (test/routes/browser-automation.test.ts, test/routes/browser.test.ts and the
+ * action engine's test/services/browser-automation-actions*.test.ts, split
+ * out of the route suite in #3705 and #3734): the Playwright fakes, the
  * `node-pty` / `node:child_process` / `playwright` module factories, the
  * per-file database lifecycle and the project+session fixture.
  *
@@ -343,11 +344,30 @@ export function mockPlaywright() {
 }
 
 /**
+ * A per-file BROWSER_DATA_DIR. BrowserManager keys a target's downloads dir
+ * by project id and sweeps it on launch and close, and every suite's
+ * database starts its ids at 1: suites running side by side on the default
+ * data dir would delete each other's downloads.
+ */
+export function useIsolatedBrowserDataDir(): void {
+  let dir = "";
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "browser-data-"));
+    process.env.BROWSER_DATA_DIR = dir;
+  });
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    delete process.env.BROWSER_DATA_DIR;
+  });
+}
+
+/**
  * The per-file database lifecycle (named by `slug`, because suites in one
- * worker share a pid), the BROWSER_ENABLED flag, and the per-test reset of
+ * worker share a pid), its own browser data dir, the BROWSER_ENABLED flag, and the per-test reset of
  * `launchedPages`. Registered on the calling describe.
  */
 export function useBrowserAutomationDb(slug: string): void {
+  useIsolatedBrowserDataDir();
   const tmpDb = path.join(os.tmpdir(), `browser-automation-test-${slug}-${process.pid}.db`);
 
   beforeAll(() => {
@@ -388,4 +408,26 @@ export async function createProjectAndSession(app: Awaited<ReturnType<typeof bui
   // reads launchedPages anyway.
   const sessionId = session.json().id as number;
   return { projectId, sessionId, target: await sessionBrowserTarget(app, projectId, sessionId) };
+}
+
+/**
+ * A fresh app (built by the caller's `buildApp`, imported after its mocks)
+ * with a project+session whose browser is already launched: `page` is that
+ * browser's FakePage, and `act`/`find` POST a body to the session's
+ * /browser and /browser/find routes. The caller closes `app`.
+ */
+export async function browserSession(build: typeof buildApp) {
+  const app = await build();
+  const { projectId, sessionId, target } = await createProjectAndSession(app);
+  const post = (suffix: string) => (payload: object) =>
+    app.inject({ method: "POST", url: `/api/sessions/${sessionId}/browser${suffix}`, payload });
+  return {
+    app,
+    projectId,
+    sessionId,
+    target,
+    page: launchedPages[0],
+    act: post(""),
+    find: post("/find"),
+  };
 }
