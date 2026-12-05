@@ -316,19 +316,24 @@ describe("a worker that exits within seconds", () => {
     return { app, session, task };
   }
 
-  it("waits to retry a reviewing task whose CI lookup fails", async () => {
-    const { app, task } = await reviewingRebase("p-ci-lookup-fails", "ci lookup", new Date());
-    mockSessionInfo(app, { workFinishedAt: null });
-    mockGetPullRequestByNumber.mockRejectedValue(new Error("github down"));
-    const warn = vi.spyOn(app.log, "warn");
+  // Not a rapid exit: the CI lookup on the auto-approve path fails BEFORE a
+  // rebase worker's exit is judged, so the task just waits for a later tick.
+  // It shares reviewingRebase() with the rapid-exit settle tests below.
+  describe("a reviewing rebase worker whose auto-approve CI lookup fails", () => {
+    it("waits to retry a reviewing task whose CI lookup fails", async () => {
+      const { app, task } = await reviewingRebase("p-ci-lookup-fails", "ci lookup", new Date());
+      mockSessionInfo(app, { workFinishedAt: null });
+      mockGetPullRequestByNumber.mockRejectedValue(new Error("github down"));
+      const warn = vi.spyOn(app.log, "warn");
 
-    await reconcileTasks(app);
+      await reconcileTasks(app);
 
-    expect(getTask(app, task.id).status).toBe("reviewing");
-    expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ taskId: task.id }),
-      "task reconcile: auto-approve CI lookup failed — waiting to retry",
-    );
+      expect(getTask(app, task.id).status).toBe("reviewing");
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: task.id }),
+        "task reconcile: auto-approve CI lookup failed — waiting to retry",
+      );
+    });
   });
 
   it("settles a reviewing task's rapid rebase exit through auto-approve", async () => {

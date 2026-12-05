@@ -1001,6 +1001,10 @@ describe("check-test-volume.mjs: the repository's own baseline", () => {
     );
     // #3734 brought every recorded family back to or below the limit, so the
     // list may be empty; whatever a later change records still needs a note.
+    // An empty list makes the loop below vacuous, so the file's shape is
+    // pinned too: a renamed or truncated `families` key fails here.
+    expect(Array.isArray(baseline.families)).toBe(true);
+    expect(baseline).toMatchObject({ limit: 4, prodFloor: 100 });
     for (const family of baseline.families) {
       expect(family.note.trim(), `${family.dir}/${family.stem} has no note`).not.toBe("");
     }

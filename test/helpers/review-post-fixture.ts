@@ -85,7 +85,8 @@ export function useReviewPostLifecycle(): void {
   // test/setup.ts gives every test file its own temp DATABASE_URL.
   beforeAll(() => vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true"));
   afterAll(() => {
-    mods.closeDb();
+    // `mods` loads in setup(); a suite that never called it has no DB to close.
+    mods?.closeDb();
     vi.unstubAllEnvs();
   });
   afterEach(async () => {
