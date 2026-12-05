@@ -345,7 +345,7 @@ describe("PtyManager", () => {
       const before = session.getScrollback().toString();
 
       session.requestRedraw();
-      await vi.advanceTimersByTimeAsync(300); // the dip's repaint arrives (live fan-out: see pty-manager-redraw-capture.test.ts)
+      await vi.advanceTimersByTimeAsync(300); // the dip's repaint arrives (live fan-out: see session-attach-client-redraw-capture.test.ts)
       pty.emitData("repaint frame");
       // It must not land in the buffer replayed to the next attaching client.
       expect(session.getScrollback().toString()).toBe(before);
