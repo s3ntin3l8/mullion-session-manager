@@ -498,20 +498,22 @@ describe("check-test-volume.mjs", () => {
 
     it("treats a file that imports a helper as a helper, however many hops away", async () => {
       // A harness named into the family (`PrView.kit.ts`) that reaches vitest
-      // only through another file must not count as PrView's production code.
+      // only through other files must not count as PrView's production code.
+      // Each importer sorts before what it imports, so one pass is not enough.
       writeCodeLines("frontend/src/github/PrView.tsx", 100);
       writeFile(
         "frontend/src/github/PrView.test.tsx",
         ['import { k } from "./PrView.kit.js";'],
         99,
       );
-      writeFile("frontend/src/github/PrView.kit.ts", ['import { c } from "./kitCore.js";'], 99);
-      writeFile("frontend/src/github/kitCore.ts", ['import { vi } from "vitest";'], 99);
+      writeFile("frontend/src/github/PrView.kit.ts", ['import { a } from "./kitA.js";'], 99);
+      writeFile("frontend/src/github/kitA.ts", ['import { b } from "./kitB.js";'], 99);
+      writeFile("frontend/src/github/kitB.ts", ['import { vi } from "vitest";'], 99);
       writeBaseline([]);
 
       const result = await runCheck();
       expect(result.code).toBe(0);
-      expect(result.stdout).toContain("300 test /    100 prod  frontend/src/github/PrView");
+      expect(result.stdout).toContain("400 test /    100 prod  frontend/src/github/PrView");
     });
 
     it("reports a helper nothing uses in one warning, and a setup file as unattributed", async () => {
