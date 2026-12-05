@@ -159,8 +159,10 @@
 //     `test/` tree and under `frontend/src/test/`, and any other non-test
 //     file that imports `vitest`, `@vitest/*` or `@testing-library/*` —
 //     production code never does, so such a file is test code wherever it
-//     lives (`frontend/src/github/prDetailTestKit.ts`). A helper is never a
-//     production family.
+//     lives (`frontend/src/github/prDetailTestKit.ts`). So is any non-test
+//     file that IMPORTS a helper, to a fixed point, so a harness cannot pass
+//     as production by reaching the framework through another file. A
+//     helper is never a production family.
 //   - WHO USES IT. A suite uses a helper it imports (statically, by
 //     re-export, or by dynamic `import()`), one it names by path in a string
 //     literal (a fixture it compiles, a fake it spawns), and every helper
@@ -203,6 +205,14 @@
 // files, and the helpers only they load, are reported as unattributed, so the
 // number is visible — but they are not policed, because there is no module to
 // measure them against.
+//
+// A suite's NAME is what pairs it, so renaming a suite moves its code to
+// another family, and can retire a recorded entry. That is the sanctioned way
+// to correct a suite named after the wrong module (#3825 moved
+// `BrowserHandoff.test.tsx`, which drives BrowserShell's whole handoff flow, to
+// `BrowserShell.handoff.test.tsx`), and like any baseline change it is a
+// review decision: a rename that retires an entry has to say which module
+// the suite really covers.
 //
 // Usage:
 //   node scripts/check-test-volume.mjs [root] [--baseline <path>] [--update]
@@ -441,20 +451,37 @@ function isHelperFile(relPath, text) {
  * @returns {string[][]}
  */
 function referencedPathsOf(file, text) {
-  const found = [];
-  const relative = [
-    /\b(?:import|export)\s[^;]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["']/g,
-    /\bimport\s*["'](\.{1,2}\/[^"']+)["']/g,
-    /\bimport\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g,
-    /["'](\.{1,2}\/[^"'\s]+\.(?:[cm]?[jt]sx?))["']/g,
-  ];
-  for (const pattern of relative) {
-    for (const match of text.matchAll(pattern)) found.push(candidatePathsFor(file, match[1]));
+  const found = importedPathsOf(file, text);
+  for (const match of text.matchAll(/["'](\.{1,2}\/[^"'\s]+\.(?:[cm]?[jt]sx?))["']/g)) {
+    found.push(candidatePathsFor(file, match[1]));
   }
   for (const match of text.matchAll(
     /["']((?:test|frontend\/src)\/[^"'\s]+\.(?:[cm]?[jt]sx?))["']/g,
   )) {
     found.push([match[1]]);
+  }
+  return found;
+}
+
+/**
+ * The files a file IMPORTS by a relative specifier — static imports and
+ * re-exports, side-effect imports and dynamic `import()` — as lists of
+ * candidate repo-relative paths. Unlike `referencedPathsOf` it ignores path
+ * strings, so a tool that merely names a test file (this guard names the
+ * setup files) does not import it.
+ *
+ * @param {string} file  the importing file, repo-relative
+ * @param {string} text  its source
+ * @returns {string[][]}
+ */
+function importedPathsOf(file, text) {
+  const found = [];
+  for (const pattern of [
+    /\b(?:import|export)\s[^;]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["']/g,
+    /\bimport\s*["'](\.{1,2}\/[^"']+)["']/g,
+    /\bimport\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g,
+  ]) {
+    for (const match of text.matchAll(pattern)) found.push(candidatePathsFor(file, match[1]));
   }
   return found;
 }
@@ -569,6 +596,21 @@ function buildFamilies(counts, treeRoot) {
     if (isTestFile(c.path)) continue;
     if (!/^(src\/|frontend\/src\/|scripts\/|test\/)/.test(c.path)) continue;
     if (isHelperFile(c.path, sourceOf(c.path))) helpers.set(c.path, c.code);
+  }
+  // A file that IMPORTS a helper is a helper too, to a fixed point: production
+  // code never imports test code, so a harness cannot pass as production by
+  // reaching the test framework through another file.
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const c of counts) {
+      if (helpers.has(c.path) || isTestFile(c.path)) continue;
+      if (!/^(src\/|frontend\/src\/|scripts\/)/.test(c.path)) continue;
+      const imports = importedPathsOf(c.path, sourceOf(c.path));
+      if (imports.some((candidates) => candidates.some((candidate) => helpers.has(candidate)))) {
+        helpers.set(c.path, c.code);
+        grew = true;
+      }
+    }
   }
 
   /**

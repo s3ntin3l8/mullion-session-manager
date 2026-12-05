@@ -90,17 +90,20 @@ function stubBreakpointMedia(initialTier: StubWidth, lenient = false) {
 // useWorkspacePersistence.test.ts's own makeMockApi, extended with the two
 // group-event emitters this hook additionally subscribes to.
 // A dockview event: subscribing records the listener and hands back a
-// disposable whose `dispose` spy the event exposes.
+// disposable with a fresh `dispose` spy per subscription, all of which the
+// event exposes.
 function mockEvent<A extends unknown[]>() {
   const listeners: Array<(...args: A) => void> = [];
-  const dispose = vi.fn();
+  const disposers: Array<ReturnType<typeof vi.fn>> = [];
   return {
     on: vi.fn((cb: (...args: A) => void) => {
       listeners.push(cb);
+      const dispose = vi.fn();
+      disposers.push(dispose);
       return { dispose };
     }),
     fire: (...args: A) => listeners.forEach((cb) => cb(...args)),
-    dispose,
+    disposers,
   };
 }
 
@@ -165,8 +168,12 @@ function makeMockApi(options: { activePanel?: unknown; panels?: unknown[] } = {}
       return group;
     },
     fireRemoveGroup: () => removed.fire(),
-    // Each event's subscription disposer.
-    disposes: { maximized: maximized.dispose, added: added.dispose, removed: removed.dispose },
+    // Each event's subscription disposers, one per subscription.
+    disposes: {
+      maximized: maximized.disposers,
+      added: added.disposers,
+      removed: removed.disposers,
+    },
     fireMaximizedGroupChange: (group: MockGroup) => maximized.fire({ group }),
     fireAddGroup: added.fire,
   };
@@ -637,7 +644,8 @@ describe("useLayoutPresentation", () => {
         await Promise.resolve();
 
         expect(api.maximizeGroup).not.toHaveBeenCalled();
-        expect(disposes.removed).toHaveBeenCalled();
+        expect(disposes.removed).not.toHaveLength(0);
+        for (const dispose of disposes.removed) expect(dispose).toHaveBeenCalled();
       });
 
       it("logs, rather than throws, when dockview refuses the maximize", async () => {
@@ -689,8 +697,11 @@ describe("useLayoutPresentation", () => {
 
       unmount();
 
-      expect(disposes.maximized).toHaveBeenCalledTimes(1);
-      expect(disposes.added).toHaveBeenCalledTimes(1);
+      // Every subscription is disposed, not just the latest one.
+      for (const subscriptions of [disposes.maximized, disposes.added]) {
+        expect(subscriptions).not.toHaveLength(0);
+        for (const dispose of subscriptions) expect(dispose).toHaveBeenCalledTimes(1);
+      }
     });
 
     it("re-subscribes group events when dockviewApi changes identity", () => {

@@ -496,6 +496,24 @@ describe("check-test-volume.mjs", () => {
       expect(result.stdout).not.toContain("frontend/src/github/prTestKit");
     });
 
+    it("treats a file that imports a helper as a helper, however many hops away", async () => {
+      // A harness named into the family (`PrView.kit.ts`) that reaches vitest
+      // only through another file must not count as PrView's production code.
+      writeCodeLines("frontend/src/github/PrView.tsx", 100);
+      writeFile(
+        "frontend/src/github/PrView.test.tsx",
+        ['import { k } from "./PrView.kit.js";'],
+        99,
+      );
+      writeFile("frontend/src/github/PrView.kit.ts", ['import { c } from "./kitCore.js";'], 99);
+      writeFile("frontend/src/github/kitCore.ts", ['import { vi } from "vitest";'], 99);
+      writeBaseline([]);
+
+      const result = await runCheck();
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("300 test /    100 prod  frontend/src/github/PrView");
+    });
+
     it("reports a helper nothing uses in one warning, and a setup file as unattributed", async () => {
       writeCodeLines("src/services/widget.ts", 100);
       writeCodeLines("test/services/widget.test.ts", 100);
