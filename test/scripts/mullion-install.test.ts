@@ -136,6 +136,10 @@ function runBootstrap(args: string[], env: Record<string, string> = {}, stdin = 
       ...env,
     },
   });
+  // A run that exits before reading stdin (--help, an early argument error)
+  // may close the pipe first; the EPIPE that write then raises is expected,
+  // not an uncaught error.
+  pending.child.stdin?.on("error", () => {});
   pending.child.stdin?.end(stdin);
   return pending;
 }
@@ -495,6 +499,14 @@ describe("deploy/mullion-install.sh --json", () => {
     expect(res.code).toBe(3);
     expect(res.events.at(-1)).toMatchObject({ step: "fetch", status: "fail", exitCode: 3 });
     expect(res.events.at(-1)!.detail).toContain("could not download");
+  });
+
+  it("keeps stdout free of the usage text for --help", async () => {
+    const { stdout, stderr } = await runBootstrap(["--help", "--json"]);
+
+    expect(stdout).toBe("");
+    expect(stderr).toContain("usage: mullion-install.sh");
+    expect(fs.existsSync(curlLog)).toBe(false);
   });
 
   it("reports a missing install root as exit 2, before any network call", async () => {

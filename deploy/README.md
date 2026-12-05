@@ -708,7 +708,8 @@ and stderr, one `log` line per line) and `done`. The last line is either
 `done`/`ok` carrying the contents of the install's `install.json` (or, for a
 release that writes none, `{role, version, home}` read from the install) or a
 `fail` line with `exitCode`; an unexpected error is a `fail` line whose step is
-`unexpected`. The exit status under `--json` is the table below; without it the
+`unexpected` (exit `1`, or `130`/`143` for a run interrupted by SIGINT/SIGTERM).
+The exit status under `--json` is the table below; without it the
 output is the human one and the exit status is the installer's own.
 
 | Exit | Meaning                                                                                                                                         |

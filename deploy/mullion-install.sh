@@ -52,6 +52,8 @@
 #     release's installer failed; 6 pairing failed (the code was invalid,
 #     expired or rate-limited, or the primary refused it; the reason is the
 #     fail line's "detail"). 5 is the Windows bootstrap's refused uninstall.
+#     A run interrupted by SIGINT/SIGTERM ends with an "unexpected" fail line
+#     and exits 130/143;
 #     Without --json the output is the human one and the exit status is the
 #     installer's own, as it always was;
 #   - the one-time pairing code (agent role) is read from the FIRST LINE of
@@ -137,7 +139,12 @@ while [ "$argc" -gt 0 ]; do
       continue
       ;;
     -h | --help)
-      usage
+      # Under --json (wherever it appears) stdout is events only, so the
+      # usage text goes to stderr there.
+      case " $* " in
+        *" --json "*) usage >&2 ;;
+        *) if [ "$JSON" = "1" ]; then usage >&2; else usage; fi ;;
+      esac
       exit 0
       ;;
     --role)
@@ -203,7 +210,7 @@ say() {
 }
 
 TMP_DIR=""
-# shellcheck disable=SC2329  # invoked indirectly, by the traps below
+# shellcheck disable=SC2317,SC2329  # invoked indirectly, by the traps below
 cleanup() {
   status=$?
   if [ -n "$TMP_DIR" ]; then rm -rf "$TMP_DIR"; fi

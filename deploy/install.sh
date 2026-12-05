@@ -670,7 +670,9 @@ if [ "$ROLE" = "agent" ] && ! is_blank "${MULLION_AGENT_PAIRING_CODE:-}"; then
     # The helper's messages never carry the code.
     PAIR_ERR="$(mktemp)"
     if ! printf '%s\n' "$MULLION_AGENT_PAIRING_CODE" | ( cd "$MULLION_HOME/current" && "$NODE_PATH" "$PAIR_SCRIPT" "${PAIR_ARGS[@]}" ) 2>"$PAIR_ERR"; then
-      PAIR_REASON="$(sed '/^[[:space:]]*$/d' "$PAIR_ERR" | tail -n 1)"
+      # The last line that is not indented: the helper's own error message,
+      # never a stack frame ("    at ...") of an unexpected crash.
+      PAIR_REASON="$(grep -v '^[[:space:]]' "$PAIR_ERR" | sed '/^$/d' | tail -n 1 || true)"
       cat "$PAIR_ERR" >&2
       rm -f "$PAIR_ERR"
       unset MULLION_AGENT_PAIRING_CODE
