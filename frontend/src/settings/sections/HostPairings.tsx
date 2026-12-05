@@ -9,10 +9,13 @@ import { GroupHeading, ListRow, SecondaryButton, StyledList } from "../../ui/pri
 import { ErrorText } from "../../ui/ErrorText.js";
 import { Modal } from "../../ui/Modal.js";
 import { CopyBlock } from "../../ui/CopyBlock.js";
-import { pairingInstallCommand } from "../../lib/agentInstallCommand.js";
+import {
+  pairingInstallCommand,
+  pairingInstallCommandWindows,
+} from "../../lib/agentInstallCommand.js";
 import {
   derivePairingStage,
-  HELPER_DOWNLOAD_URL,
+  helperDownload,
   PAIRING_STAGE_LABEL,
   type PairingStage,
 } from "../../hostPairing.js";
@@ -37,6 +40,7 @@ export function HostPairingDialog({ host, onClose }: HostPairingDialogProps) {
   const [created, setCreated] = useState<HostPairingCreated | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const download = helperDownload();
 
   const close = () => {
     if (!busy) onClose();
@@ -95,11 +99,11 @@ export function HostPairingDialog({ host, onClose }: HostPairingDialogProps) {
             </a>
             <a
               className="settings-secondary-btn"
-              href={HELPER_DOWNLOAD_URL}
+              href={download.href}
               target="_blank"
               rel="noreferrer"
             >
-              Download Mullion Helper
+              {download.label}
             </a>
           </div>
           <span className="create-modal-field-hint">
@@ -115,11 +119,16 @@ export function HostPairingDialog({ host, onClose }: HostPairingDialogProps) {
             label="Install command (Linux / macOS)"
             text={pairingInstallCommand(created.url, created.code, host !== undefined)}
           />
+          <CopyBlock
+            compact
+            label="Install command (Windows PowerShell)"
+            text={pairingInstallCommandWindows(created.url, created.code, host !== undefined)}
+          />
           {host && (
             <span className="create-modal-field-hint">
-              For an existing install, replace "$HOME/mullion" in the command with its install
-              directory. If its .env has no MULLION_PRIMARY_URL, set it to the server address above
-              before running the command.
+              For an existing install, replace "$HOME/mullion" in the Linux / macOS command with its
+              install directory, or add -InstallRoot with it to the Windows one. If its .env has no
+              MULLION_PRIMARY_URL, set it to the server address above before running the command.
             </span>
           )}
         </div>

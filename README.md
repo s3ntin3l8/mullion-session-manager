@@ -300,6 +300,18 @@ Authentik forwardAuth reference — see
 [`deploy/README.md`](deploy/README.md) for the full layout and install
 steps.
 
+**Adding a host.** On macOS or Windows, install
+[Mullion Helper](https://github.com/s3ntin3l8/mullion-helper/releases/latest)
+([macOS DMG](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-arm64.dmg),
+[Windows installer](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-setup-x64.exe), from helper v0.1.18 on;
+not code-signed yet, so Gatekeeper/SmartScreen warn) and pair it from
+Settings → Hosts → Add host. On Linux, a server or a headless machine, run the
+scripted install that card prints:
+[`mullion-install.sh`](https://github.com/s3ntin3l8/mullion-session-manager/releases/latest/download/mullion-install.sh)
+or, on Windows,
+[`mullion-install.ps1`](https://github.com/s3ntin3l8/mullion-session-manager/releases/latest/download/mullion-install.ps1).
+Details: [`deploy/README.md`](deploy/README.md), "Adding a host".
+
 ## 📦 Releases
 
 Automated via [Release Please](https://github.com/googleapis/release-please).

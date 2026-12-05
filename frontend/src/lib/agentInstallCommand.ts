@@ -26,3 +26,33 @@ export function pairingInstallCommand(primaryUrl: string, code: string, rePair: 
     "MULLION_PAIRING_CODE",
   ].join("\n");
 }
+
+// PowerShell single-quoted strings escape ' by doubling it.
+function ps(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+// The Windows counterpart (deploy/windows/mullion-install.ps1). The script
+// reads the code from its process's stdin ([Console]::In), which an in-process
+// `& ([scriptblock]::Create(...))` call never feeds, so it is saved and run as
+// a child powershell.exe with the code piped in: the code is never an argument.
+export function pairingInstallCommandWindows(
+  primaryUrl: string,
+  code: string,
+  rePair: boolean,
+): string {
+  const args = [
+    "-PrimaryUrl",
+    ps(primaryUrl),
+    // The installer wants forward slashes in its projects roots.
+    "-ProjectsRoots",
+    `("$HOME/code" -replace '\\\\', '/')`,
+    "-PairingCodeFromStdin",
+    ...(rePair ? ["-PairingForce"] : []),
+  ];
+  return [
+    `irm ${RELEASE_BASE}/mullion-install.ps1 -OutFile mullion-install.ps1`,
+    `${ps(code)} | powershell -NoProfile -ExecutionPolicy Bypass -File .\\mullion-install.ps1 \``,
+    `  ${args.join(" ")}`,
+  ].join("\n");
+}

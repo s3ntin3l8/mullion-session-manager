@@ -660,6 +660,57 @@ If you run inside containers, test scratchpads, or manage the systemd service in
 
 This installs the release package, node_modules, and `.env`, but skips writing `~/.config/systemd/user/` and invoking `systemctl`. On macOS the same flag skips writing `~/Library/LaunchAgents/` and invoking `launchctl`.
 
+## Adding a host: the Helper or a one-liner (issue #2257)
+
+There are two ways to bring a machine up as an agent of an existing primary.
+Both start from Settings → Hosts → **Add host**, which mints a one-time
+pairing code.
+
+**Graphical (macOS, Windows): Mullion Helper.** The desktop tray app installs
+and pairs the agent for you. It is needed only for the first install: after
+that the tray's own updater keeps it current, and Mullion's self-update keeps
+the agent current. Every mullion-helper release from v0.1.18 on carries the
+same stable installer names, so these links always serve the newest copy:
+
+- macOS (Apple silicon): [`mullion-helper-arm64.dmg`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-arm64.dmg)
+- Windows (x64): [`mullion-helper-setup-x64.exe`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-setup-x64.exe)
+
+They are not code-signed yet, so Gatekeeper (macOS) and SmartScreen (Windows)
+warn on first launch. The Add-host card's "Download Mullion Helper" button
+links the one for the viewer's OS (the
+[releases page](https://github.com/s3ntin3l8/mullion-helper/releases/latest)
+on anything else); "Open in Helper" then hands it the pairing link.
+
+**Scripted (Linux, servers, a headless Mac or PC): the one-liners.** The
+Add-host card also prints both bootstrap commands with the code filled in,
+passed on stdin (never as an argument). Linux / macOS
+([`mullion-install.sh`](https://github.com/s3ntin3l8/mullion-session-manager/releases/latest/download/mullion-install.sh),
+below):
+
+```sh
+curl -fsSL -o mullion-install.sh https://github.com/s3ntin3l8/mullion-session-manager/releases/latest/download/mullion-install.sh &&
+MULLION_AGENT_PRIMARY_URL='https://mullion.example.com' MULLION_AGENT_PAIRING_CODE_STDIN=1 MULLION_AGENT_PROJECTS_ROOTS="$HOME/code" \
+  sh mullion-install.sh --role agent "$HOME/mullion" <<'MULLION_PAIRING_CODE'
+<pairing code>
+MULLION_PAIRING_CODE
+```
+
+Windows PowerShell
+([`mullion-install.ps1`](https://github.com/s3ntin3l8/mullion-session-manager/releases/latest/download/mullion-install.ps1),
+see "Windows" below). The script reads the code from its own process's stdin,
+so it is saved and run as a child `powershell` rather than through the
+`[scriptblock]::Create` form:
+
+```powershell
+irm https://github.com/s3ntin3l8/mullion-session-manager/releases/latest/download/mullion-install.ps1 -OutFile mullion-install.ps1
+'<pairing code>' | powershell -NoProfile -ExecutionPolicy Bypass -File .\mullion-install.ps1 `
+  -PrimaryUrl 'https://mullion.example.com' -ProjectsRoots ("$HOME/code" -replace '\\', '/') -PairingCodeFromStdin
+```
+
+A re-pair (Settings → Hosts → a host's **Re-pair**) adds
+`MULLION_AGENT_PAIRING_FORCE=1` / `-PairingForce`. Each release's notes open
+with the same links.
+
 ## Installing without a clone (the bootstrap)
 
 The steps above need a checkout only because `install.sh` lives in one. The
