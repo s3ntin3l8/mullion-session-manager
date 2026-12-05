@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../../api/index.js";
 import type { DuplicateGroup, DuplicateEntry, Host } from "../../api/index.js";
 import { hostDisplayName } from "../../lib/hostBadge.js";
@@ -48,12 +48,18 @@ export function DuplicateProjectsBanner() {
   const [merging, setMerging] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Bumped by every list read and every merge: only the newest read's answer
+  // is applied, so a read started before a merge cannot bring back the row it
+  // merged away, and of two overlapping reads the older one loses.
+  const readSeq = useRef(0);
+
   const load = useCallback((refresh = false) => {
+    const seq = ++readSeq.current;
     setChecking(true);
     setCheckError(false);
     api
       .getProjectDuplicates(refresh ? { refresh: true } : undefined)
-      .then((r) => setGroups(r.groups))
+      .then((r) => seq === readSeq.current && setGroups(r.groups))
       .catch(() => setCheckError(true))
       .finally(() => setChecking(false));
   }, []);
@@ -71,7 +77,8 @@ export function DuplicateProjectsBanner() {
   }, []);
 
   const doMerge = async () => {
-    if (!confirming || confirming.gone) return;
+    if (!confirming || confirming.gone || confirming.dup.refusal) return;
+    readSeq.current++;
     setMerging(true);
     setError(null);
     try {
@@ -103,6 +110,8 @@ export function DuplicateProjectsBanner() {
           #{confirming.dup.id} is no longer a duplicate of #{confirming.group.survivor.id}: it was
           merged or removed elsewhere. Nothing was merged here.
         </div>
+      ) : confirming.dup.refusal ? (
+        <div style={{ fontSize: "0.8125rem" }}>{confirming.dup.refusal.message}</div>
       ) : (
         <div style={{ fontSize: "0.8125rem" }}>
           Merge{" "}
@@ -126,7 +135,10 @@ export function DuplicateProjectsBanner() {
         </div>
       )}
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <SecondaryButton onClick={() => void doMerge()} disabled={merging || confirming.gone}>
+        <SecondaryButton
+          onClick={() => void doMerge()}
+          disabled={merging || confirming.gone || confirming.dup.refusal !== null}
+        >
           Merge
         </SecondaryButton>
         <SecondaryButton onClick={() => setConfirming(null)} disabled={merging}>
@@ -182,9 +194,11 @@ export function DuplicateProjectsBanner() {
                     setError(null);
                     setConfirming({ group: g, dup: d });
                     // The counts in the confirm are irreversible-merge input: re-read them.
+                    const seq = ++readSeq.current;
                     void api
                       .getProjectDuplicates({ refresh: true })
                       .then((r) => {
+                        if (seq !== readSeq.current) return;
                         // Fresh counts for every row's subtitle, not just the confirm.
                         setGroups(r.groups);
                         const group = r.groups.find((x) => x.survivor.id === g.survivor.id);

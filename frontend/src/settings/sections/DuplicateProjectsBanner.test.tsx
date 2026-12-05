@@ -133,6 +133,33 @@ describe("DuplicateProjectsBanner", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("does not bring a merged row back when a pre-merge re-read lands late", async () => {
+    vi.mocked(api.mergeProject).mockResolvedValue({ survivor: {} as never, counts });
+    const user = open();
+    const button = await screen.findByRole("button", { name: "Merge into #19 (this machine)" });
+    let land!: () => void;
+    vi.mocked(api.getProjectDuplicates)
+      .mockReturnValueOnce(new Promise((resolve) => (land = () => resolve({ groups: [group] }))))
+      .mockResolvedValue({ groups: [] });
+    await user.click(button);
+    await user.click(screen.getByRole("button", { name: "Merge" }));
+    expect(await screen.findByText("No duplicates found")).toBeInTheDocument();
+    await act(async () => land());
+    expect(screen.queryByTestId("duplicate-projects")).toBeNull();
+  });
+
+  it("shows a refusal the re-read found in the confirm and disables Merge", async () => {
+    const user = open();
+    const button = await screen.findByRole("button", { name: "Merge into #19 (this machine)" });
+    const refusal = { code: "SAME_HOST" as const, message: "Both projects live on the same host." };
+    vi.mocked(api.getProjectDuplicates).mockResolvedValueOnce({
+      groups: [{ ...group, duplicates: [{ ...group.duplicates[0], refusal }] }],
+    });
+    await user.click(button);
+    await waitFor(() => expect(screen.getByRole("alertdialog")).toHaveTextContent(refusal.message));
+    expect(screen.getByRole("button", { name: "Merge" })).toBeDisabled();
+  });
+
   it("writes the re-read's counts back to the row subtitle", async () => {
     const user = open();
     const button = await screen.findByRole("button", { name: "Merge into #19 (this machine)" });
