@@ -1,94 +1,49 @@
 // A worker failed on its budget keeps its scrollback tail in failureDiagnostics
 // (#3155). Its own file: the reconciler's test file is at its file-size ceiling.
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { EventEmitter } from "node:events";
 import { seedHostResponse } from "../helpers/hosts.js";
+import {
+  fakeInfo,
+  mockChildProcessFactory,
+  mockNodePtyFactory,
+  openApp,
+  closeOpenApps,
+  type TestApp,
+} from "../helpers/task-reconciler-harness.js";
 
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => mockNodePtyFactory());
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const scrollbackRender = await import("../../src/services/scrollback-render.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-budget-diag-${process.pid}.db`);
+const workingInfo = () => fakeInfo({ activity: "working" });
 
-function workingInfo() {
-  return {
-    activity: "working",
-    attention: false,
-    attentionKind: null,
-    permissionState: "idle",
-    planState: "idle",
-    gateState: "idle",
-    gatePrompt: null,
-    promoteState: "idle",
-    promoteSummary: null,
-    elicitationState: "idle",
-    elicitationServer: null,
-    questionState: "idle",
-    questionHeader: null,
-    errorState: "idle",
-    errorDetail: null,
-    endedReason: null,
-    exitCode: null,
-    compactState: "idle",
-    subagentCount: 0,
-    lastTurnEndedAt: null,
-    workFinishedAt: null,
-    outstandingBackgroundTasks: [],
-  };
-}
+// Load the app up front: openApp() imports it lazily, and the first test
+// would otherwise pay that import inside its own timeout.
+await import("../../src/app.js");
 
 describe("budget failure keeps the worker's scrollback tail", () => {
+  // test/setup.ts gives every test file its own temp DATABASE_URL.
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-    process.env.MULLION_TASK_BUDGET_MINUTES = "1";
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
+    vi.stubEnv("MULLION_TASK_BUDGET_MINUTES", "1");
+    vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true");
   });
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-    delete process.env.MULLION_TASK_BUDGET_MINUTES;
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    vi.unstubAllEnvs();
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await closeOpenApps();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
   async function setup(ptyExtras: Record<string, unknown>) {
-    const app = await buildApp();
+    const app = await openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -122,7 +77,7 @@ describe("budget failure keeps the worker's scrollback tail", () => {
     return { app, taskId: row.id, sessionId, terminate };
   }
 
-  const getTask = (app: Awaited<ReturnType<typeof buildApp>>, id: number) =>
+  const getTask = (app: TestApp, id: number) =>
     app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
 
   it("stores the rendered tail (alternate-screen marker kept, ANSI stripped)", async () => {
@@ -142,7 +97,6 @@ describe("budget failure keeps the worker's scrollback tail", () => {
     expect(terminate).toHaveBeenCalledWith(String(sessionId));
     const [s] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
     expect(s.status).toBe("killed");
-    await app.close();
   });
 
   it("still fails the task and kills the session when the read throws", async () => {
@@ -158,7 +112,6 @@ describe("budget failure keeps the worker's scrollback tail", () => {
     expect(row.status).toBe("failed");
     expect(row.failureDiagnostics).toBeNull();
     expect(terminate).toHaveBeenCalledWith(String(sessionId));
-    await app.close();
   });
 
   it("still fails the task and kills the session when the read hangs past the bound", async () => {
@@ -174,7 +127,6 @@ describe("budget failure keeps the worker's scrollback tail", () => {
     expect(row.status).toBe("failed");
     expect(row.failureDiagnostics).toBeNull();
     expect(terminate).toHaveBeenCalledWith(String(sessionId));
-    await app.close();
   });
 
   // Issue #3193 — a budget failure must remove the worktree on the host the
@@ -182,7 +134,7 @@ describe("budget failure keeps the worker's scrollback tail", () => {
   // never the primary's project.cwd. The #3193 incident sent the primary path
   // to a macbook agent, which rejected it and left the worktree behind.
   it("removes a budget-failed remote worker's worktree with the worker host's mapped path, never the primary's cwd (#3193)", async () => {
-    const app = await buildApp();
+    const app = await openApp();
     const projectRes = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -248,6 +200,5 @@ describe("budget failure keeps the worker's scrollback tail", () => {
     expect(removeWorktreeIfCleanMock).toHaveBeenCalledWith(worktreePath, remoteCwd);
     expect(removeWorktreeIfCleanMock.mock.calls[0][1]).not.toBe("/tmp");
     resolveBackendSpy.mockRestore();
-    await app.close();
   });
 });

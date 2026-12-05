@@ -4,10 +4,13 @@
 // own test file is at its file-size ceiling.
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { EventEmitter } from "node:events";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
+import {
+  closeOpenApps,
+  mockChildProcessFactory,
+  mockNodePtyFactory,
+  openApp,
+} from "../helpers/task-reconciler-harness.js";
 
 const {
   mockResolveRepoRef,
@@ -46,41 +49,18 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
   getPullRequestReviewDecision: mockGetPullRequestReviewDecision,
   getMergedClosingPullRequest: mockGetMergedClosingPullRequest,
 }));
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
+vi.mock("node-pty", () => mockNodePtyFactory());
 // Never let a real systemd-run fire (test/global-setup.ts, issue #2003).
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
+// Loaded here, not inside the first test: openApp() imports it lazily.
+await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { markTaskMerged } = await import("../../src/services/task-merged.js");
 const { syncUnlabeledIssueToLocal } = await import("../../src/services/task-github-sync.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
-
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-merge-human-${process.pid}.db`);
 
 function mockPr(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -106,17 +86,24 @@ function thread(id: string, author: string, isResolved: boolean) {
   };
 }
 
+/** The PR reads back "blocked", with these review threads. */
+function blockedOn(threads: unknown[], truncated = false) {
+  mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
+  mockFetchPullRequestReviewThreads.mockResolvedValue({
+    viewerLogin: "mullion-bot",
+    threads,
+    truncated,
+  });
+}
+
 describe("#2750 — merges that need a human", () => {
+  // test/setup.ts gives this file its own temp database.
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
   });
 
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.MULLION_TASK_MASTER_ENABLED;
   });
 
@@ -131,7 +118,8 @@ describe("#2750 — merges that need a human", () => {
     mockGetMergedClosingPullRequest.mockReset().mockResolvedValue(null);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await closeOpenApps();
     vi.restoreAllMocks();
     try {
       getDb().delete(tasks).run();
@@ -140,11 +128,9 @@ describe("#2750 — merges that need a human", () => {
     }
   });
 
-  /** A "done" task with a PR and a pending merge. */
-  async function createTask(
-    app: Awaited<ReturnType<typeof buildApp>>,
-    overrides: Partial<typeof tasks.$inferInsert> = {},
-  ) {
+  /** An app with a "done" task that has a PR and a pending merge. */
+  async function createTask(overrides: Partial<typeof tasks.$inferInsert> = {}) {
+    const app = await openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -173,119 +159,108 @@ describe("#2750 — merges that need a human", () => {
       })
       .returning()
       .all();
-    return row.id;
+    return { app, id: row.id };
   }
 
-  const getTask = (app: Awaited<ReturnType<typeof buildApp>>, id: number) =>
+  const getTask = (app: TestApp, id: number) =>
     app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
+  const projectOf = (app: TestApp, task: { projectId: number }) =>
+    app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
+
+  /** One reconcile tick, then the task's row. */
+  async function tick(app: TestApp, id: number) {
+    await reconcileTasks(app);
+    return getTask(app, id);
+  }
 
   it("flags rebase-exhausted when the rebase budget is spent and the PR still conflicts", async () => {
-    const app = await buildApp();
-    const id = await createTask(app, { rebaseAttempts: 2 });
+    const { app, id } = await createTask({ rebaseAttempts: 2 });
     mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
 
-    await reconcileTasks(app);
+    const row = await tick(app, id);
 
-    const row = getTask(app, id);
     expect(row.mergeError).toContain("gave up after 2 attempt(s)");
     expect(row.needsHumanReason).toBe("rebase-exhausted");
-    await app.close();
   });
 
   it("does not flag a conflict while the rebase budget is not spent", async () => {
-    const app = await buildApp();
     // No agent command: the rebase cannot spawn, so only an error is recorded.
-    const id = await createTask(app, { rebaseAttempts: 0, agentCommand: null });
+    const { app, id } = await createTask({ rebaseAttempts: 0, agentCommand: null });
     mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
 
-    await reconcileTasks(app);
-
-    expect(getTask(app, id).needsHumanReason).toBeNull();
-    await app.close();
+    expect((await tick(app, id)).needsHumanReason).toBeNull();
   });
 
   it("clears rebase-exhausted when the error changes to a different cause", async () => {
-    const app = await buildApp();
-    const id = await createTask(app, {
+    const { app, id } = await createTask({
       rebaseAttempts: 2,
       mergeError: "Conflicts with main — auto-rebase gave up after 2 attempt(s)",
       needsHumanReason: "rebase-exhausted",
     });
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-    mockFetchPullRequestReviewThreads.mockResolvedValue({
-      viewerLogin: "mullion-bot",
-      threads: [],
-      truncated: false,
-    });
+    blockedOn([]);
 
-    await reconcileTasks(app);
+    const row = await tick(app, id);
 
-    const row = getTask(app, id);
     expect(row.mergeError).not.toContain("gave up");
     expect(row.needsHumanReason).toBeNull();
-    await app.close();
   });
 
-  it("flags blocked-threads when a thread Mullion did not open blocks the merge", async () => {
-    const app = await buildApp();
-    const id = await createTask(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-    mockFetchPullRequestReviewThreads.mockResolvedValue({
-      viewerLogin: "mullion-bot",
-      threads: [thread("codeql", "github-advanced-security", false)],
-      truncated: false,
-    });
+  it.each([
+    [
+      "flags blocked-threads when a thread Mullion did not open blocks the merge",
+      thread("codeql", "github-advanced-security", false),
+      "blocked-threads",
+    ],
+    [
+      "does not flag blocked-threads for Mullion's own unresolved thread",
+      thread("own", "mullion-bot", false),
+      null,
+    ],
+  ])("%s", async (_title, blocking, reason) => {
+    const { app, id } = await createTask();
+    blockedOn([blocking]);
 
-    await reconcileTasks(app);
+    const row = await tick(app, id);
 
-    const row = getTask(app, id);
     expect(row.mergeError).toBe("Blocked on 1 unresolved review conversation");
-    expect(row.needsHumanReason).toBe("blocked-threads");
-    await app.close();
+    expect(row.needsHumanReason).toBe(reason);
   });
 
   it("records the open thread detail for a code-scanning bot thread and a human thread", async () => {
-    const app = await buildApp();
-    const id = await createTask(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-    mockFetchPullRequestReviewThreads.mockResolvedValue({
-      viewerLogin: "mullion-bot",
-      threads: [
-        {
-          id: "codeql",
-          isResolved: false,
-          comments: [
-            {
-              author: "github-advanced-security",
-              createdAt: "2026-08-20T10:00:00Z",
-              path: "src/services/fs-dirs.ts",
-              line: 52,
-              body: "## Uncontrolled data used in path expression\n\nmore\n[Show more details](https://github.com/o/r/security/code-scanning/520)",
-              url: "https://github.com/o/r/pull/1#discussion_r1",
-            },
-          ],
-        },
-        {
-          id: "human",
-          isResolved: false,
-          comments: [
-            {
-              author: "alice",
-              createdAt: "2026-08-20T10:00:00Z",
-              path: "b.ts",
-              line: null,
-              body: "Please rename this",
-            },
-          ],
-        },
-        thread("own", "mullion-bot", false),
-      ],
-      truncated: false,
-    });
+    const { app, id } = await createTask();
+    blockedOn([
+      {
+        id: "codeql",
+        isResolved: false,
+        comments: [
+          {
+            author: "github-advanced-security",
+            createdAt: "2026-08-20T10:00:00Z",
+            path: "src/services/fs-dirs.ts",
+            line: 52,
+            body: "## Uncontrolled data used in path expression\n\nmore\n[Show more details](https://github.com/o/r/security/code-scanning/520)",
+            url: "https://github.com/o/r/pull/1#discussion_r1",
+          },
+        ],
+      },
+      {
+        id: "human",
+        isResolved: false,
+        comments: [
+          {
+            author: "alice",
+            createdAt: "2026-08-20T10:00:00Z",
+            path: "b.ts",
+            line: null,
+            body: "Please rename this",
+          },
+        ],
+      },
+      thread("own", "mullion-bot", false),
+    ]);
 
-    await reconcileTasks(app);
+    const row = await tick(app, id);
 
-    const row = getTask(app, id);
     expect(row.needsHumanReason).toBe("blocked-threads");
     const detail = JSON.parse(row.mergeBlockedThreads!);
     expect(detail.total).toBe(2);
@@ -302,120 +277,70 @@ describe("#2750 — merges that need a human", () => {
       excerpt: "Please rename this",
       alert: null,
     });
-    await app.close();
   });
 
   it("records no detail (generic message) when the threads were truncated", async () => {
-    const app = await buildApp();
-    const id = await createTask(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-    mockFetchPullRequestReviewThreads.mockResolvedValue({
-      viewerLogin: "mullion-bot",
-      threads: [thread("codeql", "github-advanced-security", false)],
-      truncated: true,
-    });
+    const { app, id } = await createTask();
+    blockedOn([thread("codeql", "github-advanced-security", false)], true);
 
-    await reconcileTasks(app);
+    const row = await tick(app, id);
 
-    const row = getTask(app, id);
     expect(row.mergeBlockedThreads).toBeNull();
     expect(row.needsHumanReason).toBeNull();
-    await app.close();
-  });
-
-  it("does not flag blocked-threads for Mullion's own unresolved thread", async () => {
-    const app = await buildApp();
-    const id = await createTask(app);
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-    mockFetchPullRequestReviewThreads.mockResolvedValue({
-      viewerLogin: "mullion-bot",
-      threads: [thread("own", "mullion-bot", false)],
-      truncated: false,
-    });
-
-    await reconcileTasks(app);
-
-    const row = getTask(app, id);
-    expect(row.mergeError).toBe("Blocked on 1 unresolved review conversation");
-    expect(row.needsHumanReason).toBeNull();
-    await app.close();
   });
 
   it("keeps a review-loop reason that is already parked on the task", async () => {
-    const app = await buildApp();
-    const id = await createTask(app, {
+    const { app, id } = await createTask({
       needsHumanReason: "cap",
       autoReturnCapAnnouncedAt: new Date(),
     });
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-    mockFetchPullRequestReviewThreads.mockResolvedValue({
-      viewerLogin: "mullion-bot",
-      threads: [thread("codeql", "github-advanced-security", false)],
-      truncated: false,
-    });
+    blockedOn([thread("codeql", "github-advanced-security", false)]);
 
-    await reconcileTasks(app);
-
-    expect(getTask(app, id).needsHumanReason).toBe("cap");
-    await app.close();
+    expect((await tick(app, id)).needsHumanReason).toBe("cap");
   });
 
   it("clears blocked-threads once the threads are resolved", async () => {
-    const app = await buildApp();
-    const id = await createTask(app, {
+    const { app, id } = await createTask({
       mergeError: "Blocked on 1 unresolved review conversation",
       needsHumanReason: "blocked-threads",
     });
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-    mockFetchPullRequestReviewThreads.mockResolvedValue({
-      viewerLogin: "mullion-bot",
-      threads: [thread("codeql", "github-advanced-security", true)],
-      truncated: false,
-    });
+    blockedOn([thread("codeql", "github-advanced-security", true)]);
 
-    await reconcileTasks(app);
+    const row = await tick(app, id);
 
-    const row = getTask(app, id);
     expect(row.mergeError).not.toMatch(/unresolved review conversation/);
     expect(row.needsHumanReason).toBeNull();
-    await app.close();
   });
 
   it("clears a merge reason when the task merges", async () => {
-    const app = await buildApp();
-    const id = await createTask(app, { needsHumanReason: "blocked-threads" });
+    const { app, id } = await createTask({ needsHumanReason: "blocked-threads" });
     const task = getTask(app, id);
-    const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
 
-    expect(markTaskMerged(app, task, project)).toBe(true);
+    expect(markTaskMerged(app, task, projectOf(app, task))).toBe(true);
 
     expect(getTask(app, id).needsHumanReason).toBeNull();
-    await app.close();
   });
 
-  it("clears a review-post-failed hold when the task merges", async () => {
-    const app = await buildApp();
-    const id = await createTask(app, {
-      needsHumanReason: "review-post-failed",
-      reviewPostPending: "review-post-failed",
-    });
-    const task = getTask(app, id);
-    const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
+  const reviewPostFailed = {
+    needsHumanReason: "review-post-failed",
+    reviewPostPending: "review-post-failed",
+  } as const;
 
-    expect(markTaskMerged(app, task, project)).toBe(true);
+  it("clears a review-post-failed hold when the task merges", async () => {
+    const { app, id } = await createTask(reviewPostFailed);
+    const task = getTask(app, id);
+
+    expect(markTaskMerged(app, task, projectOf(app, task))).toBe(true);
 
     expect(getTask(app, id).needsHumanReason).toBeNull();
     expect(getTask(app, id).reviewPostPending).toBeNull();
-    await app.close();
   });
 
   it("polling a merged PR clears review-post-failed without autoApprove", async () => {
-    const app = await buildApp();
-    const id = await createTask(app, {
+    const { app, id } = await createTask({
       status: "reviewing",
       mergeRequestedAt: null,
-      needsHumanReason: "review-post-failed",
-      reviewPostPending: "review-post-failed",
+      ...reviewPostFailed,
     });
     const task = getTask(app, id);
     app.db
@@ -427,23 +352,17 @@ describe("#2750 — merges that need a human", () => {
       mockPr({ state: "closed", merged: true, mergedAt: "2026-10-31T09:00:00Z" }),
     );
 
-    await reconcileTasks(app);
+    const row = await tick(app, id);
 
-    const row = getTask(app, id);
     expect(row.status).toBe("done");
     expect(row.mergedAt).not.toBeNull();
     expect(row.archivedAt).not.toBeNull();
     expect(row.needsHumanReason).toBeNull();
     expect(row.reviewPostPending).toBeNull();
-    await app.close();
   });
 
   it("archive-merged clears review-post-failed after confirming the PR merged", async () => {
-    const app = await buildApp();
-    const id = await createTask(app, {
-      needsHumanReason: "review-post-failed",
-      reviewPostPending: "review-post-failed",
-    });
+    const { app, id } = await createTask(reviewPostFailed);
     const task = getTask(app, id);
     mockGetPullRequestByNumber.mockResolvedValue({
       merged: true,
@@ -460,26 +379,22 @@ describe("#2750 — merges that need a human", () => {
     expect(response.json()).toMatchObject({ archived: [id], failed: [], remaining: 0 });
     expect(getTask(app, id).needsHumanReason).toBeNull();
     expect(getTask(app, id).reviewPostPending).toBeNull();
-    await app.close();
   });
 
   it("closing-PR backfill clears review-post-failed", async () => {
-    const app = await buildApp();
-    const id = await createTask(app, {
+    const { app, id } = await createTask({
       status: "backlog",
       issueNumber: 701,
       prNumber: null,
-      needsHumanReason: "review-post-failed",
-      reviewPostPending: "review-post-failed",
+      ...reviewPostFailed,
     });
     const task = getTask(app, id);
-    const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
     mockGetMergedClosingPullRequest.mockResolvedValue({
       number: 77,
       mergedAt: "2026-10-31T09:00:00Z",
     });
 
-    await syncUnlabeledIssueToLocal(app, task, project, "GitHub issue was closed");
+    await syncUnlabeledIssueToLocal(app, task, projectOf(app, task), "GitHub issue was closed");
 
     const row = getTask(app, id);
     expect(row).toMatchObject({
@@ -490,6 +405,5 @@ describe("#2750 — merges that need a human", () => {
     });
     expect(row.mergedAt).toEqual(new Date("2026-10-31T09:00:00Z"));
     expect(row.archivedAt).not.toBeNull();
-    await app.close();
   });
 });

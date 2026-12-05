@@ -22,6 +22,9 @@ import {
   createAutoApproveCandidate,
   mockPr,
   ciRun,
+  openApp,
+  setTask,
+  type TestApp,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -37,11 +40,8 @@ vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegratio
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks, resetAutoApproveBackoff } =
   await import("../../src/services/task-reconciler.js");
-const { tasks } = await import("../../src/db/schema.js");
-const { eq } = await import("drizzle-orm");
 
 const {
   mockPromoteTaskToPR,
@@ -54,15 +54,6 @@ const {
 describe("auto-approve dirty-tree streak (#3553)", () => {
   setupReconcilerTestLifecycle("task-reconciler-dirty-worktree-approve");
 
-  let openApp: Awaited<ReturnType<typeof buildApp>> | undefined;
-
-  async function openTestApp() {
-    if (openApp) throw new Error("test opened a second app without closing the first");
-    const app = await buildApp();
-    openApp = app;
-    return app;
-  }
-
   beforeEach(() => {
     mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
     mockResolveGitHubToken.mockResolvedValue("tok");
@@ -72,17 +63,15 @@ describe("auto-approve dirty-tree streak (#3553)", () => {
 
   afterEach(async () => {
     restorePassThroughMocks();
-    await openApp?.close();
-    openApp = undefined;
   });
 
-  async function tick(app: Awaited<ReturnType<typeof buildApp>>, taskId: number) {
+  async function tick(app: TestApp, taskId: number) {
     resetAutoApproveBackoff(taskId);
     await reconcileTasks(app);
   }
 
   it("parks after three consecutive dirty-tree refusals and clears on a clean approve", async () => {
-    const app = await openTestApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
     mockPromoteTaskToPR.mockResolvedValue({ ok: false, reason: "dirty-tree" });
 
@@ -107,9 +96,9 @@ describe("auto-approve dirty-tree streak (#3553)", () => {
   });
 
   it("does not count a refusal that never read the tree, and does not clobber another reason", async () => {
-    const app = await openTestApp();
+    const app = await openApp();
     const { taskId } = await createAutoApproveCandidate(app);
-    app.db.update(tasks).set({ needsHumanReason: "cap" }).where(eq(tasks.id, taskId)).run();
+    await setTask(app, taskId, { needsHumanReason: "cap" });
     mockPromoteTaskToPR.mockResolvedValue({ ok: false, reason: "dirty-tree" });
 
     await tick(app, taskId);

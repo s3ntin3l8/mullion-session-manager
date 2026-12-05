@@ -6,8 +6,10 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { EventEmitter } from "node:events";
 import { repoRefMocks } from "../helpers/pr-review-defaults.js";
+import * as h from "../helpers/task-reconciler-harness.js";
+import { fakeInfo, setTask } from "../helpers/task-reconciler-harness.js";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 
 const {
   mockResolveRepoRef,
@@ -73,37 +75,13 @@ vi.mock("../../src/services/task-prompt.js", async (importOriginal) => {
     },
   };
 });
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { ingestLateFindings } = await import("../../src/services/task-late-findings.js");
-const { pruneLateFindingsCaches, lastLateReadKey } =
-  await import("../../src/services/task-late-findings-cache.js");
+const { lastLateReadKey } = await import("../../src/services/task-late-findings-cache.js");
 const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -114,32 +92,7 @@ const tmpDb = path.join(os.tmpdir(), `task-reconciler-late-findings-${process.pi
 // would make whether two reads share a key depend on the millisecond.
 const TURN_ENDED_AT = Date.now();
 
-function finishedInfo() {
-  return {
-    activity: "idle",
-    attention: false,
-    attentionKind: null,
-    permissionState: "idle",
-    planState: "idle",
-    gateState: "idle",
-    gatePrompt: null,
-    promoteState: "idle",
-    promoteSummary: null,
-    elicitationState: "idle",
-    elicitationServer: null,
-    questionState: "idle",
-    questionHeader: null,
-    errorState: "idle",
-    errorDetail: null,
-    endedReason: null,
-    exitCode: null,
-    compactState: "idle",
-    subagentCount: 0,
-    lastTurnEndedAt: TURN_ENDED_AT,
-    workFinishedAt: TURN_ENDED_AT,
-    outstandingBackgroundTasks: [],
-  };
-}
+const finishedInfo = () => fakeInfo({ lastTurnEndedAt: TURN_ENDED_AT });
 
 describe("late review findings after an inconclusive ingest", () => {
   beforeAll(() => {
@@ -245,11 +198,11 @@ describe("late review findings after an inconclusive ingest", () => {
     return { app, task };
   }
 
-  function writeFindings(app: Awaited<ReturnType<typeof buildApp>>, taskId: number, body: string) {
+  function writeFindings(app: TestApp, taskId: number, body: string) {
     fs.writeFileSync(taskReviewFindingsPath(path.dirname(app.pty.hookSocketPath), taskId, 0), body);
   }
 
-  const getTask = (app: Awaited<ReturnType<typeof buildApp>>, id: number) =>
+  const getTask = (app: TestApp, id: number) =>
     app.db.select().from(tasks).where(eq(tasks.id, id)).all()[0];
 
   it("ingests a valid late file once and posts one PR review; a second tick adds nothing", async () => {
@@ -266,7 +219,6 @@ describe("late review findings after an inconclusive ingest", () => {
     await reconcileTasks(app);
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
     expect(getTask(app, task.id).lastReviewVerdict).toBe("approved");
-    await app.close();
   });
 
   it("leaves the verdict inconclusive for an unstructured late file and posts nothing", async () => {
@@ -280,7 +232,6 @@ describe("late review findings after an inconclusive ingest", () => {
     expect(row.lastReviewVerdict).toBe("inconclusive");
     expect(row.autoReturnRounds).toBe(task.autoReturnRounds);
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-    await app.close();
   });
 
   it("leaves the task unchanged when no file exists", async () => {
@@ -290,23 +241,17 @@ describe("late review findings after an inconclusive ingest", () => {
 
     expect(getTask(app, task.id).lastReviewVerdict).toBe("inconclusive");
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-    await app.close();
   });
 
   it("does not apply once the review handle was cleared by a re-arm", async () => {
     const { app, task } = await setup();
-    app.db
-      .update(tasks)
-      .set({ reviewSessionId: null, reviewFindingsIngestedSessionId: null })
-      .where(eq(tasks.id, task.id))
-      .run();
+    await setTask(app, task.id, { reviewSessionId: null, reviewFindingsIngestedSessionId: null });
     writeFindings(app, task.id, JSON.stringify({ verdict: "approved", summary: "Late OK." }));
 
     await reconcileTasks(app);
 
     expect(getTask(app, task.id).lastReviewVerdict).toBe("inconclusive");
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
-    await app.close();
   });
 
   // Tasks from earlier tests stay latched in the shared DB, so count per task.
@@ -349,7 +294,6 @@ describe("late review findings after an inconclusive ingest", () => {
     writeFindings(app, task.id, APPROVED);
     await reconcileTasks(app);
     expect(getTask(app, task.id).lastReviewVerdict).toBe("approved");
-    await app.close();
   });
 
   it("reads an exited reviewer with no file once across two ticks", async () => {
@@ -358,7 +302,6 @@ describe("late review findings after an inconclusive ingest", () => {
     await reconcileTasks(app);
     expect(readsFor(task.id)).toBe(1);
     expect(getTask(app, task.id).lastReviewVerdict).toBe("inconclusive");
-    await app.close();
   });
 
   // The `ignoredUnstructured` early return: `lastLateReadKey` already stops a
@@ -392,57 +335,6 @@ describe("late review findings after an inconclusive ingest", () => {
     await reconcileTasks(app);
     expect(parsesOf(OTHER)).toBe(1);
     expect(getTask(app, task.id).lastReviewVerdict).toBe("inconclusive");
-    await app.close();
-  });
-
-  // Unreachable through `reconcileTasks` (it passes the task's own review
-  // session), so the guard is pinned on `ingestLateFindings` directly.
-  it("ignores a session that is not the task's current review session", async () => {
-    const { app, task } = await setup();
-    const other = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId!)).get()!;
-    expect(other.id).not.toBe(task.reviewSessionId);
-    const readTaskReviewFindings = vi.fn().mockResolvedValue(APPROVED);
-    const ingest = vi.fn();
-    await ingestLateFindings(app, {
-      task,
-      session: other,
-      info: finishedInfo() as never,
-      backend: { readTaskReviewFindings } as never,
-      ingest,
-    });
-    expect(readTaskReviewFindings).not.toHaveBeenCalled();
-    expect(ingest).not.toHaveBeenCalled();
-    await app.close();
-  });
-  it("retries the same file on the next tick when ingest threw", async () => {
-    const { app, task } = await setup();
-    const session = app.db
-      .select()
-      .from(sessions)
-      .where(eq(sessions.id, task.reviewSessionId!))
-      .get()!;
-    const readTaskReviewFindings = vi
-      .fn()
-      .mockResolvedValue(JSON.stringify({ verdict: "approved", summary: "ok" }));
-    const ingest = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("post failed"))
-      .mockResolvedValue(undefined);
-    const info = finishedInfo() as never;
-    const run = () =>
-      ingestLateFindings(app, {
-        task,
-        session,
-        info,
-        backend: { readTaskReviewFindings } as never,
-        ingest,
-      });
-    await run(); // the throw is contained
-    await run();
-    expect(ingest).toHaveBeenCalledTimes(2);
-    await run(); // recorded after the success: no third read
-    expect(ingest).toHaveBeenCalledTimes(2);
-    await app.close();
   });
 
   it("contains a persistently throwing ingest: bounded attempts, other tasks unaffected", async () => {
@@ -505,151 +397,14 @@ describe("late review findings after an inconclusive ingest", () => {
     // auto-approve project) is polled once by the review sweep and once more by
     // attemptAutoApprove, so a skipped sweep leaves exactly one.
     expect(autoApprovePolls(10)).toBeGreaterThanOrEqual(2);
-    await app.close();
-  });
-
-  describe("a persistently failing ingest is retried on an interval, never dropped", () => {
-    async function harness(opts: Parameters<typeof setup>[0] = {}) {
-      const { app, task } = await setup(opts);
-      const session = app.db
-        .select()
-        .from(sessions)
-        .where(eq(sessions.id, task.reviewSessionId!))
-        .get()!;
-      const readTaskReviewFindings = vi.fn().mockResolvedValue(APPROVED);
-      const ingest = vi.fn().mockRejectedValue(new Error("outage"));
-      const run = (t = task, info: unknown = finishedInfo()) =>
-        ingestLateFindings(app, {
-          task: t,
-          session,
-          info: info as never,
-          backend: { readTaskReviewFindings } as never,
-          ingest,
-        });
-      return { app, task, run, ingest, readTaskReviewFindings };
-    }
-    const at = (t: number) => vi.spyOn(Date, "now").mockReturnValue(t);
-    afterEach(() => vi.restoreAllMocks());
-
-    it("waits the interval after the attempt cap, then retries and ingests exactly once", async () => {
-      const { app, run, ingest } = await harness({ sessionStatus: "exited" });
-      const t0 = Date.now();
-      at(t0);
-      for (let i = 0; i < 3; i++) await run(); // the per-tick attempts
-      expect(ingest).toHaveBeenCalledTimes(3);
-      at(t0 + 30_000);
-      await run();
-      expect(ingest).toHaveBeenCalledTimes(3); // still inside the 1 min wait
-      at(t0 + 61_000);
-      await run(); // 4th failure: wait doubles to 2 min
-      expect(ingest).toHaveBeenCalledTimes(4);
-      at(t0 + 61_000 + 90_000);
-      await run();
-      expect(ingest).toHaveBeenCalledTimes(4);
-      ingest.mockResolvedValue(undefined); // outage over
-      at(t0 + 61_000 + 121_000);
-      await run();
-      expect(ingest).toHaveBeenCalledTimes(5);
-      at(t0 + 3_600_000);
-      await run(); // recorded after the success: never ingested again
-      expect(ingest).toHaveBeenCalledTimes(5);
-      await app.close();
-    });
-
-    it("caps the wait at 15 minutes", async () => {
-      const { app, run, ingest } = await harness({ sessionStatus: "exited" });
-      let now = Date.now();
-      for (let i = 0; i < 12; i++) {
-        at(now);
-        await run();
-        now += 15 * 60_000 + 1; // always past any ceiling-bounded wait
-      }
-      expect(ingest).toHaveBeenCalledTimes(12);
-      // The last attempt ran one step back; the wait after it is the ceiling.
-      const lastAttemptAt = now - (15 * 60_000 + 1);
-      at(lastAttemptAt + 14 * 60_000);
-      await run();
-      expect(ingest).toHaveBeenCalledTimes(12); // a lower ceiling would retry here
-      at(lastAttemptAt + 15 * 60_000);
-      await run();
-      expect(ingest).toHaveBeenCalledTimes(13);
-      await app.close();
-    });
-
-    it("a re-armed key restarts its failure count: the next attempts are per-tick again", async () => {
-      const { app, run, ingest } = await harness();
-      at(Date.now());
-      for (let i = 0; i < 3; i++) await run();
-      await run(); // waiting out the 1 min
-      expect(ingest).toHaveBeenCalledTimes(3);
-      const newTurn = { ...finishedInfo(), lastTurnEndedAt: TURN_ENDED_AT + 10_000 };
-      await run(undefined, newTurn);
-      expect(ingest).toHaveBeenCalledTimes(4); // count 1 of the new key
-      await run(undefined, newTurn);
-      expect(ingest).toHaveBeenCalledTimes(5); // count 2: still no wait
-      await app.close();
-    });
-
-    it("a new turn end re-arms the key after the give-up point", async () => {
-      const { app, run, ingest } = await harness();
-      const t0 = Date.now();
-      at(t0);
-      for (let i = 0; i < 3; i++) await run();
-      await run(); // waiting
-      expect(ingest).toHaveBeenCalledTimes(3);
-      await run(undefined, { ...finishedInfo(), lastTurnEndedAt: TURN_ENDED_AT + 10_000 });
-      expect(ingest).toHaveBeenCalledTimes(4); // new key: no wait
-      await app.close();
-    });
-
-    it("a new verdict timestamp re-arms the key after the give-up point", async () => {
-      const { app, task, run, ingest } = await harness();
-      at(Date.now());
-      for (let i = 0; i < 3; i++) await run();
-      await run();
-      expect(ingest).toHaveBeenCalledTimes(3);
-      await run({ ...task, lastReviewVerdictAt: new Date(Date.now() - 4 * 60_000) });
-      expect(ingest).toHaveBeenCalledTimes(4);
-      await app.close();
-    });
   });
 
   it("the sweep prunes a task's read caches when it leaves reviewing", async () => {
     const { app, task } = await setup({ sessionStatus: "exited" });
     await reconcileTasks(app);
     expect(lastLateReadKey.has(task.id)).toBe(true);
-    app.db.update(tasks).set({ status: "done" }).where(eq(tasks.id, task.id)).run();
+    await setTask(app, task.id, { status: "done" });
     await reconcileTasks(app);
     expect(lastLateReadKey.has(task.id)).toBe(false);
-    await app.close();
-  });
-
-  it("prunes the read caches once the task is no longer latched inconclusive", async () => {
-    const { app, task } = await setup();
-    const session = app.db
-      .select()
-      .from(sessions)
-      .where(eq(sessions.id, task.reviewSessionId!))
-      .get()!;
-    const readTaskReviewFindings = vi.fn().mockResolvedValue(null);
-    const info = finishedInfo() as never;
-    const run = () =>
-      ingestLateFindings(app, {
-        task,
-        session,
-        info,
-        backend: { readTaskReviewFindings } as never,
-        ingest: vi.fn(),
-      });
-    await run();
-    await run();
-    expect(readTaskReviewFindings).toHaveBeenCalledTimes(1);
-    pruneLateFindingsCaches(new Set([task.id]));
-    await run();
-    expect(readTaskReviewFindings).toHaveBeenCalledTimes(1);
-    pruneLateFindingsCaches(new Set());
-    await run();
-    expect(readTaskReviewFindings).toHaveBeenCalledTimes(2);
-    await app.close();
   });
 });

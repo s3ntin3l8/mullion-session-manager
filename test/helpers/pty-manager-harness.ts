@@ -32,6 +32,7 @@ import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import type { PtyManager } from "../../src/services/pty-manager.js";
+import type { CreateSessionOptions } from "../../src/services/session-types.js";
 
 // PtyManager spawns real OS processes (systemd-run, dtach) — see
 // src/services/pty-manager.ts. Milestone 1 already proved the real
@@ -258,6 +259,29 @@ export async function waitForSpawn(session: { isAlive: boolean }): Promise<void>
     await new Promise((resolve) => setImmediate(resolve));
   }
   throw new Error("session never became alive");
+}
+
+/**
+ * The options most of these suites open a session with — session "1", a
+ * `bash` command in /tmp on an 80x24 terminal — with a test's own fields on
+ * top. It was written out field by field in some three hundred tests (#3734).
+ */
+export function sessionOpts(overrides: Partial<CreateSessionOptions> = {}): CreateSessionOptions {
+  return { id: "1", cwd: "/tmp", command: "bash", cols: 80, rows: 24, ...overrides };
+}
+
+/**
+ * `getOrCreate(sessionOpts(overrides))`, then wait for the spawn to settle
+ * (waitForSpawn). A test that acts BEFORE the spawn settles calls
+ * `manager.getOrCreate(sessionOpts(...))` itself instead.
+ */
+export async function spawnSession<S extends { isAlive: boolean }>(
+  manager: { getOrCreate(opts: CreateSessionOptions): S },
+  overrides: Partial<CreateSessionOptions> = {},
+): Promise<S> {
+  const session = manager.getOrCreate(sessionOpts(overrides));
+  await waitForSpawn(session);
+  return session;
 }
 
 /**

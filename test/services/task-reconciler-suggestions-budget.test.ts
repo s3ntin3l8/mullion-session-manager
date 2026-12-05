@@ -10,16 +10,10 @@ import os from "node:os";
 import path from "node:path";
 import { registerTaskTransitionListener } from "../../src/services/task-state.js";
 import { gitEnv } from "../../src/services/git-env.js";
+import * as h from "../helpers/task-reconciler-harness.js";
+import { fakeInfo } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
+vi.mock("node-pty", () => h.mockNodePtyFactory());
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return {
@@ -65,32 +59,7 @@ function initRepo(): { work: string; branch: string } {
   return { work, branch };
 }
 
-function workingInfo() {
-  return {
-    activity: "working",
-    attention: false,
-    attentionKind: null,
-    permissionState: "idle",
-    planState: "idle",
-    gateState: "idle",
-    gatePrompt: null,
-    promoteState: "idle",
-    promoteSummary: null,
-    elicitationState: "idle",
-    elicitationServer: null,
-    questionState: "idle",
-    questionHeader: null,
-    errorState: "idle",
-    errorDetail: null,
-    endedReason: null,
-    exitCode: null,
-    compactState: "idle",
-    subagentCount: 0,
-    lastTurnEndedAt: null,
-    workFinishedAt: null,
-    outstandingBackgroundTasks: [],
-  };
-}
+const workingInfo = () => fakeInfo({ activity: "working" });
 
 describe("suggestions-round budget overrun (#3552)", () => {
   beforeAll(() => {

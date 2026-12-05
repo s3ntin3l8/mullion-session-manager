@@ -15,7 +15,7 @@ import {
   fakePtyChildren,
   nodePtyMock,
   resetPtyManagerMocks,
-  waitForSpawn,
+  spawnSession,
 } from "../helpers/pty-manager-harness.js";
 
 vi.mock("node-pty", () => nodePtyMock());
@@ -42,14 +42,7 @@ describe("PtyManager", () => {
 
   describe("emitHookEvent (issue #176)", () => {
     it("tool_failure: sets errorState to tool_failure and emits a tool_failure event", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().errorState).toBe("idle");
 
       session.emitHookEvent({
@@ -77,14 +70,7 @@ describe("PtyManager", () => {
     });
 
     it("session_end: sets endedReason and emits a session_end event", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().endedReason).toBeNull();
       expect(session.toInfo().exitCode).toBeNull();
 
@@ -99,14 +85,7 @@ describe("PtyManager", () => {
     });
 
     it("session_end: carries exitCode through to SessionInfo and the event payload when the adapter reports one", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "session_end", reason: "crashed", exitCode: 1 });
 
@@ -117,14 +96,7 @@ describe("PtyManager", () => {
     });
 
     it("plan_ready: sets planState to pending and emits a plan_ready event + flips attention", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       expect(session.toInfo().planState).toBe("idle");
       expect(session.toInfo().attention).toBe(false);
 
@@ -151,14 +123,7 @@ describe("PtyManager", () => {
 
     describe("ExitPlanMode dedup (Hermes review, PR #675)", () => {
       it("the common-order case: plan_ready arrives first (as it reliably does — PreToolUse before PermissionRequest), so the later permission_request{ExitPlanMode} is a no-op and 'Plan ready' wins", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         session.emitHookEvent({ kind: "plan_ready", plan: "1. Fix bug" });
         expect(session.toInfo()).toMatchObject({
@@ -184,14 +149,7 @@ describe("PtyManager", () => {
       });
 
       it("the fallback case: plan_ready never arrives at all (PreToolUse hook missing/not registered) — permission_request{ExitPlanMode} still shows SOMETHING rather than nothing", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         session.emitHookEvent({
           kind: "permission_request",
@@ -210,14 +168,7 @@ describe("PtyManager", () => {
       });
 
       it("the reordered case: permission_request{ExitPlanMode} arrives BEFORE plan_ready — the fallback permissionState is superseded once the real plan_ready lands, so 'Plan ready' still wins", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         session.emitHookEvent({
           kind: "permission_request",
@@ -236,14 +187,7 @@ describe("PtyManager", () => {
       });
 
       it("permission_request for a DIFFERENT tool while planState is pending is NOT deduped — the dedup is scoped to ExitPlanMode specifically", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         session.emitHookEvent({ kind: "plan_ready", plan: "1. Fix bug" });
         session.emitHookEvent({
@@ -260,14 +204,7 @@ describe("PtyManager", () => {
     });
 
     it("outputOffset / getOutputSince (issue #1625): returns exactly the output produced after a watermark", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       const before = session.outputOffset;
       expect(session.getOutputSince(before).length).toBe(0);
       fakePtyChildren[fakePtyChildren.length - 1].emitData("hello world");
@@ -278,14 +215,7 @@ describe("PtyManager", () => {
 
     it("self-reported status (issue #1623): needs_input after done clears the finished latch and raises attention", async () => {
       const { statusHookMessages } = await import("../../src/cli/client.mjs");
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       for (const m of statusHookMessages("done", "finished the task") ?? []) {
         session.emitHookEvent(m);
@@ -305,14 +235,7 @@ describe("PtyManager", () => {
     });
 
     it("turn_start: releases permissionState/planState/elicitationState/errorState and the finished latch", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       // "progress: done" already resets permissionState/planState/errorState
       // to idle and latches lastTurnEndedAt (pre-existing behavior) — emit it
@@ -347,14 +270,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — tool_done releases a pending permissionState when the tool NAME matches, and clears errorState as forward-progress evidence", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "rm -rf /tmp/x" });
       session.emitHookEvent({ kind: "tool_failure", tool: "Bash", error: "boom" });
@@ -375,14 +291,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — REGRESSION GUARD: a tool_done for a DIFFERENT tool name does NOT release a pending permissionState (the parallel-tool-call case the rejected 'any progress releases' design would have broken)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       // Bash is awaiting permission; a concurrent, already-permitted Write
       // call completes first — Claude Code runs tools in parallel, so this
@@ -398,14 +307,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — tool_done releases a pending planState only for ExitPlanMode", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "plan_ready", plan: "1. Fix" });
       session.emitHookEvent({ kind: "tool_done", tool: "Bash" });
@@ -416,14 +318,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: AskUserQuestion mislabelled (D3) — tool_done releases a pending questionState only for AskUserQuestion, and clears the attention machine's confirmed 'question' kind with it", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "question", state: "started", header: "Approach?" });
       session.emitHookEvent({ kind: "tool_done", tool: "Bash" });
@@ -438,14 +333,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — a matched release clears pendingPermissionTool, so a LATER tool_done with the same name is a clean no-op rather than matching a stale pending tool", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "rm -rf /tmp/x" });
       session.emitHookEvent({ kind: "tool_done", tool: "Bash" });
@@ -459,14 +347,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — tool_done never touches gateState/promoteState (Mullion's own REST-resolved dialogs)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "rm -rf /tmp/x" });
       session.emitHookEvent({
@@ -481,14 +362,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — a tool_done that changes nothing emits no status_change", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       const eventsBefore = session.getEvents().length;
 
       session.emitHookEvent({ kind: "tool_done", tool: "Read" });
@@ -497,14 +371,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — REGRESSION GUARD: 'progress: generating' alone releases nothing (the rejected design this replaces)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "rm -rf /tmp/x" });
       session.emitHookEvent({ kind: "plan_ready", plan: "1. Fix" });
@@ -515,14 +382,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — a tool_done for a DIFFERENT tool still clears errorState (forward-progress evidence) even when it doesn't release permissionState", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "rm -rf /tmp/x" });
       session.emitHookEvent({ kind: "tool_failure", tool: "Bash", error: "boom" });
@@ -535,14 +395,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — a genuine keystroke does NOT release permissionState even when its tool matches (arrow keys navigating an open dialog must not blank it)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "rm -rf /tmp/x" });
       session.write("\x1b[A"); // arrow-key navigation inside the still-open dialog
@@ -553,14 +406,7 @@ describe("PtyManager", () => {
     it("fix: status-clearing-semantics — a stale errorState and the finished latch survive a reattach-style repaint and later plain output; only a genuine keystroke (or a resolving hook) clears them now that markViewed() is gone. Fix: sticky needs_input — unlike those two, tool_failure's OWN attention flag is no longer output-immune, so it clears on the very next real output chunk instead of waiting for that keystroke", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const pty = fakePtyChildren[0];
         await vi.advanceTimersByTimeAsync(700 + 500); // flush the spawn-time nudge
 
@@ -628,14 +474,7 @@ describe("PtyManager", () => {
     // genuine-keystroke branch) wasn't exercised by any existing test with
     // backgroundTasks actually set beforehand.
     it("issue #428: a genuine keystroke clears a latched outstanding backgroundTasks set", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({
         kind: "progress",
@@ -669,14 +508,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — a genuine keystroke does NOT release permissionState/planState/elicitationState; those still need an explicit decision", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "rm -rf /tmp/x" });
       session.emitHookEvent({ kind: "plan_ready", plan: "1. Fix" });
@@ -691,14 +523,7 @@ describe("PtyManager", () => {
     });
 
     it("fix: status-clearing-semantics — synthetic (non-genuine) input clears none of errorState/finished/attention", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "progress", phase: "done" });
       session.emitHookEvent({ kind: "tool_failure", tool: "Bash", error: "boom" });
@@ -730,14 +555,7 @@ describe("PtyManager", () => {
       // pattern as tests "c"/"c2"/"d"/"e" further down this describe block.
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
         const now = Date.now();
         session.emitHookEvent({ kind: "tool_failure", tool: "Bash", error: "boom" });
 

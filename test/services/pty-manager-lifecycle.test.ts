@@ -17,6 +17,7 @@ import {
   ownedLine,
   resetPtyManagerMocks,
   scopeMocks,
+  spawnSession,
   waitForSpawn,
 } from "../helpers/pty-manager-harness.js";
 import { spawn as spawnChildProcess } from "node:child_process";
@@ -47,14 +48,7 @@ describe("PtyManager", () => {
   });
 
   it("kill() only kills our tracked client, not conceptually the whole session", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
 
     manager.kill("1");
     expect(fakePtyChildren[0].killed).toBe(true);
@@ -63,14 +57,7 @@ describe("PtyManager", () => {
   });
 
   it("terminate() stops the session's systemd scope in addition to killing our tracked client", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    await spawnSession(manager);
 
     // Issue #1140 (PR 1) — terminate()'s stopScope() now confirms ownership
     // via a listing before stopping anything; without a matching row here it
@@ -97,14 +84,7 @@ describe("PtyManager", () => {
   // genuinely-terminal moment nothing else cleans it up, same shape as the
   // pre-existing agent-guide/briefing leak #405 already fixed.
   it("terminate() removes the session's own workflow-conventions copy, if one was written", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    await spawnSession(manager);
 
     const conventionsPath = sessionWorkflowConventionsPath(sessionsDir, "1");
     fs.writeFileSync(conventionsPath, "Never commit directly to the default branch.");
@@ -117,14 +97,7 @@ describe("PtyManager", () => {
   });
 
   it("terminate() does not throw when the session had no workflow-conventions copy (opted out, or no global text configured)", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    await spawnSession(manager);
 
     expect(fs.existsSync(sessionWorkflowConventionsPath(sessionsDir, "1"))).toBe(false);
 
@@ -175,14 +148,7 @@ describe("PtyManager", () => {
   it("kill() flushes pending dirty state immediately, not after the 5s debounce (A8)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       const filePath = path.join(sessionsDir, "1.state.json");
 
@@ -213,14 +179,7 @@ describe("PtyManager", () => {
   it("terminate() leaves no resurrected state file even after waiting past the old 5s debounce window (A8)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       const filePath = path.join(sessionsDir, "1.state.json");
 
@@ -258,14 +217,7 @@ describe("PtyManager", () => {
   // earlier version of this fix clearing it unconditionally inside kill()
   // itself, which would have silently lost a seed on every redeploy.
   it("kill() alone (the killAll()-reachable path) does NOT clear a stashed seed", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    await spawnSession(manager);
 
     manager.stashSeed("1", "some initial prompt");
     manager.kill("1");
@@ -274,14 +226,7 @@ describe("PtyManager", () => {
   });
 
   it("killAll() (the redeploy/shutdown path) does NOT clear a stashed seed", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    await spawnSession(manager);
 
     manager.stashSeed("1", "some initial prompt");
     manager.killAll();
@@ -290,14 +235,7 @@ describe("PtyManager", () => {
   });
 
   it("discardPendingSeed() explicitly clears a stashed-but-never-consumed seed", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    await spawnSession(manager);
 
     manager.stashSeed("1", "some initial prompt");
     manager.kill("1");
@@ -309,14 +247,7 @@ describe("PtyManager", () => {
   });
 
   it("terminate() discards a stashed seed (it's a genuinely terminal call, unlike kill() alone)", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    await spawnSession(manager);
 
     manager.stashSeed("1", "some initial prompt");
     await manager.terminate("1");
@@ -340,14 +271,7 @@ describe("PtyManager", () => {
   });
 
   it("list() reports alive state and subscriber counts", async () => {
-    const session = manager.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    await waitForSpawn(session);
+    const session = await spawnSession(manager);
     session.onData(() => {});
 
     const [info] = manager.list();

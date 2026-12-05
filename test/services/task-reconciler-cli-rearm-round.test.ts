@@ -1,12 +1,17 @@
 // #2752/#2776 — a CLI reviewer's inconclusive ingest, the grace sweep's re-arm and the
 // next ingest store distinct `## Round` headings. Its own file: the reconciler's
 // test file is at its size ceiling.
-import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
-import os from "node:os";
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach, beforeEach } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
-import { EventEmitter } from "node:events";
 import { repoRefMocks } from "../helpers/pr-review-defaults.js";
+import {
+  closeOpenApps,
+  fakeInfo,
+  mockChildProcessFactory,
+  mockNodePtyFactory,
+  openApp,
+} from "../helpers/task-reconciler-harness.js";
 
 const {
   mockResolveRepoRef,
@@ -35,32 +40,11 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
   getPullRequestByNumber: mockGetPullRequestByNumber,
   createPullRequestReview: mockCreatePullRequestReview,
 }));
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => mockNodePtyFactory());
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
+// Loaded here, not inside the first test: openApp() imports it lazily.
+await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { reannounceInconclusiveReviewsAfterGrace } =
@@ -69,48 +53,67 @@ const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-cli-rearm-round-${process.pid}.db`);
-
-function finishedInfo() {
-  return {
-    activity: "idle",
-    attention: false,
-    attentionKind: null,
-    permissionState: "idle",
-    planState: "idle",
-    gateState: "idle",
-    gatePrompt: null,
-    promoteState: "idle",
-    promoteSummary: null,
-    elicitationState: "idle",
-    elicitationServer: null,
-    questionState: "idle",
-    questionHeader: null,
-    errorState: "idle",
-    errorDetail: null,
-    endedReason: null,
-    exitCode: null,
-    compactState: "idle",
-    subagentCount: 0,
-    lastTurnEndedAt: Date.now(),
-    workFinishedAt: Date.now(),
-    outstandingBackgroundTasks: [],
-  };
+/**
+ * A reviewing task with a worker and two reviewer sessions, the first one
+ * reviewing; every session reports a finished turn.
+ */
+async function reviewingTask(name: string, title: string) {
+  const app = await openApp();
+  const project = await app.inject({
+    method: "POST",
+    url: "/api/projects",
+    payload: { allowDuplicate: true, createDir: true, name, cwd: "/tmp" },
+  });
+  const mk = async () =>
+    (
+      await app.inject({
+        method: "POST",
+        url: "/api/sessions",
+        payload: { projectId: project.json().id, command: "bash" },
+      })
+    ).json().id as number;
+  const workerId = await mk();
+  const firstReviewer = await mk();
+  const secondReviewer = await mk();
+  const task = app.db
+    .insert(tasks)
+    .values({
+      projectId: project.json().id,
+      title,
+      status: "reviewing",
+      sessionId: workerId,
+      reviewSessionId: firstReviewer,
+      worktreePath: "/tmp",
+      agentCommand: "claude",
+      prNumber: 9,
+      claimedAt: new Date(),
+    })
+    .returning()
+    .get();
+  const finished = () => fakeInfo({ lastTurnEndedAt: Date.now(), workFinishedAt: Date.now() });
+  vi.spyOn(app.pty, "get").mockImplementation(() => ({ toInfo: finished }) as never);
+  const get = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
+  const set = (values: Partial<typeof tasks.$inferInsert>) =>
+    app.db.update(tasks).set(values).where(eq(tasks.id, task.id)).run();
+  const headings = () =>
+    (get().reviewFindings ?? "").split("\n").filter((l) => l.startsWith("## Round "));
+  const findingsFile = () =>
+    taskReviewFindingsPath(path.dirname(app.pty.hookSocketPath), task.id, 0);
+  return { app, firstReviewer, secondReviewer, get, set, headings, findingsFile };
 }
 
 describe("CLI reviewer re-armed round heading", () => {
+  // test/setup.ts gives this file its own temp database.
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
   });
 
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.MULLION_TASK_MASTER_ENABLED;
   });
+
+  afterEach(closeOpenApps);
 
   beforeEach(() => {
     mockCreatePullRequestReview.mockReset();
@@ -127,42 +130,8 @@ describe("CLI reviewer re-armed round heading", () => {
   });
 
   it("stores distinct headings across inconclusive ingest, sweep re-arm and the next ingest", async () => {
-    const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-cli-rearm", cwd: "/tmp" },
-    });
-    const mk = async () =>
-      (
-        await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId: project.json().id, command: "bash" },
-        })
-      ).json().id as number;
-    const workerId = await mk();
-    const firstReviewer = await mk();
-    const secondReviewer = await mk();
-    const task = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "cli reviewer, re-armed",
-        status: "reviewing",
-        sessionId: workerId,
-        reviewSessionId: firstReviewer,
-        worktreePath: "/tmp",
-        agentCommand: "claude",
-        prNumber: 9,
-        claimedAt: new Date(),
-      })
-      .returning()
-      .get();
-    vi.spyOn(app.pty, "get").mockImplementation(() => ({ toInfo: () => finishedInfo() }) as never);
-    const get = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
-    const headings = () =>
-      (get().reviewFindings ?? "").split("\n").filter((l) => l.startsWith("## Round "));
+    const { app, firstReviewer, secondReviewer, get, set, headings, findingsFile } =
+      await reviewingTask("p-cli-rearm", "cli reviewer, re-armed");
 
     app.db
       .update(sessions)
@@ -175,70 +144,27 @@ describe("CLI reviewer re-armed round heading", () => {
     expect(headings()).toEqual(["## Round 1"]);
 
     // 2. The grace window passes and the sweep re-arms.
-    app.db
-      .update(tasks)
-      .set({ lastReviewVerdictAt: new Date(Date.now() - 2 * 60 * 60_000) })
-      .where(eq(tasks.id, task.id))
-      .run();
+    set({ lastReviewVerdictAt: new Date(Date.now() - 2 * 60 * 60_000) });
     await reannounceInconclusiveReviewsAfterGrace(app);
     expect(get().inconclusiveReviewRearmCount).toBe(1);
     expect(get().reviewSessionId).toBeNull();
 
     // 3. A fresh reviewer answers: the second ingest gets a distinct heading.
-    app.db
-      .update(tasks)
-      .set({ reviewSessionId: secondReviewer })
-      .where(eq(tasks.id, task.id))
-      .run();
+    set({ reviewSessionId: secondReviewer });
     fs.writeFileSync(
-      taskReviewFindingsPath(path.dirname(app.pty.hookSocketPath), task.id, 0),
+      findingsFile(),
       JSON.stringify({ verdict: "approved", summary: "Second attempt." }),
     );
     await reconcileTasks(app);
     expect(get().lastReviewVerdict).toBe("approved");
     expect(headings()).toEqual(["## Round 1", "## Round 1 (retry 2)"]);
-    await app.close();
   });
 
   it("gives a human re-review of a concluded round a distinct heading (#2776)", async () => {
-    const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-cli-rereview", cwd: "/tmp" },
-    });
-    const mk = async () =>
-      (
-        await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId: project.json().id, command: "bash" },
-        })
-      ).json().id as number;
-    const workerId = await mk();
-    const firstReviewer = await mk();
-    const secondReviewer = await mk();
-    const task = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "cli reviewer, human re-review",
-        status: "reviewing",
-        sessionId: workerId,
-        reviewSessionId: firstReviewer,
-        worktreePath: "/tmp",
-        agentCommand: "claude",
-        prNumber: 9,
-        claimedAt: new Date(),
-      })
-      .returning()
-      .get();
-    vi.spyOn(app.pty, "get").mockImplementation(() => ({ toInfo: () => finishedInfo() }) as never);
-    const get = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
-    const headings = () =>
-      (get().reviewFindings ?? "").split("\n").filter((l) => l.startsWith("## Round "));
-    const findingsFile = () =>
-      taskReviewFindingsPath(path.dirname(app.pty.hookSocketPath), task.id, 0);
+    const { app, secondReviewer, get, set, headings, findingsFile } = await reviewingTask(
+      "p-cli-rereview",
+      "cli reviewer, human re-review",
+    );
 
     fs.writeFileSync(findingsFile(), JSON.stringify({ verdict: "approved", summary: "First." }));
     await reconcileTasks(app);
@@ -246,21 +172,16 @@ describe("CLI reviewer re-armed round heading", () => {
     expect(headings()).toEqual(["## Round 1"]);
 
     // A human re-reviews the concluded round: a fresh CLI reviewer answers.
-    app.db
-      .update(tasks)
-      .set({
-        status: "reviewing",
-        reviewSessionId: secondReviewer,
-        reviewFindingsIngestedSessionId: null,
-        lastReviewVerdict: null,
-        lastReviewVerdictAt: null,
-      })
-      .where(eq(tasks.id, task.id))
-      .run();
+    set({
+      status: "reviewing",
+      reviewSessionId: secondReviewer,
+      reviewFindingsIngestedSessionId: null,
+      lastReviewVerdict: null,
+      lastReviewVerdictAt: null,
+    });
     fs.writeFileSync(findingsFile(), JSON.stringify({ verdict: "approved", summary: "Second." }));
     await reconcileTasks(app);
     expect(get().reviewFindings).toContain("Second.");
     expect(headings()).toEqual(["## Round 1", "## Round 1 (re-review 2)"]);
-    await app.close();
   });
 });

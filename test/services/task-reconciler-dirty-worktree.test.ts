@@ -8,16 +8,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gitEnv } from "../../src/services/git-env.js";
+import { mockNodePtyFactory, mockSessionInfo } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
+vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return {
@@ -42,7 +35,6 @@ const { tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { buildUncommittedNudge } = await import("../../src/services/task-nudge.js");
 
-const tmpDb = path.join(os.tmpdir(), `task-dirty-worktree-${process.pid}.db`);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "dirty-worktree-"));
 // Low-entropy on purpose — a realistic 40-char hex string trips detect-secrets.
 const BASE_SHA = "0000000111122223333444455556666777788889";
@@ -64,68 +56,36 @@ function initRepo(): { work: string; branch: string } {
   return { work, branch };
 }
 
-function finishedInfo() {
-  const ended = Date.now();
-  return {
-    activity: "idle",
-    attention: false,
-    attentionKind: null,
-    permissionState: "idle",
-    planState: "idle",
-    gateState: "idle",
-    gatePrompt: null,
-    promoteState: "idle",
-    promoteSummary: null,
-    elicitationState: "idle",
-    elicitationServer: null,
-    questionState: "idle",
-    questionHeader: null,
-    errorState: "idle",
-    errorDetail: null,
-    endedReason: null,
-    exitCode: null,
-    compactState: "idle",
-    subagentCount: 0,
-    lastTurnEndedAt: ended,
-    workFinishedAt: ended,
-    outstandingBackgroundTasks: [],
-  };
-}
-
 describe("dirty follow-up worktree (#3553)", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
-  });
+  // test/setup.ts gives every test file its own temp DATABASE_URL.
+  beforeAll(() => vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true"));
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
     fs.rmSync(root, { recursive: true, force: true });
-    delete process.env.DATABASE_URL;
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    vi.unstubAllEnvs();
   });
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
+  afterEach(() => vi.restoreAllMocks());
 
   async function setup(fields: Record<string, unknown> = {}) {
     const app = await buildApp();
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
-    });
-    const session = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const sessionId = session.json().id as number;
+    const projectId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/projects",
+        payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
+      })
+    ).json().id as number;
+    const sessionId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/sessions",
+        payload: { projectId, command: "bash" },
+      })
+    ).json().id as number;
     const [row] = app.db
       .insert(tasks)
       .values({
-        projectId: project.json().id,
+        projectId,
         title: "t",
         status: "in_progress",
         sessionId,
@@ -135,7 +95,8 @@ describe("dirty follow-up worktree (#3553)", () => {
       })
       .returning()
       .all();
-    vi.spyOn(app.pty, "get").mockReturnValue({ toInfo: () => finishedInfo() } as never);
+    // A worker whose turn just finished.
+    mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
     return { app, taskId: row.id };
   }
 

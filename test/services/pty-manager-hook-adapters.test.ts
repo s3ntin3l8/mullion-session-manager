@@ -14,7 +14,8 @@ import {
   destroyPtyManagerFixture,
   nodePtyMock,
   resetPtyManagerMocks,
-  waitForSpawn,
+  sessionOpts,
+  spawnSession,
 } from "../helpers/pty-manager-harness.js";
 import { spawn as spawnChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -115,14 +116,9 @@ describe("PtyManager", () => {
     const bundleFlag = ` --plugin-dir ${JSON.stringify(resolveMullionBundleDir())}`;
 
     it("spawns a matching (claude) command with --settings and --mcp-config appended, and writes both files (issue #271)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       const settingsPath = path.join(sessionsDir, "1.hooks.json");
       expect(fs.existsSync(settingsPath)).toBe(true);
@@ -155,14 +151,7 @@ describe("PtyManager", () => {
 
     it("injects SSH_AUTH_SOCK from the spawned systemd-run env only when PtyManager is constructed with sshAuthSock set", async () => {
       const bridgedManager = new PtyManager({ sessionsDir, sshAuthSock: "/tmp/ssh-agent.sock" });
-      const session = bridgedManager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      await spawnSession(bridgedManager);
 
       const call = vi
         .mocked(spawnChildProcess)
@@ -186,14 +175,9 @@ describe("PtyManager", () => {
         sessionsDir,
         sshAuthSock: "relative/ssh-agent.sock",
       });
-      const session = relativeManager.getOrCreate({
-        id: "1",
+      await spawnSession(relativeManager, {
         cwd: "/tmp/some-other-project",
-        command: "bash",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       const call = vi
         .mocked(spawnChildProcess)
@@ -206,15 +190,9 @@ describe("PtyManager", () => {
     });
 
     it("injects env from CreateSessionOptions.env into the spawned systemd-run env", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
+      await spawnSession(manager, {
         env: { CUSTOM_VAR: "hello" },
       });
-      await waitForSpawn(session);
 
       const call = vi
         .mocked(spawnChildProcess)
@@ -225,15 +203,9 @@ describe("PtyManager", () => {
     });
 
     it("a MULLION_* injection wins over a colliding key in CreateSessionOptions.env", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
+      await spawnSession(manager, {
         env: { MULLION_SESSION_ID: "attacker-value" },
       });
-      await waitForSpawn(session);
 
       const call = vi
         .mocked(spawnChildProcess)
@@ -251,26 +223,14 @@ describe("PtyManager", () => {
     // This test proves PtyManager's own half of that contract: given the
     // same env again, the respawned session's launch applies it.
     it("re-applies env on a fresh PtyManager given the same env again (simulates reattach after a Mullion process restart)", async () => {
-      const first = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
+      await spawnSession(manager, {
         env: { CUSTOM_VAR: "hello" },
       });
-      await waitForSpawn(first);
 
       const restarted = new PtyManager({ sessionsDir });
-      const reattached = restarted.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
+      await spawnSession(restarted, {
         env: { CUSTOM_VAR: "hello" },
       });
-      await waitForSpawn(reattached);
 
       const call = vi
         .mocked(spawnChildProcess)
@@ -291,14 +251,7 @@ describe("PtyManager", () => {
       const original = process.env.SSH_AUTH_SOCK;
       process.env.SSH_AUTH_SOCK = "/run/user/1000/gnupg/S.gpg-agent.ssh";
       try {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        await spawnSession(manager);
 
         const call = vi
           .mocked(spawnChildProcess)
@@ -313,14 +266,7 @@ describe("PtyManager", () => {
     });
 
     it("spawns a non-matching command completely unchanged, writing no settings file", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      await spawnSession(manager);
 
       expect(fs.existsSync(path.join(sessionsDir, "1.hooks.json"))).toBe(false);
       // .findLast, not .find: this mock is shared (and never cleared)
@@ -335,15 +281,10 @@ describe("PtyManager", () => {
     });
 
     it("appends the skip-permissions flag when skipPermissions is true", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
         skipPermissions: true,
       });
-      await waitForSpawn(session);
 
       const call = vi
         .mocked(spawnChildProcess)
@@ -353,14 +294,10 @@ describe("PtyManager", () => {
     });
 
     it("does not append the skip-permissions flag when skipPermissions is false or absent", async () => {
-      const session = manager.getOrCreate({
+      await spawnSession(manager, {
         id: "2",
-        cwd: "/tmp",
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       const call = vi
         .mocked(spawnChildProcess)
@@ -404,15 +341,11 @@ describe("PtyManager", () => {
         "-- 'fix the bug; rm -rf / && it'\\''s broken | echo <script> > out.txt'";
 
       it("appends the shell-quoted prompt after --settings/--mcp-config for claude, with skipPermissions off", async () => {
-        const session = manager.getOrCreate({
+        await spawnSession(manager, {
           id: "10",
-          cwd: "/tmp",
           command: "claude",
-          cols: 80,
-          rows: 24,
           initialPrompt: dangerousPrompt,
         });
-        await waitForSpawn(session);
 
         const settingsPath = path.join(sessionsDir, "10.hooks.json");
         const mcpConfigPath = path.join(sessionsDir, "10.mcp.json");
@@ -434,16 +367,12 @@ describe("PtyManager", () => {
       });
 
       it("appends the shell-quoted prompt after --settings/--mcp-config AND the skip-permissions flag for claude, with skipPermissions on", async () => {
-        const session = manager.getOrCreate({
+        await spawnSession(manager, {
           id: "11",
-          cwd: "/tmp",
           command: "claude",
-          cols: 80,
-          rows: 24,
           skipPermissions: true,
           initialPrompt: dangerousPrompt,
         });
-        await waitForSpawn(session);
 
         const settingsPath = path.join(sessionsDir, "11.hooks.json");
         const mcpConfigPath = path.join(sessionsDir, "11.mcp.json");
@@ -458,14 +387,10 @@ describe("PtyManager", () => {
       });
 
       it("does not append any prompt argv when initialPrompt is omitted (claude)", async () => {
-        const session = manager.getOrCreate({
+        await spawnSession(manager, {
           id: "12",
-          cwd: "/tmp",
           command: "claude",
-          cols: 80,
-          rows: 24,
         });
-        await waitForSpawn(session);
 
         const call = vi
           .mocked(spawnChildProcess)
@@ -482,15 +407,11 @@ describe("PtyManager", () => {
       // and verified live to fail argv parsing without the `--` marker
       // (`claude: error: unknown option '-x hello'`).
       it("prepends `--` so a leading-hyphen prompt reaches claude as a positional, not an option", async () => {
-        const session = manager.getOrCreate({
+        await spawnSession(manager, {
           id: "15",
-          cwd: "/tmp",
           command: "claude",
-          cols: 80,
-          rows: 24,
           initialPrompt: "- fix the leading-hyphen bug",
         });
-        await waitForSpawn(session);
 
         const settingsPath = path.join(sessionsDir, "15.hooks.json");
         const mcpConfigPath = path.join(sessionsDir, "15.mcp.json");
@@ -527,15 +448,11 @@ describe("PtyManager", () => {
         });
 
         it("appends the shell-quoted prompt after the MCP -c flags, with skipPermissions off", async () => {
-          const session = manager.getOrCreate({
+          await spawnSession(manager, {
             id: "13",
-            cwd: "/tmp",
             command: "codex",
-            cols: 80,
-            rows: 24,
             initialPrompt: dangerousPrompt,
           });
-          await waitForSpawn(session);
 
           const call = vi
             .mocked(spawnChildProcess)
@@ -552,16 +469,12 @@ describe("PtyManager", () => {
         });
 
         it("appends the skip-permissions flag between the MCP -c flags and the shell-quoted prompt, with skipPermissions on", async () => {
-          const session = manager.getOrCreate({
+          await spawnSession(manager, {
             id: "14",
-            cwd: "/tmp",
             command: "codex",
-            cols: 80,
-            rows: 24,
             skipPermissions: true,
             initialPrompt: dangerousPrompt,
           });
-          await waitForSpawn(session);
 
           const call = vi
             .mocked(spawnChildProcess)
@@ -583,14 +496,9 @@ describe("PtyManager", () => {
     });
 
     it("spawns a matching (opencode) command with --standalone, the plugin file written and no OPENCODE_CONFIG_DIR (issue #175; opencode v2)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      await spawnSession(manager, {
         command: "opencode",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       const pluginPath = path.join(sessionsDir, "1.opencode-config", "plugin", "server.js");
       expect(fs.existsSync(pluginPath)).toBe(true);
@@ -618,15 +526,13 @@ describe("PtyManager", () => {
         getInjectAgentGuide: () => true,
         getInjectProjectBriefing: () => true,
       });
-      const session = overrideManager.getOrCreate({
-        id: "9001",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-        injectAgentGuide: false,
-        injectProjectBriefing: false,
-      });
+      const session = overrideManager.getOrCreate(
+        sessionOpts({
+          id: "9001",
+          injectAgentGuide: false,
+          injectProjectBriefing: false,
+        }),
+      );
       expect(session.injectAgentGuide).toBe(false);
       expect(session.injectProjectBriefing).toBe(false);
       overrideManager.killAll();
@@ -638,13 +544,11 @@ describe("PtyManager", () => {
         getInjectAgentGuide: () => false,
         getInjectProjectBriefing: () => false,
       });
-      const session = fallbackManager.getOrCreate({
-        id: "9002",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const session = fallbackManager.getOrCreate(
+        sessionOpts({
+          id: "9002",
+        }),
+      );
       expect(session.injectAgentGuide).toBe(false);
       expect(session.injectProjectBriefing).toBe(false);
       fallbackManager.killAll();
@@ -662,14 +566,12 @@ describe("PtyManager", () => {
         sessionsDir,
         getInjectMullionBundle: () => true,
       });
-      const session = overrideManager.getOrCreate({
-        id: "9003",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-        injectMullionBundle: false,
-      });
+      const session = overrideManager.getOrCreate(
+        sessionOpts({
+          id: "9003",
+          injectMullionBundle: false,
+        }),
+      );
       expect(session.injectMullionBundle).toBe(false);
       overrideManager.killAll();
     });
@@ -679,26 +581,19 @@ describe("PtyManager", () => {
         sessionsDir,
         getInjectMullionBundle: () => false,
       });
-      const session = fallbackManager.getOrCreate({
-        id: "9004",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const session = fallbackManager.getOrCreate(
+        sessionOpts({
+          id: "9004",
+        }),
+      );
       expect(session.injectMullionBundle).toBe(false);
       fallbackManager.killAll();
     });
 
     it("hands this session's own tier-0 guide push to the opencode plugin when injectAgentGuide is on (issue #949, formerly #437c; default manager — getInjectAgentGuide defaults to () => true)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "opencode",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       const call = vi
         .mocked(spawnChildProcess)
@@ -744,14 +639,10 @@ describe("PtyManager", () => {
     // opencode.test.ts.
     it("reflects PtyManager's own authEnabled constant in the opencode tier-0 push", async () => {
       const authedManager = new PtyManager({ sessionsDir, authEnabled: true });
-      const session = authedManager.getOrCreate({
+      await spawnSession(authedManager, {
         id: "5",
-        cwd: "/tmp",
         command: "opencode",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       const tier0Path = path.join(sessionsDir, "5.opencode-tier0.md");
       expect(fs.readFileSync(tier0Path, "utf8")).toBe(
@@ -770,14 +661,10 @@ describe("PtyManager", () => {
         getInjectAgentGuide: () => false,
         getInjectMullionBundle: () => false,
       });
-      const session = ungatedManager.getOrCreate({
+      const session = await spawnSession(ungatedManager, {
         id: "2",
-        cwd: "/tmp",
         command: "opencode",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       const call = vi
         .mocked(spawnChildProcess)
@@ -819,15 +706,11 @@ describe("PtyManager", () => {
         getInjectAgentGuide: () => false,
         getInjectMullionBundle: () => false,
       });
-      const session = ungatedManager.getOrCreate({
+      const session = await spawnSession(ungatedManager, {
         id: "3",
-        cwd: "/tmp",
         command: "opencode",
-        cols: 80,
-        rows: 24,
         seedPrompt: "resume the refactor",
       });
-      await waitForSpawn(session);
 
       const seedPath = path.join(sessionsDir, "3.opencode-seed.md");
       expect(fs.existsSync(seedPath)).toBe(true);
@@ -860,14 +743,10 @@ describe("PtyManager", () => {
         sessionsDir,
         getInjectMullionBundle: () => false,
       });
-      const session = bundlelessManager.getOrCreate({
+      const session = await spawnSession(bundlelessManager, {
         id: "4",
-        cwd: "/tmp",
         command: "opencode",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
 
       const call = vi
         .mocked(spawnChildProcess)
@@ -919,14 +798,9 @@ describe("PtyManager", () => {
       });
 
       it("merges a managed hooks.json into $CODEX_HOME (not sessionsDir), and appends --add-dir .git + the MCP -c flags to the command (issue #906 + issue #880)", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
+        await spawnSession(manager, {
           command: "codex",
-          cols: 80,
-          rows: 24,
         });
-        await waitForSpawn(session);
 
         const hooksPath = path.join(codexHome, "hooks.json");
         // managedInstall() is fire-and-forget from the spawn seam's point of

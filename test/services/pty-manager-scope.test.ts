@@ -17,6 +17,7 @@ import {
   resetPtyManagerMocks,
   scopeLine,
   scopeMocks,
+  sessionOpts,
 } from "../helpers/pty-manager-harness.js";
 import { spawn as spawnChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -179,14 +180,11 @@ describe("PtyManager", () => {
         // topology impossible (pty-manager.ts's own `scope` getter comment).
         const macManager = new PtyManager({ sessionsDir });
         expect(() =>
-          macManager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
-            command: "bash",
-            cols: 80,
-            rows: 24,
-            env: {},
-          }),
+          macManager.getOrCreate(
+            sessionOpts({
+              env: {},
+            }),
+          ),
         ).not.toThrow();
         macManager.killAll();
       });

@@ -1,45 +1,35 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
   fakeInfo,
   getTask,
   createSessionAndTaskWithBase,
+  openApp,
+  setTask,
 } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
+vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
+vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
+vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
+vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
+vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
+vi.mock("../../src/services/host-git.js", (io) => h.mockHostGitFactory(io));
+vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
+vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
+vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
+vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { seedHostResponse } from "../helpers/hosts.js";
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { tasks, sessions } = await import("../../src/db/schema.js");
+const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const render = await import("../../src/services/scrollback-render.js");
 const { recordTaskTransition } = await import("../../src/services/task-state.js");
@@ -62,7 +52,7 @@ describe("reconcileTasks — worker never started", () => {
       format?: "codex" | "claude-code";
     } = {},
   ) {
-    const app = await buildApp();
+    const app = await openApp();
     await app.inject({
       method: "PATCH",
       url: "/api/settings",
@@ -130,7 +120,6 @@ describe("reconcileTasks — worker never started", () => {
     expect(note).toHaveBeenCalledTimes(1);
     expect(reconcilerMocks.mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
     expect(terminate).not.toHaveBeenCalled();
-    await app.close();
   });
 
   it.each(["codex", "claude-code"] as const)(
@@ -140,7 +129,6 @@ describe("reconcileTasks — worker never started", () => {
       await reconcileTasks(app);
       expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
       expect(note).not.toHaveBeenCalled();
-      await app.close();
     },
   );
 
@@ -150,7 +138,6 @@ describe("reconcileTasks — worker never started", () => {
     writeTurn();
     await reconcileTasks(app);
     expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
-    await app.close();
   });
 
   it.each([{ unreadable: true }, { timeout: 0 }, { age: 1 }, { restored: true }])(
@@ -160,7 +147,6 @@ describe("reconcileTasks — worker never started", () => {
       await reconcileTasks(app);
       expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
       expect(note).not.toHaveBeenCalled();
-      await app.close();
     },
   );
 
@@ -168,7 +154,7 @@ describe("reconcileTasks — worker never started", () => {
     const { app, taskId } = await setup();
     await reconcileTasks(app);
     const row = await getTask(app, taskId);
-    app.db.update(tasks).set({ status: "failed" }).where(eq(tasks.id, taskId)).run();
+    await setTask(app, taskId, { status: "failed" });
     recordTaskTransition(app, {
       taskId,
       projectId: row.projectId,
@@ -178,7 +164,7 @@ describe("reconcileTasks — worker never started", () => {
     });
     await reconcileTasks(app);
     expect((await getTask(app, taskId)).needsHumanReason).toBe("worker-not-started");
-    app.db.update(tasks).set({ status: "claimed" }).where(eq(tasks.id, taskId)).run();
+    await setTask(app, taskId, { status: "claimed" });
     recordTaskTransition(app, {
       taskId,
       projectId: row.projectId,
@@ -187,15 +173,9 @@ describe("reconcileTasks — worker never started", () => {
       via: "test",
     });
     expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
-    app.db.update(tasks).set({ status: "reviewing" }).where(eq(tasks.id, taskId)).run();
-    app.db
-      .update(tasks)
-      .set({ needsHumanReason: "worker-not-started" })
-      .where(eq(tasks.id, taskId))
-      .run();
+    await setTask(app, taskId, { status: "reviewing", needsHumanReason: "worker-not-started" });
     await reconcileTasks(app);
     expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
-    await app.close();
   });
   it.each(["empty", "screen-unavailable", "user", "unsupported", "partial", "throw"] as const)(
     "reads a remote worker's transcript: %s",
@@ -272,7 +252,6 @@ describe("reconcileTasks — worker never started", () => {
         expect(notes()).toHaveLength(1);
         expect(reconcilerMocks.mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
       }
-      await app.close();
     },
   );
   it.each([
@@ -294,11 +273,7 @@ describe("reconcileTasks — worker never started", () => {
           `Switch to gpt-6-luna?\n${error}\n› 1. Yes\n`,
         );
       else vi.mocked(render.renderScrollback).mockRejectedValue(new Error("gone"));
-      app.db
-        .update(tasks)
-        .set({ claimedAt: new Date(Date.now() - 121 * 60_000) })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, { claimedAt: new Date(Date.now() - 121 * 60_000) });
       await reconcileTasks(app);
       const row = await getTask(app, taskId);
       expect(row.status).toBe("failed");
@@ -315,14 +290,9 @@ describe("reconcileTasks — worker never started", () => {
 
   it("accepts positive turn evidence for an adopted worker even when its environment was lost", async () => {
     const { app, taskId, writeTurn } = await setup({ restored: true });
-    app.db
-      .update(tasks)
-      .set({ needsHumanReason: "worker-not-started" })
-      .where(eq(tasks.id, taskId))
-      .run();
+    await setTask(app, taskId, { needsHumanReason: "worker-not-started" });
     writeTurn();
     await reconcileTasks(app);
     expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
-    await app.close();
   });
 });

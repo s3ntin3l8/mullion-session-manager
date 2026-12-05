@@ -1,6 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type * as TaskPrompt from "../../src/services/task-prompt.js";
 import { repoRefMocks } from "../helpers/pr-review-defaults.js";
@@ -81,18 +80,14 @@ const { reconcileTasks } = await import("../../src/services/task-reconciler.js")
 const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.js");
 const prompt = await import("../../src/services/task-prompt.js");
 const { eq } = await import("drizzle-orm");
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-delegation-${process.pid}.db`);
 
 describe("follow-up worker delegation", () => {
+  // test/setup.ts gives this file its own temp database.
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
   });
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.MULLION_TASK_MASTER_ENABLED;
   });
   afterEach(() => vi.restoreAllMocks());
@@ -106,9 +101,7 @@ describe("follow-up worker delegation", () => {
           await app.inject({
             method: "PATCH",
             url: "/api/settings",
-            payload: {
-              claudeCode: { defaultModel: "opus", delegateModel },
-            },
+            payload: { claudeCode: { defaultModel: "opus", delegateModel } },
           });
           const created = await app.inject({
             method: "POST",
@@ -125,18 +118,12 @@ describe("follow-up worker delegation", () => {
           await app.inject({
             method: "PATCH",
             url: `/api/projects/${projectId}`,
-            payload: {
-              autoApprove: !ingest,
-            },
+            payload: { autoApprove: !ingest },
           });
-          const [worker] = app.db
+          const session = { projectId, command: "claude", cwd: "/tmp", status: "active" } as const;
+          const [worker, reviewer] = app.db
             .insert(sessions)
-            .values({ projectId, command: "claude", cwd: "/tmp", status: "active" })
-            .returning()
-            .all();
-          const [reviewer] = app.db
-            .insert(sessions)
-            .values({ projectId, command: "claude", cwd: "/tmp", status: "active" })
+            .values([session, session])
             .returning()
             .all();
           const [task] = app.db

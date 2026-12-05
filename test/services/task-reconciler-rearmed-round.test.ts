@@ -3,11 +3,13 @@
 // the ingest → re-arm → ingest check lives here with a small harness: the
 // Hermes poll is the only edge faked.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { EventEmitter } from "node:events";
 import { repoRefMocks } from "../helpers/pr-review-defaults.js";
+import {
+  closeOpenApps,
+  mockChildProcessFactory,
+  mockNodePtyFactory,
+  openApp,
+} from "../helpers/task-reconciler-harness.js";
 
 const {
   mockHermesUsable,
@@ -59,51 +61,26 @@ vi.mock("../../src/services/github.js", async (importOriginal) => ({
   fetchRunsForHead: mockFetchRuns,
 }));
 
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => mockNodePtyFactory());
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { projects, tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-rearmed-round-${process.pid}.db`);
+// Load the app up front: openApp() imports it lazily, and the first test
+// would otherwise pay that import inside its own timeout.
+await import("../../src/app.js");
 
 describe("re-armed review round heading (#2752)", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
-  });
+  // test/setup.ts gives every test file its own temp DATABASE_URL.
+  beforeAll(() => vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true"));
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    vi.unstubAllEnvs();
   });
+  afterEach(closeOpenApps);
   beforeEach(() => {
     mockPollTaskReview.mockReset();
     mockCreatePrReview.mockReset().mockResolvedValue({ id: 1 });
@@ -119,13 +96,15 @@ describe("re-armed review round heading (#2752)", () => {
     mockFetchRuns.mockReset().mockResolvedValue([]);
   });
 
-  it("stores two different headings for an inconclusive review and its re-armed retry", async () => {
-    const app = await buildApp();
+  // An app with a Hermes-reviewed project, whose run poll errors this tick,
+  // and a maker for reviewing tasks with a run (on sha1) in it.
+  async function hermesProject(name: string) {
+    const app = await openApp();
     mockPollTaskReview.mockResolvedValue({ status: "error", terminal: true, gone: false });
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-rearm", cwd: "/tmp" },
+      payload: { allowDuplicate: true, createDir: true, name, cwd: "/tmp" },
     });
     const projectId = project.json().id as number;
     app.db
@@ -152,6 +131,12 @@ describe("re-armed review round heading (#2752)", () => {
         })
         .returning()
         .get().id;
+    const get = (id: number) => app.db.select().from(tasks).where(eq(tasks.id, id)).get();
+    return { app, make, get };
+  }
+
+  it("stores two different headings for an inconclusive review and its re-armed retry", async () => {
+    const { app, make, get } = await hermesProject("p-rearm");
     const first = make({});
     const retry = make({
       reviewRunId: "run_2",
@@ -162,7 +147,6 @@ describe("re-armed review round heading (#2752)", () => {
 
     await reconcileTasks(app);
 
-    const get = (id: number) => app.db.select().from(tasks).where(eq(tasks.id, id)).get();
     expect(get(first)?.reviewFindings).toMatch(/^## Round 1\n\n/);
     const stored = get(retry)?.reviewFindings ?? "";
     expect(stored).toContain("## Round 1\n\nfirst attempt");
@@ -175,49 +159,22 @@ describe("re-armed review round heading (#2752)", () => {
     expect(postedBodies).toContainEqual(
       expect.stringMatching(/^<!-- mullion-review-post:\d+-\d+ -->\n## Round 1 \(retry 2\)\n\n/),
     );
-    await app.close();
   });
 
   it("gives a human re-review of an approved round a distinct heading (#2776)", async () => {
-    const app = await buildApp();
-    mockPollTaskReview.mockResolvedValue({ status: "error", terminal: true, gone: false });
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-rereview", cwd: "/tmp" },
+    const { app, make, get } = await hermesProject("p-rereview");
+    const id = make({
+      title: "hermes re-reviewed",
+      reviewRunId: "run_3",
+      lastReviewVerdict: "approved",
+      inconclusiveReviewRearmCount: 0,
+      reviewFindings: "## Round 1\n\nfirst verdict",
     });
-    const projectId = project.json().id as number;
-    app.db
-      .update(projects)
-      .set({ defaultReviewAgent: "hermes" })
-      .where(eq(projects.id, projectId))
-      .run();
-    const id = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "hermes re-reviewed",
-        body: "some spec",
-        status: "reviewing",
-        reviewingAt: new Date(),
-        prNumber: 9,
-        worktreePath: "/tmp",
-        agentCommand: "codex",
-        reviewRunId: "run_3",
-        reviewRunDispatchedAt: new Date(),
-        reviewRunHeadSha: "sha1",
-        lastReviewVerdict: "approved",
-        inconclusiveReviewRearmCount: 0,
-        reviewFindings: "## Round 1\n\nfirst verdict",
-      })
-      .returning()
-      .get().id;
 
     await reconcileTasks(app);
 
-    const stored = app.db.select().from(tasks).where(eq(tasks.id, id)).get()?.reviewFindings ?? "";
+    const stored = get(id)?.reviewFindings ?? "";
     const headings = stored.split("\n").filter((l) => l.startsWith("## Round "));
     expect(headings).toEqual(["## Round 1", "## Round 1 (re-review 2)"]);
-    await app.close();
   });
 });

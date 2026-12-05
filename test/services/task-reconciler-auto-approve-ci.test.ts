@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
   mockPushDeliveryFactory,
@@ -18,6 +19,8 @@ import {
   getTask,
   createAutoApproveCandidate,
   mockPr,
+  openApp,
+  setTask,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -33,14 +36,11 @@ vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegratio
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const {
   reconcileTasks,
   DEFAULT_MAX_AUTO_RETURN_ROUNDS,
   resetUnstableRunsUnreadableWarningsForTests,
 } = await import("../../src/services/task-reconciler.js");
-const { tasks } = await import("../../src/db/schema.js");
-const { eq } = await import("drizzle-orm");
 
 const {
   mockPromoteTaskToPR,
@@ -62,7 +62,7 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
 
   describe("red required CI returns the task to the worker (#755)", () => {
     async function createRedCiCandidate(
-      app: Awaited<ReturnType<typeof buildApp>>,
+      app: TestApp,
       overrides: Parameters<typeof createAutoApproveCandidate>[1] = {},
     ) {
       const candidate = await createAutoApproveCandidate(app, {
@@ -75,11 +75,7 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
         url: "/api/sessions",
         payload: { projectId: candidate.projectId, command: "bash" },
       });
-      app.db
-        .update(tasks)
-        .set({ sessionId: workerSession.json().id })
-        .where(eq(tasks.id, candidate.taskId))
-        .run();
+      await setTask(app, candidate.taskId, { sessionId: workerSession.json().id });
       return candidate;
     }
 
@@ -103,48 +99,49 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       return [{ name, conclusion }];
     }
 
-    it("carries an approving verdict through a red-CI fix: the round is spent, the re-review is not", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app, { lastReviewVerdict: "approved" });
+    async function redCiTask(overrides: Parameters<typeof createAutoApproveCandidate>[1] = {}) {
+      const app = await openApp();
+      return { app, ...(await createRedCiCandidate(app, overrides)) };
+    }
+
+    /** An open PR whose Actions run and required check are both red. */
+    function redRequiredCheck() {
       mockGetPullRequestByNumber.mockResolvedValue(mockPr());
       mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "failure"));
       mockFetchCheckRunsForHead.mockResolvedValue(checkRun("test-node / lint-and-test", "failure"));
+    }
 
+    /** One reconcile tick, then the task's row. */
+    async function tick(app: TestApp, taskId: number) {
       await reconcileTasks(app);
+      return getTask(app, taskId);
+    }
 
-      const row = await getTask(app, taskId);
+    it("carries an approving verdict through a red-CI fix: the round is spent, the re-review is not", async () => {
+      const { app, taskId } = await redCiTask({ lastReviewVerdict: "approved" });
+      redRequiredCheck();
+
+      const row = await tick(app, taskId);
       expect(row.status).toBe("in_progress");
       expect(row.autoReturnRounds).toBe(1);
       expect(row.lastAutoReturnReason).toBe("ci");
       expect(row.approvalCarriedAt).not.toBeNull();
-
-      await app.close();
     });
 
     it("does not carry a verdict that isn't an approval through a red-CI fix", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app, {
+      const { app, taskId } = await redCiTask({
         lastReviewVerdict: "changes-requested",
       });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "failure"));
-      mockFetchCheckRunsForHead.mockResolvedValue(checkRun("test-node / lint-and-test", "failure"));
+      redRequiredCheck();
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("in_progress");
       expect(row.approvalCarriedAt).toBeNull();
-
-      await app.close();
     });
 
     it("returns the task when a REQUIRED check fails", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "failure"));
-      mockFetchCheckRunsForHead.mockResolvedValue(checkRun("test-node / lint-and-test", "failure"));
+      const { app, taskId } = await redCiTask();
+      redRequiredCheck();
 
       await reconcileTasks(app);
 
@@ -153,13 +150,10 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       expect(row.status).toBe("in_progress");
       expect(row.autoReturnRounds).toBe(1);
       expect(row.lastAutoReturnReason).toBe("ci");
-
-      await app.close();
     });
 
     it("returns the task for a red check that is NOT in the required set (this repo's own test-e2e) — a red check is work to fix", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app);
+      const { app, taskId } = await redCiTask();
       mockGetPullRequestByNumber.mockResolvedValue(mockPr());
       mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "failure"));
       mockFetchCheckRunsForHead.mockResolvedValue([
@@ -167,19 +161,14 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
         { name: "test-e2e", conclusion: "failure" },
       ]);
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("in_progress");
       expect(row.autoReturnRounds).toBe(1);
       expect(row.lastAutoReturnReason).toBe("ci");
-
-      await app.close();
     });
 
     it("returns the task for a red non-Actions check seen only through an `unstable` merge state (codecov/patch)", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app);
+      const { app, taskId } = await redCiTask();
       // Every Actions run is green, so the coarse status is not "failure":
       // only GitHub's own `unstable` says something else is not passing.
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
@@ -193,19 +182,14 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
         },
       ]);
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("in_progress");
       expect(row.autoReturnRounds).toBe(1);
       expect(row.lastAutoReturnReason).toBe("ci");
-
-      await app.close();
     });
 
     it("does not return the worker for an `unstable` red check while the Actions runs are still in progress", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app);
+      const { app, taskId } = await redCiTask();
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
       mockFetchRunsForHead.mockResolvedValue([
         {
@@ -227,13 +211,10 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.autoReturnRounds).toBe(0);
-
-      await app.close();
     });
 
     it("does not return the worker for an `unstable` red check when the Actions lookup itself failed", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app);
+      const { app, taskId } = await redCiTask();
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
       // A failed lookup degrades to "no runs" -> status null; without
       // runsAnswered that reads as idle and would push mid-run.
@@ -263,46 +244,34 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.autoReturnRounds).toBe(0);
-
-      await app.close();
     });
 
     it("still returns the worker for an `unstable` red check when Actions has no runs at all (answered, empty)", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app);
+      const { app, taskId } = await redCiTask();
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
       mockFetchRunsForHead.mockResolvedValue([]);
       mockFetchCheckRunsForHead.mockResolvedValue([
         { name: "codecov/patch", conclusion: "failure" },
       ]);
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("in_progress");
       expect(row.lastAutoReturnReason).toBe("ci");
-
-      await app.close();
     });
 
     it("leaves the task alone when the merge state is unstable but no check run is actually red (only pending)", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app);
+      const { app, taskId } = await redCiTask();
       mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unstable" }));
       mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "success"));
       mockFetchCheckRunsForHead.mockResolvedValue([{ name: "codecov/patch", conclusion: null }]);
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.autoReturnRounds).toBe(0);
-
-      await app.close();
     });
 
     it("reads the check runs exactly once on the green path — the red-CI return stands down, the approval gate reads them", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createRedCiCandidate(app);
       mockGetPullRequestByNumber.mockResolvedValue(mockPr());
       mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "success"));
@@ -317,53 +286,34 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       // runs: the workflow-run aggregate excludes a cancelled run, so only the
       // check runs say whether GitHub's merge gate will accept the head.
       expect(mockFetchCheckRunsForHead).toHaveBeenCalledTimes(1);
-
-      await app.close();
     });
 
     it("returns the task even with no review agent configured (gate 2 would otherwise never pass)", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app, {
+      const { app, taskId } = await redCiTask({
         reviewFindingsIngestedSessionId: null,
         lastReviewVerdict: null,
       });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "failure"));
-      mockFetchCheckRunsForHead.mockResolvedValue(checkRun("test-node / lint-and-test", "failure"));
+      redRequiredCheck();
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("in_progress");
       expect(row.lastAutoReturnReason).toBe("ci");
-
-      await app.close();
     });
 
     it("returns the task even when the verdict is inconclusive (gate 3 would otherwise never pass)", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app, { lastReviewVerdict: "inconclusive" });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "failure"));
-      mockFetchCheckRunsForHead.mockResolvedValue(checkRun("test-node / lint-and-test", "failure"));
+      const { app, taskId } = await redCiTask({ lastReviewVerdict: "inconclusive" });
+      redRequiredCheck();
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("in_progress");
       expect(row.lastAutoReturnReason).toBe("ci");
-
-      await app.close();
     });
 
     it("posts a cap-reached comment and stays in 'reviewing' once the round budget is spent", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app, {
+      const { app, taskId } = await redCiTask({
         autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
       });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "failure"));
-      mockFetchCheckRunsForHead.mockResolvedValue(checkRun("test-node / lint-and-test", "failure"));
+      redRequiredCheck();
 
       await reconcileTasks(app);
 
@@ -385,12 +335,10 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       // piggyback the announcement on, so it needs its own; assert it
       // actually landed.
       expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
-
-      await app.close();
     });
 
     it("neutralises #N, owner/repo#N and @user in check names on the cap-reached comment", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createRedCiCandidate(app, {
         autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
       });
@@ -407,8 +355,6 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       expect(body).not.toMatch(/#\d/);
       expect(body).not.toMatch(/@[a-zA-Z0-9_/-]/);
       expect(body).toContain("Deploy #\u200B42 / org/repo#\u200B99 by @\u200Brelease-bot");
-
-      await app.close();
     });
 
     // Note: `ciCapCommentedRounds`'s dedup ALSO covers a LATER tick, once
@@ -423,34 +369,23 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
     // round number alone) would under-post across different tasks in the
     // very same tick, which needs no elapsed time to observe.
     it("keys the cap-reached dedup per task, not globally — two different capped tasks in the same tick both get a comment", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createRedCiCandidate(app, { autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS });
       await createRedCiCandidate(app, { autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "failure"));
-      mockFetchCheckRunsForHead.mockResolvedValue(checkRun("test-node / lint-and-test", "failure"));
+      redRequiredCheck();
 
       await reconcileTasks(app);
 
       expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(2);
-
-      await app.close();
     });
 
     it("does not return the task when the project's autoApprove is off", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app, { autoApprove: false });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "failure"));
-      mockFetchCheckRunsForHead.mockResolvedValue(checkRun("test-node / lint-and-test", "failure"));
+      const { app, taskId } = await redCiTask({ autoApprove: false });
+      redRequiredCheck();
 
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await tick(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.autoReturnRounds).toBe(0);
-
-      await app.close();
     });
 
     // #1035 — a red REQUIRED title-lint check (e.g.
@@ -467,8 +402,7 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
     // but the choice of job name is configurable, so the matching list
     // is small + curated rather than a single name.
     it("self-heals a red REQUIRED title-lint check by re-deriving the PR title (no round consumed)", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app, {
+      const { app, taskId } = await redCiTask({
         // Non-conventional issue title — what the PR title currently
         // still shows, before the self-heal. `resolvePrTitle` falls
         // through this to `task.prTitle` (the conventional title the
@@ -499,8 +433,6 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       expect(row.status).toBe("reviewing");
       expect(row.autoReturnRounds).toBe(0);
       expect(row.lastAutoReturnReason).toBeNull();
-
-      await app.close();
     });
 
     // Companion direction: a red REQUIRED check that ISN'T a title-lint
@@ -510,11 +442,8 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
     // exact match) would silently swallow every required-CI failure and
     // strands the task in "reviewing" forever instead.
     it("still auto-returns the worker for a red REQUIRED check that isn't a title-lint check (#1035 regression guard)", async () => {
-      const app = await buildApp();
-      const { taskId } = await createRedCiCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(workflowRun("CI/CD", "failure"));
-      mockFetchCheckRunsForHead.mockResolvedValue(checkRun("test-node / lint-and-test", "failure"));
+      const { app, taskId } = await redCiTask();
+      redRequiredCheck();
 
       await reconcileTasks(app);
 
@@ -526,8 +455,6 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       expect(row.status).toBe("in_progress");
       expect(row.autoReturnRounds).toBe(1);
       expect(row.lastAutoReturnReason).toBe("ci");
-
-      await app.close();
     });
   });
 

@@ -15,7 +15,7 @@ import {
   fakePtyChildren,
   nodePtyMock,
   resetPtyManagerMocks,
-  waitForSpawn,
+  spawnSession,
 } from "../helpers/pty-manager-harness.js";
 
 vi.mock("node-pty", () => nodePtyMock());
@@ -45,14 +45,9 @@ describe("PtyManager", () => {
       it("bounds emitted title_change events during a rapid burst while attention/idle-detection still observes EVERY raw title change", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
+          const session = await spawnSession(manager, {
             command: "claude",
-            cols: 80,
-            rows: 24,
           });
-          await waitForSpawn(session);
 
           // Realistic TUI spinner/timer churn: 20 title rewrites, 50ms apart
           // (~1s total), alternating a "working" and an idle title so every
@@ -108,14 +103,9 @@ describe("PtyManager", () => {
       it("forces an eventual title_change event at the 15s ceiling under CONTINUOUS 1Hz title churn that never lets the 3s trailing debounce elapse on its own", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
+          const session = await spawnSession(manager, {
             command: "claude",
-            cols: 80,
-            rows: 24,
           });
-          await waitForSpawn(session);
 
           // Simulates production's measured ~1 title_change/sec for an
           // actively-working agent: a title change every 1s, well inside
@@ -161,14 +151,9 @@ describe("PtyManager", () => {
       it("flushes a still-pending debounced title_change event on kill() rather than dropping it", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
+          const session = await spawnSession(manager, {
             command: "claude",
-            cols: 80,
-            rows: 24,
           });
-          await waitForSpawn(session);
 
           fakePtyChildren[0].emitData("\x1b]2;Ready\x07");
           expect(session.getEvents().filter((e) => e.kind === "title_change")).toHaveLength(0);
@@ -186,14 +171,9 @@ describe("PtyManager", () => {
       it("also flushes a still-pending debounced title_change event when the pty process exits on its own (crash/natural exit, not Session.kill()) — Hermes review, PR #593", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
+          const session = await spawnSession(manager, {
             command: "claude",
-            cols: 80,
-            rows: 24,
           });
-          await waitForSpawn(session);
 
           fakePtyChildren[0].emitData("\x1b]2;Done\x07");
           expect(session.getEvents().filter((e) => e.kind === "title_change")).toHaveLength(0);

@@ -1,39 +1,31 @@
 import { describe, it, expect, vi } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
+import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
-  fakeInfo,
   getTask,
   createSessionAndTaskWithReviewAgent,
   mockFinishedSessionIds,
+  openApp,
+  setTask,
+  mockSessionInfo,
 } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
+vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
+vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
+vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
+vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
+vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
+vi.mock("../../src/services/host-git.js", (io) => h.mockHostGitFactory(io));
+vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
+vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
+vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
+vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 const gitRefsMocks = vi.hoisted(() => ({
   resolveCommitSha: vi.fn(),
   isAncestorOf: vi.fn(),
@@ -52,10 +44,9 @@ vi.mock("../../src/services/git-refs.js", async (importOriginal) => {
   };
 });
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks, resetDraftPrRetryBackoff } =
   await import("../../src/services/task-reconciler.js");
-const { tasks, sessions } = await import("../../src/db/schema.js");
+const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.js");
 
@@ -74,7 +65,22 @@ describe("reconcileTasks — CI-gated review spawn", () => {
     // above (not shared scope) — same "only the given ids are finished"
     // reasoning.
 
-    async function claimWithPR(app: Awaited<ReturnType<typeof buildApp>>) {
+    // One Actions run on the PR head.
+    const ciRun = (status: string, conclusion: string | null) => ({
+      name: "CI",
+      status,
+      conclusion,
+      htmlUrl: "https://x/1",
+      headSha: "sha1",
+    });
+    const setCiWait = (app: TestApp, reviewCiWaitMinutes: number) =>
+      app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { taskMaster: { reviewCiWaitMinutes } },
+      });
+
+    async function claimWithPR(app: TestApp) {
       // "in_progress", not "claimed" — see claimIntoReviewing's own comment
       // above (task-claim queueing, rate-limit-storm fix removed the
       // claimed -> reviewing edge this helper relies on to reach "reviewing").
@@ -83,7 +89,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         "in_progress",
         "codex",
       );
-      app.db.update(tasks).set({ prNumber: 9 }).where(eq(tasks.id, taskId)).run();
+      await setTask(app, taskId, { prNumber: 9 });
       // Targeted, not a blanket "every session is finished" mock (matching
       // mockFinishedSessionIds' own reasoning above): once a review session
       // spawns, a blanket mock would make IT look "finished" too on the
@@ -104,6 +110,11 @@ describe("reconcileTasks — CI-gated review spawn", () => {
       return { taskId, workerSessionId };
     }
 
+    async function openAndClaimWithPR() {
+      const app = await openApp();
+      return { app, ...(await claimWithPR(app)) };
+    }
+
     // Hermes review, PR #742 — a null status (no runs) waits exactly like
     // "in_progress" rather than spawning immediately. `openDraftPRForTask`
     // and this pass run in the SAME reconcile tick as the → reviewing
@@ -114,8 +125,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
     // immediately on that null would reproduce the exact #213782 incident
     // this whole change exists to prevent.
     it("waits when CI resolves to null (no runs yet) and before the deadline, then spawns once it's terminal on a later tick", async () => {
-      const app = await buildApp();
-      const { taskId } = await claimWithPR(app);
+      const { app, taskId } = await openAndClaimWithPR();
       mockFetchRunsForHead.mockResolvedValueOnce([]);
 
       await reconcileTasks(app);
@@ -125,32 +135,17 @@ describe("reconcileTasks — CI-gated review spawn", () => {
       expect(row.reviewSessionId).toBeNull();
       expect(row.reviewSpawnClaimedAt).toBeNull();
 
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "success")]);
       await reconcileTasks(app);
 
       row = await getTask(app, taskId);
       expect(row.reviewSessionId).not.toBeNull();
-
-      await app.close();
     });
 
     it("holds a session review while the worktree is ahead, then spawns once the pull request carries the tip", async () => {
-      const app = await buildApp();
-      const { taskId } = await claimWithPR(app);
+      const { app, taskId } = await openAndClaimWithPR();
       const branch = "mullion/task-spawn-held";
-      app.db
-        .update(tasks)
-        .set({ branchName: branch, worktreePath: "/tmp/spawn-held" })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, { branchName: branch, worktreePath: "/tmp/spawn-held" });
       gitRefsMocks.resolveCommitSha.mockImplementation(((_cwd: string, ref: string) =>
         Promise.resolve(ref === `refs/heads/${branch}` ? "tip-spawn" : null)) as never);
       gitRefsMocks.isAncestorOf.mockResolvedValue(true);
@@ -159,15 +154,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         reason: "dirty-tree",
         detail: "uncommitted changes",
       });
-      mockFetchRunsForHead.mockResolvedValue([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      mockFetchRunsForHead.mockResolvedValue([ciRun("completed", "success")]);
 
       await reconcileTasks(app);
 
@@ -186,17 +173,12 @@ describe("reconcileTasks — CI-gated review spawn", () => {
       gitRefsMocks.resolveCommitSha.mockImplementation(gitRefsMocks.real.resolveCommitSha as never);
       gitRefsMocks.isAncestorOf.mockImplementation(gitRefsMocks.real.isAncestorOf as never);
       mockOpenDraftPRForTask.mockReset();
-      await app.close();
     });
 
     it("spawns anyway once reviewCiWaitMinutes is exceeded, even while CI still resolves to null (no runs)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       try {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { reviewCiWaitMinutes: 0 } },
-        });
+        await setCiWait(app, 0);
         const { taskId } = await claimWithPR(app);
         mockFetchRunsForHead.mockResolvedValueOnce([]);
 
@@ -206,35 +188,19 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         expect(row.status).toBe("reviewing");
         expect(row.reviewSessionId).not.toBeNull();
       } finally {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { reviewCiWaitMinutes: -1 } },
-        });
-        await app.close();
+        await setCiWait(app, -1);
       }
     });
 
     it("spawns in the same tick as the transition once CI is already terminal (failure)", async () => {
-      const app = await buildApp();
-      const { taskId } = await claimWithPR(app);
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "failure",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      const { app, taskId } = await openAndClaimWithPR();
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "failure")]);
 
       await reconcileTasks(app);
 
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).not.toBeNull();
-
-      await app.close();
     });
 
     // A dirty PR is no longer spawned for after the wait deadline: it goes to
@@ -249,8 +215,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
     // this fresh attempt's real output. `spawnReviewAgentNow` now unlinks it
     // before the fresh agent even starts, closing that window entirely.
     it("unlinks a stale round-N findings file at spawn time, before the fresh review agent writes anything", async () => {
-      const app = await buildApp();
-      const { taskId } = await claimWithPR(app);
+      const { app, taskId } = await openAndClaimWithPR();
       const sessionsDir = path.dirname(app.pty.hookSocketPath);
       const findingsPath = taskReviewFindingsPath(sessionsDir, taskId, 0);
       fs.mkdirSync(path.dirname(findingsPath), { recursive: true });
@@ -261,15 +226,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
           summary: "STALE — left over from a prior attempt at this same round.",
         }),
       );
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "success")]);
 
       await reconcileTasks(app);
 
@@ -277,16 +234,11 @@ describe("reconcileTasks — CI-gated review spawn", () => {
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).not.toBeNull();
       expect(fs.existsSync(findingsPath)).toBe(false);
-
-      await app.close();
     });
 
     it("waits while CI is in_progress and before the deadline, then spawns once it's terminal on a later tick", async () => {
-      const app = await buildApp();
-      const { taskId, workerSessionId } = await claimWithPR(app);
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        { name: "CI", status: "queued", conclusion: null, htmlUrl: "https://x/1", headSha: "sha1" },
-      ]);
+      const { app, taskId, workerSessionId } = await openAndClaimWithPR();
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("queued", null)]);
 
       await reconcileTasks(app);
 
@@ -295,15 +247,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
       expect(row.reviewSessionId).toBeNull();
       expect(row.reviewSpawnClaimedAt).toBeNull(); // never claimed — nothing to wait for is not the same as failed
 
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "success")]);
       await reconcileTasks(app);
 
       row = await getTask(app, taskId);
@@ -311,28 +255,14 @@ describe("reconcileTasks — CI-gated review spawn", () => {
       // The worker session itself is untouched by any of this — only the
       // review AGENT'S spawn was gated, not the worker's own completion.
       expect(row.sessionId).toBe(workerSessionId);
-
-      await app.close();
     });
 
     it("spawns anyway once reviewCiWaitMinutes is exceeded, even while CI is still in_progress", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       try {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { reviewCiWaitMinutes: 0 } },
-        });
+        await setCiWait(app, 0);
         const { taskId } = await claimWithPR(app);
-        mockFetchRunsForHead.mockResolvedValueOnce([
-          {
-            name: "CI",
-            status: "queued",
-            conclusion: null,
-            htmlUrl: "https://x/1",
-            headSha: "sha1",
-          },
-        ]);
+        mockFetchRunsForHead.mockResolvedValueOnce([ciRun("queued", null)]);
 
         await reconcileTasks(app);
 
@@ -342,12 +272,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         // `>= 0`, so the deadline is already past on the very first check.
         expect(row.reviewSessionId).not.toBeNull();
       } finally {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { reviewCiWaitMinutes: -1 } },
-        });
-        await app.close();
+        await setCiWait(app, -1);
       }
     });
 
@@ -358,8 +283,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
     // just-pushed window, is indistinguishable from "will succeed next
     // tick," and spawning immediately would reintroduce the #213782 gap.
     it("waits when the CI lookup itself throws and before the deadline, then spawns once it succeeds on a later tick", async () => {
-      const app = await buildApp();
-      const { taskId } = await claimWithPR(app);
+      const { app, taskId } = await openAndClaimWithPR();
       mockFetchRunsForHead.mockRejectedValueOnce(new Error("GitHub is down"));
       const warnSpy = vi.spyOn(app.log, "warn");
 
@@ -374,31 +298,17 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         expect.stringContaining("CI lookup for review spawn failed — waiting to retry"),
       );
 
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "success")]);
       await reconcileTasks(app);
 
       row = await getTask(app, taskId);
       expect(row.reviewSessionId).not.toBeNull();
-
-      await app.close();
     });
 
     it("spawns without CI context once a persistently throwing CI lookup passes the wait deadline", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       try {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { reviewCiWaitMinutes: 0 } },
-        });
+        await setCiWait(app, 0);
         const { taskId } = await claimWithPR(app);
         mockFetchRunsForHead.mockRejectedValueOnce(new Error("GitHub is down"));
         const warnSpy = vi.spyOn(app.log, "warn");
@@ -413,12 +323,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
           expect.stringContaining("still failing past the wait deadline"),
         );
       } finally {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { reviewCiWaitMinutes: -1 } },
-        });
-        await app.close();
+        await setCiWait(app, -1);
       }
     });
 
@@ -431,23 +336,14 @@ describe("reconcileTasks — CI-gated review spawn", () => {
     // AND reviewSessionId/reviewSpawnClaimedAt IS NULL) must refuse rather
     // than spawn a reviewer for a task that's already moved on.
     it("refuses to spawn when a concurrent reject flips the task away from reviewing mid-CI-lookup", async () => {
-      const app = await buildApp();
-      const { taskId } = await claimWithPR(app);
+      const { app, taskId } = await openAndClaimWithPR();
       mockFetchRunsForHead.mockImplementationOnce(async () => {
         // Simulates a human's Reject landing on this exact task WHILE this
         // lookup is in flight — the same write routes/tasks.ts's own
         // reject handler makes, just fired synchronously here instead of
         // via a real concurrent request.
-        app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, taskId)).run();
-        return [
-          {
-            name: "CI",
-            status: "completed",
-            conclusion: "success",
-            htmlUrl: "https://x/1",
-            headSha: "sha1",
-          },
-        ];
+        await setTask(app, taskId, { status: "in_progress" });
+        return [ciRun("completed", "success")];
       });
 
       await reconcileTasks(app);
@@ -455,16 +351,12 @@ describe("reconcileTasks — CI-gated review spawn", () => {
       const row = await getTask(app, taskId);
       expect(row.status).toBe("in_progress"); // the concurrent reject wins
       expect(row.reviewSessionId).toBeNull(); // no reviewer spawned for it
-
-      await app.close();
     });
 
     it("clears the spawn claim on a failed spawn so the next tick retries, rather than leaving the task with no reviewer forever", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTaskWithReviewAgent(app, "in_progress", "codex");
-      vi.spyOn(app.pty, "get").mockReturnValue({
-        toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }),
-      } as never);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       // Scope the one-time failure to this test's project id and delegate
       // every other call to the real implementation.
       const projectId = (await getTask(app, taskId)).projectId;
@@ -491,8 +383,6 @@ describe("reconcileTasks — CI-gated review spawn", () => {
 
       row = await getTask(app, taskId);
       expect(row.reviewSessionId).not.toBeNull();
-
-      await app.close();
     });
 
     // Regression guard — spawning a review agent used to be gated on
@@ -502,18 +392,10 @@ describe("reconcileTasks — CI-gated review spawn", () => {
     // explicitly, same posture as retryStrandedDraftPRs' own "does not
     // retry while Task Master is disabled" test above.
     it("does not spawn a review agent while Task Master is disabled, even for a task already in 'reviewing'", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       try {
         const { taskId } = await claimWithPR(app);
-        mockFetchRunsForHead.mockResolvedValueOnce([
-          {
-            name: "CI",
-            status: "queued",
-            conclusion: null,
-            htmlUrl: "https://x/1",
-            headSha: "sha1",
-          },
-        ]);
+        mockFetchRunsForHead.mockResolvedValueOnce([ciRun("queued", null)]);
         await reconcileTasks(app); // -> reviewing; CI still in_progress, so nothing spawns yet either way
 
         let row = await getTask(app, taskId);
@@ -540,7 +422,6 @@ describe("reconcileTasks — CI-gated review spawn", () => {
           url: "/api/settings",
           payload: { taskMaster: { enabled: "inherit" } },
         });
-        await app.close();
       }
     });
 
@@ -553,17 +434,8 @@ describe("reconcileTasks — CI-gated review spawn", () => {
     // discard (kill) the now-orphaned session rather than recording it onto
     // a task that has moved on.
     it("kills the orphaned session when the task leaves 'reviewing' while its review agent is still spawning", async () => {
-      const app = await buildApp();
-      const { taskId } = await claimWithPR(app);
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      const { app, taskId } = await openAndClaimWithPR();
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "success")]);
       const terminateSpy = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
 
       const projectId = (await getTask(app, taskId)).projectId;
@@ -575,7 +447,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
           // this spawn's own I/O is in flight — the same write
           // routes/tasks.ts's own reject handler makes, just fired
           // synchronously here instead of via a real concurrent request.
-          app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, taskId)).run();
+          await setTask(app, taskId, { status: "in_progress" });
         }
         return actualCreateSessionRecord(a, opts);
       });
@@ -595,8 +467,6 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         .where(eq(sessions.id, Number(terminateSpy.mock.calls[0]?.[0])))
         .all();
       expect(orphanedSession?.status).toBe("killed");
-
-      await app.close();
     });
 
     // Regression guard for the gap the `changes === 0` branch above doesn't
@@ -606,17 +476,8 @@ describe("reconcileTasks — CI-gated review spawn", () => {
     // `result` was scoped inside the `try`, unreachable from there, so the
     // already-spawned session was never killed (Hermes review, PR #742).
     it("kills the orphaned session when a later step throws after createSessionRecord already succeeded", async () => {
-      const app = await buildApp();
-      const { taskId } = await claimWithPR(app);
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      const { app, taskId } = await openAndClaimWithPR();
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "success")]);
       const terminateSpy = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
 
       const taskAgentResolveModule = await import("../../src/services/task-agent-resolve.js");
@@ -642,7 +503,6 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         expect(orphanedSession?.status).toBe("killed");
       } finally {
         resolveSeedDeliveredSpy.mockRestore();
-        await app.close();
       }
     });
 
@@ -651,11 +511,8 @@ describe("reconcileTasks — CI-gated review spawn", () => {
     // reviewSpawnClaimedAt in that case, so without a staleness reclaim the
     // task would lose its reviewer forever.
     it("reclaims a review-spawn claim abandoned by a crashed prior attempt once it's stale", async () => {
-      const app = await buildApp();
-      const { taskId } = await claimWithPR(app);
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        { name: "CI", status: "queued", conclusion: null, htmlUrl: "https://x/1", headSha: "sha1" },
-      ]);
+      const { app, taskId } = await openAndClaimWithPR();
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("queued", null)]);
       // -> reviewing; CI still in_progress, so this tick never claims —
       // reviewSpawnClaimedAt starts genuinely null, not just unset.
       await reconcileTasks(app);
@@ -663,60 +520,29 @@ describe("reconcileTasks — CI-gated review spawn", () => {
 
       // Simulates a prior attempt's process dying right after claiming the
       // slot but before spawning or clearing it.
-      app.db
-        .update(tasks)
-        .set({ reviewSpawnClaimedAt: new Date(Date.now() - 11 * 60_000) })
-        .where(eq(tasks.id, taskId))
-        .run();
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      await setTask(app, taskId, { reviewSpawnClaimedAt: new Date(Date.now() - 11 * 60_000) });
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "success")]);
 
       await reconcileTasks(app);
 
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).not.toBeNull();
-
-      await app.close();
     });
 
     it("does not reclaim a review-spawn claim that's still within the staleness window", async () => {
-      const app = await buildApp();
-      const { taskId } = await claimWithPR(app);
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        { name: "CI", status: "queued", conclusion: null, htmlUrl: "https://x/1", headSha: "sha1" },
-      ]);
+      const { app, taskId } = await openAndClaimWithPR();
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("queued", null)]);
       await reconcileTasks(app); // -> reviewing, waits on CI, never claimed
 
-      app.db
-        .update(tasks)
-        .set({ reviewSpawnClaimedAt: new Date(Date.now() - 60_000) })
-        .where(eq(tasks.id, taskId))
-        .run();
-      mockFetchRunsForHead.mockResolvedValueOnce([
-        {
-          name: "CI",
-          status: "completed",
-          conclusion: "success",
-          htmlUrl: "https://x/1",
-          headSha: "sha1",
-        },
-      ]);
+      await setTask(app, taskId, { reviewSpawnClaimedAt: new Date(Date.now() - 60_000) });
+      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "success")]);
 
       await reconcileTasks(app);
 
       const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).toBeNull();
-
-      await app.close();
     });
   });
 });

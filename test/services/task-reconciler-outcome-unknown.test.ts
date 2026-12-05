@@ -5,7 +5,8 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { EventEmitter } from "node:events";
+import * as h from "../helpers/task-reconciler-harness.js";
+import { mockPr } from "../helpers/task-reconciler-harness.js";
 
 const { mockResolveRepoRef, mockResolveGitHubToken, mockGetPullRequestByNumber, mockResume } =
   vi.hoisted(() => ({
@@ -31,30 +32,8 @@ vi.mock("../../src/services/git-worktree.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resumeTaskWorktree: mockResume,
 }));
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
@@ -82,20 +61,7 @@ describe("auto-rebase spawn with an unknown outcome (#2637)", () => {
   async function setup(name: string) {
     mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
     mockResolveGitHubToken.mockResolvedValue("tok");
-    mockGetPullRequestByNumber.mockResolvedValue({
-      number: 9,
-      htmlUrl: "https://github.com/o/r/pull/9",
-      nodeId: "PR_node9",
-      draft: false,
-      headSha: "sha-head",
-      headRef: "mullion/task-x",
-      baseRef: "main",
-      title: "feat: do the thing",
-      state: "open",
-      merged: false,
-      mergeable: true,
-      mergeableState: "dirty",
-    });
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
     mockResume.mockResolvedValue({
       path: "/tmp/.mullion-worktrees/mullion-task-x",
       branch: "mullion/task-x",

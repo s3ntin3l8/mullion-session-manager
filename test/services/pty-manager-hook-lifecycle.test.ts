@@ -15,6 +15,8 @@ import {
   fakePtyChildren,
   nodePtyMock,
   resetPtyManagerMocks,
+  sessionOpts,
+  spawnSession,
   waitForSpawn,
 } from "../helpers/pty-manager-harness.js";
 import type { Session } from "../../src/services/pty-manager.js";
@@ -43,20 +45,12 @@ describe("PtyManager", () => {
 
   describe("emitHookEvent (issue #176)", () => {
     it("PtyManager.sweepStaleErrors: only local sessions past the TTL, returns cleared ids", async () => {
-      const stale = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      const fresh = manager.getOrCreate({
-        id: "2",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const stale = manager.getOrCreate(sessionOpts());
+      const fresh = manager.getOrCreate(
+        sessionOpts({
+          id: "2",
+        }),
+      );
       await waitForSpawn(stale);
       await waitForSpawn(fresh);
 
@@ -80,20 +74,12 @@ describe("PtyManager", () => {
     });
 
     it("PtyManager.sweepStaleStates: calls clearStaleBlockedIfOlderThan on each session, returns ids of stale sessions", async () => {
-      const stale = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      const fresh = manager.getOrCreate({
-        id: "2",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      const stale = manager.getOrCreate(sessionOpts());
+      const fresh = manager.getOrCreate(
+        sessionOpts({
+          id: "2",
+        }),
+      );
       await waitForSpawn(stale);
       await waitForSpawn(fresh);
 
@@ -117,14 +103,7 @@ describe("PtyManager", () => {
     });
 
     it("PtyManager.sweepStaleStates: applies busyMaxAgeMs (not blockedMaxAgeMs) to compact/subagent latches (issue #320 follow-up)", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -147,14 +126,9 @@ describe("PtyManager", () => {
     });
 
     it("compact: tracks compactState across a started/finished pair", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       expect(session.toInfo().compactState).toBe("idle");
 
       session.emitHookEvent({ kind: "compact", state: "started", trigger: "auto" });
@@ -165,14 +139,9 @@ describe("PtyManager", () => {
     });
 
     it("subagent: increments/decrements subagentCount, clamped at zero", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       expect(session.toInfo().subagentCount).toBe(0);
 
       session.emitHookEvent({ kind: "subagent", state: "started", agentType: "Explore" });
@@ -192,14 +161,9 @@ describe("PtyManager", () => {
 
     describe("subagent registry (Phase 5, Track A)", () => {
       it("with an agentId: creates, then closes, a named entry additive to subagentCount", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
+        const session = await spawnSession(manager, {
           command: "claude",
-          cols: 80,
-          rows: 24,
         });
-        await waitForSpawn(session);
 
         session.emitHookEvent({
           kind: "subagent",
@@ -232,14 +196,9 @@ describe("PtyManager", () => {
       });
 
       it("without an agentId: subagentCount still moves, but no entry is created (OpenCode's case)", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
+        const session = await spawnSession(manager, {
           command: "opencode",
-          cols: 80,
-          rows: 24,
         });
-        await waitForSpawn(session);
 
         session.emitHookEvent({ kind: "subagent", state: "started" });
         expect(session.toInfo().subagentCount).toBe(1);
@@ -247,28 +206,18 @@ describe("PtyManager", () => {
       });
 
       it("a finish for an agentId never seen (e.g. crossed a restart) is a no-op on the registry", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
+        const session = await spawnSession(manager, {
           command: "claude",
-          cols: 80,
-          rows: 24,
         });
-        await waitForSpawn(session);
 
         session.emitHookEvent({ kind: "subagent", state: "finished", agentId: "never-started" });
         expect(session.toInfo().subagents).toEqual([]);
       });
 
       it("file_change/tool_failure with a matching agentId attribute to that subagent's counters", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
+        const session = await spawnSession(manager, {
           command: "claude",
-          cols: 80,
-          rows: 24,
         });
-        await waitForSpawn(session);
 
         session.emitHookEvent({
           kind: "subagent",
@@ -308,14 +257,9 @@ describe("PtyManager", () => {
       });
 
       it("file_change/tool_failure with an unmatched agentId are a no-op on the registry (no phantom entry)", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
+        const session = await spawnSession(manager, {
           command: "claude",
-          cols: 80,
-          rows: 24,
         });
-        await waitForSpawn(session);
 
         session.emitHookEvent({
           kind: "file_change",
@@ -330,14 +274,9 @@ describe("PtyManager", () => {
       it("stale-clearing subagentCount also marks any still-open registry entries finished, with no summary", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
+          const session = await spawnSession(manager, {
             command: "claude",
-            cols: 80,
-            rows: 24,
           });
-          await waitForSpawn(session);
 
           const now = Date.now();
           session.emitHookEvent({
@@ -357,14 +296,9 @@ describe("PtyManager", () => {
       });
 
       it("evicts exactly the 11 oldest FINISHED entries once the tracked-subagent cap is exceeded, never a still-running one", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
+        const session = await spawnSession(manager, {
           command: "claude",
-          cols: 80,
-          rows: 24,
         });
-        await waitForSpawn(session);
 
         // One still-running entry that must survive the cap.
         session.emitHookEvent({
@@ -399,14 +333,9 @@ describe("PtyManager", () => {
       });
 
       it("a duplicate/retried start for an already-tracked agentId is a no-op (doesn't reset counters or startedAt)", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
+        const session = await spawnSession(manager, {
           command: "claude",
-          cols: 80,
-          rows: 24,
         });
-        await waitForSpawn(session);
 
         session.emitHookEvent({
           kind: "subagent",
@@ -446,14 +375,9 @@ describe("PtyManager", () => {
         // they disagree.
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = manager.getOrCreate({
-            id: "1",
-            cwd: "/tmp",
+          const session = await spawnSession(manager, {
             command: "claude",
-            cols: 80,
-            rows: 24,
           });
-          await waitForSpawn(session);
 
           const now = Date.now();
           // A real subagent starts and is genuinely still running.
@@ -488,14 +412,9 @@ describe("PtyManager", () => {
     });
 
     it("elicitation: sets elicitationState to pending, flips attention, and clears on finish", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       expect(session.toInfo().attention).toBe(false);
 
       session.emitHookEvent({ kind: "elicitation", state: "started", server: "my-mcp" });
@@ -525,14 +444,9 @@ describe("PtyManager", () => {
     });
 
     it("permission_resolved: clears permissionState and a confirmed permissionRequest attention signal", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "claude",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "rm -rf /tmp/x" });
       // Confirm it first — this test is specifically about clearing an
       // already-CONFIRMED flag (see the next test for the "still pending,
@@ -547,14 +461,9 @@ describe("PtyManager", () => {
     });
 
     it("settle-window fix: permission_resolved arriving BEFORE the settle window elapses cancels the still-pending deferred emit with ZERO events — the 537-of-538 auto-approved-opencode-permission case", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
+      const session = await spawnSession(manager, {
         command: "opencode",
-        cols: 80,
-        rows: 24,
       });
-      await waitForSpawn(session);
       const eventsBefore = session.getEvents().length;
 
       session.emitHookEvent({
@@ -603,25 +512,12 @@ describe("PtyManager", () => {
         fakePtyChildren[0].kill();
         // Force the respawn so the spawn()-reset clearDeferred path is also
         // exercised (the kill's onExit already ran its own clearDeferred).
-        manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
+        manager.getOrCreate(sessionOpts());
         await waitForSpawn(session);
       }
 
       it("settle-window cancel on exit/respawn: a pending permissionRequest deferred emit is dropped with ZERO events", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         const eventsBefore = session.getEvents().length;
         vi.useFakeTimers({ toFake: ["Date"] });
@@ -656,14 +552,7 @@ describe("PtyManager", () => {
       });
 
       it("settle-window cancel on exit/respawn: a pending agentIdle deferred emit is dropped with ZERO events", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         const eventsBefore = session.getEvents().length;
         vi.useFakeTimers({ toFake: ["Date"] });
@@ -691,14 +580,7 @@ describe("PtyManager", () => {
       });
 
       it("settle-window cancel on exit/respawn: a pending toolFailure deferred ping is dropped (the immediate tool_failure row still fires)", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         const eventsBefore = session.getEvents().length;
         vi.useFakeTimers({ toFake: ["Date"] });
@@ -729,14 +611,7 @@ describe("PtyManager", () => {
       });
 
       it("settle-window cancel on exit/respawn: a pending apiError deferred ping is dropped (the immediate stop_failure row still fires)", async () => {
-        const session = manager.getOrCreate({
-          id: "1",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-        });
-        await waitForSpawn(session);
+        const session = await spawnSession(manager);
 
         const eventsBefore = session.getEvents().length;
         vi.useFakeTimers({ toFake: ["Date"] });

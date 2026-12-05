@@ -13,9 +13,11 @@ import path from "node:path";
 import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type { buildApp } from "../../src/app.js";
+import type { tasks as TasksTable } from "../../src/db/schema.js";
 import { repoRefMocks } from "./pr-review-defaults.js";
 
 export type TestApp = Awaited<ReturnType<typeof buildApp>>;
+type TaskInsert = typeof TasksTable.$inferInsert;
 
 // Switch for fetchRunsForHeadChecked: true makes the Actions-runs lookup
 // report ok:false (GitHub did not answer), the one state the real function
@@ -299,7 +301,12 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
   const originalCodexHome = process.env.CODEX_HOME;
   const originalHome = process.env.HOME;
 
-  beforeAll(() => {
+  beforeAll(async () => {
+    // openApp() imports src/app.js lazily; load it here so the first test
+    // does not pay the whole app's import inside its own timeout — the
+    // suites used to import it at top level, where no timeout applied, so
+    // this hook gets a generous one of its own.
+    await import("../../src/app.js");
     fs.rmSync(tmpDb, { force: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_BUDGET_MINUTES = "120";
@@ -308,7 +315,7 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
     process.env.CODEX_HOME = codexHome;
     fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-reconciler-fake-home-"));
     process.env.HOME = fakeHome;
-  });
+  }, 120_000);
 
   afterAll(async () => {
     const { closeDb } = await import("../../src/db/client.js");
@@ -394,9 +401,52 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
     reconcilerMocks.mockNotifyTaskNeedsAttention.mockReset();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Close what openApp() opened BEFORE restoring the spies: the close used
+    // to be the test body's last statement, so it ran with them in place.
+    await closeOpenApps();
     vi.restoreAllMocks();
   });
+}
+
+const openApps: TestApp[] = [];
+
+/**
+ * buildApp(), closed by closeOpenApps() — which setupReconcilerTestLifecycle
+ * runs after every test — instead of by an `await app.close()` at the end of
+ * each test body (#3734). A suite without the lifecycle calls
+ * `afterEach(closeOpenApps)` itself.
+ */
+export async function openApp(): Promise<TestApp> {
+  const { buildApp } = await import("../../src/app.js");
+  const app = await buildApp();
+  openApps.push(app);
+  return app;
+}
+
+export async function closeOpenApps(): Promise<void> {
+  await Promise.all(openApps.splice(0).map((app) => app.close()));
+}
+
+/** `app.db.update(tasks).set(values).where(eq(tasks.id, taskId)).run()`. */
+export async function setTask(app: TestApp, taskId: number, values: Partial<TaskInsert>) {
+  const { tasks } = await import("../../src/db/schema.js");
+  const { eq } = await import("drizzle-orm");
+  app.db.update(tasks).set(values).where(eq(tasks.id, taskId)).run();
+}
+
+/**
+ * Every `app.pty.get(id)` returns a session whose toInfo() is
+ * fakeInfo(overrides). Pass a function to compute the overrides on each
+ * call, e.g. `() => ({ lastTurnEndedAt: Date.now() })`.
+ */
+export function mockSessionInfo(
+  app: TestApp,
+  overrides: Partial<Record<string, unknown>> | (() => Partial<Record<string, unknown>>) = {},
+) {
+  return vi.spyOn(app.pty, "get").mockReturnValue({
+    toInfo: () => fakeInfo(typeof overrides === "function" ? overrides() : overrides),
+  } as never);
 }
 
 /**

@@ -14,6 +14,7 @@ import {
   destroyPtyManagerFixture,
   nodePtyMock,
   resetPtyManagerMocks,
+  spawnSession,
   waitForSpawn,
 } from "../helpers/pty-manager-harness.js";
 import { spawn as spawnChildProcess } from "node:child_process";
@@ -63,14 +64,7 @@ describe("PtyManager", () => {
     });
 
     it("injects MULLION_HOOK_SOCKET/MULLION_HOOK_TOKEN, MULLION_SOCKET_PATH, and MULLION_SESSION_ID into the master bootstrap env", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       expect(vi.mocked(spawnChildProcess)).toHaveBeenCalledWith(
         "systemd-run",
@@ -89,27 +83,13 @@ describe("PtyManager", () => {
     });
 
     it("resolveToken() resolves a live session's token to its id", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       expect(manager.resolveToken(session.hookToken)).toBe("1");
     });
 
     it("resolveToken() returns undefined for an unknown/forged token", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       expect(manager.resolveToken("not-a-real-token")).toBeUndefined();
       // Same length as a real token but wrong content — exercises the
@@ -118,14 +98,7 @@ describe("PtyManager", () => {
     });
 
     it("resolveToken() no longer resolves a token once its session is killed", async () => {
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
       const token = session.hookToken;
 
       manager.kill("1");
@@ -134,25 +107,11 @@ describe("PtyManager", () => {
     });
 
     it("a respawned session (after kill/detach) keeps the SAME token — kill() only detaches, the dtach master + its already-baked-in env survive", async () => {
-      const first = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(first);
+      const first = await spawnSession(manager);
       const oldToken = first.hookToken;
 
       manager.kill("1");
-      const second = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(second);
+      const second = await spawnSession(manager);
 
       // Issue: worktree/branch detection — the surviving dtach master's
       // agent process still holds `oldToken` in its env; if a reattach
@@ -163,14 +122,7 @@ describe("PtyManager", () => {
     });
 
     it("persists the token to <id>.token under sessionsDir, and a brand-new PtyManager pointed at the same directory adopts it (simulates a Mullion process restart)", async () => {
-      const first = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(first);
+      const first = await spawnSession(manager);
 
       const tokenFile = path.join(sessionsDir, "1.token");
       expect(fs.readFileSync(tokenFile, "utf8").trim()).toBe(first.hookToken);
@@ -179,14 +131,7 @@ describe("PtyManager", () => {
       // same on-disk sessionsDir — exactly what happens across a restart,
       // since dtach masters and their env are outside this process.
       const restarted = new PtyManager({ sessionsDir });
-      const reattached = restarted.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(reattached);
+      const reattached = await spawnSession(restarted);
 
       expect(reattached.hookToken).toBe(first.hookToken);
       expect(restarted.resolveToken(first.hookToken)).toBe("1");
@@ -198,14 +143,7 @@ describe("PtyManager", () => {
       const tokenFile = path.join(sessionsDir, "1.token");
       fs.writeFileSync(tokenFile, "not-a-valid-hex-token");
 
-      const session = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(session);
+      const session = await spawnSession(manager);
 
       expect(session.hookToken).not.toBe("not-a-valid-hex-token");
       expect(session.hookToken).toMatch(/^[0-9a-f]{48}$/);
@@ -214,14 +152,7 @@ describe("PtyManager", () => {
     });
 
     it("terminate() deletes the persisted token file, so a future spawn for the same id gets a fresh token", async () => {
-      const first = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(first);
+      const first = await spawnSession(manager);
       const oldToken = first.hookToken;
       const tokenFile = path.join(sessionsDir, "1.token");
       expect(fs.existsSync(tokenFile)).toBe(true);
@@ -229,14 +160,7 @@ describe("PtyManager", () => {
       await manager.terminate("1");
       expect(fs.existsSync(tokenFile)).toBe(false);
 
-      const second = manager.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      await waitForSpawn(second);
+      const second = await spawnSession(manager);
 
       expect(second.hookToken).not.toBe(oldToken);
       expect(manager.resolveToken(oldToken)).toBeUndefined();

@@ -1,10 +1,14 @@
 // attemptAutoRebase holds while another worker round or a review post is in
 // flight in the task's worktree, bounded by REBASE_HOLD_MAX_MS.
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach, beforeEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { EventEmitter } from "node:events";
+import {
+  closeOpenApps,
+  mockChildProcessFactory,
+  mockNodePtyFactory,
+  mockPr,
+  openApp,
+  type TestApp,
+} from "../helpers/task-reconciler-harness.js";
 
 const { mockResolveRepoRef, mockResolveGitHubToken, mockGetPullRequestByNumber, mockResume } =
   vi.hoisted(() => ({
@@ -30,32 +34,9 @@ vi.mock("../../src/services/git-worktree.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resumeTaskWorktree: mockResume,
 }));
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => mockNodePtyFactory());
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { attemptAutoRebase, resetRebaseHolds, REBASE_HOLD_MAX_MS } =
   await import("../../src/services/task-auto-rebase.js");
@@ -63,27 +44,22 @@ const lifecycle = await import("../../src/services/session-lifecycle.js");
 const { tasks, sessions, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-rebase-hold-${process.pid}.db`);
+// Load the app up front: openApp() imports it lazily, and the first test
+// would otherwise pay that import inside its own timeout.
+await import("../../src/app.js");
 
 describe("auto-rebase hold-back", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
-  });
+  // test/setup.ts gives every test file its own temp DATABASE_URL.
+  beforeAll(() => vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true"));
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    vi.unstubAllEnvs();
   });
   beforeEach(() => resetRebaseHolds());
-
-  const apps: Array<{ close: () => Promise<unknown> }> = [];
   afterEach(async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    await Promise.all(apps.splice(0).map((a) => a.close()));
+    await closeOpenApps();
   });
 
   async function setup(name: string, taskValues: Record<string, unknown>) {
@@ -93,22 +69,10 @@ describe("auto-rebase hold-back", () => {
       path: "/tmp/.mullion-worktrees/mullion-task-x",
       branch: "mullion/task-x",
     });
-    mockGetPullRequestByNumber.mockResolvedValue({
-      number: 9,
-      htmlUrl: "https://github.com/o/r/pull/9",
-      nodeId: "PR_node9",
-      draft: false,
-      headSha: "sha-head",
-      headRef: "mullion/task-x",
-      baseRef: "main",
-      title: "fix: x",
-      state: "open",
-      merged: false,
-      mergeable: false,
-      mergeableState: "dirty",
-    });
-    const app = await buildApp();
-    apps.push(app);
+    mockGetPullRequestByNumber.mockResolvedValue(
+      mockPr({ title: "fix: x", mergeable: false, mergeableState: "dirty" }),
+    );
+    const app = await openApp();
     const created = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -146,17 +110,35 @@ describe("auto-rebase hold-back", () => {
     const project = app.db.select().from(projects).where(eq(projects.id, projectId)).get()!;
     return { app, task: task as typeof tasks.$inferSelect, project };
   }
-  const getTask = (app: Awaited<ReturnType<typeof buildApp>>, id: number) =>
+  const getTask = (app: TestApp, id: number) =>
     app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
+  const sessionStatus = (app: TestApp, id: number) =>
+    app.db.select().from(sessions).where(eq(sessions.id, id)).get()!.status;
+  // A worker round still in flight: its turn has not finished.
+  const stillWorking = (app: TestApp) =>
+    vi.spyOn(app.pty, "get").mockReturnValue({
+      toInfo: () => ({ workFinishedAt: null, lastTurnEndedAt: null }),
+    } as never);
+  // createSessionRecord succeeds, handing back the task's own session.
+  const createSucceeds = (sessionId: number | null) =>
+    vi.spyOn(lifecycle, "createSessionRecord").mockResolvedValue({
+      ok: true,
+      row: { id: sessionId },
+      initialPromptApplied: true,
+    } as never);
+  // Date.now() pinned at t0; pastHoldLimit() moves it past REBASE_HOLD_MAX_MS.
+  function pinNow() {
+    const t0 = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(t0);
+    return { pastHoldLimit: () => now.mockReturnValue(t0 + REBASE_HOLD_MAX_MS + 1000) };
+  }
 
   it("(a) holds while a suggestions worker is still working, counting no attempt", async () => {
     const { app, task, project } = await setup("hold-suggestions", {
       status: "reviewing",
       approvalCarriedAt: new Date(),
     });
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () => ({ workFinishedAt: null, lastTurnEndedAt: null }),
-    } as never);
+    stillWorking(app);
     const create = vi.spyOn(lifecycle, "createSessionRecord");
     await attemptAutoRebase(app, task, project, "main");
     expect(create).not.toHaveBeenCalled();
@@ -183,18 +165,13 @@ describe("auto-rebase hold-back", () => {
       }),
     } as never);
     vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined as never);
-    const create = vi.spyOn(lifecycle, "createSessionRecord").mockResolvedValue({
-      ok: true,
-      row: { id: task.sessionId },
-      initialPromptApplied: true,
-    } as never);
-    const t0 = Date.now();
-    const now = vi.spyOn(Date, "now").mockReturnValue(t0);
+    const create = createSucceeds(task.sessionId);
+    const { pastHoldLimit } = pinNow();
     await attemptAutoRebase(app, task, project, "main");
     expect(create).not.toHaveBeenCalled();
     expect(getTask(app, task.id).rebaseAttempts).toBe(0);
     expect(getTask(app, task.id).mergeError).toContain("suggestions round is in flight");
-    now.mockReturnValue(t0 + REBASE_HOLD_MAX_MS + 1000);
+    pastHoldLimit();
     await attemptAutoRebase(app, getTask(app, task.id), project, "main");
     expect(create).toHaveBeenCalledTimes(1);
   });
@@ -219,17 +196,12 @@ describe("auto-rebase hold-back", () => {
 
   it("(c) proceeds after the hold limit and warns", async () => {
     const { app, task, project } = await setup("hold-expiry", { reviewPostPending: "{}" });
-    const create = vi.spyOn(lifecycle, "createSessionRecord").mockResolvedValue({
-      ok: true,
-      row: { id: task.sessionId },
-      initialPromptApplied: true,
-    } as never);
+    const create = createSucceeds(task.sessionId);
     const warn = vi.spyOn(app.log, "warn");
-    const t0 = Date.now();
-    const now = vi.spyOn(Date, "now").mockReturnValue(t0);
+    const { pastHoldLimit } = pinNow();
     await attemptAutoRebase(app, task, project, "main");
     expect(create).not.toHaveBeenCalled();
-    now.mockReturnValue(t0 + REBASE_HOLD_MAX_MS + 1000);
+    pastHoldLimit();
     await attemptAutoRebase(app, getTask(app, task.id), project, "main");
     expect(create).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(
@@ -243,25 +215,16 @@ describe("auto-rebase hold-back", () => {
       status: "reviewing",
       approvalCarriedAt: new Date(),
     });
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () => ({ workFinishedAt: null, lastTurnEndedAt: null }),
-    } as never);
+    stillWorking(app);
     const terminate = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined as never);
-    vi.spyOn(lifecycle, "createSessionRecord").mockResolvedValue({
-      ok: true,
-      row: { id: task.sessionId },
-      initialPromptApplied: true,
-    } as never);
-    const t0 = Date.now();
-    const now = vi.spyOn(Date, "now").mockReturnValue(t0);
+    createSucceeds(task.sessionId);
+    const { pastHoldLimit } = pinNow();
     await attemptAutoRebase(app, task, project, "main");
     expect(terminate).not.toHaveBeenCalled();
-    now.mockReturnValue(t0 + REBASE_HOLD_MAX_MS + 1000);
+    pastHoldLimit();
     await attemptAutoRebase(app, getTask(app, task.id), project, "main");
     expect(terminate).toHaveBeenCalledWith(String(task.sessionId));
-    expect(
-      app.db.select().from(sessions).where(eq(sessions.id, task.sessionId!)).get()!.status,
-    ).toBe("killed");
+    expect(sessionStatus(app, task.sessionId!)).toBe("killed");
   });
 
   it("(c) does not terminate a live round when no seed-capable agent is recorded", async () => {
@@ -270,29 +233,20 @@ describe("auto-rebase hold-back", () => {
       approvalCarriedAt: new Date(),
       agentCommand: "not-a-seedable-agent",
     });
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () => ({ workFinishedAt: null, lastTurnEndedAt: null }),
-    } as never);
+    stillWorking(app);
     const terminate = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined as never);
-    const t0 = Date.now();
-    const now = vi.spyOn(Date, "now").mockReturnValue(t0);
+    const { pastHoldLimit } = pinNow();
     await attemptAutoRebase(app, task, project, "main");
-    now.mockReturnValue(t0 + REBASE_HOLD_MAX_MS + 1000);
+    pastHoldLimit();
     await attemptAutoRebase(app, getTask(app, task.id), project, "main");
     expect(terminate).not.toHaveBeenCalled();
-    expect(
-      app.db.select().from(sessions).where(eq(sessions.id, task.sessionId!)).get()!.status,
-    ).toBe("active");
+    expect(sessionStatus(app, task.sessionId!)).toBe("active");
     expect(getTask(app, task.id).mergeError).toContain("no seed-capable agent");
   });
 
   it("(d) spawns as before when nothing blocks", async () => {
     const { app, task, project } = await setup("hold-none", {});
-    const create = vi.spyOn(lifecycle, "createSessionRecord").mockResolvedValue({
-      ok: true,
-      row: { id: task.sessionId },
-      initialPromptApplied: true,
-    } as never);
+    const create = createSucceeds(task.sessionId);
     await attemptAutoRebase(app, task, project, "main");
     expect(create).toHaveBeenCalledTimes(1);
     expect(getTask(app, task.id).rebaseAttempts).toBe(1);

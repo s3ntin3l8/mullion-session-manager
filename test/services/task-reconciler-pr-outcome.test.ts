@@ -7,10 +7,13 @@
 // reconciler's own test file is at its file-size ceiling.
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { EventEmitter } from "node:events";
+import type { TestApp as App } from "../helpers/task-reconciler-harness.js";
+import {
+  closeOpenApps,
+  mockChildProcessFactory,
+  mockNodePtyFactory,
+  openApp,
+} from "../helpers/task-reconciler-harness.js";
 
 const mocks = vi.hoisted(() => ({
   resolveRepoRef: vi.fn(),
@@ -44,33 +47,12 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
   getIssueState: mocks.getIssueState,
   getMergedClosingPullRequest: mocks.getMergedClosingPullRequest,
 }));
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
+vi.mock("node-pty", () => mockNodePtyFactory());
 // Never let a real systemd-run fire (test/global-setup.ts, issue #2003).
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
+// Loaded here, not inside the first test: openApp() imports it lazily.
+await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { resetRepollLedgerForTests, REPOLL_GRACE_MS } =
@@ -79,8 +61,6 @@ const { LABEL_DONE } = await import("../../src/services/task-github-sync.js");
 const taskApprove = await import("../../src/services/task-approve.js");
 const { tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
-
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-pr-outcome-${process.pid}.db`);
 
 function mockPr(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -100,19 +80,14 @@ function mockPr(overrides: Partial<Record<string, unknown>> = {}) {
 const closedUnmerged = () => mockPr({ state: "closed", merged: false });
 const merged = () => mockPr({ state: "closed", merged: true, mergedAt: "2026-11-10T00:00:00Z" });
 
-type App = Awaited<ReturnType<typeof buildApp>>;
-
 describe("#2865 — an approved task's PR ends without Mullion's merge", () => {
+  // test/setup.ts gives this file its own temp database.
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
   });
 
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.MULLION_TASK_MASTER_ENABLED;
   });
 
@@ -132,7 +107,8 @@ describe("#2865 — an approved task's PR ends without Mullion's merge", () => {
     vi.spyOn(taskApprove, "cleanupMergedTaskBranch").mockImplementation(() => {});
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await closeOpenApps();
     vi.restoreAllMocks();
     try {
       getDb().delete(tasks).run();
@@ -175,13 +151,19 @@ describe("#2865 — an approved task's PR ends without Mullion's merge", () => {
     return row.id;
   }
 
+  async function appWithTask(opts: Parameters<typeof createTask>[1]) {
+    const app = await openApp();
+    return { app, id: await createTask(app, opts) };
+  }
+
   const getTask = (app: App, id: number) =>
     app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
+  const setTask = (app: App, id: number, values: Partial<typeof tasks.$inferInsert>) =>
+    app.db.update(tasks).set(values).where(eq(tasks.id, id)).run();
 
   describe("a PR closed without merging", () => {
     it("flags the task, drops the done label, comments once, and keeps the issue open", async () => {
-      const app = await buildApp();
-      const id = await createTask(app, { mergeRequested: true });
+      const { app, id } = await appWithTask({ mergeRequested: true });
       mocks.getPullRequestByNumber.mockResolvedValue(closedUnmerged());
 
       await reconcileTasks(app);
@@ -200,57 +182,49 @@ describe("#2865 — an approved task's PR ends without Mullion's merge", () => {
         expect.stringContaining("closed without merging"),
       );
       expect(mocks.closeIssue).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("does not announce again when a human re-arms the merge and the PR is still closed", async () => {
-      const app = await buildApp();
-      const id = await createTask(app, { mergeRequested: true });
+      const { app, id } = await appWithTask({ mergeRequested: true });
       mocks.getPullRequestByNumber.mockResolvedValue(closedUnmerged());
       await reconcileTasks(app);
       expect(mocks.createComment).toHaveBeenCalledTimes(1);
 
       // "Merge now" on the card re-arms the sweep.
-      app.db.update(tasks).set({ mergeRequestedAt: new Date() }).where(eq(tasks.id, id)).run();
+      setTask(app, id, { mergeRequestedAt: new Date() });
       await reconcileTasks(app);
 
       expect(getTask(app, id).needsHumanReason).toBe("pr-closed");
       expect(mocks.createComment).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("is cleared when the PR is reopened and merged", async () => {
-      const app = await buildApp();
-      const id = await createTask(app, { mergeRequested: true });
+      const { app, id } = await appWithTask({ mergeRequested: true });
       mocks.getPullRequestByNumber.mockResolvedValue(closedUnmerged());
       await reconcileTasks(app);
       expect(getTask(app, id).needsHumanReason).toBe("pr-closed");
 
       mocks.getPullRequestByNumber.mockResolvedValue(merged());
-      app.db.update(tasks).set({ mergeRequestedAt: new Date() }).where(eq(tasks.id, id)).run();
+      setTask(app, id, { mergeRequestedAt: new Date() });
       await reconcileTasks(app);
 
       const row = getTask(app, id);
       expect(row.mergedAt).not.toBeNull();
       expect(row.needsHumanReason).toBeNull();
-      await app.close();
     });
 
     it("is found by the re-poll when no merge was ever requested", async () => {
-      const app = await buildApp();
-      const id = await createTask(app, { mergeRequested: false });
+      const { app, id } = await appWithTask({ mergeRequested: false });
       mocks.getPullRequestByNumber.mockResolvedValue(closedUnmerged());
 
       await reconcileTasks(app);
 
       expect(getTask(app, id).needsHumanReason).toBe("pr-closed");
       expect(mocks.createComment).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("flags the task but leaves an issue a human already closed alone", async () => {
-      const app = await buildApp();
-      const id = await createTask(app, { mergeRequested: true });
+      const { app, id } = await appWithTask({ mergeRequested: true });
       mocks.getIssueState.mockResolvedValue({ state: "closed", labels: [] });
       mocks.getPullRequestByNumber.mockResolvedValue(closedUnmerged());
 
@@ -259,12 +233,10 @@ describe("#2865 — an approved task's PR ends without Mullion's merge", () => {
       expect(getTask(app, id).needsHumanReason).toBe("pr-closed");
       expect(mocks.removeLabel).not.toHaveBeenCalled();
       expect(mocks.createComment).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("is still watched once flagged: a PR reopened and hand-merged with no webhook is finished", async () => {
-      const app = await buildApp();
-      const id = await createTask(app, { mergeRequested: false });
+      const { app, id } = await appWithTask({ mergeRequested: false });
       mocks.getPullRequestByNumber.mockResolvedValue(closedUnmerged());
       await reconcileTasks(app);
       expect(getTask(app, id).needsHumanReason).toBe("pr-closed");
@@ -279,11 +251,10 @@ describe("#2865 — an approved task's PR ends without Mullion's merge", () => {
       expect(row.mergedAt).not.toBeNull();
       expect(row.needsHumanReason).toBeNull();
       await vi.waitFor(() => expect(mocks.closeIssue).toHaveBeenCalledWith("tok", "o", "r", 55));
-      await app.close();
     });
 
     it("looks at a flagged task much less often than an unflagged one, and does not announce again", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createTask(app, { mergeRequested: false });
       mocks.getPullRequestByNumber.mockResolvedValue(closedUnmerged());
       await reconcileTasks(app); // polled and flagged
@@ -297,37 +268,29 @@ describe("#2865 — an approved task's PR ends without Mullion's merge", () => {
       await reconcileTasks(app);
       expect(mocks.getPullRequestByNumber).toHaveBeenCalledTimes(2);
       expect(mocks.createComment).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("keeps the explanation when Merge now is clicked on a PR that is still closed", async () => {
-      const app = await buildApp();
-      const id = await createTask(app, { mergeRequested: true });
+      const { app, id } = await appWithTask({ mergeRequested: true });
       mocks.getPullRequestByNumber.mockResolvedValue(closedUnmerged());
       await reconcileTasks(app);
       const message = getTask(app, id).mergeError;
       expect(message).toContain("Merge now");
 
       // The route's clear: mergeError blanked, the reason kept, the sweep re-armed.
-      app.db
-        .update(tasks)
-        .set({ mergeError: null, mergeRequestedAt: new Date() })
-        .where(eq(tasks.id, id))
-        .run();
+      setTask(app, id, { mergeError: null, mergeRequestedAt: new Date() });
       await reconcileTasks(app);
 
       const row = getTask(app, id);
       expect(row.needsHumanReason).toBe("pr-closed");
       expect(row.mergeError).toBe(message);
       expect(mocks.createComment).toHaveBeenCalledTimes(1);
-      await app.close();
     });
   });
 
   describe("the re-poll of an approved task nobody asked Mullion to merge", () => {
     it("marks a hand-merged task merged and closes its issue when no webhook arrived", async () => {
-      const app = await buildApp();
-      const id = await createTask(app, { mergeRequested: false });
+      const { app, id } = await appWithTask({ mergeRequested: false });
       mocks.getPullRequestByNumber.mockResolvedValue(merged());
 
       await reconcileTasks(app);
@@ -336,12 +299,10 @@ describe("#2865 — an approved task's PR ends without Mullion's merge", () => {
       expect(row.mergedAt).toEqual(new Date("2026-11-10T00:00:00Z"));
       expect(row.archivedAt).not.toBeNull();
       await vi.waitFor(() => expect(mocks.closeIssue).toHaveBeenCalledWith("tok", "o", "r", 55));
-      await app.close();
     });
 
     it("leaves a still-open PR alone and looks at it at most once per interval", async () => {
-      const app = await buildApp();
-      const id = await createTask(app, { mergeRequested: false });
+      const { app, id } = await appWithTask({ mergeRequested: false });
       mocks.getPullRequestByNumber.mockResolvedValue(mockPr());
 
       await reconcileTasks(app);
@@ -352,33 +313,30 @@ describe("#2865 — an approved task's PR ends without Mullion's merge", () => {
       expect(row.mergedAt).toBeNull();
       expect(row.needsHumanReason).toBeNull();
       expect(mocks.closeIssue).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("does not poll an archived task", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createTask(app, { mergeRequested: false, archivedAt: new Date() });
       mocks.getPullRequestByNumber.mockResolvedValue(merged());
 
       await reconcileTasks(app);
 
       expect(mocks.getPullRequestByNumber).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("does not poll a task approved moments ago (the webhook normally wins that race)", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       await createTask(app, { mergeRequested: false, completedAt: new Date() });
       mocks.getPullRequestByNumber.mockResolvedValue(merged());
 
       await reconcileTasks(app);
 
       expect(mocks.getPullRequestByNumber).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("survives one PR's lookup failing and still handles the next task", async () => {
-      const app = await buildApp();
+      const app = await openApp();
       const failing = await createTask(app, {
         mergeRequested: false,
         issueNumber: 56,
@@ -396,7 +354,6 @@ describe("#2865 — an approved task's PR ends without Mullion's merge", () => {
 
       expect(getTask(app, failing).mergedAt).toBeNull();
       expect(getTask(app, ok).mergedAt).not.toBeNull();
-      await app.close();
     });
   });
 });

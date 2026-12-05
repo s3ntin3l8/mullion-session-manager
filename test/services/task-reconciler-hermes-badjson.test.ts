@@ -2,11 +2,13 @@
 // re-armed round gets a fresh session and a correction line. Only the Hermes
 // HTTP client is faked.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { EventEmitter } from "node:events";
 import { repoRefMocks } from "../helpers/pr-review-defaults.js";
+import {
+  closeOpenApps,
+  mockChildProcessFactory,
+  mockNodePtyFactory,
+  openApp,
+} from "../helpers/task-reconciler-harness.js";
 
 const { mockHermesUsable, mockPostRun, mockGetRun, mockStopHermesRun, mockCreatePrReview } =
   vi.hoisted(() => ({
@@ -58,55 +60,30 @@ vi.mock("../../src/services/github.js", async (importOriginal) => ({
   fetchRunsForHead: mockFetchRuns,
 }));
 
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => mockNodePtyFactory());
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { projects, tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-hermes-badjson-${process.pid}.db`);
-
 const BAD_REPLY =
   '{"verdict":"approved","notes":["probe against a batch answering branches: {"1": null} ok"],"findings":[]}';
 const GOOD_REPLY = JSON.stringify({ verdict: "approved", summary: "fine", findings: [] });
 
+// Load the app up front: openApp() imports it lazily, and the first test
+// would otherwise pay that import inside its own timeout.
+await import("../../src/app.js");
+
 describe("Hermes unparseable reply re-arm", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
-  });
+  // test/setup.ts gives every test file its own temp DATABASE_URL.
+  beforeAll(() => vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true"));
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    vi.unstubAllEnvs();
   });
+  afterEach(closeOpenApps);
   beforeEach(() => {
     mockGetRun.mockReset();
     mockPostRun.mockReset();
@@ -124,7 +101,7 @@ describe("Hermes unparseable reply re-arm", () => {
   });
 
   async function setup(name: string) {
-    const app = await buildApp();
+    const app = await openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -153,18 +130,23 @@ describe("Hermes unparseable reply re-arm", () => {
       })
       .returning()
       .get().id;
-    const age = () =>
-      app.db
-        .update(tasks)
-        .set({ lastReviewVerdictAt: new Date(Date.now() - 2 * 60 * 60 * 1000) })
-        .where(eq(tasks.id, id))
-        .run();
+    const set = (values: Partial<typeof tasks.$inferInsert>) =>
+      app.db.update(tasks).set(values).where(eq(tasks.id, id)).run();
+    const age = () => set({ lastReviewVerdictAt: new Date(Date.now() - 2 * 60 * 60 * 1000) });
     const get = () => app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
-    return { app, id, get, age };
+    // Ticks until the re-armed round is dispatched (at most ten), each with
+    // the CI wait — measured from `reviewingAt` — lapsed.
+    async function tickUntilDispatched() {
+      for (let i = 0; i < 10 && mockPostRun.mock.calls.length === 0; i++) {
+        set({ reviewingAt: new Date(Date.now() - 3 * 60 * 60 * 1000) });
+        await reconcileTasks(app); // re-arm, then dispatch
+      }
+    }
+    return { app, get, age, set, tickUntilDispatched };
   }
 
   it("re-arms with a fresh session and a correction line, then ingests a valid reply", async () => {
-    const { app, id, get, age } = await setup("p-badjson");
+    const { app, get, age, tickUntilDispatched } = await setup("p-badjson");
     mockGetRun.mockResolvedValue({ runId: "run_1", status: "completed", output: BAD_REPLY });
     mockPostRun.mockResolvedValue({ runId: "run_2", replayed: false });
 
@@ -173,15 +155,7 @@ describe("Hermes unparseable reply re-arm", () => {
     expect(get().reviewFindings).toContain("not the findings JSON");
 
     age(); // past the re-arm grace window
-    for (let i = 0; i < 10 && mockPostRun.mock.calls.length === 0; i++) {
-      // The CI wait is measured from `reviewingAt`; let it lapse.
-      app.db
-        .update(tasks)
-        .set({ reviewingAt: new Date(Date.now() - 3 * 60 * 60 * 1000) })
-        .where(eq(tasks.id, id))
-        .run();
-      await reconcileTasks(app); // re-arm, then dispatch
-    }
+    await tickUntilDispatched();
     expect(mockPostRun).toHaveBeenCalledTimes(1);
     const body = mockPostRun.mock.calls[0][1] as { sessionId: string; input: string };
     expect(body.sessionId).toMatch(/^mullion-task-\d+-r\d+-x1$/);
@@ -191,34 +165,21 @@ describe("Hermes unparseable reply re-arm", () => {
     mockGetRun.mockResolvedValue({ runId: "run_2", status: "completed", output: GOOD_REPLY });
     await reconcileTasks(app);
     expect(get().lastReviewVerdict).toBe("approved");
-    await app.close();
   });
 
   it("adds no correction line when the previous round timed out", async () => {
-    const { app, id, get, age } = await setup("p-timeout");
-    app.db
-      .update(tasks)
-      .set({ reviewRunDispatchedAt: new Date(Date.now() - 2 * 60 * 60 * 1000) })
-      .where(eq(tasks.id, id))
-      .run();
+    const { app, get, age, set, tickUntilDispatched } = await setup("p-timeout");
+    set({ reviewRunDispatchedAt: new Date(Date.now() - 2 * 60 * 60 * 1000) });
     mockGetRun.mockResolvedValue({ runId: "run_1", status: "running", output: "" });
     mockPostRun.mockResolvedValue({ runId: "run_2", replayed: false });
 
     await reconcileTasks(app);
     expect(get().lastReviewVerdict).toBe("inconclusive");
     age(); // past the re-arm grace window
-    for (let i = 0; i < 10 && mockPostRun.mock.calls.length === 0; i++) {
-      app.db
-        .update(tasks)
-        .set({ reviewingAt: new Date(Date.now() - 3 * 60 * 60 * 1000) })
-        .where(eq(tasks.id, id))
-        .run();
-      await reconcileTasks(app);
-    }
+    await tickUntilDispatched();
     expect(mockPostRun).toHaveBeenCalledTimes(1);
     const body = mockPostRun.mock.calls[0][1] as { sessionId: string; input: string };
     expect(body.sessionId).toMatch(/-x1$/);
     expect(body.input).not.toContain("not valid JSON");
-    await app.close();
   });
 });
