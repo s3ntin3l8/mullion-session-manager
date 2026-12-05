@@ -339,7 +339,7 @@ describe("Settings -> Storage", () => {
       const row = (await screen.findByText("Developer worktrees")).closest(
         ".storage-tier-row",
       ) as HTMLElement;
-      expect(row).toHaveTextContent("Could not load");
+      await waitFor(() => expect(row).toHaveTextContent("Could not load"));
       // A failed preview never blocks cleanup: the server decides what is stale.
       const aggressive = screen.getByRole("button", { name: "Aggressive cleanup…" });
       await waitFor(() => expect(aggressive).toBeEnabled());
