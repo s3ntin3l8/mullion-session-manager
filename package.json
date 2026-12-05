@@ -87,7 +87,7 @@
     "qrcode-generator": "^2.0.4",
     "safe-regex2": "^5.1.2",
     "smol-toml": "1.9.1",
-    "undici": "^8.14.0",
+    "undici": "^8.14.1",
     "web-push": "^4.0.0",
     "ws": "^8.23.1",
     "yaml": "^2.9.1"
