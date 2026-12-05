@@ -783,8 +783,20 @@ describe("planAutoOpenChildren (issue #1624)", () => {
     expect([...r.nextSeen]).toEqual([1]);
   });
 
-  it("skips a child whose panel already exists", () => {
-    expect(plan({ hasPanel: () => true }).toOpen).toEqual([]);
+  it("skips a child whose panel already exists, and marks it seen", () => {
+    const r = plan({ hasPanel: () => true });
+    expect(r.toOpen).toEqual([]);
+    expect([...r.nextSeen].sort()).toEqual([1, 2]);
+  });
+
+  it("keeps an opened hinted child seen while it is still fresh, so closing it sticks", () => {
+    // Tick after the open: the child is still inside the freshness window.
+    const afterOpen = plan({ previouslySeen: new Set([1, 2]) });
+    expect(afterOpen.toOpen).toEqual([]);
+    expect([...afterOpen.nextSeen].sort()).toEqual([1, 2]);
+    // The user closed its panel: the next tick must not open it again.
+    const afterClose = plan({ previouslySeen: afterOpen.nextSeen, hasPanel: () => false });
+    expect(afterClose.toOpen).toEqual([]);
   });
 
   it("never opens an unhinted child with the setting off, nor a stale hint", () => {
