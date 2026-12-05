@@ -132,15 +132,11 @@ describe("browser file transfer: upload and download save", () => {
   beforeAll(() => {
     process.env.BROWSER_ENABLED = "true";
     base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "browser-files-")));
-    // Its own browser data dir: the downloads dir is keyed by project id, which
-    // a suite running beside this one reuses.
-    process.env.BROWSER_DATA_DIR = path.join(base, "browsers");
   });
 
   afterAll(() => {
     fs.rmSync(base, { recursive: true, force: true });
     delete process.env.BROWSER_ENABLED;
-    delete process.env.BROWSER_DATA_DIR;
   });
 
   // Closed here too, so one failing test does not leave its hook socket bound

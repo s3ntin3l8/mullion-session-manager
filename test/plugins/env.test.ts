@@ -13,7 +13,9 @@ describe("env plugin", () => {
   // DB_ENCRYPTION_KEY/CORS_ORIGIN/RATE_LIMIT_* are backstops only — no test
   // in this file currently sets them via process.env, since test/setup.ts's
   // global reset already keeps them clean per file; kept here in case a
-  // future test in this file does.
+  // future test in this file does. BROWSER_DATA_DIR goes back to its per-file
+  // value: global-setup.ts fails the run if the default is ever used.
+  const browserDataDir = process.env.BROWSER_DATA_DIR;
   afterEach(async () => {
     delete process.env.PORT;
     delete process.env.LOG_LEVEL;
@@ -25,7 +27,7 @@ describe("env plugin", () => {
     delete process.env.BROWSER_ENABLED;
     delete process.env.BROWSER_MAX_INSTANCES;
     delete process.env.BROWSER_FRAMERATE;
-    delete process.env.BROWSER_DATA_DIR;
+    process.env.BROWSER_DATA_DIR = browserDataDir;
   });
 
   it("loads with default values (NODE_ENV may be set by test runner)", async () => {
@@ -35,6 +37,7 @@ describe("env plugin", () => {
     // test file too, so a developer's shell (PORT, DB_ENCRYPTION_KEY,
     // PREVIEW_BASE_HOST, ...) never leaks into app.config in the first place.
     delete process.env.DATABASE_URL;
+    delete process.env.BROWSER_DATA_DIR;
     const app = await buildApp();
     expect(app.config.PORT).toBe(3000);
     expect(app.config.HOST).toBe("127.0.0.1");

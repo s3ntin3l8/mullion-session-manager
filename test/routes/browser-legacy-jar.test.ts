@@ -62,7 +62,6 @@ type App = Awaited<ReturnType<typeof buildApp>>;
 describe("legacy browser cookie jar and mixed-version closes (#2701)", () => {
   let primary: App;
   let n = 0;
-  let dataRoot = "";
   const dataDir = () => (primary.browser as unknown as { dataDir: string }).dataDir;
   // The `.endpoints` index (#2700) is bookkeeping, not storage state.
   const files = () =>
@@ -73,15 +72,11 @@ describe("legacy browser cookie jar and mixed-version closes (#2701)", () => {
 
   beforeAll(async () => {
     process.env.BROWSER_ENABLED = "true";
-    dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "bl-jar-data-"));
-    process.env.BROWSER_DATA_DIR = dataRoot;
     primary = await buildApp();
   });
   afterAll(async () => {
     await primary.close();
-    fs.rmSync(dataRoot, { recursive: true, force: true });
     delete process.env.BROWSER_ENABLED;
-    delete process.env.BROWSER_DATA_DIR;
   });
   afterEach(async () => {
     vi.restoreAllMocks();

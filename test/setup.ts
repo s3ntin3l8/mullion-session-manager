@@ -31,6 +31,16 @@ const tmpSessionsDir = path.join(
   os.tmpdir(),
   `vitest-sessions-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
 );
+// The browser pool's data dir (cookie jars, endpoint indexes, downloads).
+// BrowserManager keys a project's files by its id and sweeps them on launch
+// and close, and every file's database starts its ids at 1, so suites sharing
+// the ./data/browsers default deleted each other's downloads. Created on
+// demand by BrowserManager; global-setup.ts fails the run if a suite reaches
+// the real one anyway.
+const tmpBrowserDataDir = path.join(
+  os.tmpdir(),
+  `vitest-browsers-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
+);
 // Deliberately never created. root.test.ts and staticPlugin's own tests
 // assume the frontend isn't built — pointing this at a real path would make
 // that assumption (and so the tests) depend on whether *this specific
@@ -67,6 +77,7 @@ process.env.DATABASE_URL = `file:${tmpDb}`;
 // don't leave a stray data/sessions/ under the repo root.
 process.env.SESSIONS_DIR = tmpSessionsDir;
 process.env.FRONTEND_DIST = tmpFrontendDist;
+process.env.BROWSER_DATA_DIR = tmpBrowserDataDir;
 // Off by default in tests (schema default is 30s = on) — issue #246's
 // heartbeat poller pings every remote host row in whichever app.db happens
 // to be open, using the real global `fetch`. A test that builds a primary
@@ -112,6 +123,7 @@ const PRESERVED_VARS = new Set([
   "DATABASE_URL",
   "SESSIONS_DIR",
   "FRONTEND_DIST",
+  "BROWSER_DATA_DIR",
   "HOST_HEARTBEAT_INTERVAL_SECONDS",
   "MULLION_TRUST_GATEWAY",
 ]);
@@ -200,6 +212,7 @@ afterAll(() => {
   fs.rmSync(`${tmpDb}-shm`, { force: true });
   fs.rmSync(`${tmpDb}-journal`, { force: true });
   fs.rmSync(tmpSessionsDir, { recursive: true, force: true });
+  fs.rmSync(tmpBrowserDataDir, { recursive: true, force: true });
 });
 
 // No test reaches GitHub over the network. Many suites mock only part of a
