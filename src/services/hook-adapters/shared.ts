@@ -322,8 +322,9 @@ export function standardPromptFraming(
  * dialog even if a caller sent both.
  *
  * Also off for a skip-permissions launch, in every CLI. The human who started
- * a session in its no-approval mode has said not to be asked, and a confirm
- * before killing the session's own child is exactly such a question. For
+ * a session in its no-approval mode has said not to be asked, and every one of
+ * these confirms (killing its own child, but also close_task and the
+ * host-wide delete_device) is exactly such a question. For
  * Codex it would also be useless: its approval policy covers
  * `mcp_elicitations`, and a category that does not prompt is "automatically
  * rejected instead of prompting the user" (the installed binary's own text);

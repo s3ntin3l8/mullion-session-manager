@@ -441,7 +441,8 @@ export interface AppSettings {
     // scope close_task and delete_device. Resolved once on the primary at
     // spawn (with Task Master and agent-spawned child sessions excluded, as
     // nobody is at their terminal) and carried to the adapters as
-    // HookAdapterContext.mcpConfirm. A guardrail against an agent's mistake,
+    // HookAdapterContext.mcpConfirm, which also leaves it off for a
+    // skip-permissions launch (mcpConfirmOn, hook-adapters/shared.ts). A guardrail against an agent's mistake,
     // not a security boundary: the `mullion` CLI reaches the same ops.
     confirmDestructiveMcpTools: boolean;
     // The git identity stamped on commits made by Mullion sessions (as
