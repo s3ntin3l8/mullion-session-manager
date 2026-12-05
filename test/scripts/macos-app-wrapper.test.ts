@@ -1,0 +1,274 @@
+// scripts/macos-app-wrapper.sh (issue #3784): `build` and the `check --json`
+// contract `mullion-host status --json` and the tray consume (#2194).
+//
+// The node it wraps is a tiny shell script here (it only has to answer
+// `--version` and be hashed), and codesign is a shim
+// (test/helpers/macos-app-wrapper-shims.ts), so this runs on Linux in
+// milliseconds. The installer's own use of the script is covered by
+// test/scripts/install-macos-app-wrapper.test.ts.
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import {
+  WRAPPER_DIR,
+  WRAPPER_EXE,
+  readCodesignLog,
+  sha256File,
+  writeCodesignShim,
+} from "../helpers/macos-app-wrapper-shims.js";
+import { pinnedPath } from "../helpers/pinned-path.js";
+
+const execFileAsync = promisify(execFile);
+const SCRIPT = fileURLToPath(new URL("../../scripts/macos-app-wrapper.sh", import.meta.url));
+const describeOnLinux = process.platform === "linux" ? describe : describe.skip;
+
+describeOnLinux("scripts/macos-app-wrapper.sh", () => {
+  let tmp: string;
+  let binDir: string;
+  let home: string;
+  let fakeHome: string;
+  let cellarNode: string;
+
+  // A "node" that answers --version; its content is what gets hashed.
+  function writeNode(version: string): void {
+    fs.writeFileSync(cellarNode, `#!/bin/sh\necho v${version}\n`);
+    fs.chmodSync(cellarNode, 0o755);
+  }
+
+  function run(args: string[], env: Record<string, string> = {}) {
+    return execFileAsync("bash", [SCRIPT, ...args], {
+      env: { PATH: pinnedPath(binDir), HOME: fakeHome, ...env },
+    });
+  }
+
+  async function check(): Promise<Record<string, unknown>> {
+    const { stdout } = await run(["check", "--json", "--home", home]);
+    return JSON.parse(stdout) as Record<string, unknown>;
+  }
+
+  function writeInstallJson(state: string, role = "primary"): void {
+    fs.writeFileSync(
+      path.join(home, "install.json"),
+      JSON.stringify(
+        { role, home, macosAppWrapper: { path: path.join(home, WRAPPER_DIR), state } },
+        null,
+        2,
+      ) + "\n",
+    );
+  }
+
+  function writeJobPlist(nodeBin: string, role = "primary"): void {
+    const dir = path.join(fakeHome, "Library", "LaunchAgents");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, `com.mullion.${role}.plist`),
+      `<plist version="1.0">\n<dict>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>MULLION_NODE_BIN</key>\n    <string>${nodeBin}</string>\n  </dict>\n</dict>\n</plist>\n`,
+    );
+  }
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "macos-app-wrapper-"));
+    binDir = path.join(tmp, "bin");
+    home = path.join(tmp, "mullion");
+    fakeHome = path.join(tmp, "home");
+    for (const dir of [binDir, home, fakeHome, path.join(tmp, "Cellar")]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    writeCodesignShim(binDir);
+    // PATH's node is a symlink into a "Cellar", the way Homebrew's is.
+    cellarNode = path.join(tmp, "Cellar", "node");
+    writeNode("26.1.0");
+    fs.symlinkSync(cellarNode, path.join(binDir, "node"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  describe("build", () => {
+    it("lays out a signed bundle around a copy of the resolved node", async () => {
+      const { stdout, stderr } = await run(["build", "--json", "--home", home]);
+      const info = fs.readFileSync(path.join(home, WRAPPER_DIR, "Contents", "Info.plist"), "utf8");
+      for (const [key, value] of [
+        ["CFBundleName", "Mullion Server"],
+        ["CFBundleDisplayName", "Mullion Server"],
+        ["CFBundleIdentifier", "com.mullion.server"],
+        ["CFBundleExecutable", "mullion-node"],
+        ["CFBundlePackageType", "APPL"],
+        ["CFBundleShortVersionString", "26.1.0"],
+      ]) {
+        expect(info).toMatch(new RegExp(`<key>${key}</key>\\s*<string>${value}</string>`));
+      }
+      expect(info).toMatch(/<key>LSUIElement<\/key>\s*<true\/>/);
+      expect(info).toContain(`<string>${cellarNode}</string>`);
+      expect(info).toContain(`<string>${sha256File(cellarNode)}</string>`);
+
+      const exe = path.join(home, WRAPPER_EXE);
+      expect(fs.lstatSync(exe).isFile()).toBe(true);
+      expect(sha256File(exe)).toBe(sha256File(cellarNode));
+      expect(readCodesignLog(binDir)).toEqual([
+        expect.stringMatching(
+          /^--force --sign - .*\.mullion-server-app\.\w+\/Mullion Server\.app$/,
+        ),
+        expect.stringMatching(/^--verify --strict /),
+      ]);
+      expect(JSON.parse(stdout)).toEqual({
+        path: path.join(home, WRAPPER_DIR),
+        state: "active",
+        rebuilt: true,
+        nodeSource: cellarNode,
+        nodeSha256: sha256File(cellarNode),
+      });
+      expect(stderr).toContain("grant");
+      // The staging dir is gone.
+      expect(
+        fs.readdirSync(home).filter((name) => name.startsWith(".mullion-server-app.")),
+      ).toEqual([]);
+    });
+
+    it("leaves an up-to-date bundle untouched, and rebuilds a stale one", async () => {
+      await run(["build", "--home", home]);
+      const again = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(again.stdout)).toMatchObject({ rebuilt: false });
+      // Verified (read-only), never re-signed: a new signature drops the grant.
+      expect(readCodesignLog(binDir).slice(2)).toEqual([
+        `--verify --strict ${path.join(home, WRAPPER_DIR)}`,
+      ]);
+
+      writeNode("26.2.0");
+      const rebuilt = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(rebuilt.stdout)).toMatchObject({ rebuilt: true });
+      expect(rebuilt.stderr).toContain("must be granted again");
+      expect(readCodesignLog(binDir).filter((line) => line.startsWith("--force"))).toHaveLength(2);
+      expect(sha256File(path.join(home, WRAPPER_EXE))).toBe(sha256File(cellarNode));
+    });
+
+    it.each([
+      ["its executable no longer matches its signature", "exe"],
+      ["its signature is gone", "seal"],
+    ])("repairs a bundle when %s", async (_label, damage) => {
+      // `build` repairs exactly what `check` reports as broken: whatever
+      // fails `codesign --verify`, not only a changed executable.
+      await run(["build", "--home", home]);
+      if (damage === "exe") {
+        fs.appendFileSync(path.join(home, WRAPPER_EXE), "tampered\n");
+      } else {
+        fs.rmSync(path.join(home, WRAPPER_DIR, "Contents", "_CodeSignature"), {
+          recursive: true,
+        });
+      }
+      expect(await check()).toMatchObject({ signatureValid: false });
+
+      const { stdout, stderr } = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(stdout)).toMatchObject({ rebuilt: true });
+      expect(stderr).toContain("failed codesign --verify and has been rebuilt");
+      expect(await check()).toMatchObject({ exists: true, signatureValid: true, stale: false });
+    });
+
+    it("keeps an active install.json's node fields in step with a rebuild", async () => {
+      // install.json is edited by the node being wrapped, so this one needs a
+      // real node; a byte appended to it is the "upgrade".
+      fs.copyFileSync(process.execPath, cellarNode);
+      await run(["build", "--home", home]);
+      writeInstallJson("active");
+      fs.copyFileSync(cellarNode, `${cellarNode}.new`);
+      fs.appendFileSync(`${cellarNode}.new`, "\n");
+      fs.renameSync(`${cellarNode}.new`, cellarNode);
+      await run(["build", "--home", home]);
+      const info = JSON.parse(fs.readFileSync(path.join(home, "install.json"), "utf8"));
+      expect(info.macosAppWrapper).toEqual({
+        path: path.join(home, WRAPPER_DIR),
+        state: "active",
+        nodeSource: cellarNode,
+        nodeSha256: sha256File(cellarNode),
+      });
+    });
+
+    it("fails without touching an existing bundle when codesign fails", async () => {
+      await run(["build", "--home", home]);
+      const before = sha256File(path.join(home, WRAPPER_EXE));
+      writeNode("26.2.0");
+      await expect(
+        run(["build", "--home", home], { CODESIGN_TEST_FAIL: "1" }),
+      ).rejects.toMatchObject({ stderr: expect.stringContaining("could not sign") });
+      expect(sha256File(path.join(home, WRAPPER_EXE))).toBe(before);
+      expect(
+        fs.readdirSync(home).filter((name) => name.startsWith(".mullion-server-app.")),
+      ).toEqual([]);
+    });
+
+    it("refuses before copying anything when there is no codesign", async () => {
+      fs.rmSync(path.join(binDir, "codesign"));
+      await expect(run(["build", "--home", home])).rejects.toMatchObject({
+        stderr: expect.stringContaining("codesign not found"),
+      });
+      expect(fs.existsSync(path.join(home, WRAPPER_DIR))).toBe(false);
+    });
+  });
+
+  describe("check --json", () => {
+    it("reports a fresh, active wrapper", async () => {
+      await run(["build", "--home", home]);
+      writeInstallJson("active");
+      writeJobPlist(path.join(home, WRAPPER_EXE));
+      expect(await check()).toEqual({
+        exists: true,
+        signatureValid: true,
+        plistPointsAtWrapper: true,
+        state: "active",
+        nodeSource: cellarNode,
+        currentNode: cellarNode,
+        stale: false,
+      });
+    });
+
+    it("reports a stale wrapper once node has changed", async () => {
+      await run(["build", "--home", home]);
+      writeInstallJson("active");
+      writeJobPlist(path.join(home, WRAPPER_EXE));
+      writeNode("26.2.0");
+      expect(await check()).toMatchObject({ exists: true, signatureValid: true, stale: true });
+    });
+
+    it("reports a missing wrapper, with the state the install recorded", async () => {
+      writeInstallJson("active", "agent");
+      writeJobPlist(path.join(home, WRAPPER_EXE), "agent");
+      expect(await check()).toEqual({
+        exists: false,
+        signatureValid: false,
+        plistPointsAtWrapper: true,
+        state: "active",
+        nodeSource: null,
+        currentNode: cellarNode,
+        stale: false,
+      });
+    });
+
+    it("reports a bad signature", async () => {
+      await run(["build", "--home", home]);
+      writeInstallJson("active");
+      fs.appendFileSync(path.join(home, WRAPPER_EXE), "tampered\n");
+      expect(await check()).toMatchObject({ exists: true, signatureValid: false });
+    });
+
+    it("reports the opt-out and fallback states, and a plist running plain node", async () => {
+      writeInstallJson("fallback");
+      writeJobPlist(cellarNode);
+      expect(await check()).toMatchObject({ state: "fallback", plistPointsAtWrapper: false });
+      writeInstallJson("opt-out");
+      expect(await check()).toMatchObject({ state: "opt-out" });
+    });
+
+    it("derives the state for an install that recorded none", async () => {
+      expect(await check()).toMatchObject({ state: "opt-out", exists: false });
+      await run(["build", "--home", home]);
+      expect(await check()).toMatchObject({ state: "fallback" });
+      writeJobPlist(path.join(home, WRAPPER_EXE));
+      expect(await check()).toMatchObject({ state: "active" });
+    });
+  });
+});

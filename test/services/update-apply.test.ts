@@ -138,7 +138,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const { spawnSelfUpdate } = await import("../../src/services/update-apply.js");
+const { spawnSelfUpdate, spawnSelfUpdateCore } = await import("../../src/services/update-apply.js");
 
 function fakeApp(config: {
   MULLION_HOME: string;
@@ -396,6 +396,46 @@ describe("spawnSelfUpdate", async () => {
       expect(plist).toContain("com.mullion.primary");
       // The job's own children must survive the restart it triggers.
       expect(plist).toMatch(/<key>AbandonProcessGroup<\/key>\s*<true\/>/);
+      // The server's own PATH, so the updater finds the real npm (issue #3784).
+      expect(plist).toContain(
+        `<key>PATH</key>\n    <string>${(process.env.PATH ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</string>`,
+      );
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("gives the update job the server's own PATH (issue #3784)", async () => {
+    // Under the "Mullion Server.app" wrapper the directory of the node handed
+    // to self-update.sh holds no npm, so the job must carry the server's PATH
+    // (the one the installer built from the real node's directory), escaped
+    // for the plist.
+    setPlatform("darwin");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "update-apply-macos-path-"));
+    try {
+      stubSelfUpdateScript(home);
+      const serverPath = "/opt/homebrew/bin:/Users/a&b/<bin>:/usr/bin:/bin";
+      const result = await spawnSelfUpdateCore(
+        {
+          mullionHome: home,
+          resolveServiceUnit: () => "com.mullion.primary",
+          log: fakeApp({ MULLION_HOME: home }).log,
+          env: { PATH: serverPath },
+        },
+        {
+          version: "9.9.9",
+          assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
+          checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
+        },
+      );
+      expect(result.ok).toBe(true);
+      const plist = fs.readFileSync(
+        path.join(home, "logs", "com.mullion.update-9.9.9.plist"),
+        "utf8",
+      );
+      expect(plist).toMatch(
+        /<key>EnvironmentVariables<\/key>\s*<dict>\s*<key>PATH<\/key>\s*<string>\/opt\/homebrew\/bin:\/Users\/a&amp;b\/&lt;bin&gt;:\/usr\/bin:\/bin<\/string>\s*<\/dict>/,
+      );
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }

@@ -16,11 +16,15 @@
 // The rest of this file pins the specific ways the script once could not
 // fail: the sandbox it runs the installer in, the `uname` shim it writes,
 // and the order it does those in.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { WRAPPER_EXE, writeCodesignShim } from "../helpers/macos-app-wrapper-shims.js";
+import { pinnedPath } from "../helpers/pinned-path.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -54,7 +58,12 @@ describe("scripts/macos-launchd-check.sh", () => {
     // not match, so each entry is counted once).
     const headerNumbers = [...SOURCE.matchAll(/^#\s+(\d+)\.\s/gm)].map((m) => Number(m[1]));
     // The body's sections: `echo "=== 1. … ==="`.
-    const bodyNumbers = [...SOURCE.matchAll(/^echo "=== (\d+)\./gm)].map((m) => Number(m[1]));
+    // Section 7 lives in a function (so --wrapper-only can run it alone),
+    // defined above section 1 and indented, so the body's sections are
+    // compared in numeric order; a number promised twice or never still shows.
+    const bodyNumbers = [...SOURCE.matchAll(/^\s*echo "=== (\d+)\./gm)]
+      .map((m) => Number(m[1]))
+      .sort((a, b) => a - b);
 
     expect(headerNumbers.length).toBeGreaterThan(0);
     expect(bodyNumbers.length).toBeGreaterThan(0);
@@ -110,5 +119,128 @@ describe("scripts/macos-launchd-check.sh", () => {
     expect(SOURCE).toMatch(/MULLION_ROLE=agent/);
     expect(SOURCE).toMatch(/--role primary\s*\\?$/m);
     expect(SOURCE).toMatch(/MULLION_ROLE=agent" "\$ROLE_HOME\/\.env"/);
+  });
+
+  // Section 7 (issue #3784): an installed host's "Mullion Server.app",
+  // reported through `macos-app-wrapper.sh check --json`. --wrapper-only runs
+  // it alone, with `uname` shimmed to Darwin and codesign to the model in
+  // test/helpers/macos-app-wrapper-shims.ts, so CI runs the real script.
+  describe.skipIf(process.platform !== "linux")("the wrapper section (--wrapper-only)", () => {
+    let tmp: string;
+    let binDir: string;
+    let home: string;
+    let fakeHome: string;
+    let node: string;
+
+    function writeNode(version: string): void {
+      fs.writeFileSync(node, `#!/bin/sh\necho v${version}\n`);
+      fs.chmodSync(node, 0o755);
+    }
+
+    function env(): NodeJS.ProcessEnv {
+      return { PATH: pinnedPath(binDir), HOME: fakeHome };
+    }
+
+    async function report(): Promise<{ code: number; out: string }> {
+      try {
+        const { stdout } = await execFileAsync("bash", [SCRIPT, "--wrapper-only", "--home", home], {
+          env: env(),
+        });
+        return { code: 0, out: stdout };
+      } catch (err) {
+        const e = err as { code?: number; stdout?: string };
+        return { code: e.code ?? -1, out: e.stdout ?? "" };
+      }
+    }
+
+    function install(state: string, nodeBin: string): void {
+      fs.writeFileSync(
+        path.join(home, "install.json"),
+        JSON.stringify({ role: "primary", macosAppWrapper: { state } }, null, 2) + "\n",
+      );
+      const dir = path.join(fakeHome, "Library", "LaunchAgents");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, "com.mullion.primary.plist"),
+        `<dict>\n  <key>MULLION_NODE_BIN</key>\n  <string>${nodeBin}</string>\n</dict>\n`,
+      );
+    }
+
+    async function build(): Promise<void> {
+      await execFileAsync(
+        "bash",
+        [
+          fileURLToPath(new URL("../../scripts/macos-app-wrapper.sh", import.meta.url)),
+          "build",
+          "--home",
+          home,
+        ],
+        { env: env() },
+      );
+    }
+
+    beforeEach(() => {
+      tmp = fs.mkdtempSync(path.join(os.tmpdir(), "launchd-check-wrapper-"));
+      binDir = path.join(tmp, "bin");
+      home = path.join(tmp, "mullion");
+      fakeHome = path.join(tmp, "home");
+      for (const dir of [binDir, home, fakeHome]) fs.mkdirSync(dir);
+      fs.writeFileSync(
+        path.join(binDir, "uname"),
+        '#!/usr/bin/env bash\nif [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi\n',
+      );
+      fs.chmodSync(path.join(binDir, "uname"), 0o755);
+      writeCodesignShim(binDir);
+      node = path.join(binDir, "node");
+      writeNode("26.1.0");
+    });
+
+    afterEach(() => {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    it("passes a present, verified wrapper the job's plist runs", async () => {
+      await build();
+      install("active", path.join(home, WRAPPER_EXE));
+      const { code, out } = await report();
+      expect(out).toContain("PASS  the wrapper exists");
+      expect(out).toContain("PASS  the wrapper's signature verifies");
+      expect(out).toContain("PASS  the job's MULLION_NODE_BIN runs the wrapper");
+      expect(out).not.toContain("WARN");
+      expect(code).toBe(0);
+    });
+
+    it("fails a missing wrapper, a bad signature and a plist that runs plain node", async () => {
+      install("active", node);
+      let { code, out } = await report();
+      expect(out).toContain("FAIL  the wrapper is missing");
+      expect(out).toContain("FAIL  the job's MULLION_NODE_BIN does not run the wrapper");
+      expect(code).toBe(1);
+
+      await build();
+      fs.appendFileSync(path.join(home, WRAPPER_EXE), "tampered\n");
+      ({ code, out } = await report());
+      expect(out).toContain("FAIL  the wrapper's signature does not verify");
+      expect(code).toBe(1);
+    });
+
+    it("warns, without failing, when node changed since the wrapper was built", async () => {
+      await build();
+      install("active", path.join(home, WRAPPER_EXE));
+      writeNode("26.2.0");
+      const { code, out } = await report();
+      expect(out).toContain("WARN  node changed since the wrapper was built");
+      expect(code).toBe(0);
+    });
+
+    it("exempts the opt-out and the fallback", async () => {
+      for (const state of ["opt-out", "fallback"]) {
+        install(state, node);
+        const { code, out } = await report();
+        expect(out).toContain(`SKIP  the install's wrapper state is '${state}'`);
+        expect(out).not.toContain("FAIL");
+        expect(code).toBe(0);
+      }
+    });
   });
 });

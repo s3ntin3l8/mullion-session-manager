@@ -49,8 +49,8 @@ same_native_path() {
   a="$(native_path "$1")"
   b="$(native_path "$2")"
   if is_windows; then
-    a="$(printf '%s' "$a" | tr 'A-Z' 'a-z')"
-    b="$(printf '%s' "$b" | tr 'A-Z' 'a-z')"
+    a="$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')"
+    b="$(printf '%s' "$b" | tr '[:upper:]' '[:lower:]')"
   fi
   [ "$a" = "$b" ]
 }
@@ -207,6 +207,20 @@ verify_sha256() {
     echo "neither sha256sum nor shasum found — cannot verify the download" >&2
     return 1
   fi
+}
+
+# sha256_file FILE — prints FILE's SHA-256 as lowercase hex, nothing else.
+sha256_file() {
+  local out
+  if command -v sha256sum >/dev/null 2>&1; then
+    out="$(sha256sum "$1")" || return 1
+  elif command -v shasum >/dev/null 2>&1; then
+    out="$(shasum -a 256 "$1")" || return 1
+  else
+    echo "neither sha256sum nor shasum found — cannot hash $1" >&2
+    return 1
+  fi
+  printf '%s\n' "${out%% *}"
 }
 
 # --- file metadata ----------------------------------------------------------
