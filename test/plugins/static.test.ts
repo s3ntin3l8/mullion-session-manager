@@ -26,6 +26,23 @@ describe("staticPlugin", () => {
     expect(response.body).toContain("the real frontend");
   });
 
+  // dotfiles: "ignore" is set explicitly (@fastify/static 11 changed the
+  // default once already), so a dot-named artifact is not served by accident.
+  it("does not serve dot-named files from the frontend build", async () => {
+    tmpDist = uniqueDir("static-plugin-test-");
+    fs.mkdirSync(path.join(tmpDist, ".well-known"));
+    fs.writeFileSync(path.join(tmpDist, ".well-known", "probe"), "hidden");
+    fs.writeFileSync(path.join(tmpDist, "probe"), "visible");
+    process.env.FRONTEND_DIST = tmpDist;
+
+    const app = await buildTestApp();
+
+    expect((await app.inject({ method: "GET", url: "/.well-known/probe" })).statusCode).toBe(404);
+    const sibling = await app.inject({ method: "GET", url: "/probe" });
+    expect(sibling.statusCode).toBe(200);
+    expect(sibling.body).toBe("visible");
+  });
+
   // Perf audit finding A4 — content-hashed /assets/* files are safe to
   // cache forever (Vite never reuses a filename for different content);
   // index.html and sw.js must stay revalidated on every request so a
