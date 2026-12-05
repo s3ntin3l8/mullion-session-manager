@@ -1681,6 +1681,13 @@ export function serializeForPersist(api: DockviewApi): SerializedDockview {
   );
 }
 
+/** Whether a tier shows one maximized pane: the phone, and the folded halves
+ * (#3010). There a split exits the maximize, so a pane added without a user
+ * gesture joins an existing group instead. */
+export function isOnePanePresentation(tier: LayoutTier | "halves"): boolean {
+  return tier === "phone" || tier === "halves";
+}
+
 // Issue #85 — the single entry point for mobile's "single active pane"
 // presentation. Called from both the workspace-restore effect and the
 // breakpoint-change effect in App.tsx, so it has to be idempotent and safe
@@ -1746,7 +1753,7 @@ export function applyLayoutPresentation(
   // folding, the one used last; on unfolding into the halves, the left one.
   preferPanelId?: string | null,
 ): void {
-  const onePane = tier === "phone" || tier === "halves";
+  const onePane = isOnePanePresentation(tier);
   for (const group of api.groups) {
     if (!onePane || isTiledGroup(group)) group.header.hidden = onePane;
   }

@@ -10,6 +10,7 @@ import {
   childPanelPosition,
   freshHintedChildIds,
   halvesActive,
+  isOnePanePresentation,
   planAutoOpenChildren,
   shouldAutoOpenChildPanels,
 } from "../panelUtils.js";
@@ -125,7 +126,7 @@ export function useAutoOpenChildPanels({
       // There the child joins its parent's group as a background tab: the
       // user stays on the pane they were watching, and the child is one tap
       // away in the session switcher.
-      const onePane = layoutTier === "phone" || halvesActive();
+      const onePane = isOnePanePresentation(halvesActive() ? "halves" : layoutTier);
       const plan = planAutoOpenChildren({
         sessions,
         previouslySeen: seenChildSessionIdsRef.current,

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
 import type { DockviewApi } from "dockview-react";
 import type { AppSettings, Session } from "../api/index.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import { makeProject, makeSession } from "../test/fixtures.js";
+import { setHalvesRouter } from "../panelUtils.js";
 import { useAutoOpenChildPanels } from "./useAutoOpenChildPanels.js";
 import type { UseAutoOpenChildPanelsParams } from "./useAutoOpenChildPanels.js";
 
@@ -276,6 +277,37 @@ describe("useAutoOpenChildPanels", () => {
     expect(api.addPanel).toHaveBeenCalledWith(
       expect.objectContaining({
         id: "session-2",
+        position: { referencePanel: parentPanel, direction: "within" },
+        inactive: true,
+      }),
+    );
+  });
+
+  afterEach(() => setHalvesRouter(null));
+
+  it("in the folded halves adds the child as a background tab too", () => {
+    setHalvesRouter(() => true);
+    const parent = parentSession();
+    const parentPanel = fakePanel("session-1");
+    const api = makeApi([parentPanel]);
+    const child = makeSession({ id: 2, parentSessionId: 1, status: "active", openHint: "below" });
+    renderHook(() =>
+      useAutoOpenChildPanels({
+        sessions: [parent, child],
+        sessionsLoaded: true,
+        settings: childSettings(true),
+        dockviewApi: api as unknown as DockviewApi,
+        layoutTier: "tablet",
+        activeWorkspaceId: 1,
+        projects: [],
+        restoringRef: { current: false },
+        restoredWorkspaceIdRef: { current: 1 },
+        seenChildSessionIdsRef: { current: new Set<number>([1]) },
+        hasSeededChildSessionsRef: { current: true },
+      }),
+    );
+    expect(api.addPanel).toHaveBeenCalledWith(
+      expect.objectContaining({
         position: { referencePanel: parentPanel, direction: "within" },
         inactive: true,
       }),
