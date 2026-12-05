@@ -501,13 +501,16 @@ describe("deploy/mullion-install.sh --json", () => {
     expect(res.events.at(-1)!.detail).toContain("could not download");
   });
 
-  it("keeps stdout free of the usage text for --help", async () => {
-    const { stdout, stderr } = await runBootstrap(["--help", "--json"]);
+  it.each([[["--help", "--json"]], [["--json", "--help"]]])(
+    "keeps stdout free of the usage text for %j",
+    async (args) => {
+      const { stdout, stderr } = await runBootstrap(args);
 
-    expect(stdout).toBe("");
-    expect(stderr).toContain("usage: mullion-install.sh");
-    expect(fs.existsSync(curlLog)).toBe(false);
-  });
+      expect(stdout).toBe("");
+      expect(stderr).toContain("usage: mullion-install.sh");
+      expect(fs.existsSync(curlLog)).toBe(false);
+    },
+  );
 
   it("reports a missing install root as exit 2, before any network call", async () => {
     const res = await failedJson(["--role", "agent"]);

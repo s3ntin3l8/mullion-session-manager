@@ -141,10 +141,13 @@ while [ "$argc" -gt 0 ]; do
     -h | --help)
       # Under --json (wherever it appears) stdout is events only, so the
       # usage text goes to stderr there.
-      case " $* " in
-        *" --json "*) usage >&2 ;;
-        *) if [ "$JSON" = "1" ]; then usage >&2; else usage; fi ;;
-      esac
+      # $JSON covers a --json already seen (and stripped from "$@"), the
+      # case a --json still ahead of this one.
+      if [ "$JSON" = "1" ] || case " $* " in *" --json "*) true ;; *) false ;; esac; then
+        usage >&2
+      else
+        usage
+      fi
       exit 0
       ;;
     --role)

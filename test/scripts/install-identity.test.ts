@@ -1055,4 +1055,24 @@ const arg = (name) => {
       await primary.close();
     }
   });
+
+  // The reason is the helper's own message, never a stack frame of a crash.
+  it("takes the pairing reason from the last unindented stderr line", async () => {
+    const home = freshHome();
+    const helper = path.join(home, "releases", "9.9.9", "dist", "agent-pair.js");
+    fs.mkdirSync(path.dirname(helper), { recursive: true });
+    fs.writeFileSync(
+      helper,
+      'process.stderr.write("Error: Pairing failed with HTTP 401\\n    at run (redeem.js:1:1)\\n");\nprocess.exit(1);\n',
+    );
+
+    const failure = await run(home, pairingRun("http://127.0.0.1:9"), `${PAIR_CODE}\n`).then(
+      () => null,
+      (err: { code?: number; stderr?: string }) => err,
+    );
+
+    expect(failure?.code).toBe(6);
+    expect(failure?.stderr).toContain("error: pairing failed: Error: Pairing failed with HTTP 401");
+    expect(failure?.stderr).not.toMatch(/error: pairing failed: +at /);
+  });
 });
