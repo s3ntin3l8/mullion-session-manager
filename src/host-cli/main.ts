@@ -183,6 +183,9 @@ export async function main(argv: string[], io: MainIo, deps: MainDeps = {}): Pro
     if (args.positionals[0] !== "configure" || args.positionals.length !== 1) {
       return usage(io, "the agent command is: agent configure [options]");
     }
+    if (args.advertiseUrl !== undefined) {
+      return usage(io, "agent configure does not take --advertise-url");
+    }
     return runConfigureCommand(args, home, io, deps, platform);
   }
   if (args.command === "wrapper") {

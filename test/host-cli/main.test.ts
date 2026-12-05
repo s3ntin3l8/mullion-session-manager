@@ -265,6 +265,8 @@ describe("mullion-host command line", () => {
     expect(await main(badArgs, bad.io, deps)).toBe(ExitCode.BadArguments);
     expect(bad.err()).toMatch(/--primary-url must be/);
     expect(await main(["agent", "--home", home], io().io, deps)).toBe(ExitCode.BadArguments);
+    const adv = ["agent", "configure", "--advertise-url", "http://x"];
+    expect(await main(adv, io().io, deps)).toBe(ExitCode.BadArguments);
     expect(await main(["agent", "configure"], io().io, { home: null })).toBe(ExitCode.NotInstalled);
     expect(restart).toHaveBeenCalledTimes(1);
   });
