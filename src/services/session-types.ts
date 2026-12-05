@@ -131,6 +131,8 @@ export interface CreateSessionOptions {
    * Resolved ONCE on the primary by session-lifecycle.ts (the
    * sessions.confirmDestructiveMcpTools setting, off for Task Master and
    * agent-spawned child sessions) and forwarded verbatim to a remote host.
+   * The adapters also leave it off for a skip-permissions launch
+   * (mcpConfirmOn, hook-adapters/shared.ts).
    * Absent means off: unlike the inject* flags there is no live closure to
    * fall back to, because a wrongly-on unattended session would stall on a
    * dialog nobody answers, while wrongly-off is simply the old behaviour. */

@@ -95,9 +95,8 @@ export interface HookAdapterContext {
    * and agent-spawned child sessions (session-lifecycle.ts). Adapters that
    * own a per-session MCP server config (claude-code, codex, opencode) turn
    * it into `MULLION_MCP_CONFIRM=1` there, via mcpConfirmOn (shared.ts),
-   * which also re-checks `taskId` (codex and opencode: also off under
-   * skipPermissions, mcpConfirmOnUnlessSkipPermissions). agy (one host-wide MCP config file, last
-   * writer wins) and mcode (no per-session MCP env) never set it. Optional,
+   * which also re-checks `taskId` and is off under skipPermissions. agy
+   * (one host-wide MCP config file, last writer wins) and mcode (no per-session MCP env) never set it. Optional,
    * absent = off. */
   mcpConfirm?: boolean;
   /** This session's effective temp directory — the value that ends up in
@@ -132,7 +131,9 @@ export interface HookAdapterContext {
    * tool-permission prompt has opted into "unattended, don't stop me,"
    * which is exactly the posture a pre-trusted folder matches — a manual
    * launch with this off (the default) still sees the folder-trust prompt,
-   * unchanged. */
+   * unchanged. claude-code's, codex's and opencode's adapters also read it
+   * through mcpConfirmOn (shared.ts): a skip-permissions launch never gets
+   * `MULLION_MCP_CONFIRM` (see `mcpConfirm` above). */
   skipPermissions?: boolean;
   /** Issue #949 — mirrors `isAuthEnabled(app.config)`, a boot-time constant
    * (same category as pty-manager.ts's own `sshAuthSock` field — read once

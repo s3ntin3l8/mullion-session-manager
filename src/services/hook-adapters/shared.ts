@@ -319,23 +319,21 @@ export function standardPromptFraming(
  * (ask the human before a destructive tool runs — src/mcp/confirm.mjs). The
  * primary already resolved `mcpConfirm` with Task Master sessions excluded;
  * the `taskId` re-check keeps an unattended worker from ever stalling on a
- * dialog even if a caller sent both. */
-export function mcpConfirmOn(ctx: Pick<HookAdapterContext, "mcpConfirm" | "taskId">): boolean {
-  return ctx.mcpConfirm === true && ctx.taskId === undefined;
-}
-
-/** mcpConfirmOn, and also off for a skip-permissions launch — for a CLI whose
- * no-approval mode answers an MCP elicitation itself instead of showing it.
- * Codex does: its approval policy covers `mcp_elicitations`, and a category
- * that does not prompt is "automatically rejected instead of prompting the
- * user" (the installed binary's own text); `--dangerously-bypass-approvals-
- * and-sandbox` (SKIP_PERMISSION_FLAGS.codex) is policy "never", so every
- * confirm would read as a human decline. opencode's `--auto` could not be
- * shown either way, so it gets the same rule, conservatively. Claude Code is
- * not on this list: its elicitation dialog is independent of tool
- * permissions. */
-export function mcpConfirmOnUnlessSkipPermissions(
+ * dialog even if a caller sent both.
+ *
+ * Also off for a skip-permissions launch, in every CLI. The human who started
+ * a session in its no-approval mode has said not to be asked, and every one of
+ * these confirms (killing its own child, but also close_task and the
+ * host-wide delete_device) is exactly such a question. For
+ * Codex it would also be useless: its approval policy covers
+ * `mcp_elicitations`, and a category that does not prompt is "automatically
+ * rejected instead of prompting the user" (the installed binary's own text);
+ * `--dangerously-bypass-approvals-and-sandbox` (SKIP_PERMISSION_FLAGS.codex)
+ * is policy "never", so every confirm would read as a human decline.
+ * `skipPermissions` is the spawn option, fixed at launch: bypass mode typed
+ * into the command by hand, or switched on mid-session, still asks. */
+export function mcpConfirmOn(
   ctx: Pick<HookAdapterContext, "mcpConfirm" | "taskId" | "skipPermissions">,
 ): boolean {
-  return mcpConfirmOn(ctx) && ctx.skipPermissions !== true;
+  return ctx.mcpConfirm === true && ctx.taskId === undefined && ctx.skipPermissions !== true;
 }
