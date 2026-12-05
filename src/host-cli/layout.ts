@@ -108,10 +108,13 @@ export function loadLayout(
   // can lag one update behind.
   const pkg = readJsonFile<{ version?: string }>(path.join(home, "current", "package.json"));
   const version = pkg?.version ?? installJson?.version ?? null;
+  // MULLION_SERVICE_UNIT first: it is the daemon's own override
+  // (service-unit.ts), so a renamed unit restarts the same from the CLI as it
+  // does from the dashboard.
   const service =
+    env.MULLION_SERVICE_UNIT?.trim() ||
     installJson?.service ||
     installJson?.taskName ||
-    env.MULLION_SERVICE_UNIT?.trim() ||
     defaultServiceName(role, platform);
   return {
     home,

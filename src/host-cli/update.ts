@@ -112,6 +112,9 @@ export async function runUpdate(layout: InstallLayout, deps: UpdateDeps): Promis
       // about which unit to restart, so the install's recorded service is used.
       resolveServiceUnit: () => layout.service,
       log: deps.log,
+      // The daemon runs with the install's .env in its environment; the CLI
+      // does not, so it is merged in (on Windows it names Git Bash).
+      env: { ...process.env, ...layout.env },
       // The install's own node, as the route would hand over (on Windows the
       // plain node behind mullion-agent.exe, never the branded copy).
       ...(layout.installJson?.node ? { nodePath: toolNodePath(layout.installJson.node) } : {}),

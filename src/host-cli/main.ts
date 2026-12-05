@@ -56,9 +56,21 @@ const BOOL_FLAGS = new Set(["--json", "--force", "--no-restart"]);
  * An argument is never echoed back: a pairing code pasted on the command line
  * must not be repeated into a terminal log or a tray's error report.
  */
+function looksLikeCode(arg: string): boolean {
+  return PAIRING_CODE_PATTERN.test(arg.trim()) || /[0-9a-f]{64}/i.test(arg);
+}
+
 export function parseArgs(argv: string[]): ParsedArgs {
   const [command, ...rest] = argv;
   if (!command || command === "--help" || command === "-h") throw new UsageError("");
+  if (!/^[a-z]{1,16}$/.test(command)) {
+    // Never echoed: it may be a pasted pairing code.
+    throw new UsageError(
+      looksLikeCode(command)
+        ? "a pairing code is read from stdin, never from the command line — the argument was refused (and not echoed)"
+        : "unknown command",
+    );
+  }
   const parsed: ParsedArgs = {
     command,
     positionals: [],
@@ -68,7 +80,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
   };
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]!;
-    if (PAIRING_CODE_PATTERN.test(arg.trim()) || /=[0-9a-f]{64}$/.test(arg)) {
+    if (looksLikeCode(arg)) {
       throw new UsageError(
         "a pairing code is read from stdin, never from the command line — the argument was refused (and not echoed)",
       );
@@ -85,7 +97,10 @@ export function parseArgs(argv: string[]): ParsedArgs {
       if (arg === "--name") parsed.name = value;
       if (arg === "--advertise-url") parsed.advertiseUrl = value;
     } else if (arg.startsWith("-")) {
-      throw new UsageError(`unknown option ${arg.split("=", 1)[0]!.slice(0, 40)}`);
+      const name = arg.split("=", 1)[0]!;
+      throw new UsageError(
+        /^--[a-z][a-z-]{0,30}$/.test(name) ? `unknown option ${name}` : "unknown option",
+      );
     } else {
       parsed.positionals.push(arg);
     }
@@ -137,7 +152,7 @@ export async function main(argv: string[], io: MainIo, deps: MainDeps = {}): Pro
 
   if (args.command === "pair") return runPairCommand(args, home, io, deps, platform);
   if (args.command === "update") return runUpdateCommand(args, home, io, deps, platform);
-  return usage(io, `unknown command ${args.command.slice(0, 40)}`);
+  return usage(io, `unknown command ${args.command}`);
 }
 
 function usage(io: MainIo, message: string): number {

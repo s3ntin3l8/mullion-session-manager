@@ -13,5 +13,6 @@ const code = await main(process.argv.slice(2), {
   return 1;
 });
 // Explicit exit: a GitHub lookup that lost its race against the status budget
-// must not keep the process alive.
-process.exit(code);
+// must not keep the process alive. It waits for both streams to drain first: a
+// pipe write is asynchronous, and the tray reads the output from one.
+process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));

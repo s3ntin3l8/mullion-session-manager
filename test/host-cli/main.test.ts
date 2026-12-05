@@ -77,6 +77,12 @@ describe("mullion-host command line", () => {
     expect(await main(["pair", "https://p", CODE], bad.io)).toBe(ExitCode.BadArguments);
     expect(bad.err()).not.toContain(CODE);
     expect(await main(["frobnicate"], io().io, { home: null })).toBe(ExitCode.BadArguments);
+    // A code in the command position, or behind a dash, is not echoed either.
+    for (const argv of [[CODE], [`-${CODE}`], ["status", `-${CODE}`], ["status", "--x=y"]]) {
+      const t = io();
+      expect(await main(argv, t.io, { home: null })).toBe(ExitCode.BadArguments);
+      expect(t.err()).not.toMatch(/[0-9a-f]{16}/);
+    }
     expect(await main(["status", "extra"], io().io, { home: null })).toBe(ExitCode.BadArguments);
     expect(await main(["update", "extra"], io().io, { home: null })).toBe(ExitCode.BadArguments);
   });

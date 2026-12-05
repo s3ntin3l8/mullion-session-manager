@@ -141,6 +141,9 @@ export interface SelfUpdateContext {
   /** The node self-update.sh builds and smoke-checks against. Defaults to this
    * process's own (on Windows, `toolNodePath()`). */
   nodePath?: string;
+  /** The updater's environment (and where Windows looks up Git Bash). Defaults
+   * to this process's own, which in the daemon already carries the `.env`. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -153,6 +156,7 @@ export async function spawnSelfUpdateCore(
   body: ApplyUpdateBody,
 ): Promise<SpawnSelfUpdateResult> {
   const { mullionHome, log } = ctx;
+  const env = ctx.env ?? process.env;
   if (mullionHome.trim() === "") {
     return {
       ok: false,
@@ -244,7 +248,7 @@ export async function spawnSelfUpdateCore(
     // Windows path in that spelling as it is, where a backslash is an escape.
     // The version, the URLs and the task name are not paths.
     const slashed = (p: string): string => p.replaceAll("\\", "/");
-    const launched = launchWindowsUpdater(log, mullionHome, version, [
+    const launched = launchWindowsUpdater(log, env, mullionHome, version, [
       slashed(scriptPath),
       version,
       assetUrl,
@@ -263,7 +267,7 @@ export async function spawnSelfUpdateCore(
   const child = spawnChild(
     "systemd-run",
     ["--user", "--scope", "--collect", "-u", wrapperUnitName, "--", ...scriptArgs],
-    { cwd: mullionHome, env: process.env, stdio: "ignore" },
+    { cwd: mullionHome, env, stdio: "ignore" },
   );
   child.on("error", (err) => {
     log.error({ err, wrapperUnitName }, "failed to launch self-update.sh");
@@ -328,13 +332,14 @@ export function openUpdateLog(logPath: string): number {
  */
 function launchWindowsUpdater(
   log: UpdateLog,
+  env: NodeJS.ProcessEnv,
   mullionHome: string,
   version: string,
   scriptArgs: string[],
 ): { ok: true } | { ok: false; message: string } {
   let bash: string;
   try {
-    bash = sessionShell();
+    bash = sessionShell(env);
   } catch (err) {
     if (err instanceof NoSessionShellError) return { ok: false, message: err.message };
     throw err;
@@ -353,7 +358,7 @@ function launchWindowsUpdater(
   try {
     const child = spawnChild(bash, ["-l", ...scriptArgs], {
       cwd: mullionHome,
-      env: process.env,
+      env,
       detached: true,
       windowsHide: true,
       stdio: ["ignore", logFd, logFd],

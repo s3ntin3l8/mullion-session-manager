@@ -61,6 +61,8 @@ describe("mullion-host update", () => {
       checksumUrl: release.checksumUrl,
     });
     expect(ctx).toMatchObject({ mullionHome: home, nodePath: "/opt/node" });
+    // The install's .env reaches the updater, as it does from the daemon.
+    expect(ctx.env?.MULLION_ROLE).toBe("agent");
     // The install's own service, never the CLI's cgroup.
     expect(ctx.resolveServiceUnit()).toBe("com.mullion.agent");
   });

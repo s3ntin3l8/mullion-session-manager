@@ -1054,9 +1054,12 @@ re-registers the task and moves `current` to the newest release.
   or administrator rights; Git Bash's `ln -s` would silently make a copy);
 - `logs/mullion.log`, rotated at 10 MiB to `mullion.log.1`: a scheduled task
   has no console, so this is where the server's output goes;
-- `install.json`, which says which role, version, task, `.env` and log this is
-  — for a program (a tray app, a script) that needs to find the install
-  without knowing the layout. It points at the `.env`; it carries none of it;
+- `install.json`, which says which role, version, task (`taskName`, and
+  `service` as on every platform), `.env` and log this is, and how to run
+  `mullion-host` (`hostCli`) — for a program (a tray app, a script) that needs
+  to find the install without knowing the layout. It points at the `.env`; it
+  carries none of it. macOS and Linux installs get the same file (issue
+  #2194; see "Machine-level commands (`mullion-host`)");
 - a `mullion` launcher script in `~/bin`, which Git Bash's login shell puts on
   `PATH` — so a session finds it (`~/.local/bin`, where the other platforms
   link the CLI, is not on Git Bash's `PATH`);
@@ -1535,23 +1538,23 @@ or `{"status":"fail","exitCode":N,"error":"…"}`.
 
 **Exit codes:**
 
-| Code | Meaning                                                                       |
-| ---- | ----------------------------------------------------------------------------- |
-| 0    | OK (for `status`, also "installed but not running" and "not installed")       |
-| 1    | Unexpected error                                                              |
-| 2    | Bad arguments (including a pairing code on the command line, or a bad origin) |
-| 3    | Not installed (`pair`, `update`)                                              |
-| 4    | `pair`: already paired, and `--force` was not given                           |
-| 5    | `pair`: the code is invalid, expired or already used (HTTP 400/401)           |
-| 6    | `pair`: rate-limited (HTTP 429); retry later                                  |
-| 7    | `pair`: the primary is unreachable, timed out or failed (5xx)                 |
-| 8    | `pair`: a login gateway answered (3xx); use the primary's direct address      |
-| 9    | `pair`: paired, but the service restart failed                                |
-| 10   | `pair`: this install is a primary                                             |
-| 11   | `update`: no update target, or already on it                                  |
-| 12   | `update`: an update is already in progress (the routes' 409)                  |
-| 13   | `update`: the target release could not be resolved, or has no asset           |
-| 14   | `update`: the update could not be started                                     |
+| Code | Meaning                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------- |
+| 0    | OK (for `status`, also "installed but not running" and "not installed")                                       |
+| 1    | Unexpected error                                                                                              |
+| 2    | Bad arguments (including a pairing code on the command line, or a bad origin)                                 |
+| 3    | Not installed (`pair`, `update`)                                                                              |
+| 4    | `pair`: already paired, and `--force` was not given                                                           |
+| 5    | `pair`: the code is invalid, expired or already used (HTTP 400/401)                                           |
+| 6    | `pair`: rate-limited (HTTP 429); retry later                                                                  |
+| 7    | `pair`: the primary is unreachable, timed out or failed (5xx)                                                 |
+| 8    | `pair`: a login gateway answered (3xx); use the primary's direct address                                      |
+| 9    | `pair`: paired, but the service restart failed — do not retry `pair` (the code is spent); restart the service |
+| 10   | `pair`: this install is a primary                                                                             |
+| 11   | `update`: no update target, or already on it                                                                  |
+| 12   | `update`: an update is already in progress (the routes' 409)                                                  |
+| 13   | `update`: the target release could not be resolved, or has no asset                                           |
+| 14   | `update`: the update could not be started                                                                     |
 
 **`schemaVersion` policy.** An added field does not bump it, so a reader
 ignores fields it does not know. Removing or renaming a field, or changing

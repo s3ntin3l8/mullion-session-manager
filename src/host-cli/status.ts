@@ -135,7 +135,16 @@ export async function primaryUpdateCheck(
   });
   try {
     const outcome = await Promise.race([check(repo, layout.version), timeout]);
-    if (outcome === "timeout") return cached?.result ?? null;
+    if (outcome === "timeout") {
+      // Remembered like a failure, so a slow GitHub costs one check per
+      // UPDATE_FAILURE_TTL_MS, not one (and a 2 s wait) per poll.
+      saveUpdateCache(cacheFile, {
+        checkedAt: now,
+        error: "timed out",
+        ...(cached?.result ? { result: cached.result } : {}),
+      });
+      return cached?.result ?? null;
+    }
     saveUpdateCache(cacheFile, { checkedAt: now, result: outcome });
     return outcome;
   } catch (err) {

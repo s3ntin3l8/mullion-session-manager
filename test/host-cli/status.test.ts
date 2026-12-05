@@ -133,6 +133,10 @@ describe("mullion-host status", () => {
     const layout = loadLayout(home);
     const slow = vi.fn(() => new Promise<UpdateCheckResult>(() => {}));
     expect(await primaryUpdateCheck(layout, slow, { budgetMs: 20 })).toBeNull();
+    // A timeout is remembered like a failure: the next poll does not wait again.
+    expect(await primaryUpdateCheck(layout, slow, { budgetMs: 20 })).toBeNull();
+    expect(slow).toHaveBeenCalledTimes(1);
+    fs.rmSync(updateCachePath(home));
     const failing = vi.fn(async (): Promise<UpdateCheckResult> => {
       throw new Error("offline");
     });
@@ -179,5 +183,11 @@ describe("install layout", () => {
     const layout = loadLayout(home, "win32");
     expect(layout).toMatchObject({ role: "agent", version: "0.9.0", service: "Mullion-agent" });
     expect(loadLayout(makeHome(dirs, { env: null }), "win32").service).toBe("Mullion-primary");
+    // The daemon's own override wins over install.json, as in service-unit.ts.
+    const renamed = makeHome(dirs, {
+      env: { MULLION_SERVICE_UNIT: "my-mullion.service" },
+      installJson: { service: "mullion.service" },
+    });
+    expect(loadLayout(renamed, "linux").service).toBe("my-mullion.service");
   });
 });
