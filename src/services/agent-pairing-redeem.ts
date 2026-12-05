@@ -241,7 +241,9 @@ async function finishRedeem(
 
   let json: { host_id?: unknown; machine_credential?: unknown };
   try {
-    json = (await res.json()) as typeof json;
+    const parsed: unknown = await res.json();
+    // `null` or a bare value parses too: only an object can carry an identity.
+    json = parsed && typeof parsed === "object" ? (parsed as typeof json) : {};
   } catch {
     // A 2xx that is not JSON (a gateway's HTML page): the same class as a 2xx
     // without an identity, not an unexpected crash.

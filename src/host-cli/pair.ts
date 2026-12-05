@@ -29,6 +29,19 @@ export interface PairOptions {
 export type StepStatus = "start" | "ok" | "skip" | "log" | "fail";
 export type Emit = (step: string, status: StepStatus, detail?: string) => void;
 
+/**
+ * Whether the .env's MULLION_PRIMARY_URL already names `base`. A bare origin
+ * (what a pairing link carries: `parsePairingLink` reduces its url to the
+ * origin) also matches an existing value on that origin with a path prefix, so
+ * pairing from a link does not strip the prefix the channel URL needs.
+ */
+export function sameEnoughPrimary(existing: string, base: string): boolean {
+  const current = normalizePrimaryBase(existing);
+  if (current === null) return false;
+  if (current === base) return true;
+  return new URL(base).pathname === "/" && new URL(current).origin === base;
+}
+
 export interface PairDeps {
   redeem?: (opts: RedeemPairingCodeOptions) => Promise<RedeemPairingCodeResult>;
   restart?: (service: string) => Promise<{ ok: true } | { ok: false; message: string }>;
@@ -110,7 +123,7 @@ export async function runPair(
   // issued the identity. A missing .env is install.sh's to write.
   if (!layout.envExists) {
     emit("env", "skip", `${layout.envFile} does not exist yet`);
-  } else if (normalizePrimaryBase(layout.env.MULLION_PRIMARY_URL ?? "") === opts.origin) {
+  } else if (sameEnoughPrimary(layout.env.MULLION_PRIMARY_URL ?? "", opts.origin)) {
     emit("env", "skip", "MULLION_PRIMARY_URL already names this primary");
   } else {
     try {

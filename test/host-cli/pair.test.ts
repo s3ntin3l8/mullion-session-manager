@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
-import { runPair, type PairOptions } from "../../src/host-cli/pair.js";
+import { runPair, sameEnoughPrimary, type PairOptions } from "../../src/host-cli/pair.js";
 import { loadLayout } from "../../src/host-cli/layout.js";
 import { restartCommand, restartService } from "../../src/host-cli/service.js";
 import { ExitCode } from "../../src/host-cli/exit-codes.js";
@@ -156,6 +156,20 @@ describe("mullion-host pair", () => {
       restart: async () => ({ ok: false, message: "unit not found" }),
     });
     expect(out).toEqual({ exitCode: ExitCode.RestartFailed, hostId: "host-9" });
+  });
+});
+
+describe("which MULLION_PRIMARY_URL already names the primary", () => {
+  it("keeps a same-origin path prefix when given the bare origin a pairing link carries", () => {
+    expect(sameEnoughPrimary("https://h.example.com/base/", "https://h.example.com")).toBe(true);
+    expect(sameEnoughPrimary("https://h.example.com/base", "https://h.example.com/base")).toBe(
+      true,
+    );
+    expect(sameEnoughPrimary("https://h.example.com/a", "https://h.example.com/b")).toBe(false);
+    expect(sameEnoughPrimary("https://other.example.com/base", "https://h.example.com")).toBe(
+      false,
+    );
+    expect(sameEnoughPrimary("", "https://h.example.com")).toBe(false);
   });
 });
 

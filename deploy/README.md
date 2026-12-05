@@ -1542,7 +1542,7 @@ or `{"status":"fail","exitCode":N,"error":"…"}`.
 | ---- | ------------------------------------------------------------------------------------------------------------- |
 | 0    | OK (for `status`, also "installed but not running" and "not installed")                                       |
 | 1    | Unexpected error                                                                                              |
-| 2    | Bad arguments (including a pairing code on the command line, or a bad origin)                                 |
+| 2    | Bad arguments (including a pairing code on the command line, or a bad primary URL)                            |
 | 3    | Not installed (`pair`, `update`)                                                                              |
 | 4    | `pair`: already paired, and `--force` was not given                                                           |
 | 5    | `pair`: the code is invalid, expired or already used (HTTP 400/401)                                           |

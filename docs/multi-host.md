@@ -261,7 +261,11 @@ else — never a durable credential or the enrollment secret, and the code is
 never logged. A link with another scheme or action, a non-http(s) `url`, a
 `url` carrying userinfo (`user:pass@`), a code that is not 64 lowercase hex
 characters, or any extra parameter is invalid and the Helper must refuse it;
-a valid `url` is reduced to its origin. `parsePairingLink`
+a valid `url` is reduced to its origin. A primary served under a path prefix
+therefore keeps it only where the agent already knows it: `mullion-host pair`
+given the bare origin leaves an existing `MULLION_PRIMARY_URL` on that origin
+(prefix included) as it is, and a fresh install takes the full base URL as
+`MULLION_AGENT_PRIMARY_URL`. `parsePairingLink`
 (`src/shared/pairing-link.ts`) is the reference for the Helper's own parser
 (the dashboard only builds, displays and copies the link). The `url` is the
 primary's `MULLION_PUBLIC_URL` when set (see `deploy/README.md`), otherwise
