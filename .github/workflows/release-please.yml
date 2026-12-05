@@ -77,17 +77,6 @@ jobs:
           # instead of only ever running inside this workflow.
           bash scripts/assemble-release-tarball.sh "$version" .
 
-      # Before the upload on purpose: `gh release upload` has no --clobber
-      # here, so on a re-run of this job it fails and would skip a later step.
-      # The script replaces its own marked block, so a re-run does not stack it.
-      - name: Prepend the Download block to the release notes
-        run: |
-          set -euo pipefail
-          tag="${{ needs.release-please.outputs.tag_name }}"
-          gh release view "$tag" --json body --jq .body > release-notes.md
-          node scripts/release-download-notes.mjs release-notes.md
-          gh release edit "$tag" --notes-file release-notes.md
-
       - name: Upload tarball and checksum to the GitHub Release
         run: |
           version="${VERSION#v}"
@@ -101,6 +90,19 @@ jobs:
           # The Windows counterpart: it makes sure Git Bash and Node exist,
           # then runs the script above (deploy/windows/mullion-install.ps1).
           cp deploy/windows/mullion-install.ps1 mullion-install.ps1
-          gh release upload "${{ needs.release-please.outputs.tag_name }}" \
+          # --clobber: a re-run of this job replaces the assets instead of
+          # failing on them, so the notes step below still runs.
+          gh release upload --clobber "${{ needs.release-please.outputs.tag_name }}" \
             "mullion-${version}.tgz" "mullion-${version}.tgz.sha256" \
             "mullion-install.sh" "mullion-install.ps1"
+
+      # After the upload, so the notes never advertise the
+      # latest/download/mullion-install.{sh,ps1} links before they exist. The
+      # script replaces its own marked block, so a re-run does not stack it.
+      - name: Prepend the Download block to the release notes
+        run: |
+          set -euo pipefail
+          tag="${{ needs.release-please.outputs.tag_name }}"
+          gh release view "$tag" --json body --jq .body > release-notes.md
+          node scripts/release-download-notes.mjs release-notes.md
+          gh release edit "$tag" --notes-file release-notes.md

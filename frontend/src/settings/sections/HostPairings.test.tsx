@@ -125,34 +125,43 @@ describe("HostPairingDialog downloads (issue #2257)", () => {
   });
   afterEach(() => {
     delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+    delete (navigator as { userAgentData?: unknown }).userAgentData;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
   it.each([
-    ["MacIntel", 0, HELPER_MACOS_DMG_URL],
-    ["MacIntel", 5, HELPER_DOWNLOAD_URL],
-    ["Win32", 0, HELPER_WINDOWS_EXE_URL],
-    ["Linux x86_64", 0, HELPER_DOWNLOAD_URL],
-  ])("links %s (touch points %i) to its Helper download", async (platform, touch, href) => {
-    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
-    // jsdom has no maxTouchPoints; define it for this test only.
-    Object.defineProperty(navigator, "maxTouchPoints", { value: touch, configurable: true });
-    const user = userEvent.setup();
-    render(<HostPairingDialog onClose={() => undefined} />);
-    await user.click(screen.getByRole("button", { name: "Generate pairing code" }));
-    const panel = await screen.findByTestId("pairing-link-panel");
-    expect(within(panel).getByRole("link", { name: "Download Mullion Helper" })).toHaveAttribute(
-      "href",
-      href,
-    );
-    expect(
-      within(panel).getByRole("button", { name: "Copy Install command (Linux / macOS)" }),
-    ).toBeInTheDocument();
-    expect(panel).toHaveTextContent("-PairingCodeFromStdin");
-    await user.click(
-      within(panel).getByRole("button", { name: "Copy Install command (Windows PowerShell)" }),
-    );
-    expect(await navigator.clipboard.readText()).toContain(`'${code}' | powershell`);
-  });
+    ["MacIntel", 0, undefined, HELPER_MACOS_DMG_URL, "Download Mullion Helper (Apple silicon)"],
+    ["MacIntel", 5, undefined, HELPER_DOWNLOAD_URL, "Download Mullion Helper"],
+    ["Win32", 0, undefined, HELPER_WINDOWS_EXE_URL, "Download Mullion Helper"],
+    ["Linux x86_64", 0, undefined, HELPER_DOWNLOAD_URL, "Download Mullion Helper"],
+    // Chrome/Edge report the OS through userAgentData, which wins.
+    ["Linux x86_64", 0, "Windows", HELPER_WINDOWS_EXE_URL, "Download Mullion Helper"],
+  ])(
+    "links %s (touch %i, uaData %s) to its Helper download",
+    async (platform, touch, uaPlatform, href, name) => {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+      // jsdom has neither maxTouchPoints nor userAgentData; define them for this test only.
+      Object.defineProperty(navigator, "maxTouchPoints", { value: touch, configurable: true });
+      if (uaPlatform) {
+        Object.defineProperty(navigator, "userAgentData", {
+          value: { platform: uaPlatform },
+          configurable: true,
+        });
+      }
+      const user = userEvent.setup();
+      render(<HostPairingDialog onClose={() => undefined} />);
+      await user.click(screen.getByRole("button", { name: "Generate pairing code" }));
+      const panel = await screen.findByTestId("pairing-link-panel");
+      expect(within(panel).getByRole("link", { name })).toHaveAttribute("href", href);
+      expect(
+        within(panel).getByRole("button", { name: "Copy Install command (Linux / macOS)" }),
+      ).toBeInTheDocument();
+      expect(panel).toHaveTextContent("-PairingCodeFromStdin");
+      await user.click(
+        within(panel).getByRole("button", { name: "Copy Install command (Windows PowerShell)" }),
+      );
+      expect(await navigator.clipboard.readText()).toContain(`'${code}' | powershell`);
+    },
+  );
 });

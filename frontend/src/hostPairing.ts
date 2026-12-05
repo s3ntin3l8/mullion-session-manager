@@ -47,8 +47,11 @@ export const PAIRING_STAGE_LABEL: Record<PairingStage, string> = {
 
 export const HELPER_DOWNLOAD_URL = "https://github.com/s3ntin3l8/mullion-helper/releases/latest";
 
-// Stable-named installers every mullion-helper release carries (issue #2257);
-// `latest/download/<name>` always resolves to the newest release's copy.
+// Stable-named installers every mullion-helper release carries from v0.1.18
+// on (issue #2257); `latest/download/<name>` always resolves to the newest
+// release's copy. The source of truth for these names: the release notes
+// (scripts/release-download-notes.mjs), README.md and deploy/README.md repeat
+// them, so a rename touches all four.
 const HELPER_ASSET_BASE = `${HELPER_DOWNLOAD_URL}/download`;
 export const HELPER_MACOS_DMG_URL = `${HELPER_ASSET_BASE}/mullion-helper-arm64.dmg`;
 export const HELPER_WINDOWS_EXE_URL = `${HELPER_ASSET_BASE}/mullion-helper-setup-x64.exe`;
@@ -65,15 +68,16 @@ function desktopOs(nav: Navigator): DesktopOs {
   return "other";
 }
 
-/** The Helper download for the viewer's OS: the macOS DMG, the Windows
- * installer, or the releases page for anything else. */
-export function helperDownloadUrl(nav: Navigator = navigator): string {
+/** The Helper download for the viewer's OS: the macOS DMG (Apple silicon
+ * only, the one DMG mullion-helper publishes, so the label says so), the
+ * Windows installer, or the releases page for anything else. */
+export function helperDownload(nav: Navigator = navigator): { href: string; label: string } {
   switch (desktopOs(nav)) {
     case "macos":
-      return HELPER_MACOS_DMG_URL;
+      return { href: HELPER_MACOS_DMG_URL, label: "Download Mullion Helper (Apple silicon)" };
     case "windows":
-      return HELPER_WINDOWS_EXE_URL;
+      return { href: HELPER_WINDOWS_EXE_URL, label: "Download Mullion Helper" };
     default:
-      return HELPER_DOWNLOAD_URL;
+      return { href: HELPER_DOWNLOAD_URL, label: "Download Mullion Helper" };
   }
 }

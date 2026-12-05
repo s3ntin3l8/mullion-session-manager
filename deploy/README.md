@@ -670,7 +670,8 @@ pairing code.
 and pairs the agent for you. It is needed only for the first install: after
 that the tray's own updater keeps it current, and Mullion's self-update keeps
 the agent current. Every mullion-helper release carries the same stable
-installer names, so these links always serve the newest copy:
+installer names (from mullion-helper v0.1.18 on), so these links always
+serve the newest copy:
 
 - macOS (Apple silicon): [`mullion-helper-arm64.dmg`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-arm64.dmg)
 - Windows (x64): [`mullion-helper-setup-x64.exe`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-setup-x64.exe)

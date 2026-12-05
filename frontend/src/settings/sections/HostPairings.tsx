@@ -15,7 +15,7 @@ import {
 } from "../../lib/agentInstallCommand.js";
 import {
   derivePairingStage,
-  helperDownloadUrl,
+  helperDownload,
   PAIRING_STAGE_LABEL,
   type PairingStage,
 } from "../../hostPairing.js";
@@ -40,6 +40,7 @@ export function HostPairingDialog({ host, onClose }: HostPairingDialogProps) {
   const [created, setCreated] = useState<HostPairingCreated | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const download = helperDownload();
 
   const close = () => {
     if (!busy) onClose();
@@ -98,11 +99,11 @@ export function HostPairingDialog({ host, onClose }: HostPairingDialogProps) {
             </a>
             <a
               className="settings-secondary-btn"
-              href={helperDownloadUrl()}
+              href={download.href}
               target="_blank"
               rel="noreferrer"
             >
-              Download Mullion Helper
+              {download.label}
             </a>
           </div>
           <span className="create-modal-field-hint">

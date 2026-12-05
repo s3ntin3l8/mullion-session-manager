@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 export const START = "<!-- mullion-download:start -->";
 export const END = "<!-- mullion-download:end -->";
 
+// The helper's stable installer names; frontend/src/hostPairing.ts is their
+// source of truth (a rename touches it, this file and both READMEs).
 const HELPER = "https://github.com/s3ntin3l8/mullion-helper/releases/latest/download";
 const MULLION = "https://github.com/s3ntin3l8/mullion-session-manager/releases/latest/download";
 
