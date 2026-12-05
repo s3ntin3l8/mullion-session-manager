@@ -1,7 +1,5 @@
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
-import os from "node:os";
 import path from "node:path";
-import fs from "node:fs";
 import type * as RemoteHostClientModule from "../../src/services/remote-host-client.js";
 import { previews, projects, sessions } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
@@ -47,7 +45,6 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
 });
 
 const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
 const lifecycle = await import("../../src/services/session-lifecycle.js");
 const sessionBackend = await import("../../src/services/session-backend.js");
 const sessionBrowsers = await import("../../src/services/session-browsers.js");
@@ -56,7 +53,6 @@ const { dockPreviewWorktreePath } = await import("../../src/services/git-worktre
 const { bindBranchPreview, upsertBranchPreview } =
   await import("../../src/services/preview-registry.js");
 
-const tmpDb = path.join(os.tmpdir(), `previews-remote-branch-test-${process.pid}.db`);
 const REMOTE_CWD = "/remote/does-not-exist/repo";
 
 describe("branch previews on a remote host (#3428)", () => {
@@ -64,8 +60,6 @@ describe("branch previews on a remote host (#3428)", () => {
   let n = 0;
 
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.PREVIEW_BASE_HOST = "preview.example.com";
     app = await buildApp();
   });
@@ -76,9 +70,6 @@ describe("branch previews on a remote host (#3428)", () => {
   });
   afterAll(async () => {
     await app.close();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.PREVIEW_BASE_HOST;
   });
 
@@ -162,6 +153,21 @@ describe("branch previews on a remote host (#3428)", () => {
   }
 
   const calls = (method: string) => agent.calls.filter((c) => c.method === method);
+  /** Asserts `res` is a `status` refusal with `code`, and returns it. */
+  function refused<R extends { statusCode: number; json: () => unknown }>(
+    res: R,
+    status: number,
+    code: string,
+  ) {
+    expect(res.statusCode).toBe(status);
+    expect(res.json()).toMatchObject({ code });
+    return res;
+  }
+  const ROOTS = "cwd must be within this agent's PROJECTS_ROOTS";
+  /** An agent method that rejects with HTTP `status`. */
+  const rejects = (hostId: string, status: number, message: string) => () => {
+    throw new HostRequestError(hostId, status, message);
+  };
   const nameOfBranch = (branch: string) =>
     path.basename(dockPreviewWorktreePath(REMOTE_CWD, branch));
 
@@ -242,40 +248,28 @@ describe("branch previews on a remote host (#3428)", () => {
   it("refuses a branch the agent's checkout and origin don't have", async () => {
     const { projectId, create } = await ready();
     agent.scripted["git.ensureBranch"] = () => false;
-    const res = await start(projectId, "feat/nowhere");
-    expect(res.statusCode).toBe(404);
-    expect(res.json()).toMatchObject({ code: "unknown_branch" });
+    refused(await start(projectId, "feat/nowhere"), 404, "unknown_branch");
     expect(create).not.toHaveBeenCalled();
   });
 
   it("answers an unreachable host as host_unavailable, never as an unknown branch", async () => {
     const { projectId, create } = await ready();
     delete agent.scripted["git.ensureBranch"];
-    const res = await start(projectId);
-    expect(res.statusCode).toBe(503);
-    expect(res.json()).toMatchObject({ code: "host_unavailable" });
+    refused(await start(projectId), 503, "host_unavailable");
     expect(create).not.toHaveBeenCalled();
   });
 
   it("answers an agent without the routes as host_unsupported, with the update hint", async () => {
     const { projectId, hostId } = await ready();
-    agent.scripted["git.ensureBranch"] = () => {
-      throw new HostRequestError(hostId, 404, "Not Found");
-    };
-    const res = await start(projectId);
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ code: "host_unsupported" });
+    agent.scripted["git.ensureBranch"] = rejects(hostId, 404, "Not Found");
+    const res = refused(await start(projectId), 409, "host_unsupported");
     expect(res.json().message).toMatch(/update/i);
   });
 
   it("answers an agent that rejects the request as host_refused, not as a retryable outage", async () => {
     const { projectId, hostId } = await ready();
-    agent.scripted["git.ensureBranch"] = () => {
-      throw new HostRequestError(hostId, 400, "cwd must be within this agent's PROJECTS_ROOTS");
-    };
-    const res = await start(projectId);
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ code: "host_refused" });
+    agent.scripted["git.ensureBranch"] = rejects(hostId, 400, ROOTS);
+    const res = refused(await start(projectId), 409, "host_refused");
     expect(res.json().message).toMatch(/PROJECTS_ROOTS/);
   });
 
@@ -286,9 +280,7 @@ describe("branch previews on a remote host (#3428)", () => {
       reason: "spawn-failed",
       detail: "cwd does not exist",
     } as never);
-    const res = await start(projectId);
-    expect(res.statusCode).toBe(502);
-    expect(res.json()).toMatchObject({ code: "start_failed" });
+    const res = refused(await start(projectId), 502, "start_failed");
     expect(res.json().message).toContain("spawn-failed: cwd does not exist");
   });
 
@@ -312,12 +304,8 @@ describe("branch previews on a remote host (#3428)", () => {
 
   it("answers an agent rejecting the dock read (cwd outside its roots) as host_refused", async () => {
     const { projectId, hostId } = await ready();
-    agent.scripted["config.dock"] = () => {
-      throw new HostRequestError(hostId, 400, "cwd must be within this agent's PROJECTS_ROOTS");
-    };
-    const res = await start(projectId);
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ code: "host_refused" });
+    agent.scripted["config.dock"] = rejects(hostId, 400, ROOTS);
+    refused(await start(projectId), 409, "host_refused");
     expect(calls("git.ensureBranch")).toHaveLength(0);
   });
 
@@ -331,35 +319,30 @@ describe("branch previews on a remote host (#3428)", () => {
   }
   const nameOf = (branch: string) => path.basename(dockPreviewWorktreePath("/x", branch));
 
-  it("treats a session in the home directory's preview worktree as an occupant of a bare ~ project", async () => {
-    expect(await occupied("~", `/home/agent/.mullion-worktrees/${nameOf("feat/x")}`)).toMatchObject(
-      { code: "worktree_busy" },
-    );
-  });
-
-  it("matches a Windows checkout's preview worktree by win32 rules, and not another checkout's", async () => {
-    expect(
-      await occupied("C:\\work\\proj", `c:\\Work\\proj\\.mullion-worktrees\\${nameOf("feat/x")}`),
-    ).toMatchObject({ code: "worktree_busy" });
-    expect(
-      await occupied("C:\\work\\proj", `D:\\other\\.mullion-worktrees\\${nameOf("feat/x")}`),
-    ).toMatchObject({ branch: "feat/x" });
-  });
-
-  it("matches a UNC checkout's preview worktree by win32 rules", async () => {
-    expect(
-      await occupied(
-        "\\\\srv\\share\\proj",
-        `\\\\srv\\share\\proj\\.mullion-worktrees\\${nameOf("feat/x")}`,
-      ),
-    ).toMatchObject({ code: "worktree_busy" });
-    expect(
-      await occupied(
-        "\\\\srv\\share\\proj",
-        `\\\\srv\\share\\other\\.mullion-worktrees\\${nameOf("feat/x")}`,
-      ),
-    ).toMatchObject({ branch: "feat/x" });
-  });
+  const wtIn = (root: string) => `${root}.mullion-worktrees${root.at(-1)}${nameOf("feat/x")}`;
+  for (const [title, projectCwd, busy, free] of [
+    [
+      "treats a session in the home directory's preview worktree as an occupant of a bare ~ project",
+      "~",
+      wtIn("/home/agent/"),
+    ],
+    [
+      "matches a Windows checkout's preview worktree by win32 rules, and not another checkout's",
+      "C:\\work\\proj",
+      wtIn("c:\\Work\\proj\\"),
+      wtIn("D:\\other\\"),
+    ],
+    [
+      "matches a UNC checkout's preview worktree by win32 rules",
+      "\\\\srv\\share\\proj",
+      wtIn("\\\\srv\\share\\proj\\"),
+      wtIn("\\\\srv\\share\\other\\"),
+    ],
+  ])
+    it(title, async () => {
+      expect(await occupied(projectCwd, busy)).toMatchObject({ code: "worktree_busy" });
+      if (free) expect(await occupied(projectCwd, free)).toMatchObject({ branch: "feat/x" });
+    });
 
   describe("GET /api/projects/:id/dock/controls on an agent host", () => {
     const list = (projectId: number) =>
@@ -381,20 +364,12 @@ describe("branch previews on a remote host (#3428)", () => {
       expect(down.statusCode).toBe(503);
       expect(down.json().message).toMatch(/is unreachable/);
 
-      agent.scripted["config.dock"] = () => {
-        throw new HostRequestError(hostId, 400, "cwd must be within this agent's PROJECTS_ROOTS");
-      };
-      const refused = await list(projectId);
-      expect(refused.statusCode).toBe(409);
-      expect(refused.json()).toMatchObject({ code: "host_refused" });
-      expect(refused.json().message).toMatch(/PROJECTS_ROOTS/);
+      agent.scripted["config.dock"] = rejects(hostId, 400, ROOTS);
+      const rejected = refused(await list(projectId), 409, "host_refused");
+      expect(rejected.json().message).toMatch(/PROJECTS_ROOTS/);
 
-      agent.scripted["config.dock"] = () => {
-        throw new HostRequestError(hostId, 404, "Not Found");
-      };
-      const old = await list(projectId);
-      expect(old.statusCode).toBe(409);
-      expect(old.json()).toMatchObject({ code: "host_unsupported" });
+      agent.scripted["config.dock"] = rejects(hostId, 404, "Not Found");
+      const old = refused(await list(projectId), 409, "host_unsupported");
       expect(old.json().updateHint).toBeTruthy();
     });
   });
@@ -417,9 +392,7 @@ describe("branch previews on a remote host (#3428)", () => {
   it("answers an unreadable dock config as host_unavailable", async () => {
     const { projectId } = await ready();
     delete agent.scripted["config.dock"];
-    const res = await start(projectId);
-    expect(res.statusCode).toBe(503);
-    expect(res.json()).toMatchObject({ code: "host_unavailable" });
+    refused(await start(projectId), 503, "host_unavailable");
     expect(calls("git.ensureBranch")).toHaveLength(0);
   });
 
@@ -463,9 +436,7 @@ describe("branch previews on a remote host (#3428)", () => {
       const wt = dockPreviewWorktreePath(REMOTE_CWD, "feat/x");
       dockSession(projectId, wt, hostId);
       livenessAll("alive");
-      const res = await start(projectId);
-      expect(res.statusCode).toBe(409);
-      expect(res.json()).toMatchObject({ code: "worktree_busy" });
+      refused(await start(projectId), 409, "worktree_busy");
       expect(calls("git.clearStalePreviewWorktree")).toHaveLength(0);
       expect(create).not.toHaveBeenCalled();
     });
@@ -496,9 +467,7 @@ describe("branch previews on a remote host (#3428)", () => {
     it("maps the agent's invalid-path outcome (a 200) to an invalid branch", async () => {
       const { projectId } = await ready();
       agent.scripted["git.clearStalePreviewWorktree"] = () => ({ outcome: "invalid-path" });
-      const res = await start(projectId);
-      expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ code: "invalid_branch" });
+      refused(await start(projectId), 400, "invalid_branch");
     });
   });
 

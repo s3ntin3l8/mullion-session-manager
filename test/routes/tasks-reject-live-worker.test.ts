@@ -9,11 +9,8 @@ import {
   readSessionRow,
   stubResolveBackend,
 } from "../helpers/tasks-routes-harness.js";
-import os from "node:os";
-import path from "node:path";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
-import { gitEnv } from "../../src/services/git-env.js";
+import { createTaskGitRepo } from "../helpers/task-retry-fixture.js";
 import type { SessionBackend } from "../../src/services/session-backend.js";
 import { projects } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
@@ -32,16 +29,6 @@ vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
 const { deliverRejectFeedback } = await import("../../src/services/task-reject.js");
 
-function createGitRepo(): string {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "tasks-reject-live-repo-"));
-  const git = (args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() });
-  git(["init", "-b", "main"]);
-  fs.writeFileSync(path.join(cwd, "a.txt"), "a");
-  git(["add", "-A"]);
-  git(["commit", "-m", "initial", "--no-verify"]);
-  return cwd;
-}
-
 describe("POST /api/tasks/:id/reject on a task with a live worker", () => {
   // A git-repo project, a live `claude` session in it and an in-review task
   // on that session — the starting point of every test here.
@@ -51,7 +38,7 @@ describe("POST /api/tasks/:id/reject on a task with a live worker", () => {
     task: { status: "reviewing" | "in_progress"; modelOverride: string | null },
   ) {
     const app = await buildTestApp();
-    const cwd = createGitRepo();
+    const cwd = createTaskGitRepo("tasks-reject-live-repo-");
     onTestFinished(() => fs.rmSync(cwd, { recursive: true, force: true }));
     const projectId = await createTaskProject(app, cwd, name);
     const activeSessionId = await createSessionId(app, {

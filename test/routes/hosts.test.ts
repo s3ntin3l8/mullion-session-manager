@@ -1,10 +1,9 @@
-import { describe, it, expect, afterAll, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify from "fastify";
 import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
 import { appVersion } from "../../src/routes/server-info.js";
 import {
   HOST_ADDRESS_REMOVED,
@@ -13,61 +12,31 @@ import {
 } from "../../src/routes/hosts.js";
 import { createPairedHost, getHostRow } from "../../src/services/host-registry.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
-import { connectTestChannel, seedHost, seedHostResponse } from "../helpers/hosts.js";
+import { seedHost, seedHostResponse } from "../helpers/hosts.js";
 import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
+import {
+  type App,
+  closers,
+  connectedHost,
+  listedHost,
+  open,
+  patchHost,
+  remoteHostId,
+  useHostsRouteApps,
+} from "../helpers/hosts-routes.js";
 
-type App = Awaited<ReturnType<typeof buildApp>>;
+useHostsRouteApps();
 
+/** POST /api/projects (allowDuplicate) and the new project's id. */
+async function createProject(app: App, payload: Record<string, unknown>) {
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/projects",
+    payload: { allowDuplicate: true, ...payload },
+  });
+  return res.json().id as number;
+}
 describe("hosts route (issue #26)", () => {
-  afterAll(() => {
-    closeDb();
-  });
-
-  // What a test opened, closed after it in reverse order (an app before the
-  // agent stub it talks to), whether or not the test got to the end. A
-  // closer that throws skips neither the others nor the env restore.
-  const closers: Array<() => Promise<unknown>> = [];
-  afterEach(async () => {
-    let failure: unknown;
-    for (const close of closers.splice(0).reverse()) await close().catch((e) => (failure ??= e));
-    vi.unstubAllEnvs();
-    if (failure) throw failure;
-  });
-  async function open() {
-    const app = await buildApp();
-    closers.push(() => app.close());
-    return app;
-  }
-  /** A remote host's id, created through the API (unreachable unless a channel is connected). */
-  async function remoteHostId(app: App, name: string, baseUrl = "http://127.0.0.1:1", token = "t") {
-    return (await seedHostResponse(app, { name, baseUrl, token })).json().id as string;
-  }
-  /** A new app with a host named `name`, connected to `agent`; both closed after the test. */
-  async function connectedHost(name: string, agent: FastifyInstance, baseUrl?: string) {
-    await agent.ready();
-    closers.push(() => agent.close());
-    const app = await open();
-    const id = (await seedHostResponse(app, { name, baseUrl, token: "t" })).json().id as string;
-    connectTestChannel(app, agent, id);
-    return { app, id };
-  }
-  /** POST /api/projects (allowDuplicate) and the new project's id. */
-  async function createProject(app: App, payload: Record<string, unknown>) {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, ...payload },
-    });
-    return res.json().id as number;
-  }
-  const patchHost = (app: App, id: string, payload: Record<string, unknown>) =>
-    app.inject({ method: "PATCH", url: `/api/hosts/${id}`, payload });
-  /** The host `id` as GET /api/hosts lists it. */
-  async function listedHost(app: App, id: string) {
-    const res = await app.inject({ method: "GET", url: "/api/hosts" });
-    return (res.json() as Array<Record<string, unknown>>).find((h) => h.id === id);
-  }
-
   it("lists the seeded local host, with no token ever exposed", async () => {
     const app = await open();
     const res = await app.inject({ method: "GET", url: "/api/hosts" });

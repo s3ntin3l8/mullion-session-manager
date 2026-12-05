@@ -13,40 +13,26 @@
 // repository — the fakes other task tests use would fake away the very thing
 // this issue is about (a branch that exists, with commits on it).
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+// Must come before any import that loads "node:child_process": the mock
+// factories below close over its bindings.
+import {
+  createTaskProject,
+  mockChildProcessFactory,
+  mockNodePtyFactory,
+  type TestApp,
+} from "../helpers/tasks-routes-harness.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
-import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
 import { gitEnv } from "../../src/services/git-env.js";
-import { createTaskProject, type TestApp } from "../helpers/tasks-routes-harness.js";
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof ChildProcess>();
-  return {
-    ...actual,
-    spawn: vi.fn((command: string, args?: readonly string[], options?: object) => {
-      if (command === "git") return actual.spawn(command, args, options);
-      const ee = new EventEmitter();
-      setImmediate(() => ee.emit("exit", 0));
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => mockNodePtyFactory());
+// `git` stays real; `systemd-run`/`systemctl`/`dtach` are faked.
+vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
 vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),

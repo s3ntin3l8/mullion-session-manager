@@ -1,13 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 // Must come before any import below that could itself trigger loading
 // "node-pty"/"node:child_process" — see mock-pty.ts's header comment for
 // the empirically confirmed hoisting/ordering failure mode.
 import { buildTestApp } from "../helpers/app.js";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
 
 // Real integration test: a genuine WebSocket client against a real listening
@@ -24,7 +21,6 @@ vi.mock("node:child_process", async (importOriginal) => {
   return mockChildProcessSpawn(actual);
 });
 
-const { closeDb } = await import("../../src/db/client.js");
 const { shouldDropForBackpressure, EVENTS_BACKPRESSURE_MAX_BUFFERED_BYTES } =
   await import("../../src/routes/events.js");
 
@@ -43,8 +39,6 @@ describe("shouldDropForBackpressure", () => {
     expect(shouldDropForBackpressure(EVENTS_BACKPRESSURE_MAX_BUFFERED_BYTES + 1)).toBe(true);
   });
 });
-
-const tmpDb = path.join(os.tmpdir(), `events-test-${process.pid}.db`);
 
 async function waitUntil(check: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 50; i++) {
@@ -84,17 +78,6 @@ async function openEvents(port: number) {
 }
 
 describe("events route (/ws/events)", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
-
-  afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-  });
-
   async function buildAndListen() {
     const app = await buildTestApp();
     await app.listen({ port: 0, host: "127.0.0.1" });

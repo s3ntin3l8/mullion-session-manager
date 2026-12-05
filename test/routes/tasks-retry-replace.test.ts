@@ -7,12 +7,15 @@
 // gets.
 //
 // The fakes are the ones task-claim-capability.test.ts /
-// tasks-retry-host.test.ts already use: a fake SessionBackend per host, a
+// the host-resolution test at the bottom use: a fake SessionBackend per host, a
 // fake heartbeat/capacity reading per host, and the GitHub helpers stubbed
 // (the branch-on-origin check is the one thing here that talks to GitHub,
 // and it must never be assumed).
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
-import { EventEmitter } from "node:events";
+// Must come before any import below that could itself trigger loading
+// "node-pty"/"node:child_process" — see test/helpers/mock-pty.ts's header.
+import { plainNodePtyMock } from "../helpers/mock-pty.js";
+import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import type * as ChildProcess from "node:child_process";
 import { desc, eq } from "drizzle-orm";
 import { seedHostResponse } from "../helpers/hosts.js";
@@ -20,32 +23,10 @@ import { fakeSessionBackend, type TestApp } from "../helpers/tasks-routes-harnes
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof ChildProcess>();
-  return {
-    ...actual,
-    spawn: vi.fn((command: string, args?: readonly string[], options?: object) => {
-      if (command === "git") return actual.spawn(command, args, options);
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        ee.stdout = new EventEmitter();
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => plainNodePtyMock());
+vi.mock("node:child_process", async (importOriginal) =>
+  mockChildProcessSpawn(await importOriginal<typeof ChildProcess>(), { passthrough: ["git"] }),
+);
 
 vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
@@ -61,28 +42,46 @@ const githubRequestModule = await import("../../src/services/github-request.js")
 const projectOriginModule = await import("../../src/services/project-origin.js");
 const checkoutMaterializeModule = await import("../../src/services/checkout-materialize.js");
 const { GitHubApiError } = await import("../../src/services/github-fetch.js");
+const { waitForTaskRunning } = await import("../helpers/retry-task.js");
 
 const MAC_CWD = "/Users/dev/proj";
 const LINUX_CWD = "/srv/dev/proj";
 const BRANCH = "mullion/task-9001-retry-replaces";
 
+beforeAll(() => {
+  process.env.MULLION_TASK_MASTER_ENABLED = "true";
+  process.env.MULLION_TASK_MAX_CONCURRENT = "1000";
+});
+
+afterAll(() => {
+  delete process.env.MULLION_TASK_MASTER_ENABLED;
+  delete process.env.MULLION_TASK_MAX_CONCURRENT;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  resetDispatchBackoffForTests();
+  resetDispatchStateForTests();
+});
+
+// Every test in this file shares one database file (the repo's pattern), so
+// the previous test's rows are cleared first: a task left `claimed` by an
+// earlier test would otherwise be picked up by this app's dispatch sweep and
+// answered against THIS test's fakes.
+function clearTables(app: TestApp) {
+  for (const table of [sessions, tasks, projects, hosts]) app.db.delete(table).run();
+}
+
+function latestSession(app: TestApp, taskId: number) {
+  return app.db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.taskId, taskId))
+    .orderBy(desc(sessions.id))
+    .all()[0];
+}
+
 describe("a retry that re-places onto a matching host (#3194)", () => {
-  beforeAll(() => {
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
-    process.env.MULLION_TASK_MAX_CONCURRENT = "1000";
-  });
-
-  afterAll(() => {
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
-    delete process.env.MULLION_TASK_MAX_CONCURRENT;
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    resetDispatchBackoffForTests();
-    resetDispatchStateForTests();
-  });
-
   async function addHost(
     app: TestApp,
     name: string,
@@ -131,14 +130,7 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
     } = {},
   ) {
     const app = (await buildTestApp()) as TestApp;
-    // Every test in this file shares one database file (the repo's pattern),
-    // so the previous test's rows are cleared here: a task left `claimed` by
-    // an earlier test would otherwise be picked up by this app's dispatch
-    // sweep and answered against THIS test's fakes.
-    app.db.delete(sessions).run();
-    app.db.delete(tasks).run();
-    app.db.delete(projects).run();
-    app.db.delete(hosts).run();
+    clearTables(app);
     const mac = await addHost(app, `${name}-mac`, "darwin", {
       online: opts.originalOnline !== false,
     });
@@ -232,15 +224,6 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
   function getTask(app: TestApp, taskId: number) {
     const [row] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
     return row;
-  }
-
-  function latestSession(app: TestApp, taskId: number) {
-    return app.db
-      .select()
-      .from(sessions)
-      .where(eq(sessions.taskId, taskId))
-      .orderBy(desc(sessions.id))
-      .all()[0];
   }
 
   // The wait has been running for more than 6 hours.
@@ -589,17 +572,16 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
     expect(res.statusCode).toBe(409);
   });
 
-  it("Start fresh answers 404 for a task that does not exist", async () => {
-    const { app } = await setup("retry-start-fresh-missing");
-    const res = await POST(app, "/api/tasks/999999/start-fresh");
-    expect(res.statusCode).toBe(404);
-  });
-
-  it("Start fresh answers 400 for a task id that is not a number", async () => {
-    const { app } = await setup("retry-start-fresh-bad-id");
-    const res = await POST(app, "/api/tasks/not-a-number/start-fresh");
-    expect(res.statusCode).toBe(400);
-  });
+  for (const [title, slug, id, status] of [
+    ["answers 404 for a task that does not exist", "missing", "999999", 404],
+    ["answers 400 for a task id that is not a number", "bad-id", "not-a-number", 400],
+  ] as const) {
+    it(`Start fresh ${title}`, async () => {
+      const { app } = await setup(`retry-start-fresh-${slug}`);
+      const res = await POST(app, `/api/tasks/${id}/start-fresh`);
+      expect(res.statusCode).toBe(status);
+    });
+  }
 
   it("Start fresh is refused while Task Master is disabled", async () => {
     // The flag is read when the app is built, so it has to be off BEFORE the
@@ -618,5 +600,85 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
     } finally {
       process.env.MULLION_TASK_MASTER_ENABLED = previous;
     }
+  });
+});
+
+// Folded in from tasks-retry-host.test.ts (#3734).
+describe("POST /api/tasks/:id/retry worker host resolution (#3192)", () => {
+  it("resumes on the worker's remote host (with its host_cwds path) rather than the project's local host", async () => {
+    const REMOTE_CWD = "/Users/dev/remote-repo";
+    const BRANCH = "mullion/task-3192";
+    const REMOTE_WT = `${REMOTE_CWD}/.mullion-worktrees/mullion-task-3192`;
+
+    const localBackend = fakeSessionBackend({
+      spawn: vi.fn().mockResolvedValue({ initialPromptApplied: true }),
+      resumeTaskWorktree: vi.fn().mockResolvedValue(null),
+    });
+    const remoteBackend = fakeSessionBackend({
+      spawn: vi.fn().mockResolvedValue({ initialPromptApplied: true }),
+      resumeTaskWorktree: vi.fn().mockResolvedValue({ path: REMOTE_WT, branch: BRANCH }),
+    });
+
+    const app = (await buildTestApp()) as TestApp;
+    clearTables(app);
+
+    const hostRes = await seedHostResponse(app, {
+      name: "MacBook",
+      baseUrl: "http://127.0.0.1:1",
+      token: "t",
+    });
+    const remoteHostId = hostRes.json().id as string;
+
+    vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation((_app, hostId) =>
+      hostId === remoteHostId ? remoteBackend : localBackend,
+    );
+
+    const projectRes = await POST(app, "/api/projects", {
+      allowDuplicate: true,
+      createDir: true,
+      name: "remote-worker-retry-p",
+      cwd: "/tmp/local-repo",
+      hostId: "local",
+      hostCwds: { [remoteHostId]: REMOTE_CWD },
+    });
+    const projectId = projectRes.json().id as number;
+
+    const [task] = app.db
+      .insert(tasks)
+      .values({
+        projectId,
+        title: "remote task",
+        status: "failed",
+        branchName: BRANCH,
+        worktreePath: REMOTE_WT,
+      })
+      .returning()
+      .all();
+
+    const [workerSession] = app.db
+      .insert(sessions)
+      .values({
+        projectId,
+        taskId: task.id,
+        name: `Task #${task.id} · worker`,
+        command: "claude",
+        hostId: remoteHostId,
+        status: "exited",
+      })
+      .returning()
+      .all();
+
+    app.db.update(tasks).set({ sessionId: workerSession.id }).where(eq(tasks.id, task.id)).run();
+
+    const res = await POST(app, `/api/tasks/${task.id}/retry`);
+    expect(res.statusCode).toBe(202);
+
+    await waitForTaskRunning(app, task.id);
+
+    expect(remoteBackend.resumeTaskWorktree).toHaveBeenCalledWith(REMOTE_CWD, BRANCH);
+    expect(localBackend.resumeTaskWorktree).not.toHaveBeenCalled();
+
+    expect(latestSession(app, task.id)?.id).not.toBe(workerSession.id);
+    expect(latestSession(app, task.id)?.hostId).toBe(remoteHostId);
   });
 });

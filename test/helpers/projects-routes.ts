@@ -20,12 +20,13 @@
  * helper such as test/helpers/same-repo-checkouts.ts may import `src/` at
  * top level, because `vi.mock` is hoisted above every import of the suite.
  */
-import { vi, beforeAll, beforeEach, afterAll } from "vitest";
+import { vi, beforeAll, beforeEach, afterAll, onTestFinished } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
+import type { FastifyInstance } from "fastify";
 import { uniqueSessionsDir } from "./sessions-dir.js";
 
 // Marker substring a target cwd can contain to make runGitInit's own `git
@@ -177,4 +178,39 @@ export function useBlockSessionsDir(): void {
     else process.env.SESSIONS_DIR = previousSessionsDir;
     fs.rmSync(sessionsDir, { recursive: true, force: true });
   });
+}
+
+/**
+ * POST /api/projects with `allowDuplicate: true` unless the payload says
+ * otherwise: most suites register several projects without caring about
+ * the one-project-per-repo guard (#2231).
+ */
+export function postProject(app: FastifyInstance, payload: Record<string, unknown>) {
+  return app.inject({
+    method: "POST",
+    url: "/api/projects",
+    payload: { allowDuplicate: true, ...payload },
+  });
+}
+
+/** postProject with `createDir: true`, at `/tmp/<name>` unless a cwd is given. */
+export function createProject(
+  app: FastifyInstance,
+  name: string,
+  cwd = `/tmp/${name}`,
+  extra: Record<string, unknown> = {},
+) {
+  return postProject(app, { createDir: true, name, cwd, ...extra });
+}
+
+/** PATCH /api/projects/:id. */
+export function patchProject(app: FastifyInstance, id: unknown, payload: object) {
+  return app.inject({ method: "PATCH", url: `/api/projects/${id}`, payload });
+}
+
+/** A fresh temp directory, removed again when the current test ends. */
+export function tmpDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
 }

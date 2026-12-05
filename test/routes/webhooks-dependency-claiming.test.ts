@@ -1,19 +1,17 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import fs from "node:fs";
-import { buildApp } from "../../src/app.js";
+import { buildTestApp } from "../helpers/app.js";
 import { projects, tasks } from "../../src/db/schema.js";
 import {
-  TEST_SECRET,
   connectPat,
   createMatchingGitRepo,
-  signPayload,
+  deliver,
   useWebhooksDb,
   waitUntil,
 } from "../helpers/webhooks-routes.js";
 
 describe("webhook routes", () => {
-  useWebhooksDb("dependency-claiming");
+  useWebhooksDb();
 
   describe("dependency-aware claiming (#667)", () => {
     beforeAll(() => {
@@ -26,7 +24,7 @@ describe("webhook routes", () => {
 
     it("an issue_dependencies/blocked_by_added delivery refreshes the matching task's blockers", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-depedge");
-      const app = await buildApp();
+      const app = await buildTestApp();
       await connectPat(app, "ghp_test_token");
 
       const githubWrite = await import("../../src/services/github-write.js");
@@ -60,22 +58,11 @@ describe("webhook routes", () => {
         })
         .returning()
         .all();
-
-      const payload = JSON.stringify({
+      const res = await deliver(app, "issue_dependencies", {
         action: "blocked_by_added",
         repository: { full_name: "acme/widgets-depedge", open_issues_count: 1 },
         blocked_issue: { number: 70 },
         blocking_issue: { number: 71 },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issue_dependencies",
-        },
-        payload,
       });
 
       expect(res.statusCode).toBe(200);
@@ -98,8 +85,6 @@ describe("webhook routes", () => {
       expect(row.dependencyCount).toBe(1);
 
       listBlockedByIssuesSpy.mockRestore();
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     // Hermes review, PR #670 — this is exactly the direction where the
@@ -113,7 +98,7 @@ describe("webhook routes", () => {
     // proves was just removed, instead.
     it("an issue_dependencies/blocked_by_removed delivery does not manufacture a false shortfall on the known removal", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-depedge-removed");
-      const app = await buildApp();
+      const app = await buildTestApp();
       await connectPat(app, "ghp_test_token");
 
       const githubWrite = await import("../../src/services/github-write.js");
@@ -149,22 +134,11 @@ describe("webhook routes", () => {
         })
         .returning()
         .all();
-
-      const payload = JSON.stringify({
+      const res = await deliver(app, "issue_dependencies", {
         action: "blocked_by_removed",
         repository: { full_name: "acme/widgets-depedge-removed", open_issues_count: 1 },
         blocked_issue: { number: 70 },
         blocking_issue: { number: 71 },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issue_dependencies",
-        },
-        payload,
       });
 
       expect(res.statusCode).toBe(200);
@@ -178,13 +152,11 @@ describe("webhook routes", () => {
       expect(row.blockedByCheckedAt).not.toBeNull();
 
       listBlockedByIssuesSpy.mockRestore();
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("an issues/closed delivery for an issue with dependents refreshes them via listBlockingIssues", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-blockerclose");
-      const app = await buildApp();
+      const app = await buildTestApp();
       await connectPat(app, "ghp_test_token");
 
       const githubWrite = await import("../../src/services/github-write.js");
@@ -241,8 +213,7 @@ describe("webhook routes", () => {
         })
         .returning()
         .all();
-
-      const payload = JSON.stringify({
+      const res = await deliver(app, "issues", {
         action: "closed",
         repository: { full_name: "acme/widgets-blockerclose", open_issues_count: 0 },
         issue: {
@@ -254,16 +225,6 @@ describe("webhook routes", () => {
           labels: [],
           issue_dependencies_summary: { blocking: 1 },
         },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
       });
 
       expect(res.statusCode).toBe(200);
@@ -284,13 +245,11 @@ describe("webhook routes", () => {
 
       listBlockingIssuesSpy.mockRestore();
       listBlockedByIssuesSpy.mockRestore();
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("a zero-dependents issues/closed delivery makes no listBlockingIssues call", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-noclose-deps");
-      const app = await buildApp();
+      const app = await buildTestApp();
       await connectPat(app, "ghp_test_token");
 
       const githubWrite = await import("../../src/services/github-write.js");
@@ -310,8 +269,7 @@ describe("webhook routes", () => {
           status: "reviewing",
         })
         .run();
-
-      const payload = JSON.stringify({
+      const res = await deliver(app, "issues", {
         action: "closed",
         repository: { full_name: "acme/widgets-noclose-deps", open_issues_count: 0 },
         issue: {
@@ -324,16 +282,6 @@ describe("webhook routes", () => {
           issue_dependencies_summary: { blocking: 0 },
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
 
       expect(res.statusCode).toBe(200);
       // Give the fire-and-forget close-sync path a tick to have run, same
@@ -342,8 +290,6 @@ describe("webhook routes", () => {
       expect(listBlockingIssuesSpy).not.toHaveBeenCalled();
 
       listBlockingIssuesSpy.mockRestore();
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
   });
 });

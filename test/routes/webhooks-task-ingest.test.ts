@@ -1,24 +1,22 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { eq, and } from "drizzle-orm";
-import fs from "node:fs";
-import { buildApp } from "../../src/app.js";
+import { buildTestApp } from "../helpers/app.js";
 import { projects, tasks } from "../../src/db/schema.js";
 import {
   subscribeToTaskEvents,
   clearTaskEventSubscribersForTests,
 } from "../../src/services/task-events.js";
 import {
-  TEST_SECRET,
   connectPat,
   createMatchingGitRepo,
+  deliver,
   fakeTaskEventSocket,
-  signPayload,
   useWebhooksDb,
   waitUntil,
 } from "../helpers/webhooks-routes.js";
 
 describe("webhook routes", () => {
-  useWebhooksDb("task-ingest");
+  useWebhooksDb();
 
   describe("task ingest (#490)", () => {
     beforeAll(() => {
@@ -48,7 +46,7 @@ describe("webhook routes", () => {
     it("#2233 — two projects on one repo (case-insensitively): only the oldest ingests the issue", async () => {
       const cwdOld = createMatchingGitRepo("acme", "widgets-shared");
       const cwdNew = createMatchingGitRepo("Acme", "Widgets-Shared");
-      const app = await buildApp();
+      const app = await buildTestApp();
       // Inserted newest-first with explicit createdAt, so id order alone
       // would pick the wrong owner.
       const [younger] = app.db
@@ -73,30 +71,17 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
       const rows = app.db.select().from(tasks).where(eq(tasks.issueNumber, 77)).all();
       expect(rows.map((r) => r.projectId)).toEqual([older.id]);
       expect(rows.some((r) => r.projectId === younger.id)).toBe(false);
-
-      await app.close();
-      fs.rmSync(cwdOld, { recursive: true, force: true });
-      fs.rmSync(cwdNew, { recursive: true, force: true });
     });
 
     it("ingests a labeled issue carrying the task label into a ready task", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets");
-      const app = await buildApp();
+      const app = await buildTestApp();
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-ingest-p", cwd })
@@ -104,16 +89,7 @@ describe("webhook routes", () => {
         .all();
 
       const payload = issuesPayload({});
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
       const [task] = app.db
@@ -124,21 +100,17 @@ describe("webhook routes", () => {
       expect(task).toBeDefined();
       expect(task.status).toBe("ready");
       expect(task.title).toBe("Fix the thing");
-
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("ignores a labeled issue opened by an untrusted author", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-untrusted");
-      const app = await buildApp();
+      const app = await buildTestApp();
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-ingest-untrusted", cwd })
         .returning()
         .all();
-
-      const payload = JSON.stringify({
+      const res = await deliver(app, "issues", {
         action: "labeled",
         repository: { full_name: "acme/widgets-untrusted", open_issues_count: 1 },
         issue: {
@@ -151,16 +123,6 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
 
       expect(res.statusCode).toBe(200);
       const rows = app.db
@@ -169,14 +131,11 @@ describe("webhook routes", () => {
         .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, 48)))
         .all();
       expect(rows).toEqual([]);
-
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("ignores a labeled event whose label doesn't match MULLION_TASK_LABEL", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-wronglabel");
-      const app = await buildApp();
+      const app = await buildTestApp();
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-ingest-p2", cwd })
@@ -194,16 +153,7 @@ describe("webhook routes", () => {
           labels: [{ name: "bug" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
       const found = app.db
@@ -212,9 +162,6 @@ describe("webhook routes", () => {
         .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, 43)))
         .all();
       expect(found).toHaveLength(0);
-
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     // A "labeled" delivery can land on an issue that is already closed
@@ -225,7 +172,7 @@ describe("webhook routes", () => {
     // label-lost `failed` task on THIS issue back to `ready`.
     it("ignores a labeled event on an already-closed issue", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-closed");
-      const app = await buildApp();
+      const app = await buildTestApp();
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-ingest-closed", cwd })
@@ -244,16 +191,7 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
       const found = app.db
@@ -262,9 +200,6 @@ describe("webhook routes", () => {
         .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, 45)))
         .all();
       expect(found).toHaveLength(0);
-
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     // Relabel-resurrection (upsertIssueTask, task-watcher.ts) driven
@@ -273,7 +208,7 @@ describe("webhook routes", () => {
     // EXISTING task, and that's what resurrects a label-lost `failed` one.
     it("resurrects a label-lost failed task to ready via a 'labeled' delivery", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-relabel");
-      const app = await buildApp();
+      const app = await buildTestApp();
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-relabel-p1", cwd })
@@ -302,16 +237,7 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
       const [task] = app.db
@@ -321,14 +247,11 @@ describe("webhook routes", () => {
         .all();
       expect(task.status).toBe("ready");
       expect(task.failureReason).toBeNull();
-
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("promotes a Manual: true backlog task to ready when a delivery removes the directive", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-manual-removed");
-      const app = await buildApp();
+      const app = await buildTestApp();
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-manual-p1", cwd })
@@ -359,16 +282,7 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
       const [task] = app.db
@@ -377,9 +291,6 @@ describe("webhook routes", () => {
         .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, 48)))
         .all();
       expect(task.status).toBe("ready");
-
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     // The `issue.state !== "closed"` guard added alongside the resurrection
@@ -388,7 +299,7 @@ describe("webhook routes", () => {
     // `failed` task back to `ready`.
     it("does not resurrect a label-lost failed task when the 'labeled' delivery's issue is closed", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-relabel-closed");
-      const app = await buildApp();
+      const app = await buildTestApp();
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-relabel-p2", cwd })
@@ -418,16 +329,7 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
       const [task] = app.db
@@ -436,15 +338,12 @@ describe("webhook routes", () => {
         .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, 47)))
         .all();
       expect(task.status).toBe("failed");
-
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("does not ingest when Task Master is disabled", async () => {
       delete process.env.MULLION_TASK_MASTER_ENABLED;
       const cwd = createMatchingGitRepo("acme", "widgets-disabled");
-      const app = await buildApp();
+      const app = await buildTestApp();
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-ingest-p3", cwd })
@@ -462,16 +361,7 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
       const found = app.db
@@ -480,29 +370,16 @@ describe("webhook routes", () => {
         .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, 44)))
         .all();
       expect(found).toHaveLength(0);
-
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
       process.env.MULLION_TASK_MASTER_ENABLED = "true";
     });
 
     it("returns 200 with no matching project (no-op)", async () => {
-      const app = await buildApp();
+      const app = await buildTestApp();
       const payload = issuesPayload({
         repository: { full_name: "nobody/nothing", open_issues_count: 1 },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
       expect(res.statusCode).toBe(200);
-      await app.close();
     });
 
     it("syncs a tracked task to done when its issue closes", async () => {
@@ -511,7 +388,7 @@ describe("webhook routes", () => {
       // end-to-end status flip at the route layer, not just "reached
       // syncClosedIssueToLocal without throwing."
       const cwd = createMatchingGitRepo("acme", "widgets-close");
-      const app = await buildApp();
+      const app = await buildTestApp();
 
       const originalFetch = global.fetch;
       global.fetch = (async () =>
@@ -564,8 +441,7 @@ describe("webhook routes", () => {
           reviewSessionId: reviewer.id,
         })
         .run();
-
-      const payload = JSON.stringify({
+      const res = await deliver(app, "issues", {
         action: "closed",
         repository: { full_name: "acme/widgets-close", open_issues_count: 0 },
         issue: {
@@ -576,16 +452,6 @@ describe("webhook routes", () => {
           author_association: "OWNER",
           labels: [],
         },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
       });
 
       expect(res.statusCode).toBe(200);
@@ -607,8 +473,6 @@ describe("webhook routes", () => {
       });
 
       getIssueStateSpy.mockRestore();
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it.each<[string, number | null, string]>([
@@ -616,7 +480,7 @@ describe("webhook routes", () => {
       ["no merged closing PR fails an unclaimed task", null, "failed"],
     ])("issue closed on a backlog task: %s", async (_label, pr, expected) => {
       const cwd = createMatchingGitRepo("acme", `widgets-manual-${expected}`);
-      const app = await buildApp();
+      const app = await buildTestApp();
 
       const originalFetch = global.fetch;
       global.fetch = (async () =>
@@ -643,8 +507,7 @@ describe("webhook routes", () => {
         .insert(tasks)
         .values({ projectId: project.id, issueNumber: 47, title: "Manual", status: "backlog" })
         .run();
-
-      const payload = JSON.stringify({
+      const res = await deliver(app, "issues", {
         action: "closed",
         repository: { full_name: `acme/widgets-manual-${expected}`, open_issues_count: 0 },
         issue: {
@@ -655,16 +518,6 @@ describe("webhook routes", () => {
           author_association: "OWNER",
           labels: [],
         },
-      });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
       });
 
       expect(res.statusCode).toBe(200);
@@ -681,8 +534,6 @@ describe("webhook routes", () => {
 
       closingSpy.mockRestore();
       writeSpy.mockRestore();
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("ingests an issue that already carries the task label at creation (action: opened)", async () => {
@@ -690,7 +541,7 @@ describe("webhook routes", () => {
       // create-with-labels API) fires "opened", not "labeled" — this must
       // ingest just as eagerly as a genuinely-labeled event.
       const cwd = createMatchingGitRepo("acme", "widgets-open");
-      const app = await buildApp();
+      const app = await buildTestApp();
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-ingest-p5", cwd })
@@ -709,16 +560,7 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
       const [task] = app.db
@@ -728,14 +570,11 @@ describe("webhook routes", () => {
         .all();
       expect(task).toBeDefined();
       expect(task.status).toBe("ready");
-
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("broadcasts a live /ws/tasks 'ingested' frame for a genuinely new task", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-live");
-      const app = await buildApp();
+      const app = await buildTestApp();
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-ingest-live", cwd })
@@ -757,16 +596,7 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
       const [task] = app.db
@@ -779,13 +609,11 @@ describe("webhook routes", () => {
       );
 
       clearTaskEventSubscribersForTests();
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("does not broadcast 'ingested' again for a re-sighting update of an already-tracked issue", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-resight");
-      const app = await buildApp();
+      const app = await buildTestApp();
       app.db.insert(projects).values({ name: "webhook-ingest-resight", cwd }).returning().all();
 
       const firstPayload = issuesPayload({
@@ -799,16 +627,7 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(firstPayload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload: firstPayload,
-      });
+      await deliver(app, "issues", firstPayload);
 
       clearTaskEventSubscribersForTests();
       const socket = fakeTaskEventSocket();
@@ -827,28 +646,17 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(secondPayload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload: secondPayload,
-      });
+      const res = await deliver(app, "issues", secondPayload);
 
       expect(res.statusCode).toBe(200);
       expect(socket.messages).toHaveLength(0);
 
       clearTaskEventSubscribersForTests();
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("survives a DB throw during ingest and still returns 200 (hardening)", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-dbthrow");
-      const app = await buildApp();
+      const app = await buildTestApp();
       app.db.insert(projects).values({ name: "webhook-ingest-dbthrow", cwd }).returning().all();
 
       const insertSpy = vi.spyOn(app.db, "insert").mockImplementationOnce(() => {
@@ -866,28 +674,17 @@ describe("webhook routes", () => {
           labels: [{ name: "mullion-task" }],
         },
       });
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/webhooks/github",
-        headers: {
-          "content-type": "application/json",
-          "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-          "x-github-event": "issues",
-        },
-        payload,
-      });
+      const res = await deliver(app, "issues", payload);
 
       expect(res.statusCode).toBe(200);
 
       insertSpy.mockRestore();
-      await app.close();
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     describe("unlabeled (#490a)", () => {
       it("fails a ready task when the removed label is the task label", async () => {
         const cwd = createMatchingGitRepo("acme", "widgets-unlabel");
-        const app = await buildApp();
+        const app = await buildTestApp();
         await connectPat(app, "ghp_unlabel_token");
         const githubWrite = await import("../../src/services/github-write.js");
         const removeLabelSpy = vi.spyOn(githubWrite, "removeLabel").mockResolvedValue(undefined);
@@ -904,8 +701,7 @@ describe("webhook routes", () => {
           .insert(tasks)
           .values({ projectId: project.id, issueNumber: 60, title: "Ready task", status: "ready" })
           .run();
-
-        const payload = JSON.stringify({
+        const res = await deliver(app, "issues", {
           action: "unlabeled",
           repository: { full_name: "acme/widgets-unlabel", open_issues_count: 1 },
           label: { name: "mullion-task" },
@@ -917,16 +713,6 @@ describe("webhook routes", () => {
             author_association: "OWNER",
             labels: [],
           },
-        });
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/webhooks/github",
-          headers: {
-            "content-type": "application/json",
-            "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-            "x-github-event": "issues",
-          },
-          payload,
         });
 
         expect(res.statusCode).toBe(200);
@@ -941,13 +727,11 @@ describe("webhook routes", () => {
 
         removeLabelSpy.mockRestore();
         createCommentSpy.mockRestore();
-        await app.close();
-        fs.rmSync(cwd, { recursive: true, force: true });
       });
 
       it("leaves an in_progress task untouched — it has real work behind it", async () => {
         const cwd = createMatchingGitRepo("acme", "widgets-unlabel2");
-        const app = await buildApp();
+        const app = await buildTestApp();
         await connectPat(app, "ghp_unlabel_token2");
         const githubWrite = await import("../../src/services/github-write.js");
         const createCommentSpy = vi.spyOn(githubWrite, "createComment");
@@ -966,8 +750,7 @@ describe("webhook routes", () => {
             status: "in_progress",
           })
           .run();
-
-        const payload = JSON.stringify({
+        const res = await deliver(app, "issues", {
           action: "unlabeled",
           repository: { full_name: "acme/widgets-unlabel2", open_issues_count: 1 },
           label: { name: "mullion-task" },
@@ -979,16 +762,6 @@ describe("webhook routes", () => {
             author_association: "OWNER",
             labels: [],
           },
-        });
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/webhooks/github",
-          headers: {
-            "content-type": "application/json",
-            "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-            "x-github-event": "issues",
-          },
-          payload,
         });
 
         expect(res.statusCode).toBe(200);
@@ -1006,13 +779,11 @@ describe("webhook routes", () => {
         expect(createCommentSpy).not.toHaveBeenCalled();
 
         createCommentSpy.mockRestore();
-        await app.close();
-        fs.rmSync(cwd, { recursive: true, force: true });
       });
 
       it("ignores an unlabeled event for a label that isn't the task label", async () => {
         const cwd = createMatchingGitRepo("acme", "widgets-unlabel3");
-        const app = await buildApp();
+        const app = await buildTestApp();
         const [project] = app.db
           .insert(projects)
           .values({ name: "webhook-unlabel-p3", cwd })
@@ -1022,8 +793,7 @@ describe("webhook routes", () => {
           .insert(tasks)
           .values({ projectId: project.id, issueNumber: 62, title: "Ready task", status: "ready" })
           .run();
-
-        const payload = JSON.stringify({
+        const res = await deliver(app, "issues", {
           action: "unlabeled",
           repository: { full_name: "acme/widgets-unlabel3", open_issues_count: 1 },
           label: { name: "bug" },
@@ -1036,16 +806,6 @@ describe("webhook routes", () => {
             labels: [{ name: "mullion-task" }],
           },
         });
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/webhooks/github",
-          headers: {
-            "content-type": "application/json",
-            "x-hub-signature-256": signPayload(payload, TEST_SECRET),
-            "x-github-event": "issues",
-          },
-          payload,
-        });
 
         expect(res.statusCode).toBe(200);
         const [updated] = app.db
@@ -1054,9 +814,6 @@ describe("webhook routes", () => {
           .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, 62)))
           .all();
         expect(updated.status).toBe("ready");
-
-        await app.close();
-        fs.rmSync(cwd, { recursive: true, force: true });
       });
     });
   });

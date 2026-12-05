@@ -13,6 +13,7 @@ import {
   createTaskProject,
   insertTaskRow,
   readTaskRow,
+  readSessionRow,
   createSessionId,
   stubResolveBackend,
   setupTasksRouteTestLifecycle,
@@ -31,6 +32,8 @@ import { buildTestApp } from "../helpers/app.js";
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());
+
+const { retryPendingReviewPosts } = await import("../../src/services/task-review-post.js");
 
 type TaskValues = Parameters<typeof insertTaskRow>[1];
 
@@ -680,5 +683,227 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     const task2 = await reviewing(2, "under review 2");
     expect((await approve(app, task2.id)).statusCode).toBe(409);
     expect(removeWorktreeIfCleanMock).not.toHaveBeenCalled();
+  });
+});
+
+// The describes below were folded in from tasks-give-up/-merge/
+// -reject-rebase-reset.test.ts (#3734); each keeps its own lifecycle.
+
+describe("POST /api/tasks/:id/give-up (#483)", () => {
+  setupTasksRouteTestLifecycle("tasks-give-up-route-test");
+
+  async function createProjectAndReviewingTask(app: TestApp) {
+    const projectId = await createTaskProject(app, "/tmp/give-up", "give-up-p");
+    return insertTaskRow(app, { projectId, title: "under review", status: "reviewing" });
+  }
+
+  const giveUp = (app: TestApp, id: number, payload: object = {}) =>
+    POST(app, `/api/tasks/${id}/give-up`, payload);
+
+  it("transitions reviewing -> failed and records a default reason", async () => {
+    const app = await buildTestApp();
+    const task = await createProjectAndReviewingTask(app);
+
+    const res = await giveUp(app, task.id);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      status: "failed",
+      failureReason: "given up during review",
+    });
+    expect(res.json().completedAt).not.toBeNull();
+  });
+
+  it("records a custom reason when given", async () => {
+    const app = await buildTestApp();
+    const task = await createProjectAndReviewingTask(app);
+
+    const res = await giveUp(app, task.id, { reason: "not the right approach" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      status: "failed",
+      failureReason: "not the right approach",
+    });
+  });
+
+  it("409s a task not in reviewing", async () => {
+    const app = await buildTestApp();
+    const row = await insertTaskRow(app, {
+      projectId: await createTaskProject(app, "/tmp/give-up-2", "give-up-not-reviewing-p"),
+      title: "still backlog",
+      status: "backlog",
+    });
+
+    expect((await giveUp(app, row.id)).statusCode).toBe(409);
+  });
+
+  it("still works when Task Master is disabled — the same escape hatch reject already is", async () => {
+    process.env.MULLION_TASK_MASTER_ENABLED = "false";
+    try {
+      const app = await buildTestApp();
+      const task = await createProjectAndReviewingTask(app);
+
+      const res = await giveUp(app, task.id);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().status).toBe("failed");
+    } finally {
+      process.env.MULLION_TASK_MASTER_ENABLED = "true";
+    }
+  });
+
+  it("calls cleanupTaskWorktree — leaving reviewing for a terminal state, same as approve", async () => {
+    const removeWorktreeIfCleanMock = vi.fn().mockResolvedValue({ removed: true });
+    await stubResolveBackend({ removeWorktreeIfClean: removeWorktreeIfCleanMock });
+
+    const app = await buildTestApp();
+    const task = await insertTaskRow(app, {
+      projectId: await createTaskProject(app, "/tmp/give-up-cleanup", "give-up-cleanup-p"),
+      title: "under review",
+      status: "reviewing",
+      worktreePath: "/tmp/give-up-cleanup/.mullion-worktrees/mullion-task-1",
+      branchName: "mullion/task-1",
+    });
+
+    expect((await giveUp(app, task.id)).statusCode).toBe(200);
+    expect(removeWorktreeIfCleanMock).toHaveBeenCalledWith(
+      "/tmp/give-up-cleanup/.mullion-worktrees/mullion-task-1",
+      "/tmp/give-up-cleanup",
+    );
+  });
+
+  // #772 — nothing terminated a task's sessions on give-up either; both
+  // lingered indefinitely once the task reached "failed".
+  it("kills both the worker and review sessions on give-up", async () => {
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/give-up-sessions", "give-up-sessions-p");
+    const worker = await createSessionId(app, { projectId, command: "bash" });
+    const reviewer = await createSessionId(app, { projectId, command: "bash" });
+    const task = await insertTaskRow(app, {
+      projectId,
+      title: "under review",
+      status: "reviewing",
+      sessionId: worker,
+      reviewSessionId: reviewer,
+    });
+
+    expect((await giveUp(app, task.id)).statusCode).toBe(200);
+
+    expect((await readSessionRow(app, worker)).status).toBe("killed");
+    expect((await readSessionRow(app, reviewer)).status).toBe("killed");
+  });
+});
+
+// #2750 — a human Reject resets the auto-rebase budget, so a worker that
+// failed to rebase can be followed by a fresh auto-rebase.
+describe("POST /api/tasks/:id/reject — rebase budget", () => {
+  setupTasksRouteTestLifecycle("tasks-reject-rebase-reset-route-test");
+
+  it("resets rebaseAttempts and clears a merge-tied needs-a-human reason", async () => {
+    const app = await buildTestApp();
+    const row = await insertTaskRow(app, {
+      projectId: await createTaskProject(app, "/tmp", "reject-rebase-p"),
+      title: "rebase budget spent",
+      status: "reviewing",
+      rebaseAttempts: 2,
+      mergeError: "Conflicts with main — auto-rebase gave up after 2 attempt(s)",
+      needsHumanReason: "rebase-exhausted",
+    });
+
+    const res = await POST(app, `/api/tasks/${row.id}/reject`, {});
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      status: "in_progress",
+      rebaseAttempts: 0,
+      needsHumanReason: null,
+    });
+  });
+
+  it("leaves a failed review-post marker for the sweep, which drops it once the task is in_progress", async () => {
+    const app = await buildTestApp();
+    const row = await insertTaskRow(app, {
+      projectId: await createTaskProject(app, "/tmp", "reject-marker-p"),
+      title: "post failed",
+      status: "reviewing",
+      reviewPostPending: "review-post-failed",
+      needsHumanReason: "review-post-failed",
+    });
+
+    const res = await POST(app, `/api/tasks/${row.id}/reject`, {});
+
+    expect(res.statusCode).toBe(200);
+    const read = () => readTaskRow(app, row.id);
+    // The route owns the status and the reason; the marker is the sweep's to drop.
+    expect((await read()).status).toBe("in_progress");
+    expect((await read()).needsHumanReason).toBeNull();
+    expect((await read()).reviewPostPending).toBe("review-post-failed");
+    await retryPendingReviewPosts(app, () => {});
+    expect((await read()).reviewPostPending).toBeNull();
+  });
+});
+
+describe("POST /api/tasks/:id/merge", () => {
+  setupTasksRouteTestLifecycle("tasks-merge-route-test");
+
+  async function createDoneTaskWithPR(app: TestApp, prNumber: number | null = 1) {
+    return insertTaskRow(app, {
+      projectId: await createTaskProject(app, "/tmp", `merge-endpoint-p-${Math.random()}`),
+      title: "done task",
+      status: "done",
+      completedAt: new Date(),
+      prNumber,
+      prUrl: prNumber !== null ? `https://github.com/o/r/pull/${prNumber}` : null,
+    });
+  }
+
+  const merge = (app: TestApp, id: number) => POST(app, `/api/tasks/${id}/merge`);
+
+  it("sets mergeRequestedAt and clears mergeError for a done task with a linked PR", async () => {
+    const app = await buildTestApp();
+    const task = await createDoneTaskWithPR(app);
+    app.db
+      .update(tasks)
+      .set({ mergeError: "stale error from a prior attempt" })
+      .where(eq(tasks.id, task.id))
+      .run();
+
+    const res = await merge(app, task.id);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().mergeRequestedAt).not.toBeNull();
+    expect(res.json().mergeError).toBeNull();
+  });
+
+  it("409s for a task not in status 'done'", async () => {
+    const app = await buildTestApp();
+    const row = await insertTaskRow(app, {
+      projectId: await createTaskProject(app, "/tmp", "merge-endpoint-not-done"),
+      title: "still reviewing",
+      status: "reviewing",
+    });
+
+    expect((await merge(app, row.id)).statusCode).toBe(409);
+  });
+
+  it("409s for a done task with no linked pull request", async () => {
+    const app = await buildTestApp();
+    const task = await createDoneTaskWithPR(app, null);
+
+    expect((await merge(app, task.id)).statusCode).toBe(409);
+  });
+
+  it("404s for a task that doesn't exist", async () => {
+    const app = await buildTestApp();
+    expect((await merge(app, 999999)).statusCode).toBe(404);
+  });
+
+  it("403s while Task Master is disabled", async () => {
+    const app = await buildTestApp();
+    try {
+      const task = await createDoneTaskWithPR(app);
+      await PATCH(app, "/api/settings", { taskMaster: { enabled: "off" } });
+
+      expect((await merge(app, task.id)).statusCode).toBe(403);
+    } finally {
+      await PATCH(app, "/api/settings", { taskMaster: { enabled: "inherit" } });
+    }
   });
 });

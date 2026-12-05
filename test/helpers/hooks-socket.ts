@@ -5,6 +5,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import type { getDb } from "../../src/db/client.js";
+import type { PtyManager } from "../../src/services/pty-manager.js";
 import { settings } from "../../src/db/schema.js";
 
 // The shared fixture of the hooksPlugin suites (test/plugins/hooks.test.ts and
@@ -90,6 +91,49 @@ export function waitForLine(socket: net.Socket): Promise<string> {
       if (newlineIndex !== -1) resolve(buffer.slice(0, newlineIndex));
     });
   });
+}
+
+type SessionOpts = Parameters<PtyManager["getOrCreate"]>[0];
+
+/** The suites' default session: id "1", a plain shell in /tmp, 80x24 —
+ * `opts` overrides any of it. */
+export function openSession(app: { pty: PtyManager }, opts: Partial<SessionOpts> = {}) {
+  return app.pty.getOrCreate({
+    id: "1",
+    cwd: "/tmp",
+    command: "bash",
+    cols: 80,
+    rows: 24,
+    ...opts,
+  });
+}
+
+/** Connects to the hook socket and writes the handshake line for `token`
+ * (plus any extra handshake fields, e.g. a `deliveryId`). */
+export async function handshake(
+  app: { pty: PtyManager },
+  token: string,
+  extra: Record<string, unknown> = {},
+): Promise<net.Socket> {
+  const socket = await connect(app.pty.hookSocketPath);
+  socket.write(`${JSON.stringify({ token, ...extra })}\n`);
+  return socket;
+}
+
+/** Writes one message line and resolves with the parsed first reply line. */
+export async function ask(socket: net.Socket, message: Record<string, unknown>) {
+  const reply = waitForLine(socket);
+  socket.write(`${JSON.stringify(message)}\n`);
+  return JSON.parse(await reply);
+}
+
+/** Yields to the event loop (up to 50 turns) until `done()` holds — the
+ * socket data event and the server's own handling are both async relative
+ * to a write(). */
+export async function pollUntil(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 50 && !done(); i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
 }
 
 /** Each suite's afterEach: resets the stored settings, closes the test's app,

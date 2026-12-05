@@ -1,12 +1,16 @@
 import { describe, it, expect, vi } from "vitest";
+import os from "node:os";
+import { eq } from "drizzle-orm";
 import {
   mockNodePtyFactory,
   mockChildProcessFactory,
   mockTaskPromoteFactory,
   setupTasksRouteTestLifecycle,
   createTaskProject,
+  insertTaskRow,
 } from "../helpers/tasks-routes-harness.js";
-import { tasks } from "../../src/db/schema.js";
+import { tasks, sessions, projects } from "../../src/db/schema.js";
+import { MAX_WORKER_NUDGES } from "../../src/services/task-nudge.js";
 import { GET } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 
@@ -37,6 +41,156 @@ async function expectOnBothGets(
   const singleRes = await GET(app, `/api/tasks/${row.id}`);
   expect(singleRes.json()).toMatchObject(expected);
 }
+
+// The four describes below were folded in from their own files
+// (tasks-park/-nudge/-review-post-pending/-retry-host-id.test.ts, #3734).
+// They sit before "tasks route" because that block's lifecycle swaps the
+// database out in its own beforeAll/afterAll; these use test/setup.ts's.
+
+// #2940 — a rate-limit park clears `sessionId`, so the board needs the reset
+// time and the task timeline needs the old worker sessions (not the review).
+describe("tasks route: rate-limit park fields", () => {
+  it("exposes rateLimitUntil and workerSessionIds on both GETs", async () => {
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/demo-park", "demo-park");
+    const reset = new Date(Date.now() + 60 * 60 * 1000);
+    reset.setMilliseconds(0);
+
+    const row = await insertTaskRow(app, {
+      projectId,
+      issueNumber: 46,
+      title: "A parked task",
+      status: "ready",
+      rateLimitUntil: reset,
+      failureReason: "rate limited; held until the provider reset",
+    });
+    const mk = (name: string) =>
+      app.db
+        .insert(sessions)
+        .values({ projectId, command: "codex", status: "killed", taskId: row.id, name })
+        .returning({ id: sessions.id })
+        .get().id;
+    mk(`Task #${row.id} · worker`);
+    mk(`Task #${row.id} · review`);
+    const second = mk(`Task #${row.id} · worker`);
+
+    const expected = { rateLimitUntil: reset.toISOString(), workerSessionIds: [second] };
+    const list = (await GET(app, "/api/tasks")).json() as { id: number }[];
+    expect(list.find((t) => t.id === row.id)).toMatchObject(expected);
+    expect((await GET(app, `/api/tasks/${row.id}`)).json()).toMatchObject(expected);
+  });
+});
+
+// The task API payload's worker-nudge fields (#3179): this spell's count, the
+// cap and the last nudge time, applied by the serializer so the card never
+// re-derives the spell rule.
+describe("GET /api/tasks nudge fields (#3179)", () => {
+  const CLAIMED = new Date("2026-11-16T11:00:00Z");
+  const NUDGED = new Date("2026-11-16T11:30:00Z");
+
+  it("carries this spell's count, the cap and the last nudge time; a stale spell reads 0", async () => {
+    const app = await buildTestApp();
+    const [project] = app.db
+      .insert(projects)
+      .values({ name: "nudge-route", cwd: os.tmpdir() })
+      .returning()
+      .all();
+    const add = (issueNumber: number, lastNudgedAt: Date) =>
+      insertTaskRow(app, {
+        projectId: project.id,
+        issueNumber,
+        title: `t${issueNumber}`,
+        status: "in_progress",
+        claimedAt: CLAIMED,
+        nudgeCount: 2,
+        lastNudgedAt,
+      });
+    const fresh = await add(1, NUDGED);
+    const stale = await add(2, new Date(CLAIMED.getTime() - 60_000));
+
+    const list = (await GET(app, "/api/tasks")).json() as {
+      id: number;
+      nudgeCount: number;
+      nudgeLimit: number;
+      lastNudgedAt: string | null;
+    }[];
+    expect(list.find((t) => t.id === fresh.id)).toMatchObject({
+      nudgeCount: 2,
+      nudgeLimit: MAX_WORKER_NUDGES,
+      lastNudgedAt: NUDGED.toISOString(),
+    });
+    expect(list.find((t) => t.id === stale.id)!.nudgeCount).toBe(0);
+
+    const one = (await GET(app, `/api/tasks/${fresh.id}`)).json();
+    expect(one).toMatchObject({ nudgeCount: 2, nudgeLimit: MAX_WORKER_NUDGES });
+  });
+});
+
+// The `reviewPostPending` boolean that withAutoReturnCapped derives from the
+// raw retry marker (#2749).
+describe("task responses carry reviewPostPending (#2749)", () => {
+  it("is true on the list and detail while a marker is set, false once it clears, and never leaks the raw payload", async () => {
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp", "post-pending");
+    const marker = JSON.stringify({
+      key: "1-1",
+      body: "<!-- mullion-review-post:1-1 -->\nsecret body",
+      verdict: "approved",
+      posted: false,
+      createdAt: Date.now(),
+    });
+    const task = await insertTaskRow(app, {
+      projectId,
+      title: "pending post",
+      status: "reviewing",
+      reviewPostPending: marker,
+    });
+
+    const read = async () => {
+      const list = await GET(app, "/api/tasks");
+      const detail = await GET(app, `/api/tasks/${task.id}`);
+      expect(detail.statusCode).toBe(200);
+      return {
+        list: (list.json() as Array<{ id: number }>).find((t) => t.id === task.id) as Record<
+          string,
+          unknown
+        >,
+        detail: detail.json() as Record<string, unknown>,
+      };
+    };
+
+    let { list, detail } = await read();
+    expect(list.reviewPostPending).toBe(true);
+    expect(detail.reviewPostPending).toBe(true);
+    expect(JSON.stringify(detail)).not.toContain("secret body");
+
+    app.db.update(tasks).set({ reviewPostPending: null }).where(eq(tasks.id, task.id)).run();
+    ({ list, detail } = await read());
+    expect(list.reviewPostPending).toBe(false);
+    expect(detail.reviewPostPending).toBe(false);
+  });
+});
+
+// Issue #3194 — `tasks.retryHostId` reaches the API. The column names the
+// host a QUEUED RETRY waits for (its original worker's host, whose preserved
+// branch the retry resumes); the frontend's "Start fresh" action keys off
+// exactly this field, on both the board card and the task sidebar.
+// TASK_ROW_COLUMNS (src/services/task-store.ts) has silently dropped a new
+// column four times already, so this is asserted through the GET paths.
+describe("tasks.retryHostId on the GET paths (#3194)", () => {
+  it("exposes retryHostId on GET /api/tasks and GET /api/tasks/:id", async () => {
+    await expectOnBothGets(
+      "demo-retry-host",
+      {
+        title: "waits for its host",
+        status: "claimed",
+        resumeQueued: true,
+        retryHostId: "macbook-host-id",
+      },
+      { retryHostId: "macbook-host-id" },
+    );
+  });
+});
 
 describe("tasks route", () => {
   setupTasksRouteTestLifecycle("tasks-route-test");

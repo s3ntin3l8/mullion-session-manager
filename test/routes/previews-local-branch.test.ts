@@ -2,19 +2,18 @@
 // — see mock-pty.ts's header comment.
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
+  appWithGitProject,
   lastSystemdRun,
   mockSpawnModule,
   setupSessionsRouteLifecycle,
 } from "../helpers/sessions-routes.js";
 import { POST } from "../helpers/inject.js";
-import { buildTestApp } from "../helpers/app.js";
 import { describe, expect, it, vi, afterAll, beforeAll } from "vitest";
-import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { execFileSync, spawn as spawnChildProcess } from "node:child_process";
 import { eq } from "drizzle-orm";
-import { projects, sessions } from "../../src/db/schema.js";
+import { sessions } from "../../src/db/schema.js";
 import { gitEnv } from "../../src/services/git-env.js";
 
 // Issue #3555 — "Preview this branch" for a LOCAL project, end to end through
@@ -33,64 +32,21 @@ setupSessionsRouteLifecycle("previews-local-branch");
 beforeAll(() => {
   process.env.PREVIEW_BASE_HOST = "preview.example.com";
 });
-
-const roots: string[] = [];
 afterAll(() => {
   delete process.env.PREVIEW_BASE_HOST;
-  for (const r of roots) fs.rmSync(r, { recursive: true, force: true });
 });
-
-function git(cwd: string, ...args: string[]) {
-  execFileSync("git", ["-c", "gc.auto=0", "-C", cwd, ...args], {
-    stdio: "ignore",
-    env: {
-      ...gitEnv(),
-      GIT_AUTHOR_NAME: "t",
-      GIT_AUTHOR_EMAIL: "t@t",
-      GIT_COMMITTER_NAME: "t",
-      GIT_COMMITTER_EMAIL: "t@t",
-    },
-  });
-}
-
-/** A repo with a `feat/x` branch and a dock whose preview control reads $PORT. */
-function makeRepo(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "previews-local-branch-"));
-  roots.push(root);
-  const cwd = path.join(root, "repo");
-  fs.mkdirSync(cwd);
-  git(cwd, "init", "--quiet", "-b", "main");
-  fs.writeFileSync(path.join(cwd, "a.txt"), "a\n");
-  git(cwd, "add", ".");
-  git(cwd, "commit", "--quiet", "-m", "init");
-  git(cwd, "branch", "feat/x");
-  fs.mkdirSync(path.join(cwd, ".crs"));
-  fs.writeFileSync(
-    path.join(cwd, ".crs", "dock.json"),
-    JSON.stringify({
-      controls: [
-        { id: "web", title: "Web", command: "vite --port $PORT", env: { A: "1" }, preview: true },
-      ],
-    }),
-  );
-  return cwd;
-}
 
 describe("POST /api/previews with a branch, local project (#3555)", () => {
   it("starts the dev server with the allocated PORT in its environment", async () => {
-    const app = await buildTestApp();
-    const cwd = makeRepo();
-    const [project] = app.db
-      .insert(projects)
-      .values({ name: "local-preview", cwd, hostId: "local" })
-      .returning()
-      .all();
+    // A repo with a `feat/x` branch and a dock whose preview control reads $PORT.
+    const { app, cwd, projectId } = await appWithGitProject();
+    execFileSync("git", ["-C", cwd, "branch", "feat/x"], { env: gitEnv() });
+    fs.mkdirSync(path.join(cwd, ".crs"));
+    const web = { id: "web", title: "Web", command: "vite --port $PORT", env: { A: "1" } };
+    const dock = JSON.stringify({ controls: [{ ...web, preview: true }] });
+    fs.writeFileSync(path.join(cwd, ".crs", "dock.json"), dock);
 
-    const res = await POST(app, "/api/previews", {
-      kind: "project",
-      projectId: project.id,
-      branch: "feat/x",
-    });
+    const res = await POST(app, "/api/previews", { kind: "project", projectId, branch: "feat/x" });
 
     expect(res.statusCode, res.body).toBe(201);
     const body = res.json() as { branch: string; upstreamPort: number; sessionId: number };

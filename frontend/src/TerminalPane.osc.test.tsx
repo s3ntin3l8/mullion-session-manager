@@ -55,12 +55,17 @@ vi.mock("@xterm/addon-search", () => mockSearchAddonFactory());
 
 setupTerminalPaneTestLifecycle();
 
+// Mounts a pane on an already-open fake socket and waits for the open.
+async function mountOpen(extra?: Parameters<typeof renderPane>[0]) {
+  stubFakeWebSocket(true);
+  const view = renderPane(extra);
+  await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+  return { ...view, pane: view.container.firstElementChild as HTMLElement };
+}
+
 describe("TerminalPane OSC push", () => {
   it("sends OSC 10/11 bytes on theme toggle when socket is OPEN", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     useDashboardStore.setState({ theme: "light" as ResolvedTheme });
 
@@ -109,10 +114,7 @@ describe("TerminalPane OSC push", () => {
   });
 
   it("does not send on unrelated pref changes (cursor blink)", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     useDashboardStore.setState((s) => ({
       settings: { ...s.settings, terminal: { ...s.settings.terminal, cursorBlink: false } },
@@ -124,10 +126,7 @@ describe("TerminalPane OSC push", () => {
   });
 
   it("appends the DEC 997 notification matching the resolved mode (issue #99)", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     useDashboardStore.setState({ theme: "light" as ResolvedTheme });
     await waitFor(() => {
@@ -153,9 +152,7 @@ describe("TerminalPane OSC 10/11/12 query responder (issue #91)", () => {
   }
 
   it("answers an OSC 11 background query with the live scheme's background, rgb: doubled-hex form", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     fakeWsSend.mockClear();
 
     const handled = oscHandlers.get(11)!("?");
@@ -166,9 +163,7 @@ describe("TerminalPane OSC 10/11/12 query responder (issue #91)", () => {
   });
 
   it("answers OSC 10 (foreground) and OSC 12 (cursor) queries too", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     fakeWsSend.mockClear();
 
     oscHandlers.get(10)!("?");
@@ -180,9 +175,7 @@ describe("TerminalPane OSC 10/11/12 query responder (issue #91)", () => {
   });
 
   it("does not answer (and reports unhandled) a non-query OSC 11 payload, leaving it for xterm's own SET handling", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     fakeWsSend.mockClear();
 
     const handled = oscHandlers.get(11)!("#112233");
@@ -202,9 +195,7 @@ describe("TerminalPane OSC 10/11/12 query responder (issue #91)", () => {
   });
 
   it("still answers an OSC 11 query during replay (before the first geometry frame)", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     fakeWsSend.mockClear();
 
     const handled = oscHandlers.get(11)!("?");
@@ -228,34 +219,26 @@ describe("TerminalPane terminal query replies during scrollback replay", () => {
   const QUERY_KEYS = ["n", "?n", ">c", "$p", "?$p"];
 
   it("registers a handler for every guarded query family", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     for (const key of QUERY_KEYS) expect(csiHandlers.has(key)).toBe(true);
   });
 
   it("leaves DA1 unguarded (so xterm's reply falls through during replay) but guards DA2", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     expect(csiHandlers.has("c")).toBe(false);
     expect(csiHandlers.has(">c")).toBe(true);
   });
 
   it("swallows CPR/DSR/DA2/DECRQM queries replayed before the first geometry frame", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     for (const key of QUERY_KEYS) expect(csiHandlers.get(key)!()).toBe(true);
   });
 
   it("swallows a replayed DECRQSS and lets a live one through", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     expect(dcsHandlers.get("$q")!()).toBe(true);
     sendGeometryFrame();
@@ -263,9 +246,7 @@ describe("TerminalPane terminal query replies during scrollback replay", () => {
   });
 
   it("lets xterm answer the same queries once replay is complete (live output)", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     sendGeometryFrame();
 
@@ -273,9 +254,7 @@ describe("TerminalPane terminal query replies during scrollback replay", () => {
   });
 
   it("re-arms the guard when the server resyncs with a fresh replay", async () => {
-    stubFakeWebSocket(true);
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     sendGeometryFrame();
     expect(csiHandlers.get("n")!()).toBe(false);
 
@@ -314,10 +293,8 @@ describe("TerminalPane OSC 52 clipboard write", () => {
   }
 
   it("writes the decoded payload to the clipboard on an OSC 52 set", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     sendGeometryFrame();
 
     const handled = oscHandlers.get(52)!(`c;${btoa("hello from claude")}`);
@@ -327,10 +304,8 @@ describe("TerminalPane OSC 52 clipboard write", () => {
   });
 
   it("never replies to an OSC 52 read query, regardless of the clipboardWrite setting", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     sendGeometryFrame();
     fakeWsSend.mockClear();
 
@@ -342,10 +317,8 @@ describe("TerminalPane OSC 52 clipboard write", () => {
   });
 
   it("does not write to the clipboard when clipboardWrite is turned off", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     sendGeometryFrame();
 
     act(() => {
@@ -361,10 +334,8 @@ describe("TerminalPane OSC 52 clipboard write", () => {
   });
 
   it("writes the payload when Pc is omitted (some programs, e.g. tmux, skip it)", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     sendGeometryFrame();
 
     const handled = oscHandlers.get(52)!(btoa("no Pc here"));
@@ -374,10 +345,8 @@ describe("TerminalPane OSC 52 clipboard write", () => {
   });
 
   it("leaves malformed base64 unhandled", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     sendGeometryFrame();
 
     const handled = oscHandlers.get(52)!("c;not-valid-base64!!!");
@@ -387,10 +356,8 @@ describe("TerminalPane OSC 52 clipboard write", () => {
   });
 
   it("does not copy an OSC 52 sequence seen before the first geometry frame (replay)", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     const handled = oscHandlers.get(52)!(`c;${btoa("stale scrollback copy")}`);
 
@@ -399,10 +366,8 @@ describe("TerminalPane OSC 52 clipboard write", () => {
   });
 
   it("copies an OSC 52 sequence seen after the first geometry frame (live output)", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     sendGeometryFrame();
     const handled = oscHandlers.get(52)!(`c;${btoa("live copy")}`);
@@ -412,10 +377,8 @@ describe("TerminalPane OSC 52 clipboard write", () => {
   });
 
   it("still swallows an OSC 52 read query during replay, before any geometry frame", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     const handled = oscHandlers.get(52)!("c;?");
 
@@ -424,10 +387,8 @@ describe("TerminalPane OSC 52 clipboard write", () => {
   });
 
   it("a second geometry frame on the same connection does not re-arm the replay guard", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     const term = getLatestTermInstance() as unknown as { write: ReturnType<typeof vi.fn> };
 
     sendGeometryFrame();
