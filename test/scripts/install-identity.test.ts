@@ -1028,4 +1028,31 @@ const arg = (name) => {
       await primary.close();
     }
   });
+
+  // Issue #3854 — a failed redeem exits 6 behind an "error: pairing failed:"
+  // line, so the bootstraps can report it apart from any other failure.
+  it("exits 6 with the reason when the primary refuses the code", async () => {
+    const home = freshHome();
+    writeRedeemHelper(home);
+
+    const primary = await startFakePrimary();
+    try {
+      await run(home, pairingRun(primary.url), `${PAIR_CODE}\n`);
+      // Re-pair on purpose with the now-spent code: the primary answers 401.
+      const failure = await run(
+        home,
+        pairingRun(primary.url, { MULLION_AGENT_PAIRING_FORCE: "1" }),
+        `${PAIR_CODE}\n`,
+      ).then(
+        () => null,
+        (err: { code?: number; stdout?: string; stderr?: string }) => err,
+      );
+
+      expect(failure?.code).toBe(6);
+      expect(failure?.stderr).toContain("error: pairing failed: pairing failed with HTTP 401");
+      expect(`${failure?.stdout}${failure?.stderr}`).not.toContain(PAIR_CODE);
+    } finally {
+      await primary.close();
+    }
+  });
 });

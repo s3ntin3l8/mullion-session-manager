@@ -5,7 +5,8 @@
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File mullion-install.ps1
 #       [-InstallRoot C:\...\Mullion] [-PrimaryUrl https://...] [-AgentName name]
 #       [-ProjectsRoots C:/src,D:/work] [-AdvertiseUrl http://...] [-Version 0.3.51]
-#       [-BindHost 192.168.1.20] [-Port 4000] [-TokenFromStdin] [-Json]
+#       [-BindHost 192.168.1.20] [-Port 4000] [-PairingCodeFromStdin] [-PairingForce]
+#       [-Json]
 #   powershell.exe ... -File mullion-install.ps1 -Uninstall [-Purge] [-Force] [-Json]
 #
 # Or without saving it first (the usual PowerShell idiom; read it first):
@@ -24,9 +25,13 @@
 # tray app's "Install Mullion" button, a provisioning script):
 #
 #   - no prompt, ever; every input is a parameter or an environment variable;
-#   - an agent is enrolled by a one-time pairing code (MULLION_AGENT_PAIRING_CODE
-#     or MULLION_AGENT_PAIRING_CODE_STDIN=1 for mullion-install.sh; see
-#     deploy/README.md). The legacy enrollment token is GONE (issue #3577):
+#   - an agent is enrolled by a one-time pairing code: -PairingCodeFromStdin
+#     reads it from the FIRST LINE of this script's stdin and hands it to the
+#     release installer through ITS stdin (MULLION_AGENT_PAIRING_CODE_STDIN=1),
+#     never through a command line, an environment variable or the output
+#     (issue #3854). It requires -PrimaryUrl; -PairingForce re-pairs a host that
+#     is already paired (MULLION_AGENT_PAIRING_FORCE=1). See deploy/README.md.
+#     The legacy enrollment token is GONE (issue #3577):
 #     MULLION_AGENT_ENROLLMENT_TOKEN, MULLION_AGENT_ENROLLMENT_TOKEN_STDIN and
 #     -TokenFromStdin are accepted only so an old caller does not break, print
 #     one notice, and are otherwise ignored;
@@ -43,7 +48,9 @@
 #   - exit status: 0 success; 1 unexpected failure; 2 unsupported platform or
 #     bad arguments; 3 a download or its checksum failed; 4 the release's
 #     installer failed; 5 an uninstall was refused because sessions are still
-#     running (re-run with -Force to end them);
+#     running (re-run with -Force to end them); 6 pairing failed (the code was
+#     invalid, expired or rate-limited, or the primary refused it; the reason
+#     is the fail line's "detail");
 #   - idempotent: a second run reuses what is there and re-runs the installer.
 #
 # The pinned versions and hashes below are refreshed by
@@ -69,6 +76,10 @@ param(
   # Deprecated and ignored (issue #3577): kept only so an old caller that still
   # passes it exits 0 instead of failing on an unknown parameter.
   [switch]$TokenFromStdin,
+  # Read the one-time pairing code from the first line of stdin (requires
+  # -PrimaryUrl); -PairingForce re-pairs a host that is already paired.
+  [switch]$PairingCodeFromStdin,
+  [switch]$PairingForce,
   [switch]$Json,
   [switch]$Uninstall,
   [switch]$Purge,
@@ -339,6 +350,21 @@ if ($PSBoundParameters.ContainsKey('Port') -and ($Port -lt 1 -or $Port -gt 65535
   Fail 2 'platform' "-Port must be between 1 and 65535, not $Port"
 }
 $RuntimeDir = Join-Path $InstallRoot 'runtime'
+# The pairing code is read here, once, before anything is downloaded: a caller
+# that forgot -PrimaryUrl or sent nothing hears it now, not after ~90 MB. It is
+# kept in this variable only until it is written to the installer's stdin, and
+# is never emitted.
+$PairingCode = $null
+if ($PairingCodeFromStdin -and -not $Uninstall) {
+  if (-not $PrimaryUrl) {
+    Fail 2 'platform' '-PairingCodeFromStdin requires -PrimaryUrl (the primary the code is redeemed with)'
+  }
+  $PairingCode = [Console]::In.ReadLine()
+  if ($null -ne $PairingCode) { $PairingCode = $PairingCode.Trim() }
+  if (-not $PairingCode) {
+    Fail 2 'platform' '-PairingCodeFromStdin was set but stdin carried no pairing code on its first line'
+  }
+}
 Emit 'platform' 'ok' "x64, install root $InstallRoot"
 
 # --- uninstall ---------------------------------------------------------------
@@ -606,6 +632,9 @@ $psi = New-Object Diagnostics.ProcessStartInfo
 $psi.FileName = $bash
 $psi.UseShellExecute = $false
 $psi.RedirectStandardOutput = $true
+# Only with a pairing code: without one the installer keeps inheriting this
+# process's stdin, as it always has.
+$psi.RedirectStandardInput = [bool]$PairingCode
 $psi.CreateNoWindow = $true
 # The role, then the positional install root (mixed form: C:/..., which Git
 # Bash accepts). No secret on this command line. The script runs under a bash that
@@ -633,18 +662,41 @@ if ($AgentName) { Set-ChildEnv 'MULLION_AGENT_NAME' $AgentName }
 if ($AdvertiseUrl) { Set-ChildEnv 'MULLION_AGENT_ADVERTISE_URL' $AdvertiseUrl }
 if ($BindHost) { Set-ChildEnv 'MULLION_AGENT_HOST' $BindHost }
 if ($Port -gt 0) { Set-ChildEnv 'MULLION_AGENT_PORT' ([string]$Port) }
+# The code itself goes through the installer's stdin (below); only the switch
+# that tells install.sh to read it is in the environment.
+if ($PairingCode) { Set-ChildEnv 'MULLION_AGENT_PAIRING_CODE_STDIN' '1' }
+if ($PairingForce) { Set-ChildEnv 'MULLION_AGENT_PAIRING_FORCE' '1' }
 
 $proc = New-Object Diagnostics.Process
 $proc.StartInfo = $psi
+# install.sh reports a failed redeem as "error: pairing failed: <reason>" and
+# exits 6 (issue #3854). The line is what is keyed on -- a bare 6 could be a
+# leaked curl status -- and an older release without it degrades to 4.
+$pairingFailure = $null
 try {
   [void]$proc.Start()
-  while ($null -ne ($line = $proc.StandardOutput.ReadLine())) { Emit 'install' 'log' $line }
+  if ($PairingCode) {
+    # Raw ASCII bytes, not the StreamWriter: under Windows PowerShell 5.1 its
+    # encoding may write a BOM in front of the code. Closed right away, so the
+    # installer sees end-of-input after the one line.
+    $bytes = [Text.Encoding]::ASCII.GetBytes($PairingCode + "`n")
+    $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+    $proc.StandardInput.BaseStream.Flush()
+    $proc.StandardInput.Close()
+    $PairingCode = $null
+    $bytes = $null
+  }
+  while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
+    if ($line -match '^error: pairing failed: (.*)$') { $pairingFailure = $Matches[1] }
+    Emit 'install' 'log' $line
+  }
   $proc.WaitForExit()
   $installExit = $proc.ExitCode
 } finally {
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($installExit -ne 0) {
+  if ($null -ne $pairingFailure) { Fail 6 'install' $pairingFailure }
   Fail 4 'install' "the release installer exited with status $installExit"
 }
 

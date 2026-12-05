@@ -198,6 +198,7 @@ describeOnWindows("deploy/windows/mullion-install.ps1", () => {
   function fakeRelease() {
     const dir = tmp("bootstrap-release-");
     const record = path.join(dir, "record.json");
+    const codeFile = path.join(dir, "pairing-code.txt");
     const recorder = path.join(dir, "record.js");
     fs.writeFileSync(
       recorder,
@@ -218,6 +219,9 @@ describeOnWindows("deploy/windows/mullion-install.ps1", () => {
         "  host: e.MULLION_AGENT_HOST || null,",
         "  port: e.MULLION_AGENT_PORT || null,",
         "  gitBash: e.MULLION_INSTALL_GIT_BASH || null,",
+        "  pairingStdin: e.MULLION_AGENT_PAIRING_CODE_STDIN || null,",
+        "  pairingForce: e.MULLION_AGENT_PAIRING_FORCE || null,",
+        "  pairingCodeEnv: e.MULLION_AGENT_PAIRING_CODE || null,",
         "  nodeExe: process.execPath,",
         "}));",
         "",
@@ -230,6 +234,13 @@ describeOnWindows("deploy/windows/mullion-install.ps1", () => {
         "#!/bin/sh",
         "set -eu",
         'echo "stub installer running"',
+        // Like install.sh: the pairing code is the first line of stdin, read
+        // only when MULLION_AGENT_PAIRING_CODE_STDIN=1 says so; a refused
+        // redeem is its "error: pairing failed:" line and exit 6.
+        'code=""',
+        'if [ "${MULLION_AGENT_PAIRING_CODE_STDIN:-}" = 1 ]; then IFS= read -r code || true; fi',
+        'printf \'%s\' "$code" > "' + posix(codeFile) + '"',
+        'if [ -n "${MULLION_TEST_PAIR_FAIL:-}" ]; then echo "error: pairing failed: $MULLION_TEST_PAIR_FAIL" >&2; exit 6; fi',
         `node "${posix(recorder)}" "${posix(record)}" "$@"`,
         'root="$3"',
         'mkdir -p "$root"',
@@ -237,7 +248,7 @@ describeOnWindows("deploy/windows/mullion-install.ps1", () => {
         "",
       ].join("\n"),
     );
-    return { dir, url: pathToFileURL(dir).href, record };
+    return { dir, url: pathToFileURL(dir).href, record, codeFile };
   }
 
   const installRoot = () => path.join(tmp("bootstrap-root-"), "Mullion home");
@@ -339,6 +350,98 @@ describeOnWindows("deploy/windows/mullion-install.ps1", () => {
         expect(rec.enrollmentToken).toBeNull();
         expect(rec.enrollmentTokenStdin).toBeNull();
         expect(res.stdout + res.stderr).not.toContain("from-stdin");
+      },
+      180_000,
+    );
+
+    // Issue #3854 — the desktop tray pairs in the same run: the code comes in
+    // on this script's stdin and leaves only through the installer's stdin.
+    const PAIRING_CODE = "3e".repeat(32); // pragma: allowlist secret
+
+    it.skipIf(!gitBash || !hasNode26)(
+      "-PairingCodeFromStdin hands the code to the installer's stdin only",
+      async () => {
+        const release = fakeRelease();
+        const res = await bootstrap(
+          [
+            "-Json",
+            "-InstallRoot",
+            installRoot(),
+            "-ReleaseBaseUrl",
+            release.url,
+            "-PrimaryUrl",
+            "https://primary.example",
+            "-PairingCodeFromStdin",
+            "-PairingForce",
+          ],
+          { env: { CLAUDE_CODE_GIT_BASH_PATH: gitBash! }, input: `${PAIRING_CODE}\r\nignored\n` },
+        );
+        expect(res.code).toBe(0);
+        expect(res.events.at(-1)).toMatchObject({ step: "done", status: "ok" });
+        expect(fs.readFileSync(release.codeFile, "utf8")).toBe(PAIRING_CODE);
+        const rec = JSON.parse(fs.readFileSync(release.record, "utf8"));
+        expect(rec).toMatchObject({
+          pairingStdin: "1",
+          pairingForce: "1",
+          pairingCodeEnv: null,
+          primary: "https://primary.example",
+        });
+        expect(rec.args.join(" ")).not.toContain(PAIRING_CODE);
+        expect(res.stdout + res.stderr).not.toContain(PAIRING_CODE);
+      },
+      180_000,
+    );
+
+    it("-PairingCodeFromStdin without -PrimaryUrl exits 2 before downloading anything", async () => {
+      const root = installRoot();
+      const res = await bootstrap(
+        [
+          "-Json",
+          "-InstallRoot",
+          root,
+          "-ReleaseBaseUrl",
+          fakeRelease().url,
+          "-PairingCodeFromStdin",
+        ],
+        { input: `${PAIRING_CODE}\n` },
+      );
+      expect(res.code).toBe(2);
+      expect(res.events.at(-1)).toMatchObject({ step: "platform", status: "fail", exitCode: 2 });
+      expect(res.events.at(-1)!.detail).toContain("-PrimaryUrl");
+      expect(fs.existsSync(path.join(root, "runtime"))).toBe(false);
+    }, 180_000);
+
+    it.skipIf(!gitBash || !hasNode26)(
+      "reports a refused pairing code as exit 6 with the reason",
+      async () => {
+        const release = fakeRelease();
+        const res = await bootstrap(
+          [
+            "-Json",
+            "-InstallRoot",
+            installRoot(),
+            "-ReleaseBaseUrl",
+            release.url,
+            "-PrimaryUrl",
+            "https://primary.example",
+            "-PairingCodeFromStdin",
+          ],
+          {
+            env: {
+              CLAUDE_CODE_GIT_BASH_PATH: gitBash!,
+              MULLION_TEST_PAIR_FAIL: "Pairing failed with HTTP 401",
+            },
+            input: `${PAIRING_CODE}\n`,
+          },
+        );
+        expect(res.code).toBe(6);
+        expect(res.events.at(-1)).toEqual({
+          step: "install",
+          status: "fail",
+          detail: "Pairing failed with HTTP 401",
+          exitCode: 6,
+        });
+        expect(res.stdout + res.stderr).not.toContain(PAIRING_CODE);
       },
       180_000,
     );

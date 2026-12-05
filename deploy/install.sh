@@ -662,7 +662,23 @@ if [ "$ROLE" = "agent" ] && ! is_blank "${MULLION_AGENT_PAIRING_CODE:-}"; then
     if [ -n "${MULLION_AGENT_ADVERTISE_URL:-}" ]; then
       PAIR_ARGS+=(--advertise-url "$MULLION_AGENT_ADVERTISE_URL")
     fi
-    printf '%s\n' "$MULLION_AGENT_PAIRING_CODE" | ( cd "$MULLION_HOME/current" && "$NODE_PATH" "$PAIR_SCRIPT" "${PAIR_ARGS[@]}" )
+    # Issue #3854 — a failed redeem (code invalid, expired, rate-limited, primary
+    # unreachable) exits 6 behind an "error: pairing failed: <reason>" line, so
+    # the bootstraps (mullion-install.sh --json, mullion-install.ps1) can tell it
+    # from any other installer failure. They key on the line AND the status: a
+    # bare 6 alone could be a leaked curl status ("couldn't resolve host").
+    # The helper's messages never carry the code.
+    PAIR_ERR="$(mktemp)"
+    if ! printf '%s\n' "$MULLION_AGENT_PAIRING_CODE" | ( cd "$MULLION_HOME/current" && "$NODE_PATH" "$PAIR_SCRIPT" "${PAIR_ARGS[@]}" ) 2>"$PAIR_ERR"; then
+      PAIR_REASON="$(sed '/^[[:space:]]*$/d' "$PAIR_ERR" | tail -n 1)"
+      cat "$PAIR_ERR" >&2
+      rm -f "$PAIR_ERR"
+      unset MULLION_AGENT_PAIRING_CODE
+      echo "error: pairing failed: ${PAIR_REASON:-the pairing helper exited with an error}" >&2
+      exit 6
+    fi
+    cat "$PAIR_ERR" >&2
+    rm -f "$PAIR_ERR"
     PAIRED_THIS_RUN=true
     unset MULLION_AGENT_PAIRING_CODE
   fi
