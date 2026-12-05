@@ -125,12 +125,9 @@ type ExitListener = () => void;
 // `working`/`idle` kind — see Session.onData's own comment on why activity
 // stays poll-derived.
 
-type EventListener = (event: NotificationEvent) => void;
-
-// Cap on each session's own event ring buffer — mirrors ScrollbackBuffer's
-// (scrollback-buffer.ts) FIFO-eviction shape but bounded by count rather than
-// bytes, since events are small structured records, not raw terminal bytes.
-const EVENTS_MAX = 100;
+// The per-session event ring buffer (and its EVENTS_MAX cap) lives in
+// session-event-bus.ts (#2403).
+import { SessionEventBus, type EventListener } from "./session-event-bus.js";
 
 import { clampTerminalSize } from "./terminal-size.js";
 import { mcodeRateLimitDetectorFor, type McodeRateLimitDetector } from "./mcode-rate-limit.js";
@@ -155,7 +152,7 @@ for (const [name, num] of Object.entries(osConstants.signals)) {
 // and every backend needs it.
 
 // Phase 5 (Track A) — cap on each session's subagent registry, same
-// bounded-not-unbounded posture as EVENTS_MAX above. A runaway parent
+// bounded-not-unbounded posture as EVENTS_MAX (session-event-bus.ts). A runaway parent
 // spawning far more subagents than this evicts its OLDEST FINISHED entry
 // per new start (see recordSubagentStart) — a still-running entry is never
 // evicted, so this is a soft cap under pathological load, not a hard one.
@@ -357,7 +354,6 @@ export class Session {
   // Numeric form of `id`, validated once at construction — see the
   // constructor's guard. Used by emitEvent() instead of re-parsing `id` on
   // every call.
-  private readonly numericId: number;
   readonly cwd: string;
   readonly command: string;
   readonly socketPath: string;
@@ -689,22 +685,9 @@ export class Session {
    * it just cannot be attached. Reset when the next attach client is wired.
    */
   private incompatibleMaster: { masterVersion: number; minClient: number } | null = null;
-  private eventListeners = new Set<EventListener>();
-  // This session's own notification-event ring buffer (issue #166) — same
-  // FIFO-eviction shape as scrollback above, capped by count (EVENTS_MAX)
-  // rather than bytes. `eventSeq` is monotonic per-session, never reset or
-  // reused, so a client's read cursor (lastSeenSeq below) only ever needs to
-  // compare against it, never worry about wraparound within a session's
-  // lifetime.
-  private events: NotificationEvent[] = [];
-  private eventSeq = 0;
-  // The read cursor for this session's event stream (issue #166's shared
-  // read/unread primitive future PRs — 1.3's tab badges, 1.4's event feed —
-  // both reuse): unread = events with seq > lastSeenSeq. Advanced only via
-  // markEventsSeen(), driven by a client's "seen" WS message
-  // (services/session-events.ts). Starts at 0 so every event a session has ever
-  // produced is initially unread.
-  private lastSeenSeq = 0;
+  // This session's own notification-event ring buffer, its seq counter, its
+  // read cursor and its listeners (issue #166) — see session-event-bus.ts.
+  private readonly eventBus: SessionEventBus;
   private lastActivityAt: number | null = null;
   private activityStreakStart: number | null = null;
   // ms-epoch of the last agent prompt (beginAgentTurn); see agentTurnInFlight.
@@ -1073,7 +1056,9 @@ export class Session {
     // Computed once here (rather than re-parsed on every emitEvent() call);
     // the id was already validated at the top of the constructor.
     const numericId = Number(this.id);
-    this.numericId = numericId;
+    // Must exist before readStateFile() below, which can emit; `afterEmit` is
+    // a deferred closure, so stateFile need not exist yet.
+    this.eventBus = new SessionEventBus(this.id, numericId, () => this.stateFile.schedule());
 
     this.stateFile = new SessionStateFile<StoredStateFields>(
       stateFilePath(this.sessionsDir, this.id),
@@ -2012,28 +1997,10 @@ export class Session {
    * guarantee onData's other call sites already have).
    */
   private emitEvent(kind: NotificationEvent["kind"], payload: Record<string, unknown>): void {
-    this.eventSeq += 1;
-    const event: NotificationEvent = {
-      seq: this.eventSeq,
-      sessionId: this.numericId,
-      kind,
-      ts: Date.now(),
-      payload,
-    };
-    this.events.push(event);
-    if (this.events.length > EVENTS_MAX) this.events.shift();
-    for (const listener of this.eventListeners) {
-      try {
-        listener(event);
-      } catch (err) {
-        console.error(`[pty-manager] event listener threw for session ${this.id}:`, err);
-      }
-    }
-    // Issue #323: persist state to disk so it survives server restarts.
-    // Every state change flows through emitEvent (directly or via
-    // emitHookEvent), so this is the single funnel point for scheduling a
-    // debounced write.
-    this.stateFile.schedule();
+    // Issue #323: the bus's afterEmit schedules the debounced state-file
+    // write — every state change flows through here (directly or via
+    // emitHookEvent), so that is the single funnel point for it.
+    this.eventBus.emit(kind, payload);
   }
 
   // applyAttentionTransition()/clearIfConfirmedKind() moved to the composed
@@ -2703,8 +2670,7 @@ export class Session {
    * services/session-attach.ts's per-session subscriptions — except here the
    * manager itself is the aggregation point, not each route call. */
   onEvent(listener: EventListener): () => void {
-    this.eventListeners.add(listener);
-    return () => this.eventListeners.delete(listener);
+    return this.eventBus.onEvent(listener);
   }
 
   /** Everything currently buffered for this session, oldest first — replay
@@ -2712,7 +2678,7 @@ export class Session {
    * connecting /ws/events client. Mirrors getScrollback()'s "replay on
    * connect" role, just for structured events instead of raw bytes. */
   getEvents(): NotificationEvent[] {
-    return [...this.events];
+    return this.eventBus.getEvents();
   }
 
   /** Public accessor for `eventSeq` — the highest seq this session has ever
@@ -2723,13 +2689,13 @@ export class Session {
    * visible so a client can tell "the server restarted, my seq is stale"
    * apart from "I've simply seen further than the server has replayed". */
   get eventSeqHead(): number {
-    return this.eventSeq;
+    return this.eventBus.head;
   }
 
   /** Public accessor for `lastSeenSeq` — this session's own server-side read
    * cursor. See `eventSeqHead` above for why it's ephemeral by design. */
   get seenSeq(): number {
-    return this.lastSeenSeq;
+    return this.eventBus.seen;
   }
 
   /** Advance this session's read cursor to `seq` (a no-op if `seq` is behind
@@ -2744,11 +2710,7 @@ export class Session {
    * stale/duplicate "seen" message (e.g. replayed by a reconnecting
    * client) doesn't re-broadcast a no-op update to every other connection. */
   markEventsSeen(seq: number): boolean {
-    if (seq > this.lastSeenSeq) {
-      this.lastSeenSeq = seq;
-      return true;
-    }
-    return false;
+    return this.eventBus.markEventsSeen(seq);
   }
 
   /**
