@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildHierarchicalRows,
+  coordinatedOnlyProjectIds,
   coordinatedProjects,
   crossProjectChildCount,
   crossProjectParent,
@@ -209,5 +210,13 @@ describe("coordinatedProjects", () => {
   it("dedupes a project two open coordinators share, first-seen order", () => {
     const all = [s(1, 10, null), s(2, 11, null), s(3, 30, 2), s(4, 20, 1), s(5, 30, 1)];
     expect(coordinatedProjects([2, 1], all).projectIds).toEqual([30, 20]);
+  });
+});
+
+describe("coordinatedOnlyProjectIds", () => {
+  it("keeps the coordinated projects that are neither scoped nor deleted, in order", () => {
+    const projects = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+    // 2 is already tiled or pinned, 9 no longer exists.
+    expect(coordinatedOnlyProjectIds([4, 2, 9, 3], [1, 2], projects)).toEqual([4, 3]);
   });
 });

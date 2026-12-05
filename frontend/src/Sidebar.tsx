@@ -39,7 +39,11 @@ import {
   useActiveWorkspacePinnedIds,
 } from "./hooks/useWorkspacePinnedProjects.js";
 import { taskLinkedSessionIds } from "./boardLanes.js";
-import { buildHierarchicalRows, coordinatedProjects } from "./sidebarHierarchy.js";
+import {
+  buildHierarchicalRows,
+  coordinatedOnlyProjectIds,
+  coordinatedProjects,
+} from "./sidebarHierarchy.js";
 import { SourceControlSection } from "./SourceControlSection.js";
 import { columnForSession } from "./kanban.js";
 import type { KanbanColumnId } from "./kanban.js";
@@ -306,9 +310,7 @@ export function Sidebar({
   const coordinatedOnlyKey =
     scopedIds == null || coordinated == null
       ? ""
-      : coordinated.projectIds
-          .filter((id) => !scopedIds.includes(id) && projects.some((p) => p.id === id))
-          .join(",");
+      : coordinatedOnlyProjectIds(coordinated.projectIds, scopedIds, projects).join(",");
   const coordinatedOnlyIds = useMemo(
     () => new Set(coordinatedOnlyKey === "" ? [] : coordinatedOnlyKey.split(",").map(Number)),
     [coordinatedOnlyKey],

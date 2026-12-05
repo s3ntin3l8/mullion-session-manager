@@ -169,3 +169,16 @@ export function coordinatedProjects<
   }
   return { projectIds, sessionIds };
 }
+
+// The ids of `coordinated` projects that are in the tree ONLY through it: not
+// already scoped (tiled or pinned) and still in the project list (a deleted
+// project must not become a phantom section). First-seen order kept.
+export function coordinatedOnlyProjectIds(
+  coordinatedProjectIds: readonly number[],
+  scopedIds: readonly number[],
+  projects: readonly { id: number }[],
+): number[] {
+  return coordinatedProjectIds.filter(
+    (id) => !scopedIds.includes(id) && projects.some((p) => p.id === id),
+  );
+}
