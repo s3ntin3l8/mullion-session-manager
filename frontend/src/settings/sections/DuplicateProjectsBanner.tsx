@@ -38,9 +38,12 @@ export function DuplicateProjectsBanner() {
   // True from the start: the first read is the mount effect's.
   const [checking, setChecking] = useState(true);
   const [checkError, setCheckError] = useState(false);
+  // `gone`: the confirm's re-read no longer lists this pair (merged or removed
+  // elsewhere), so the dialog says so and Merge is off.
   const [confirming, setConfirming] = useState<{
     group: DuplicateGroup;
     dup: DuplicateEntry;
+    gone?: boolean;
   } | null>(null);
   const [merging, setMerging] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +71,7 @@ export function DuplicateProjectsBanner() {
   }, []);
 
   const doMerge = async () => {
-    if (!confirming) return;
+    if (!confirming || confirming.gone) return;
     setMerging(true);
     setError(null);
     try {
@@ -84,24 +87,79 @@ export function DuplicateProjectsBanner() {
     }
   };
 
-  if (groups === null || groups.length === 0) {
-    return (
-      <Row
-        label="Duplicate projects"
-        desc="Find projects that point at the same repository, e.g. one per host, and merge them."
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          {checkError && (
-            <span style={{ fontSize: "0.71875rem", color: "var(--dim)" }}>Check failed</span>
-          )}
-          {groups !== null && !checkError && !checking && (
-            <span style={{ fontSize: "0.71875rem", color: "var(--dim)" }}>No duplicates found</span>
-          )}
-          <SecondaryButton onClick={() => load(true)} disabled={checking}>
-            Check
-          </SecondaryButton>
+  const confirmBox = confirming && (
+    <div
+      role="alertdialog"
+      aria-label="Confirm project merge"
+      style={{
+        margin: "8px 0",
+        padding: 10,
+        border: "1px solid var(--border)",
+        borderRadius: 6,
+      }}
+    >
+      {confirming.gone ? (
+        <div style={{ fontSize: "0.8125rem" }}>
+          #{confirming.dup.id} is no longer a duplicate of #{confirming.group.survivor.id}: it was
+          merged or removed elsewhere. Nothing was merged here.
         </div>
-      </Row>
+      ) : (
+        <div style={{ fontSize: "0.8125rem" }}>
+          Merge{" "}
+          <strong>
+            #{confirming.dup.id} {confirming.dup.name} (
+            {hostDisplayName(confirming.dup.hostId, hosts)})
+          </strong>{" "}
+          into{" "}
+          <strong>
+            #{confirming.group.survivor.id} {confirming.group.survivor.name} (
+            {hostDisplayName(confirming.group.survivor.hostId, hosts)})
+          </strong>
+          ? This moves {impact(confirming.dup)} and deletes #{confirming.dup.id} (
+          {hostDisplayName(confirming.dup.hostId, hosts)}). Its path becomes an &ldquo;Also lives
+          on&rdquo; checkout of #{confirming.group.survivor.id}. This cannot be undone.
+        </div>
+      )}
+      {error && (
+        <div role="alert" style={{ color: "var(--danger, #e5484d)", fontSize: "0.75rem" }}>
+          {error}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <SecondaryButton onClick={() => void doMerge()} disabled={merging || confirming.gone}>
+          Merge
+        </SecondaryButton>
+        <SecondaryButton onClick={() => setConfirming(null)} disabled={merging}>
+          Cancel
+        </SecondaryButton>
+      </div>
+    </div>
+  );
+
+  if (groups === null || groups.length === 0) {
+    // The confirm stays up when its re-read emptied the list: it says why.
+    return (
+      <>
+        <Row
+          label="Duplicate projects"
+          desc="Find projects that point at the same repository, e.g. one per host, and merge them."
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {checkError && (
+              <span style={{ fontSize: "0.71875rem", color: "var(--dim)" }}>Check failed</span>
+            )}
+            {groups !== null && !checkError && !checking && (
+              <span style={{ fontSize: "0.71875rem", color: "var(--dim)" }}>
+                No duplicates found
+              </span>
+            )}
+            <SecondaryButton onClick={() => load(true)} disabled={checking}>
+              Check
+            </SecondaryButton>
+          </div>
+        </Row>
+        {confirmBox}
+      </>
     );
   }
 
@@ -127,12 +185,18 @@ export function DuplicateProjectsBanner() {
                     void api
                       .getProjectDuplicates({ refresh: true })
                       .then((r) => {
+                        // Fresh counts for every row's subtitle, not just the confirm.
+                        setGroups(r.groups);
                         const group = r.groups.find((x) => x.survivor.id === g.survivor.id);
                         const dup = group?.duplicates.find((x) => x.id === d.id);
                         // Only retarget the confirm this read was for: Cancel or another row wins.
-                        if (group && dup) {
-                          setConfirming((prev) => (prev?.dup.id === d.id ? { group, dup } : prev));
-                        }
+                        setConfirming((prev) =>
+                          prev?.dup.id !== d.id
+                            ? prev
+                            : group && dup
+                              ? { group, dup }
+                              : { ...prev, gone: true },
+                        );
                       })
                       .catch(() => undefined);
                   }}
@@ -146,47 +210,7 @@ export function DuplicateProjectsBanner() {
           )),
         )}
       </StyledList>
-      {confirming && (
-        <div
-          role="alertdialog"
-          aria-label="Confirm project merge"
-          style={{
-            margin: "8px 0",
-            padding: 10,
-            border: "1px solid var(--border)",
-            borderRadius: 6,
-          }}
-        >
-          <div style={{ fontSize: "0.8125rem" }}>
-            Merge{" "}
-            <strong>
-              #{confirming.dup.id} {confirming.dup.name} (
-              {hostDisplayName(confirming.dup.hostId, hosts)})
-            </strong>{" "}
-            into{" "}
-            <strong>
-              #{confirming.group.survivor.id} {confirming.group.survivor.name} (
-              {hostDisplayName(confirming.group.survivor.hostId, hosts)})
-            </strong>
-            ? This moves {impact(confirming.dup)} and deletes #{confirming.dup.id} (
-            {hostDisplayName(confirming.dup.hostId, hosts)}). Its path becomes an &ldquo;Also lives
-            on&rdquo; checkout of #{confirming.group.survivor.id}. This cannot be undone.
-          </div>
-          {error && (
-            <div role="alert" style={{ color: "var(--danger, #e5484d)", fontSize: "0.75rem" }}>
-              {error}
-            </div>
-          )}
-          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <SecondaryButton onClick={() => void doMerge()} disabled={merging}>
-              Merge
-            </SecondaryButton>
-            <SecondaryButton onClick={() => setConfirming(null)} disabled={merging}>
-              Cancel
-            </SecondaryButton>
-          </div>
-        </div>
-      )}
+      {confirmBox}
     </div>
   );
 }

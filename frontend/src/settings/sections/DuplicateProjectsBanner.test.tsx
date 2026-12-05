@@ -106,6 +106,45 @@ describe("DuplicateProjectsBanner", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("flags the confirm and disables Merge when the re-read drops the pair", async () => {
+    const user = open();
+    const button = await screen.findByRole("button", { name: "Merge into #19 (this machine)" });
+    vi.mocked(api.getProjectDuplicates).mockResolvedValueOnce({ groups: [] });
+    await user.click(button);
+    const dialog = await screen.findByRole("alertdialog");
+    await waitFor(() => expect(dialog).toHaveTextContent("#30 is no longer a duplicate of #19"));
+    expect(screen.getByRole("button", { name: "Merge" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("does not flag a cancelled confirm when a late re-read drops the pair", async () => {
+    const user = open();
+    const button = await screen.findByRole("button", { name: "Merge into #19 (this machine)" });
+    let land!: () => void;
+    vi.mocked(api.getProjectDuplicates).mockReturnValueOnce(
+      new Promise((resolve) => {
+        land = () => resolve({ groups: [] });
+      }),
+    );
+    await user.click(button);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => land());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("writes the re-read's counts back to the row subtitle", async () => {
+    const user = open();
+    const button = await screen.findByRole("button", { name: "Merge into #19 (this machine)" });
+    const fresh = { ...group.duplicates[0], counts: { ...counts, tasks: 7, liveTasks: 0 } };
+    vi.mocked(api.getProjectDuplicates).mockResolvedValueOnce({
+      groups: [{ ...group, duplicates: [fresh] }],
+    });
+    await user.click(button);
+    // The row and the confirm both say it.
+    await waitFor(() => expect(screen.getAllByText(/7 tasks, 2 active sessions/)).toHaveLength(2));
+  });
+
   it("falls back to the host id when the host is unknown", async () => {
     useDashboardStore.setState({ hosts: [] });
     render(<DuplicateProjectsBanner />);
