@@ -2,7 +2,6 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import crypto from "node:crypto";
 import {
   startFixturePageServer,
   DOWNLOAD_CSV_FILENAME,
@@ -30,11 +29,6 @@ import {
 const { buildApp } = await import("../../src/app.js");
 const { sessions } = await import("../../src/db/schema.js");
 
-const tmpBrowserDataDir = path.join(
-  os.tmpdir(),
-  `vitest-e2e-browser-data-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
-);
-
 describe("browser automation — all 20 actions against a real page (issue #407)", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
   let fixture: FixturePageServer;
@@ -42,7 +36,6 @@ describe("browser automation — all 20 actions against a real page (issue #407)
 
   beforeAll(async () => {
     process.env.BROWSER_ENABLED = "true";
-    process.env.BROWSER_DATA_DIR = tmpBrowserDataDir;
 
     fixture = await startFixturePageServer();
 
@@ -63,9 +56,7 @@ describe("browser automation — all 20 actions against a real page (issue #407)
   afterAll(async () => {
     await app?.close();
     await fixture?.close();
-    fs.rmSync(tmpBrowserDataDir, { recursive: true, force: true });
     delete process.env.BROWSER_ENABLED;
-    delete process.env.BROWSER_DATA_DIR;
   });
 
   async function action(body: Record<string, unknown>) {

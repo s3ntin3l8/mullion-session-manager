@@ -37,10 +37,19 @@ const ROOT = path.resolve(__dirname, "..");
 // BrowserManager sweeps a project's downloads there by id on launch and close.
 const REAL_BROWSER_DATA_DIR = path.join(ROOT, "data", "browsers");
 
-/** `dir` itself and every path under it, sorted; a missing dir lists nothing. */
+/**
+ * `dir` itself and every path under it with its size and mtime, sorted, so a
+ * file rewritten in place shows up too; a missing dir lists nothing.
+ */
 function listTree(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
-  return [".", ...(fs.readdirSync(dir, { recursive: true }) as string[]).sort()];
+  const paths = [".", ...(fs.readdirSync(dir, { recursive: true }) as string[])];
+  return paths
+    .map((p) => {
+      const st = fs.lstatSync(path.join(dir, p), { throwIfNoEntry: false });
+      return st ? `${p} (${st.size}b, mtime ${st.mtimeMs})` : p;
+    })
+    .sort();
 }
 
 let configPath: string | null = null;
@@ -102,12 +111,13 @@ export function teardown(): void {
         if (after.join("\n") === browserDataBefore.join("\n")) return;
         const added = after.filter((p) => !browserDataBefore.includes(p));
         const removed = browserDataBefore.filter((p) => !after.includes(p));
-        throw new Error(
+        const msg =
           `The run changed the real ${REAL_BROWSER_DATA_DIR} (added: ${added.join(", ") || "none"}; ` +
-            `removed: ${removed.join(", ") || "none"}). A suite ran on BROWSER_DATA_DIR's default ` +
-            "(test/setup.ts gives each file its own; do not delete it). A dev server " +
-            "running in this checkout writes there too.",
-        );
+          `removed: ${removed.join(", ") || "none"}). A suite ran on BROWSER_DATA_DIR's default ` +
+          "(test/setup.ts gives each file its own; do not delete it). A dev server running in " +
+          "this checkout writes there too: MULLION_TEST_ALLOW_REAL_BROWSER_DATA=1 makes this a warning.";
+        if (process.env.MULLION_TEST_ALLOW_REAL_BROWSER_DATA) console.warn(msg);
+        else throw new Error(msg);
       },
       () => {
         if (!scopeGuard || !suiteTmpDir) return;
