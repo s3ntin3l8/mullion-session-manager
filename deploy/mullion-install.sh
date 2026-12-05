@@ -437,7 +437,10 @@ emit install ok "the release installer finished"
 # the install itself: the role from its .env, the version from the release
 # `current` points at, the home resolved to an absolute path. Node is known to
 # be there (the node step checked, and the installer used it).
-HOME_ABS="$(cd "$INSTALL_ROOT" 2>/dev/null && pwd || printf '%s' "$INSTALL_ROOT")"
+# `pwd -W` first: under Git Bash a plain `pwd` is an MSYS path (/c/Users/...)
+# that a Windows Node reads as a path on the current drive; elsewhere -W is
+# not an option and the physical path is used.
+HOME_ABS="$(cd "$INSTALL_ROOT" 2>/dev/null && { pwd -W 2>/dev/null || pwd -P; } || printf '%s' "$INSTALL_ROOT")"
 if node -e '
   const fs = require("fs");
   const path = require("path");
