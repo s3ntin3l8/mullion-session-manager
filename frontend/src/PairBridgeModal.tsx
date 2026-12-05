@@ -6,9 +6,9 @@ import { usePolling } from "./hooks/usePolling.js";
 import { SecondaryButton } from "./ui/primitives.js";
 import { ErrorText } from "./ui/ErrorText.js";
 import { Modal } from "./ui/Modal.js";
+import { helperDownload } from "./hostPairing.js";
 
 const POLL_INTERVAL_MS = 2000;
-const HELPER_RELEASES_URL = "https://github.com/s3ntin3l8/mullion-helper/releases/latest";
 
 export function PairBridgeModal({
   onClose,
@@ -105,7 +105,7 @@ export function PairBridgeModal({
             }}
           >
             <li>
-              <a href={HELPER_RELEASES_URL} target="_blank" rel="noreferrer">
+              <a href={helperDownload().href} target="_blank" rel="noreferrer">
                 Install Mullion Helper
               </a>{" "}
               on the laptop whose SSH agent you want to use.
