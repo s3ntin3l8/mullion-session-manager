@@ -59,6 +59,10 @@ export interface ReviewPhaseRow {
   needsHumanReason?: string | null;
   rebaseStartedAt: Date | null;
   worktreePath: string | null;
+  /** The rebase retry's hold (holdRateLimitedRebase); optional so a row that omits it reads as none. */
+  rapidExitRetryAfter?: Date | null;
+  /** The provider's rate-limit text the hold was stamped with. */
+  rateLimitMessage?: string | null;
 }
 
 /** What the spawn pass needs to be willing to start a reviewer at all. */
@@ -85,7 +89,8 @@ export function canSpawnReviewer(
 
 export interface ReviewPhaseResult {
   reviewPhase: ReviewPhase | null;
-  /** Epoch ms when the held-back reviewer becomes eligible to spawn; set only while `rebasing`. */
+  /** Epoch ms when the held-back reviewer becomes eligible to spawn (`rebasing`), or when the
+   * rate-limited rebase is retried (`rebase-rate-limited`); null otherwise. */
   reReviewAt: number | null;
 }
 
@@ -97,6 +102,9 @@ export interface ReviewPhaseResult {
 // duplicated (task-reconciler.ts imports this module, so it can't import the
 // constant back). `rebasing` = inside that window; `awaiting-review` = no
 // reviewer yet and no rebase holding it (CI wait / pending spawn).
+// `rebase-rate-limited` = the rebase worker's provider rate-limited it, so the
+// retry (and the review behind it) waits for the quota's reset
+// (`rapidExitRetryAfter`, which the reviewer passes honour too).
 //
 // Like deriveApprovalState, only a promise the machine will keep: when the
 // spawn pass would never start a reviewer (`canSpawnReviewer`) there is no
@@ -118,6 +126,10 @@ export function deriveReviewPhase(
     return ctx.taskMasterEnabled && row.worktreePath !== null
       ? { reviewPhase: "no-reviewer", reReviewAt: null }
       : none;
+  }
+  const retryAt = row.rapidExitRetryAfter?.getTime() ?? null;
+  if (retryAt !== null && now < retryAt && row.rateLimitMessage) {
+    return { reviewPhase: "rebase-rate-limited", reReviewAt: retryAt };
   }
   if (row.rebaseStartedAt !== null) {
     const reReviewAt = row.rebaseStartedAt.getTime() + staleMs;

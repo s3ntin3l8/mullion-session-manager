@@ -147,6 +147,23 @@ describe("deriveReviewPhase", () => {
     });
   });
 
+  it("is rebase-rate-limited, with the retry time, while a rate-limited rebase is held", () => {
+    const retry = new Date(now + 80 * 60_000);
+    const held = { ...row, rapidExitRetryAfter: retry, rateLimitMessage: "usage limit" };
+    expect(deriveReviewPhase(held, STALE, ctx, now)).toEqual({
+      reviewPhase: "rebase-rate-limited",
+      reReviewAt: retry.getTime(),
+    });
+    // A rapid-exit backoff (no rate limit) or a passed reset is not a quota hold.
+    expect(
+      deriveReviewPhase({ ...held, rateLimitMessage: null }, STALE, ctx, now).reviewPhase,
+    ).toBe("awaiting-review");
+    expect(
+      deriveReviewPhase({ ...held, rapidExitRetryAfter: new Date(now - 1) }, STALE, ctx, now)
+        .reviewPhase,
+    ).toBe("awaiting-review");
+  });
+
   it("is awaiting-review with no rebase and no review session", () => {
     expect(deriveReviewPhase(row, STALE, ctx, now)).toEqual({
       reviewPhase: "awaiting-review",

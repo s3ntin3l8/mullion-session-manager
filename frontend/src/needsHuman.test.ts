@@ -81,6 +81,17 @@ describe("reviewPhaseText", () => {
   });
 });
 
+describe("reviewPhaseText: a rate-limited rebase", () => {
+  it("says the rebase waits for the usage limit's reset", () => {
+    expect(reviewPhaseText("rebase-rate-limited", Date.now() + 80 * 60_000, false)).toBe(
+      "Conflicted with main — the auto-rebase worker hit its usage limit; retrying in 1h",
+    );
+    expect(reviewPhaseText("rebase-rate-limited", null, true)).toBe(
+      "Reviewed, then conflicted with main — the auto-rebase worker hit its usage limit; retrying after the reset",
+    );
+  });
+});
+
 describe("merge blocked-thread detail", () => {
   it("falls back to null on absent, malformed or empty detail", async () => {
     const { parseMergeBlockedThreads } = await import("./needsHuman.js");
