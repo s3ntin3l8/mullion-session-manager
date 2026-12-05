@@ -9,11 +9,11 @@ import { screen } from "@testing-library/react";
 import { mockTerminalPaneFactory } from "../test/dockTerminalPaneMock.js";
 import {
   dockByProject,
-  MULTI_WORKTREE,
   renderDock,
   setupStore,
   installDockHarness,
 } from "../test/dockMonitorHarness.js";
+import { MULTI_WORKTREE } from "../test/dockFixtures.js";
 
 vi.mock("../TerminalPane.js", () => mockTerminalPaneFactory());
 

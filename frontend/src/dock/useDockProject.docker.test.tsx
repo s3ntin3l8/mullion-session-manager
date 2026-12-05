@@ -16,11 +16,11 @@ import {
   rebuildByProject,
   stackActionByProject,
   fetchMock,
-  dockerControl,
   renderDock,
   stackKebab,
   installDockHarness,
 } from "../test/dockMonitorHarness.js";
+import { dockerControl } from "../test/dockFixtures.js";
 import { Dock } from "../Dock.js";
 import { useDashboardStore } from "../store/index.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";

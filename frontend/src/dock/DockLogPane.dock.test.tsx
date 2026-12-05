@@ -6,12 +6,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import { mockTerminalPaneFactory } from "../test/dockTerminalPaneMock.js";
-import {
-  dockByProject,
-  dockerControl,
-  renderDock,
-  installDockHarness,
-} from "../test/dockMonitorHarness.js";
+import { dockByProject, renderDock, installDockHarness } from "../test/dockMonitorHarness.js";
+import { dockerControl } from "../test/dockFixtures.js";
 import { useDashboardStore } from "../store/index.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import { makeSession } from "../test/fixtures.js";

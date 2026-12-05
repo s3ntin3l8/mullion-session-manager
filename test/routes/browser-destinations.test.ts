@@ -94,6 +94,9 @@ describe("browser destinations (#3003)", () => {
     expect((await open("dock:1", 987654)).statusCode).toBe(404);
   });
 
+  // Keep this test LAST in the describe: it closes the shared app and rebuilds
+  // it with PREVIEW_BASE_HOST unset, so a test added after it would silently
+  // run against an app with no preview proxy. A new test goes above it.
   it("refuses to open a running service without the preview proxy", async () => {
     await app.close();
     delete process.env.PREVIEW_BASE_HOST;

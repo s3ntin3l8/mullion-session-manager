@@ -15,12 +15,12 @@ import {
   checkUpdateByProject,
   serviceActionResult,
   fetchMock,
-  dockerControl,
   renderDock,
   serviceKebab,
   stackKebab,
   installDockHarness,
 } from "../test/dockMonitorHarness.js";
+import { dockerControl } from "../test/dockFixtures.js";
 import { useDashboardStore } from "../store/index.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import { makeSession } from "../test/fixtures.js";

@@ -9,17 +9,15 @@ import { describe, it, expect, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import { mockTerminalPaneFactory } from "../test/dockTerminalPaneMock.js";
 import {
-  DEV_LAUNCH,
   dockByProject,
-  MULTI_WORKTREE,
   getSelectedWorktreeValue,
   getWorktreeOptionValues,
-  makeRunningDockSession,
   renderDock,
   selectWorktreeOption,
   setupStore,
   installDockHarness,
 } from "../test/dockMonitorHarness.js";
+import { DEV_LAUNCH, MULTI_WORKTREE, makeRunningDockSession } from "../test/dockFixtures.js";
 import { useDashboardStore } from "../store/index.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import type { GitBranchesResult, Session } from "../api/index.js";

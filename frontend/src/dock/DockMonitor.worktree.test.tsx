@@ -11,18 +11,20 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockTerminalPaneFactory } from "../test/dockTerminalPaneMock.js";
 import {
-  DEV_LAUNCH,
   dockByProject,
-  MAIN_WORKTREE,
-  MULTI_WORKTREE,
   getSelectedWorktreeValue,
   getWorktreeOptionValues,
-  makeRunningDockSession,
   renderDock,
   selectWorktreeOption,
   setupStore,
   installDockHarness,
 } from "../test/dockMonitorHarness.js";
+import {
+  DEV_LAUNCH,
+  MAIN_WORKTREE,
+  MULTI_WORKTREE,
+  makeRunningDockSession,
+} from "../test/dockFixtures.js";
 import { Dock } from "../Dock.js";
 import { DockMonitor } from "./DockMonitor.js";
 import { useDashboardStore } from "../store/index.js";

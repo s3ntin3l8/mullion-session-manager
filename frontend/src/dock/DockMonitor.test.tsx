@@ -22,15 +22,13 @@ import { describe, it, expect, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import { mockTerminalPaneFactory } from "../test/dockTerminalPaneMock.js";
 import {
-  DEV_LAUNCH,
   dockByProject,
-  ONE_PANE_WIDTH,
-  TWO_PANE_WIDTH,
   installResizeCapture,
   renderDock,
   twoRunningControls,
   installDockHarness,
 } from "../test/dockMonitorHarness.js";
+import { DEV_LAUNCH, ONE_PANE_WIDTH, TWO_PANE_WIDTH } from "../test/dockFixtures.js";
 import { useDashboardStore } from "../store/index.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import type { Session } from "../api/index.js";

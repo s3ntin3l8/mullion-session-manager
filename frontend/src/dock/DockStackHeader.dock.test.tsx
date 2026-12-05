@@ -15,11 +15,11 @@ import {
   rebuildByProject,
   stackActionByProject,
   fetchMock,
-  dockerControl,
   renderDock,
   stackKebab,
   installDockHarness,
 } from "../test/dockMonitorHarness.js";
+import { dockerControl } from "../test/dockFixtures.js";
 import { useDashboardStore } from "../store/index.js";
 
 vi.mock("../TerminalPane.js", () => mockTerminalPaneFactory());

@@ -13,15 +13,13 @@ import { screen, waitFor, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockTerminalPaneFactory } from "./test/dockTerminalPaneMock.js";
 import {
-  PROJECT,
   dockByProject,
-  STACKED_WIDTH,
-  TWO_PANE_WIDTH,
   installResizeCapture,
   renderDock,
   twoRunningControls,
   installDockHarness,
 } from "./test/dockMonitorHarness.js";
+import { PROJECT, STACKED_WIDTH, TWO_PANE_WIDTH } from "./test/dockFixtures.js";
 import { useDashboardStore } from "./store/index.js";
 import { makeProject, makeSession } from "./test/fixtures.js";
 

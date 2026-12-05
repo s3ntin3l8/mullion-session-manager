@@ -4,12 +4,8 @@
 // The "Dock > P10" suite below moved here from it (#3699): it mounts the
 // full <Dock> through the fake backend in ../test/dockMonitorHarness.tsx.
 import { mockTerminalPaneFactory } from "../test/dockTerminalPaneMock.js";
-import {
-  DEV_LAUNCH,
-  dockByProject,
-  renderDock,
-  installDockHarness,
-} from "../test/dockMonitorHarness.js";
+import { dockByProject, renderDock, installDockHarness } from "../test/dockMonitorHarness.js";
+import { DEV_LAUNCH } from "../test/dockFixtures.js";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
