@@ -36,7 +36,7 @@ describe("addressHandoffRefusal", () => {
 });
 
 // #3373 — what onOpenBrowser resets in a pane ⇄ retargeted (the ⇄ flow that
-// uses it is in BrowserHandoff.test.tsx).
+// uses it is in BrowserShell.handoff.test.tsx).
 it("previewResetPatch leaves a pane that shows its own target alone", () => {
   expect(previewResetPatch({ projectId: 1 }, { projectId: 1 })).toBeNull();
   expect(

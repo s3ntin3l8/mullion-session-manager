@@ -5,7 +5,7 @@ import { BrowserPaneHost } from "../BrowserPaneHost.js";
 import type { BrowserHostComponent, BrowserHostParams } from "../BrowserPaneHost.js";
 
 // The grid's Browser pane, mounted the way dockview mounts it. Shared by
-// BrowserPaneHost.test.tsx and BrowserHandoff.test.tsx, which drive the same
+// BrowserPaneHost.test.tsx and BrowserShell.handoff.test.tsx, which drive the same
 // pane.
 
 // A dockview panel api that merges params like dockview does and re-renders
