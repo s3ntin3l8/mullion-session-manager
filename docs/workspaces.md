@@ -26,6 +26,11 @@ project sits in the tree's collapsible "Other projects" section. Once you
 close a project's last session in a workspace, it drops out of the tree and
 the picker.
 
+The tree (not the picker) makes one exception: a project where a coordinator
+open in this workspace has live child sessions stays in the tree, listing just
+those children, until they end or the coordinator's pane closes
+(see "Across projects" under [Dispatching a child session to another host](multi-host.md#dispatching-a-child-session-to-another-host)).
+
 **Pin the project to the workspace** to keep it in both places, even with
 nothing of it open:
 

@@ -1,11 +1,14 @@
 import { describe, it, expect } from "vitest";
 import {
   buildHierarchicalRows,
+  coordinatedOnlyProjectIds,
+  coordinatedProjects,
   crossProjectChildCount,
   crossProjectParent,
   liveChildCount,
 } from "./sidebarHierarchy.js";
 import { makeProject, makeSession } from "./test/fixtures.js";
+import type { Session } from "./api/index.js";
 
 // Phase 5 (Track B, issue #195 5.5b). Fixtures are `{id, parentSessionId}`
 // only, thanks to buildHierarchicalRows' generic `Pick<>` signature — same
@@ -179,5 +182,41 @@ describe("crossProjectChildCount", () => {
   it("is zero for a parent with none, or one not in the list", () => {
     expect(crossProjectChildCount(all, 2)).toBe(0);
     expect(crossProjectChildCount(all, 99)).toBe(0);
+  });
+});
+
+describe("coordinatedProjects", () => {
+  const s = (
+    id: number,
+    projectId: number,
+    parentSessionId: number | null,
+    status: Session["status"] = "active",
+  ) => ({ id, projectId, parentSessionId, status });
+
+  it("collects an open coordinator's live cross-project children and their projects", () => {
+    const all = [s(1, 10, null), s(2, 20, 1), s(3, 30, 1), s(4, 20, 1)];
+    const result = coordinatedProjects([1], all);
+    expect(result.projectIds).toEqual([20, 30]);
+    expect([...result.sessionIds]).toEqual([2, 3, 4]);
+  });
+
+  it("skips ended children, same-project children and parents that are not open", () => {
+    const all = [s(1, 10, null), s(2, 20, 1, "exited"), s(3, 10, 1), s(5, 11, null), s(6, 40, 5)];
+    const result = coordinatedProjects([1], all);
+    expect(result.projectIds).toEqual([]);
+    expect(result.sessionIds.size).toBe(0);
+  });
+
+  it("dedupes a project two open coordinators share, first-seen order", () => {
+    const all = [s(1, 10, null), s(2, 11, null), s(3, 30, 2), s(4, 20, 1), s(5, 30, 1)];
+    expect(coordinatedProjects([2, 1], all).projectIds).toEqual([30, 20]);
+  });
+});
+
+describe("coordinatedOnlyProjectIds", () => {
+  it("keeps the coordinated projects that are neither scoped nor deleted, in order", () => {
+    const projects = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+    // 2 is already tiled or pinned, 9 no longer exists.
+    expect(coordinatedOnlyProjectIds([4, 2, 9, 3], [1, 2], projects)).toEqual([4, 3]);
   });
 });

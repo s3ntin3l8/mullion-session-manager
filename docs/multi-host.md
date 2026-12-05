@@ -971,6 +971,12 @@ a killed or deleted one is plain text, "spawned by a removed session". The coord
 row carries a count-only **"+N in other projects"** badge (live children elsewhere; the
 tooltip names the projects). Same-project children keep their nesting and get no marker.
 
+While the coordinator is open in the workspace, the desktop sidebar keeps the target project in
+its tree even when that project is neither tiled nor pinned, for example after the child's pane
+is closed. A project that is there only for this reason lists the coordinator's live children,
+not its other sessions. It goes back to "Other projects" once those children end or the
+coordinator's pane closes. The Dock's columns are unaffected: they stay tiled + pinned.
+
 **No folder-trust stop for an unattended Claude child** (#2091). Claude Code
 asks "Do you trust this folder?" the first time it opens a directory, and
 `--dangerously-skip-permissions` does not cover that question, so a fresh

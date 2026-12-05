@@ -39,7 +39,11 @@ import {
   useActiveWorkspacePinnedIds,
 } from "./hooks/useWorkspacePinnedProjects.js";
 import { taskLinkedSessionIds } from "./boardLanes.js";
-import { buildHierarchicalRows } from "./sidebarHierarchy.js";
+import {
+  buildHierarchicalRows,
+  coordinatedOnlyProjectIds,
+  coordinatedProjects,
+} from "./sidebarHierarchy.js";
 import { SourceControlSection } from "./SourceControlSection.js";
 import { columnForSession } from "./kanban.js";
 import type { KanbanColumnId } from "./kanban.js";
@@ -277,14 +281,43 @@ export function Sidebar({
   const workspacePinnedIds = useActiveWorkspacePinnedIds();
   // A workspace refresh or layout save hands back a new array with the same ids.
   const workspacePinnedKey = workspacePinnedIds.join(",");
+  // A coordinator open in this workspace keeps the projects its live children
+  // run in, even once their panes are closed and the project is pinned
+  // nowhere: the children are this workspace's work. Only the tree adds
+  // these; the Dock keeps its tiled + pinned columns. Null when the tree is
+  // not workspace-scoped (the phone tier) or does not know the open panes.
+  const coordinated = useMemo(
+    () =>
+      workspaceProjectIds == null || openSessionIds == null
+        ? null
+        : coordinatedProjects(openSessionIds, sessions),
+    [workspaceProjectIds, openSessionIds, sessions],
+  );
+  const scopedIds = useMemo(
+    () =>
+      workspaceProjectIds == null
+        ? null
+        : scopedProjectIds(workspaceProjectIds, workspacePinnedIds, manualProjectIds, projects),
+    // workspacePinnedKey stands in for workspacePinnedIds' identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [projects, workspaceProjectIds, manualProjectIds, workspacePinnedKey],
+  );
+  // The projects in the tree ONLY through `coordinated`. They list the
+  // coordinator's children, not every session of theirs, so the tree's
+  // session lists stay scoped to this workspace (#2075).
+  // Keyed by its ids: `coordinated` is rebuilt on every sessions poll, and
+  // treeProjects should change identity only when the tree's projects do.
+  const coordinatedOnlyKey =
+    scopedIds == null || coordinated == null
+      ? ""
+      : coordinatedOnlyProjectIds(coordinated.projectIds, scopedIds, projects).join(",");
+  const coordinatedOnlyIds = useMemo(
+    () => new Set(coordinatedOnlyKey === "" ? [] : coordinatedOnlyKey.split(",").map(Number)),
+    [coordinatedOnlyKey],
+  );
   const treeProjects = useMemo(() => {
-    if (workspaceProjectIds == null) return projects;
-    const ids = scopedProjectIds(
-      workspaceProjectIds,
-      workspacePinnedIds,
-      manualProjectIds,
-      projects,
-    );
+    if (scopedIds == null) return projects;
+    const ids = [...scopedIds, ...coordinatedOnlyIds];
     const byId = new Map(projects.map((p) => [p.id, p]));
     const scoped: Project[] = [];
     for (const id of ids) {
@@ -292,9 +325,7 @@ export function Sidebar({
       if (project) scoped.push(project);
     }
     return scoped;
-    // workspacePinnedKey stands in for workspacePinnedIds' identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projects, workspaceProjectIds, manualProjectIds, workspacePinnedKey]);
+  }, [projects, scopedIds, coordinatedOnlyIds]);
   // #2075 — every project the tree does not list as tiled/pinned. They
   // follow in the collapsible "Other projects" section, header rows only:
   // session lists stay scoped to this workspace.
@@ -343,6 +374,7 @@ export function Sidebar({
         sessions.filter(
           (s) =>
             s.projectId === project.id &&
+            (!coordinatedOnlyIds.has(project.id) || !!coordinated?.sessionIds.has(s.id)) &&
             isListedSession(s, {
               hideEndedSessions,
               showTaskSessions,
@@ -353,7 +385,16 @@ export function Sidebar({
       );
     }
     return map;
-  }, [treeProjects, sessions, hideEndedSessions, showTaskSessions, taskSessionIds, selectedChips]);
+  }, [
+    treeProjects,
+    sessions,
+    hideEndedSessions,
+    showTaskSessions,
+    taskSessionIds,
+    selectedChips,
+    coordinatedOnlyIds,
+    coordinated,
+  ]);
 
   // Issue #2238 — once per project: does it span hosts? Computed from the
   // store's FULL session list (not the display-filtered base list), so a
