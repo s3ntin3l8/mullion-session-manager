@@ -9,14 +9,15 @@ import { envPlugin, loadDotenvOverrides, setDotenvPathForTests } from "../../src
 describe("env plugin", () => {
   // Load-bearing: PORT/LOG_LEVEL are set by "respects environment variable
   // overrides" below and must be cleared before the next test in this file
-  // runs. Restore the per-file DATABASE_URL and BROWSER_DATA_DIR from
-  // test/setup.ts after "loads with default values" clears them.
+  // runs. Restore the per-file DATABASE_URL, BROWSER_DATA_DIR and SESSIONS_DIR
+  // from test/setup.ts after the tests that exercise their schema defaults.
   // DB_ENCRYPTION_KEY/CORS_ORIGIN/RATE_LIMIT_* are backstops only — no test
   // in this file currently sets them via process.env, since test/setup.ts's
   // global reset already keeps them clean per file; kept here in case a
   // future test in this file does.
   const databaseUrl = process.env.DATABASE_URL;
   const browserDataDir = process.env.BROWSER_DATA_DIR;
+  const sessionsDir = process.env.SESSIONS_DIR;
   afterEach(async () => {
     delete process.env.PORT;
     delete process.env.LOG_LEVEL;
@@ -29,6 +30,7 @@ describe("env plugin", () => {
     delete process.env.BROWSER_MAX_INSTANCES;
     delete process.env.BROWSER_FRAMERATE;
     process.env.BROWSER_DATA_DIR = browserDataDir;
+    process.env.SESSIONS_DIR = sessionsDir;
   });
 
   it("loads with default values (NODE_ENV may be set by test runner)", async () => {
@@ -146,13 +148,14 @@ describe("env plugin", () => {
   it.each(["", "   "])(
     "normalizes blank SESSIONS_DIR=%j to the schema default",
     async (blankValue) => {
+      // Exercise env normalization without initializing the checkout's sessions directory.
       process.env.SESSIONS_DIR = blankValue;
+      const app = Fastify();
       try {
-        const app = await buildApp();
+        await app.register(envPlugin);
         expect(app.config.SESSIONS_DIR).toBe("./data/sessions");
-        await app.close();
       } finally {
-        delete process.env.SESSIONS_DIR;
+        await app.close();
       }
     },
   );
