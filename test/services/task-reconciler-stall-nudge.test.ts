@@ -137,16 +137,12 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
   it.each(["snapshot", "fresh"] as const)(
     "never types a stall nudge into a worker flagged worker-not-started (%s row)",
     async (source) => {
-      const app = await buildApp();
+      const app = await openApp();
       const { taskId } = await createSessionAndTask(app, "in_progress");
-      app.db
-        .update(tasks)
-        .set({
-          claimedAt: new Date(Date.now() - 60 * 60_000),
-          needsHumanReason: "worker-not-started",
-        })
-        .where(eq(tasks.id, taskId))
-        .run();
+      await setTask(app, taskId, {
+        claimedAt: new Date(Date.now() - 60 * 60_000),
+        needsHumanReason: "worker-not-started",
+      });
       const info = fakeInfo({
         agentTurnInFlight: false,
         lastTurnEndedAt: null,
@@ -170,7 +166,6 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
       expect(row.status).toBe("in_progress");
       expect(row.nudgeCount).toBe(0);
       expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
-      await app.close();
     },
   );
 

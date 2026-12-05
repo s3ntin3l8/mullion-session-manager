@@ -28,8 +28,8 @@
       "dir": "src/services",
       "stem": "task-reconciler",
       "prodCode": 2742,
-      "testCode": 14873,
-      "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3734's dedup pass (shared openApp/setTask/mockSessionInfo helpers, harness factories in place of hand-rolled preambles, tables, and two moves to task-auto-rebase and task-late-findings) brought it to 14,873 against 2,742 — 5.42×, measured after rebasing onto main's own later changes to the module and suite — without dropping a test or an assertion; what is left is mostly distinct per-test scenario setup, and #3734 still tracks the rest."
+      "testCode": 14868,
+      "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3734's dedup pass (shared openApp/setTask/mockSessionInfo helpers, harness factories in place of hand-rolled preambles, tables, and two moves to task-auto-rebase and task-late-findings) brought it to 14,868 against 2,742 — 5.42×, measured after rebasing onto main's own later changes to the module and suite — without dropping a test or an assertion; what is left is mostly distinct per-test scenario setup, and #3734 still tracks the rest."
     },
     {
       "dir": "frontend/src/hooks",
