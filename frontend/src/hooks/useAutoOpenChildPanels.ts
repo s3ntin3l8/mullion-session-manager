@@ -9,10 +9,13 @@ import type { AppSettings, Project, Session } from "../api/index.js";
 import {
   childPanelPosition,
   freshHintedChildIds,
+  halvesActive,
+  isOnePanePresentation,
   planAutoOpenChildren,
   shouldAutoOpenChildPanels,
 } from "../panelUtils.js";
 import { initialPaneTitle } from "../paneTitle.js";
+import type { LayoutTier } from "../lib/layoutTier.js";
 
 // Extracted from App.tsx (issue #2407). The hook is called at the effect's
 // original position so its order among App's other effects is unchanged.
@@ -26,6 +29,7 @@ export interface UseAutoOpenChildPanelsParams {
   sessionsLoaded: boolean;
   settings: AppSettings;
   dockviewApi: DockviewApi | null;
+  layoutTier: LayoutTier;
   activeWorkspaceId: number | null;
   projects: Project[];
   restoringRef: RefObject<boolean>;
@@ -39,6 +43,7 @@ export function useAutoOpenChildPanels({
   sessionsLoaded,
   settings,
   dockviewApi,
+  layoutTier,
   activeWorkspaceId,
   projects,
   restoringRef,
@@ -115,6 +120,13 @@ export function useAutoOpenChildPanels({
       // doesn't propagate through the helper call — assert it once here so
       // every use below stays non-nullable without a redundant local check.
       const api = dockviewApi!;
+      // The phone (and the folded halves) show one maximized group. A split
+      // beside the parent adds a grid view, and dockview exits a maximized
+      // group on every addView, which put the whole tiled layout on screen.
+      // There the child joins its parent's group as a background tab: the
+      // user stays on the pane they were watching, and the child is one tap
+      // away in the session switcher.
+      const onePane = isOnePanePresentation(halvesActive() ? "halves" : layoutTier);
       const plan = planAutoOpenChildren({
         sessions,
         previouslySeen: seenChildSessionIdsRef.current,
@@ -123,7 +135,11 @@ export function useAutoOpenChildPanels({
         now: Date.now(),
         hasPanel: (panelId) => Boolean(api.getPanel(panelId)),
         positionFor: (child) =>
-          childPanelPosition(api, child.parentSessionId!, child.openHint ?? "right"),
+          childPanelPosition(
+            api,
+            child.parentSessionId!,
+            onePane ? "within" : (child.openHint ?? "right"),
+          ),
       });
       hasSeededChildSessionsRef.current = true;
       for (const { child, position } of plan.toOpen) {
@@ -135,6 +151,7 @@ export function useAutoOpenChildPanels({
           title: initialPaneTitle(child, projectName),
           params: { sessionId: child.id },
           position,
+          ...(onePane ? { inactive: true } : {}),
         });
       }
       // Hermes review finding (PR #430) — only advance the "seen" set when
@@ -149,6 +166,7 @@ export function useAutoOpenChildPanels({
     sessionsLoaded,
     settings.sessions.autoOpenChildPanels,
     dockviewApi,
+    layoutTier,
     activeWorkspaceId,
     projects,
     // restoringRef/restoredWorkspaceIdRef now come from

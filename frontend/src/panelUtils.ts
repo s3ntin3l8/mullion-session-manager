@@ -589,8 +589,8 @@ export function newChildSessionIds(
 export function childPanelPosition(
   api: DockviewApi,
   parentSessionId: number,
-  direction: "right" | "below" = "right",
-): { referencePanel: IDockviewPanel; direction: "right" | "below" } | undefined {
+  direction: "right" | "below" | "within" = "right",
+): { referencePanel: IDockviewPanel; direction: "right" | "below" | "within" } | undefined {
   const referencePanel = api.getPanel(`session-${parentSessionId}`);
   return referencePanel ? { referencePanel, direction } : undefined;
 }
@@ -658,12 +658,21 @@ export function planAutoOpenChildren(opts: {
   positionFor: (child: Session) => ChildPosition | undefined;
 }): { toOpen: { child: Session; position: ChildPosition }[]; nextSeen: Set<number> } {
   const retry = freshHintedChildIds(opts.sessions, opts.now);
+  // A child already handled (opened, or found open) stays seen for good: the
+  // retry is only for hinted children that were never opened. Without this,
+  // a hinted child opened on one tick fell back out of the seen set on the
+  // next (it is still fresh), so closing its panel inside the freshness
+  // window reopened it on the following poll.
+  for (const id of opts.previouslySeen) retry.delete(id);
   const toOpen: { child: Session; position: ChildPosition }[] = [];
   if (opts.seeded) {
     for (const childId of newChildSessionIds(opts.sessions, opts.previouslySeen)) {
       const child = opts.sessions.find((s) => s.id === childId);
       if (!child || child.parentSessionId === null) continue;
-      if (opts.hasPanel(`session-${child.id}`)) continue;
+      if (opts.hasPanel(`session-${child.id}`)) {
+        retry.delete(child.id);
+        continue;
+      }
       if (!childWantsAutoOpen(child, opts.autoOpenChildPanels, opts.now)) continue;
       // No position = the parent's panel isn't in the current dockview (PR
       // #430): skip rather than add a position-less panel to a random group.
@@ -1672,6 +1681,13 @@ export function serializeForPersist(api: DockviewApi): SerializedDockview {
   );
 }
 
+/** Whether a tier shows one maximized pane: the phone, and the folded halves
+ * (#3010). There a split exits the maximize, so a pane added without a user
+ * gesture joins an existing group instead. */
+export function isOnePanePresentation(tier: LayoutTier | "halves"): boolean {
+  return tier === "phone" || tier === "halves";
+}
+
 // Issue #85 — the single entry point for mobile's "single active pane"
 // presentation. Called from both the workspace-restore effect and the
 // breakpoint-change effect in App.tsx, so it has to be idempotent and safe
@@ -1737,7 +1753,7 @@ export function applyLayoutPresentation(
   // folding, the one used last; on unfolding into the halves, the left one.
   preferPanelId?: string | null,
 ): void {
-  const onePane = tier === "phone" || tier === "halves";
+  const onePane = isOnePanePresentation(tier);
   for (const group of api.groups) {
     if (!onePane || isTiledGroup(group)) group.header.hidden = onePane;
   }

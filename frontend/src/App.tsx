@@ -572,6 +572,7 @@ export function App() {
     sessionsLoaded,
     settings,
     dockviewApi,
+    layoutTier,
     activeWorkspaceId,
     projects,
     restoringRef,
