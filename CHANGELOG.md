@@ -1,5 +1,68 @@
 # Changelog
 
+## [0.3.73](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.72...v0.3.73) (2026-12-05)
+
+
+### Features
+
+* **devices:** create an emulator from the sidebar's Devices view ([#3756](https://github.com/s3ntin3l8/mullion-session-manager/issues/3756)) ([1f76be8](https://github.com/s3ntin3l8/mullion-session-manager/commit/1f76be899169e84d8c5d5779e1f7e27bfaf9665d))
+* **devices:** pair a phone by scanning a QR code ([#3757](https://github.com/s3ntin3l8/mullion-session-manager/issues/3757)) ([c54bd9f](https://github.com/s3ntin3l8/mullion-session-manager/commit/c54bd9f9ddd40554ae9280f7c3386449e023e538))
+* **devices:** pair a phone from the sidebar's Devices view ([#3751](https://github.com/s3ntin3l8/mullion-session-manager/issues/3751)) ([4be66d2](https://github.com/s3ntin3l8/mullion-session-manager/commit/4be66d292b93ec6e396013b7aa7093c43983c45c))
+* **devices:** say when a secure window is why the panel is black ([e9840d5](https://github.com/s3ntin3l8/mullion-session-manager/commit/e9840d508b094729c4c817c62467976d4324cee3))
+* **devices:** say why a host offers no Android devices ([#3776](https://github.com/s3ntin3l8/mullion-session-manager/issues/3776)) ([61d16fa](https://github.com/s3ntin3l8/mullion-session-manager/commit/61d16fabdc29a54700e5a39fde56e6f5c839e455))
+* **devices:** show a phone's screen inside the right sidebar's Devices view ([#3752](https://github.com/s3ntin3l8/mullion-session-manager/issues/3752)) ([f757a8d](https://github.com/s3ntin3l8/mullion-session-manager/commit/f757a8d4745ce4b5a81a5c3bad44a93fcfd741a9))
+* **devices:** use an installed Android SDK when the DEVICE_* paths are unset ([#3777](https://github.com/s3ntin3l8/mullion-session-manager/issues/3777)) ([567b8d4](https://github.com/s3ntin3l8/mullion-session-manager/commit/567b8d493bbd3d318af542f19d7ce06debe8bd7e))
+* **dock:** decide agent control of Docker-discovered dock controls ([b153c2a](https://github.com/s3ntin3l8/mullion-session-manager/commit/b153c2ae01abe333da82838fda94a5366ce0f999))
+* **files:** expose project file read/write to agents via the control socket / MCP ([da8468e](https://github.com/s3ntin3l8/mullion-session-manager/commit/da8468e76468443e951c95c1b8b67548b23cbb32))
+* **hooks:** answer wait_for_session and wait_for_review as MCP tasks ([#3716](https://github.com/s3ntin3l8/mullion-session-manager/issues/3716)) ([79d108a](https://github.com/s3ntin3l8/mullion-session-manager/commit/79d108a8f63578faaa224e90e113dc28c07222d7))
+* **hooks:** park a MiniMax Token Plan quota until its window resets ([#3732](https://github.com/s3ntin3l8/mullion-session-manager/issues/3732)) ([2c3ab37](https://github.com/s3ntin3l8/mullion-session-manager/commit/2c3ab3708f78d3620e0006c490d352a7bb7f57fb))
+* **hooks:** serve MCP 2026-07-28 next to 2025-11-25 from the stdio server ([#3710](https://github.com/s3ntin3l8/mullion-session-manager/issues/3710)) ([11d2f93](https://github.com/s3ntin3l8/mullion-session-manager/commit/11d2f93932a03b372e7a9051aa7e126a1f80b587))
+* **previews:** preview a pull request from a fork ([dad740c](https://github.com/s3ntin3l8/mullion-session-manager/commit/dad740c26c62752d2d3096e47bf702e8745dc74a))
+* **skills:** make issue-filing conventions their own workflow-wizard question ([68c1b45](https://github.com/s3ntin3l8/mullion-session-manager/commit/68c1b45c62c1eaa82afb5a9c2926d5e83c2543b8))
+* **tasks:** sync task state with GitHub issue status ([#3715](https://github.com/s3ntin3l8/mullion-session-manager/issues/3715)) ([2c65b0e](https://github.com/s3ntin3l8/mullion-session-manager/commit/2c65b0e4a2e90158acf17e28c591751b9be83970))
+* **tasks:** workflow-approval carry-forward and strict workflow reads on remote hosts ([#3722](https://github.com/s3ntin3l8/mullion-session-manager/issues/3722)) ([c3fea50](https://github.com/s3ntin3l8/mullion-session-manager/commit/c3fea502753a270aaef8749cf3bdf770cd3ed1ca))
+
+
+### Bug Fixes
+
+* **devices:** a fresh emulator binds a stale adb transport id and never streams ([c56162c](https://github.com/s3ntin3l8/mullion-session-manager/commit/c56162c53d5449ebdb18ccab78911d5b3414759c))
+* **devices:** starting a device can reuse a port another live emulator holds ([3f232be](https://github.com/s3ntin3l8/mullion-session-manager/commit/3f232bef0920b647c394619399dbfb6fb0a2f084))
+* **devices:** the pairing flow's Host dropdown spans the field ([#3763](https://github.com/s3ntin3l8/mullion-session-manager/issues/3763)) ([88b9bb9](https://github.com/s3ntin3l8/mullion-session-manager/commit/88b9bb9b86b1925ac0a50b82da591e9087a22a58))
+* **dock:** docks.stop must use the running docker-logs row before re-discovering the control ([ed68c21](https://github.com/s3ntin3l8/mullion-session-manager/commit/ed68c21a076bd979d2db530a04e87a13e7048533))
+* **git:** route the six inline cwd guards through isSafeAbsolutePath ([#3779](https://github.com/s3ntin3l8/mullion-session-manager/issues/3779)) ([679f2a8](https://github.com/s3ntin3l8/mullion-session-manager/commit/679f2a89e8766edc815aaebe790e10407b4ca48f))
+* **git:** scan the raw path for a ".." segment, not the normalized one ([#3761](https://github.com/s3ntin3l8/mullion-session-manager/issues/3761)) ([3e0aa39](https://github.com/s3ntin3l8/mullion-session-manager/commit/3e0aa393c8af8502368dc064502a692eaa72bc2e))
+* **hooks:** make the session_start hook tests independent of execution order ([#3839](https://github.com/s3ntin3l8/mullion-session-manager/issues/3839)) ([93292d5](https://github.com/s3ntin3l8/mullion-session-manager/commit/93292d5ba79f1fc4947346ee12f10dbaed7e09b7))
+* **hooks:** record Claude Code's usage-limit text and reset so a task can park ([fa99e6c](https://github.com/s3ntin3l8/mullion-session-manager/commit/fa99e6cbd2abdca96f8e26290c62b3e76f665db4))
+* **hooks:** report an mcode quota once, and record that MiniMax states no reset ([#3727](https://github.com/s3ntin3l8/mullion-session-manager/issues/3727)) ([803202b](https://github.com/s3ntin3l8/mullion-session-manager/commit/803202baf41ed201c498fd06d73ef6fea6cbfe32))
+* **hosts:** sessions placed on a deleted host are polled forever and logged as unreachable ([#3723](https://github.com/s3ntin3l8/mullion-session-manager/issues/3723)) ([bc3416b](https://github.com/s3ntin3l8/mullion-session-manager/commit/bc3416b285d3a9a85bb6e5d7c61393190d0bc64c))
+* **mobile:** fit short terminal panes with the keyboard open ([70c8b0d](https://github.com/s3ntin3l8/mullion-session-manager/commit/70c8b0deaaffbf8c68d159624636c599f2607cc4))
+* **mobile:** MobileKeyBar Ctrl one-shot is never consumed by key-bar key presses ([2417d56](https://github.com/s3ntin3l8/mullion-session-manager/commit/2417d565d3476ca014c5ada29512c27ae7424639))
+* **projects:** Edit project dialog vanishes while the mouse is held down ([#3741](https://github.com/s3ntin3l8/mullion-session-manager/issues/3741)) ([175a0b0](https://github.com/s3ntin3l8/mullion-session-manager/commit/175a0b0e2595f8c66f358c5ce70396e14322b1c2))
+* **sessions:** an auto-opened child breaks the phone's one-pane view and reopens after close ([#3849](https://github.com/s3ntin3l8/mullion-session-manager/issues/3849)) ([e38e7c6](https://github.com/s3ntin3l8/mullion-session-manager/commit/e38e7c66bee25d7cbdb0aeec5ad5489b665f4e77))
+* **sessions:** keep the fake adb in place while the device boots ([#3740](https://github.com/s3ntin3l8/mullion-session-manager/issues/3740)) ([e51344e](https://github.com/s3ntin3l8/mullion-session-manager/commit/e51344e0baa25c00c2d73c3d40ea7deb2e7d8f7f))
+* **settings:** read MULLION_SESSION_CPU_QUOTA and LOG_LEVEL from the config ([#3720](https://github.com/s3ntin3l8/mullion-session-manager/issues/3720)) ([4365d97](https://github.com/s3ntin3l8/mullion-session-manager/commit/4365d97529846d26db08b736589eee958d6bc5e1))
+* **storage:** don't let an SSH login block opencode compaction, and wrap cleanup notes ([#3803](https://github.com/s3ntin3l8/mullion-session-manager/issues/3803)) ([fbdea7a](https://github.com/s3ntin3l8/mullion-session-manager/commit/fbdea7a1b858572b8e318ac82178bd4c043de8a0))
+* **tasks:** a failed workflow run with no check run must not deadlock auto-approve ([c21c18d](https://github.com/s3ntin3l8/mullion-session-manager/commit/c21c18dab2a2d8784efb805aae547f667f6c9ee1))
+* **tasks:** a rate-limited round must not advance to review or spend a round ([cb7e055](https://github.com/s3ntin3l8/mullion-session-manager/commit/cb7e055f0686f8e615320c81c86cb88c49054681))
+* **tasks:** a same-tree amended commit must not hold the review silently ([e4f3456](https://github.com/s3ntin3l8/mullion-session-manager/commit/e4f3456d08c266c7690f044f037a4d252e5823d9))
+* **tasks:** a worker that never started must not be stall-nudged and failed as stalled ([0a53824](https://github.com/s3ntin3l8/mullion-session-manager/commit/0a53824f406a36ecbaedbb24c01137167b8a3cd3))
+* **tasks:** carry a workflow-change approval forward while the workflow change is unchanged ([#3718](https://github.com/s3ntin3l8/mullion-session-manager/issues/3718)) ([f93fde5](https://github.com/s3ntin3l8/mullion-session-manager/commit/f93fde55ea0d0d675002836571523b1e2671a84d))
+* **tasks:** defer the budget failure while a finished worker's worktree cannot be read ([a899eb5](https://github.com/s3ntin3l8/mullion-session-manager/commit/a899eb581a5eb59fbdee91ee7a75a4d9d31c2c07))
+* **tasks:** detect a superseded (rebase-emptied) branch on remote-hosted worktrees ([e4d5116](https://github.com/s3ntin3l8/mullion-session-manager/commit/e4d5116520d6578b6470cb6469a1a2367f2e45e7))
+* **tasks:** don't make a PR closed-then-reopened terminal for its reviewing task ([e24b112](https://github.com/s3ntin3l8/mullion-session-manager/commit/e24b112fd8a940509133353c36a201d26f7d6532))
+* **tasks:** heal done tasks stuck on "PR open — needs merge" after a manual merge ([6ba36bf](https://github.com/s3ntin3l8/mullion-session-manager/commit/6ba36bf350fc75bcb8b48ef104be8588f5c811fa))
+* **tasks:** redirect a restored task-detail panel to the sidebar ([#3706](https://github.com/s3ntin3l8/mullion-session-manager/issues/3706)) ([cf9d60c](https://github.com/s3ntin3l8/mullion-session-manager/commit/cf9d60c5b6d99766340ae609c3a12e0c7f716d4e))
+* **tasks:** resume a rate-limit-parked task with its parked round, not a retry prompt ([e3d9bd5](https://github.com/s3ntin3l8/mullion-session-manager/commit/e3d9bd53495eb85de5180400e5760d85f0a159cb))
+* **tasks:** retire the dock TaskDetail panel ([#3712](https://github.com/s3ntin3l8/mullion-session-manager/issues/3712)) ([de3e9b4](https://github.com/s3ntin3l8/mullion-session-manager/commit/de3e9b44007a09758787a1ea9c6ae878c4d4455a))
+* **tasks:** say when a rate-limited rebase holds the review, and judge it in-window ([#3850](https://github.com/s3ntin3l8/mullion-session-manager/issues/3850)) ([5a70fea](https://github.com/s3ntin3l8/mullion-session-manager/commit/5a70fead8379828b71c21b9d98396a2e1b7fc0e1))
+* **uiux:** hold the demo's scripted sessions until a client attaches, so fold-two-halves keeps its first line ([#3821](https://github.com/s3ntin3l8/mullion-session-manager/issues/3821)) ([ab9b39d](https://github.com/s3ntin3l8/mullion-session-manager/commit/ab9b39dc8edde1d74d54ea1872f163116cc7b23d))
+* **uiux:** keep a rate-limit-parked task visibly parked after its reset ([81eb3c3](https://github.com/s3ntin3l8/mullion-session-manager/commit/81eb3c303077047b4cf00f9e3c6a487c29cc1d18))
+
+
+### Performance Improvements
+
+* **uiux:** render the visual scenes three at a time ([#3773](https://github.com/s3ntin3l8/mullion-session-manager/issues/3773)) ([f2bc1de](https://github.com/s3ntin3l8/mullion-session-manager/commit/f2bc1de358f6f08f2c25565f77b4819f53e3777e))
+
 ## [0.3.72](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.71...v0.3.72) (2026-12-02)
 
 
