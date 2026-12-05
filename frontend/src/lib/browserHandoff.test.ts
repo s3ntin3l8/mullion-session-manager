@@ -7,7 +7,7 @@ import {
 } from "./browserHandoff.js";
 
 // #3373 — the same loopback vectors the server's isLoopbackHostname is tested
-// against (test/routes/browser-handoff.test.ts), so the two copies of the
+// against (test/services/browser-handoff.test.ts), so the two copies of the
 // predicate cannot drift apart.
 // import.meta.glob rather than node:fs (browser-only tsconfig).
 const files = import.meta.glob("../../../test/fixtures/loopback-hosts.json", {

@@ -5,13 +5,15 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
-import { eq } from "drizzle-orm";
 import { sessionBrowserTarget } from "../helpers/browser-target.js";
 
 // The session browser's file actions (spec: browser file transfer): `upload`
-// and `download` with `save`. Same harness as browser-automation.test.ts
-// (which is at its size ceiling): POST /api/sessions spawns a mocked pty, and
-// Playwright is faked — never a real Chromium or a real systemd-run here.
+// and `download` with `save`, driven through POST /api/sessions/:id/browser,
+// which only resolves the session's target and hands the action to the
+// engine: the checks asserted here are browser-file-transfer.ts's. (The
+// route's own stale-binding refusal is tested in
+// test/routes/browser-automation.test.ts.) POST /api/sessions spawns a mocked
+// pty, and Playwright is faked — never a real Chromium or a real systemd-run.
 vi.mock("node-pty", () => ({
   spawn: vi.fn(() => ({
     onData: () => ({ dispose: () => {} }),
@@ -111,8 +113,6 @@ vi.mock("playwright", () => ({
 }));
 
 const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
-const { sessions } = await import("../../src/db/schema.js");
 const { UPLOAD_MAX_FILE_BYTES } = await import("../../src/cli/browser-protocol.mjs");
 const {
   resolveSessionFileScope,
@@ -124,25 +124,23 @@ const {
 } = await import("../../src/services/browser-file-transfer.js");
 const { sessionFallbackTmpPath } = await import("../../src/services/session-files-cleanup.js");
 
-const tmpDb = path.join(os.tmpdir(), `browser-files-test-${process.pid}.db`);
 type App = Awaited<ReturnType<typeof buildApp>>;
 
 describe("browser file transfer: upload and download save", () => {
   let base: string;
 
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.BROWSER_ENABLED = "true";
     base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "browser-files-")));
+    // Its own browser data dir: the downloads dir is keyed by project id, which
+    // a suite running beside this one reuses.
+    process.env.BROWSER_DATA_DIR = path.join(base, "browsers");
   });
 
   afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
     fs.rmSync(base, { recursive: true, force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.BROWSER_ENABLED;
+    delete process.env.BROWSER_DATA_DIR;
   });
 
   // Closed here too, so one failing test does not leave its hook socket bound
@@ -337,32 +335,6 @@ describe("browser file transfer: upload and download save", () => {
     expect(plain.json().downloads[0].savedPath).toBeUndefined();
     expect(plain.json().savedHost).toBeUndefined();
     expect(fs.existsSync(proj)).toBe(true);
-    await app.close();
-  });
-
-  it("refuses upload and save when the browser is bound to a host the session no longer runs on", async () => {
-    const app = await newApp();
-    const { proj, sessionId } = await setup(app);
-    fs.writeFileSync(path.join(proj, "a.png"), "png");
-    // Bind the browser (local), then move the session elsewhere.
-    expect((await act(app, sessionId, { action: "snapshot" })).statusCode).toBe(200);
-    app.db
-      .update(sessions)
-      .set({ hostId: "some-other-host" })
-      .where(eq(sessions.id, sessionId))
-      .run();
-
-    for (const payload of [
-      { action: "upload", selector: "#f", files: [path.join(proj, "a.png")] },
-      { action: "download", save: true, timeout_ms: 0 },
-    ]) {
-      const res = await act(app, sessionId, payload);
-      expect(res.statusCode).toBe(400);
-      expect(res.json().code).toBe("binding_unavailable");
-      expect(res.json().message).toMatch(/mullion browser unbind/);
-    }
-    // A download without save still works.
-    expect((await act(app, sessionId, { action: "download", timeout_ms: 0 })).statusCode).toBe(200);
     await app.close();
   });
 

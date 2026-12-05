@@ -4,7 +4,6 @@ import path from "node:path";
 import fs from "node:fs";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
 import {
   previews,
   projectPreviewTargets,
@@ -18,7 +17,8 @@ import { seedHostResponse } from "../helpers/hosts.js";
 // #3373 — "open this address in the other browser". Both routes translate an
 // address between the preview (an iframe through the preview proxy) and the
 // session's agent's browser, read-only: they never bind or launch a browser.
-const tmpDb = path.join(os.tmpdir(), `browser-handoff-test-${process.pid}.db`);
+// The routes live in routes/sessions.ts and only parse params and delegate;
+// the translation they answer with is decided here, in browser-handoff.ts.
 
 describe("browser handoff routes", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
@@ -26,16 +26,11 @@ describe("browser handoff routes", () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-cwd-"));
 
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     app = await buildApp();
   });
   afterAll(async () => {
     await app.close();
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
     fs.rmSync(cwd, { recursive: true, force: true });
-    delete process.env.DATABASE_URL;
   });
 
   async function addHost() {

@@ -1,5 +1,5 @@
 {
-  "_comment": "#3373 \u2014 hosts the Browser pane's \u21c4 treats as one machine's own loopback, and hosts it does not. Both copies of the predicate are tested against this list: src/services/browser-handoff.ts (isLoopbackHostname, test/routes/browser-handoff.test.ts) and frontend/src/lib/browserHandoff.ts (isLoopbackAddress, frontend/src/lib/browserHandoff.test.ts). Entries are URLs, so each side sees the hostname exactly as URL parses it.",
+  "_comment": "#3373 \u2014 hosts the Browser pane's \u21c4 treats as one machine's own loopback, and hosts it does not. Both copies of the predicate are tested against this list: src/services/browser-handoff.ts (isLoopbackHostname, test/services/browser-handoff.test.ts) and frontend/src/lib/browserHandoff.ts (isLoopbackAddress, frontend/src/lib/browserHandoff.test.ts). Entries are URLs, so each side sees the hostname exactly as URL parses it.",
   "loopback": [
     "http://localhost/",
     "http://localhost.:5173/",

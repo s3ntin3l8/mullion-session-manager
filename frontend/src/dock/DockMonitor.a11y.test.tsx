@@ -3,11 +3,11 @@
 // A sibling of DockMonitor.test.tsx: that file is past the line ceiling.
 // The "Dock > P10" suite below moved here from it (#3699): it mounts the
 // full <Dock> through the fake backend in ../test/dockMonitorHarness.tsx.
+import { mockTerminalPaneFactory } from "../test/dockTerminalPaneMock.js";
 import {
-  mockTerminalPaneFactory,
-  PROJECT,
   DEV_LAUNCH,
   dockByProject,
+  renderDock,
   installDockHarness,
 } from "../test/dockMonitorHarness.js";
 import { describe, it, expect, vi } from "vitest";
@@ -17,7 +17,6 @@ import { DockMonitor } from "./DockMonitor.js";
 import type { DockControl, GitBranchesResult, Session } from "../api/index.js";
 import type { CustomSelectOption } from "../ui/CustomSelect.js";
 import { expectNameHasVisibleText, expectNoNestedInteractive } from "../test/a11y.js";
-import { Dock } from "../Dock.js";
 import { useDashboardStore } from "../store/index.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import { makeSession } from "../test/fixtures.js";
@@ -176,8 +175,6 @@ describe("Dock", () => {
       dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
       const createSession = vi.fn().mockResolvedValue({});
       useDashboardStore.setState({
-        projects: [PROJECT],
-        sessions: [],
         createSession,
         deleteSession: vi.fn().mockResolvedValue(undefined),
         gitBranchesByProject: { 1: SINGLE_WORKTREE },
@@ -186,10 +183,7 @@ describe("Dock", () => {
           sessions: { ...DEFAULT_SETTINGS.sessions, confirmBeforeKill: false },
         },
       });
-      const user = userEvent.setup();
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
+      const { container, user } = renderDock();
       await screen.findByText("Dev server");
       // Dock master-detail rework — role/tabIndex moved from
       // `.dock-monitor-header` up to `.dock-monitor` itself (DockMonitor.
@@ -213,8 +207,6 @@ describe("Dock", () => {
       dockByProject[1] = [{ id: "dev", title: "Dev server", command: "npm run dev" }];
       const createSession = vi.fn().mockResolvedValue({});
       useDashboardStore.setState({
-        projects: [PROJECT],
-        sessions: [],
         createSession,
         deleteSession: vi.fn().mockResolvedValue(undefined),
         gitBranchesByProject: { 1: SINGLE_WORKTREE },
@@ -223,10 +215,7 @@ describe("Dock", () => {
           sessions: { ...DEFAULT_SETTINGS.sessions, confirmBeforeKill: false },
         },
       });
-      const user = userEvent.setup();
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
+      const { container, user } = renderDock();
       await screen.findByText("Dev server");
       const row = container.querySelector(".dock-monitor-open") as HTMLElement;
 
@@ -259,7 +248,6 @@ describe("Dock", () => {
         remoteBranches: [],
       };
       useDashboardStore.setState({
-        projects: [PROJECT],
         sessions: [
           makeSession({
             id: 99,
@@ -279,10 +267,7 @@ describe("Dock", () => {
           sessions: { ...DEFAULT_SETTINGS.sessions, confirmBeforeKill: false },
         },
       });
-      const user = userEvent.setup();
-      const { container } = render(
-        <Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />,
-      );
+      const { container, user } = renderDock();
       await waitFor(() => expect(screen.getByText("on")).toBeInTheDocument());
 
       const wrapper = container.querySelector(".dock-monitor-worktree-select") as HTMLElement;
@@ -321,15 +306,13 @@ describe("Dock", () => {
         remoteBranches: [],
       };
       useDashboardStore.setState({
-        projects: [PROJECT],
         sessions: [
           makeSession({ id: 10, command: "npm run a", kind: "dock" }),
           makeSession({ id: 20, command: "npm run b", kind: "dock" }),
         ],
         gitBranchesByProject: { 1: MULTI },
       });
-      const user = userEvent.setup();
-      render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+      const { user } = renderDock();
       await screen.findByText("A server");
       await screen.findByText("B server");
       await waitFor(() => {

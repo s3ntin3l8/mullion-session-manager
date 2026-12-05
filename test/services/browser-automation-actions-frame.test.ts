@@ -1,16 +1,17 @@
 import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
+  browserSession,
   FakeFrame,
   FakeLocator,
   type FakePage,
-  createProjectAndSession,
-  launchedPages,
   useBrowserAutomationDb,
 } from "../helpers/browser-automation-fakes.js";
 
-// The browser-automation route harness (fakes, mocks, DB lifecycle) is shared;
-// see test/helpers/browser-automation-fakes.ts and browser-automation.test.ts.
+// The action engine (browser-automation-actions.ts), driven through POST
+// /api/sessions/:id/browser, which only resolves the session's target and
+// hands the body over. The harness (fakes, mocks, DB lifecycle) is shared;
+// see test/helpers/browser-automation-fakes.ts and browser-automation-actions.test.ts.
 vi.mock("node-pty", async () =>
   (await import("../helpers/browser-automation-fakes.js")).mockNodePty(),
 );
@@ -43,18 +44,12 @@ describe("browser automation API (issue #183)", () => {
     }
 
     it("click with frame resolves into the iframe and clicks the real target inside it", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       const frame = bindFrame(page, "#iframe-host");
       const inner = new FakeLocator();
       frame.selectorLocators.set("#inner-btn", inner);
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "click", frame: "#iframe-host", selector: "#inner-btn" },
-      });
+      const res = await act({ action: "click", frame: "#iframe-host", selector: "#inner-btn" });
 
       expect(res.statusCode).toBe(200);
       expect(inner.clickSpy).toHaveBeenCalled();
@@ -63,19 +58,13 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("throws a distinct error when the frame selector matches no element at all (Hermes review, PR #429)", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       // FakeLocator's elementHandleSpy defaults to resolving null — a
       // locator that never matches any element, distinct from the
       // "matched, but not an iframe" case below.
       page.selectorLocators.set("#nonexistent", new FakeLocator());
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "click", frame: "#nonexistent", selector: "#inner-btn" },
-      });
+      const res = await act({ action: "click", frame: "#nonexistent", selector: "#inner-btn" });
 
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toContain("matched no element");
@@ -84,18 +73,12 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("throws when the frame selector does not resolve to an iframe", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       const hostLocator = new FakeLocator();
       hostLocator.elementHandleSpy.mockResolvedValue({ contentFrame: async () => null });
       page.selectorLocators.set("#not-an-iframe", hostLocator);
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "click", frame: "#not-an-iframe", selector: "#inner-btn" },
-      });
+      const res = await act({ action: "click", frame: "#not-an-iframe", selector: "#inner-btn" });
 
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toContain("element is not an iframe");
@@ -104,8 +87,7 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("rejects frame on navigate/screenshot/dialog/console/errors/download", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
+      const { app, act } = await browserSession(buildApp);
 
       for (const payload of [
         { action: "navigate", url: "https://example.com", frame: "#x" },
@@ -115,11 +97,7 @@ describe("browser automation API (issue #183)", () => {
         { action: "errors", frame: "#x" },
         { action: "download", frame: "#x" },
       ]) {
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/browser`,
-          payload,
-        });
+        const res = await act(payload);
         expect(res.statusCode, `action ${payload.action}`).toBe(400);
         expect(res.json().message).toContain("does not take a 'frame' field");
       }
@@ -128,30 +106,20 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("rejects frame on press/type when no target is given, but allows it with one", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       const frame = bindFrame(page, "#iframe-host");
       const inner = new FakeLocator();
       frame.selectorLocators.set("#inner-input", inner);
 
-      const noTarget = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "press", frame: "#iframe-host", value: "Enter" },
-      });
+      const noTarget = await act({ action: "press", frame: "#iframe-host", value: "Enter" });
       expect(noTarget.statusCode).toBe(400);
       expect(noTarget.json().message).toContain("requires a target");
 
-      const withTarget = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: {
-          action: "press",
-          frame: "#iframe-host",
-          selector: "#inner-input",
-          value: "Enter",
-        },
+      const withTarget = await act({
+        action: "press",
+        frame: "#iframe-host",
+        selector: "#inner-input",
+        value: "Enter",
       });
       expect(withTarget.statusCode).toBe(200);
       expect(inner.pressSpy).toHaveBeenCalledWith("Enter");
@@ -160,9 +128,7 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("response envelope includes frame and a frame-scoped snapshot, not the page's", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       const frame = bindFrame(page, "#iframe-host");
       frame.taggedElementsResult = [
         { ref: "e1", role: "button", name: "Inner button", tag: "button" },
@@ -173,11 +139,7 @@ describe("browser automation API (issue #183)", () => {
       ];
       page.bodyLocator.ariaSnapshotSpy.mockResolvedValue("- button: Page button");
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "snapshot", frame: "#iframe-host" },
-      });
+      const res = await act({ action: "snapshot", frame: "#iframe-host" });
 
       expect(res.statusCode).toBe(200);
       const body = res.json();
@@ -194,14 +156,9 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("no frame field on a response when the request didn't use one", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
+      const { app, act } = await browserSession(buildApp);
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "snapshot" },
-      });
+      const res = await act({ action: "snapshot" });
 
       expect(res.statusCode).toBe(200);
       expect(res.json().frame).toBeUndefined();
@@ -210,16 +167,10 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("wait's numeric-timeout branch always uses page, ignoring frame", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       bindFrame(page, "#iframe-host");
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "wait", frame: "#iframe-host", value: 500 },
-      });
+      const res = await act({ action: "wait", frame: "#iframe-host", value: 500 });
 
       expect(res.statusCode).toBe(200);
       expect(page.waitForTimeoutSpy).toHaveBeenCalledWith(500);
@@ -228,16 +179,10 @@ describe("browser automation API (issue #183)", () => {
     });
 
     it("wait's selector branch resolves against the frame when frame is given", async () => {
-      const app = await buildApp();
-      const { sessionId } = await createProjectAndSession(app);
-      const page = launchedPages[0];
+      const { app, page, act } = await browserSession(buildApp);
       const frame = bindFrame(page, "#iframe-host");
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/browser`,
-        payload: { action: "wait", frame: "#iframe-host", value: "#inner-el" },
-      });
+      const res = await act({ action: "wait", frame: "#iframe-host", value: "#inner-el" });
 
       expect(res.statusCode).toBe(200);
       expect(frame.waitForSelectorSpy).toHaveBeenCalledWith("#inner-el");
@@ -248,9 +193,7 @@ describe("browser automation API (issue #183)", () => {
 
     describe("POST /api/sessions/:id/browser/find with frame", () => {
       it("resolves matches within the frame, not the page", async () => {
-        const app = await buildApp();
-        const { sessionId } = await createProjectAndSession(app);
-        const page = launchedPages[0];
+        const { app, page, find } = await browserSession(buildApp);
         const frame = bindFrame(page, "#iframe-host");
         const match = new FakeLocator();
         match.evaluateSpy.mockResolvedValue({
@@ -262,11 +205,7 @@ describe("browser automation API (issue #183)", () => {
         frame.getByTextResult.allResult = [match];
         page.getByTextResult.allResult = [new FakeLocator()];
 
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/browser/find`,
-          payload: { by: "text", value: "Inner link", frame: "#iframe-host" },
-        });
+        const res = await find({ by: "text", value: "Inner link", frame: "#iframe-host" });
 
         expect(res.statusCode).toBe(200);
         const body = res.json();
@@ -277,18 +216,12 @@ describe("browser automation API (issue #183)", () => {
       });
 
       it("throws when frame doesn't resolve to an iframe", async () => {
-        const app = await buildApp();
-        const { sessionId } = await createProjectAndSession(app);
-        const page = launchedPages[0];
+        const { app, page, find } = await browserSession(buildApp);
         const hostLocator = new FakeLocator();
         hostLocator.elementHandleSpy.mockResolvedValue({ contentFrame: async () => null });
         page.selectorLocators.set("#not-an-iframe", hostLocator);
 
-        const res = await app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/browser/find`,
-          payload: { by: "text", value: "x", frame: "#not-an-iframe" },
-        });
+        const res = await find({ by: "text", value: "x", frame: "#not-an-iframe" });
 
         expect(res.statusCode).toBe(400);
         expect(res.json().message).toContain("element is not an iframe");

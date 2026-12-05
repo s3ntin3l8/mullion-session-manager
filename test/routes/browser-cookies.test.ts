@@ -1,7 +1,4 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
 import crypto from "node:crypto";
 import type * as BrowserCookiesService from "../../src/services/browser-cookies.js";
 import { seedHostResponse } from "../helpers/hosts.js";
@@ -17,26 +14,25 @@ vi.mock("../../src/services/browser-cookies.js", async (importOriginal) => {
 });
 
 const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
+const { browserCookies } = await import("../../src/db/schema.js");
 const { importCookieProfile } = await import("../../src/services/browser-cookies.js");
 
-const tmpDb = path.join(os.tmpdir(), `browser-cookies-route-test-${process.pid}.db`);
+const work = { browser: "chrome", profilePath: "/tmp/Cookies", label: "work" };
 
 describe("browser cookies route (issue #184)", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
+  let app: Awaited<ReturnType<typeof buildApp>>;
+
+  beforeAll(async () => {
     process.env.DB_ENCRYPTION_KEY = crypto.randomBytes(32).toString("base64url");
+    app = await buildApp();
   });
 
-  afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
+  afterAll(async () => {
+    await app.close();
     delete process.env.DB_ENCRYPTION_KEY;
   });
 
-  async function createProject(app: Awaited<ReturnType<typeof buildApp>>) {
+  async function createProject() {
     const res = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -45,76 +41,53 @@ describe("browser cookies route (issue #184)", () => {
     return res.json().id as number;
   }
 
-  describe("GET /api/projects/:projectId/browser-cookies", () => {
-    it("404s for an unknown project", async () => {
-      const app = await buildApp();
-      const res = await app.inject({ method: "GET", url: "/api/projects/999999/browser-cookies" });
-      expect(res.statusCode).toBe(404);
-      await app.close();
+  const list = (projectId: number | string) =>
+    app.inject({ method: "GET", url: `/api/projects/${projectId}/browser-cookies` });
+  const importCookies = (projectId: number, payload: object) =>
+    app.inject({
+      method: "POST",
+      url: `/api/projects/${projectId}/browser-cookies/import`,
+      payload,
     });
+  const remove = (projectId: number, id: number | string) =>
+    app.inject({ method: "DELETE", url: `/api/projects/${projectId}/browser-cookies/${id}` });
 
-    it("400s for a non-integer project id", async () => {
-      const app = await buildApp();
-      const res = await app.inject({
-        method: "GET",
-        url: "/api/projects/not-a-number/browser-cookies",
+  describe("GET /api/projects/:projectId/browser-cookies", () => {
+    for (const [title, id, status] of [
+      ["404s for an unknown project", 999999, 404],
+      ["400s for a non-integer project id", "not-a-number", 400],
+    ] as const) {
+      it(title, async () => {
+        expect((await list(id)).statusCode).toBe(status);
       });
-      expect(res.statusCode).toBe(400);
-      await app.close();
-    });
+    }
 
     it("returns an empty array when nothing has been imported", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const res = await app.inject({
-        method: "GET",
-        url: `/api/projects/${projectId}/browser-cookies`,
-      });
+      const res = await list(await createProject());
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual([]);
-      await app.close();
     });
   });
 
   describe("POST /api/projects/:projectId/browser-cookies/import", () => {
-    it("400s on a missing required field", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/projects/${projectId}/browser-cookies/import`,
-        payload: { browser: "chrome", profilePath: "/tmp/Cookies" }, // missing label
+    for (const [title, payload, known, status] of [
+      [
+        "400s on a missing required field",
+        { browser: "chrome", profilePath: "/tmp/Cookies" },
+        true,
+        400,
+      ],
+      ["400s on an invalid browser value", { ...work, browser: "safari" }, true, 400],
+      ["404s for an unknown project", work, false, 404],
+    ] as const) {
+      it(title, async () => {
+        const projectId = known ? await createProject() : 999999;
+        expect((await importCookies(projectId, payload)).statusCode).toBe(status);
       });
-      expect(res.statusCode).toBe(400);
-      await app.close();
-    });
-
-    it("400s on an invalid browser value", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/projects/${projectId}/browser-cookies/import`,
-        payload: { browser: "safari", profilePath: "/tmp/Cookies", label: "work" },
-      });
-      expect(res.statusCode).toBe(400);
-      await app.close();
-    });
-
-    it("404s for an unknown project", async () => {
-      const app = await buildApp();
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/projects/999999/browser-cookies/import",
-        payload: { browser: "chrome", profilePath: "/tmp/Cookies", label: "work" },
-      });
-      expect(res.statusCode).toBe(404);
-      await app.close();
-    });
+    }
 
     it("imports successfully and returns the profile summary", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
+      const projectId = await createProject();
       vi.mocked(importCookieProfile).mockReturnValue({
         id: 1,
         projectId,
@@ -124,78 +97,48 @@ describe("browser cookies route (issue #184)", () => {
         importedAt: new Date(),
       });
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/projects/${projectId}/browser-cookies/import`,
-        payload: { browser: "chrome", profilePath: "/tmp/Cookies", label: "work" },
-      });
-
+      const res = await importCookies(projectId, work);
       expect(res.statusCode).toBe(201);
       expect(res.json()).toMatchObject({ label: "work", browser: "chrome", cookieCount: 5 });
       // Asserting on the full FastifyInstance arg (rather than
       // expect.anything()) makes vitest's diff machinery choke trying to
       // traverse its internals (sockets etc.) on any mismatch — only the
       // args that matter here are checked.
-      expect(importCookieProfile).toHaveBeenCalledWith(expect.anything(), projectId, {
-        browser: "chrome",
-        profilePath: "/tmp/Cookies",
-        label: "work",
-      });
-
-      await app.close();
+      expect(importCookieProfile).toHaveBeenCalledWith(expect.anything(), projectId, work);
     });
 
     it("returns 400 with the error message when the import itself fails (e.g. profile not found)", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
+      const projectId = await createProject();
       vi.mocked(importCookieProfile).mockImplementation(() => {
         throw new Error("Cookie database not found: /tmp/nope");
       });
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/projects/${projectId}/browser-cookies/import`,
-        payload: { browser: "firefox", profilePath: "/tmp/nope", label: "work" },
+      const res = await importCookies(projectId, {
+        browser: "firefox",
+        profilePath: "/tmp/nope",
+        label: "work",
       });
-
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toContain("not found");
-
-      await app.close();
     });
   });
 
   describe("DELETE /api/projects/:projectId/browser-cookies/:id", () => {
-    it("400s for a non-integer id", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const res = await app.inject({
-        method: "DELETE",
-        url: `/api/projects/${projectId}/browser-cookies/not-a-number`,
+    for (const [title, id, status] of [
+      ["400s for a non-integer id", "not-a-number", 400],
+      ["404s when the profile doesn't exist", 999999, 404],
+    ] as const) {
+      it(title, async () => {
+        expect((await remove(await createProject(), id)).statusCode).toBe(status);
       });
-      expect(res.statusCode).toBe(400);
-      await app.close();
-    });
-
-    it("404s when the profile doesn't exist", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
-      const res = await app.inject({
-        method: "DELETE",
-        url: `/api/projects/${projectId}/browser-cookies/999999`,
-      });
-      expect(res.statusCode).toBe(404);
-      await app.close();
-    });
+    }
 
     it("deletes an existing profile", async () => {
-      const app = await buildApp();
-      const projectId = await createProject(app);
+      const projectId = await createProject();
       // importCookieProfile is mocked in this file (see the vi.mock factory
       // above) and doesn't touch the DB, so a real row is inserted directly
       // — the route's DELETE handler itself goes through the real,
       // unmocked deleteCookieProfile/DB path.
-      const { browserCookies } = await import("../../src/db/schema.js");
       const [row] = app.db
         .insert(browserCookies)
         .values({
@@ -208,19 +151,8 @@ describe("browser cookies route (issue #184)", () => {
         .returning()
         .all();
 
-      const res = await app.inject({
-        method: "DELETE",
-        url: `/api/projects/${projectId}/browser-cookies/${row.id}`,
-      });
-      expect(res.statusCode).toBe(204);
-
-      const after = await app.inject({
-        method: "GET",
-        url: `/api/projects/${projectId}/browser-cookies`,
-      });
-      expect(after.json()).toEqual([]);
-
-      await app.close();
+      expect((await remove(projectId, row.id)).statusCode).toBe(204);
+      expect((await list(projectId)).json()).toEqual([]);
     });
   });
 
@@ -232,7 +164,7 @@ describe("browser cookies route (issue #184)", () => {
   // project with hostId set, which is exactly why the old (dead, always-500)
   // RemoteHostClient dispatch went unnoticed.
   describe("a remote-hosted project (hostId set)", () => {
-    async function createRemoteProject(app: Awaited<ReturnType<typeof buildApp>>) {
+    async function createRemoteProject() {
       // baseUrl is never actually dialed by any of these routes anymore —
       // list/upload/delete run locally, and import 400s before reaching
       // RemoteHostClient at all. Any well-formed http(s) URL is enough to
@@ -252,39 +184,19 @@ describe("browser cookies route (issue #184)", () => {
     }
 
     it("list still runs locally, returning this primary's own (empty) DB state", async () => {
-      const app = await buildApp();
-      const projectId = await createRemoteProject(app);
-      const res = await app.inject({
-        method: "GET",
-        url: `/api/projects/${projectId}/browser-cookies`,
-      });
+      const res = await list(await createRemoteProject());
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual([]);
-      await app.close();
     });
 
     it("import 400s, pointing at Upload, instead of proxying to the agent", async () => {
-      const app = await buildApp();
-      const projectId = await createRemoteProject(app);
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/projects/${projectId}/browser-cookies/import`,
-        payload: { browser: "chrome", profilePath: "/tmp/Cookies", label: "work" },
-      });
+      const res = await importCookies(await createRemoteProject(), work);
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/use Upload instead/);
-      await app.close();
     });
 
     it("delete still runs locally, 404ing for an unknown profile id", async () => {
-      const app = await buildApp();
-      const projectId = await createRemoteProject(app);
-      const res = await app.inject({
-        method: "DELETE",
-        url: `/api/projects/${projectId}/browser-cookies/999999`,
-      });
-      expect(res.statusCode).toBe(404);
-      await app.close();
+      expect((await remove(await createRemoteProject(), 999999)).statusCode).toBe(404);
     });
   });
 });
