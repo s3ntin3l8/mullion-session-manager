@@ -18,16 +18,24 @@
 // check-runs lookup are told apart from "there is nothing there", and said
 // — in the log, and (for the merge hold) in the operator's message.
 //
-// The harness is deliberately small: a temp DB, a real app, and the handful
-// of git/GitHub edges these paths touch. The reconciler's own test file is at
+// The harness is deliberately small: a real app and the handful of
+// git/GitHub edges these paths touch. The reconciler's own test file is at
 // its file-size ceiling, so a new file is the only place these tests can
 // live.
 
-import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { mockChildProcessFactory, mockNodePtyFactory } from "../helpers/task-reconciler-harness.js";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  closeOpenApps,
+  createDoneTaskWithPendingMerge,
+  createSessionAndTaskWithBase,
+  getTask,
+  gitStatus as harnessGitStatus,
+  mockChildProcessFactory,
+  mockNodePtyFactory,
+  mockPr,
+  mockSessionInfo,
+  openApp,
+} from "../helpers/task-reconciler-harness.js";
 
 // Every mock fn is hoisted: these modules transitively import each other
 // during file evaluation, so a plain top-level const would be read before it
@@ -71,107 +79,40 @@ vi.mock("../../src/services/github.js", async (importOriginal) => ({
 }));
 
 // A session is a real pty in production; here it only has to exist so the
-// reconciler can join a task to it. The same fake the reconciler's own test
-// file uses.
+// reconciler can join a task to it. Creating one for real would reach
+// systemd-run (the scope guard in test/global-setup.ts blocks exactly that —
+// issue #2003). The same fakes the reconciler's own test file uses.
 vi.mock("node-pty", () => mockNodePtyFactory());
-
-// Creating a session for real would reach systemd-run (the scope guard in
-// test/global-setup.ts blocks exactly that — issue #2003). The same fake the
-// reconciler's own test file uses.
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
-const { closeDb, getDb } = await import("../../src/db/client.js");
+await import("../../src/app.js");
+const { getDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { resolveCommitsPastBase } = await import("../../src/services/commits-past-base.js");
 const { resetPrCheckRunsWarningsForTests } = await import("../../src/services/pr-check-runs.js");
 const { resetUnknownVerdictWarningsForTests } =
   await import("../../src/services/commits-past-base.js");
 const { tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-unknown-state-${process.pid}.db`);
-
 // Low-entropy on purpose (not a real commit hash) — a realistic-looking
 // 40-char hex string trips detect-secrets' hex-high-entropy heuristic.
 const BASE_SHA = "0000000111122223333444455556666777788889"; // pragma: allowlist secret
 
-/** A resolved git status — HEAD is `hash`, `ahead`/`behind` aside. */
-function gitStatus(hash: string | null, isClean = true) {
-  return {
-    ok: true,
-    value: {
-      isRepo: true,
-      status: { branch: "mullion/task-999", hash, ahead: 0, behind: 0, files: [], isClean },
-    },
-  };
-}
+/** A resolved, clean git status — HEAD is `hash`. */
+const gitStatus = (hash: string | null) => harnessGitStatus(hash, true);
 
 /** The "the host could not be asked" answer — a remote worker that is down. */
 function unreachable() {
   return { ok: false, reason: "unreachable", detail: "connection refused" };
 }
 
-/** The live session info the reconciler derives its status from. */
-function fakeInfo(overrides: Partial<Record<string, unknown>> = {}) {
-  return {
-    activity: "idle",
-    errorState: "idle",
-    errorDetail: null,
-    errorAt: null,
-    lastTurnEndedAt: null,
-    outstandingBackgroundTasks: [],
-    ...overrides,
-    // Derived from the same override, so a fixture that ends the turn also
-    // ends the work — the reconciler's #722 gate reads `workFinishedAt` (the
-    // last turn end that meant the agent's work is done), not
-    // `lastTurnEndedAt` (when a turn ended at all).
-    workFinishedAt:
-      "workFinishedAt" in overrides
-        ? (overrides.workFinishedAt as number | null)
-        : ((overrides.lastTurnEndedAt as number | null) ?? null),
-  };
-}
-
-function mockPr(overrides: Partial<Record<string, unknown>> = {}) {
-  return {
-    number: 9,
-    state: "open",
-    title: "chore: something",
-    baseRef: "main",
-    headRef: "mullion/task-9",
-    headSha: "sha-head",
-    mergeable: true,
-    mergeableState: "clean",
-    merged: false,
-    mergedAt: null,
-    ...overrides,
-  };
-}
-
 describe("#2416 — the states that used to be swallowed", () => {
-  const originalHome = process.env.HOME;
-
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-    // The budget-salvage handoff only fires with Task Master enabled — the
-    // same posture the reconciler's own test file uses.
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
-    process.env.MULLION_TASK_BUDGET_MINUTES = "120";
-  });
-
-  afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
-    delete process.env.MULLION_TASK_BUDGET_MINUTES;
-    if (originalHome === undefined) delete process.env.HOME;
-    else process.env.HOME = originalHome;
-  });
-
+  // test/setup.ts gives every test file its own temp DATABASE_URL. The
+  // budget-salvage handoff only fires with Task Master enabled — the same
+  // posture the reconciler's own test file uses.
   beforeEach(() => {
+    vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true");
+    vi.stubEnv("MULLION_TASK_BUDGET_MINUTES", "120");
     mockResolveHostGitStatus.mockReset();
     mockResolveRepoRef.mockReset().mockResolvedValue({ owner: "o", repo: "r" });
     mockResolveGitHubToken.mockReset().mockResolvedValue("tok");
@@ -183,25 +124,11 @@ describe("#2416 — the states that used to be swallowed", () => {
     resetUnknownVerdictWarningsForTests();
   });
 
-  // Each test's app (openApp()), closed before the spies are restored, as the
-  // body's own close used to be.
-  const apps: Array<{ close: () => Promise<unknown> }> = [];
-  async function openApp() {
-    const app = await buildApp();
-    apps.push(app);
-    return app;
-  }
-
-  /** Every session's live info reads `fakeInfo(overrides())`. */
-  function liveInfo(app: { pty: object }, overrides: () => Record<string, unknown>) {
-    vi.spyOn(app.pty as { get: () => unknown }, "get").mockReturnValue({
-      toInfo: () => fakeInfo(overrides()),
-    } as never);
-  }
-
   afterEach(async () => {
-    await Promise.all(apps.splice(0).map((a) => a.close()));
+    // Each test's app is closed before the spies are restored.
+    await closeOpenApps();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     // These tests leave tasks behind on purpose (a task that stays in
     // progress IS the outcome some of them assert). This file shares one DB
     // across its run, so a leftover in_progress task would be swept by the
@@ -209,76 +136,9 @@ describe("#2416 — the states that used to be swallowed", () => {
     try {
       getDb().delete(tasks).run();
     } catch {
-      // No DB yet (the very first beforeEach runs before any buildApp()).
+      // No DB yet (the very first test runs before any buildApp()).
     }
   });
-
-  /** A project, a session and a task with a base SHA and a worktree. */
-  async function createSessionAndTaskWithBase(
-    app: Awaited<ReturnType<typeof buildApp>>,
-    status: "claimed" | "in_progress",
-    claimedAt: Date = new Date(),
-  ) {
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
-    });
-    const session = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId: project.json().id, command: "bash" },
-    });
-    const sessionId = session.json().id as number;
-    const [row] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "t",
-        status,
-        sessionId,
-        claimedAt,
-        startedAt: status === "in_progress" ? claimedAt : null,
-        worktreePath: "/tmp/mullion-task-worktree",
-        branchName: "mullion/task-999",
-        baseSha: BASE_SHA,
-      })
-      .returning()
-      .all();
-    return { taskId: row.id, sessionId, projectId: project.json().id as number };
-  }
-
-  /** A "done" task with a PR and a pending merge — the merge sweep's shape. */
-  async function createDoneTaskWithPendingMerge(
-    app: Awaited<ReturnType<typeof buildApp>>,
-    prNumber = 9,
-  ) {
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "p-merge", cwd: "/tmp" },
-    });
-    const [row] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.json().id,
-        title: "merge-pending",
-        status: "done",
-        claimedAt: new Date(),
-        completedAt: new Date(),
-        prNumber,
-        prUrl: `https://github.com/o/r/pull/${prNumber}`,
-        mergeRequestedAt: new Date(),
-      })
-      .returning()
-      .all();
-    return { taskId: row.id, projectId: project.json().id as number };
-  }
-
-  async function getTask(app: Awaited<ReturnType<typeof buildApp>>, taskId: number) {
-    const [row] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
-    return row;
-  }
 
   describe("a shell tail with no commits (pocket #1264)", () => {
     const shellTask = { id: "b1", type: "shell", status: "running", description: "wait" };
@@ -293,7 +153,7 @@ describe("#2416 — the states that used to be swallowed", () => {
       );
       // No base SHA: checkReviewingGate fails open, so the wait must not apply.
       if (noBaseSha) getDb().update(tasks).set({ baseSha: null }).where(eq(tasks.id, taskId)).run();
-      liveInfo(app, () => ({
+      mockSessionInfo(app, () => ({
         lastTurnEndedAt: Date.now() - 10 * MIN,
         outstandingBackgroundTasks: [shellTask],
       }));
@@ -321,86 +181,24 @@ describe("#2416 — the states that used to be swallowed", () => {
     });
   });
 
-  describe("the three-state verdict (resolveCommitsPastBase)", () => {
-    const task = {
-      id: 42,
-      projectId: 7,
-      baseSha: BASE_SHA,
-      worktreePath: "/tmp/mullion-task-worktree",
-    } as never;
-
-    it("says 'ahead' when HEAD moved past the base SHA", async () => {
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1"));
-      const verdict = await resolveCommitsPastBase({ log: { warn: vi.fn() } } as never, task, "h1");
-      expect(verdict).toEqual({ state: "ahead" });
-    });
-
-    it("says 'none' when the worktree resolved and has no commits past the base", async () => {
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus(BASE_SHA));
-      const verdict = await resolveCommitsPastBase({ log: { warn: vi.fn() } } as never, task, "h1");
-      expect(verdict).toEqual({ state: "none" });
-    });
-
-    it("says 'none' (a resolved answer) when the worktree is not a repo at all", async () => {
-      mockResolveHostGitStatus.mockResolvedValue({
-        ok: true,
-        value: { isRepo: false, status: null },
-      });
-      const verdict = await resolveCommitsPastBase({ log: { warn: vi.fn() } } as never, task, "h1");
-      expect(verdict).toEqual({ state: "none" });
-    });
-
-    it("says 'unknown' — and says it out loud — when the host could not be asked", async () => {
-      mockResolveHostGitStatus.mockResolvedValue(unreachable());
-      const warn = vi.fn();
-      const verdict = await resolveCommitsPastBase({ log: { warn } } as never, task, "h1");
-      expect(verdict.state).toBe("unknown");
-      expect(warn).toHaveBeenCalledTimes(1);
-      const [fields, message] = warn.mock.calls[0];
-      expect(fields).toMatchObject({
-        taskId: 42,
-        projectId: 7,
-        hostId: "h1",
-        worktreePath: "/tmp/mullion-task-worktree",
-      });
-      expect(message).toContain("unknown");
-    });
-
-    it("says 'unknown' when the lookup itself throws", async () => {
-      mockResolveHostGitStatus.mockRejectedValue(new Error("boom"));
-      const warn = vi.fn();
-      const verdict = await resolveCommitsPastBase({ log: { warn } } as never, task, "h1");
-      expect(verdict.state).toBe("unknown");
-      expect(warn).toHaveBeenCalledTimes(1);
-    });
-  });
-
   describe("the budget gate — a shell tail with no commits (#3111)", () => {
     const shellTask = { id: "b1", type: "shell", status: "running", description: "wait" };
     const MIN = 60_000;
 
     async function overBudget(info: Record<string, unknown>, taskMaster = "true") {
-      const priorTaskMaster = process.env.MULLION_TASK_MASTER_ENABLED;
-      process.env.MULLION_TASK_BUDGET_MINUTES = "60";
-      process.env.MULLION_TASK_MASTER_ENABLED = taskMaster;
-      const app = await buildApp();
-      try {
-        const { taskId } = await createSessionAndTaskWithBase(
-          app,
-          "in_progress",
-          new Date(Date.now() - 120 * MIN),
-        );
-        vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-        vi.spyOn(app.pty, "get").mockReturnValue({ toInfo: () => fakeInfo(info) } as never);
-        mockResolveHostGitStatus.mockResolvedValue(gitStatus(BASE_SHA));
-        await reconcileTasks(app);
-        return await getTask(app, taskId);
-      } finally {
-        process.env.MULLION_TASK_BUDGET_MINUTES = "120";
-        if (priorTaskMaster === undefined) delete process.env.MULLION_TASK_MASTER_ENABLED;
-        else process.env.MULLION_TASK_MASTER_ENABLED = priorTaskMaster;
-        await app.close();
-      }
+      vi.stubEnv("MULLION_TASK_BUDGET_MINUTES", "60");
+      vi.stubEnv("MULLION_TASK_MASTER_ENABLED", taskMaster);
+      const app = await openApp();
+      const { taskId } = await createSessionAndTaskWithBase(
+        app,
+        "in_progress",
+        new Date(Date.now() - 120 * MIN),
+      );
+      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+      mockSessionInfo(app, () => info);
+      mockResolveHostGitStatus.mockResolvedValue(gitStatus(BASE_SHA));
+      await reconcileTasks(app);
+      return await getTask(app, taskId);
     }
 
     it("says the worker was held on a shell job with no commits", async () => {
@@ -430,86 +228,72 @@ describe("#2416 — the states that used to be swallowed", () => {
   });
 
   describe("the budget gate — an unreadable worktree still fails the task, but says why", () => {
+    // A worker two hours into a one-minute budget whose turn just finished.
+    async function finishedOverBudget(git: unknown) {
+      vi.stubEnv("MULLION_TASK_BUDGET_MINUTES", "1");
+      const app = await openApp();
+      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress", twoHoursAgo);
+      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
+      mockResolveHostGitStatus.mockResolvedValue(git);
+      return { app, taskId };
+    }
+
     it("fails the task after the deferral, and logs that the commits were unknown", async () => {
-      process.env.MULLION_TASK_BUDGET_MINUTES = "1";
-      const app = await buildApp();
-      try {
-        const warnSpy = vi.spyOn(app.log, "warn");
-        const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-        const { taskId } = await createSessionAndTaskWithBase(app, "in_progress", twoHoursAgo);
-        vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-        liveInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-        // The worker host cannot be reached — the lookup resolved NOTHING.
-        mockResolveHostGitStatus.mockResolvedValue(unreachable());
+      // The worker host cannot be reached — the lookup resolved NOTHING.
+      const { app, taskId } = await finishedOverBudget(unreachable());
+      const warnSpy = vi.spyOn(app.log, "warn");
 
-        for (let tick = 0; tick < 3; tick++) await reconcileTasks(app);
+      for (let tick = 0; tick < 3; tick++) await reconcileTasks(app);
 
-        // A task whose commits cannot be verified is not salvaged, so it
-        // fails on budget once #2459's three-tick deferral runs out.
-        const row = await getTask(app, taskId);
-        expect(row.status).toBe("failed");
-        expect(row.failureReason).toContain("budget exceeded");
-        // What changed: the failure is no longer silent, and it no longer
-        // claims the worktree had no commits.
-        expect(warnSpy).toHaveBeenCalled();
-        const warning = warnSpy.mock.calls.find((call) => String(call[1]).includes("git status"));
-        expect(warning).toBeDefined();
-        expect(warning?.[0]).toMatchObject({ taskId, hostId: expect.any(String) });
-      } finally {
-        process.env.MULLION_TASK_BUDGET_MINUTES = "120";
-        await app.close();
-      }
+      // A task whose commits cannot be verified is not salvaged, so it
+      // fails on budget once #2459's three-tick deferral runs out.
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("failed");
+      expect(row.failureReason).toContain("budget exceeded");
+      // What changed: the failure is no longer silent, and it no longer
+      // claims the worktree had no commits.
+      expect(warnSpy).toHaveBeenCalled();
+      const warning = warnSpy.mock.calls.find((call) => String(call[1]).includes("git status"));
+      expect(warning).toBeDefined();
+      expect(warning?.[0]).toMatchObject({ taskId, hostId: expect.any(String) });
     });
 
     it("still hands a worker with commits to reviewing (the resolved path is untouched)", async () => {
-      process.env.MULLION_TASK_BUDGET_MINUTES = "1";
-      const app = await buildApp();
-      try {
-        const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-        const { taskId } = await createSessionAndTaskWithBase(app, "in_progress", twoHoursAgo);
-        vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-        liveInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-        mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1"));
+      const { app, taskId } = await finishedOverBudget(gitStatus("abcdef1"));
 
-        await reconcileTasks(app);
+      await reconcileTasks(app);
 
-        const row = await getTask(app, taskId);
-        expect(row.status).toBe("reviewing");
-        expect(row.failureReason).toBeNull();
-      } finally {
-        process.env.MULLION_TASK_BUDGET_MINUTES = "120";
-        await app.close();
-      }
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("reviewing");
+      expect(row.failureReason).toBeNull();
     });
   });
 
   describe("the rate-limit grace gate — an unreadable worktree keeps the task alive, and says why", () => {
     it("keeps the task in the grace window and logs that the commits were unknown", async () => {
-      const app = await buildApp();
-      try {
-        const warnSpy = vi.spyOn(app.log, "warn");
-        const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-        // The durable rate-limit capture is what opens the grace window; the
-        // session's own error state has already TTL-cleared (the durable
-        // signal is the one that survives), so the session derives to
-        // "idle" — which is the branch that consults the worktree's commits.
-        app.db.update(tasks).set({ lastRateLimitAt: new Date() }).where(eq(tasks.id, taskId)).run();
-        vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-        liveInfo(app, () => ({}));
-        mockResolveHostGitStatus.mockResolvedValue(unreachable());
+      const app = await openApp();
+      const warnSpy = vi.spyOn(app.log, "warn");
+      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
+      // The durable rate-limit capture is what opens the grace window; the
+      // session's own error state has already TTL-cleared (the durable
+      // signal is the one that survives), so the session derives to
+      // "idle" — which is the branch that consults the worktree's commits.
+      app.db.update(tasks).set({ lastRateLimitAt: new Date() }).where(eq(tasks.id, taskId)).run();
+      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+      mockSessionInfo(app, () => ({}));
+      mockResolveHostGitStatus.mockResolvedValue(unreachable());
 
-        await reconcileTasks(app);
+      await reconcileTasks(app);
 
-        // Unchanged: "no commits" and "unknown" both keep the task alive.
-        const row = await getTask(app, taskId);
-        expect(row.status).toBe("in_progress");
-        // What changed: it is no longer silent.
-        const warning = warnSpy.mock.calls.find((call) => String(call[1]).includes("git status"));
-        expect(warning).toBeDefined();
-        expect(warning?.[0]).toMatchObject({ taskId });
-      } finally {
-        await app.close();
-      }
+      // Unchanged: "no commits" and "unknown" both keep the task alive.
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("in_progress");
+      // What changed: it is no longer silent.
+      const warning = warnSpy.mock.calls.find((call) => String(call[1]).includes("git status"));
+      expect(warning).toBeDefined();
+      expect(warning?.[0]).toMatchObject({ taskId });
     });
   });
 
@@ -597,26 +381,24 @@ describe("#2416 — the states that used to be swallowed", () => {
         let calls = 0;
         const sessionBackendModule = await import("../../src/services/session-backend.js");
         const realResolveBackend = sessionBackendModule.resolveBackend;
-        const spy = vi
-          .spyOn(sessionBackendModule, "resolveBackend")
-          .mockImplementation((appArg, hostId) => {
-            const real = realResolveBackend(appArg, hostId);
-            return new Proxy(real, {
-              get(target, prop, receiver) {
-                if (prop === "readTaskRereviewRequest") {
-                  return () => {
-                    calls++;
-                    return calls === 1 ? Promise.reject(error) : Promise.resolve(null);
-                  };
-                }
-                const value = Reflect.get(target, prop, receiver);
-                return typeof value === "function" ? value.bind(target) : value;
-              },
-            });
+        vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation((appArg, hostId) => {
+          const real = realResolveBackend(appArg, hostId);
+          return new Proxy(real, {
+            get(target, prop, receiver) {
+              if (prop === "readTaskRereviewRequest") {
+                return () => {
+                  calls++;
+                  return calls === 1 ? Promise.reject(error) : Promise.resolve(null);
+                };
+              }
+              const value = Reflect.get(target, prop, receiver);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
           });
+        });
 
         const now = Date.now();
-        liveInfo(app, () => ({ lastTurnEndedAt: now, workFinishedAt: now }));
+        mockSessionInfo(app, () => ({ lastTurnEndedAt: now, workFinishedAt: now }));
 
         await reconcileTasks(app);
         expect((await getTask(app, taskId)).status).toBe("in_progress");
@@ -625,8 +407,6 @@ describe("#2416 — the states that used to be swallowed", () => {
         // The next tick retries the read.
         await reconcileTasks(app);
         expect(calls).toBe(2);
-
-        spy.mockRestore();
       });
     }
 

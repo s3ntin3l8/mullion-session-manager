@@ -1,6 +1,10 @@
 // A suggestions round that overruns its budget falls back to the approved
-// head instead of failing the task (#3552). Real git: the side branch and
-// the reset are the behavior under test.
+// head instead of failing the task (#3552): returnSuggestionsRoundOnBudget
+// (task-suggestions-budget.ts) decides the fallback, keeps the edits on a side
+// branch and resets the worktree. Driven through the reconcile tick, whose
+// budget pass only computes the deadline, calls it, and fails the task when it
+// declines. Moved from task-reconciler-suggestions-budget.test.ts (#3734).
+// Real git: the side branch and the reset are the behavior under test.
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -11,7 +15,6 @@ import path from "node:path";
 import { registerTaskTransitionListener } from "../../src/services/task-state.js";
 import { gitEnv } from "../../src/services/git-env.js";
 import * as h from "../helpers/task-reconciler-harness.js";
-import { fakeInfo } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("node-pty", () => h.mockNodePtyFactory());
 vi.mock("node:child_process", async (importOriginal) => {
@@ -31,57 +34,67 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const { buildApp } = await import("../../src/app.js");
-const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
-const tmpDb = path.join(os.tmpdir(), `task-suggestions-budget-${process.pid}.db`);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "suggestions-budget-"));
+const BRANCH = "mullion/task-suggestions";
+const WIP = `${BRANCH}-suggestions-wip`;
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnv() }).trim();
 }
 
-function initRepo(): { work: string; branch: string } {
-  const bare = path.join(root, `bare-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-  const work = path.join(root, `work-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-  const branch = "mullion/task-suggestions";
+/** A worktree on BRANCH, pushed to a bare origin, optionally with `nit.txt` uncommitted. */
+function initRepo(nit?: string): string {
+  const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const bare = path.join(root, `bare-${id}`);
+  const work = path.join(root, `work-${id}`);
   execFileSync("git", ["init", "--bare", "-q", bare], { env: gitEnv() });
   execFileSync("git", ["init", "-q", "-b", "main", work], { env: gitEnv() });
   fs.writeFileSync(path.join(work, "README.md"), "approved\n");
   git(work, ["add", "README.md"]);
   git(work, ["commit", "-q", "-m", "approved head"]);
   git(work, ["remote", "add", "origin", bare]);
-  git(work, ["checkout", "-q", "-b", branch]);
-  git(work, ["push", "-q", "-u", "origin", branch]);
-  return { work, branch };
+  git(work, ["checkout", "-q", "-b", BRANCH]);
+  git(work, ["push", "-q", "-u", "origin", BRANCH]);
+  if (nit !== undefined) fs.writeFileSync(path.join(work, "nit.txt"), nit);
+  return work;
 }
 
-const workingInfo = () => fakeInfo({ activity: "working" });
+const hasWipBranch = (work: string) =>
+  spawnSync("git", ["show-ref", "--verify", "--quiet", `refs/heads/${WIP}`], {
+    cwd: work,
+    stdio: "pipe",
+    env: gitEnv(),
+  }).status === 0;
+
+const SUGGESTIONS_ROUND = {
+  branchName: BRANCH,
+  lastAutoReturnReason: "suggestions",
+  lastReviewVerdict: "approved-with-suggestions",
+};
 
 describe("suggestions-round budget overrun (#3552)", () => {
+  // test/setup.ts gives this file its own temp database.
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_BUDGET_MINUTES = "1";
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
   });
   afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
     fs.rmSync(root, { recursive: true, force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.MULLION_TASK_BUDGET_MINUTES;
     delete process.env.MULLION_TASK_MASTER_ENABLED;
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await h.closeOpenApps();
     vi.restoreAllMocks();
   });
 
+  /** An in_progress task two hours into a one-minute budget, its session dead. */
   async function setup(fields: Record<string, unknown> = {}) {
-    const app = await buildApp();
+    const app = await h.openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -93,7 +106,7 @@ describe("suggestions-round budget overrun (#3552)", () => {
       payload: { projectId: project.json().id, command: "bash" },
     });
     const sessionId = session.json().id as number;
-    const [row] = app.db
+    const row = app.db
       .insert(tasks)
       .values({
         projectId: project.json().id,
@@ -104,88 +117,69 @@ describe("suggestions-round budget overrun (#3552)", () => {
         ...fields,
       })
       .returning()
-      .all();
+      .get();
     vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-    vi.spyOn(app.pty, "isMasterAliveStateBatch").mockImplementation(async (ids: string[]) => {
-      const out: Record<string, "dead"> = {};
-      for (const id of ids) out[id] = "dead";
-      return out;
-    });
+    vi.spyOn(app.pty, "isMasterAliveStateBatch").mockImplementation(async (ids: string[]) =>
+      Object.fromEntries(ids.map((id) => [id, "dead" as const])),
+    );
     vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: workingInfo,
+      toInfo: () => h.fakeInfo({ activity: "working" }),
       getRenderableScrollback: () => Buffer.from("raw"),
       size: { cols: 80, rows: 24 },
     } as never);
-    const transitions: Array<{
-      taskId: number;
-      to: string;
-      via: string;
-      context?: { wipBranch?: string | null };
-    }> = [];
+    const transitions: Array<{ taskId: number; to: string; via: string; context?: unknown }> = [];
     registerTaskTransitionListener((_app, p) => {
       transitions.push(p as (typeof transitions)[number]);
     });
-    return { app, taskId: row.id, sessionId, transitions };
+    const tick = async () => {
+      await reconcileTasks(app);
+      return app.db.select().from(tasks).where(eq(tasks.id, row.id)).get()!;
+    };
+    return { app, taskId: row.id, sessionId, transitions, tick };
   }
 
-  const getTask = (app: Awaited<ReturnType<typeof buildApp>>, id: number) =>
-    app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
-
-  it("keeps a dirty suggestions round's edits on a side branch and returns to reviewing", async () => {
-    const { work, branch } = initRepo();
-    fs.writeFileSync(path.join(work, "nit.txt"), "optional\n");
-    const { app, taskId, sessionId, transitions } = await setup({
-      branchName: branch,
-      worktreePath: work,
-      lastAutoReturnReason: "suggestions",
-      lastReviewVerdict: "approved-with-suggestions",
-    });
-
-    await reconcileTasks(app);
-
-    const row = getTask(app, taskId);
+  /** The round came back to reviewing on the approved head, verdict kept. */
+  function expectReturnedToApprovedHead(row: typeof tasks.$inferSelect, work: string) {
     expect(row.status).toBe("reviewing");
     expect(row.lastReviewVerdict).toBe("approved-with-suggestions");
     expect(git(work, ["status", "--porcelain"])).toBe("");
-    expect(git(work, ["rev-parse", "HEAD"])).toBe(git(work, ["rev-parse", `origin/${branch}`]));
-    const wip = `${branch}-suggestions-wip`;
-    expect(git(work, ["show", `${wip}:nit.txt`])).toBe("optional");
-    expect(git(work, ["ls-remote", "origin", `refs/heads/${wip}`])).toBe("");
+    expect(git(work, ["rev-parse", "HEAD"])).toBe(git(work, ["rev-parse", `origin/${BRANCH}`]));
+  }
+
+  /** The task failed for its budget. */
+  function expectBudgetFailure(row: typeof tasks.$inferSelect) {
+    expect(row.status).toBe("failed");
+    expect(row.failureReason).toContain("budget exceeded");
+  }
+
+  it("keeps a dirty suggestions round's edits on a side branch and returns to reviewing", async () => {
+    const work = initRepo("optional\n");
+    const { app, taskId, sessionId, transitions, tick } = await setup({
+      ...SUGGESTIONS_ROUND,
+      worktreePath: work,
+    });
+
+    expectReturnedToApprovedHead(await tick(), work);
+    expect(git(work, ["show", `${WIP}:nit.txt`])).toBe("optional");
+    expect(git(work, ["ls-remote", "origin", `refs/heads/${WIP}`])).toBe("");
     expect(transitions).toContainEqual(
       expect.objectContaining({
         taskId,
         to: "reviewing",
         via: "suggestions-budget",
-        context: expect.objectContaining({ sessionId, wipBranch: wip }),
+        context: expect.objectContaining({ sessionId, wipBranch: WIP }),
       }),
     );
     const [s] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
     expect(s.status).toBe("killed");
-    await app.close();
   });
 
   it("returns a clean suggestions round to reviewing without a side branch", async () => {
-    const { work, branch } = initRepo();
-    const { app, taskId, transitions } = await setup({
-      branchName: branch,
-      worktreePath: work,
-      lastAutoReturnReason: "suggestions",
-      lastReviewVerdict: "approved-with-suggestions",
-    });
+    const work = initRepo();
+    const { taskId, transitions, tick } = await setup({ ...SUGGESTIONS_ROUND, worktreePath: work });
 
-    await reconcileTasks(app);
-
-    const row = getTask(app, taskId);
-    expect(row.status).toBe("reviewing");
-    expect(row.lastReviewVerdict).toBe("approved-with-suggestions");
-    expect(git(work, ["status", "--porcelain"])).toBe("");
-    expect(git(work, ["rev-parse", "HEAD"])).toBe(git(work, ["rev-parse", `origin/${branch}`]));
-    const side = spawnSync(
-      "git",
-      ["show-ref", "--verify", "--quiet", `refs/heads/${branch}-suggestions-wip`],
-      { cwd: work, stdio: "pipe", env: gitEnv() },
-    );
-    expect(side.status).not.toBe(0);
+    expectReturnedToApprovedHead(await tick(), work);
+    expect(hasWipBranch(work)).toBe(false);
     expect(transitions).toContainEqual(
       expect.objectContaining({
         taskId,
@@ -194,35 +188,23 @@ describe("suggestions-round budget overrun (#3552)", () => {
         context: expect.objectContaining({ wipBranch: null }),
       }),
     );
-    await app.close();
   });
 
   it("still fails a first attempt that is past its deadline", async () => {
-    const { app, taskId } = await setup();
+    const { tick } = await setup();
 
-    await reconcileTasks(app);
-
-    const row = getTask(app, taskId);
-    expect(row.status).toBe("failed");
-    expect(row.failureReason).toContain("budget exceeded");
-    await app.close();
+    expectBudgetFailure(await tick());
   });
 
   it("still fails a findings return that is past its deadline", async () => {
-    const { work, branch } = initRepo();
-    const { app, taskId } = await setup({
-      branchName: branch,
-      worktreePath: work,
+    const { tick } = await setup({
+      ...SUGGESTIONS_ROUND,
+      worktreePath: initRepo(),
       lastAutoReturnReason: "findings",
       lastReviewVerdict: "changes-requested",
     });
 
-    await reconcileTasks(app);
-
-    const row = getTask(app, taskId);
-    expect(row.status).toBe("failed");
-    expect(row.failureReason).toContain("budget exceeded");
-    await app.close();
+    expectBudgetFailure(await tick());
   });
 
   it("still fails a suggestions round whose host is not local", async () => {
@@ -236,70 +218,35 @@ describe("suggestions-round budget overrun (#3552)", () => {
       removed: false,
       reason: "not-a-repo",
     });
-    const { work, branch } = initRepo();
-    fs.writeFileSync(path.join(work, "nit.txt"), "optional\n");
-    const { app, taskId, sessionId } = await setup({
-      branchName: branch,
-      worktreePath: work,
-      lastAutoReturnReason: "suggestions",
-      lastReviewVerdict: "approved-with-suggestions",
-    });
+    const work = initRepo("optional\n");
+    const { app, sessionId, tick } = await setup({ ...SUGGESTIONS_ROUND, worktreePath: work });
     const hostId = "remote-suggestions-host";
     app.db.insert(hosts).values({ id: hostId, name: hostId, approvedAt: new Date() }).run();
     app.db.update(sessions).set({ hostId }).where(eq(sessions.id, sessionId)).run();
 
-    await reconcileTasks(app);
-
-    const row = getTask(app, taskId);
-    expect(row.status).toBe("failed");
-    expect(row.failureReason).toContain("budget exceeded");
+    expectBudgetFailure(await tick());
     expect(fs.readFileSync(path.join(work, "nit.txt"), "utf8")).toBe("optional\n");
-    await app.close();
   });
 
   it("does not reset the worktree when the session is not confirmed dead", async () => {
-    const { work, branch } = initRepo();
-    fs.writeFileSync(path.join(work, "nit.txt"), "optional\n");
-    const { app, taskId, sessionId } = await setup({
-      branchName: branch,
-      worktreePath: work,
-      lastAutoReturnReason: "suggestions",
-      lastReviewVerdict: "approved-with-suggestions",
-    });
+    const work = initRepo("optional\n");
+    const { app, sessionId, tick } = await setup({ ...SUGGESTIONS_ROUND, worktreePath: work });
     vi.mocked(app.pty.isMasterAliveStateBatch).mockResolvedValue({ [String(sessionId)]: "alive" });
 
-    await reconcileTasks(app);
-
-    const row = getTask(app, taskId);
-    expect(row.status).toBe("failed");
+    expect((await tick()).status).toBe("failed");
     expect(fs.readFileSync(path.join(work, "nit.txt"), "utf8")).toBe("optional\n");
-    const side = spawnSync(
-      "git",
-      ["show-ref", "--verify", "--quiet", `refs/heads/${branch}-suggestions-wip`],
-      { cwd: work, stdio: "pipe", env: gitEnv() },
-    );
-    expect(side.status).not.toBe(0);
-    await app.close();
+    expect(hasWipBranch(work)).toBe(false);
   });
 
   it("keeps an earlier suggestions-wip ref and parks the new edits on the next suffix", async () => {
-    const { work, branch } = initRepo();
-    const kept = `${branch}-suggestions-wip`;
-    git(work, ["branch", kept]);
-    const keptTip = git(work, ["rev-parse", kept]);
+    const work = initRepo();
+    git(work, ["branch", WIP]);
+    const keptTip = git(work, ["rev-parse", WIP]);
     fs.writeFileSync(path.join(work, "nit.txt"), "later\n");
-    const { app, taskId } = await setup({
-      branchName: branch,
-      worktreePath: work,
-      lastAutoReturnReason: "suggestions",
-      lastReviewVerdict: "approved-with-suggestions",
-    });
+    const { tick } = await setup({ ...SUGGESTIONS_ROUND, worktreePath: work });
 
-    await reconcileTasks(app);
-
-    expect(getTask(app, taskId).status).toBe("reviewing");
-    expect(git(work, ["rev-parse", kept])).toBe(keptTip);
-    expect(git(work, ["show", `${kept}-2:nit.txt`])).toBe("later");
-    await app.close();
+    expect((await tick()).status).toBe("reviewing");
+    expect(git(work, ["rev-parse", WIP])).toBe(keptTip);
+    expect(git(work, ["show", `${WIP}-2:nit.txt`])).toBe("later");
   });
 });

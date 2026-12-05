@@ -1,7 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 
 const mockCreateSessionRecord = vi.fn();
 const mockTerminate = vi.fn();
@@ -37,8 +34,6 @@ const { eq } = await import("drizzle-orm");
 const { reseedTaskIfSessionExited, resetPendingAdoptedSeeds, ADOPTED_SEED_GRACE_MS } =
   await import("../../src/services/task-reseed.js");
 
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-reseed-wiring-${process.pid}.db`);
-
 // #2691 — recheckAdoptedSeeds is called from reconcileTasks; its own tests call it
 // directly, so dropping that call would still pass them. This goes through the
 // reconciler.
@@ -47,9 +42,8 @@ describe("reconcileTasks re-checks an adopted re-seed session", () => {
   let projectId: number;
   const SEED = "Reviewer feedback: please fix the flaky test";
 
+  // test/setup.ts gives every test file its own temp DATABASE_URL.
   beforeAll(async () => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     app = await buildApp();
     const res = await app.inject({
       method: "POST",
@@ -60,12 +54,10 @@ describe("reconcileTasks re-checks an adopted re-seed session", () => {
   });
 
   afterAll(async () => {
-    vi.useRealTimers();
     await app.close();
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
   });
+  afterEach(() => vi.useRealTimers());
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -117,6 +109,10 @@ describe("reconcileTasks re-checks an adopted re-seed session", () => {
     mockCreateSessionRecord.mockClear();
     const seedOf = () =>
       app.db.select().from(tasks).where(eq(tasks.id, task.id)).all()[0].seedDelivered;
+    // The seed is still undelivered; the next tick lands past its grace.
+    expect(seedOf()).toBe(false);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + ADOPTED_SEED_GRACE_MS + 1000);
     return { kept, seedOf };
   }
 
@@ -130,22 +126,15 @@ describe("reconcileTasks re-checks an adopted re-seed session", () => {
       more: false,
       file: "f",
     });
-    expect(seedOf()).toBe(false);
 
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + ADOPTED_SEED_GRACE_MS + 1000);
-    try {
-      await reconcileTasks(app);
-      expect(mockPrompt).toHaveBeenCalledTimes(1);
-      expect(mockPrompt).toHaveBeenCalledWith(String(kept.id), { text: SEED, submit: true });
-      expect(seedOf()).toBe(true);
+    await reconcileTasks(app);
+    expect(mockPrompt).toHaveBeenCalledTimes(1);
+    expect(mockPrompt).toHaveBeenCalledWith(String(kept.id), { text: SEED, submit: true });
+    expect(seedOf()).toBe(true);
 
-      await reconcileTasks(app);
-      expect(mockPrompt).toHaveBeenCalledTimes(1);
-      expect(mockCreateSessionRecord).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
+    await reconcileTasks(app);
+    expect(mockPrompt).toHaveBeenCalledTimes(1);
+    expect(mockCreateSessionRecord).not.toHaveBeenCalled();
   });
 
   it("does not retype a collapsed seed when no transcript can say, through reconcileTasks", async () => {
@@ -153,17 +142,10 @@ describe("reconcileTasks re-checks an adopted re-seed session", () => {
     // transcript: the spawn carried the seed on argv, so it is not typed again.
     const { seedOf } = await adoptedTask();
     mockRenderedScrollback.mockResolvedValue("[Pasted text #1 +2 lines]\n> ");
-    expect(seedOf()).toBe(false);
 
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + ADOPTED_SEED_GRACE_MS + 1000);
-    try {
-      await reconcileTasks(app);
-      expect(mockPrompt).not.toHaveBeenCalled();
-      expect(seedOf()).toBe(true);
-      expect(mockCreateSessionRecord).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
+    await reconcileTasks(app);
+    expect(mockPrompt).not.toHaveBeenCalled();
+    expect(seedOf()).toBe(true);
+    expect(mockCreateSessionRecord).not.toHaveBeenCalled();
   });
 });

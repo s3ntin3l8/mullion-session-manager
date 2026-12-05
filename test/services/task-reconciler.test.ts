@@ -31,7 +31,7 @@ vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks, notifyApprovalsAwaitingHuman, retryPermanentPushFailuresNow } =
   await import("../../src/services/task-reconciler.js");
-const { tasks, projects } = await import("../../src/db/schema.js");
+const { tasks, projects, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { taskCommitTitlePath } = await import("../../src/services/task-prompt.js");
 const { recordGitHubRateLimit, resetGitHubRateLimitForTests } =
@@ -43,6 +43,11 @@ const {
   mockResolveGitHubToken,
   mockDetectReleasePleaseConfig,
 } = reconcilerMocks;
+
+/** PATCH /api/settings with `payload`. */
+async function patchSettings(app: TestApp, payload: Record<string, unknown>) {
+  await app.inject({ method: "PATCH", url: "/api/settings", payload });
+}
 
 describe("reconcileTasks", () => {
   setupReconcilerTestLifecycle("task-reconciler-test");
@@ -146,33 +151,31 @@ describe("reconcileTasks", () => {
       return { taskId: row.id, projectId };
     }
 
-    function writeCommitTitle(app: TestApp, taskId: number, raw: string) {
-      fs.writeFileSync(taskCommitTitlePath(path.dirname(app.pty.hookSocketPath), taskId), raw);
+    // An opted-in task whose worker's turn just finished, having written
+    // `raw` as its title file (none when `raw` is null), then one tick.
+    async function finishWithTitle(raw: string | null, prior: string | null = null) {
+      const app = await openApp();
+      const { taskId } = await createConventionalTitleTask(app);
+      if (prior !== null) await setTask(app, taskId, { prTitle: prior });
+      if (raw !== null) {
+        fs.writeFileSync(taskCommitTitlePath(path.dirname(app.pty.hookSocketPath), taskId), raw);
+      }
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
+      const warnSpy = vi.spyOn(app.log, "warn");
+      await reconcileTasks(app);
+      return { taskId, warnSpy, row: await getTask(app, taskId) };
     }
 
     it("ingests a well-formed title into tasks.prTitle", async () => {
-      const app = await openApp();
-      const { taskId } = await createConventionalTitleTask(app);
-      writeCommitTitle(app, taskId, "feat: add credential storage\n");
-      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const { row } = await finishWithTitle("feat: add credential storage\n");
       expect(row.status).toBe("reviewing");
       expect(row.prTitle).toBe("feat: add credential storage");
     });
 
     it("falls back to a null prTitle (never blocks the transition) when the file is malformed", async () => {
-      const app = await openApp();
-      const { taskId } = await createConventionalTitleTask(app);
-      writeCommitTitle(app, taskId, "just some prose, not a Conventional Commits title");
-      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-      const warnSpy = vi.spyOn(app.log, "warn");
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const { taskId, warnSpy, row } = await finishWithTitle(
+        "just some prose, not a Conventional Commits title",
+      );
       expect(row.status).toBe("reviewing");
       expect(row.prTitle).toBeNull();
       expect(warnSpy).toHaveBeenCalledWith(
@@ -196,15 +199,8 @@ describe("reconcileTasks", () => {
     // the title file must keep the EARLIER round's good title, not erase it
     // just because this round's file is absent.
     it("keeps a prior round's title when this round's file is absent", async () => {
-      const app = await openApp();
-      const { taskId } = await createConventionalTitleTask(app);
-      await setTask(app, taskId, { prTitle: "feat: add credential storage" });
-      // Deliberately no writeCommitTitle call for this round.
-      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      // Deliberately no title file for this round.
+      const { row } = await finishWithTitle(null, "feat: add credential storage");
       expect(row.status).toBe("reviewing");
       expect(row.prTitle).toBe("feat: add credential storage");
     });
@@ -272,10 +268,8 @@ describe("reconcileTasks", () => {
   // A finished in_progress worker whose task still points at an earlier
   // round's review session (which is idle).
   async function withStaleReviewSession(app: TestApp) {
-    const { taskId, projectId } = await createSessionAndTask(app, "in_progress").then(async (r) => {
-      const [row] = app.db.select().from(tasks).where(eq(tasks.id, r.taskId)).all();
-      return { ...r, projectId: row.projectId };
-    });
+    const { taskId } = await createSessionAndTask(app, "in_progress");
+    const { projectId } = await getTask(app, taskId);
     const staleReview = await app.inject({
       method: "POST",
       url: "/api/sessions",
@@ -304,7 +298,6 @@ describe("reconcileTasks", () => {
     const row = await getTask(app, taskId);
     expect(row.status).toBe("reviewing");
     expect(row.reviewSessionId).not.toBe(staleReviewSessionId);
-    const { sessions } = await import("../../src/db/schema.js");
     const [staleRow] = app.db
       .select()
       .from(sessions)
@@ -502,22 +495,14 @@ describe("reconcileTasks", () => {
     it("does not retry while Task Master is disabled", async () => {
       const app = await openApp();
       try {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "off" } },
-        });
+        await patchSettings(app, { taskMaster: { enabled: "off" } });
         await createReviewingTaskWithNoPR(app);
 
         await reconcileTasks(app);
 
         expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
       } finally {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "inherit" } },
-        });
+        await patchSettings(app, { taskMaster: { enabled: "inherit" } });
       }
     });
 
@@ -568,51 +553,24 @@ describe("reconcileTasks", () => {
       mockNotifyTaskNeedsAttention.mockReset().mockResolvedValue(undefined);
       // The push channel defaults to off; the sweep only records when it is on.
       const setup = await buildApp();
-      await setup.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { notifications: { channels: { push: true } } },
-      });
+      await patchSettings(setup, { notifications: { channels: { push: true } } });
       await setup.close();
     });
 
     const T0 = new Date(1_700_000_000_000);
 
+    // An approved, ingested verdict at T0 on a reviewing task with PR #9.
     async function createCandidate(
       app: TestApp,
       overrides: Partial<typeof tasks.$inferInsert> = {},
       autoApprove = false,
     ) {
-      const projectId = await createProject(app, `p-approval-${Math.random()}`);
-      await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${projectId}`,
-        payload: { autoApprove },
+      const { taskId } = await h.createAutoApproveCandidate(app, {
+        autoApprove,
+        lastReviewVerdict: "approved",
       });
-      const session = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const reviewSessionId = session.json().id as number;
-      const [row] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "secret title",
-          status: "reviewing",
-          claimedAt: new Date(),
-          reviewingAt: new Date(),
-          prNumber: 9,
-          reviewSessionId,
-          reviewFindingsIngestedSessionId: reviewSessionId,
-          lastReviewVerdict: "approved",
-          lastReviewVerdictAt: T0,
-          ...overrides,
-        })
-        .returning()
-        .all();
-      return row.id;
+      await setTask(app, taskId, { lastReviewVerdictAt: T0, ...overrides });
+      return taskId;
     }
 
     it("pushes once per verdict with a generic body, and again after a new verdict", async () => {
@@ -674,38 +632,22 @@ describe("reconcileTasks", () => {
     it("stays silent while Task Master is disabled", async () => {
       const app = await openApp();
       await createCandidate(app);
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { enabled: "off" } },
-      });
+      await patchSettings(app, { taskMaster: { enabled: "off" } });
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).not.toHaveBeenCalled();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { taskMaster: { enabled: "inherit" } },
-      });
+      await patchSettings(app, { taskMaster: { enabled: "inherit" } });
     });
 
     it("records nothing while the push channel is off, and announces once it is back on", async () => {
       const app = await openApp();
       const taskId = await createCandidate(app);
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { notifications: { channels: { push: false } } },
-      });
+      await patchSettings(app, { notifications: { channels: { push: false } } });
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).not.toHaveBeenCalled();
       expect(
         app.db.select().from(tasks).where(eq(tasks.id, taskId)).get()?.approvalNotifiedVerdictAt,
       ).toBeNull();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { notifications: { channels: { push: true } } },
-      });
+      await patchSettings(app, { notifications: { channels: { push: true } } });
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).toHaveBeenCalledTimes(1);
     });

@@ -50,17 +50,12 @@ vi.mock("../../src/services/git-refs.js", async (importOriginal) => {
 
 const { reconcileTasks, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
   await import("../../src/services/task-reconciler.js");
-const { tasks, projects } = await import("../../src/db/schema.js");
+const { tasks, projects, sessions } = await import("../../src/db/schema.js");
 const { DEFAULT_SETTINGS } = await import("../../src/services/settings.js");
 const { eq } = await import("drizzle-orm");
 const { setRepoPRsStatus, invalidatePRsCache } = await import("../../src/services/github.js");
 
-const {
-  mockStopHermesRun,
-  mockResolveRepoRef,
-  mockResolveGitHubToken,
-  mockGetPullRequestByNumber,
-} = reconcilerMocks;
+const { mockResolveRepoRef, mockResolveGitHubToken, mockGetPullRequestByNumber } = reconcilerMocks;
 
 async function newProject(app: TestApp, name: string) {
   const res = await app.inject({
@@ -101,8 +96,55 @@ function prStatus(headSha: string, prNumber = 9) {
   };
 }
 
+setupReconcilerTestLifecycle("task-reconciler-review-rearm");
+
+/** A capped, announced task, one tick after the poller saw the PR at `headSha` (none: cold cache). */
+async function cappedAfterTick(
+  headSha: string | null,
+  overrides: Partial<typeof tasks.$inferInsert> = {},
+  stubTerminate = false,
+) {
+  const app = await openApp();
+  const projectId = await newProject(app, `p-rearm-${Date.now()}-${Math.random()}`);
+  const sessionId = await newSession(app, projectId);
+  const reviewSessionId = await newSession(app, projectId);
+  const [task] = app.db
+    .insert(tasks)
+    .values({
+      projectId,
+      title: "capped and announced, awaiting a human",
+      status: "reviewing",
+      sessionId,
+      reviewSessionId,
+      reviewFindingsIngestedSessionId: reviewSessionId,
+      autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
+      autoReturnCapAnnouncedAt: new Date(Date.now() - 60_000),
+      lastReviewedHeadSha: "sha-old",
+      // A real parked-capped task carries this: spawnReviewAgentNow's
+      // own success write never clears the claim it set before
+      // spawning — only the `in_progress -> reviewing` transition and a
+      // FAILED spawn do — so it's still non-null from the round that
+      // produced this parked state. Seeded fresh (not stale) here so a
+      // regression that drops the clear on re-arm can't hide behind
+      // REVIEW_SPAWN_CLAIM_STALE_MS aging it out on its own.
+      reviewSpawnClaimedAt: new Date(),
+      worktreePath: "/tmp",
+      agentCommand: "claude",
+      prNumber: 9,
+      claimedAt: new Date(),
+      ...overrides,
+    })
+    .returning()
+    .all();
+  if (headSha) setRepoPRsStatus("o", "r", prStatus(headSha));
+  const terminate = stubTerminate
+    ? vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined)
+    : undefined;
+  await reconcileTasks(app);
+  return { app, task, terminate, row: await getTask(app, task.id) };
+}
+
 describe("reconcileTasks — review round cap and re-arm", () => {
-  setupReconcilerTestLifecycle("task-reconciler-review-rearm");
   // The round cap is a backstop (project override, else the install-wide
   // setting, 0 = unlimited) a loop that stops converging asks a human
   // before it ever reaches it.
@@ -414,56 +456,6 @@ describe("reconcileTasks — review round cap and re-arm", () => {
   // HumanPush, which re-arms exactly one more review when a human instead
   // pushes a fix directly to the PR branch — without spending a round.
   describe("capped-task re-arm after a human push (reannounceCappedTasksAfterHumanPush)", () => {
-    async function createCappedAnnouncedTask(
-      app: TestApp,
-      overrides: Partial<typeof tasks.$inferInsert> = {},
-    ) {
-      const projectId = await newProject(app, `p-rearm-${Date.now()}-${Math.random()}`);
-      const sessionId = await newSession(app, projectId);
-      const reviewSessionId = await newSession(app, projectId);
-      const [task] = app.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "capped and announced, awaiting a human",
-          status: "reviewing",
-          sessionId,
-          reviewSessionId,
-          reviewFindingsIngestedSessionId: reviewSessionId,
-          autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
-          autoReturnCapAnnouncedAt: new Date(Date.now() - 60_000),
-          lastReviewedHeadSha: "sha-old",
-          // A real parked-capped task carries this: spawnReviewAgentNow's
-          // own success write never clears the claim it set before
-          // spawning — only the `in_progress -> reviewing` transition and a
-          // FAILED spawn do — so it's still non-null from the round that
-          // produced this parked state. Seeded fresh (not stale) here so a
-          // regression that drops the clear on re-arm can't hide behind
-          // REVIEW_SPAWN_CLAIM_STALE_MS aging it out on its own.
-          reviewSpawnClaimedAt: new Date(),
-          worktreePath: "/tmp",
-          agentCommand: "claude",
-          prNumber: 9,
-          claimedAt: new Date(),
-          ...overrides,
-        })
-        .returning()
-        .all();
-      return task;
-    }
-
-    /** A capped, announced task, one tick after the poller saw the PR at `headSha` (none: cold cache). */
-    async function cappedAfterTick(
-      headSha: string | null,
-      overrides: Partial<typeof tasks.$inferInsert> = {},
-    ) {
-      const app = await openApp();
-      const task = await createCappedAnnouncedTask(app, overrides);
-      if (headSha) setRepoPRsStatus("o", "r", prStatus(headSha));
-      await reconcileTasks(app);
-      return { task, row: await getTask(app, task.id) };
-    }
-
     beforeEach(() => {
       mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
     });
@@ -575,38 +567,28 @@ describe("reconcileTasks — review round cap and re-arm", () => {
     });
   });
 
-  // Task 409707 — a review agent that goes silently idle mid-review (no
-  // reported errorState/errorDetail at all, so isRateLimitGraceActive never
-  // engages) gets ingested as `lastReviewVerdict = "inconclusive"` by
-  // processReviewingTasks reviewFindingsIngestedSessionId then latches
-  // permanently against that stalled session with no automatic way back —
-  // unlike a capped task, an inconclusive verdict never calls // so autoReturnRounds never reaches the cap and
-  // reannounceCappedTasksAfterHumanPush never fires either.
+  // Task 409707 — the grace re-arm and the human flag themselves are
+  // task-late-findings.ts's, tested in task-late-findings-rearm.test.ts. What
+  // stays here is decided elsewhere: the capped-push sweep leaving the flag
+  // alone, the Retry route and a fresh ingest clearing it.
   describe("inconclusive-review re-arm after a grace period (reannounceInconclusiveReviewsAfterGrace)", () => {
-    async function createStalledInconclusiveTask(
-      app: TestApp,
-      overrides: Partial<typeof tasks.$inferInsert> = {},
-    ) {
-      const projectId = await newProject(
-        app,
-        `p-inconclusive-rearm-${Date.now()}-${Math.random()}`,
-      );
-      const sessionId = await newSession(app, projectId);
+    /** A spent-budget inconclusive review (flagged on the next tick). */
+    async function flaggedTask(overrides: Partial<typeof tasks.$inferInsert> = {}) {
+      const app = await openApp();
+      const projectId = await newProject(app, `p-inconclusive-rearm-${Math.random()}`);
       const reviewSessionId = await newSession(app, projectId);
       const [task] = app.db
         .insert(tasks)
         .values({
           projectId,
-          title: "silently-stalled review, awaiting an automatic re-arm",
+          title: "silently-stalled review, re-arm spent",
           status: "reviewing",
-          sessionId,
+          sessionId: await newSession(app, projectId),
           reviewSessionId,
           reviewFindingsIngestedSessionId: reviewSessionId,
           lastReviewVerdict: "inconclusive",
           lastReviewVerdictAt: new Date(Date.now() - 61 * 60_000),
-          inconclusiveReviewRearmCount: 0,
-          autoReturnRounds: 0,
-          autoReturnCapAnnouncedAt: null,
+          inconclusiveReviewRearmCount: 1,
           worktreePath: "/tmp",
           agentCommand: "claude",
           claimedAt: new Date(),
@@ -614,191 +596,42 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         })
         .returning()
         .all();
-      return { task, reviewSessionId };
+      const tick = async () => {
+        await reconcileTasks(app);
+        return getTask(app, task.id);
+      };
+      return { app, task, tick };
     }
-
-    /** A stalled inconclusive task, one tick later. */
-    async function stalledAfterTick(overrides: Partial<typeof tasks.$inferInsert> = {}) {
-      const app = await openApp();
-      const { task } = await createStalledInconclusiveTask(app, overrides);
-      await reconcileTasks(app);
-      return { app, task, row: await getTask(app, task.id) };
-    }
-
-    it("re-arms a silently-stalled inconclusive review once the grace period has elapsed", async () => {
-      const app = await openApp();
-      const { task, reviewSessionId } = await createStalledInconclusiveTask(app);
-      const sessionsModule = await import("../../src/services/session-lifecycle.js");
-      const killSpy = vi.spyOn(sessionsModule, "killSession").mockResolvedValue(null);
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, task.id);
-      expect(row.reviewSessionId).toBeNull();
-      expect(row.reviewFindingsIngestedSessionId).toBeNull();
-      expect(row.reviewSeedDelivered).toBeNull();
-      expect(row.reviewSpawnClaimedAt).toBeNull();
-      expect(row.inconclusiveReviewRearmCount).toBe(1);
-      expect(row.status).toBe("reviewing");
-      // Not spent — this is a fresh review attempt, not a worker round.
-      expect(row.autoReturnRounds).toBe(0);
-      // Left as-is: the board still shows what the stalled round found (or
-      // didn't) until the fresh review round ingests its own verdict.
-      expect(row.lastReviewVerdict).toBe("inconclusive");
-      expect(killSpy).toHaveBeenCalledWith(app, reviewSessionId);
-
-      killSpy.mockRestore();
-    });
 
     describe("an external reviewer's run (#2369)", () => {
-      // A review by an external reviewer: a run, with no review session.
-      const stalledRun = {
-        reviewSessionId: null,
-        reviewFindingsIngestedSessionId: null,
-        reviewRunId: "run_stalled",
-        reviewRunDispatchedAt: new Date(Date.now() - 2 * 60 * 60_000),
-        reviewRunHeadSha: "sha-1",
-        reviewRunIngestedId: "run_stalled",
-      } as const;
-
-      it("re-arms a stalled inconclusive run once the grace period has elapsed, clearing every run column", async () => {
-        const app = await openApp();
-        const { task } = await createStalledInconclusiveTask(app, stalledRun);
-        const sessionsModule = await import("../../src/services/session-lifecycle.js");
-        const killSpy = vi.spyOn(sessionsModule, "killSession").mockResolvedValue(null);
-
-        mockStopHermesRun.mockClear();
-        await reconcileTasks(app);
-
-        const row = await getTask(app, task.id);
-        expect(row.reviewRunId).toBeNull();
-        expect(row.reviewRunDispatchedAt).toBeNull();
-        expect(row.reviewRunHeadSha).toBeNull();
-        expect(row.reviewRunIngestedId).toBeNull();
-        expect(mockStopHermesRun).toHaveBeenCalledWith(expect.anything(), "run_stalled");
-        expect(row.inconclusiveReviewRearmCount).toBe(1);
-        expect(row.status).toBe("reviewing");
-        expect(row.autoReturnRounds).toBe(0);
-        expect(row.lastReviewVerdict).toBe("inconclusive");
-        // There is no review session to kill.
-        expect(killSpy).not.toHaveBeenCalled();
-
-        killSpy.mockRestore();
-      });
-
+      // The verdict column still holds the previous round's "inconclusive"
+      // while the fresh run is out — re-arming now would stop a healthy run.
+      // The overdue run's failed poll ingests it here (task-reconciler-hermes).
       it("does not re-arm a run whose verdict has not been ingested yet", async () => {
-        // The verdict column still holds the previous round's "inconclusive"
-        // while the fresh run is out — re-arming now would stop a healthy run.
-        const { row } = await stalledAfterTick({
-          ...stalledRun,
+        const { tick } = await flaggedTask({
+          inconclusiveReviewRearmCount: 0,
+          reviewSessionId: null,
+          reviewFindingsIngestedSessionId: null,
+          reviewRunId: "run_stalled",
+          reviewRunDispatchedAt: new Date(Date.now() - 2 * 60 * 60_000),
+          reviewRunHeadSha: "sha-1",
           reviewRunIngestedId: null,
         });
+        const row = await tick();
         expect(row.reviewRunId).toBe("run_stalled");
         expect(row.inconclusiveReviewRearmCount).toBe(0);
       });
-
-      it("does not re-arm a run within the grace period", async () => {
-        const { row } = await stalledAfterTick({
-          ...stalledRun,
-          lastReviewVerdictAt: new Date(Date.now() - 60_000),
-        });
-        expect(row.reviewRunId).toBe("run_stalled");
-        expect(row.inconclusiveReviewRearmCount).toBe(0);
-      });
-    });
-
-    // Same reasoning as the in_progress -> reviewing transition's own kill
-    // failure test above — a failed kill must not roll back or block the
-    // re-arm write itself (already durable), just warn.
-    it("still re-arms even when killing the stalled review session fails", async () => {
-      const app = await openApp();
-      const { task, reviewSessionId } = await createStalledInconclusiveTask(app);
-      const sessionsModule = await import("../../src/services/session-lifecycle.js");
-      const killSpy = vi
-        .spyOn(sessionsModule, "killSession")
-        .mockRejectedValueOnce(new Error("boom"));
-      const warnSpy = vi.spyOn(app.log, "warn");
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, task.id);
-      expect(row.reviewSessionId).toBeNull();
-      expect(row.inconclusiveReviewRearmCount).toBe(1);
-      // Fire-and-forget — flush microtasks before asserting the warn fired.
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ taskId: task.id, reviewSessionId }),
-        "task reconcile: failed to kill the stalled review session",
-      );
-
-      killSpy.mockRestore();
-    });
-
-    it("does not re-arm while still within the grace period", async () => {
-      const { row } = await stalledAfterTick({
-        lastReviewVerdictAt: new Date(Date.now() - 60_000),
-      });
-      expect(row.reviewSessionId).not.toBeNull();
-      expect(row.inconclusiveReviewRearmCount).toBe(0);
-    });
-
-    it("does not re-arm once the automatic re-arm budget is already spent", async () => {
-      const { row } = await stalledAfterTick({
-        inconclusiveReviewRearmCount: 1,
-      });
-      expect(row.reviewSessionId).not.toBeNull();
-      expect(row.inconclusiveReviewRearmCount).toBe(1);
     });
 
     describe("flagging a review that is still inconclusive after its re-arm", () => {
-      it("flags a spent-budget inconclusive review for a human, once", async () => {
-        const {
-          app,
-          task,
-          row: first,
-        } = await stalledAfterTick({
-          inconclusiveReviewRearmCount: 1,
-        });
-        expect(first.needsHumanReason).toBe("review-inconclusive");
-        expect(first.autoReturnCapAnnouncedAt).not.toBeNull();
-        // The re-arm sweep did not act on the same row.
-        expect(first.reviewSessionId).not.toBeNull();
-        expect(first.inconclusiveReviewRearmCount).toBe(1);
-
-        await reconcileTasks(app);
-        const second = await getTask(app, task.id);
-        expect(second.autoReturnCapAnnouncedAt?.getTime()).toBe(
-          first.autoReturnCapAnnouncedAt?.getTime(),
-        );
-      });
-
-      it("flags a spent-budget inconclusive run too, and needs no grace period", async () => {
-        const { row } = await stalledAfterTick({
-          inconclusiveReviewRearmCount: 1,
-          lastReviewVerdictAt: new Date(),
-          reviewSessionId: null,
-          reviewFindingsIngestedSessionId: null,
-          reviewRunId: "run_spent",
-          reviewRunIngestedId: "run_spent",
-        });
-
-        expect(row.needsHumanReason).toBe("review-inconclusive");
-      });
-
       it("keeps the flag across ticks when the reviewed head baseline is unknown", async () => {
-        const app = await openApp();
-        const { task } = await createStalledInconclusiveTask(app, {
-          inconclusiveReviewRearmCount: 1,
-          prNumber: 9,
-          lastReviewedHeadSha: null,
-        });
+        const { tick } = await flaggedTask({ prNumber: 9, lastReviewedHeadSha: null });
         // A resolvable repo (so the capped re-announce sweep reaches this row)
         // but a cold PR cache when the flag is set: no baseline can be stamped.
         mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
         invalidatePRsCache("o", "r");
 
-        await reconcileTasks(app);
-        const first = await getTask(app, task.id);
+        const first = await tick();
         expect(first.needsHumanReason).toBe("review-inconclusive");
         expect(first.lastReviewedHeadSha).toBeNull();
 
@@ -806,72 +639,30 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         // not a human push, so the sweep must leave the flag alone.
         setRepoPRsStatus("o", "r", prStatus("sha-live"));
 
-        await reconcileTasks(app);
-
-        const row = await getTask(app, task.id);
+        const row = await tick();
         expect(row.needsHumanReason).toBe("review-inconclusive");
         expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
         expect(row.reviewSessionId).not.toBeNull();
       });
 
       it("stamps the live head as the baseline when the PR cache is warm", async () => {
-        const app = await openApp();
-        const { task } = await createStalledInconclusiveTask(app, {
-          inconclusiveReviewRearmCount: 1,
-          prNumber: 9,
-          lastReviewedHeadSha: null,
-        });
+        const { tick } = await flaggedTask({ prNumber: 9, lastReviewedHeadSha: null });
         mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
         setRepoPRsStatus("o", "r", prStatus("sha-live"));
 
-        await reconcileTasks(app);
-        const first = await getTask(app, task.id);
+        const first = await tick();
         expect(first.needsHumanReason).toBe("review-inconclusive");
         expect(first.lastReviewedHeadSha).toBe("sha-live");
 
-        await reconcileTasks(app);
-        const row = await getTask(app, task.id);
+        const row = await tick();
         expect(row.needsHumanReason).toBe("review-inconclusive");
         expect(row.lastReviewedHeadSha).toBe("sha-live");
         expect(row.reviewSessionId).toBe(first.reviewSessionId);
       });
 
-      it("does not flag while an automatic re-arm is still left", async () => {
-        const { row } = await stalledAfterTick({
-          lastReviewVerdictAt: new Date(Date.now() - 61 * 60_000),
-        });
-        expect(row.inconclusiveReviewRearmCount).toBe(1);
-        expect(row.needsHumanReason).toBeNull();
-        expect(row.autoReturnCapAnnouncedAt).toBeNull();
-      });
-
-      it("does not flag a review whose latest round is not ingested yet", async () => {
-        const { row } = await stalledAfterTick({
-          inconclusiveReviewRearmCount: 1,
-          reviewFindingsIngestedSessionId: null,
-        });
-
-        expect(row.needsHumanReason).toBeNull();
-      });
-
-      it("does not flag a conclusive verdict", async () => {
-        const { row } = await stalledAfterTick({
-          inconclusiveReviewRearmCount: 1,
-          lastReviewVerdict: "clean",
-        });
-
-        expect(row.needsHumanReason).toBeNull();
-      });
-
       it("is cleared by Retry review", async () => {
-        const {
-          app,
-          task,
-          row: first,
-        } = await stalledAfterTick({
-          inconclusiveReviewRearmCount: 1,
-        });
-        expect(first.needsHumanReason).toBe("review-inconclusive");
+        const { app, task, tick } = await flaggedTask();
+        expect((await tick()).needsHumanReason).toBe("review-inconclusive");
 
         const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/re-review` });
 
@@ -884,22 +675,11 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       });
 
       it("is cleared when a later round ingests a conclusive verdict", async () => {
-        const {
-          app,
-          task,
-          row: first,
-        } = await stalledAfterTick({
-          inconclusiveReviewRearmCount: 1,
-        });
-        expect(first.needsHumanReason).toBe("review-inconclusive");
+        const { app, task, tick } = await flaggedTask();
+        expect((await tick()).needsHumanReason).toBe("review-inconclusive");
 
         // A retry spawned a new review session that has now written a verdict.
-        const fresh = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId: task.projectId, command: "bash" },
-        });
-        const freshId = fresh.json().id as number;
+        const freshId = await newSession(app, task.projectId);
         await setTask(app, task.id, {
           reviewSessionId: freshId,
           reviewFindingsIngestedSessionId: null,
@@ -912,78 +692,43 @@ describe("reconcileTasks — review round cap and re-arm", () => {
           JSON.stringify({ verdict: "clean", summary: "Looks good.", findings: [] }),
         );
 
-        await reconcileTasks(app);
-
-        const row = await getTask(app, task.id);
+        const row = await tick();
         expect(row.lastReviewVerdict).toBe("approved");
         expect(row.needsHumanReason).toBeNull();
         expect(row.autoReturnCapAnnouncedAt).toBeNull();
       });
     });
+  });
+});
 
-    it("does not re-arm a task that has already spent its auto-return round budget", async () => {
-      const { row } = await stalledAfterTick({
-        autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
-      });
-      expect(row.reviewSessionId).not.toBeNull();
-      expect(row.inconclusiveReviewRearmCount).toBe(0);
-    });
+// #2804 — re-arming a capped task after a human push unlinks the parked round's
+// review session; that reviewer is an idle TUI that stays alive until something
+// ends it, so the re-arm must end it too, but only once its own compare-and-set won.
+describe("capped-task re-arm ends the parked review session (#2804)", () => {
+  const sessionStatus = (app: TestApp, id: number) =>
+    app.db.select().from(sessions).where(eq(sessions.id, id)).get()!.status;
 
-    // A capped, announced task is reannounceCappedTasksAfterHumanPush's own
-    // territory (requires an actual human push, not a timer) — the two
-    // sweeps must never both touch the same row.
-    it("does not re-arm a capped, announced task", async () => {
-      const { row } = await stalledAfterTick({
-        autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
-        autoReturnCapAnnouncedAt: new Date(Date.now() - 60_000),
-      });
-      expect(row.reviewSessionId).not.toBeNull();
-      expect(row.inconclusiveReviewRearmCount).toBe(0);
-      expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
-    });
-
-    it("does not re-arm a task whose most recent verdict isn't inconclusive", async () => {
-      const { row } = await stalledAfterTick({ lastReviewVerdict: "clean" });
-      expect(row.reviewSessionId).not.toBeNull();
-      expect(row.inconclusiveReviewRearmCount).toBe(0);
-    });
-
-    it("does nothing while Task Master is disabled", async () => {
-      const app = await openApp();
-      try {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "off" } },
-        });
-        const { task } = await createStalledInconclusiveTask(app);
-
-        await reconcileTasks(app);
-
-        const row = await getTask(app, task.id);
-        expect(row.reviewSessionId).not.toBeNull();
-        expect(row.inconclusiveReviewRearmCount).toBe(0);
-      } finally {
-        // "off" is a durable settings-row write, not per-app state — the
-        // whole file shares one DB (test/setup.ts), so leaving it here would
-        // silently disable Task Master for every later test in the file
-        // (see the pre-existing "does not transition a finished task..."
-        // test above for the same reset-in-finally convention).
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "inherit" } },
-        });
-      }
-    });
+  beforeEach(() => {
+    mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+    mockResolveGitHubToken.mockResolvedValue("tok");
   });
 
-  // #738 follow-up — the review-agent spawn moved out of the "→ reviewing"
-  // transition into its own pass (processPendingReviewSpawns), gated on CI
-  // reaching a terminal state for the task's PR head commit. These tests
-  // exercise that pass directly rather than through the review-agent
-  // describe block above, whose every existing test relies on there being
-  // no PR (so resolveReviewCi short-circuits to `undefined` and the spawn
-  // still fires in the same tick as the transition) — deliberately
-  // unchanged behavior, not something this new pass needed to touch.
+  afterEach(() => invalidatePRsCache("o", "r"));
+
+  it("ends the review session it unlinks, and leaves the worker alone", async () => {
+    const { app, task, terminate, row } = await cappedAfterTick("sha-new", {}, true);
+    const review = task.reviewSessionId!;
+    expect(row.reviewSessionId).toBeNull();
+    // killSession is fire-and-forget in the reconciler: wait for it to settle.
+    await vi.waitFor(() => expect(sessionStatus(app, review)).toBe("killed"));
+    expect(terminate).toHaveBeenCalledWith(String(review));
+    expect(sessionStatus(app, task.sessionId!)).toBe("active");
+  });
+
+  it("leaves the review session alone while the PR head has not moved", async () => {
+    const { app, task, terminate, row } = await cappedAfterTick("sha-old", {}, true);
+    expect(row.reviewSessionId).toBe(task.reviewSessionId);
+    expect(terminate).not.toHaveBeenCalled();
+    expect(sessionStatus(app, task.reviewSessionId!)).toBe("active");
+  });
 });

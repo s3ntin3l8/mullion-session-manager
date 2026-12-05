@@ -26,7 +26,7 @@
     "test/services/task-claim.test.ts": 745,
     "test/services/task-promote.test.ts": 676,
     "test/services/task-prompt.test.ts": 861,
-    "test/services/task-reconciler.test.ts": 578,
+    "test/services/task-reconciler.test.ts": 521,
     "test/services/github-integration.test.ts": 761,
     "test/services/github-write.test.ts": 678,
     "test/routes/review-relay.test.ts": 631,

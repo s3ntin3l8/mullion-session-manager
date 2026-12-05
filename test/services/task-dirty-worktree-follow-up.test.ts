@@ -8,7 +8,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gitEnv } from "../../src/services/git-env.js";
-import { mockNodePtyFactory, mockSessionInfo } from "../helpers/task-reconciler-harness.js";
+import {
+  closeOpenApps,
+  mockNodePtyFactory,
+  mockSessionInfo,
+  openApp,
+  type TestApp,
+} from "../helpers/task-reconciler-harness.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", async (importOriginal) => {
@@ -28,7 +34,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const { buildApp } = await import("../../src/app.js");
+await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { tasks } = await import("../../src/db/schema.js");
@@ -43,7 +49,8 @@ function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnv() }).trim();
 }
 
-function initRepo(): { work: string; branch: string } {
+/** A repo one commit past base; `dirty` leaves an uncommitted scratch.txt. */
+function initRepo(dirty = false): { work: string; branch: string } {
   const work = path.join(root, `work-${Date.now()}-${Math.random().toString(16).slice(2)}`);
   const branch = "mullion/task-dirty";
   fs.mkdirSync(work);
@@ -53,6 +60,7 @@ function initRepo(): { work: string; branch: string } {
   git(work, ["commit", "-q", "-m", "work past base"]);
   const head = git(work, ["rev-parse", "--short=7", "HEAD"]);
   if (BASE_SHA.startsWith(head)) throw new Error(`fixture base collides with HEAD ${head}`);
+  if (dirty) fs.writeFileSync(path.join(work, "scratch.txt"), "leftover\n");
   return { work, branch };
 }
 
@@ -64,10 +72,13 @@ describe("dirty follow-up worktree (#3553)", () => {
     fs.rmSync(root, { recursive: true, force: true });
     vi.unstubAllEnvs();
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(async () => {
+    await closeOpenApps();
+    vi.restoreAllMocks();
+  });
 
   async function setup(fields: Record<string, unknown> = {}) {
-    const app = await buildApp();
+    const app = await openApp();
     const projectId = (
       await app.inject({
         method: "POST",
@@ -100,7 +111,7 @@ describe("dirty follow-up worktree (#3553)", () => {
     return { app, taskId: row.id };
   }
 
-  const getTask = (app: Awaited<ReturnType<typeof buildApp>>, id: number) =>
+  const getTask = (app: TestApp, id: number) =>
     app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
 
   it("names at most twenty paths and counts the rest", () => {
@@ -114,8 +125,7 @@ describe("dirty follow-up worktree (#3553)", () => {
   });
 
   it("asks the worker to commit a dirty tree that already has commits past base", async () => {
-    const { work, branch } = initRepo();
-    fs.writeFileSync(path.join(work, "scratch.txt"), "leftover\n");
+    const { work, branch } = initRepo(true);
     const { app, taskId } = await setup({ branchName: branch, worktreePath: work });
     const prompts: string[] = [];
     const reseed = await import("../../src/services/task-reseed.js");
@@ -134,12 +144,10 @@ describe("dirty follow-up worktree (#3553)", () => {
     expect(prompts[0]).toContain("scratch.txt");
     expect(prompts[0]).toContain(branch);
     expect(git(work, ["status", "--porcelain"])).toContain("scratch.txt");
-    await app.close();
   });
 
   it("parks for a human once the nudge budget for this spell is spent", async () => {
-    const { work, branch } = initRepo();
-    fs.writeFileSync(path.join(work, "scratch.txt"), "leftover\n");
+    const { work, branch } = initRepo(true);
     const claimedAt = new Date(Date.now() - 30 * 60_000);
     const { app, taskId } = await setup({
       branchName: branch,
@@ -158,12 +166,10 @@ describe("dirty follow-up worktree (#3553)", () => {
     expect(row.needsHumanReason).toBe("dirty-worktree");
     expect(prompt).not.toHaveBeenCalled();
     expect(git(work, ["status", "--porcelain"])).toContain("scratch.txt");
-    await app.close();
   });
 
   it("parks when the session can no longer take a nudge", async () => {
-    const { work, branch } = initRepo();
-    fs.writeFileSync(path.join(work, "scratch.txt"), "leftover\n");
+    const { work, branch } = initRepo(true);
     const { app, taskId } = await setup({ branchName: branch, worktreePath: work });
 
     await reconcileTasks(app);
@@ -172,7 +178,6 @@ describe("dirty follow-up worktree (#3553)", () => {
     expect(row.status).toBe("reviewing");
     expect(row.needsHumanReason).toBe("dirty-worktree");
     expect(git(work, ["status", "--porcelain"])).toContain("scratch.txt");
-    await app.close();
   });
 
   it("advances a clean tree with commits past base, with no human reason", async () => {
@@ -184,6 +189,5 @@ describe("dirty follow-up worktree (#3553)", () => {
     const row = getTask(app, taskId);
     expect(row.status).toBe("reviewing");
     expect(row.needsHumanReason).toBeNull();
-    await app.close();
   });
 });

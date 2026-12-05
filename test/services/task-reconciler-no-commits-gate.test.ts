@@ -12,6 +12,7 @@ import {
   createSessionAndTaskWithBase,
   gitStatus,
   openApp,
+  setTask,
   mockSessionInfo,
 } from "../helpers/task-reconciler-harness.js";
 
@@ -30,10 +31,20 @@ vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
+const { WORKER_STALL_MS, NUDGE_TURN_GRACE_MS } = await import("../../src/services/task-nudge.js");
+const { registerTaskTransitionListener } = await import("../../src/services/task-state.js");
+const reseedModule = await import("../../src/services/task-reseed.js");
 const { eq } = await import("drizzle-orm");
 
 const { mockOpenDraftPRForTask, mockResolveHostGitStatus, mockCommitHostWipChanges } =
   reconcilerMocks;
+
+const sessionById = (app: TestApp, id: number) =>
+  app.db.select().from(sessions).where(eq(sessions.id, id)).all()[0];
+
+async function setTaskMaster(app: TestApp, enabled: "off" | "inherit") {
+  await app.inject({ method: "PATCH", url: "/api/settings", payload: { taskMaster: { enabled } } });
+}
 
 describe("reconcileTasks — reviewing gate (#722)", () => {
   setupReconcilerTestLifecycle("task-reconciler-no-commits-gate");
@@ -48,18 +59,42 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
     // 40-char hex string trips detect-secrets' hex-high-entropy heuristic.
     const BASE_SHA = "0000000111122223333444455556666777788889";
 
-    it("fails the task, salvages a WIP commit, and terminates the session when HEAD is still at baseSha", async () => {
+    /** commitHostWipChanges ran once, for `hostId` at `worktreePath`. */
+    function expectWipSalvage(app: TestApp, hostId: string, worktreePath: string) {
+      expect(mockCommitHostWipChanges).toHaveBeenCalledTimes(1);
+      expect(mockCommitHostWipChanges.mock.calls[0][0]).toBe(app);
+      expect(mockCommitHostWipChanges.mock.calls[0][1]).toBe(hostId);
+      expect(mockCommitHostWipChanges.mock.calls[0][2]).toBe(worktreePath);
+    }
+
+    /** A worker whose turn just finished and whose git status reads `git`, after one tick. */
+    async function finishedWorker(git: unknown) {
+      const app = await openApp();
+      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
+      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
+      mockResolveHostGitStatus.mockResolvedValue(git);
+      await reconcileTasks(app);
+      return getTask(app, taskId);
+    }
+
+    // A finished worker whose HEAD is still at baseSha ("0000000" is a prefix
+    // of BASE_SHA), with the WIP salvage commit answering `salvage`.
+    async function noCommitsWorker(salvage: unknown) {
       const app = await openApp();
       const terminateSpy = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
       const { taskId, sessionId } = await createSessionAndTaskWithBase(app, "in_progress");
       mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-      // "0000000" is a prefix of BASE_SHA — HEAD hasn't moved since claim.
       mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
-      mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
-
+      mockCommitHostWipChanges.mockResolvedValue(salvage);
       await reconcileTasks(app);
+      return { app, terminateSpy, sessionId, row: await getTask(app, taskId) };
+    }
 
-      const row = await getTask(app, taskId);
+    it("fails the task, salvages a WIP commit, and terminates the session when HEAD is still at baseSha", async () => {
+      const { app, terminateSpy, sessionId, row } = await noCommitsWorker({
+        ok: true,
+        value: { committed: true },
+      });
       expect(row.status).toBe("failed");
       expect(row.failureReason).toContain("no commits");
       expect(row.failureReason).toContain("mullion/task-999");
@@ -71,63 +106,33 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       // task-github-sync.test.ts and task-watcher-dependencies.test.ts).
       // `toBe` (reference identity) on the individual call args sidesteps
       // that safely.
-      expect(mockCommitHostWipChanges).toHaveBeenCalledTimes(1);
-      expect(mockCommitHostWipChanges.mock.calls[0][0]).toBe(app);
-      expect(mockCommitHostWipChanges.mock.calls[0][1]).toBe("local");
-      expect(mockCommitHostWipChanges.mock.calls[0][2]).toBe("/tmp/mullion-task-worktree");
+      expectWipSalvage(app, "local", "/tmp/mullion-task-worktree");
       expect(terminateSpy).toHaveBeenCalledWith(String(sessionId));
       // #772 — killSession, not a bare backend.terminate: the session row
       // itself must flip to "killed", not linger "active" until the 30s
       // exited-session reconciler eventually marks it "exited".
-      const { sessions } = await import("../../src/db/schema.js");
-      const [sessionRow] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
-      expect(sessionRow.status).toBe("killed");
+      expect(sessionById(app, sessionId).status).toBe("killed");
     });
 
     it("still fails the task (best-effort posture) when the WIP salvage commit itself fails", async () => {
-      const app = await openApp();
-      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
-      mockCommitHostWipChanges.mockResolvedValue({
+      const { row } = await noCommitsWorker({
         ok: true,
         value: { committed: false, error: "git add -u failed" },
       });
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
       expect(row.status).toBe("failed");
       expect(row.failureReason).toContain("no commits");
     });
 
     it("still advances to reviewing when the tree is dirty but the branch has commits ahead of base (blast-radius regression)", async () => {
-      const app = await openApp();
-      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
       // Different hash from BASE_SHA — real commits exist, tree just has a
       // stray scratch file (files.length > 0 -> isClean: false).
-      mockResolveHostGitStatus.mockResolvedValue(
-        gitStatus("abcdef1", false, [{ path: "scratch.txt" }]),
-      );
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
+      const row = await finishedWorker(gitStatus("abcdef1", false, [{ path: "scratch.txt" }]));
       expect(row.status).toBe("reviewing");
       expect(mockCommitHostWipChanges).not.toHaveBeenCalled();
     });
 
     it("advances to reviewing when clean and ahead of base (unchanged happy path)", async () => {
-      const app = await openApp();
-      const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1", true));
-
-      await reconcileTasks(app);
-
-      expect((await getTask(app, taskId)).status).toBe("reviewing");
+      expect((await finishedWorker(gitStatus("abcdef1", true))).status).toBe("reviewing");
     });
 
     // Task 441117 / issue #1380 — a worker's final turn ended, but a
@@ -204,168 +209,102 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
     });
 
     describe("budget salvage for a worker that already finished", () => {
-      const TWO_HOURS_AGO = () => new Date(Date.now() - 2 * 60 * 60_000);
       const shellTask = { id: "b1", type: "shell", status: "running", description: "wait loop" };
-
-      async function withBudget(run: () => Promise<void>) {
-        process.env.MULLION_TASK_BUDGET_MINUTES = "1";
-        try {
-          await run();
-        } finally {
-          process.env.MULLION_TASK_BUDGET_MINUTES = "120";
-        }
-      }
-
-      it("hands a finished worker with commits to reviewing instead of failing it on budget", async () => {
-        await withBudget(async () => {
-          const app = await openApp();
-          const { taskId } = await createSessionAndTaskWithBase(
-            app,
-            "in_progress",
-            TWO_HOURS_AGO(),
-          );
-          mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-          mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1", true));
-
-          await reconcileTasks(app);
-
-          const row = await getTask(app, taskId);
-          expect(row.status).toBe("reviewing");
-          expect(row.failureReason).toBeNull();
-        });
+      const agentTask = { id: "a1", type: "agent", status: "running", description: "sub" };
+      const finished = () => ({ lastTurnEndedAt: Date.now() });
+      const tail = (...jobs: unknown[]) => ({
+        lastTurnEndedAt: Date.now() - 90 * 60_000,
+        outstandingBackgroundTasks: jobs,
       });
 
-      it("salvages a finished worker stuck behind a background shell job", async () => {
-        await withBudget(async () => {
-          const app = await openApp();
-          const { taskId } = await createSessionAndTaskWithBase(
-            app,
-            "in_progress",
-            TWO_HOURS_AGO(),
-          );
-          vi.spyOn(app.pty, "get").mockReturnValue({
-            toInfo: () =>
-              fakeInfo({
-                lastTurnEndedAt: Date.now() - 90 * 60_000,
-                outstandingBackgroundTasks: [shellTask],
-              }),
-          } as never);
-          mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1", true));
-
-          await reconcileTasks(app);
-
-          expect((await getTask(app, taskId)).status).toBe("reviewing");
-        });
-      });
-
-      it("still fails on budget when Task Master is disabled (no handoff would follow a salvage)", async () => {
-        await withBudget(async () => {
+      // [title, live info, HEAD, Task Master on, expected status]
+      for (const [title, info, head, taskMaster, status] of [
+        [
+          "hands a finished worker with commits to reviewing instead of failing it on budget",
+          finished,
+          "abcdef1",
+          true,
+          "reviewing",
+        ],
+        [
+          "salvages a finished worker stuck behind a background shell job",
+          () => tail(shellTask),
+          "abcdef1",
+          true,
+          "reviewing",
+        ],
+        [
+          "still fails on budget when Task Master is disabled (no handoff would follow a salvage)",
+          finished,
+          "abcdef1",
+          false,
+          "failed",
+        ],
+        // "0000000" is a prefix of BASE_SHA — HEAD never moved.
+        [
+          "still fails on budget when the finished worker made no commits",
+          finished,
+          "0000000",
+          true,
+          "failed",
+        ],
+        [
+          "still fails on budget when non-shell background work is outstanding",
+          () => tail(shellTask, agentTask),
+          "abcdef1",
+          true,
+          "failed",
+        ],
+        [
+          "still fails on budget when the turn hasn't ended since this claim",
+          () => ({ activity: "working" }),
+          "abcdef1",
+          true,
+          "failed",
+        ],
+      ] as const) {
+        it(title, async () => {
+          process.env.MULLION_TASK_BUDGET_MINUTES = "1";
           const app = await openApp();
           try {
             vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-            await app.inject({
-              method: "PATCH",
-              url: "/api/settings",
-              payload: { taskMaster: { enabled: "off" } },
-            });
+            if (!taskMaster) await setTaskMaster(app, "off");
             const { taskId } = await createSessionAndTaskWithBase(
               app,
               "in_progress",
-              TWO_HOURS_AGO(),
+              new Date(Date.now() - 2 * 60 * 60_000),
             );
-            mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-            mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1", true));
+            vi.spyOn(app.pty, "get").mockReturnValue({ toInfo: () => fakeInfo(info()) } as never);
+            mockResolveHostGitStatus.mockResolvedValue(gitStatus(head, true));
 
             await reconcileTasks(app);
 
             const row = await getTask(app, taskId);
-            expect(row.status).toBe("failed");
-            expect(row.failureReason).toContain("budget exceeded");
+            expect(row.status).toBe(status);
+            if (status === "failed") expect(row.failureReason).toContain("budget exceeded");
+            else expect(row.failureReason).toBeNull();
           } finally {
+            process.env.MULLION_TASK_BUDGET_MINUTES = "120";
             // Settings persist across tests in this file — restore the default.
-            await app.inject({
-              method: "PATCH",
-              url: "/api/settings",
-              payload: { taskMaster: { enabled: "inherit" } },
-            });
+            if (!taskMaster) await setTaskMaster(app, "inherit");
           }
         });
-      });
-
-      it("still fails on budget when the finished worker made no commits", async () => {
-        await withBudget(async () => {
-          const app = await openApp();
-          vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-          const { taskId } = await createSessionAndTaskWithBase(
-            app,
-            "in_progress",
-            TWO_HOURS_AGO(),
-          );
-          mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-          // "0000000" is a prefix of BASE_SHA — HEAD never moved.
-          mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", true));
-
-          await reconcileTasks(app);
-
-          const row = await getTask(app, taskId);
-          expect(row.status).toBe("failed");
-          expect(row.failureReason).toContain("budget exceeded");
-        });
-      });
-
-      it("still fails on budget when non-shell background work is outstanding", async () => {
-        await withBudget(async () => {
-          const app = await openApp();
-          vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-          const { taskId } = await createSessionAndTaskWithBase(
-            app,
-            "in_progress",
-            TWO_HOURS_AGO(),
-          );
-          const agentTask = { id: "a1", type: "agent", status: "running", description: "sub" };
-          vi.spyOn(app.pty, "get").mockReturnValue({
-            toInfo: () =>
-              fakeInfo({
-                lastTurnEndedAt: Date.now() - 90 * 60_000,
-                outstandingBackgroundTasks: [shellTask, agentTask],
-              }),
-          } as never);
-          mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1", true));
-
-          await reconcileTasks(app);
-
-          expect((await getTask(app, taskId)).status).toBe("failed");
-        });
-      });
-
-      it("still fails on budget when the turn hasn't ended since this claim", async () => {
-        await withBudget(async () => {
-          const app = await openApp();
-          vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-          const { taskId } = await createSessionAndTaskWithBase(
-            app,
-            "in_progress",
-            TWO_HOURS_AGO(),
-          );
-          mockSessionInfo(app, { activity: "working" });
-          mockResolveHostGitStatus.mockResolvedValue(gitStatus("abcdef1", true));
-
-          await reconcileTasks(app);
-
-          expect((await getTask(app, taskId)).status).toBe("failed");
-        });
-      });
+      }
     });
 
-    it("fails open (advances to reviewing) when the git-status check itself is unresolvable", async () => {
+    it("leaves an in_progress task alone while its session has no live info", async () => {
       const app = await openApp();
       const { taskId } = await createSessionAndTaskWithBase(app, "in_progress");
-      mockSessionInfo(app, () => ({ lastTurnEndedAt: Date.now() }));
-      mockResolveHostGitStatus.mockResolvedValue({ ok: false, reason: "unsupported" });
+      vi.spyOn(app.pty, "get").mockReturnValue(undefined);
 
       await reconcileTasks(app);
 
-      expect((await getTask(app, taskId)).status).toBe("reviewing");
+      expect((await getTask(app, taskId)).status).toBe("in_progress");
+    });
+
+    it("fails open (advances to reviewing) when the git-status check itself is unresolvable", async () => {
+      const row = await finishedWorker({ ok: false, reason: "unsupported" });
+      expect(row.status).toBe("reviewing");
     });
 
     // Issue #1100 inverts the old PR #726 posture: checkReviewingGate is no
@@ -409,9 +348,6 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
         clearOrphanedTaskWorktree: vi.fn().mockResolvedValue({ cleared: true }),
       };
     }
-
-    const sessionById = (app: TestApp, id: number) =>
-      app.db.select().from(sessions).where(eq(sessions.id, id)).all()[0];
 
     // resolveBackend answers with the fake remote backend.
     async function stubRemoteBackend(workerSessionId: number) {
@@ -462,74 +398,51 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       return { hostId, workerSession, taskRow: row, worktreePath: `/remote/project-${name}` };
     }
 
-    it("fails, salvages the WIP commit, and terminates the session for a remote-hosted task whose commit-wip capability works", async () => {
-      const app = await openApp();
-      const { hostId, workerSession, taskRow, worktreePath } = await seedRemoteInProgressTask(
-        app,
+    // HEAD still at baseSha — would trigger the no-commits failure, same as
+    // the local-host tests above, now that the gate isn't skipped. The second
+    // case mirrors the local "still fails...when the WIP salvage commit
+    // itself fails" test: commitHostWipChanges resolves ok: true (the
+    // capability probe succeeded — this host DOES support the route), but
+    // value.error is set (a real salvage failure on that host, e.g. a lock
+    // file or an isSafeAbsolutePath rejection). This is NOT the fail-open
+    // case — ok: true means the CAS still proceeds, same as it always has for
+    // a local host with a failed salvage.
+    for (const [title, name, salvage] of [
+      [
+        "fails, salvages the WIP commit, and terminates the session for a remote-hosted task whose commit-wip capability works",
         "works",
-      );
-
-      const resolveBackendSpy = await stubRemoteBackend(workerSession.id);
-      // HEAD still at baseSha — would trigger the no-commits failure, same
-      // as the local-host test above, now that the gate isn't skipped.
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", true));
-      mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
-
-      await reconcileTasks(app);
-
-      const updated = await getTask(app, taskRow.id);
-      expect(updated.status).toBe("failed");
-      expect(updated.failureReason).toContain("no commits");
-      expect(mockResolveHostGitStatus).toHaveBeenCalled();
-      // toBe, not toHaveBeenCalledWith(app, ...) — see the matching comment
-      // on the local-host test above (the real `app`'s `listeningOrigin`
-      // getter throws under a structural equality check on an app that was
-      // never actually .listen()ed).
-      expect(mockCommitHostWipChanges).toHaveBeenCalledTimes(1);
-      expect(mockCommitHostWipChanges.mock.calls[0][0]).toBe(app);
-      expect(mockCommitHostWipChanges.mock.calls[0][1]).toBe(hostId);
-      expect(mockCommitHostWipChanges.mock.calls[0][2]).toBe(worktreePath);
-      const sessionRow = sessionById(app, workerSession.id);
-      expect(sessionRow.status).toBe("killed");
-
-      resolveBackendSpy.mockRestore();
-    });
-
-    it("still fails the task (best-effort posture) for a remote-hosted task whose WIP salvage commit itself fails", async () => {
-      // Mirrors the local-host "still fails...when the WIP salvage commit
-      // itself fails" test above: commitHostWipChanges resolves ok: true
-      // (the capability probe succeeded — this host DOES support the
-      // route), but value.error is set (a real salvage failure on that
-      // host, e.g. a lock file or an isSafeAbsolutePath rejection). This is
-      // NOT the fail-open case — ok: true means the CAS still proceeds,
-      // same as it always has for a local host with a failed salvage.
-      const app = await openApp();
-      const { hostId, workerSession, taskRow, worktreePath } = await seedRemoteInProgressTask(
-        app,
+        { ok: true, value: { committed: true } },
+      ],
+      [
+        "still fails the task (best-effort posture) for a remote-hosted task whose WIP salvage commit itself fails",
         "salvage-error",
-      );
+        { ok: true, value: { committed: false, error: "git add -u failed" } },
+      ],
+    ] as const) {
+      it(title, async () => {
+        const app = await openApp();
+        const { hostId, workerSession, taskRow, worktreePath } = await seedRemoteInProgressTask(
+          app,
+          name,
+        );
+        await stubRemoteBackend(workerSession.id);
+        mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", true));
+        mockCommitHostWipChanges.mockResolvedValue(salvage);
 
-      const resolveBackendSpy = await stubRemoteBackend(workerSession.id);
-      mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", true));
-      mockCommitHostWipChanges.mockResolvedValue({
-        ok: true,
-        value: { committed: false, error: "git add -u failed" },
+        await reconcileTasks(app);
+
+        const updated = await getTask(app, taskRow.id);
+        expect(updated.status).toBe("failed");
+        expect(updated.failureReason).toContain("no commits");
+        expect(mockResolveHostGitStatus).toHaveBeenCalled();
+        // toBe, not toHaveBeenCalledWith(app, ...) — see the matching comment
+        // on the local-host test above (the real `app`'s `listeningOrigin`
+        // getter throws under a structural equality check on an app that was
+        // never actually .listen()ed).
+        expectWipSalvage(app, hostId, worktreePath);
+        expect(sessionById(app, workerSession.id).status).toBe("killed");
       });
-
-      await reconcileTasks(app);
-
-      const updated = await getTask(app, taskRow.id);
-      expect(updated.status).toBe("failed");
-      expect(updated.failureReason).toContain("no commits");
-      expect(mockCommitHostWipChanges).toHaveBeenCalledTimes(1);
-      expect(mockCommitHostWipChanges.mock.calls[0][0]).toBe(app);
-      expect(mockCommitHostWipChanges.mock.calls[0][1]).toBe(hostId);
-      expect(mockCommitHostWipChanges.mock.calls[0][2]).toBe(worktreePath);
-      const sessionRow = sessionById(app, workerSession.id);
-      expect(sessionRow.status).toBe("killed");
-
-      resolveBackendSpy.mockRestore();
-    });
+    }
 
     // Fails open here means failReviewingGate returns WITHOUT touching the
     // task's status at all (no CAS to "failed") — not the old pre-#1100
@@ -548,7 +461,7 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
         const app = await openApp();
         const { workerSession, taskRow } = await seedRemoteInProgressTask(app, reason);
 
-        const resolveBackendSpy = await stubRemoteBackend(workerSession.id);
+        await stubRemoteBackend(workerSession.id);
         // Would trigger the no-commits failure path (HEAD still at
         // baseSha) — the salvage probe result below is what decides
         // whether that path can actually run to completion.
@@ -566,10 +479,7 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
         expect(updated.failureReason).toBeNull();
         // The session stays alive — fail-open means failReviewingGate never
         // reached its CAS/kill/sync steps at all.
-        const sessionRow = sessionById(app, workerSession.id);
-        expect(sessionRow.status).toBe("active");
-
-        resolveBackendSpy.mockRestore();
+        expect(sessionById(app, workerSession.id).status).toBe("active");
       },
     );
 
@@ -612,5 +522,77 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
 
       expect((await getTask(app, taskId)).status).toBe("reviewing");
     });
+  });
+});
+
+// The reconciler's own failure path for a stalled worker: the reason it
+// writes, and budget-before-stall ordering. The nudge decisions themselves
+// are task-nudge.ts's (test/services/task-nudge-worker.test.ts).
+describe("reconcileTasks — stalled in-flight worker nudge & early fail", () => {
+  setupReconcilerTestLifecycle("task-reconciler-stall-fail");
+
+  // A worker claimed `claimedMinAgo` back, one stall nudge past its grace,
+  // whose live info reads `info()`; and the transitions the tick records.
+  async function nudgedWorker(
+    claimedMinAgo: number,
+    info: (nudgedAt: number) => Record<string, unknown>,
+  ) {
+    const app = await openApp();
+    const terminateSpy = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+    const transitions: Array<{ taskId: number; to: string; via: string }> = [];
+    registerTaskTransitionListener((_app, p) => {
+      transitions.push({ taskId: p.taskId, to: p.to, via: p.via });
+    });
+    const { taskId, sessionId } = await createSessionAndTask(app, "in_progress");
+    const nudgedAt = new Date(Date.now() - (NUDGE_TURN_GRACE_MS + 60_000));
+    await setTask(app, taskId, {
+      claimedAt: new Date(Date.now() - claimedMinAgo * 60_000),
+      nudgeCount: 1,
+      lastNudgedAt: nudgedAt,
+      lastStallNudgedAt: nudgedAt,
+    });
+    mockSessionInfo(app, () => info(nudgedAt.getTime()));
+    const prompt = vi.spyOn(reseedModule, "promptLiveTaskWorker");
+    await reconcileTasks(app);
+    return {
+      app,
+      taskId,
+      sessionId,
+      terminateSpy,
+      transitions,
+      prompt,
+      row: await getTask(app, taskId),
+    };
+  }
+
+  it("fails the task with worker-stalled when still silent NUDGE_TURN_GRACE_MS after the nudge (including nudge echo)", async () => {
+    const { app, taskId, sessionId, terminateSpy, transitions, prompt, row } = await nudgedWorker(
+      70,
+      // The nudge's own echo is the last output.
+      (nudgedAt) => ({
+        agentTurnInFlight: true,
+        lastTurnEndedAt: null,
+        lastActivityAt: nudgedAt + 1_000,
+      }),
+    );
+    expect(row.status).toBe("failed");
+    expect(row.failureReason).toMatch(/^worker stalled: no output for \d+ minutes$/);
+    expect(prompt).not.toHaveBeenCalled();
+    expect(terminateSpy).toHaveBeenCalledWith(String(sessionId));
+    expect(sessionById(app, sessionId).status).toBe("killed");
+    expect(transitions).toContainEqual({ taskId, to: "failed", via: "worker-stalled" });
+  });
+
+  it("fires only budget-exceeded (not worker-stalled) when both budget and stall are past due", async () => {
+    const { taskId, transitions, row } = await nudgedWorker(130, () => ({
+      agentTurnInFlight: false,
+      lastTurnEndedAt: null,
+      lastActivityAt: Date.now() - (WORKER_STALL_MS + NUDGE_TURN_GRACE_MS + 60_000),
+    }));
+    expect(row.status).toBe("failed");
+    expect(row.failureReason).toContain("budget exceeded");
+    expect(transitions.filter((t) => t.taskId === taskId)).toEqual([
+      { taskId, to: "failed", via: "budget-exceeded" },
+    ]);
   });
 });

@@ -999,33 +999,28 @@ describe("check-test-volume.mjs: the repository's own baseline", () => {
     const baseline = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "scripts", "test-volume.baseline.json"), "utf8"),
     );
-    expect(baseline.families.length).toBeGreaterThan(0);
+    // #3734 brought every recorded family back to or below the limit, so the
+    // list may be empty; whatever a later change records still needs a note.
     for (const family of baseline.families) {
       expect(family.note.trim(), `${family.dir}/${family.stem} has no note`).not.toBe("");
     }
   });
 
-  it("records the audit's own two measurements", async () => {
+  it("has retired the audit's own two measurements", async () => {
     const baseline = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "scripts", "test-volume.baseline.json"), "utf8"),
     );
-    const reconciler = baseline.families.find(
-      (family: BaselineEntry) => family.dir === "src/services" && family.stem === "task-reconciler",
-    );
-    expect(reconciler).toBeDefined();
-    // 18,541 test code lines against 2,572 production ones is the audit's
-    // 7.21×, measured by the same counter the audit used. #3734 lowered the
-    // entry's numbers, so the audit's measurement lives on in its note.
-    expect(reconciler.note).toContain("18,541");
-    expect(reconciler.note).toContain("2,572");
-    expect(reconciler.note).toContain("7.21×");
-
-    // The audit's second row (8,712 test code lines against 1,998
-    // production ones, 4.36×) left the baseline when #3734 brought the
-    // pty-manager family back to or below the limit.
-    const ptyManager = baseline.families.find(
-      (family: BaselineEntry) => family.dir === "src/services" && family.stem === "pty-manager",
-    );
-    expect(ptyManager).toBeUndefined();
+    // The audit's two rows — task-reconciler at 18,541 test code lines
+    // against 2,572 production ones (7.21×), pty-manager at 8,712 against
+    // 1,998 (4.36×) — are what this guard was built to measure (see the
+    // header of scripts/check-test-volume.mjs). #3734 brought both families
+    // back to or below the limit, so neither is recorded any more; a family
+    // that crosses the limit again is a new violation, not a grandfathered one.
+    const recorded = (stem: string) =>
+      baseline.families.find(
+        (family: BaselineEntry) => family.dir === "src/services" && family.stem === stem,
+      );
+    expect(recorded("task-reconciler")).toBeUndefined();
+    expect(recorded("pty-manager")).toBeUndefined();
   });
 });

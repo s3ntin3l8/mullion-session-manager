@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type * as TaskPrompt from "../../src/services/task-prompt.js";
 import { repoRefMocks } from "../helpers/pr-review-defaults.js";
+import { closeOpenApps, fakeInfo, openApp } from "../helpers/task-reconciler-harness.js";
 
 const mocks = vi.hoisted(() => ({
   repo: vi.fn().mockResolvedValue({ owner: "o", repo: "r" }),
@@ -73,7 +74,7 @@ vi.mock("../../src/services/task-prompt.js", async (original) => {
   };
 });
 
-const { buildApp } = await import("../../src/app.js");
+await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
@@ -90,163 +91,155 @@ describe("follow-up worker delegation", () => {
     closeDb();
     delete process.env.MULLION_TASK_MASTER_ENABLED;
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(async () => {
+    await closeOpenApps();
+    vi.restoreAllMocks();
+  });
 
   for (const site of ["ci", "pr-comment", "approved-comment", "suggestions", "review"] as const) {
     for (const delegateModel of ["sonnet", null]) {
       it(`${site}: ${delegateModel ? "includes configured delegation" : "omits unconfigured delegation"}`, async () => {
-        const app = await buildApp();
-        try {
-          app.db.delete(tasks).run();
-          await app.inject({
-            method: "PATCH",
-            url: "/api/settings",
-            payload: { claudeCode: { defaultModel: "opus", delegateModel } },
-          });
-          const created = await app.inject({
-            method: "POST",
-            url: "/api/projects",
-            payload: {
-              allowDuplicate: true,
-              createDir: true,
-              name: `delegation-${site}-${delegateModel}`,
-              cwd: "/tmp",
-            },
-          });
-          const projectId = created.json().id as number;
-          const ingest = site === "suggestions" || site === "review";
-          await app.inject({
-            method: "PATCH",
-            url: `/api/projects/${projectId}`,
-            payload: { autoApprove: !ingest },
-          });
-          const session = { projectId, command: "claude", cwd: "/tmp", status: "active" } as const;
-          const [worker, reviewer] = app.db
-            .insert(sessions)
-            .values([session, session])
-            .returning()
-            .all();
-          const [task] = app.db
-            .insert(tasks)
-            .values({
-              projectId,
-              title: "feat: follow-up delegation",
-              body: "Implement the task",
-              status: "reviewing",
-              claimedAt: new Date(),
-              reviewingAt: new Date(),
-              worktreePath: "/tmp",
-              branchName: "mullion/task-x",
-              agentCommand: "claude",
-              sessionId: worker.id,
-              reviewAgent: "claude",
-              reviewSessionId: reviewer.id,
-              reviewFindingsIngestedSessionId: ingest ? null : reviewer.id,
-              lastReviewVerdict: ingest ? null : "approved",
-              prNumber: ingest ? null : 9,
-            })
-            .returning()
-            .all();
-          vi.spyOn(app.pty, "get").mockImplementation(
-            (id) =>
-              ({
-                toInfo: () => ({
-                  activity: "idle",
-                  errorState: "idle",
-                  permissionState: "idle",
-                  attention: false,
-                  lastTurnEndedAt: Number(id) === reviewer.id ? Date.now() : null,
-                  workFinishedAt: Number(id) === reviewer.id ? Date.now() : null,
-                  outstandingBackgroundTasks: [],
-                }),
-              }) as never,
-          );
-          mocks.runs.mockResolvedValue([
-            {
-              name: "CI",
-              status: "completed",
-              conclusion: site === "ci" ? "failure" : "success",
-              headSha: "sha-head",
-              htmlUrl: "https://x/1",
-            },
-          ]);
-          mocks.checks.mockResolvedValue(
-            site === "ci" ? [{ name: "test-node / lint-and-test", conclusion: "failure" }] : [],
-          );
-          mocks.threads.mockResolvedValue({
-            viewerLogin: "mullion[bot]",
-            truncated: false,
-            threads:
-              site === "pr-comment" || site === "approved-comment"
-                ? [
-                    {
-                      isResolved: false,
-                      comments: [
-                        {
-                          author: "reviewer",
-                          body: "Rename this value",
-                          path: "a.ts",
-                          line: 3,
-                          createdAt: "2026-08-20T10:00:00Z",
-                          reviewState: site === "approved-comment" ? "APPROVED" : "COMMENTED",
-                        },
-                      ],
-                    },
-                  ]
-                : [],
-          });
-          if (ingest) {
-            const findingsPath = taskReviewFindingsPath(
-              path.dirname(app.pty.hookSocketPath),
-              task.id,
-              0,
-            );
-            fs.mkdirSync(path.dirname(findingsPath), { recursive: true });
-            fs.writeFileSync(
-              findingsPath,
-              JSON.stringify({
-                verdict: site === "suggestions" ? "approved" : "changes-requested",
-                summary: "Review results",
-                findings: [
+        const app = await openApp();
+        app.db.delete(tasks).run();
+        await app.inject({
+          method: "PATCH",
+          url: "/api/settings",
+          payload: { claudeCode: { defaultModel: "opus", delegateModel } },
+        });
+        const created = await app.inject({
+          method: "POST",
+          url: "/api/projects",
+          payload: {
+            allowDuplicate: true,
+            createDir: true,
+            name: `delegation-${site}-${delegateModel}`,
+            cwd: "/tmp",
+          },
+        });
+        const projectId = created.json().id as number;
+        const ingest = site === "suggestions" || site === "review";
+        await app.inject({
+          method: "PATCH",
+          url: `/api/projects/${projectId}`,
+          payload: { autoApprove: !ingest },
+        });
+        const session = { projectId, command: "claude", cwd: "/tmp", status: "active" } as const;
+        const [worker, reviewer] = app.db
+          .insert(sessions)
+          .values([session, session])
+          .returning()
+          .all();
+        const [task] = app.db
+          .insert(tasks)
+          .values({
+            projectId,
+            title: "feat: follow-up delegation",
+            body: "Implement the task",
+            status: "reviewing",
+            claimedAt: new Date(),
+            reviewingAt: new Date(),
+            worktreePath: "/tmp",
+            branchName: "mullion/task-x",
+            agentCommand: "claude",
+            sessionId: worker.id,
+            reviewAgent: "claude",
+            reviewSessionId: reviewer.id,
+            reviewFindingsIngestedSessionId: ingest ? null : reviewer.id,
+            lastReviewVerdict: ingest ? null : "approved",
+            prNumber: ingest ? null : 9,
+          })
+          .returning()
+          .all();
+        vi.spyOn(app.pty, "get").mockImplementation(
+          (id) =>
+            ({
+              toInfo: () =>
+                fakeInfo({ lastTurnEndedAt: Number(id) === reviewer.id ? Date.now() : null }),
+            }) as never,
+        );
+        mocks.runs.mockResolvedValue([
+          {
+            name: "CI",
+            status: "completed",
+            conclusion: site === "ci" ? "failure" : "success",
+            headSha: "sha-head",
+            htmlUrl: "https://x/1",
+          },
+        ]);
+        mocks.checks.mockResolvedValue(
+          site === "ci" ? [{ name: "test-node / lint-and-test", conclusion: "failure" }] : [],
+        );
+        mocks.threads.mockResolvedValue({
+          viewerLogin: "mullion[bot]",
+          truncated: false,
+          threads:
+            site === "pr-comment" || site === "approved-comment"
+              ? [
                   {
-                    path: "a.ts",
-                    line: 3,
-                    severity: site === "suggestions" ? "suggestion" : "warning",
-                    body: "Rename this value",
+                    isResolved: false,
+                    comments: [
+                      {
+                        author: "reviewer",
+                        body: "Rename this value",
+                        path: "a.ts",
+                        line: 3,
+                        createdAt: "2026-08-20T10:00:00Z",
+                        reviewState: site === "approved-comment" ? "APPROVED" : "COMMENTED",
+                      },
+                    ],
                   },
-                ],
-              }),
-            );
-          }
-          const builder =
-            site === "ci"
-              ? prompt.buildCiFailurePrompt
-              : site === "pr-comment"
-                ? prompt.buildPrReviewCommentsPrompt
-                : site === "review"
-                  ? prompt.buildReviewFeedbackPrompt
-                  : prompt.buildSuggestionsPrompt;
-          vi.mocked(builder).mockClear();
-          await reconcileTasks(app);
-          expect(builder).toHaveBeenCalledTimes(1);
-          expect(builder).toHaveBeenCalledWith(
-            expect.objectContaining({
-              delegation: { workerModel: "opus", delegateModel },
+                ]
+              : [],
+        });
+        if (ingest) {
+          const findingsPath = taskReviewFindingsPath(
+            path.dirname(app.pty.hookSocketPath),
+            task.id,
+            0,
+          );
+          fs.mkdirSync(path.dirname(findingsPath), { recursive: true });
+          fs.writeFileSync(
+            findingsPath,
+            JSON.stringify({
+              verdict: site === "suggestions" ? "approved" : "changes-requested",
+              summary: "Review results",
+              findings: [
+                {
+                  path: "a.ts",
+                  line: 3,
+                  severity: site === "suggestions" ? "suggestion" : "warning",
+                  body: "Rename this value",
+                },
+              ],
             }),
           );
-          const rendered = vi.mocked(builder).mock.results[0].value as string;
-          if (delegateModel) {
-            expect(rendered).toContain('model: "sonnet"');
-            expect(rendered).toContain("whatever you delegate has to land on this branch");
-          } else {
-            expect(rendered).not.toContain("A subagent adds its own cost");
-          }
-          expect(app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()?.status).toBe(
-            "in_progress",
-          );
-        } finally {
-          await app.close();
         }
+        const builder =
+          site === "ci"
+            ? prompt.buildCiFailurePrompt
+            : site === "pr-comment"
+              ? prompt.buildPrReviewCommentsPrompt
+              : site === "review"
+                ? prompt.buildReviewFeedbackPrompt
+                : prompt.buildSuggestionsPrompt;
+        vi.mocked(builder).mockClear();
+        await reconcileTasks(app);
+        expect(builder).toHaveBeenCalledTimes(1);
+        expect(builder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            delegation: { workerModel: "opus", delegateModel },
+          }),
+        );
+        const rendered = vi.mocked(builder).mock.results[0].value as string;
+        if (delegateModel) {
+          expect(rendered).toContain('model: "sonnet"');
+          expect(rendered).toContain("whatever you delegate has to land on this branch");
+        } else {
+          expect(rendered).not.toContain("A subagent adds its own cost");
+        }
+        expect(app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()?.status).toBe(
+          "in_progress",
+        );
       });
     }
   }

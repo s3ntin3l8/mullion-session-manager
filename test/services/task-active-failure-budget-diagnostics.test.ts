@@ -17,7 +17,7 @@ vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const scrollbackRender = await import("../../src/services/scrollback-render.js");
-const { tasks, sessions } = await import("../../src/db/schema.js");
+const { tasks, sessions, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 const workingInfo = () => fakeInfo({ activity: "working" });
@@ -150,7 +150,6 @@ describe("budget failure keeps the worker's scrollback tail", () => {
     const remoteCwd = "/Users/bjoern/Projects/branchdam-mobile";
     const worktreePath = `${remoteCwd}/.mullion-worktrees/mullion-task-1`;
 
-    const { sessions, projects } = await import("../../src/db/schema.js");
     const [session] = app.db
       .insert(sessions)
       .values({ projectId, command: "claude", hostId: remoteHostId, status: "active" })
@@ -177,28 +176,25 @@ describe("budget failure keeps the worker's scrollback tail", () => {
     const sessionBackendModule = await import("../../src/services/session-backend.js");
     const realResolveBackend = sessionBackendModule.resolveBackend;
     const removeWorktreeIfCleanMock = vi.fn().mockResolvedValue({ removed: true });
-    const resolveBackendSpy = vi
-      .spyOn(sessionBackendModule, "resolveBackend")
-      .mockImplementation((appArg, hostId) => {
-        const real = realResolveBackend(appArg, hostId);
-        if (hostId !== remoteHostId) return real;
-        return new Proxy(real, {
-          get(target, prop, receiver) {
-            if (prop === "liveStatus") return async () => ({ [session.id]: workingInfo() });
-            if (prop === "getRenderedScrollback") return async () => "tail";
-            if (prop === "removeWorktreeIfClean") return removeWorktreeIfCleanMock;
-            if (prop === "terminate") return async () => undefined;
-            const value = Reflect.get(target, prop, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        });
+    vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation((appArg, hostId) => {
+      const real = realResolveBackend(appArg, hostId);
+      if (hostId !== remoteHostId) return real;
+      return new Proxy(real, {
+        get(target, prop, receiver) {
+          if (prop === "liveStatus") return async () => ({ [session.id]: workingInfo() });
+          if (prop === "getRenderedScrollback") return async () => "tail";
+          if (prop === "removeWorktreeIfClean") return removeWorktreeIfCleanMock;
+          if (prop === "terminate") return async () => undefined;
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
       });
+    });
 
     await reconcileTasks(app);
 
     expect(getTask(app, row.id).status).toBe("failed");
     expect(removeWorktreeIfCleanMock).toHaveBeenCalledWith(worktreePath, remoteCwd);
     expect(removeWorktreeIfCleanMock.mock.calls[0][1]).not.toBe("/tmp");
-    resolveBackendSpy.mockRestore();
   });
 });
