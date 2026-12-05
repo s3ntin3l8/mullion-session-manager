@@ -3,12 +3,11 @@
 // the findings file while that verdict stays latched. Its own file: the
 // reconciler's test file is at its file-size ceiling.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
-import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { repoRefMocks } from "../helpers/pr-review-defaults.js";
 import * as h from "../helpers/task-reconciler-harness.js";
-import { fakeInfo, setTask } from "../helpers/task-reconciler-harness.js";
+import { closeOpenApps, fakeInfo, openApp, setTask } from "../helpers/task-reconciler-harness.js";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
 
 const {
@@ -78,15 +77,15 @@ vi.mock("../../src/services/task-prompt.js", async (importOriginal) => {
 vi.mock("node-pty", () => h.mockNodePtyFactory());
 vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { lastLateReadKey } = await import("../../src/services/task-late-findings-cache.js");
 const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
-
-const tmpDb = path.join(os.tmpdir(), `task-reconciler-late-findings-${process.pid}.db`);
+// Load the app up front: openApp() imports it lazily, and the first test
+// would otherwise pay that import inside its own timeout.
+await import("../../src/app.js");
 
 // Fixed: the read-dedupe key includes the turn end, so a clock-derived value
 // would make whether two reads share a key depend on the millisecond.
@@ -95,24 +94,15 @@ const TURN_ENDED_AT = Date.now();
 const finishedInfo = () => fakeInfo({ lastTurnEndedAt: TURN_ENDED_AT });
 
 describe("late review findings after an inconclusive ingest", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
-  });
+  // test/setup.ts gives every test file its own temp DATABASE_URL.
+  beforeAll(() => vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true"));
 
   afterAll(() => {
     closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    vi.unstubAllEnvs();
   });
 
-  const openApps: Array<{ close: () => Promise<unknown> }> = [];
-  afterEach(async () => {
-    // A failed assertion must not leave the app (and its hook socket) open.
-    for (const a of openApps.splice(0)) await a.close().catch(() => {});
-  });
+  afterEach(closeOpenApps);
 
   beforeEach(() => {
     mockReadFindings.mockReset();
@@ -138,8 +128,7 @@ describe("late review findings after an inconclusive ingest", () => {
       turnEndedOffsetMs?: number; // lastTurnEndedAt relative to the verdict
     } = {},
   ) {
-    const app = await buildApp();
-    openApps.push(app);
+    const app = await openApp();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -270,7 +259,6 @@ describe("late review findings after an inconclusive ingest", () => {
     expect(row.lastReviewVerdict).toBe("inconclusive");
     expect(row.reviewFindings).toBe(task.reviewFindings);
     expect(readsFor(task.id)).toBe(0);
-    await app.close();
   }
 
   it("skips a Hermes run (reviewRunId set)", async () => {

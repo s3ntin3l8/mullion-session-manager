@@ -106,9 +106,11 @@ function reviewSessionInfo(
   );
 }
 
-/** Dirty worktree, nothing committed past base. */
-function noCommitsPastBase() {
+/** Dirty worktree, nothing committed past base; `salvaged` makes the WIP commit succeed. */
+function noCommitsPastBase(salvaged = false) {
   mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+  if (salvaged)
+    mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
 }
 
 /** Age the session past REVIEW_FINDINGS_GRACE_MS (30 min). */
@@ -171,8 +173,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       const sixMinAgo = new Date(Date.now() - 6 * 60_000);
       await setTask(app, taskId, { lastRateLimitAt: sixMinAgo });
       apiErrorWorker(app, 6 * 60_000, "overloaded");
-      noCommitsPastBase();
-      mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
+      noCommitsPastBase(true);
 
       const row = await tick(app, taskId);
       expect(row.status).toBe("failed");
@@ -183,8 +184,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     it("does not grace a non-rate_limit errorDetail (e.g. overloaded) — fails immediately", async () => {
       const { app, taskId } = await graceWorker();
       apiErrorWorker(app, 60_000, "overloaded");
-      noCommitsPastBase();
-      mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
+      noCommitsPastBase(true);
 
       const row = await tick(app, taskId);
       expect(row.status).toBe("failed");
@@ -262,8 +262,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // `errorDetail: "overloaded"` — a different error class.
       await setTask(app, taskId, { lastRateLimitAt: new Date(Date.now() - 60_000) });
       apiErrorWorker(app, 30_000, "overloaded");
-      noCommitsPastBase();
-      mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
+      noCommitsPastBase(true);
 
       const row = await tick(app, taskId);
       // Non-rate_limit error on a live api_error session must NOT be

@@ -120,6 +120,67 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     mockFinishedSessionIds(app, reviewSessionId);
     return { task, projectId, workerSessionId, reviewSessionId };
   }
+
+  // resolveBackend, with `members` in place of the real backend's own.
+  async function stubBackend(members: Record<string, unknown>) {
+    const sessionBackendModule = await import("../../src/services/session-backend.js");
+    const realResolveBackend = sessionBackendModule.resolveBackend;
+    return vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation(
+      (appArg, hostId) =>
+        new Proxy(realResolveBackend(appArg, hostId), {
+          get(target, prop, receiver) {
+            if (typeof prop === "string" && prop in members) return members[prop];
+            const value = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }),
+    );
+  }
+
+  // A reviewing task on a remote host (unreachable by construction), with
+  // active worker and codex review sessions.
+  async function remoteReviewTask(name: string, title: string, reviewCreatedAt?: Date) {
+    const app = await openApp();
+    const host = await seedHostResponse(app, {
+      name: "Remote",
+      baseUrl: "http://127.0.0.1:1",
+      token: "t",
+    });
+    const hostId = host.json().id as string;
+    const project = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { allowDuplicate: true, name, cwd: "/remote/project", hostId },
+    });
+    const projectId = project.json().id;
+    const session = (command: string, createdAt?: Date) =>
+      app.db
+        .insert(sessions)
+        .values({ projectId, command, status: "active", ...(createdAt ? { createdAt } : {}) })
+        .returning()
+        .get();
+    const workerSession = session("bash");
+    const reviewSession = session("codex", reviewCreatedAt);
+    const task = app.db
+      .insert(tasks)
+      .values({
+        projectId,
+        title,
+        status: "reviewing",
+        sessionId: workerSession.id,
+        reviewSessionId: reviewSession.id,
+        worktreePath: "/remote/project",
+        agentCommand: "codex",
+        claimedAt: new Date(),
+      })
+      .returning()
+      .get();
+    // The remote host reports the review session's turn as finished.
+    const liveStatus = async () => ({
+      [String(reviewSession.id)]: fakeInfo({ lastTurnEndedAt: Date.now() }),
+    });
+    return { app, hostId, reviewSession, task, liveStatus };
+  }
   describe("approved-with-suggestions", () => {
     const SUGGESTIONS_JSON = JSON.stringify({
       verdict: "approved",
@@ -234,35 +295,20 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       await reconcileTasks(app);
       const returned = await getTask(app, taskId);
       mockFinishedSessionIds(app, returned.sessionId as number);
-      const sessionBackendModule = await import("../../src/services/session-backend.js");
-      const realResolveBackend = sessionBackendModule.resolveBackend;
-      const spy = vi
-        .spyOn(sessionBackendModule, "resolveBackend")
-        .mockImplementation((appArg, hostId) => {
-          const real = realResolveBackend(appArg, hostId);
-          return new Proxy(real, {
-            get(target, prop, receiver) {
-              if (prop === "readTaskRereviewRequest") return readRequest;
-              const value = Reflect.get(target, prop, receiver);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          });
-        });
-      return { taskId, reviewSessionId, spy };
+      await stubBackend({ readTaskRereviewRequest: readRequest });
+      return { taskId, reviewSessionId };
     }
 
     it("waits a tick, without leaving in_progress, when the host is unreachable for the re-review request", async () => {
       const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
       const app = await openApp();
-      const { taskId, spy } = await returnedWithFinishedWorker(app, () =>
+      const { taskId } = await returnedWithFinishedWorker(app, () =>
         Promise.reject(new HostUnreachableError("h", "down")),
       );
 
       await reconcileTasks(app);
 
       expect((await getTask(app, taskId)).status).toBe("in_progress");
-
-      spy.mockRestore();
     });
 
     it("one task's unreachable host does not stall the other tasks on that host", async () => {
@@ -287,13 +333,11 @@ describe("reconcileTasks — approved-with-suggestions", () => {
 
       expect((await getTask(app, first.taskId)).status).toBe("in_progress");
       expect((await getTask(app, otherId)).status).toBe("reviewing");
-
-      first.spy.mockRestore();
     });
 
     it("carries the approval when the re-review request can't be read for any other reason", async () => {
       const app = await openApp();
-      const { taskId, reviewSessionId, spy } = await returnedWithFinishedWorker(app, () =>
+      const { taskId, reviewSessionId } = await returnedWithFinishedWorker(app, () =>
         Promise.reject(new Error("HTTP 404 from an old peer")),
       );
 
@@ -303,8 +347,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.status).toBe("reviewing");
       expect(row.reviewSessionId).toBe(reviewSessionId);
       expect(row.approvalCarriedAt).not.toBeNull();
-
-      spy.mockRestore();
     });
 
     it("a re-review after an approval ignores dispositions for the earlier optional suggestions", async () => {
@@ -758,43 +800,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // readTaskReviewFindings is ever called — never ingested as
   // inconclusive, never silently dropped either.
   it("skips (does not ingest as inconclusive) a remote-hosted task whose host is unreachable", async () => {
-    const app = await openApp();
-    const host = await seedHostResponse(app, {
-      name: "Remote",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
-    });
-    const hostId = host.json().id as string;
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "p-remote-review", cwd: "/remote/project", hostId },
-    });
-    const projectId = project.json().id;
-    const [workerSession] = app.db
-      .insert(sessions)
-      .values({ projectId, command: "bash", status: "active" })
-      .returning()
-      .all();
-    const [reviewSession] = app.db
-      .insert(sessions)
-      .values({ projectId, command: "codex", status: "active" })
-      .returning()
-      .all();
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "remote review",
-        status: "reviewing",
-        sessionId: workerSession.id,
-        reviewSessionId: reviewSession.id,
-        worktreePath: "/remote/project",
-        agentCommand: "codex",
-        claimedAt: new Date(),
-      })
-      .returning()
-      .all();
+    const { app, hostId, task } = await remoteReviewTask("p-remote-review", "remote review");
     const warnSpy = vi.spyOn(app.log, "warn");
 
     await reconcileTasks(app);
@@ -814,78 +820,17 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // and ingested exactly like a local task's, instead of being skipped
   // outright.
   it("ingests a reachable remote-hosted task's review findings via the resolved backend", async () => {
-    const app = await openApp();
-    const host = await seedHostResponse(app, {
-      name: "Remote",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
-    });
-    const hostId = host.json().id as string;
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        name: "p-remote-review-ok",
-        cwd: "/remote/project",
-        hostId,
-      },
-    });
-    const projectId = project.json().id;
-    const [workerSession] = app.db
-      .insert(sessions)
-      .values({ projectId, command: "bash", status: "active" })
-      .returning()
-      .all();
-    const [reviewSession] = app.db
-      .insert(sessions)
-      .values({ projectId, command: "codex", status: "active" })
-      .returning()
-      .all();
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "remote review, reachable",
-        status: "reviewing",
-        sessionId: workerSession.id,
-        reviewSessionId: reviewSession.id,
-        worktreePath: "/remote/project",
-        agentCommand: "codex",
-        claimedAt: new Date(),
-      })
-      .returning()
-      .all();
-
-    const sessionBackendModule = await import("../../src/services/session-backend.js");
-    const realResolveBackend = sessionBackendModule.resolveBackend;
+    const { app, reviewSession, task, liveStatus } = await remoteReviewTask(
+      "p-remote-review-ok",
+      "remote review, reachable",
+    );
     const deleteMock = vi.fn().mockResolvedValue(undefined);
-    const resolveBackendSpy = vi
-      .spyOn(sessionBackendModule, "resolveBackend")
-      .mockImplementation((appArg, hId) => {
-        const real = realResolveBackend(appArg, hId);
-        return new Proxy(real, {
-          get(target, prop, receiver) {
-            if (prop === "liveStatus") {
-              return async () => ({
-                [String(reviewSession.id)]: fakeInfo({
-                  lastTurnEndedAt: Date.now(),
-                }),
-              });
-            }
-            if (prop === "readTaskReviewFindings") {
-              return async () =>
-                JSON.stringify({
-                  verdict: "clean",
-                  summary: "Looks good from the remote agent.",
-                });
-            }
-            if (prop === "deleteTaskReviewFindings") return deleteMock;
-            const value = Reflect.get(target, prop, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        });
-      });
+    await stubBackend({
+      liveStatus,
+      readTaskReviewFindings: async () =>
+        JSON.stringify({ verdict: "clean", summary: "Looks good from the remote agent." }),
+      deleteTaskReviewFindings: deleteMock,
+    });
 
     await reconcileTasks(app);
 
@@ -894,8 +839,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(row.reviewFindings).toContain("Looks good from the remote agent.");
     expect(row.lastReviewVerdict).toBe("approved");
     expect(deleteMock).toHaveBeenCalledWith(task.id, 0);
-
-    resolveBackendSpy.mockRestore();
   });
 
   // #760 — the safety requirement, stated precisely in the issue: a read
@@ -905,74 +848,16 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // backend whose liveStatus succeeds (so the row isn't skipped at the
   // host level) but whose read throws.
   it("does not ingest as inconclusive when readTaskReviewFindings itself throws (host unreachable mid-read, a peer 5xx, or version skew)", async () => {
-    const app = await openApp();
-    const host = await seedHostResponse(app, {
-      name: "Remote",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
-    });
-    const hostId = host.json().id as string;
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        name: "p-remote-review-readfail",
-        cwd: "/remote/project",
-        hostId,
+    const { app, task, liveStatus } = await remoteReviewTask(
+      "p-remote-review-readfail",
+      "remote review, read fails",
+    );
+    await stubBackend({
+      liveStatus,
+      readTaskReviewFindings: async () => {
+        throw new Error("HTTP 404 — this peer build has no such route");
       },
     });
-    const projectId = project.json().id;
-    const [workerSession] = app.db
-      .insert(sessions)
-      .values({ projectId, command: "bash", status: "active" })
-      .returning()
-      .all();
-    const [reviewSession] = app.db
-      .insert(sessions)
-      .values({ projectId, command: "codex", status: "active" })
-      .returning()
-      .all();
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "remote review, read fails",
-        status: "reviewing",
-        sessionId: workerSession.id,
-        reviewSessionId: reviewSession.id,
-        worktreePath: "/remote/project",
-        agentCommand: "codex",
-        claimedAt: new Date(),
-      })
-      .returning()
-      .all();
-
-    const sessionBackendModule = await import("../../src/services/session-backend.js");
-    const realResolveBackend = sessionBackendModule.resolveBackend;
-    const resolveBackendSpy = vi
-      .spyOn(sessionBackendModule, "resolveBackend")
-      .mockImplementation((appArg, hId) => {
-        const real = realResolveBackend(appArg, hId);
-        return new Proxy(real, {
-          get(target, prop, receiver) {
-            if (prop === "liveStatus") {
-              return async () => ({
-                [String(reviewSession.id)]: fakeInfo({
-                  lastTurnEndedAt: Date.now(),
-                }),
-              });
-            }
-            if (prop === "readTaskReviewFindings") {
-              return async () => {
-                throw new Error("HTTP 404 — this peer build has no such route");
-              };
-            }
-            const value = Reflect.get(target, prop, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        });
-      });
     const warnSpy = vi.spyOn(app.log, "warn");
 
     await reconcileTasks(app);
@@ -985,8 +870,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect.objectContaining({ taskId: task.id, round: 0 }),
       expect.stringContaining("failed to read review findings file"),
     );
-
-    resolveBackendSpy.mockRestore();
   });
 
   // Fresh-review follow-up on #760's own merge: a remote read that
@@ -997,77 +880,16 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // local task's missing file does, not something worse or silently
   // different for remote hosts.
   it("ingests a reachable remote-hosted task as inconclusive once the grace window elapses with a genuinely absent (not thrown) findings read", async () => {
-    const app = await openApp();
-    const host = await seedHostResponse(app, {
-      name: "Remote",
-      baseUrl: "http://127.0.0.1:1",
-      token: "t",
+    const { app, reviewSession, task, liveStatus } = await remoteReviewTask(
+      "p-remote-review-absent",
+      "remote review, genuinely absent",
+      new Date(Date.now() - 31 * 60_000),
+    );
+    await stubBackend({
+      liveStatus,
+      readTaskReviewFindings: async () => null,
+      deleteTaskReviewFindings: vi.fn().mockResolvedValue(undefined),
     });
-    const hostId = host.json().id as string;
-    const project = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        name: "p-remote-review-absent",
-        cwd: "/remote/project",
-        hostId,
-      },
-    });
-    const projectId = project.json().id;
-    const [workerSession] = app.db
-      .insert(sessions)
-      .values({ projectId, command: "bash", status: "active" })
-      .returning()
-      .all();
-    const [reviewSession] = app.db
-      .insert(sessions)
-      .values({
-        projectId,
-        command: "codex",
-        status: "active",
-        createdAt: new Date(Date.now() - 31 * 60_000),
-      })
-      .returning()
-      .all();
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "remote review, genuinely absent",
-        status: "reviewing",
-        sessionId: workerSession.id,
-        reviewSessionId: reviewSession.id,
-        worktreePath: "/remote/project",
-        agentCommand: "codex",
-        claimedAt: new Date(),
-      })
-      .returning()
-      .all();
-
-    const sessionBackendModule = await import("../../src/services/session-backend.js");
-    const realResolveBackend = sessionBackendModule.resolveBackend;
-    const deleteMock = vi.fn().mockResolvedValue(undefined);
-    const resolveBackendSpy = vi
-      .spyOn(sessionBackendModule, "resolveBackend")
-      .mockImplementation((appArg, hId) => {
-        const real = realResolveBackend(appArg, hId);
-        return new Proxy(real, {
-          get(target, prop, receiver) {
-            if (prop === "liveStatus") {
-              return async () => ({
-                [String(reviewSession.id)]: fakeInfo({
-                  lastTurnEndedAt: Date.now(),
-                }),
-              });
-            }
-            if (prop === "readTaskReviewFindings") return async () => null;
-            if (prop === "deleteTaskReviewFindings") return deleteMock;
-            const value = Reflect.get(target, prop, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        });
-      });
 
     await reconcileTasks(app);
 
@@ -1075,7 +897,5 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(row.status).toBe("reviewing");
     expect(row.reviewFindings).toContain("inconclusive");
     expect(row.reviewFindingsIngestedSessionId).toBe(reviewSession.id);
-
-    resolveBackendSpy.mockRestore();
   });
 });

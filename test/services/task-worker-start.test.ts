@@ -154,24 +154,14 @@ describe("reconcileTasks — worker never started", () => {
     const { app, taskId } = await setup();
     await reconcileTasks(app);
     const row = await getTask(app, taskId);
-    await setTask(app, taskId, { status: "failed" });
-    recordTaskTransition(app, {
-      taskId,
-      projectId: row.projectId,
-      from: "in_progress",
-      to: "failed",
-      via: "test",
-    });
+    const move = async (from: "in_progress" | "failed", to: "failed" | "claimed") => {
+      await setTask(app, taskId, { status: to });
+      recordTaskTransition(app, { taskId, projectId: row.projectId, from, to, via: "test" });
+    };
+    await move("in_progress", "failed");
     await reconcileTasks(app);
     expect((await getTask(app, taskId)).needsHumanReason).toBe("worker-not-started");
-    await setTask(app, taskId, { status: "claimed" });
-    recordTaskTransition(app, {
-      taskId,
-      projectId: row.projectId,
-      from: "failed",
-      to: "claimed",
-      via: "test",
-    });
+    await move("failed", "claimed");
     expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
     await setTask(app, taskId, { status: "reviewing", needsHumanReason: "worker-not-started" });
     await reconcileTasks(app);
@@ -284,7 +274,6 @@ describe("reconcileTasks — worker never started", () => {
         expect(row.failureDiagnostics).toMatch(
           /^Agent: [\s\S]*\n\nWorker never started a turn \(worker-not-started\)\. Startup screen:\nSwitch to gpt-6-luna\?\n\{"type":"error"[^\n]*model_not_found"\}\n› 1\. Yes$/,
         );
-      await app.close();
     },
   );
 

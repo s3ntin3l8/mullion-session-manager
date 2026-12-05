@@ -1,47 +1,45 @@
+// The auto-approve sweep (processAutoApprovals): when it approves a reviewing
+// task, when it holds, the auto-rebase of a conflicted one, its retry backoff,
+// and a dirty-tree refusal streak that parks the task (#3553). What it does
+// with a red check or a new PR review comment instead (#755, #757) is in
+// task-reconciler-ci-hold.test.ts.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
+import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
-  restorePassThroughMocks,
   getTask,
   mockSessionInfo,
   openApp,
   setTask,
-  type TestApp,
   createAutoApproveCandidate,
   mockPr,
   ciRun,
 } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
+vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
+vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
+vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
+vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
+vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
+vi.mock("../../src/services/host-git.js", (io) => h.mockHostGitFactory(io));
+vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
+vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
+vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
+vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
-const { reconcileTasks, autoReturnTask } = await import("../../src/services/task-reconciler.js");
+const { reconcileTasks, autoReturnTask, resetAutoApproveBackoff } =
+  await import("../../src/services/task-reconciler.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const reviewEnd = await import("../../src/services/task-review-end.js");
+const { resetCiApprovalGateLogsForTests } =
+  await import("../../src/services/task-ci-approval-gate.js");
+const { recordGitHubRateLimit, resetGitHubRateLimitForTests } =
+  await import("../../src/services/github-fetch.js");
 
 const {
   mockStopHermesRun,
@@ -49,59 +47,121 @@ const {
   mockResolveRepoRef,
   mockResolveGitHubToken,
   mockGetPullRequestByNumber,
-  mockUpdatePullRequestTitle,
   mockFetchRunsForHead,
+  mockFetchCheckRunsForHead,
   mockResumeTaskWorktree,
 } = reconcilerMocks;
 
+type CandidateOverrides = Parameters<typeof createAutoApproveCandidate>[1];
+
+// Every app in this file binds the SAME hooks.sock path (the sessions dir is
+// per test FILE, not per test), so an app left open by a test that failed or
+// timed out before reaching its own close() makes every LATER test fail with
+// SocketAlreadyListeningError (seen on PR #3446). openApp() registers the app
+// and the lifecycle's afterEach closes it whatever the test did.
+setupReconcilerTestLifecycle("task-reconciler-auto-approve");
+
+beforeEach(() => {
+  mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+  mockResolveGitHubToken.mockResolvedValue("tok");
+});
+
+/** One completed workflow run (or one with `status`/`conclusion` overridden). */
+function workflowRun(name: string, conclusion: string | null, extra: object = {}) {
+  return {
+    name,
+    status: "completed" as const,
+    conclusion,
+    htmlUrl: "https://x/1",
+    headSha: "sha-head",
+    ...extra,
+  };
+}
+
+const inProgressRun = () => [workflowRun("CI", null, { status: "in_progress" as const })];
+
+/** An app with an auto-approve candidate whose PR reads `pr` and whose CI reads `runs`. */
+async function candidate(
+  overrides: CandidateOverrides = {},
+  pr: Partial<Record<string, unknown>> = {},
+  runs: unknown = ciRun("success"),
+) {
+  const app = await openApp();
+  const created = await createAutoApproveCandidate(app, overrides);
+  mockGetPullRequestByNumber.mockResolvedValue(mockPr(pr));
+  mockFetchRunsForHead.mockResolvedValue(runs);
+  return { app, ...created };
+}
+
+/** A candidate with a worktree and a still-existing worker session: one the sweep can return. */
+async function returnableCandidate(app: TestApp, overrides: CandidateOverrides = {}) {
+  const created = await createAutoApproveCandidate(app, {
+    worktreePath: "/tmp",
+    agentCommand: "claude",
+    ...overrides,
+  });
+  const workerSession = await app.inject({
+    method: "POST",
+    url: "/api/sessions",
+    payload: { projectId: created.projectId, command: "bash" },
+  });
+  await setTask(app, created.taskId, { sessionId: workerSession.json().id });
+  return created;
+}
+
+/** One reconcile tick, then the task's row. */
+async function tick(app: TestApp, taskId: number) {
+  await reconcileTasks(app);
+  return getTask(app, taskId);
+}
+
+/** One tick that must neither approve nor move the task. */
+async function expectHeld(app: TestApp, taskId: number) {
+  const row = await tick(app, taskId);
+  expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
+  expect(row.status).toBe("reviewing");
+  return row;
+}
+
+const promoteOk = () =>
+  mockPromoteTaskToPR.mockResolvedValueOnce({
+    ok: true,
+    prUrl: "https://github.com/o/r/pull/9",
+    prNumber: 9,
+  });
+
+/** Toggles Task Master off for `body`, back to inherit afterwards. */
+async function withTaskMasterOff(app: TestApp, body: () => Promise<void>) {
+  const setEnabled = (enabled: string) =>
+    app.inject({ method: "PATCH", url: "/api/settings", payload: { taskMaster: { enabled } } });
+  try {
+    await setEnabled("off");
+    await body();
+  } finally {
+    await setEnabled("inherit");
+  }
+}
+
 describe("reconcileTasks — auto-approve sweep", () => {
-  setupReconcilerTestLifecycle("task-reconciler-auto-approve");
-
-  // Every app in this file binds the SAME hooks.sock path (the sessions dir is
-  // per test FILE, not per test), so an app left open by a test that failed or
-  // timed out before reaching its own close() makes every LATER test fail with
-  // SocketAlreadyListeningError (seen on PR #3446). openApp() registers the app
-  // and the lifecycle's afterEach closes it whatever the test did.
-
   describe("auto-approve sweep (processAutoApprovals)", () => {
     // Every field an auto-approve candidate needs already set — mirrors
     // exactly what processReviewingTasks' own ingestion write leaves
     // behind for a "clean" verdict. Individual tests override just the
     // field(s) they're testing.
+    beforeEach(() => resetCiApprovalGateLogsForTests());
 
-    beforeEach(() => {
-      mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
-      mockResolveGitHubToken.mockResolvedValue("tok");
-    });
-
-    // Same reasoning as the merge sweep's own afterEach above — restore the
-    // pass-through defaults so this block's fake values can't leak into an
-    // unrelated later test.
-    afterEach(() => {
-      restorePassThroughMocks();
-      // #1035 — same reasoning as the explicit reset in the outer
-      // beforeEach: a leaked .mockResolvedValueOnce from one #1035 test
-      // can't bleed forward into an unrelated auto-approve test.
-      mockUpdatePullRequestTitle.mockReset().mockResolvedValue(undefined);
-    });
-
-    /** An app with an auto-approve candidate whose PR reads `pr` and whose CI reads `runs`. */
-    async function candidate(
-      overrides: Parameters<typeof createAutoApproveCandidate>[1] = {},
-      pr: Partial<Record<string, unknown>> = {},
-      runs: unknown = ciRun("success"),
+    /**
+     * A conflicted (dirty) candidate whose worktree resumes (or not, with
+     * `resumed: null`), review-session terminate stubbed (or failing).
+     */
+    async function dirtyCandidate(
+      overrides: CandidateOverrides,
+      { terminateError, resumed = true }: { terminateError?: Error; resumed?: boolean } = {},
     ) {
       const app = await openApp();
-      const created = await createAutoApproveCandidate(app, overrides);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr(pr));
-      mockFetchRunsForHead.mockResolvedValue(runs);
-      return { app, ...created };
-    }
-
-    /** A conflicted (dirty) candidate whose worktree resumes, review-session terminate stubbed. */
-    async function dirtyCandidate(overrides: Parameters<typeof createAutoApproveCandidate>[1]) {
-      const app = await openApp();
-      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+      const terminate = vi.spyOn(app.pty, "terminate");
+      if (terminateError) terminate.mockRejectedValueOnce(terminateError);
+      else terminate.mockResolvedValue(undefined);
       const created = await createAutoApproveCandidate(app, {
         branchName: "mullion/task-x",
         agentCommand: "claude",
@@ -111,31 +171,13 @@ describe("reconcileTasks — auto-approve sweep", () => {
         mockPr({ mergeable: false, mergeableState: "dirty" }),
       );
       mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockResumeTaskWorktree.mockResolvedValue({
-        path: "/tmp/.mullion-worktrees/mullion-task-x",
-        branch: "mullion/task-x",
-      });
+      mockResumeTaskWorktree.mockResolvedValue(
+        resumed
+          ? { path: "/tmp/.mullion-worktrees/mullion-task-x", branch: "mullion/task-x" }
+          : null,
+      );
       return { app, ...created };
     }
-
-    function inProgressRun() {
-      return [
-        {
-          name: "CI",
-          status: "in_progress" as const,
-          conclusion: null,
-          htmlUrl: "https://x/1",
-          headSha: "sha-head",
-        },
-      ];
-    }
-
-    const promoteOk = () =>
-      mockPromoteTaskToPR.mockResolvedValueOnce({
-        ok: true,
-        prUrl: "https://github.com/o/r/pull/9",
-        prNumber: 9,
-      });
 
     describe("a reviewing task whose PR ended (#2103)", () => {
       // #2140 — a closed-without-merge PR ends the task only on an observation
@@ -143,25 +185,21 @@ describe("reconcileTasks — auto-approve sweep", () => {
       // Date.now(), so only Date is faked to step past the window.
       beforeEach(() => reviewEnd.clearClosedPrGraceForTests());
       afterEach(() => vi.useRealTimers());
-      const tickPastGrace = async (app: Awaited<ReturnType<typeof openApp>>) => {
+      const tickPastGrace = async (app: TestApp) => {
         vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + reviewEnd.CLOSED_PR_GRACE_MS });
         await reconcileTasks(app);
       };
+      const closedPr = { state: "closed" as const, merged: false };
 
       it("holds a closed PR through its grace window without approving, then fails the task and clears its rebase bookkeeping", async () => {
-        const app = await openApp();
-        const { taskId } = await createAutoApproveCandidate(app);
+        const { app, taskId } = await candidate({}, closedPr);
         await setTask(app, taskId, {
           rebaseStartedAt: new Date(),
           mergeError: "Conflicts with main — an auto-rebase attempt is in progress",
         });
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ state: "closed", merged: false }));
-        mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
 
-        await reconcileTasks(app);
-        expect((await getTask(app, taskId)).status).toBe("reviewing");
         // Nothing past the PR-state check may act on a closed PR.
-        expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
+        await expectHeld(app, taskId);
 
         await tickPastGrace(app);
 
@@ -173,10 +211,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
       });
 
       it("a PR closed and reopened inside the window leaves the task reviewing", async () => {
-        const app = await openApp();
-        const { taskId } = await createAutoApproveCandidate(app, { autoApprove: false });
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ state: "closed", merged: false }));
-        mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+        const { app, taskId } = await candidate({ autoApprove: false }, closedPr);
         await reconcileTasks(app);
         mockGetPullRequestByNumber.mockResolvedValue(mockPr());
         await tickPastGrace(app);
@@ -186,8 +221,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
       });
 
       it("the slow sweep finishes a webhook-started window for an autoApprove task the per-tick sweep skips", async () => {
-        const app = await openApp();
-        const { taskId } = await createAutoApproveCandidate(app);
+        const { app, taskId } = await candidate({}, closedPr);
         // A held review post makes processAutoApprovals skip the task.
         await setTask(app, taskId, { needsHumanReason: "review-post-failed" });
         const task = await getTask(app, taskId);
@@ -196,17 +230,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
           .from(projects)
           .where(eq(projects.id, task.projectId))
           .get()!;
-        await reviewEnd.endReviewingOnPrState(
-          app,
-          task,
-          project,
-          { state: "closed", merged: false },
-          {
-            closeEvent: true,
-          },
-        );
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ state: "closed", merged: false }));
-        mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+        await reviewEnd.endReviewingOnPrState(app, task, project, closedPr, { closeEvent: true });
 
         await tickPastGrace(app);
 
@@ -216,9 +240,8 @@ describe("reconcileTasks — auto-approve sweep", () => {
       it("marks a task done and merged when its PR was merged out of band", async () => {
         const { app, taskId } = await candidate({}, { state: "closed", merged: true });
 
-        await reconcileTasks(app);
+        const row = await tick(app, taskId);
 
-        const row = await getTask(app, taskId);
         expect(row.status).toBe("done");
         expect(row.mergedAt).not.toBeNull();
         expect(row.archivedAt).not.toBeNull();
@@ -227,13 +250,8 @@ describe("reconcileTasks — auto-approve sweep", () => {
       it.each([false, null])(
         "the slow sweep ends a closed PR after its window in a project whose autoApprove is %s",
         async (autoApprove) => {
-          const app = await openApp();
-          const { taskId, projectId } = await createAutoApproveCandidate(app, {
-            autoApprove: false,
-          });
+          const { app, taskId, projectId } = await candidate({ autoApprove: false }, closedPr);
           app.db.update(projects).set({ autoApprove }).where(eq(projects.id, projectId)).run();
-          mockGetPullRequestByNumber.mockResolvedValue(mockPr({ state: "closed", merged: false }));
-          mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
 
           await reconcileTasks(app);
           expect((await getTask(app, taskId)).status).toBe("reviewing");
@@ -249,19 +267,15 @@ describe("reconcileTasks — auto-approve sweep", () => {
           { state: "closed", merged: true, mergedAt: "2026-01-02T03:04:05Z" },
         );
 
-        await reconcileTasks(app);
+        const row = await tick(app, taskId);
 
-        const row = await getTask(app, taskId);
         expect(row.mergedAt?.toISOString()).toBe("2026-01-02T03:04:05.000Z");
         expect(row.archivedAt?.toISOString()).toBe("2026-01-02T03:04:05.000Z");
       });
 
       it("the slow sweep re-reads an open PR at most once per interval", async () => {
-        const app = await openApp();
-        const { taskId } = await createAutoApproveCandidate(app, { autoApprove: false });
+        const { app, taskId } = await candidate({ autoApprove: false });
         mockGetPullRequestByNumber.mockClear();
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-        mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
 
         await reconcileTasks(app);
         const afterFirst = mockGetPullRequestByNumber.mock.calls.length;
@@ -279,9 +293,8 @@ describe("reconcileTasks — auto-approve sweep", () => {
       const { app, taskId } = await candidate();
       promoteOk();
 
-      await reconcileTasks(app);
+      const row = await tick(app, taskId);
 
-      const row = await getTask(app, taskId);
       expect(row.status).toBe("done");
       expect(row.prUrl).toBe("https://github.com/o/r/pull/9");
     });
@@ -292,17 +305,9 @@ describe("reconcileTasks — auto-approve sweep", () => {
     ])(
       "a lost workflow run with a latest $latest check and superseded $older check leaves the task $expectedStatus",
       async ({ latest, older, expectedStatus }) => {
-        const { resetCiApprovalGateLogsForTests } =
-          await import("../../src/services/task-ci-approval-gate.js");
-        resetCiApprovalGateLogsForTests();
-        const app = await openApp();
-        const { taskId } = await createAutoApproveCandidate(app);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-        mockFetchRunsForHead.mockResolvedValue(
-          ciRun("failure").map((run) => ({ ...run, name: "CodeQL" })),
-        );
+        const { app, taskId } = await candidate({}, {}, [workflowRun("CodeQL", "failure")]);
         // GitHub returns the newest run first, including superseded attempts.
-        reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue([
+        mockFetchCheckRunsForHead.mockResolvedValue([
           { name: "test-node / lint-and-test", conclusion: latest },
           { name: "test-node / lint-and-test", conclusion: older },
           { name: "analyze / setup", conclusion: "success" },
@@ -313,24 +318,22 @@ describe("reconcileTasks — auto-approve sweep", () => {
         const infoSpy = vi.spyOn(app.log, "info");
         const warnSpy = vi.spyOn(app.log, "warn");
 
-        await reconcileTasks(app);
-
-        expect((await getTask(app, taskId)).status).toBe(expectedStatus);
+        expect((await tick(app, taskId)).status).toBe(expectedStatus);
+        const allGreen = expect.stringContaining(
+          "the latest run of every check name on the head is green",
+        );
         if (latest === "cancelled") {
           expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
           expect(infoSpy).toHaveBeenCalledWith(
             expect.objectContaining({ taskId, reason: "check-run-cancelled" }),
             expect.stringContaining("waiting on CI"),
           );
-          expect(warnSpy).not.toHaveBeenCalledWith(
-            expect.anything(),
-            expect.stringContaining("the latest run of every check name on the head is green"),
-          );
+          expect(warnSpy).not.toHaveBeenCalledWith(expect.anything(), allGreen);
         } else {
           expect(mockPromoteTaskToPR).toHaveBeenCalled();
           expect(warnSpy).toHaveBeenCalledWith(
             expect.objectContaining({ taskId, failedRuns: ["CodeQL"] }),
-            expect.stringContaining("the latest run of every check name on the head is green"),
+            allGreen,
           );
         }
       },
@@ -341,37 +344,21 @@ describe("reconcileTasks — auto-approve sweep", () => {
     // aggregate `success`. GitHub's merge gate reads the CHECK RUNS, where
     // the cancelled required check is still cancelled — so the gate must
     // read them before approving a head GitHub will refuse to merge.
-    function workflowRun(name: string, conclusion: "success" | "cancelled") {
-      return {
-        name,
-        status: "completed" as const,
-        conclusion,
-        htmlUrl: "https://x/1",
-        headSha: "sha-head",
-      };
-    }
+    const cancelledCiCd = () => [
+      workflowRun("CI/CD", "cancelled"),
+      workflowRun("CodeQL", "success"),
+    ];
 
     it("does not auto-approve a head whose cancelled CI/CD leaves the workflow-run aggregate green", async () => {
-      const { resetCiApprovalGateLogsForTests } =
-        await import("../../src/services/task-ci-approval-gate.js");
-      resetCiApprovalGateLogsForTests();
-      const app = await openApp();
-      const { taskId } = await createAutoApproveCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue([
-        workflowRun("CI/CD", "cancelled"),
-        workflowRun("CodeQL", "success"),
-      ]);
-      reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue([
+      const { app, taskId } = await candidate({}, {}, cancelledCiCd());
+      mockFetchCheckRunsForHead.mockResolvedValue([
         { name: "test-node / lint-and-test", conclusion: "cancelled" },
         { name: "analyze / setup", conclusion: "success" },
       ]);
       const infoSpy = vi.spyOn(app.log, "info");
 
-      await reconcileTasks(app);
+      await expectHeld(app, taskId);
 
-      expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
-      expect((await getTask(app, taskId)).status).toBe("reviewing");
       expect(infoSpy).toHaveBeenCalledWith(
         expect.objectContaining({ taskId, reason: "check-run-cancelled" }),
         expect.stringContaining("waiting on CI"),
@@ -379,29 +366,19 @@ describe("reconcileTasks — auto-approve sweep", () => {
     });
 
     it("auto-approves when a newer passing check supersedes the cancelled one of the same name", async () => {
-      const { resetCiApprovalGateLogsForTests } =
-        await import("../../src/services/task-ci-approval-gate.js");
-      resetCiApprovalGateLogsForTests();
-      const app = await openApp();
-      const { taskId } = await createAutoApproveCandidate(app);
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue([
-        workflowRun("CI/CD", "cancelled"),
-        workflowRun("CodeQL", "success"),
-      ]);
+      const { app, taskId } = await candidate({}, {}, cancelledCiCd());
       // GitHub returns the newest run of a name first, superseded attempts
       // included: the cancelled attempt must not speak for the head.
-      reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue([
+      mockFetchCheckRunsForHead.mockResolvedValue([
         { name: "test-node / lint-and-test", conclusion: "success" },
         { name: "test-node / lint-and-test", conclusion: "cancelled" },
         { name: "analyze / setup", conclusion: "success" },
       ]);
       promoteOk();
 
-      await reconcileTasks(app);
+      const row = await tick(app, taskId);
 
       expect(mockPromoteTaskToPR).toHaveBeenCalled();
-      const row = await getTask(app, taskId);
       expect(row.status).toBe("done");
       expect(row.prUrl).toBe("https://github.com/o/r/pull/9");
     });
@@ -419,65 +396,18 @@ describe("reconcileTasks — auto-approve sweep", () => {
       );
     });
 
-    it("does not approve when the project's autoApprove is off", async () => {
-      const app = await openApp();
-      const { taskId } = await createAutoApproveCandidate(app, { autoApprove: false });
-      // The slow reviewing-PR-state sweep (#2103) may read the PR of any
-      // reviewing task; what autoApprove-off must never do is approve it.
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-
-      await reconcileTasks(app);
-
-      expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
-      expect((await getTask(app, taskId)).status).toBe("reviewing");
-    });
-
     it("does not approve while Task Master is disabled", async () => {
       const app = await openApp();
-      try {
-        await createAutoApproveCandidate(app);
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "off" } },
-        });
-
+      await createAutoApproveCandidate(app);
+      await withTaskMasterOff(app, async () => {
         await reconcileTasks(app);
 
         expect(mockGetPullRequestByNumber).not.toHaveBeenCalled();
-      } finally {
-        await app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { enabled: "inherit" } },
-        });
-      }
-    });
-
-    // #755 — the CI fetch is now hoisted ABOVE these gates (so a red
-    // REQUIRED check can return the task even when one of them would
-    // otherwise block forever, see the dedicated describe block below), so
-    // `getPullRequestByNumber` genuinely IS called now, unlike before #755.
-    // CI is mocked to "success" here — `attemptReturnRedCiToWorker`'s own
-    // very first check is `current.status !== "failure"`, so a passing CI
-    // status makes it a no-op immediately and these tests still isolate
-    // exactly the gate they're named for.
-    it("does not approve when no review round has been ingested yet", async () => {
-      const { app, taskId } = await candidate({
-        reviewFindingsIngestedSessionId: null,
       });
-
-      await reconcileTasks(app);
-
-      expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("reviewing");
     });
 
     it("does not approve on a stale ingested verdict from an earlier review round", async () => {
-      const app = await openApp();
-      const { taskId, projectId } = await createAutoApproveCandidate(app);
+      const { app, taskId, projectId } = await candidate();
       // Simulates a fresh review round spawned after the ingested one —
       // reviewSessionId has moved on, but reviewFindingsIngestedSessionId
       // (and the "clean" verdict it produced) still point at the OLD round.
@@ -487,48 +417,39 @@ describe("reconcileTasks — auto-approve sweep", () => {
         payload: { projectId, command: "bash" },
       });
       await setTask(app, taskId, { reviewSessionId: freshSession.json().id });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
 
-      await reconcileTasks(app);
-
-      expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("reviewing");
+      await expectHeld(app, taskId);
     });
 
-    it.each(["changes-requested", "inconclusive"])(
-      "does not approve on a '%s' verdict",
-      async (verdict) => {
-        const { app, taskId } = await candidate({ lastReviewVerdict: verdict });
-
-        await reconcileTasks(app);
-
-        expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
-        const row = await getTask(app, taskId);
-        expect(row.status).toBe("reviewing");
-      },
-    );
-
-    it("waits (does not approve) while CI is still in progress", async () => {
-      const { app, taskId } = await candidate({}, {}, inProgressRun());
-
-      await reconcileTasks(app);
-
-      expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("reviewing");
-    });
-
-    it("waits (does not approve) while CI status is red", async () => {
-      const { app, taskId } = await candidate({}, {}, ciRun("failure"));
-
-      await reconcileTasks(app);
-
-      expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("reviewing");
-    });
+    // #755 — the CI fetch is now hoisted ABOVE these gates (so a red
+    // REQUIRED check can return the task even when one of them would
+    // otherwise block forever), so `getPullRequestByNumber` genuinely IS
+    // called now. CI is mocked to "success" unless the case is about CI —
+    // `attemptReturnRedCiToWorker`'s own very first check is
+    // `current.status !== "failure"`, so a passing CI status makes it a
+    // no-op immediately and these tests still isolate exactly the gate
+    // they're named for. The slow reviewing-PR-state sweep (#2103) may read
+    // the PR of any reviewing task; what autoApprove-off must never do is
+    // approve it.
+    for (const [title, overrides, runs] of [
+      ["does not approve when the project's autoApprove is off", { autoApprove: false }],
+      [
+        "does not approve when no review round has been ingested yet",
+        { reviewFindingsIngestedSessionId: null },
+      ],
+      [
+        "does not approve on a 'changes-requested' verdict",
+        { lastReviewVerdict: "changes-requested" },
+      ],
+      ["does not approve on a 'inconclusive' verdict", { lastReviewVerdict: "inconclusive" }],
+      ["waits (does not approve) while CI is still in progress", {}, inProgressRun()],
+      ["waits (does not approve) while CI status is red", {}, ciRun("failure")],
+    ] as [string, CandidateOverrides, unknown?][]) {
+      it(title, async () => {
+        const { app, taskId } = await candidate(overrides, {}, runs ?? ciRun("success"));
+        await expectHeld(app, taskId);
+      });
+    }
 
     // #1334 — `mergeable: null` ("unknown", GitHub still computing after a
     // push) must not be treated as "not blocked" just because it's `!==
@@ -538,21 +459,15 @@ describe("reconcileTasks — auto-approve sweep", () => {
     it("waits (does not approve, records no error) while mergeable is unknown (null)", async () => {
       const { app, taskId } = await candidate({}, { mergeable: null, mergeableState: "unknown" });
 
-      await reconcileTasks(app);
-
-      expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("reviewing");
-      expect(row.mergeError).toBeNull();
+      expect((await expectHeld(app, taskId)).mergeError).toBeNull();
     });
 
     it("attempts auto-rebase when reviewing task has merge conflicts and autoApprove is enabled", async () => {
       const { app, taskId, reviewSessionId } = await dirtyCandidate({});
 
-      await reconcileTasks(app);
+      const row = await tick(app, taskId);
 
       expect(mockResumeTaskWorktree).toHaveBeenCalledWith("/tmp", "mullion/task-x");
-      const row = await getTask(app, taskId);
       expect(row.rebaseAttempts).toBe(1);
       expect(row.rebaseStartedAt).not.toBeNull();
       expect(row.sessionId).not.toBeNull();
@@ -582,9 +497,8 @@ describe("reconcileTasks — auto-approve sweep", () => {
       });
 
       mockStopHermesRun.mockClear();
-      await reconcileTasks(app);
+      const row = await tick(app, taskId);
 
-      const row = await getTask(app, taskId);
       expect(mockStopHermesRun).toHaveBeenCalledWith(expect.anything(), "run_approved");
       expect(row.rebaseAttempts).toBe(1);
       expect(row.rebaseStartedAt).not.toBeNull();
@@ -600,14 +514,12 @@ describe("reconcileTasks — auto-approve sweep", () => {
       });
 
       // First tick: auto-rebase worker is spawned, reviewSessionId is null rebaseStartedAt is set.
-      await reconcileTasks(app);
-      let row = await getTask(app, taskId);
+      let row = await tick(app, taskId);
       expect(row.rebaseStartedAt).not.toBeNull();
       expect(row.reviewSessionId).toBeNull();
 
       // Second tick with conflict still present: processPendingReviewSpawns must NOT spawn a reviewer.
-      await reconcileTasks(app);
-      row = await getTask(app, taskId);
+      row = await tick(app, taskId);
       expect(row.reviewSessionId).toBeNull();
 
       // Third tick: GitHub returns mergeable:null (unknown — recomputing after push).
@@ -615,8 +527,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
       mockGetPullRequestByNumber.mockResolvedValue(
         mockPr({ mergeable: null, mergeableState: "unknown" }),
       );
-      await reconcileTasks(app);
-      row = await getTask(app, taskId);
+      row = await tick(app, taskId);
       expect(row.rebaseStartedAt).not.toBeNull();
       expect(row.reviewSessionId).toBeNull();
 
@@ -631,8 +542,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
       mockGetPullRequestByNumber.mockResolvedValue(
         mockPr({ mergeable: true, mergeableState: "clean" }),
       );
-      await reconcileTasks(app);
-      row = await getTask(app, taskId);
+      row = await tick(app, taskId);
       expect(row.rebaseStartedAt).not.toBeNull();
       expect(row.mergeError).toBeNull();
       expect(row.reviewSessionId).toBeNull();
@@ -642,90 +552,65 @@ describe("reconcileTasks — auto-approve sweep", () => {
       // gate in this file trusts — so processPendingReviewSpawns now treats
       // the attempt as no longer in flight and spawns the fresh reviewer.
       await setTask(app, taskId, { rebaseStartedAt: new Date(Date.now() - 31 * 60_000) });
-      await reconcileTasks(app);
-      row = await getTask(app, taskId);
+      row = await tick(app, taskId);
       expect(row.reviewSessionId).not.toBeNull();
     }, 60_000); // five reconcile passes (~2-4s each on a busy host): timed out at the 20s default on PR #3446's CI
 
     describe("ending the auto-rebase review hold-back early", () => {
       // Drives tick one (dirty PR → rebase worker spawned, rebaseStartedAt
-      // set), then flips the PR to cleanly mergeable. Returns the task id.
-      async function rebasedTask(app: TestApp) {
-        vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-        const { taskId } = await createAutoApproveCandidate(app, {
-          branchName: "mullion/task-x",
-          agentCommand: "claude",
-          reviewAgent: "claude",
-        });
-        mockGetPullRequestByNumber.mockResolvedValue(
-          mockPr({ mergeable: false, mergeableState: "dirty" }),
-        );
-        mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-        mockResumeTaskWorktree.mockResolvedValue({
-          path: "/tmp/.mullion-worktrees/mullion-task-x",
-          branch: "mullion/task-x",
-        });
-        await reconcileTasks(app);
-        const row = await getTask(app, taskId);
+      // set), then flips the PR to cleanly mergeable, and makes the session
+      // report `info` (if given).
+      async function rebasedTask(info?: () => Partial<Record<string, unknown>>) {
+        const { app, taskId } = await dirtyCandidate({ reviewAgent: "claude" });
+        const row = await tick(app, taskId);
         expect(row.rebaseStartedAt).not.toBeNull();
         mockGetPullRequestByNumber.mockResolvedValue(
           mockPr({ mergeable: true, mergeableState: "clean" }),
         );
-        return taskId;
+        if (info) mockSessionInfo(app, info);
+        return { app, taskId };
+      }
+
+      const finishedNow = () => ({
+        lastTurnEndedAt: Date.now() + 1000,
+        workFinishedAt: Date.now() + 1000,
+      });
+
+      /** One tick after which the hold-back is still in place and no reviewer spawned. */
+      async function expectStillHeld(app: TestApp, taskId: number) {
+        const row = await tick(app, taskId);
+        expect(row.rebaseStartedAt).not.toBeNull();
+        expect(row.reviewSessionId).toBeNull();
       }
 
       it("clears rebaseStartedAt and spawns the reviewer once the rebase worker's work finished", async () => {
-        const app = await openApp();
-        const taskId = await rebasedTask(app);
-        mockSessionInfo(app, () => ({
-          lastTurnEndedAt: Date.now() + 1000,
-          workFinishedAt: Date.now() + 1000,
-        }));
+        const { app, taskId } = await rebasedTask(finishedNow);
 
-        await reconcileTasks(app);
-        let row = await getTask(app, taskId);
-        expect(row.rebaseStartedAt).toBeNull();
-
-        await reconcileTasks(app);
-        row = await getTask(app, taskId);
-        expect(row.reviewSessionId).not.toBeNull();
+        expect((await tick(app, taskId)).rebaseStartedAt).toBeNull();
+        expect((await tick(app, taskId)).reviewSessionId).not.toBeNull();
       });
 
       it("keeps rebaseStartedAt when workFinishedAt predates the rebase", async () => {
-        const app = await openApp();
-        const taskId = await rebasedTask(app);
-        mockSessionInfo(app, () => ({
+        const { app, taskId } = await rebasedTask(() => ({
           lastTurnEndedAt: Date.now(),
           workFinishedAt: Date.now() - 60_000,
         }));
 
         await reconcileTasks(app);
-        await reconcileTasks(app);
-        const row = await getTask(app, taskId);
-        expect(row.rebaseStartedAt).not.toBeNull();
-        expect(row.reviewSessionId).toBeNull();
+        await expectStillHeld(app, taskId);
       });
 
       it("keeps rebaseStartedAt while the PR is still dirty", async () => {
-        const app = await openApp();
-        const taskId = await rebasedTask(app);
+        const { app, taskId } = await rebasedTask(finishedNow);
         mockGetPullRequestByNumber.mockResolvedValue(
           mockPr({ mergeable: false, mergeableState: "dirty" }),
         );
-        mockSessionInfo(app, () => ({
-          lastTurnEndedAt: Date.now() + 1000,
-          workFinishedAt: Date.now() + 1000,
-        }));
 
-        await reconcileTasks(app);
-        const row = await getTask(app, taskId);
-        expect(row.rebaseStartedAt).not.toBeNull();
-        expect(row.reviewSessionId).toBeNull();
+        await expectStillHeld(app, taskId);
       });
 
       it("keeps rebaseStartedAt and does not throw when liveStatus rejects", async () => {
-        const app = await openApp();
-        const taskId = await rebasedTask(app);
+        const { app, taskId } = await rebasedTask();
         const sessionBackendModule = await import("../../src/services/session-backend.js");
         const realResolveBackend = sessionBackendModule.resolveBackend;
         const warnSpy = vi.spyOn(app.log, "warn");
@@ -751,56 +636,35 @@ describe("reconcileTasks — auto-approve sweep", () => {
       });
 
       it("keeps rebaseStartedAt while the derived status is not finished", async () => {
-        const app = await openApp();
-        const taskId = await rebasedTask(app);
-        mockSessionInfo(app, () => ({
-          lastTurnEndedAt: Date.now() + 1000,
-          workFinishedAt: Date.now() + 1000,
+        const { app, taskId } = await rebasedTask(() => ({
+          ...finishedNow(),
           outstandingBackgroundTasks: ["bg-1"],
         }));
 
-        await reconcileTasks(app);
-        const row = await getTask(app, taskId);
-        expect(row.rebaseStartedAt).not.toBeNull();
-        expect(row.reviewSessionId).toBeNull();
+        await expectStillHeld(app, taskId);
       });
 
       it("falls back to the 30-minute window when no finish signal exists", async () => {
-        const app = await openApp();
-        const taskId = await rebasedTask(app);
-        mockSessionInfo(app, () => ({ lastTurnEndedAt: null, workFinishedAt: null }));
+        const { app, taskId } = await rebasedTask(() => ({
+          lastTurnEndedAt: null,
+          workFinishedAt: null,
+        }));
 
-        await reconcileTasks(app);
-        let row = await getTask(app, taskId);
-        expect(row.rebaseStartedAt).not.toBeNull();
-        expect(row.reviewSessionId).toBeNull();
+        await expectStillHeld(app, taskId);
         await setTask(app, taskId, { rebaseStartedAt: new Date(Date.now() - 31 * 60_000) });
-        await reconcileTasks(app);
-        row = await getTask(app, taskId);
-        expect(row.reviewSessionId).not.toBeNull();
+        expect((await tick(app, taskId)).reviewSessionId).not.toBeNull();
       });
     });
 
     it("aborts auto-rebase when terminating the active review session fails", async () => {
-      const app = await openApp();
-      vi.spyOn(app.pty, "terminate").mockRejectedValueOnce(new Error("pty kill failed"));
-      const warnSpy = vi.spyOn(app.log, "warn");
-      const { taskId, reviewSessionId } = await createAutoApproveCandidate(app, {
-        branchName: "mullion/task-x",
-        agentCommand: "claude",
-      });
-      mockGetPullRequestByNumber.mockResolvedValue(
-        mockPr({ mergeable: false, mergeableState: "dirty" }),
+      const { app, taskId, reviewSessionId } = await dirtyCandidate(
+        {},
+        { terminateError: new Error("pty kill failed") },
       );
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockResumeTaskWorktree.mockResolvedValue({
-        path: "/tmp/.mullion-worktrees/mullion-task-x",
-        branch: "mullion/task-x",
-      });
+      const warnSpy = vi.spyOn(app.log, "warn");
 
-      await reconcileTasks(app);
+      const row = await tick(app, taskId);
 
-      const row = await getTask(app, taskId);
       expect(row.rebaseAttempts).toBe(0);
       expect(row.rebaseStartedAt).toBeNull();
       expect(row.mergeError).toContain(
@@ -814,21 +678,10 @@ describe("reconcileTasks — auto-approve sweep", () => {
     });
 
     it("clears reviewSessionId when resumeTaskWorktree fails during auto-rebase of a reviewing task", async () => {
-      const app = await openApp();
-      vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-      const { taskId } = await createAutoApproveCandidate(app, {
-        branchName: "mullion/task-x",
-        agentCommand: "claude",
-      });
-      mockGetPullRequestByNumber.mockResolvedValue(
-        mockPr({ mergeable: false, mergeableState: "dirty" }),
-      );
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockResumeTaskWorktree.mockResolvedValue(null);
+      const { app, taskId } = await dirtyCandidate({}, { resumed: false });
 
-      await reconcileTasks(app);
+      const row = await tick(app, taskId);
 
-      const row = await getTask(app, taskId);
       expect(row.reviewSessionId).toBeNull();
       expect(row.mergeError).toContain("could not recreate the worktree");
     });
@@ -849,16 +702,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
 
       it("starts the next reviewing stint from zero attempts after autoReturnTask", async () => {
         const app = await openApp();
-        const { taskId, reviewSessionId } = await createAutoApproveCandidate(app, {
-          worktreePath: "/tmp",
-          agentCommand: "claude",
-        });
-        const workerSession = await app.inject({
-          method: "POST",
-          url: "/api/sessions",
-          payload: { projectId: (await getTask(app, taskId)).projectId, command: "bash" },
-        });
-        await setTask(app, taskId, { sessionId: workerSession.json().id });
+        const { taskId, reviewSessionId } = await returnableCandidate(app);
         mockGetPullRequestByNumber.mockResolvedValue(mockPr());
         mockFetchRunsForHead.mockResolvedValue(inProgressRun());
 
@@ -894,52 +738,208 @@ describe("reconcileTasks — auto-approve sweep", () => {
       });
     });
 
-    it("records mergeError when reviewing task has merge conflicts and rebaseAttempts has reached maximum", async () => {
-      const { app, taskId } = await candidate(
-        {
-          branchName: "mullion/task-x",
-          agentCommand: "claude",
-          rebaseAttempts: 2,
-        },
-        { mergeable: false, mergeableState: "dirty" },
-      );
+    const conflicted = { branchName: "mullion/task-x", agentCommand: "claude" };
+    const dirtyPr = { mergeable: false, mergeableState: "dirty" };
 
-      await reconcileTasks(app);
+    it("records mergeError when reviewing task has merge conflicts and rebaseAttempts has reached maximum", async () => {
+      const { app, taskId } = await candidate({ ...conflicted, rebaseAttempts: 2 }, dirtyPr);
+
+      const row = await tick(app, taskId);
 
       expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
       expect(row.rebaseAttempts).toBe(2);
       expect(row.mergeError).toContain("needs manual resolution");
     });
 
     it("does not auto-rebase a reviewing task while its review is still in progress", async () => {
       const { app, taskId } = await candidate(
-        {
-          branchName: "mullion/task-x",
-          agentCommand: "claude",
-          reviewFindingsIngestedSessionId: null,
-        },
-        { mergeable: false, mergeableState: "dirty" },
+        { ...conflicted, reviewFindingsIngestedSessionId: null },
+        dirtyPr,
       );
 
-      await reconcileTasks(app);
+      const row = await tick(app, taskId);
 
       expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
-      const row = await getTask(app, taskId);
       expect(row.status).toBe("reviewing");
       expect(row.rebaseStartedAt).toBeNull();
     });
+  });
+});
 
-    // #755 — a red REQUIRED check returns the task to its worker for one
-    // automatic round, the same mechanism a "changes-requested" review uses.
-    // Fresh-review finding on an earlier version of this PR: the required
-    // set (`required_status_checks.contexts`) and `fetchRunsForHead` live in
-    // two DIFFERENT GitHub API namespaces — Workflow Run names (`"CI/CD"`,
-    // `"CodeQL"`) vs. per-job Check Run names (`"test-node /
-    // lint-and-test"`) — verified live against this repo's own protected
-    // branch. Every test below deliberately uses DISTINCT, non-matching
-    // names for the two, exactly like this repo's real CI, so a regression
-    // back to comparing the wrong namespace fails loudly instead of passing
-    // by coincidence the way the original (buggy) version of these tests did.
+describe("reconcileTasks — auto-approve new PR review comments (#757)", () => {
+  it("waits forever (no deadline) when no CI is found at all — unlike the review-spawn gate", async () => {
+    const { app, taskId } = await candidate({}, {}, []);
+
+    await expectHeld(app, taskId);
+  });
+
+  it("backs off and retries when the CI lookup itself throws", async () => {
+    const app = await openApp();
+    await createAutoApproveCandidate(app);
+    mockGetPullRequestByNumber.mockRejectedValue(new Error("network blip"));
+
+    await reconcileTasks(app);
+
+    expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
+  });
+
+  it("does not treat a concurrent human approve/reject (cas-lost) as an error", async () => {
+    const { app, taskId } = await candidate();
+    // Simulates a human's reject landing while promoteTaskToPR's own
+    // network call is still in flight.
+    mockPromoteTaskToPR.mockImplementationOnce(async () => {
+      await setTask(app, taskId, { status: "in_progress" });
+      return { ok: true, prUrl: "https://github.com/o/r/pull/9", prNumber: 9 };
+    });
+
+    await expect(reconcileTasks(app)).resolves.toBeUndefined();
+
+    expect((await getTask(app, taskId)).status).toBe("in_progress");
+  });
+
+  it("backs off after an attempt instead of re-checking CI on every tick", async () => {
+    const { app } = await candidate({}, {}, ciRun("failure"));
+
+    await reconcileTasks(app);
+    await reconcileTasks(app);
+
+    // Second tick lands well inside the 1-minute TTL — no second lookup.
+    expect(mockGetPullRequestByNumber).toHaveBeenCalledTimes(1);
+  });
+
+  // Hermes review, PR #768 — attemptAutoApprove's switch on
+  // ApproveOutcome's failure reasons originally omitted "no-worktree"
+  // entirely (no case, no default), so it fell through silently: no log,
+  // no named disposition, directly contradicting the function's own
+  // "every reason needs a named disposition" contract. Proves the task
+  // stays in "reviewing" (retried, not marked failed) and that the
+  // disposition is now actually logged.
+  it("backs off and logs on a 'no-worktree' promotion failure, instead of falling through silently", async () => {
+    const { app, taskId } = await candidate();
+    mockPromoteTaskToPR.mockResolvedValueOnce({
+      ok: false,
+      reason: "no-worktree",
+      detail: "Task has no worktree to promote",
+    });
+    const warnSpy = vi.spyOn(app.log, "warn");
+
+    expect((await tick(app, taskId)).status).toBe("reviewing");
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId, reason: "no-worktree" }),
+      "task reconcile: auto-approve attempt failed — retrying",
+    );
+  });
+
+  it("a 403 push (push-forbidden) warns once and skips straight to the slowest retry cadence (#2104)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { app, taskId } = await candidate();
+      mockPromoteTaskToPR.mockReset().mockResolvedValue({
+        ok: false,
+        reason: "push-forbidden",
+        detail: "GitHub refused the push (403)",
+      });
+      const warnSpy = vi.spyOn(app.log, "warn");
+
+      await reconcileTasks(app);
+      expect(mockPromoteTaskToPR).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId }),
+        expect.stringContaining("auto-approve push refused (403)"),
+      );
+      expect((await getTask(app, taskId)).status).toBe("reviewing");
+
+      // The ordinary ramp would retry after a minute or two; the ceiling is 30 minutes.
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      await reconcileTasks(app);
+      expect(mockPromoteTaskToPR).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(Date.now() + 25 * 60_000);
+      await reconcileTasks(app);
+      expect(mockPromoteTaskToPR).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#759 — does not attempt an auto-approve while the install-wide GitHub rate-limit budget is in effect", async () => {
+    const app = await openApp();
+    try {
+      await createAutoApproveCandidate(app);
+      recordGitHubRateLimit(Date.now() + 60_000);
+
+      await reconcileTasks(app);
+
+      expect(mockFetchRunsForHead).not.toHaveBeenCalled();
+    } finally {
+      resetGitHubRateLimitForTests();
+    }
+  });
+});
+
+describe("auto-approve dirty-tree streak (#3553)", () => {
+  // Three consecutive dirty-tree auto-approve refusals park the task; a later
+  // clean attempt clears the reason. The promote outcome is mocked — the
+  // streak, not git, is what this block checks.
+  beforeEach(() => {
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr());
+    mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+  });
+
+  async function ticks(app: TestApp, taskId: number, n = 1) {
+    for (let i = 0; i < n; i++) {
+      resetAutoApproveBackoff(taskId);
+      await reconcileTasks(app);
+    }
+  }
+
+  const reasonOf = async (app: TestApp, taskId: number) =>
+    (await getTask(app, taskId)).needsHumanReason;
+
+  const refuse = (reason: "dirty-tree" | "no-worktree") =>
+    mockPromoteTaskToPR.mockResolvedValueOnce({ ok: false, reason });
+
+  it("parks after three consecutive dirty-tree refusals and clears on a clean approve", async () => {
+    const app = await openApp();
+    const { taskId } = await createAutoApproveCandidate(app);
+    mockPromoteTaskToPR.mockResolvedValue({ ok: false, reason: "dirty-tree" });
+
+    await ticks(app, taskId, 2);
+    expect(await reasonOf(app, taskId)).toBeNull();
+    await ticks(app, taskId);
+
+    expect((await getTask(app, taskId)).status).toBe("reviewing");
+    expect(await reasonOf(app, taskId)).toBe("dirty-worktree");
+
+    promoteOk();
+    await ticks(app, taskId);
+
+    const row = await getTask(app, taskId);
+    expect(row.status).toBe("done");
+    expect(row.needsHumanReason).toBeNull();
+  });
+
+  it("does not count a refusal that never read the tree, and does not clobber another reason", async () => {
+    const app = await openApp();
+    const { taskId } = await createAutoApproveCandidate(app);
+    await setTask(app, taskId, { needsHumanReason: "cap" });
+    mockPromoteTaskToPR.mockResolvedValue({ ok: false, reason: "dirty-tree" });
+
+    await ticks(app, taskId, 3);
+
+    expect(await reasonOf(app, taskId)).toBe("cap");
+
+    const broken = (await createAutoApproveCandidate(app)).taskId;
+    refuse("dirty-tree");
+    await ticks(app, broken);
+    refuse("dirty-tree");
+    await ticks(app, broken);
+    refuse("no-worktree");
+    await ticks(app, broken);
+    mockPromoteTaskToPR.mockResolvedValue({ ok: false, reason: "dirty-tree" });
+    await ticks(app, broken, 2);
+    expect(await reasonOf(app, broken)).toBeNull();
+    await ticks(app, broken);
+    expect(await reasonOf(app, broken)).toBe("dirty-worktree");
   });
 });

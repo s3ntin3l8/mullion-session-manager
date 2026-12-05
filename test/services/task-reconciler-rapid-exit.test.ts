@@ -7,12 +7,11 @@ import {
   fakeInfo,
   mockChildProcessFactory,
   mockNodePtyFactory,
-  mockPr as prFixture,
   mockSessionInfo,
-  openApp,
   setTask,
   type TestApp,
 } from "../helpers/task-reconciler-harness.js";
+import { rebaseFixture } from "../helpers/task-rebase-fixture.js";
 
 const {
   mockResolveRepoRef,
@@ -67,8 +66,6 @@ vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks, resetMergeBackoff, autoReturnTask } =
   await import("../../src/services/task-reconciler.js");
-const { settleRapidRebaseExit, attemptAutoRebase } =
-  await import("../../src/services/task-auto-rebase.js");
 const { Session } = await import("../../src/services/pty-manager.js");
 const { LOCAL_HOST_ID } = await import("../../src/services/host-registry.js");
 const { resolveBackend } = await import("../../src/services/session-backend.js");
@@ -96,131 +93,20 @@ describe("a worker that exits within seconds", () => {
     await closeOpenApps();
   });
 
-  function mockPr(
-    headSha: string,
-    state: { mergeable: boolean | null; mergeableState: string } = {
-      mergeable: false,
-      mergeableState: "dirty",
-    },
-  ) {
-    mockGetPullRequestByNumber.mockResolvedValue(prFixture({ headSha, ...state }));
-  }
-
-  async function setupProject(name: string) {
-    mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
-    mockResolveGitHubToken.mockResolvedValue("tok");
-    mockResume.mockResolvedValue({
-      path: "/tmp/.mullion-worktrees/mullion-task-x",
-      branch: "mullion/task-x",
-    });
-    mockPr("sha-head");
-    const app = await openApp();
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name, cwd: "/tmp" },
-    });
-    const projectId = created.json().id as number;
-    await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${projectId}`,
-      payload: { autoApprove: true },
-    });
-    const session = addSession(app, projectId);
-    return { app, projectId, session };
-  }
-
-  const getTask = (app: TestApp, id: number) =>
-    app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
-  const addSession = (app: TestApp, projectId: number) =>
-    app.db
-      .insert(sessions)
-      .values({ projectId, command: "claude", cwd: "/tmp", status: "active" })
-      .returning()
-      .get();
+  const { mockPr, getTask, addSession, setupProject, rebaseTask, spawnsAs } = rebaseFixture({
+    repo: mockResolveRepoRef,
+    token: mockResolveGitHubToken,
+    getPr: mockGetPullRequestByNumber,
+    resume: mockResume,
+  });
   const reviewAgent = (app: TestApp, projectId: number, agent: string) =>
     app.db
       .update(projects)
       .set({ defaultReviewAgent: agent })
       .where(eq(projects.id, projectId))
       .run();
-  // createSessionRecord succeeds with the given (pre-inserted) session.
-  const spawnsAs = (create: { mockResolvedValue: (v: never) => unknown }, id: number) =>
-    create.mockResolvedValue({ ok: true, row: { id }, initialPromptApplied: true } as never);
   const liveSession = (app: TestApp, id: number | null) =>
     app.pty.getOrCreate({ id: String(id), command: "claude", cwd: "/tmp", cols: 80, rows: 24 });
-
-  // A done task whose PR conflicts and whose last rebase worker was spawned
-  // `spawnedAgoMs` ago, finishing `ranMs` after that.
-  async function rebaseTask(
-    name: string,
-    opts: {
-      ranMs: number;
-      attempts?: number;
-      aborted?: number;
-      outruns?: number;
-      headAtSpawn?: string | null;
-    },
-  ) {
-    const { app, projectId, session } = await setupProject(name);
-    const spawnedAt = new Date(Math.floor(Date.now() / 1000) * 1000 - 10 * 60_000);
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "conflicted",
-        status: "done",
-        claimedAt: new Date(),
-        completedAt: new Date(),
-        prNumber: 9,
-        prUrl: "https://github.com/o/r/pull/9",
-        mergeRequestedAt: new Date(),
-        branchName: "mullion/task-x",
-        agentCommand: "claude",
-        sessionId: session.id,
-        rebaseAttempts: opts.attempts ?? 1,
-        rebaseAbortedAttempts: opts.aborted ?? 0,
-        rebaseOutrunCount: opts.outruns ?? 0,
-        rebaseStartedAt: spawnedAt,
-        rebaseSpawnHeadSha: opts.headAtSpawn === undefined ? "sha-head" : opts.headAtSpawn,
-      })
-      .returning()
-      .all();
-    const finishedAt = spawnedAt.getTime() + opts.ranMs;
-    mockSessionInfo(app, { lastTurnEndedAt: finishedAt, workFinishedAt: finishedAt });
-    return { app, task };
-  }
-
-  it("does not spend a rebase attempt, then respawns after the backoff", async () => {
-    const { app, task } = await rebaseTask("p-rapid-rebase", { ranMs: 3_000 });
-    const create = vi.spyOn(lifecycle, "createSessionRecord");
-    const warn = vi.spyOn(app.log, "warn");
-
-    await reconcileTasks(app);
-
-    let row = getTask(app, task.id);
-    expect(row.rebaseAttempts).toBe(0);
-    expect(row.rebaseAbortedAttempts).toBe(1);
-    expect(row.rebaseSpawnHeadSha).toBeNull();
-    expect(row.rapidExitRetryAfter!.getTime()).toBeGreaterThan(Date.now() + 9 * 60_000);
-    expect(create).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ taskId: task.id, sessionId: row.sessionId, elapsedSeconds: 3 }),
-      expect.stringContaining("exited within seconds"),
-    );
-
-    await setTask(app, task.id, { rapidExitRetryAfter: new Date(Date.now() - 1000) });
-    resetMergeBackoff(task.id);
-    const respawned = addSession(app, task.projectId);
-    spawnsAs(create, respawned.id);
-    await reconcileTasks(app);
-
-    row = getTask(app, task.id);
-    expect(create).toHaveBeenCalledTimes(1);
-    expect(row.rebaseAttempts).toBe(1);
-    expect(row.rebaseSpawnHeadSha).toBe("sha-head");
-    expect(row.rapidExitRetryAfter).toBeNull();
-  });
 
   it("spawns no reviewer during the backoff, and one once the backoff ends", async () => {
     const { app, task } = await rebaseTask("p-rapid-no-reviewer", { ranMs: 3_000 });
@@ -250,36 +136,6 @@ describe("a worker that exits within seconds", () => {
     await setTask(app, task.id, { rapidExitRetryAfter: new Date(Date.now() - 1000) });
     await reconcileTasks(app); // past the backoff the held reviewer is eligible again
     expect(create).toHaveBeenCalled();
-  });
-
-  it("spawns nothing on a sweep inside the backoff, and retries the rebase once it ends", async () => {
-    const { app, task } = await rebaseTask("p-rapid-backoff-sweep", { ranMs: 3_000 });
-    // A configured review agent must not be spawned in the backoff either.
-    reviewAgent(app, task.projectId, "claude");
-    const create = vi.spyOn(lifecycle, "createSessionRecord");
-
-    await reconcileTasks(app); // aborts the rapid-exit rebase, starts the backoff
-    expect(getTask(app, task.id).rebaseAbortedAttempts).toBe(1);
-
-    resetMergeBackoff(task.id);
-    await reconcileTasks(app); // a sweep inside the backoff
-    let row = getTask(app, task.id);
-    expect(create).not.toHaveBeenCalled();
-    expect(row.rebaseAttempts).toBe(0);
-    expect(row.rebaseAbortedAttempts).toBe(1);
-    expect(row.rapidExitRetryAfter).not.toBeNull();
-    expect(row.reviewSessionId).toBeNull();
-
-    await setTask(app, task.id, { rapidExitRetryAfter: new Date(Date.now() - 1000) });
-    resetMergeBackoff(task.id);
-    const respawned = addSession(app, task.projectId);
-    spawnsAs(create, respawned.id);
-    await reconcileTasks(app); // the backoff is over: the rebase is retried
-    row = getTask(app, task.id);
-    expect(create).toHaveBeenCalledTimes(1);
-    expect(row.rebaseAttempts).toBe(1);
-    expect(row.sessionId).toBe(respawned.id);
-    expect(row.rapidExitRetryAfter).toBeNull();
   });
 
   it.each(["finished", "api_error"] as const)(
@@ -370,100 +226,9 @@ describe("a worker that exits within seconds", () => {
     },
   );
 
-  it("still counts a normal rebase session", async () => {
-    const { app, task } = await rebaseTask("p-normal-rebase", { ranMs: 5 * 60_000 });
-    await reconcileTasks(app);
-    const row = getTask(app, task.id);
-    expect(row.rebaseAttempts).toBe(1);
-    expect(row.rebaseAbortedAttempts).toBe(0);
-    expect(row.rebaseSpawnHeadSha).toBeNull();
-  });
-
-  it("counts a quick rebase that moved the PR head", async () => {
-    const { app, task } = await rebaseTask("p-quick-rebase", {
-      ranMs: 3_000,
-      headAtSpawn: "sha-before",
-    });
-    await reconcileTasks(app);
-    const row = getTask(app, task.id);
-    expect(row.rebaseAttempts).toBe(1);
-    expect(row.rebaseAbortedAttempts).toBe(0);
-  });
-
-  it("fails open when the PR head cannot be read", async () => {
-    const { app, task } = await rebaseTask("p-unreadable-head", { ranMs: 3_000 });
-    mockGetPullRequestByNumber.mockRejectedValue(new Error("github down"));
-    await reconcileTasks(app);
-    const row = getTask(app, task.id);
-    expect(row.rebaseAttempts).toBe(1);
-    expect(row.rebaseAbortedAttempts).toBe(0);
-  });
-
-  it("stops refunding at the third aborted attempt, so the normal give-up applies", async () => {
-    const { app, task } = await rebaseTask("p-capped-rebase", {
-      ranMs: 3_000,
-      attempts: 1,
-      aborted: 2,
-    });
-    const create = vi.spyOn(lifecycle, "createSessionRecord");
-    await reconcileTasks(app);
-    const row = getTask(app, task.id);
-    expect(row.rebaseAbortedAttempts).toBe(3);
-    expect(row.rebaseAttempts).toBe(2);
-    expect(row.mergeError).toContain("gave up after 2 attempt(s)");
-    expect(create).not.toHaveBeenCalled();
-  });
-
   // The worker ran for minutes and pushed (PR head moved off the spawn head).
   describe("a rebase that landed a head main then outran", () => {
     const pushed = { ranMs: 5 * 60_000, headAtSpawn: "sha-before" };
-
-    it("refunds the attempt when GitHub reports the pushed head mergeable", async () => {
-      const { app, task } = await rebaseTask("p-outrun-refund", pushed);
-      mockPr("sha-after", { mergeable: true, mergeableState: "clean" });
-      await reconcileTasks(app);
-      const row = getTask(app, task.id);
-      expect(row.rebaseAttempts).toBe(0);
-      expect(row.rebaseOutrunCount).toBe(1);
-      expect(row.rebaseSpawnHeadSha).toBeNull();
-    });
-
-    it("does not refund a head that is still conflicting", async () => {
-      const { app, task } = await rebaseTask("p-outrun-dirty", pushed);
-      mockPr("sha-after");
-      await reconcileTasks(app);
-      const row = getTask(app, task.id);
-      expect(row.rebaseAttempts).toBe(1);
-      expect(row.rebaseOutrunCount).toBe(0);
-    });
-
-    it("stops refunding after the fifth outrun", async () => {
-      const { app, task } = await rebaseTask("p-outrun-cap", { ...pushed, outruns: 5 });
-      mockPr("sha-after", { mergeable: true, mergeableState: "clean" });
-      await reconcileTasks(app);
-      const row = getTask(app, task.id);
-      expect(row.rebaseAttempts).toBe(1);
-      expect(row.rebaseOutrunCount).toBe(5);
-    });
-
-    it("does not refund while GitHub is still computing, then refunds on a clean later tick", async () => {
-      const { app, task } = await rebaseTask("p-outrun-null", pushed);
-      mockPr("sha-after", { mergeable: null, mergeableState: "unknown" });
-      await reconcileTasks(app);
-      let row = getTask(app, task.id);
-      expect(row.rebaseAttempts).toBe(1);
-      expect(row.rebaseOutrunCount).toBe(0);
-      // Undetermined: the attempt marker survives so a later tick judges it.
-      expect(row.rebaseSpawnHeadSha).toBe("sha-before");
-
-      resetMergeBackoff(task.id);
-      mockPr("sha-after", { mergeable: true, mergeableState: "clean" });
-      await reconcileTasks(app);
-      row = getTask(app, task.id);
-      expect(row.rebaseAttempts).toBe(0);
-      expect(row.rebaseOutrunCount).toBe(1);
-      expect(row.rebaseSpawnHeadSha).toBeNull();
-    });
 
     it("refunds a reviewing task's finished attempt at the auto-approve tick", async () => {
       const { app, task } = await rebaseTask("p-outrun-reviewing", pushed);
@@ -518,15 +283,6 @@ describe("a worker that exits within seconds", () => {
       expect(row.rebaseOutrunCount).toBe(1);
       expect(row.rebaseSpawnHeadSha).toBeNull();
     });
-
-    it("keeps the attempt marker when the PR cannot be read", async () => {
-      const { app, task } = await rebaseTask("p-outrun-unreadable", pushed);
-      mockGetPullRequestByNumber.mockRejectedValue(new Error("github down"));
-      await reconcileTasks(app);
-      const row = getTask(app, task.id);
-      expect(row.rebaseAttempts).toBe(1);
-      expect(row.rebaseSpawnHeadSha).toBe("sha-before");
-    });
   });
 
   // A reviewing task with an approved review whose PR conflicted, and whose
@@ -560,6 +316,26 @@ describe("a worker that exits within seconds", () => {
     return { app, session, task };
   }
 
+  // Not a rapid exit: the CI lookup on the auto-approve path fails BEFORE a
+  // rebase worker's exit is judged, so the task just waits for a later tick.
+  // It shares reviewingRebase() with the rapid-exit settle tests below.
+  describe("a reviewing rebase worker whose auto-approve CI lookup fails", () => {
+    it("waits to retry a reviewing task whose CI lookup fails", async () => {
+      const { app, task } = await reviewingRebase("p-ci-lookup-fails", "ci lookup", new Date());
+      mockSessionInfo(app, { workFinishedAt: null });
+      mockGetPullRequestByNumber.mockRejectedValue(new Error("github down"));
+      const warn = vi.spyOn(app.log, "warn");
+
+      await reconcileTasks(app);
+
+      expect(getTask(app, task.id).status).toBe("reviewing");
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: task.id }),
+        "task reconcile: auto-approve CI lookup failed — waiting to retry",
+      );
+    });
+  });
+
   it("settles a reviewing task's rapid rebase exit through auto-approve", async () => {
     const spawnedAt = new Date(Math.floor(Date.now() / 1000) * 1000 - 10 * 60_000);
     const { app, task } = await reviewingRebase(
@@ -568,10 +344,7 @@ describe("a worker that exits within seconds", () => {
       spawnedAt,
     );
     const finishedAt = spawnedAt.getTime() + 3_000;
-    const toInfo = vi.fn(() =>
-      fakeInfo({ lastTurnEndedAt: finishedAt, workFinishedAt: finishedAt }),
-    );
-    vi.spyOn(app.pty, "get").mockReturnValue({ toInfo } as never);
+    mockSessionInfo(app, { lastTurnEndedAt: finishedAt, workFinishedAt: finishedAt });
     const create = vi.spyOn(lifecycle, "createSessionRecord");
 
     await reconcileTasks(app);
@@ -698,204 +471,6 @@ describe("a worker that exits within seconds", () => {
     const row = getTask(app, task.id);
     expect(row.status).toBe("reviewing");
     expect(row.suggestionsRapidExits).toBe(0);
-  });
-
-  it("judges a null-workFinishedAt api_error rebase worker as a rapid exit", async () => {
-    const { app, task } = await rebaseTask("p-rapid-rebase-api-error", { ranMs: 3_000 });
-    const errorAt = task.rebaseStartedAt!.getTime() + 3_000;
-    mockSessionInfo(app, {
-      errorState: "api_error",
-      errorDetail: "overloaded",
-      errorAt,
-      lastTurnEndedAt: null,
-      workFinishedAt: null,
-    });
-
-    await reconcileTasks(app);
-
-    const row = getTask(app, task.id);
-    expect(row.rebaseAttempts).toBe(0);
-    expect(row.rebaseAbortedAttempts).toBe(1);
-    expect(row.rebaseStartedAt).toBeNull();
-    expect(row.rapidExitRetryAfter).not.toBeNull();
-  });
-
-  it("does not terminate or count a live rebase worker whose mid-loop turn ended within the window", async () => {
-    const { app, task } = await rebaseTask("p-rebase-mid-loop-turn", { ranMs: 3_000 });
-    mockSessionInfo(app, {
-      // A machine-woken turn end: lastTurnEndedAt moves, workFinishedAt does not.
-      lastTurnEndedAt: task.rebaseStartedAt!.getTime() + 3_000,
-      workFinishedAt: null,
-      errorAt: null,
-    });
-
-    await reconcileTasks(app);
-
-    const row = getTask(app, task.id);
-    expect(row.rebaseAbortedAttempts).toBe(0);
-    expect(row.rebaseAttempts).toBe(1);
-    expect(row.rebaseStartedAt).not.toBeNull();
-    expect(row.rapidExitRetryAfter).toBeNull();
-  });
-
-  it("does not count a live rebase worker with a stale non-api_error errorAt as a rapid exit", async () => {
-    const { app, task } = await rebaseTask("p-rebase-recovered-error", { ranMs: 3_000 });
-    mockSessionInfo(app, {
-      // Production nulls errorAt together with errorState, so a bare
-      // "idle + errorAt" never exists. A live worker with a non-null errorAt
-      // and no api_error is a tool failure it is still working through.
-      errorState: "tool_failure",
-      errorAt: task.rebaseStartedAt!.getTime() + 2_000,
-      activity: "working",
-      lastTurnEndedAt: null,
-      workFinishedAt: null,
-    });
-
-    await reconcileTasks(app);
-
-    expect(getTask(app, task.id).rebaseAbortedAttempts).toBe(0);
-  });
-
-  it.each([
-    ["lastTurnEndedAt", (t: number) => ({ lastTurnEndedAt: t, workFinishedAt: null })],
-    [
-      "errorAt",
-      (t: number) => ({
-        errorState: "api_error",
-        errorDetail: "overloaded",
-        errorAt: t,
-        lastTurnEndedAt: null,
-        workFinishedAt: null,
-      }),
-    ],
-  ])(
-    "judges a killed rebase worker whose only end signal is %s as a rapid exit",
-    async (_signal, signal) => {
-      const { app, task } = await rebaseTask(`p-rapid-gone-${_signal}`, { ranMs: 3_000 });
-      app.db
-        .update(sessions)
-        .set({ status: "killed" })
-        .where(eq(sessions.id, task.sessionId!))
-        .run();
-      mockSessionInfo(app, signal(task.rebaseStartedAt!.getTime() + 3_000));
-
-      await reconcileTasks(app);
-
-      const row = getTask(app, task.id);
-      expect(row.rebaseAbortedAttempts).toBe(1);
-      expect(row.rebaseAttempts).toBe(0);
-      expect(row.rebaseStartedAt).toBeNull();
-      expect(row.rapidExitRetryAfter).not.toBeNull();
-    },
-  );
-
-  describe("an aborted rebase worker whose terminate failed or was skipped", () => {
-    // A reviewing task with a carried approval is the only shape where
-    // findRebaseBlocker consults the (dead) worker's session at all.
-    async function abortedThenRetried(name: string, opts: { sessionStatus: "active" | "exited" }) {
-      const { app, task } = await rebaseTask(name, { ranMs: 3_000 });
-      vi.spyOn(app.pty, "get").mockRestore();
-      vi.spyOn(Session.prototype, "spawn").mockResolvedValue();
-      const worker = liveSession(app, task.sessionId);
-      const endedAt = task.rebaseStartedAt!.getTime() + 3_000;
-      // The api_error death: workFinishedAt stays null, so a session left in
-      // the map reads as a suggestions round still in flight.
-      vi.spyOn(worker, "toInfo").mockReturnValue(
-        fakeInfo({ errorState: "api_error", errorDetail: "overloaded", errorAt: endedAt }) as never,
-      );
-      app.db
-        .update(sessions)
-        .set({ status: opts.sessionStatus })
-        .where(eq(sessions.id, task.sessionId!))
-        .run();
-      await setTask(app, task.id, {
-        status: "reviewing",
-        completedAt: null,
-        mergeRequestedAt: null,
-        reviewingAt: new Date(Date.now() - 3_600_000),
-        worktreePath: "/tmp/.mullion-worktrees/mullion-task-x",
-        approvalCarriedAt: new Date(),
-      });
-      const create = vi.spyOn(lifecycle, "createSessionRecord");
-      const t0 = Math.floor(Date.now() / 1000) * 1000;
-      const now = vi.spyOn(Date, "now").mockReturnValue(t0);
-      return { app, task, create, now, t0 };
-    }
-
-    async function expectRetryAtBackoff(ctx: Awaited<ReturnType<typeof abortedThenRetried>>) {
-      const { app, task, create, now, t0 } = ctx;
-      const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
-      // The sweep's judgement of the rapid-exit worker, then the retry attempt.
-      await settleRapidRebaseExit(app, getTask(app, task.id), project);
-      expect(getTask(app, task.id).rebaseAbortedAttempts).toBe(1);
-      // The dead session is still in the map (terminate failed or was skipped).
-      expect(app.pty.get(String(task.sessionId))).toBeDefined();
-      expect(create).not.toHaveBeenCalled();
-
-      const respawned = addSession(app, task.projectId);
-      spawnsAs(create, respawned.id);
-      // Just past the backoff, far inside the 30 min suggestions-round hold.
-      now.mockReturnValue(t0 + RAPID_EXIT_BACKOFF_MS + 1000);
-      await attemptAutoRebase(app, getTask(app, task.id), project, "main");
-      const row = getTask(app, task.id);
-      expect(create).toHaveBeenCalledTimes(1);
-      expect(row.sessionId).toBe(respawned.id);
-      expect(row.rebaseAttempts).toBe(1);
-      expect(row.mergeError ?? "").not.toContain("suggestions round is in flight");
-    }
-
-    it("retries at the backoff when the terminate throws", async () => {
-      const ctx = await abortedThenRetried("p-abort-terminate-throws", { sessionStatus: "active" });
-      // A transient failure: the sweep's best-effort stop throws once, and the
-      // retry's own stop of the old worker then succeeds.
-      vi.spyOn(ctx.app.pty, "terminate").mockRejectedValueOnce(new Error("scope busy"));
-      await expectRetryAtBackoff(ctx);
-    });
-
-    it("keeps the old worker, records the stop failure and retries on a later tick while the terminate keeps throwing", async () => {
-      const ctx = await abortedThenRetried("p-abort-terminate-always", { sessionStatus: "active" });
-      const { app, task, create, now, t0 } = ctx;
-      const terminate = vi.spyOn(app.pty, "terminate").mockRejectedValue(new Error("scope busy"));
-      const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
-      await settleRapidRebaseExit(app, getTask(app, task.id), project);
-      expect(getTask(app, task.id).rebaseAbortedAttempts).toBe(1);
-
-      const respawned = addSession(app, task.projectId);
-      spawnsAs(create, respawned.id);
-      now.mockReturnValue(t0 + RAPID_EXIT_BACKOFF_MS + 1000);
-      // Past the backoff the retry still cannot stop the old worker: it spawns
-      // nothing and records the stop failure, leaving the stop for a later tick.
-      await attemptAutoRebase(app, getTask(app, task.id), project, "main");
-      expect(create).not.toHaveBeenCalled();
-      // The catch path itself produced the message, not another blocker.
-      expect(getTask(app, task.id).mergeError ?? "").toContain("could not be stopped");
-      expect(getTask(app, task.id).rebaseAttempts).toBe(0);
-
-      // The scope recovers: the next tick stops the old worker and respawns.
-      terminate.mockResolvedValue(undefined as never);
-      await attemptAutoRebase(app, getTask(app, task.id), project, "main");
-      expect(create).toHaveBeenCalledTimes(1);
-      expect(getTask(app, task.id).sessionId).toBe(respawned.id);
-    });
-
-    it("retries at the backoff when the session was not active, so the terminate was skipped", async () => {
-      const ctx = await abortedThenRetried("p-abort-not-active", { sessionStatus: "exited" });
-      const terminate = vi.spyOn(ctx.app.pty, "terminate");
-      await expectRetryAtBackoff(ctx);
-      expect(terminate).not.toHaveBeenCalledWith(String(ctx.task.sessionId));
-    });
-  });
-
-  it("sets no backoff hold when the rapid-exit abort exhausts the attempts", async () => {
-    const { app, task } = await rebaseTask("p-exhausted-no-hold", {
-      ranMs: 3_000,
-      attempts: 1,
-      aborted: 2,
-    });
-    await reconcileTasks(app);
-    const row = getTask(app, task.id);
-    expect(row.rebaseAbortedAttempts).toBe(3);
-    expect(row.rapidExitRetryAfter).toBeNull();
   });
 
   it("starts no Hermes run during the rapid-exit backoff, and one once it ends", async () => {
