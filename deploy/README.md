@@ -863,8 +863,10 @@ small wrapper app around a **private copy** of node and runs that
   **grant Full Disk Access again** (remove the old "Mullion Server" entry and
   add the bundle anew). The in-app update refuses to run while the wrapper is
   stale (`npm ci` would build the new release's native modules for a different
-  node than the one the job runs), and says so. A re-install with an unchanged
-  node leaves the wrapper untouched, and the grant with it.
+  node than the one the job runs), or missing, or no longer passes
+  `codesign --verify` (the restart would leave no running server), and says so.
+  A re-install with an unchanged node leaves an intact wrapper untouched, and
+  the grant with it; a damaged one is rebuilt by the same `build`.
 - **Checking it:** `scripts/macos-app-wrapper.sh check` (`--json` for the
   machine-readable form the tray uses) reports whether the bundle exists, its
   signature verifies, the job runs it, and whether node changed since it was

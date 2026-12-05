@@ -18,9 +18,9 @@ import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { createHash } from "node:crypto";
 import { buildFakeRelease } from "../helpers/fake-release.js";
 import { pinnedPath } from "../helpers/pinned-path.js";
+import { sha256File as sha256, writeCodesignShim } from "../helpers/macos-app-wrapper-shims.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -229,6 +229,7 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
         '#!/usr/bin/env bash\nif [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi\n',
       );
       writeShim(binDir, "launchctl", "#!/usr/bin/env bash\nexit 0\n");
+      writeCodesignShim(binDir);
       // npm logs its calls, so "before npm ci" is something the test can see.
       writeShim(
         binDir,
@@ -237,8 +238,9 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
       );
     }
 
-    // A wrapper bundle as macos-app-wrapper.sh lays it out, recording the
-    // given SHA-256 as the hash of the node it was built from.
+    // A signed wrapper bundle as macos-app-wrapper.sh lays it out, recording
+    // the given SHA-256 as the hash of the node it was built from. The
+    // signature is the codesign shim's: the executable's hash.
     function stubWrapper(recordedSha: string): string {
       const app = path.join(mullionHome, "Mullion Server.app");
       fs.mkdirSync(path.join(app, "Contents", "MacOS"), { recursive: true });
@@ -249,12 +251,40 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
         path.join(app, "Contents", "Info.plist"),
         `<plist version="1.0">\n<dict>\n  <key>MullionNodeSource</key>\n  <dict>\n    <key>path</key>\n    <string>${path.join(binDir, "node")}</string>\n    <key>sha256</key>\n    <string>${recordedSha}</string>\n  </dict>\n</dict>\n</plist>\n`,
       );
+      fs.mkdirSync(path.join(app, "Contents", "_CodeSignature"));
+      fs.writeFileSync(
+        path.join(app, "Contents", "_CodeSignature", "CodeResources"),
+        `${sha256(exe)}\n`,
+      );
       return exe;
     }
 
-    function sha256(file: string): string {
-      return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-    }
+    it("fails early when an active install's wrapper is missing", async () => {
+      // The restart would bring the job back on a MULLION_NODE_BIN that does
+      // not exist. The updater runs the install's real node here, the way
+      // `mullion-host update` hands it over, so only install.json says the
+      // wrapper is in use.
+      darwinShims();
+      fs.writeFileSync(
+        path.join(mullionHome, "install.json"),
+        JSON.stringify({ role: "primary", macosAppWrapper: { state: "active" } }, null, 2) + "\n",
+      );
+      const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
+
+      await expect(
+        runScript({
+          version: "9.9.9",
+          assetUrl: `file://${tarballPath}`,
+          checksumUrl: `file://${checksumPath}`,
+          unitName: "com.mullion.primary",
+        }),
+      ).rejects.toThrow();
+
+      expect(readStatus().error).toContain(
+        "the Mullion Server wrapper is missing or its signature does not verify",
+      );
+      expect(fs.existsSync(path.join(binDir, "npm.log"))).toBe(false);
+    });
 
     it("fails early with the refresh/re-grant message when the wrapper's node is stale", async () => {
       darwinShims();

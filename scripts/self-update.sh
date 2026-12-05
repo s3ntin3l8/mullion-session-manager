@@ -257,10 +257,16 @@ if is_darwin && [ -x "$RUNNING_SCRIPTS_DIR/macos-app-wrapper.sh" ]; then
     *.app/Contents/MacOS/*) WRAPPER_IN_USE=true ;;
     *) case "$WRAPPER_CHECK" in *'"state":"active"'*) WRAPPER_IN_USE=true ;; *) WRAPPER_IN_USE=false ;; esac ;;
   esac
-  if [ "$WRAPPER_IN_USE" = true ]; then
+  # A missing or unsigned wrapper stops the update too: the restart below
+  # would bring the job back on a MULLION_NODE_BIN that cannot run, leaving
+  # the host without a server. Only a check that answered counts.
+  if [ "$WRAPPER_IN_USE" = true ] && [ -n "$WRAPPER_CHECK" ]; then
+    # shellcheck disable=SC2016  # the backticks are literal: they quote a command in the message
     case "$WRAPPER_CHECK" in
+      *'"exists":false'* | *'"signatureValid":false'*)
+        fail 'the Mullion Server wrapper is missing or its signature does not verify; run `scripts/macos-app-wrapper.sh build`, restart the job, and grant Full Disk Access again'
+        ;;
       *'"stale":true'*)
-        # shellcheck disable=SC2016  # the backticks are literal: they quote a command in the message
         fail 'node changed since the Mullion Server wrapper was built; run `scripts/macos-app-wrapper.sh build`, restart the job, and grant Full Disk Access again'
         ;;
     esac

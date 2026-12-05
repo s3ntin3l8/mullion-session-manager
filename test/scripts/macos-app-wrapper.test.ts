@@ -125,7 +125,9 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
       });
       expect(stderr).toContain("grant");
       // The staging dir is gone.
-      expect(fs.readdirSync(home).filter((name) => name.startsWith("."))).toEqual([]);
+      expect(
+        fs.readdirSync(home).filter((name) => name.startsWith(".mullion-server-app.")),
+      ).toEqual([]);
     });
 
     it("leaves an up-to-date bundle untouched, and rebuilds a stale one", async () => {
@@ -140,6 +142,17 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
       expect(rebuilt.stderr).toContain("must be granted again");
       expect(readCodesignLog(binDir)).toHaveLength(4);
       expect(sha256File(path.join(home, WRAPPER_EXE))).toBe(sha256File(cellarNode));
+    });
+
+    it("repairs a bundle whose executable no longer matches its signature", async () => {
+      await run(["build", "--home", home]);
+      fs.appendFileSync(path.join(home, WRAPPER_EXE), "tampered\n");
+      expect(await check()).toMatchObject({ signatureValid: false });
+
+      const { stdout, stderr } = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(stdout)).toMatchObject({ rebuilt: true });
+      expect(stderr).toContain("was damaged and has been rebuilt");
+      expect(await check()).toMatchObject({ exists: true, signatureValid: true, stale: false });
     });
 
     it("keeps an active install.json's node fields in step with a rebuild", async () => {
@@ -169,7 +182,9 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
         run(["build", "--home", home], { CODESIGN_TEST_FAIL: "1" }),
       ).rejects.toMatchObject({ stderr: expect.stringContaining("could not sign") });
       expect(sha256File(path.join(home, WRAPPER_EXE))).toBe(before);
-      expect(fs.readdirSync(home).filter((name) => name.startsWith("."))).toEqual([]);
+      expect(
+        fs.readdirSync(home).filter((name) => name.startsWith(".mullion-server-app.")),
+      ).toEqual([]);
     });
 
     it("refuses before copying anything when there is no codesign", async () => {
