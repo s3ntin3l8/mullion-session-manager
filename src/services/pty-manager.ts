@@ -3620,6 +3620,19 @@ export class PtyManager {
     return session;
   }
 
+  /** The one implementation behind every pure per-id delegation below
+   * (markEventsSeen, emitHookEvent, markHooksProven, areHooksProven,
+   * setCodexTranscriptPath, reportedCodexRateLimitTurnId,
+   * setReportedCodexRateLimitTurnId, resolveGate, resolvePromote,
+   * acceptDevServerPort, dismissDevServerPort, acknowledgeAttention): runs
+   * `fn` against the tracked session, or returns `fallback` for an id this
+   * process isn't tracking — the "unknown id is quietly ignored" posture
+   * every per-id lookup in this class shares (#2403). */
+  private withSession<T>(id: string, fallback: T, fn: (session: Session) => T): T {
+    const session = this.sessions.get(id);
+    return session ? fn(session) : fallback;
+  }
+
   get(id: string): Session | undefined {
     return this.sessions.get(id);
   }
@@ -3736,7 +3749,7 @@ export class PtyManager {
    * as every other per-id lookup in this class (e.g. get()). Returns
    * whether the cursor actually advanced (see Session.markEventsSeen). */
   markEventsSeen(id: string, seq: number): boolean {
-    return this.sessions.get(id)?.markEventsSeen(seq) ?? false;
+    return this.withSession(id, false, (s) => s.markEventsSeen(seq));
   }
 
   /** Routes one validated hook message (src/plugins/hooks.ts) to the session
@@ -3758,7 +3771,7 @@ export class PtyManager {
     now?: number,
     options?: { provesHookPipeline?: boolean },
   ): void {
-    this.sessions.get(id)?.emitHookEvent(message, now, options);
+    this.withSession(id, undefined, (s) => s.emitHookEvent(message, now, options));
   }
 
   /** Follow-up to #275 (gap #1) — see Session.markHooksProven's doc comment
@@ -3766,7 +3779,7 @@ export class PtyManager {
    * going through emitHookEvent above. Same "unknown id is quietly ignored"
    * posture as every other per-id lookup in this class. */
   markHooksProven(id: string): void {
-    this.sessions.get(id)?.markHooksProven();
+    this.withSession(id, undefined, (s) => s.markHooksProven());
   }
 
   /**
@@ -3774,13 +3787,13 @@ export class PtyManager {
    * message. See Session.areHooksProven's own doc comment.
    */
   areHooksProven(id: string): boolean {
-    return this.sessions.get(id)?.areHooksProven() ?? false;
+    return this.withSession(id, false, (s) => s.areHooksProven());
   }
 
   /** Issue #1734 — see Session.setCodexTranscriptPath's doc comment. Same
    * "unknown id is quietly ignored" posture as emitHookEvent above. */
   setCodexTranscriptPath(id: string, path: string): void {
-    this.sessions.get(id)?.setCodexTranscriptPath(path);
+    this.withSession(id, undefined, (s) => s.setCodexTranscriptPath(path));
   }
 
   /**
@@ -3807,12 +3820,12 @@ export class PtyManager {
    * already reported, so the sweep reports each failed turn exactly once.
    */
   reportedCodexRateLimitTurnId(id: string): string | null {
-    return this.sessions.get(id)?.getReportedCodexRateLimitTurnId() ?? null;
+    return this.withSession(id, null, (s) => s.getReportedCodexRateLimitTurnId());
   }
 
   /** Issue #1734 — see reportedCodexRateLimitTurnId. */
   setReportedCodexRateLimitTurnId(id: string, turnId: string | null): void {
-    this.sessions.get(id)?.setReportedCodexRateLimitTurnId(turnId);
+    this.withSession(id, undefined, (s) => s.setReportedCodexRateLimitTurnId(turnId));
   }
 
   /** Issue #178 — see Session.resolveGate's doc comment. A no-op (never
@@ -3830,13 +3843,13 @@ export class PtyManager {
     decision: "approved" | "denied" | "lapsed",
     reason?: string,
   ): void {
-    this.sessions.get(id)?.resolveGate(gateId, decision, reason);
+    this.withSession(id, undefined, (s) => s.resolveGate(gateId, decision, reason));
   }
 
   /** Issue #271 — see Session.resolvePromote's doc comment. Same "unknown id
    * is quietly ignored" posture as resolveGate above. */
   resolvePromote(id: string, decision: "accepted" | "declined"): void {
-    this.sessions.get(id)?.resolvePromote(decision);
+    this.withSession(id, undefined, (s) => s.resolvePromote(decision));
   }
 
   /**
@@ -3870,13 +3883,13 @@ export class PtyManager {
    * "unknown id is quietly ignored" posture as resolveGate/resolvePromote
    * above (returns false, the route's own 409). */
   acceptDevServerPort(id: string, port: string): boolean {
-    return this.sessions.get(id)?.acceptDevServerPort(port) ?? false;
+    return this.withSession(id, false, (s) => s.acceptDevServerPort(port));
   }
 
   /** Issue #404 — see Session.dismissDevServerPort's doc comment. Same
    * "unknown id is quietly ignored" posture as acceptDevServerPort above. */
   dismissDevServerPort(id: string, port: string): boolean {
-    return this.sessions.get(id)?.dismissDevServerPort(port) ?? false;
+    return this.withSession(id, false, (s) => s.dismissDevServerPort(port));
   }
 
   /** Issue #1430 — see Session.acknowledgeAttention's (and, underneath it,
@@ -3896,7 +3909,7 @@ export class PtyManager {
    * route reports, since there's nothing more specific to tell the caller
    * either way. */
   acknowledgeAttention(id: string): boolean {
-    return this.sessions.get(id)?.acknowledgeAttention() ?? false;
+    return this.withSession(id, false, (s) => s.acknowledgeAttention());
   }
 
   /**

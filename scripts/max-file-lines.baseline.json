@@ -55,6 +55,6 @@
     "src/plugins/control-socket.ts": 360,
     "src/routes/projects.ts": 953,
     "src/routes/tasks.ts": 1173,
-    "src/services/pty-manager.ts": 1998
+    "src/services/pty-manager.ts": 1600
   }
 }
