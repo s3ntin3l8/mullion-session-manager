@@ -51,6 +51,28 @@ vi.mock("@xterm/addon-search", () => mockSearchAddonFactory());
 
 setupTerminalPaneTestLifecycle();
 
+// Mounts a pane on an already-open fake socket and waits for the open.
+async function mountOpen(extra?: Parameters<typeof renderPane>[0]) {
+  stubFakeWebSocket(true);
+  const view = renderPane(extra);
+  await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+  return { ...view, pane: view.container.firstElementChild as HTMLElement };
+}
+
+// Drops OS files (and, optionally, their DataTransferItems) onto the pane.
+const dropFiles = (pane: HTMLElement, files: File[], items?: unknown[]) =>
+  fireEvent.drop(pane, { dataTransfer: { types: ["Files"], files, ...(items && { items }) } });
+const entry = (isDirectory: boolean, f: File) => ({
+  kind: "file",
+  getAsFile: () => f,
+  webkitGetAsEntry: () => ({ isDirectory }),
+});
+// Every upload resolves to `<dir><its own name>`.
+const uploadByName = (dir: string) =>
+  vi.mocked(api.uploadSessionFile).mockImplementation(async (_id, _blob, name) => ({
+    path: `${dir}${name}`,
+  }));
+
 describe("TerminalPane image paste/upload (issue #68)", () => {
   // Simulates the Cmd+V chord attachKeyConflictHandler listens for, by
   // invoking whatever callback the (mocked) term.attachCustomKeyEventHandler
@@ -75,7 +97,6 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   }
 
   it("uploads a clipboard image and injects its path instead of pasting text", async () => {
-    stubFakeWebSocket(true);
     const blob = new Blob(["fake"], { type: "image/png" });
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -88,8 +109,7 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
     });
     vi.mocked(api.uploadSessionFile).mockResolvedValue({ path: "/cwd/.mullion-uploads/x.png" });
 
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     triggerPasteChord();
 
@@ -101,7 +121,6 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("falls back to a text paste when the clipboard has no image entry", async () => {
-    stubFakeWebSocket(true);
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: {
@@ -110,8 +129,7 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
       },
     });
 
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     triggerPasteChord();
 
@@ -120,14 +138,12 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("falls back to a text paste when navigator.clipboard.read is unavailable", async () => {
-    stubFakeWebSocket(true);
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { readText: vi.fn().mockResolvedValue("plain text") },
     });
 
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     triggerPasteChord();
 
@@ -136,11 +152,9 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("uploads a file selected via the attach-image button and injects its path", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockResolvedValue({ path: "/cwd/.mullion-uploads/y.jpg" });
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { container } = await mountOpen();
 
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(["fake"], "photo.png", { type: "image/png" });
@@ -153,20 +167,17 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("uploads files of any type dropped onto the pane", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockResolvedValue({
       path: "/cwd/.mullion-uploads/d/notes.txt",
     });
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
-    const pane = container.firstElementChild as HTMLElement;
+    const { pane } = await mountOpen();
 
     fireEvent.dragEnter(pane, { dataTransfer: { types: ["Files"], files: [] } });
     expect(screen.getByText("Drop files to attach")).toBeInTheDocument();
 
     const text = new File(["x"], "notes.txt", { type: "text/plain" });
-    fireEvent.drop(pane, { dataTransfer: { types: ["Files"], files: [text] } });
+    dropFiles(pane, [text]);
     await waitFor(() => expect(api.uploadSessionFile).toHaveBeenCalledWith(1, text, "notes.txt"));
     expect(screen.queryByText("Drop files to attach")).not.toBeInTheDocument();
   });
@@ -190,14 +201,11 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
     });
 
     it("types the path relative to the session's directory, backslash-escaped when it needs it", async () => {
-      stubFakeWebSocket(true);
-      const { container } = renderPane();
-      await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+      const { pane } = await mountOpen();
       useDashboardStore.setState({
         projects: [makeProject({ id: 7, cwd: "/work/app" })],
         sessions: [makeStoreSession({ id: 1, projectId: 7, cwd: "/work/app/packages/ui" })],
       });
-      const pane = container.firstElementChild as HTMLElement;
       fireEvent.dragEnter(pane, { dataTransfer: dt(payload()) });
       expect(screen.getByText("Drop to insert path")).toBeInTheDocument();
       fireEvent.drop(pane, { dataTransfer: dt(payload()) });
@@ -207,49 +215,39 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
     });
 
     it("resolves to the same file in a worktree session's own checkout", async () => {
-      stubFakeWebSocket(true);
-      const { container } = renderPane();
-      await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+      const { pane } = await mountOpen();
       useDashboardStore.setState({
         projects: [makeProject({ id: 7, cwd: "/work/app" })],
         sessions: [
           makeStoreSession({ id: 1, projectId: 7, cwd: "/work/app/.mullion-worktrees/feat" }),
         ],
       });
-      fireEvent.drop(container.firstElementChild as HTMLElement, {
+      fireEvent.drop(pane, {
         dataTransfer: dt(payload({ path: "src/a.ts" })),
       });
       expect(getLatestTermInstance().paste).toHaveBeenCalledWith("src/a.ts ");
     });
 
     it("types an absolute path for a file from another project", async () => {
-      stubFakeWebSocket(true);
-      const { container } = renderPane();
-      await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+      const { pane } = await mountOpen();
       useDashboardStore.setState({
         projects: [makeProject({ id: 8, cwd: "/work/other" })],
         sessions: [makeStoreSession({ id: 1, projectId: 8, cwd: "/work/other" })],
       });
-      fireEvent.drop(container.firstElementChild as HTMLElement, {
+      fireEvent.drop(pane, {
         dataTransfer: dt(payload({ path: "src/a.ts" })),
       });
       expect(getLatestTermInstance().paste).toHaveBeenCalledWith("/work/app/src/a.ts ");
     });
 
     it("ignores a malformed payload and does nothing where input affordances are off", async () => {
-      stubFakeWebSocket(true);
-      const { container } = renderPane();
-      await waitFor(() => expect(fakeSocket.readyState).toBe(1));
-      const pane = container.firstElementChild as HTMLElement;
+      const { pane } = await mountOpen();
       fireEvent.drop(pane, { dataTransfer: dt("not json") });
       expect(getLatestTermInstance().paste).not.toHaveBeenCalled();
     });
 
     it("is inert on a pane without input affordances (a dock monitor)", async () => {
-      stubFakeWebSocket(true);
-      const { container } = renderPane({ inputAffordances: false });
-      await waitFor(() => expect(fakeSocket.readyState).toBe(1));
-      const pane = container.firstElementChild as HTMLElement;
+      const { pane } = await mountOpen({ inputAffordances: false });
       fireEvent.dragEnter(pane, { dataTransfer: dt(payload()) });
       expect(screen.queryByText("Drop to insert path")).not.toBeInTheDocument();
       fireEvent.drop(pane, { dataTransfer: dt(payload()) });
@@ -258,18 +256,12 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("uploads every file of a multi-file drop and pastes the paths together in drop order", async () => {
-    stubFakeWebSocket(true);
-    vi.mocked(api.uploadSessionFile).mockImplementation(async (_id, _blob, name) => ({
-      path: `/cwd/.mullion-uploads/u/${name}`,
-    }));
+    uploadByName("/cwd/.mullion-uploads/u/");
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen();
     const img = new File(["i"], "a.png", { type: "image/png" });
     const pdf = new File(["p"], "b.pdf", { type: "application/pdf" });
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: { types: ["Files"], files: [img, pdf] },
-    });
+    dropFiles(pane, [img, pdf]);
 
     await waitFor(() => {
       expect(getLatestTermInstance().paste).toHaveBeenCalledWith(
@@ -280,19 +272,15 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("still pastes the paths that uploaded when another file in the drop fails", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockImplementation(async (_id, _blob, name) => {
       if (name === "bad.bin") throw new Error("too large");
       return { path: `/cwd/.mullion-uploads/u/${name}` };
     });
 
-    const { container, getByText } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane, getByText } = await mountOpen();
     const bad = new File(["x"], "bad.bin", { type: "" });
     const good = new File(["y"], "good.txt", { type: "text/plain" });
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: { types: ["Files"], files: [bad, good] },
-    });
+    dropFiles(pane, [bad, good]);
 
     await waitFor(() => {
       expect(getLatestTermInstance().paste).toHaveBeenCalledWith(
@@ -303,16 +291,12 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("backslash-escapes a pasted path whose cwd contains a space", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockResolvedValue({
       path: "/my proj/.mullion-uploads/u/a.txt",
     });
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: { types: ["Files"], files: [new File(["x"], "a.txt", { type: "text/plain" })] },
-    });
+    const { pane } = await mountOpen();
+    dropFiles(pane, [new File(["x"], "a.txt", { type: "text/plain" })]);
 
     await waitFor(() => {
       expect(getLatestTermInstance().paste).toHaveBeenCalledWith(
@@ -322,18 +306,14 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("retries once as a generic file when the image content check fails", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockReset();
     vi.mocked(api.uploadSessionFile)
       .mockRejectedValueOnce(new ApiError("mismatch", 400, "UPLOAD_IMAGE_MISMATCH"))
       .mockResolvedValueOnce({ path: "/cwd/.mullion-uploads/u/fake.png" });
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen();
     const fake = new File(["not a png"], "fake.png", { type: "image/png" });
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: { types: ["Files"], files: [fake] },
-    });
+    dropFiles(pane, [fake]);
 
     await waitFor(() => {
       expect(getLatestTermInstance().paste).toHaveBeenCalledWith(
@@ -347,46 +327,31 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("does not retry a second time when the generic retry also fails", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockReset();
     vi.mocked(api.uploadSessionFile)
       .mockRejectedValueOnce(new ApiError("mismatch", 400, "UPLOAD_IMAGE_MISMATCH"))
       .mockRejectedValueOnce(new Error("boom"));
 
-    const { container, getByText } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: {
-        types: ["Files"],
-        files: [new File(["x"], "fake.png", { type: "image/png" })],
-      },
-    });
+    const { pane, getByText } = await mountOpen();
+    dropFiles(pane, [new File(["x"], "fake.png", { type: "image/png" })]);
 
     await waitFor(() => expect(getByText("Upload failed")).toBeTruthy());
     expect(api.uploadSessionFile).toHaveBeenCalledTimes(2);
   });
 
   it("explains an outdated remote agent instead of a bare upload failure", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockReset();
     vi.mocked(api.uploadSessionFile).mockRejectedValue(
       new ApiError("agent too old — update it", 502, "UPLOAD_AGENT_OUTDATED"),
     );
 
-    const { container, getByText } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: {
-        types: ["Files"],
-        files: [new File(["x"], "a.pdf", { type: "application/pdf" })],
-      },
-    });
+    const { pane, getByText } = await mountOpen();
+    dropFiles(pane, [new File(["x"], "a.pdf", { type: "application/pdf" })]);
 
     await waitFor(() => expect(getByText("agent too old — update it")).toBeTruthy());
   });
 
   it("uploads at most 3 files at a time", async () => {
-    stubFakeWebSocket(true);
     let inFlight = 0;
     let peak = 0;
     vi.mocked(api.uploadSessionFile).mockImplementation(async (_id, _blob, name) => {
@@ -397,12 +362,9 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
       return { path: `/p/${name}` };
     });
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen();
     const files = Array.from({ length: 7 }, (_, i) => new File(["x"], `f${i}.txt`));
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: { types: ["Files"], files },
-    });
+    dropFiles(pane, files);
 
     await waitFor(() => expect(api.uploadSessionFile).toHaveBeenCalledTimes(7));
     await waitFor(() => expect(getLatestTermInstance().paste).toHaveBeenCalled());
@@ -410,24 +372,19 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("skips zero-size untyped entries when the browser has no webkitGetAsEntry", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockResolvedValue({ path: "/cwd/.mullion-uploads/u/f.txt" });
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen();
     const folder = new File([], "folder", { type: "" });
     const file = new File(["y"], "f.txt", { type: "text/plain" });
     const item = (f: File) => ({ kind: "file", getAsFile: () => f });
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: { types: ["Files"], files: [folder, file], items: [item(folder), item(file)] },
-    });
+    dropFiles(pane, [folder, file], [item(folder), item(file)]);
 
     await waitFor(() => expect(api.uploadSessionFile).toHaveBeenCalledTimes(1));
     expect(api.uploadSessionFile).toHaveBeenCalledWith(1, file, "f.txt");
   });
 
   it("keeps the uploading indicator on until every overlapping batch has settled, then reports a failure from any", async () => {
-    stubFakeWebSocket(true);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const gates: Array<(ok: boolean) => void> = [];
     vi.mocked(api.uploadSessionFile).mockImplementation(
@@ -437,13 +394,8 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
         }),
     );
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
-    const pane = container.firstElementChild as HTMLElement;
-    const drop = (name: string) =>
-      fireEvent.drop(pane, {
-        dataTransfer: { types: ["Files"], files: [new File(["x"], name)] },
-      });
+    const { pane } = await mountOpen();
+    const drop = (name: string) => dropFiles(pane, [new File(["x"], name)]);
 
     drop("one.txt");
     drop("two.txt");
@@ -462,72 +414,51 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("uploads only the first 20 files of a larger drop and says so", async () => {
-    stubFakeWebSocket(true);
-    vi.mocked(api.uploadSessionFile).mockImplementation(async (_id, _blob, name) => ({
-      path: `/p/${name}`,
-    }));
+    uploadByName("/p/");
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen();
     const files = Array.from({ length: 25 }, (_, i) => new File(["x"], `f${i}.txt`));
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: { types: ["Files"], files },
-    });
+    dropFiles(pane, files);
 
     await waitFor(() => expect(api.uploadSessionFile).toHaveBeenCalledTimes(20));
     expect(screen.getByText("5 file(s) over the per-drop limit skipped")).toBeInTheDocument();
   });
 
   it("stops adding files once a drop would exceed the total byte cap", async () => {
-    stubFakeWebSocket(true);
-    vi.mocked(api.uploadSessionFile).mockImplementation(async (_id, _blob, name) => ({
-      path: `/p/${name}`,
-    }));
+    uploadByName("/p/");
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen();
     const big = (name: string) => {
       const f = new File(["x"], name);
       Object.defineProperty(f, "size", { value: 25 * 1024 * 1024 });
       return f;
     };
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: {
-        types: ["Files"],
-        files: ["a", "b", "c", "d", "e"].map((n) => big(`${n}.bin`)),
-      },
-    });
+    dropFiles(
+      pane,
+      ["a", "b", "c", "d", "e"].map((n) => big(`${n}.bin`)),
+    );
 
     await waitFor(() => expect(api.uploadSessionFile).toHaveBeenCalledTimes(4));
     expect(screen.getByText("1 file(s) over the per-drop limit skipped")).toBeInTheDocument();
   });
 
   it("skips only the file that busts the byte budget and keeps filling it", async () => {
-    stubFakeWebSocket(true);
-    vi.mocked(api.uploadSessionFile).mockImplementation(async (_id, _blob, name) => ({
-      path: `/p/${name}`,
-    }));
+    uploadByName("/p/");
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen();
     const sized = (name: string, mb: number) => {
       const f = new File(["x"], name);
       Object.defineProperty(f, "size", { value: mb * 1024 * 1024 });
       return f;
     };
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: {
-        types: ["Files"],
-        files: [
-          sized("a.bin", 25),
-          sized("b.bin", 25),
-          sized("c.bin", 25),
-          sized("d.bin", 20),
-          sized("e.bin", 25),
-          sized("f.bin", 2),
-        ],
-      },
-    });
+    dropFiles(pane, [
+      sized("a.bin", 25),
+      sized("b.bin", 25),
+      sized("c.bin", 25),
+      sized("d.bin", 20),
+      sized("e.bin", 25),
+      sized("f.bin", 2),
+    ]);
 
     await waitFor(() => expect(api.uploadSessionFile).toHaveBeenCalledTimes(5));
     const names = vi.mocked(api.uploadSessionFile).mock.calls.map((c) => c[2]);
@@ -536,27 +467,14 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("skips a file over the per-file server limit up front and folds every skip into one notice", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockResolvedValue({ path: "/p/ok.txt" });
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen();
     const huge = new File(["x"], "huge.bin");
     Object.defineProperty(huge, "size", { value: 30 * 1024 * 1024 });
     const ok = new File(["y"], "ok.txt", { type: "text/plain" });
-    const entry = (isDirectory: boolean, f: File) => ({
-      kind: "file",
-      getAsFile: () => f,
-      webkitGetAsEntry: () => ({ isDirectory }),
-    });
     const dir = new File([], "folder");
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: {
-        types: ["Files"],
-        files: [dir, huge, ok],
-        items: [entry(true, dir), entry(false, huge), entry(false, ok)],
-      },
-    });
+    dropFiles(pane, [dir, huge, ok], [entry(true, dir), entry(false, huge), entry(false, ok)]);
 
     await waitFor(() => expect(api.uploadSessionFile).toHaveBeenCalledTimes(1));
     expect(api.uploadSessionFile).toHaveBeenCalledWith(1, ok, "ok.txt");
@@ -566,41 +484,24 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("reports skipped folders in a notice", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockResolvedValue({ path: "/p/f.txt" });
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen();
     const dir = new File([], "folder");
     const file = new File(["y"], "f.txt", { type: "text/plain" });
-    const entry = (isDirectory: boolean, f: File) => ({
-      kind: "file",
-      getAsFile: () => f,
-      webkitGetAsEntry: () => ({ isDirectory }),
-    });
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: {
-        types: ["Files"],
-        files: [dir, file],
-        items: [entry(true, dir), entry(false, file)],
-      },
-    });
+    dropFiles(pane, [dir, file], [entry(true, dir), entry(false, file)]);
 
     expect(await screen.findByText("1 folder(s)/empty file(s) skipped")).toBeInTheDocument();
   });
 
   it("clears the uploading indicator when building a request throws synchronously", async () => {
-    stubFakeWebSocket(true);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.mocked(api.uploadSessionFile).mockImplementation(() => {
       throw new URIError("URI malformed");
     });
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: { types: ["Files"], files: [new File(["x"], "bad.txt")] },
-    });
+    const { pane } = await mountOpen();
+    dropFiles(pane, [new File(["x"], "bad.txt")]);
 
     expect(await screen.findByText("Upload failed")).toBeInTheDocument();
     expect(screen.queryByText("Uploading…")).not.toBeInTheDocument();
@@ -608,61 +509,40 @@ describe("TerminalPane image paste/upload (issue #68)", () => {
   });
 
   it("skips dropped directories", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockResolvedValue({ path: "/cwd/.mullion-uploads/u/f.txt" });
 
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen();
     const dir = new File([], "folder", { type: "" });
     const file = new File(["y"], "f.txt", { type: "text/plain" });
-    const entry = (isDirectory: boolean, f: File) => ({
-      kind: "file",
-      getAsFile: () => f,
-      webkitGetAsEntry: () => ({ isDirectory }),
-    });
     // A string item (e.g. text/uri-list) sits first and must not shift indexes.
     const str = { kind: "string", getAsFile: () => null };
-    fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: {
-        types: ["Files"],
-        files: [dir, file],
-        items: [str, entry(true, dir), entry(false, file)],
-      },
-    });
+    dropFiles(pane, [dir, file], [str, entry(true, dir), entry(false, file)]);
 
     await waitFor(() => expect(api.uploadSessionFile).toHaveBeenCalledTimes(1));
     expect(api.uploadSessionFile).toHaveBeenCalledWith(1, file, "f.txt");
   });
 
   it("swallows file drops (no navigation) but never uploads when inputAffordances is false", async () => {
-    stubFakeWebSocket(true);
-    const { container } = renderPane({ inputAffordances: false });
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { pane } = await mountOpen({ inputAffordances: false });
     const img = new File(["fake"], "photo.png", { type: "image/png" });
-    const notPrevented = fireEvent.drop(container.firstElementChild as HTMLElement, {
-      dataTransfer: { types: ["Files"], files: [img] },
-    });
+    const notPrevented = dropFiles(pane, [img]);
     expect(notPrevented).toBe(false);
     expect(api.uploadSessionFile).not.toHaveBeenCalled();
     expect(screen.queryByText("Drop files to attach")).not.toBeInTheDocument();
   });
 
   it("ignores non-file drags", async () => {
-    stubFakeWebSocket(true);
-    const { container } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
-    fireEvent.dragEnter(container.firstElementChild as HTMLElement, {
+    const { pane } = await mountOpen();
+    fireEvent.dragEnter(pane, {
       dataTransfer: { types: ["text/plain"], files: [] },
     });
     expect(screen.queryByText("Drop files to attach")).not.toBeInTheDocument();
   });
 
   it("shows an error toast when the upload fails", async () => {
-    stubFakeWebSocket(true);
     vi.mocked(api.uploadSessionFile).mockRejectedValue(new Error("network error"));
 
-    const { container, getByText } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { container, getByText } = await mountOpen();
 
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(["fake"], "photo.png", { type: "image/png" });

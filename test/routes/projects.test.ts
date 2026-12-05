@@ -6,6 +6,9 @@ import { plainNodePtyMock } from "../helpers/mock-pty.js";
 import {
   GIT_INIT_FAIL_MARKER,
   mockProjectsSpawn,
+  patchProject,
+  postProject,
+  tmpDir,
   useProjectsDb,
 } from "../helpers/projects-routes.js";
 import { buildTestApp } from "../helpers/app.js";
@@ -34,15 +37,10 @@ describe("projects route", () => {
     // which doesn't fail this request itself but corrupts later assertions
     // in this file that batch git-status/dev-server-detect across every
     // project row still in the DB. Matches this file's own dominant
-    // `fs.mkdtempSync(path.join(os.tmpdir(), ...))` pattern used everywhere
-    // else here.
-    const homeCwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-home-"));
+    // `tmpDir(...)` pattern used everywhere else here.
+    const homeCwd = tmpDir("projects-home-");
 
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { createDir: true, allowDuplicate: true, name: "home", cwd: homeCwd },
-    });
+    const created = await postProject(app, { createDir: true, name: "home", cwd: homeCwd });
     expect(created.statusCode).toBe(201);
     expect(created.json()).toMatchObject({ name: "home", cwd: homeCwd });
 
@@ -55,63 +53,41 @@ describe("projects route", () => {
     // Not a git repo — see the "currentBranch" describe block below for the
     // git-repo case.
     expect(listed.json()[0].currentBranch).toBeNull();
-
-    fs.rmSync(homeCwd, { recursive: true, force: true });
   });
 
   // Issue #1723 / roadmap 8.9 — the placement opt-in. "pinned" is the
   // default, so nothing changes until a user asks for "auto".
   it("defaults a new project to the pinned placement mode", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-placement-"));
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { createDir: true, allowDuplicate: true, name: "pinned-project", cwd },
-    });
+    const cwd = tmpDir("projects-placement-");
+    const created = await postProject(app, { createDir: true, name: "pinned-project", cwd });
     expect(created.statusCode).toBe(201);
     expect(created.json().placement).toBe("pinned");
 
     const listed = await app.inject({ method: "GET", url: "/api/projects" });
     expect(listed.json()[0].placement).toBe("pinned");
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("opts a project into automatic placement on create, and back out of it on PATCH", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-placement-"));
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        createDir: true,
-        allowDuplicate: true,
-        name: "auto-project",
-        cwd,
-        placement: "auto",
-      },
+    const cwd = tmpDir("projects-placement-");
+    const created = await postProject(app, {
+      createDir: true,
+      name: "auto-project",
+      cwd,
+      placement: "auto",
     });
     expect(created.statusCode).toBe(201);
     expect(created.json().placement).toBe("auto");
 
     const { id } = created.json();
-    const patched = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: { placement: "pinned" },
-    });
+    const patched = await patchProject(app, id, { placement: "pinned" });
     expect(patched.statusCode).toBe(200);
     expect(patched.json().placement).toBe("pinned");
 
-    const optedIn = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: { placement: "auto" },
-    });
+    const optedIn = await patchProject(app, id, { placement: "auto" });
     expect(optedIn.statusCode).toBe(200);
     expect(optedIn.json().placement).toBe("auto");
-
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   // Issue #1724 / roadmap 8.10 — the per-host cwd map. It is what makes a
@@ -119,7 +95,7 @@ describe("projects route", () => {
   // directory, and this says where the project is on each host.
   it("round-trips the per-host cwd map, and clears it with null", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-hostcwds-"));
+    const cwd = tmpDir("projects-hostcwds-");
     // A REAL host: the map's keys must name hosts we know about, so the
     // test registers one rather than inventing an id.
     const host = await seedHostResponse(app, {
@@ -129,17 +105,12 @@ describe("projects route", () => {
     });
     const hostId = host.json().id as string;
 
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "mapped-project",
-        cwd,
-        placement: "auto",
-        hostCwds: { [hostId]: "/srv/repo" },
-      },
+    const created = await postProject(app, {
+      createDir: true,
+      name: "mapped-project",
+      cwd,
+      placement: "auto",
+      hostCwds: { [hostId]: "/srv/repo" },
     });
     expect(created.statusCode).toBe(201);
     // The API speaks the shape it accepts: an object, not the column's
@@ -154,89 +125,57 @@ describe("projects route", () => {
       [hostId]: "/srv/repo",
     });
 
-    const patched = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: { hostCwds: { [hostId]: "/opt/repo" } },
-    });
+    const patched = await patchProject(app, id, { hostCwds: { [hostId]: "/opt/repo" } });
     expect(patched.statusCode).toBe(200);
     expect(patched.json().hostCwds).toEqual({ [hostId]: "/opt/repo" });
 
     // null clears the map: the project lives on its own host and nowhere
     // else, which is what an absent map means.
-    const cleared = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: { hostCwds: null },
-    });
+    const cleared = await patchProject(app, id, { hostCwds: null });
     expect(cleared.statusCode).toBe(200);
     expect(cleared.json().hostCwds).toEqual({});
-
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("round-trips a per-project gitIdentity and clears it with null", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-git-identity-"));
+    const cwd = tmpDir("projects-git-identity-");
     const identity = { name: "Ada Lovelace", email: "ada@example.com" };
 
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "ident-project",
-        cwd,
-        gitIdentity: identity,
-      },
+    const created = await postProject(app, {
+      createDir: true,
+      name: "ident-project",
+      cwd,
+      gitIdentity: identity,
     });
     expect(created.statusCode).toBe(201);
     expect(created.json().gitIdentity).toEqual(identity);
     const id = created.json().id;
 
-    const half = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: { gitIdentity: { name: "only a name" } },
-    });
+    const half = await patchProject(app, id, { gitIdentity: { name: "only a name" } });
     expect(half.statusCode).toBe(400);
 
-    const changed = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: { gitIdentity: { name: "Grace", email: "grace@example.com" } },
+    const changed = await patchProject(app, id, {
+      gitIdentity: { name: "Grace", email: "grace@example.com" },
     });
     expect(changed.json().gitIdentity).toEqual({ name: "Grace", email: "grace@example.com" });
 
-    const cleared = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: { gitIdentity: null },
-    });
+    const cleared = await patchProject(app, id, { gitIdentity: null });
     expect(cleared.json().gitIdentity).toBeNull();
-
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   // Issue #2241 — placement steering flags.
   it("round-trips placementConstraints, reads back defaults, and clears them with null", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-constraints-"));
+    const cwd = tmpDir("projects-constraints-");
 
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "steered-project",
-        cwd,
-        placementConstraints: {
-          platform: ["darwin"],
-          allowBurst: true,
-          capabilities: ["xcode"],
-        },
+    const created = await postProject(app, {
+      createDir: true,
+      name: "steered-project",
+      cwd,
+      placementConstraints: {
+        platform: ["darwin"],
+        allowBurst: true,
+        capabilities: ["xcode"],
       },
     });
     expect(created.statusCode).toBe(201);
@@ -255,10 +194,8 @@ describe("projects route", () => {
     });
 
     // A partial object fills the defaults.
-    const patched = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: { placementConstraints: { platform: ["linux", "win32"], allowBurst: false } },
+    const patched = await patchProject(app, id, {
+      placementConstraints: { platform: ["linux", "win32"], allowBurst: false },
     });
     expect(patched.statusCode).toBe(200);
     expect(patched.json().placementConstraints).toEqual({
@@ -268,50 +205,34 @@ describe("projects route", () => {
     });
 
     // Capabilities alone are a real flag, and an unknown one is rejected.
-    const capsOnly = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: {
-        placementConstraints: {
-          platform: [],
-          allowBurst: false,
-          capabilities: ["android-emulator"],
-        },
+    const capsOnly = await patchProject(app, id, {
+      placementConstraints: {
+        platform: [],
+        allowBurst: false,
+        capabilities: ["android-emulator"],
       },
     });
     expect(capsOnly.statusCode).toBe(200);
     expect(capsOnly.json().placementConstraints.capabilities).toEqual(["android-emulator"]);
-    const bad = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: { placementConstraints: { platform: [], allowBurst: false, capabilities: ["gpu"] } },
+    const bad = await patchProject(app, id, {
+      placementConstraints: { platform: [], allowBurst: false, capabilities: ["gpu"] },
     });
     expect(bad.statusCode).toBe(400);
 
     // null (and default-valued flags) clear them: no flags, the column's default.
-    const cleared = await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${id}`,
-      payload: { placementConstraints: null },
-    });
+    const cleared = await patchProject(app, id, { placementConstraints: null });
     expect(cleared.statusCode).toBe(200);
     expect(cleared.json().placementConstraints).toEqual({
       platform: [],
       allowBurst: false,
       capabilities: [],
     });
-
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("rejects placementConstraints with an unknown or repeated platform, or a non-boolean allowBurst", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-constraints-"));
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "steer-bad", cwd },
-    });
+    const cwd = tmpDir("projects-constraints-");
+    const created = await postProject(app, { createDir: true, name: "steer-bad", cwd });
     const { id } = created.json();
     for (const bad of [
       { platform: ["freebsd"] },
@@ -319,14 +240,9 @@ describe("projects route", () => {
       { platform: [], allowBurst: "yes" },
       { platform: ["darwin"] },
     ]) {
-      const res = await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${id}`,
-        payload: { placementConstraints: bad },
-      });
+      const res = await patchProject(app, id, { placementConstraints: bad });
       expect(res.statusCode).toBe(400);
     }
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("rejects a hostCwds path that is not absolute", async () => {
@@ -334,20 +250,14 @@ describe("projects route", () => {
     // relative one would resolve against whatever the agent's cwd
     // happened to be.
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-hostcwds-"));
-    const rejected = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "relative-map",
-        cwd,
-        hostCwds: { "remote-a": "relative/path" },
-      },
+    const cwd = tmpDir("projects-hostcwds-");
+    const rejected = await postProject(app, {
+      createDir: true,
+      name: "relative-map",
+      cwd,
+      hostCwds: { "remote-a": "relative/path" },
     });
     expect(rejected.statusCode).toBe(400);
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("rejects a hostCwds key that names no known host", async () => {
@@ -355,105 +265,65 @@ describe("projects route", () => {
     // names would never become a placement candidate, so the map would
     // look like it had done nothing.
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-hostcwds-"));
-    const rejected = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "typo-map",
-        cwd,
-        hostCwds: { "remtoe-a": "/srv/repo" },
-      },
+    const cwd = tmpDir("projects-hostcwds-");
+    const rejected = await postProject(app, {
+      createDir: true,
+      name: "typo-map",
+      cwd,
+      hostCwds: { "remtoe-a": "/srv/repo" },
     });
     expect(rejected.statusCode).toBe(400);
     expect(rejected.json().message).toMatch(/unknown host/i);
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("rejects a hostCwds key that names a host still waiting for its agent", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-hostcwds-"));
+    const cwd = tmpDir("projects-hostcwds-");
     const host = await seedHostResponse(app, { name: "pending-box" });
     expect(host.statusCode).toBe(201);
-    const rejected = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "pending-map",
-        cwd,
-        hostCwds: { [host.json().id]: "/srv/repo" },
-      },
+    const rejected = await postProject(app, {
+      createDir: true,
+      name: "pending-map",
+      cwd,
+      hostCwds: { [host.json().id]: "/srv/repo" },
     });
     expect(rejected.statusCode).toBe(400);
     expect(rejected.json().message).toMatch(/has no machine identity — re-pair it/i);
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("rejects a hostCwds value that is not a path", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-hostcwds-"));
+    const cwd = tmpDir("projects-hostcwds-");
     // An object cannot be coerced into a path (Fastify coerces a NUMBER to
     // a string, so the value has to be a shape no coercion can rescue).
-    const rejected = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "bad-map",
-        cwd,
-        hostCwds: { "remote-a": { nested: "not a path" } },
-      },
+    const rejected = await postProject(app, {
+      createDir: true,
+      name: "bad-map",
+      cwd,
+      hostCwds: { "remote-a": { nested: "not a path" } },
     });
     expect(rejected.statusCode).toBe(400);
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("rejects an unknown placement mode", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-placement-"));
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        createDir: true,
-        allowDuplicate: true,
-        name: "bad-placement",
-        cwd,
-        placement: "whatever",
-      },
+    const cwd = tmpDir("projects-placement-");
+    const res = await postProject(app, {
+      createDir: true,
+      name: "bad-placement",
+      cwd,
+      placement: "whatever",
     });
     expect(res.statusCode).toBe(400);
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   it("lists projects in case-insensitive alphabetical order", async () => {
     const app = await buildTestApp();
 
-    await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { createDir: true, allowDuplicate: true, name: "zeta", cwd: "/tmp/z" },
-    });
-    await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { createDir: true, allowDuplicate: true, name: "Alpha", cwd: "/tmp/a" },
-    });
-    await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { createDir: true, allowDuplicate: true, name: "beta", cwd: "/tmp/b" },
-    });
-    await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { createDir: true, allowDuplicate: true, name: "Gamma", cwd: "/tmp/g" },
-    });
+    await postProject(app, { createDir: true, name: "zeta", cwd: "/tmp/z" });
+    await postProject(app, { createDir: true, name: "Alpha", cwd: "/tmp/a" });
+    await postProject(app, { createDir: true, name: "beta", cwd: "/tmp/b" });
+    await postProject(app, { createDir: true, name: "Gamma", cwd: "/tmp/g" });
 
     const listed = await app.inject({ method: "GET", url: "/api/projects" });
     expect(listed.statusCode).toBe(200);
@@ -466,10 +336,9 @@ describe("projects route", () => {
 
   it("expands a leading ~ in cwd before validating, on create", async () => {
     const app = await buildTestApp();
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "tilde", cwd: "~/definitely-not-here/my-project" },
+    const created = await postProject(app, {
+      name: "tilde",
+      cwd: "~/definitely-not-here/my-project",
     });
     // Proves expandHome() still runs before directory validation, with zero
     // filesystem side effects — the error message carries the *expanded*
@@ -484,14 +353,10 @@ describe("projects route", () => {
 
   it("only creates the directory when createDir is set, on create", async () => {
     const app = await buildTestApp();
-    const cwd = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mkdir-create-")), "project");
+    const cwd = path.join(tmpDir("mkdir-create-"), "project");
     expect(fs.existsSync(cwd)).toBe(false);
 
-    const withoutFlag = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "mkdir-test", cwd },
-    });
+    const withoutFlag = await postProject(app, { name: "mkdir-test", cwd });
     expect(withoutFlag.statusCode).toBe(400);
     expect(withoutFlag.json().code).toBe("PROJECT_DIR_MISSING");
     expect(fs.existsSync(cwd)).toBe(false);
@@ -499,11 +364,7 @@ describe("projects route", () => {
     const listedAfterReject = await app.inject({ method: "GET", url: "/api/projects" });
     expect(listedAfterReject.json().some((p: { cwd: string }) => p.cwd === cwd)).toBe(false);
 
-    const withFlag = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "mkdir-test", cwd, createDir: true },
-    });
+    const withFlag = await postProject(app, { name: "mkdir-test", cwd, createDir: true });
     expect(withFlag.statusCode).toBe(201);
     expect(withFlag.json()).toMatchObject({ dirCreated: true, gitInitialized: false });
     expect(fs.existsSync(cwd)).toBe(true);
@@ -511,37 +372,25 @@ describe("projects route", () => {
 
   it("400s when the path exists as a file, on create", async () => {
     const app = await buildTestApp();
-    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "mkdir-fail-create-"));
+    const parent = tmpDir("mkdir-fail-create-");
     const cwd = path.join(parent, "project");
     fs.writeFileSync(cwd, "i am a file, not a directory", "utf-8");
 
-    const withoutFlag = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "mkdir-fail", cwd },
-    });
+    const withoutFlag = await postProject(app, { name: "mkdir-fail", cwd });
     expect(withoutFlag.statusCode).toBe(400);
     expect(withoutFlag.json().code).toBe("PROJECT_PATH_NOT_A_DIRECTORY");
 
-    const withFlag = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "mkdir-fail", cwd, createDir: true },
-    });
+    const withFlag = await postProject(app, { name: "mkdir-fail", cwd, createDir: true });
     expect(withFlag.statusCode).toBe(400);
     expect(withFlag.json().code).toBe("PROJECT_PATH_NOT_A_DIRECTORY");
   });
 
   it("400s with PROJECT_PARENT_MISSING (not PROJECT_DIR_MISSING) when the parent is also missing, even with createDir — the leaf-only guarantee", async () => {
     const app = await buildTestApp();
-    const base = fs.mkdtempSync(path.join(os.tmpdir(), "leaf-only-"));
+    const base = tmpDir("leaf-only-");
     const cwd = path.join(base, "a", "b");
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "leaf-only", cwd, createDir: true },
-    });
+    const res = await postProject(app, { name: "leaf-only", cwd, createDir: true });
     expect(res.statusCode).toBe(400);
     expect(res.json().code).toBe("PROJECT_PARENT_MISSING");
     // Only the leaf may ever be created — never an ancestor tree.
@@ -550,29 +399,21 @@ describe("projects route", () => {
 
   it("createDir against an already-existing directory is idempotent (dirCreated: false), on create", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "mkdir-existing-"));
+    const cwd = tmpDir("mkdir-existing-");
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "mkdir-existing", cwd, createDir: true },
-    });
+    const res = await postProject(app, { name: "mkdir-existing", cwd, createDir: true });
     expect(res.statusCode).toBe(201);
     expect(res.json().dirCreated).toBe(false);
   });
 
   it("400s PROJECT_PATH_IS_SYMLINK for a dangling symlink even with createDir, and never creates a directory at the symlink's target", async () => {
     const app = await buildTestApp();
-    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "dangling-symlink-"));
+    const parent = tmpDir("dangling-symlink-");
     const cwd = path.join(parent, "project");
     const target = path.join(parent, "nonexistent-target");
     fs.symlinkSync(target, cwd, "dir");
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "dangling", cwd, createDir: true },
-    });
+    const res = await postProject(app, { name: "dangling", cwd, createDir: true });
     expect(res.statusCode).toBe(400);
     expect(res.json().code).toBe("PROJECT_PATH_IS_SYMLINK");
     expect(fs.existsSync(target)).toBe(false);
@@ -587,16 +428,11 @@ describe("projects route", () => {
     });
     const hostId = host.json().id as string;
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        name: "remote-createdir",
-        cwd: "/remote/path",
-        hostId,
-        createDir: true,
-      },
+    const res = await postProject(app, {
+      name: "remote-createdir",
+      cwd: "/remote/path",
+      hostId,
+      createDir: true,
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().code).toBe("PROJECT_DIR_REMOTE_UNSUPPORTED");
@@ -604,18 +440,13 @@ describe("projects route", () => {
 
   it("gitInit runs git init only on a freshly-created directory, on create", async () => {
     const app = await buildTestApp();
-    const cwd = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "git-init-")), "project");
+    const cwd = path.join(tmpDir("git-init-"), "project");
 
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        name: "git-init-fresh",
-        cwd,
-        createDir: true,
-        gitInit: true,
-      },
+    const created = await postProject(app, {
+      name: "git-init-fresh",
+      cwd,
+      createDir: true,
+      gitInit: true,
     });
     expect(created.statusCode).toBe(201);
     expect(created.json()).toMatchObject({ dirCreated: true, gitInitialized: true });
@@ -624,18 +455,13 @@ describe("projects route", () => {
 
   it("gitInit does not run on an already-existing directory, on create", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "git-init-existing-"));
+    const cwd = tmpDir("git-init-existing-");
 
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        name: "git-init-existing",
-        cwd,
-        createDir: true,
-        gitInit: true,
-      },
+    const created = await postProject(app, {
+      name: "git-init-existing",
+      cwd,
+      createDir: true,
+      gitInit: true,
     });
     expect(created.statusCode).toBe(201);
     expect(created.json()).toMatchObject({ dirCreated: false, gitInitialized: false });
@@ -644,19 +470,14 @@ describe("projects route", () => {
 
   it("still 201s with gitInitialized: false when git init itself fails, on create — Hermes review, PR #620", async () => {
     const app = await buildTestApp();
-    const base = fs.mkdtempSync(path.join(os.tmpdir(), `${GIT_INIT_FAIL_MARKER}-`));
+    const base = tmpDir(`${GIT_INIT_FAIL_MARKER}-`);
     const cwd = path.join(base, "project");
 
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        name: "git-init-fails",
-        cwd,
-        createDir: true,
-        gitInit: true,
-      },
+    const created = await postProject(app, {
+      name: "git-init-fails",
+      cwd,
+      createDir: true,
+      gitInit: true,
     });
     expect(created.statusCode).toBe(201);
     expect(created.json()).toMatchObject({ dirCreated: true, gitInitialized: false });
@@ -667,24 +488,16 @@ describe("projects route", () => {
 
   it("gitInit without createDir 400s with PROJECT_GIT_INIT_WITHOUT_CREATE_DIR, on create — Hermes review, PR #620", async () => {
     const app = await buildTestApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "git-init-no-createdir-create-"));
+    const cwd = tmpDir("git-init-no-createdir-create-");
 
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "git-init-no-createdir", cwd, gitInit: true },
-    });
+    const res = await postProject(app, { name: "git-init-no-createdir", cwd, gitInit: true });
     expect(res.statusCode).toBe(400);
     expect(res.json().code).toBe("PROJECT_GIT_INIT_WITHOUT_CREATE_DIR");
   });
 
   it("rejects a project missing cwd", async () => {
     const app = await buildTestApp();
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, name: "no-cwd" },
-    });
+    const res = await postProject(app, { name: "no-cwd" });
     expect(res.statusCode).toBe(400);
   });
 
@@ -696,11 +509,7 @@ describe("projects route", () => {
 
   it("deletes a project with no sessions", async () => {
     const app = await buildTestApp();
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { createDir: true, allowDuplicate: true, name: "throwaway", cwd: "/tmp" },
-    });
+    const created = await postProject(app, { createDir: true, name: "throwaway", cwd: "/tmp" });
     const { id } = created.json();
 
     const deleted = await app.inject({ method: "DELETE", url: `/api/projects/${id}` });
@@ -711,15 +520,10 @@ describe("projects route", () => {
     it("returns exactly the row GET /api/projects has for that project", async () => {
       const app = await buildTestApp();
 
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          createDir: true,
-          allowDuplicate: true,
-          name: "single-read",
-          cwd: "/tmp/single-read",
-        },
+      const created = await postProject(app, {
+        createDir: true,
+        name: "single-read",
+        cwd: "/tmp/single-read",
       });
       const { id } = created.json();
 
@@ -740,15 +544,10 @@ describe("projects route", () => {
         baseUrl: "http://127.0.0.1:1",
         token: "t",
       });
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          name: "single-read-remote",
-          cwd: "/x",
-          hostId: host.json().id,
-        },
+      const created = await postProject(app, {
+        name: "single-read-remote",
+        cwd: "/x",
+        hostId: host.json().id,
       });
       const { id } = created.json();
 
@@ -813,15 +612,10 @@ describe("projects route", () => {
 
     it("flags a candidate already registered as a project", async () => {
       const app = await buildTestApp();
-      await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          createDir: true,
-          allowDuplicate: true,
-          name: "git-repo",
-          cwd: path.join(root, "git-repo"),
-        },
+      await postProject(app, {
+        createDir: true,
+        name: "git-repo",
+        cwd: path.join(root, "git-repo"),
       });
 
       const res = await app.inject({ method: "GET", url: "/api/projects/discover" });
@@ -839,9 +633,7 @@ describe("projects route", () => {
     });
 
     it("prefers settings.projectRoots (Settings -> Projects & discovery) over the PROJECTS_ROOTS env var", async () => {
-      const settingsRoot = fs.mkdtempSync(
-        path.join(os.tmpdir(), "projects-discover-settings-root-"),
-      );
+      const settingsRoot = tmpDir("projects-discover-settings-root-");
       fs.mkdirSync(path.join(settingsRoot, "from-settings"), { recursive: true });
 
       const app = await buildTestApp();
@@ -870,29 +662,21 @@ describe("projects route", () => {
           .map((c: { name: string }) => c.name)
           .sort(),
       ).toEqual(["git-repo", "plain-dir"]);
-
-      fs.rmSync(settingsRoot, { recursive: true, force: true });
     });
   });
 
   describe("currentBranch (issue #96)", () => {
     it("is the branch name for a local git repo", async () => {
-      const projectCwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-current-branch-"));
+      const projectCwd = tmpDir("projects-current-branch-");
       fs.mkdirSync(path.join(projectCwd, ".git"));
       fs.writeFileSync(path.join(projectCwd, ".git", "HEAD"), "ref: refs/heads/feature/foo\n");
 
       const app = await buildTestApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { createDir: true, allowDuplicate: true, name: "branchy", cwd: projectCwd },
-      });
+      const created = await postProject(app, { createDir: true, name: "branchy", cwd: projectCwd });
 
       const listed = await app.inject({ method: "GET", url: "/api/projects" });
       const project = listed.json().find((p: { id: number }) => p.id === created.json().id);
       expect(project.currentBranch).toBe("feature/foo");
-
-      fs.rmSync(projectCwd, { recursive: true, force: true });
     });
 
     it("is null for a project on an unreachable remote host, without failing the whole list", async () => {
@@ -902,10 +686,10 @@ describe("projects route", () => {
         baseUrl: "http://127.0.0.1:1",
         token: "t",
       });
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, name: "remote-branch", cwd: "/x", hostId: host.json().id },
+      const created = await postProject(app, {
+        name: "remote-branch",
+        cwd: "/x",
+        hostId: host.json().id,
       });
 
       const listed = await app.inject({ method: "GET", url: "/api/projects" });
@@ -934,25 +718,15 @@ describe("projects route", () => {
         baseUrl: "http://127.0.0.1:1",
         token: "t",
       });
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          name: "dangling-hostid-project",
-          cwd: "/x",
-          hostId: host.json().id,
-        },
+      const created = await postProject(app, {
+        name: "dangling-hostid-project",
+        cwd: "/x",
+        hostId: host.json().id,
       });
-      const otherLocal = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          createDir: true,
-          name: "still-fine-local",
-          cwd: fs.mkdtempSync(path.join(os.tmpdir(), "dangling-hostid-sibling-")),
-        },
+      const otherLocal = await postProject(app, {
+        createDir: true,
+        name: "still-fine-local",
+        cwd: tmpDir("dangling-hostid-sibling-"),
       });
 
       // schema.ts is explicit that projects.hostId's FK isn't enforced at
@@ -979,11 +753,7 @@ describe("projects route", () => {
   describe("multi-host (issue #26)", () => {
     it("rejects creating a project with an unknown hostId", async () => {
       const app = await buildTestApp();
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, name: "orphan", cwd: "/x", hostId: "does-not-exist" },
-      });
+      const res = await postProject(app, { name: "orphan", cwd: "/x", hostId: "does-not-exist" });
       expect(res.statusCode).toBe(400);
     });
 
@@ -994,15 +764,10 @@ describe("projects route", () => {
         baseUrl: "http://127.0.0.1:1",
         token: "t",
       });
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          allowDuplicate: true,
-          name: "remote",
-          cwd: "~/on-the-agent",
-          hostId: host.json().id,
-        },
+      const created = await postProject(app, {
+        name: "remote",
+        cwd: "~/on-the-agent",
+        hostId: host.json().id,
       });
       expect(created.statusCode).toBe(201);
       // Expanding against *this* process's home dir would be wrong — issue
@@ -1021,15 +786,10 @@ describe("projects route", () => {
       const hostId = host.json().id as string;
       // A *local* project at the same cwd a remote discover candidate would
       // report must not make that remote candidate look already-registered.
-      await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: {
-          createDir: true,
-          allowDuplicate: true,
-          name: "same-path-local",
-          cwd: "/shared/path",
-        },
+      await postProject(app, {
+        createDir: true,
+        name: "same-path-local",
+        cwd: "/shared/path",
       });
 
       const res = await app.inject({
@@ -1054,10 +814,10 @@ describe("projects route", () => {
   describe("detectedDevServerPort (issue #28 phase 7)", () => {
     it("is null for a project with an active dock session this process hasn't tracked in PtyManager", async () => {
       const app = await buildTestApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { createDir: true, allowDuplicate: true, name: "untracked-dock", cwd: "/tmp" },
+      const created = await postProject(app, {
+        createDir: true,
+        name: "untracked-dock",
+        cwd: "/tmp",
       });
       const projectId = created.json().id as number;
 
@@ -1080,10 +840,10 @@ describe("projects route", () => {
         baseUrl: "http://127.0.0.1:1",
         token: "t",
       });
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, name: "remote-dock", cwd: "/x", hostId: host.json().id },
+      const created = await postProject(app, {
+        name: "remote-dock",
+        cwd: "/x",
+        hostId: host.json().id,
       });
       const projectId = created.json().id as number;
 
@@ -1097,10 +857,10 @@ describe("projects route", () => {
 
     it("ignores a killed or terminal-kind session, only ever considering active dock sessions", async () => {
       const app = await buildTestApp();
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { createDir: true, allowDuplicate: true, name: "mixed-sessions", cwd: "/tmp" },
+      const created = await postProject(app, {
+        createDir: true,
+        name: "mixed-sessions",
+        cwd: "/tmp",
       });
       const projectId = created.json().id as number;
 

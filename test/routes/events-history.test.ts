@@ -1,20 +1,16 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
+import { describe, it, expect } from "vitest";
+import type { FastifyInstance } from "fastify";
+import { buildTestApp } from "../helpers/app.js";
 import { sessions } from "../../src/db/schema.js";
 import { insertSessionEvents } from "../../src/services/event-history.js";
 
 // Issue #213 (roadmap 4.7) — GET /api/events filtering/pagination, adjacent
 // to test/routes/events.test.ts (which covers the live /ws/events stream).
-// Plain app.inject() against a temp DB, no real PTY/node-pty faking needed:
-// this route only ever reads the `session_events` table directly.
+// Plain app.inject() against the file's own DB (test/setup.ts), no real
+// PTY/node-pty faking needed: this route only ever reads the
+// `session_events` table directly.
 
-const tmpDb = path.join(os.tmpdir(), `events-history-test-${process.pid}.db`);
-
-async function createProject(app: Awaited<ReturnType<typeof buildApp>>, cwd: string) {
+async function createProject(app: FastifyInstance, cwd: string) {
   const res = await app.inject({
     method: "POST",
     url: "/api/projects",
@@ -23,23 +19,12 @@ async function createProject(app: Awaited<ReturnType<typeof buildApp>>, cwd: str
   return res.json().id as number;
 }
 
-const getEvents = (app: Awaited<ReturnType<typeof buildApp>>, query = "") =>
+const getEvents = (app: FastifyInstance, query = "") =>
   app.inject({ method: "GET", url: `/api/events${query}` });
 
 describe("GET /api/events", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-  });
-
-  afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-  });
-
   it("returns persistenceEnabled:false with an empty result set by default, even if rows exist", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const projectId = await createProject(app, "/tmp/events-history-a");
     const [session] = app.db
       .insert(sessions)
@@ -54,12 +39,10 @@ describe("GET /api/events", () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toMatch(/^application\/json/);
     expect(res.json()).toEqual({ persistenceEnabled: false, events: [], nextCursor: null });
-
-    await app.close();
   });
 
   it("filters by sessionId/kind/since/until and paginates once persistence is enabled", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     await app.inject({
       method: "PATCH",
       url: "/api/settings",
@@ -85,7 +68,7 @@ describe("GET /api/events", () => {
     ]);
 
     // No filter at all: every row for this test's two sessions (plus
-    // whatever the previous `it` inserted, since this file's tmpDb
+    // whatever the previous `it` inserted, since this file's DB
     // accumulates across its — same style as test/routes/settings.test.ts —
     // so scope every assertion below by this test's own session ids/kind).
     const bySession = await getEvents(app, `?sessionId=${s1.id}`);
@@ -113,24 +96,20 @@ describe("GET /api/events", () => {
     const seen: number[] = [];
     let cursor: number | undefined;
     for (let page = 0; page < 10; page++) {
-      const url =
-        `/api/events?sessionId=${s1.id}&limit=1` +
-        (cursor !== undefined ? `&cursor=${cursor}` : "");
-      const pageRes = await app.inject({ method: "GET", url });
-      const body = pageRes.json();
+      const page1 = `?sessionId=${s1.id}&limit=1`;
+      const body = (
+        await getEvents(app, page1 + (cursor !== undefined ? `&cursor=${cursor}` : ""))
+      ).json();
       seen.push(...body.events.map((e: { seq: number }) => e.seq));
       if (body.nextCursor === null) break;
       cursor = body.nextCursor;
     }
     expect(seen).toEqual([3, 2, 1]);
-
-    await app.close();
   });
 
   it("rejects a non-integer sessionId querystring value with a 400", async () => {
-    const app = await buildApp();
+    const app = await buildTestApp();
     const res = await getEvents(app, "?sessionId=not-a-number");
     expect(res.statusCode).toBe(400);
-    await app.close();
   });
 });

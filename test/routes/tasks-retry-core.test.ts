@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import {
   mockNodePtyFactory,
   mockChildProcessFactory,
@@ -10,7 +10,10 @@ import {
 } from "../helpers/tasks-routes-harness.js";
 import path from "node:path";
 import fs from "node:fs";
-import { insertFailedTaskWithPreservedBranch } from "../helpers/task-retry-fixture.js";
+import {
+  createTaskGitRepo,
+  insertFailedTaskWithPreservedBranch,
+} from "../helpers/task-retry-fixture.js";
 import { tasks } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
 import { GET, POST } from "../helpers/inject.js";
@@ -21,6 +24,76 @@ vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());
 
 const { waitForTaskRunning } = await import("../helpers/retry-task.js");
+const { retryPendingReviewPosts } = await import("../../src/services/task-review-post.js");
+
+// #2292 — the route-level half of the superseded-copy refusal:
+// `POST /api/tasks/:id/retry` answers 409 for a copy a project merge
+// superseded, instead of resuming its branch and spawning a duplicate worker.
+// (Folded in from tasks-retry.test.ts, #3734; it sits before the #483 block
+// because that block's lifecycle swaps the database out in its afterAll.)
+describe("POST /api/tasks/:id/retry — a superseded copy is refused (#2292)", () => {
+  beforeAll(() => {
+    // Retry is flag-gated (it spawns a session), same as Claim.
+    process.env.MULLION_TASK_MASTER_ENABLED = "true";
+    process.env.MULLION_TASK_MAX_CONCURRENT = "1000";
+  });
+
+  afterAll(() => {
+    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    delete process.env.MULLION_TASK_MAX_CONCURRENT;
+  });
+
+  it("409s a copy a project merge superseded, and starts no session", async () => {
+    const app = await buildTestApp();
+    const cwd = createTaskGitRepo("tasks-retry-route-repo-");
+    const projectId = await createTaskProject(app, cwd, "retry-superseded-p");
+    // The shape a merge leaves behind: archived, its issue number cleared
+    // (NULLs do not collide), and marked as superseded — hence the null
+    // issue number, and the marker that says the copy lost the issue.
+    const task = await insertFailedTaskWithPreservedBranch(app, projectId, cwd, null, {
+      archivedAt: new Date(),
+      supersededAt: new Date(),
+      failureReason: "Merged from project #7: superseded.",
+    });
+
+    const res = await POST(app, `/api/tasks/${task.id}/retry`);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toContain("superseded by a project merge");
+
+    // The row is untouched: still failed, still archived, no session.
+    const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+    expect(row.status).toBe("failed");
+    expect(row.sessionId).toBeNull();
+    expect(row.archivedAt).not.toBeNull();
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("leaves a failed review-post marker for the sweep, which drops it once the retry runs", async () => {
+    const app = await buildTestApp();
+    const cwd = createTaskGitRepo("tasks-retry-route-marker-");
+    const projectId = await createTaskProject(app, cwd, "retry-marker-p");
+    const task = await insertFailedTaskWithPreservedBranch(app, projectId, cwd, 91);
+    app.db
+      .update(tasks)
+      .set({ reviewPostPending: "review-post-failed" })
+      .where(eq(tasks.id, task.id))
+      .run();
+
+    const res = await POST(app, `/api/tasks/${task.id}/retry`);
+
+    expect(res.statusCode).toBe(202);
+    // Queued: the dispatch sweep starts the retry; the marker survives until then.
+    await waitForTaskRunning(app, task.id);
+    const read = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
+    expect(read().reviewPostPending).toBe("review-post-failed");
+    await retryPendingReviewPosts(app, () => {});
+    expect(read().reviewPostPending).toBeNull();
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+});
 
 describe("POST /api/tasks/:id/retry (#483)", () => {
   setupTasksRouteTestLifecycle("tasks-retry-core-route-test");

@@ -1,66 +1,29 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import net from "node:net";
-import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { seedAgentIdentity } from "../helpers/internal-routes.js";
+import {
+  ask,
+  fakeChildProcess,
+  fakeNodePty,
+  handshake,
+  openSession,
+} from "../helpers/hooks-socket.js";
 
 // Issue #2639 — an agent host has no database; its hook-socket browser serves
 // exactly the target the primary sent at spawn, never one derived from the
 // session's cwd. Same real-socket + faked node-pty/child_process setup as
-// hooks.test.ts.
-class FakePty {
-  onData() {
-    return { dispose: () => {} };
-  }
-  onExit() {
-    return { dispose: () => {} };
-  }
-  write() {}
-  resize() {}
-  kill() {}
-}
-
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => new FakePty()),
-}));
-
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof ChildProcess>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      setImmediate(() => ee.emit("exit", 0));
-      return ee;
-    }),
-  };
-});
+// hooks.test.ts (test/helpers/hooks-socket.ts).
+vi.mock("node-pty", () => fakeNodePty());
+vi.mock("node:child_process", async (actual) =>
+  fakeChildProcess(await actual<typeof ChildProcess>()),
+);
 
 const { buildApp } = await import("../../src/app.js");
 const { rememberSessionBrowserTarget } =
   await import("../../src/services/session-browser-targets.js");
 const { identityStatePath } = await import("../../src/services/agent-identity.js");
-
-function connect(path: string): Promise<net.Socket> {
-  return new Promise((resolve, reject) => {
-    const socket = net.createConnection(path);
-    socket.once("connect", () => resolve(socket));
-    socket.once("error", reject);
-  });
-}
-
-function waitForLine(socket: net.Socket): Promise<string> {
-  return new Promise((resolve) => {
-    let buffer = "";
-    socket.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      const newlineIndex = buffer.indexOf("\n");
-      if (newlineIndex !== -1) resolve(buffer.slice(0, newlineIndex));
-    });
-  });
-}
 
 describe("hook-socket browser on an agent host (issue #2639)", () => {
   let app: Awaited<ReturnType<typeof buildApp>> | null = null;
@@ -93,28 +56,18 @@ describe("hook-socket browser on an agent host (issue #2639)", () => {
     app = await buildApp();
     await app.ready();
     prepare?.(app);
-    const session = app.pty.getOrCreate({
-      id: "321",
-      cwd: "/work/p/sub",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-      projectId: 7,
-    });
+    const session = openSession(app, { id: "321", cwd: "/work/p/sub", projectId: 7 });
     if (opts.remember !== false) rememberSessionBrowserTarget(app.pty, "321", browserTarget);
-    const socket = await connect(app.pty.hookSocketPath);
-    socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-    const replyPromise = waitForLine(socket);
-    socket.write(`${JSON.stringify({ kind: "browser_action", action: "get" })}\n`);
-    const reply = JSON.parse(await replyPromise);
+    const socket = await handshake(app, session.hookToken);
+    const reply = await ask(socket, { kind: "browser_action", action: "get" });
     socket.destroy();
     return reply;
   }
 
-  it("drives the primary's target, not one derived from the session's cwd", async () => {
-    const target = { projectId: 7, hostId: "agent-1", checkoutRoot: "/work/p", legacy: true };
-    const launch = vi.fn();
-    const reply = await agentSession(target, (a) => {
+  /** A `prepare` that serves every browser launch from `launch`, resolving
+   * to a blank page. */
+  function stubLaunch(launch: ReturnType<typeof vi.fn>) {
+    return (a: NonNullable<typeof app>) => {
       launch.mockResolvedValue({
         page: {
           url: () => "about:blank",
@@ -129,7 +82,13 @@ describe("hook-socket browser on an agent host (issue #2639)", () => {
       vi.spyOn(a.browser, "getOrLaunch").mockImplementation(
         launch as unknown as typeof a.browser.getOrLaunch,
       );
-    });
+    };
+  }
+
+  it("drives the primary's target, not one derived from the session's cwd", async () => {
+    const target = { projectId: 7, hostId: "agent-1", checkoutRoot: "/work/p", legacy: true };
+    const launch = vi.fn();
+    const reply = await agentSession(target, stubLaunch(launch));
     expect(reply.error).toBeUndefined();
     // The exact object the primary sent: the project root with the legacy
     // flag, not `{ checkoutRoot: "/work/p/sub", legacy: false }`.
@@ -163,26 +122,7 @@ describe("hook-socket browser on an agent host (issue #2639)", () => {
     fs.writeFileSync(file, JSON.stringify({ "321": { target, savedAt: Date.now() } }));
     const launch = vi.fn();
     try {
-      const reply = await agentSession(
-        undefined,
-        (a) => {
-          launch.mockResolvedValue({
-            page: {
-              url: () => "about:blank",
-              title: async () => "t",
-              content: async () => "<html></html>",
-              evaluate: async () => null,
-              locator: () => ({ ariaSnapshot: async () => "- body", all: async () => [] }),
-            },
-            consoleLogs: [],
-            pageErrors: [],
-          });
-          vi.spyOn(a.browser, "getOrLaunch").mockImplementation(
-            launch as unknown as typeof a.browser.getOrLaunch,
-          );
-        },
-        { remember: false },
-      );
+      const reply = await agentSession(undefined, stubLaunch(launch), { remember: false });
       expect(reply.error).toBeUndefined();
       expect(launch).toHaveBeenCalledWith(target);
     } finally {

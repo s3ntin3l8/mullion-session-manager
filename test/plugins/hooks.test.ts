@@ -6,10 +6,14 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import {
+  ask,
   closeHooksApp,
   connect,
   fakeChildProcess,
   fakeNodePty,
+  handshake,
+  openSession,
+  pollUntil,
   waitForClose,
   waitForLine,
 } from "../helpers/hooks-socket.js";
@@ -35,19 +39,28 @@ vi.mock("node:child_process", async (actual) =>
 
 const { buildApp } = await import("../../src/app.js");
 
+let app: Awaited<ReturnType<typeof buildApp>> | null = null;
+
+afterEach(async () => {
+  await closeHooksApp(app);
+  app = null;
+});
+
+async function boot() {
+  app = await buildApp();
+  await app.ready();
+  return app;
+}
+
+/** Resolves after `ms` — the "give the server loop a moment to have
+ * destroyed it (or replied) if it were going to" wait. */
+const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
+
 describe("hooksPlugin (issue #172)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  afterEach(async () => {
-    await closeHooksApp(app);
-    app = null;
-  });
-
   it("listens on app.pty.hookSocketPath once ready", async () => {
-    app = await buildApp();
-    await app.ready();
+    await boot();
 
-    const socket = await connect(app.pty.hookSocketPath);
+    const socket = await connect(app!.pty.hookSocketPath);
     socket.destroy();
   });
 
@@ -86,67 +99,35 @@ describe("hooksPlugin (issue #172)", () => {
   });
 
   it("keeps a connection open once a valid session token handshakes", async () => {
-    app = await buildApp();
-    await app.ready();
-    const session = app.pty.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-
-    const socket = await connect(app.pty.hookSocketPath);
-    socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
+    const socket = await handshake(await boot(), openSession(app!).hookToken);
 
     // No close event fires for a valid handshake — assert the connection is
     // still alive after giving the (mocked, synchronous-ish) server loop a
     // moment to have destroyed it if it were going to.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
     expect(socket.destroyed).toBe(false);
     socket.destroy();
   });
 
-  it("closes the connection on an unknown/forged token", async () => {
-    app = await buildApp();
-    await app.ready();
+  for (const [title, line] of [
+    ["an unknown/forged token", `${JSON.stringify({ token: "forged-token" })}\n`],
+    ["a malformed (non-JSON) handshake line", "not json at all\n"],
+    ["a handshake object with no string token field", `${JSON.stringify({ notToken: 123 })}\n`],
+  ]) {
+    it(`closes the connection on ${title}`, async () => {
+      const socket = await connect((await boot()).pty.hookSocketPath);
+      socket.write(line);
 
-    const socket = await connect(app.pty.hookSocketPath);
-    socket.write(`${JSON.stringify({ token: "forged-token" })}\n`);
-
-    await waitForClose(socket);
-    expect(socket.destroyed).toBe(true);
-  });
-
-  it("closes the connection on a malformed (non-JSON) handshake line", async () => {
-    app = await buildApp();
-    await app.ready();
-
-    const socket = await connect(app.pty.hookSocketPath);
-    socket.write("not json at all\n");
-
-    await waitForClose(socket);
-    expect(socket.destroyed).toBe(true);
-  });
-
-  it("closes the connection on a handshake object with no string token field", async () => {
-    app = await buildApp();
-    await app.ready();
-
-    const socket = await connect(app.pty.hookSocketPath);
-    socket.write(`${JSON.stringify({ notToken: 123 })}\n`);
-
-    await waitForClose(socket);
-    expect(socket.destroyed).toBe(true);
-  });
+      await waitForClose(socket);
+      expect(socket.destroyed).toBe(true);
+    });
+  }
 
   it("closes the connection on an oversized line with no terminator", async () => {
-    app = await buildApp();
-    await app.ready();
+    await boot();
+    const warnSpy = vi.spyOn(app!.log, "warn");
 
-    const warnSpy = vi.spyOn(app.log, "warn");
-
-    const socket = await connect(app.pty.hookSocketPath);
+    const socket = await connect(app!.pty.hookSocketPath);
     // No trailing newline — deliberately never completes a line, so this
     // only ever hits the byte-cap guard, not JSON parsing.
     socket.write("a".repeat(70_000));
@@ -171,31 +152,20 @@ describe("hooksPlugin (issue #172)", () => {
   });
 
   it("a token stops resolving (and a fresh connection using it is closed) once its session is killed", async () => {
-    app = await buildApp();
-    await app.ready();
-    const session = app.pty.getOrCreate({
-      id: "1",
-      cwd: "/tmp",
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
-    const token = session.hookToken;
-    app.pty.kill("1");
+    await boot();
+    const token = openSession(app!).hookToken;
+    app!.pty.kill("1");
 
-    const socket = await connect(app.pty.hookSocketPath);
-    socket.write(`${JSON.stringify({ token })}\n`);
+    const socket = await handshake(app!, token);
 
     await waitForClose(socket);
     expect(socket.destroyed).toBe(true);
   });
 
   it("unlinks the socket file on close (onClose cleanup)", async () => {
-    app = await buildApp();
-    await app.ready();
-    const socketPath = app.pty.hookSocketPath;
+    const socketPath = (await boot()).pty.hookSocketPath;
 
-    await app.close();
+    await app!.close();
     app = null;
 
     // A fresh app can bind the same path again — proof the file was
@@ -212,62 +182,44 @@ describe("hooksPlugin (issue #172)", () => {
   });
 
   describe("hook message protocol (issue #173)", () => {
-    async function handshakedSocket(app_: Awaited<ReturnType<typeof buildApp>>) {
-      const session = app_.pty.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      const socket = await connect(app_.pty.hookSocketPath);
-      socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-      return socket;
+    /** A handshaked socket and the reply chunks it receives. */
+    async function handshakedSocket() {
+      const socket = await handshake(await boot(), openSession(app!).hookToken);
+      const replies: string[] = [];
+      return { socket, replies };
     }
 
     it("accepts a well-formed message with no error reply and keeps the connection open", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await handshakedSocket(app);
-
-      const replies: string[] = [];
+      const { socket, replies } = await handshakedSocket();
       socket.on("data", (chunk: Buffer) => replies.push(chunk.toString("utf8")));
       socket.write(`${JSON.stringify({ kind: "notification", title: "hi", body: "there" })}\n`);
 
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await settle();
       expect(replies).toEqual([]);
       expect(socket.destroyed).toBe(false);
       socket.destroy();
     });
 
     it("replies with a JSON error for a malformed message but keeps the connection open", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await handshakedSocket(app);
+      const { socket } = await handshakedSocket();
 
-      socket.write(`${JSON.stringify({ kind: "notification", title: "missing body" })}\n`);
-      const replyLine = await waitForLine(socket);
-
-      const reply = JSON.parse(replyLine);
+      const reply = await ask(socket, { kind: "notification", title: "missing body" });
       expect(reply).toHaveProperty("error");
       expect(socket.destroyed).toBe(false);
       socket.destroy();
     });
 
     it("survives a malformed message and still accepts a well-formed one afterward", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await handshakedSocket(app);
+      const { socket, replies: repliesAfter } = await handshakedSocket();
 
       socket.write("not json\n");
       await waitForLine(socket);
 
       // The connection is still alive — a second, well-formed message after
       // the error reply produces no further error line.
-      const repliesAfter: string[] = [];
       socket.on("data", (chunk: Buffer) => repliesAfter.push(chunk.toString("utf8")));
       socket.write(`${JSON.stringify({ kind: "progress", phase: "thinking" })}\n`);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await settle();
 
       expect(repliesAfter).toEqual([]);
       expect(socket.destroyed).toBe(false);
@@ -275,15 +227,11 @@ describe("hooksPlugin (issue #172)", () => {
     });
 
     it("accepts an unrecognized kind (extensibility) with no error reply", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await handshakedSocket(app);
-
-      const replies: string[] = [];
+      const { socket, replies } = await handshakedSocket();
       socket.on("data", (chunk: Buffer) => replies.push(chunk.toString("utf8")));
       socket.write(`${JSON.stringify({ kind: "some_future_kind", extra: "field" })}\n`);
 
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await settle();
       expect(replies).toEqual([]);
       socket.destroy();
     });
@@ -291,31 +239,21 @@ describe("hooksPlugin (issue #172)", () => {
 
   describe("routing into the notification event model (issue #176)", () => {
     it("a real notification message flips SessionInfo.attention and appears in app.pty.listEvents()", async () => {
-      app = await buildApp();
-      await app.ready();
-      const session = app.pty.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      await boot();
+      const session = openSession(app!);
       expect(session.toInfo().attention).toBe(false);
 
-      const socket = await connect(app.pty.hookSocketPath);
-      socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
+      const socket = await handshake(app!, session.hookToken);
       socket.write(
         `${JSON.stringify({ kind: "notification", title: "Build done", body: "0 errors" })}\n`,
       );
 
       // Poll rather than a fixed sleep: the socket data event and this
       // process's own event emission are both async relative to write().
-      for (let i = 0; i < 50 && !session.toInfo().attention; i++) {
-        await new Promise((resolve) => setImmediate(resolve));
-      }
+      await pollUntil(() => session.toInfo().attention);
 
       expect(session.toInfo().attention).toBe(true);
-      const events = app.pty.listEvents();
+      const events = app!.pty.listEvents();
       expect(
         events.some((e) => e.kind === "attention" && e.payload.signal === "hookNotification"),
       ).toBe(true);
@@ -323,25 +261,15 @@ describe("hooksPlugin (issue #172)", () => {
     });
 
     it("a real review_gate waiting message appears as its own event kind", async () => {
-      app = await buildApp();
-      await app.ready();
-      const session = app.pty.getOrCreate({
-        id: "1",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
+      await boot();
+      const session = openSession(app!);
 
-      const socket = await connect(app.pty.hookSocketPath);
-      socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
+      const socket = await handshake(app!, session.hookToken);
       socket.write(
         `${JSON.stringify({ kind: "review_gate", state: "waiting", prompt: "Deploy?" })}\n`,
       );
 
-      for (let i = 0; i < 50 && session.getEvents().length === 0; i++) {
-        await new Promise((resolve) => setImmediate(resolve));
-      }
+      await pollUntil(() => session.getEvents().length > 0);
 
       const events = session.getEvents();
       expect(events.some((e) => e.kind === "review_gate" && e.payload.state === "waiting")).toBe(
@@ -352,31 +280,28 @@ describe("hooksPlugin (issue #172)", () => {
   });
 
   describe("github_token (issue #2246)", () => {
-    async function ask(hookToken: string): Promise<Record<string, unknown>> {
-      const socket = await connect(app!.pty.hookSocketPath);
-      socket.write(`${JSON.stringify({ token: hookToken })}\n`);
-      const replyPromise = waitForLine(socket);
-      socket.write(`${JSON.stringify({ kind: "github_token" })}\n`);
-      const reply = JSON.parse(await replyPromise);
+    async function askToken(hookToken: string): Promise<Record<string, unknown>> {
+      const socket = await handshake(app!, hookToken);
+      const reply = await ask(socket, { kind: "github_token" });
       socket.destroy();
       return reply;
     }
 
     it("answers with the session's own token, and a second session cannot read it", async () => {
-      app = await buildApp();
-      await app.ready();
-      const spawn = (id: string, githubAuth?: { mode: "manual" | "task"; token?: string }) =>
-        app!.pty.getOrCreate({ id, cwd: "/tmp", command: "bash", cols: 80, rows: 24, githubAuth });
-      const a = spawn("2246", { mode: "task", token: "ghs_session_a" });
-      const b = spawn("2247", { mode: "manual" });
+      await boot();
+      const a = openSession(app!, {
+        id: "2246",
+        githubAuth: { mode: "task", token: "ghs_session_a" },
+      });
+      const b = openSession(app!, { id: "2247", githubAuth: { mode: "manual" } });
 
-      expect(await ask(a.hookToken)).toEqual({
+      expect(await askToken(a.hookToken)).toEqual({
         token: "ghs_session_a",
         username: "x-access-token",
         hostFirst: false,
       });
       // b has an entry with no token: its own actionable message, not a's token.
-      const reply = await ask(b.hookToken);
+      const reply = await askToken(b.hookToken);
       expect(reply.token).toBeUndefined();
       expect(String(reply.error)).toMatch(/Settings/);
       expect(reply.hostFirst).toBe(true);
@@ -384,133 +309,101 @@ describe("hooksPlugin (issue #172)", () => {
     });
 
     it("recovers a local session's credential from the DB after a primary restart", async () => {
-      app = await buildApp();
-      await app.ready();
-      const [projectRow] = app.db
+      await boot();
+      const [projectRow] = app!.db
         .insert(projects)
         .values({ name: "recover-p", cwd: "/tmp", hostId: "local" })
         .returning()
         .all();
-      app.db
+      app!.db
         .insert(sessions)
         .values({ id: 2249, projectId: projectRow.id, command: "bash", status: "active" })
         .run();
-      const session = app.pty.getOrCreate({
-        id: "2249",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-        projectId: projectRow.id,
-      });
+      const session = openSession(app!, { id: "2249", projectId: projectRow.id });
       // No store entry (as after a restart) and no GitHub connected: a manual
       // session is recovered as such, and told what to do.
-      const reply = await ask(session.hookToken);
+      const reply = await askToken(session.hookToken);
       expect(String(reply.error)).toMatch(/connect GitHub/);
       expect(reply.hostFirst).toBe(true);
     });
 
     it("replies at once with an actionable error when there is no entry", async () => {
-      app = await buildApp();
-      await app.ready();
-      const session = app.pty.getOrCreate({
-        id: "2248",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-      const reply = await ask(session.hookToken);
+      await boot();
+      const reply = await askToken(openSession(app!, { id: "2248" }).hookToken);
       expect(String(reply.error)).toMatch(/connect GitHub/);
     });
   });
 
   describe("browser_action (Feature 3.7)", () => {
-    it("handles browser_action hook message and executes browser actions locally", async () => {
+    /** The page every browser_action test drives; each test overrides the
+     * part its action exercises. */
+    class FakePage extends EventEmitter {
+      currentUrl = "about:blank";
+      url() {
+        return this.currentUrl;
+      }
+      async title() {
+        return "Hook Test Page";
+      }
+      async goto(url: string) {
+        this.currentUrl = url;
+      }
+      async evaluate(_script: string): Promise<unknown> {
+        return null;
+      }
+      locator(): Record<string, unknown> {
+        return {
+          ariaSnapshot: async () => "- heading: Hook Test Page",
+          all: async () => [],
+        };
+      }
+    }
+
+    /** Boots a browser-enabled app with session `id` in a local project whose
+     * browser is `page`, and sends it one browser_action message. */
+    async function browserReply(
+      id: number,
+      page: FakePage,
+      message: Record<string, unknown>,
+      consoleLogs: unknown[] = [],
+    ) {
       process.env.BROWSER_ENABLED = "true";
       try {
-        app = await buildApp();
-        await app.ready();
-
-        const [projectRow] = app.db
+        await boot();
+        const [projectRow] = app!.db
           .insert(projects)
           .values({ name: "test-p", cwd: "/tmp", hostId: "local" })
           .returning()
           .all();
-
-        const session = app.pty.getOrCreate({
-          id: "123",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-          projectId: projectRow.id,
-        });
-
-        app.db
+        const session = openSession(app!, { id: String(id), projectId: projectRow.id });
+        app!.db
           .insert(sessions)
-          .values({ id: 123, projectId: projectRow.id, command: "bash", status: "active" })
+          .values({ id, projectId: projectRow.id, command: "bash", status: "active" })
           .run();
-
-        class FakePage extends EventEmitter {
-          currentUrl = "about:blank";
-          // The spy takes the same (url, opts) pair the real page.goto()
-          // does — goto() forwards both.
-          gotoSpy = vi.fn(async (url: string, _opts?: unknown) => {
-            this.currentUrl = url;
-          });
-          url() {
-            return this.currentUrl;
-          }
-          async title() {
-            return "Hook Test Page";
-          }
-          async goto(url: string, opts?: unknown) {
-            return this.gotoSpy(url, opts);
-          }
-          async evaluate() {
-            return null;
-          }
-          locator() {
-            return {
-              ariaSnapshot: async () => "- heading: Hook Test Page",
-              all: async () => [],
-            };
-          }
-        }
-
-        const fakePage = new FakePage();
-        const fakeManaged = {
-          projectId: projectRow.id,
-          page: fakePage,
-          consoleLogs: [{ type: "log", text: "hook console test", timestamp: Date.now() }],
-          pageErrors: [],
-        };
-        vi.spyOn(app.browser, "getOrLaunch").mockResolvedValue(
-          fakeManaged as unknown as ManagedBrowser,
+        const managed = { projectId: projectRow.id, page, consoleLogs, pageErrors: [] };
+        vi.spyOn(app!.browser, "getOrLaunch").mockResolvedValue(
+          managed as unknown as ManagedBrowser,
         );
 
-        const socket = await connect(app.pty.hookSocketPath);
-        socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-
-        const replyPromise = waitForLine(socket);
-        socket.write(
-          `${JSON.stringify({
-            kind: "browser_action",
-            action: "navigate",
-            url: "http://google.com",
-          })}\n`,
-        );
-
-        const reply = JSON.parse(await replyPromise);
-        expect(reply.ok).toBe(true);
-        expect(reply.url).toBe("http://google.com");
-        expect(reply.console[0].text).toBe("hook console test");
-
+        const socket = await handshake(app!, session.hookToken);
+        const reply = await ask(socket, { kind: "browser_action", ...message });
         socket.destroy();
+        return reply;
       } finally {
         delete process.env.BROWSER_ENABLED;
       }
+    }
+
+    it("handles browser_action hook message and executes browser actions locally", async () => {
+      const reply = await browserReply(
+        123,
+        new FakePage(),
+        { action: "navigate", url: "http://google.com" },
+        [{ type: "log", text: "hook console test", timestamp: Date.now() }],
+      );
+      expect(reply.ok).toBe(true);
+      expect(reply.url).toBe("http://google.com");
+      expect(reply.console[0].text).toBe("hook console test");
     });
 
     // Regression coverage for a gap where KNOWN_BROWSER_ACTIONS (hook-protocol.ts)
@@ -528,322 +421,169 @@ describe("hooksPlugin (issue #172)", () => {
     // regardless, so that test doesn't exercise anything unique to
     // "snapshot" itself.
     it("handles a browser_action fill message and fills the resolved element", async () => {
-      process.env.BROWSER_ENABLED = "true";
-      try {
-        app = await buildApp();
-        await app.ready();
-
-        const [projectRow] = app.db
-          .insert(projects)
-          .values({ name: "test-p", cwd: "/tmp", hostId: "local" })
-          .returning()
-          .all();
-
-        const session = app.pty.getOrCreate({
-          id: "124",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-          projectId: projectRow.id,
-        });
-
-        app.db
-          .insert(sessions)
-          .values({ id: 124, projectId: projectRow.id, command: "bash", status: "active" })
-          .run();
-
-        class FakePage extends EventEmitter {
-          currentUrl = "about:blank";
-          fillSpy = vi.fn(async (_value: string) => {});
-          // The spy takes the same (url, opts) pair the real page.goto()
-          // does — goto() forwards both.
-          gotoSpy = vi.fn(async (url: string, _opts?: unknown) => {
-            this.currentUrl = url;
-          });
-          url() {
-            return this.currentUrl;
-          }
-          async title() {
-            return "Hook Test Page";
-          }
-          async goto(url: string, opts?: unknown) {
-            return this.gotoSpy(url, opts);
-          }
-          async evaluate() {
-            return null;
-          }
-          locator() {
-            return {
-              ariaSnapshot: async () => "- heading: Hook Test Page",
-              all: async () => [],
-              fill: (value: string) => this.fillSpy(value),
-            };
-          }
+      const fillSpy = vi.fn(async (_value: string) => {});
+      class FillPage extends FakePage {
+        locator() {
+          return { ...super.locator(), fill: (value: string) => fillSpy(value) };
         }
-
-        const fakePage = new FakePage();
-        const fakeManaged = {
-          projectId: projectRow.id,
-          page: fakePage,
-          consoleLogs: [],
-          pageErrors: [],
-        };
-        vi.spyOn(app.browser, "getOrLaunch").mockResolvedValue(
-          fakeManaged as unknown as ManagedBrowser,
-        );
-
-        const socket = await connect(app.pty.hookSocketPath);
-        socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-
-        const replyPromise = waitForLine(socket);
-        socket.write(
-          `${JSON.stringify({
-            kind: "browser_action",
-            action: "fill",
-            ref: "e1",
-            value: "hello world",
-          })}\n`,
-        );
-
-        const reply = JSON.parse(await replyPromise);
-        expect(reply.ok).toBe(true);
-        expect(fakePage.fillSpy).toHaveBeenCalledWith("hello world");
-
-        socket.destroy();
-      } finally {
-        delete process.env.BROWSER_ENABLED;
       }
+      const reply = await browserReply(124, new FillPage(), {
+        action: "fill",
+        ref: "e1",
+        value: "hello world",
+      });
+      expect(reply.ok).toBe(true);
+      expect(fillSpy).toHaveBeenCalledWith("hello world");
     });
 
-    it("handles a browser_action snapshot message and returns the page snapshot", async () => {
-      process.env.BROWSER_ENABLED = "true";
-      try {
-        app = await buildApp();
-        await app.ready();
-
-        const [projectRow] = app.db
-          .insert(projects)
-          .values({ name: "test-p", cwd: "/tmp", hostId: "local" })
-          .returning()
-          .all();
-
-        const session = app.pty.getOrCreate({
-          id: "125",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-          projectId: projectRow.id,
-        });
-
-        app.db
-          .insert(sessions)
-          .values({ id: 125, projectId: projectRow.id, command: "bash", status: "active" })
-          .run();
-
-        class FakePage extends EventEmitter {
-          currentUrl = "http://example.com";
-          url() {
-            return this.currentUrl;
-          }
-          async title() {
-            return "Hook Test Page";
-          }
-          async goto() {}
-          async evaluate() {
-            return [];
-          }
-          locator() {
-            return {
-              ariaSnapshot: async () => "- heading: Hook Test Page",
-              all: async () => [],
-            };
-          }
-        }
-
-        const fakePage = new FakePage();
-        const fakeManaged = {
-          projectId: projectRow.id,
-          page: fakePage,
-          consoleLogs: [],
-          pageErrors: [],
-        };
-        vi.spyOn(app.browser, "getOrLaunch").mockResolvedValue(
-          fakeManaged as unknown as ManagedBrowser,
-        );
-
-        const socket = await connect(app.pty.hookSocketPath);
-        socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-
-        const replyPromise = waitForLine(socket);
-        socket.write(`${JSON.stringify({ kind: "browser_action", action: "snapshot" })}\n`);
-
-        const reply = JSON.parse(await replyPromise);
-        expect(reply.ok).toBe(true);
-        expect(reply.snapshot.tree).toBe("- heading: Hook Test Page");
-
-        socket.destroy();
-      } finally {
-        delete process.env.BROWSER_ENABLED;
+    /** A page whose ref scan (`evaluate`) finds no elements. */
+    class EmptyRefsPage extends FakePage {
+      async evaluate(_script: string): Promise<unknown> {
+        return [];
       }
+    }
+
+    it("handles a browser_action snapshot message and returns the page snapshot", async () => {
+      const page = new EmptyRefsPage();
+      page.currentUrl = "http://example.com";
+      const reply = await browserReply(125, page, { action: "snapshot" });
+      expect(reply.ok).toBe(true);
+      expect(reply.snapshot.tree).toBe("- heading: Hook Test Page");
     });
 
     it("handles a browser_action eval message and returns the script's result", async () => {
-      process.env.BROWSER_ENABLED = "true";
-      try {
-        app = await buildApp();
-        await app.ready();
-
-        const [projectRow] = app.db
-          .insert(projects)
-          .values({ name: "test-p", cwd: "/tmp", hostId: "local" })
-          .returning()
-          .all();
-
-        const session = app.pty.getOrCreate({
-          id: "126",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-          projectId: projectRow.id,
-        });
-
-        app.db
-          .insert(sessions)
-          .values({ id: 126, projectId: projectRow.id, command: "bash", status: "active" })
-          .run();
-
-        class FakePage extends EventEmitter {
-          currentUrl = "about:blank";
-          evaluateSpy = vi.fn((script: string) => {
-            if (script.includes("data-mullion-ref")) return [];
-            return 42;
-          });
-          url() {
-            return this.currentUrl;
-          }
-          async title() {
-            return "Hook Test Page";
-          }
-          async goto() {}
-          async evaluate(script: string) {
-            return this.evaluateSpy(script);
-          }
-          locator() {
-            return {
-              ariaSnapshot: async () => "- heading: Hook Test Page",
-              all: async () => [],
-            };
-          }
+      const evaluateSpy = vi.fn((script: string) =>
+        script.includes("data-mullion-ref") ? [] : 42,
+      );
+      class EvalPage extends FakePage {
+        async evaluate(script: string) {
+          return evaluateSpy(script);
         }
-
-        const fakePage = new FakePage();
-        const fakeManaged = {
-          projectId: projectRow.id,
-          page: fakePage,
-          consoleLogs: [],
-          pageErrors: [],
-        };
-        vi.spyOn(app.browser, "getOrLaunch").mockResolvedValue(
-          fakeManaged as unknown as ManagedBrowser,
-        );
-
-        const socket = await connect(app.pty.hookSocketPath);
-        socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-
-        const replyPromise = waitForLine(socket);
-        socket.write(
-          `${JSON.stringify({ kind: "browser_action", action: "eval", script: "1 + 41" })}\n`,
-        );
-
-        const reply = JSON.parse(await replyPromise);
-        expect(reply.ok).toBe(true);
-        expect(reply.result).toBe(42);
-        expect(fakePage.evaluateSpy).toHaveBeenCalledWith("1 + 41");
-
-        socket.destroy();
-      } finally {
-        delete process.env.BROWSER_ENABLED;
       }
+      const reply = await browserReply(126, new EvalPage(), { action: "eval", script: "1 + 41" });
+      expect(reply.ok).toBe(true);
+      expect(reply.result).toBe(42);
+      expect(evaluateSpy).toHaveBeenCalledWith("1 + 41");
     });
 
     it("handles a browser_action screenshot message and returns a base64 PNG", async () => {
-      process.env.BROWSER_ENABLED = "true";
-      try {
-        app = await buildApp();
-        await app.ready();
-
-        const [projectRow] = app.db
-          .insert(projects)
-          .values({ name: "test-p", cwd: "/tmp", hostId: "local" })
-          .returning()
-          .all();
-
-        const session = app.pty.getOrCreate({
-          id: "127",
-          cwd: "/tmp",
-          command: "bash",
-          cols: 80,
-          rows: 24,
-          projectId: projectRow.id,
-        });
-
-        app.db
-          .insert(sessions)
-          .values({ id: 127, projectId: projectRow.id, command: "bash", status: "active" })
-          .run();
-
-        class FakePage extends EventEmitter {
-          currentUrl = "about:blank";
-          screenshotBuffer = Buffer.from("PNGDATA");
-          url() {
-            return this.currentUrl;
-          }
-          async title() {
-            return "Hook Test Page";
-          }
-          async goto() {}
-          async evaluate() {
-            return [];
-          }
-          async screenshot() {
-            return this.screenshotBuffer;
-          }
-          locator() {
-            return {
-              ariaSnapshot: async () => "- heading: Hook Test Page",
-              all: async () => [],
-            };
-          }
+      class ScreenshotPage extends EmptyRefsPage {
+        async screenshot() {
+          return Buffer.from("PNGDATA");
         }
+      }
+      const reply = await browserReply(127, new ScreenshotPage(), { action: "screenshot" });
+      expect(reply.ok).toBe(true);
+      expect(reply.screenshot).toBe(Buffer.from("PNGDATA").toString("base64"));
+    });
+  });
+});
 
-        const fakePage = new FakePage();
-        const fakeManaged = {
-          projectId: projectRow.id,
-          page: fakePage,
-          consoleLogs: [],
-          pageErrors: [],
-        };
-        vi.spyOn(app.browser, "getOrLaunch").mockResolvedValue(
-          fakeManaged as unknown as ManagedBrowser,
-        );
-
-        const socket = await connect(app.pty.hookSocketPath);
-        socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-
-        const replyPromise = waitForLine(socket);
-        socket.write(`${JSON.stringify({ kind: "browser_action", action: "screenshot" })}\n`);
-
-        const reply = JSON.parse(await replyPromise);
-        expect(reply.ok).toBe(true);
-        expect(reply.screenshot).toBe(Buffer.from("PNGDATA").toString("base64"));
-
-        socket.destroy();
-      } finally {
-        delete process.env.BROWSER_ENABLED;
+// Issue #3174 — the delivery protocol of the hook socket: the acknowledgement
+// a retried `Stop` needs, and the at-most-once guarantee behind it.
+//
+// A `Stop` the socket refuses (Mullion or an agent host restarting, the
+// session's token not registered again yet) is dropped by the
+// fire-and-forget path, and a lost Stop leaves a finished headless Task
+// Master worker looking unfinished until its budget expires. So the forwarder
+// delivers a Stop with an explicit acknowledgement and retries it — which
+// needs the socket to (a) say whether the delivery was accepted, and (b)
+// recognise a retry of a delivery that already landed, so the same event
+// never reaches the session twice.
+//
+// (Folded in from its own hooks-delivery.test.ts, which carried a private
+// copy of this file's fixture.)
+describe("hook delivery protocol (issue #3174)", () => {
+  /** Collects every newline-terminated line the server writes back. */
+  function collectReplies(socket: net.Socket): string[] {
+    const replies: string[] = [];
+    let buffer = "";
+    socket.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      let newlineIndex = buffer.indexOf("\n");
+      while (newlineIndex !== -1) {
+        replies.push(buffer.slice(0, newlineIndex));
+        buffer = buffer.slice(newlineIndex + 1);
+        newlineIndex = buffer.indexOf("\n");
       }
     });
+    return replies;
+  }
+
+  /** Handshakes (with `deliveryId`, when given), sends `messages`, and
+   * waits until `count` replies have arrived (or the wait budget runs out). */
+  async function deliver(
+    token: string,
+    deliveryId: string | undefined,
+    messages: Record<string, unknown>[],
+    count: number,
+  ) {
+    const socket = await handshake(app!, token, deliveryId ? { deliveryId } : {});
+    const replies = collectReplies(socket);
+    for (const message of messages) socket.write(`${JSON.stringify(message)}\n`);
+    for (let i = 0; i < 100 && replies.length < count; i++) await settle(10);
+    return { socket, acks: () => replies.map((line) => JSON.parse(line)) };
+  }
+
+  const done = { kind: "progress", phase: "done" };
+
+  it("acknowledges a delivery connection and dispatches its message", async () => {
+    const session = openSession(await boot());
+    const dispatched = vi.spyOn(session, "emitHookEvent");
+
+    const { socket, acks } = await deliver(session.hookToken, "delivery-1", [done], 2);
+
+    expect(acks()).toEqual([{ ack: "accepted" }, { ack: "delivered" }]);
+    expect(dispatched).toHaveBeenCalledTimes(1);
+    socket.destroy();
+  });
+
+  it("does NOT dispatch a retried delivery a second time", async () => {
+    const session = openSession(await boot());
+    const dispatched = vi.spyOn(session, "emitHookEvent");
+
+    for (const _attempt of [1, 2]) {
+      const { socket, acks } = await deliver(session.hookToken, "delivery-2", [done], 2);
+      // The retry is acknowledged — the client stops retrying — but the
+      // session never sees the event twice.
+      expect(acks()).toEqual([{ ack: "accepted" }, { ack: "delivered" }]);
+      socket.destroy();
+    }
+
+    expect(dispatched).toHaveBeenCalledTimes(1);
+  });
+
+  it("acknowledges each message of a multi-message delivery separately", async () => {
+    const session = openSession(await boot());
+    const dispatched = vi.spyOn(session, "emitHookEvent");
+
+    const { socket, acks } = await deliver(
+      session.hookToken,
+      "delivery-3",
+      [done, { kind: "tool_done", tool: "Bash" }],
+      3,
+    );
+
+    expect(acks()).toEqual([{ ack: "accepted" }, { ack: "delivered" }, { ack: "delivered" }]);
+    expect(dispatched).toHaveBeenCalledTimes(2);
+    socket.destroy();
+  });
+
+  it("refuses a delivery connection whose token does not resolve", async () => {
+    await boot();
+    const { socket, acks } = await deliver("not-a-live-token", "delivery-4", [], 1);
+
+    expect(acks()).toEqual([{ ack: "refused" }]);
+    await waitForClose(socket);
+  });
+
+  it("leaves an ordinary fire-and-forget connection unacknowledged", async () => {
+    const session = openSession(await boot());
+
+    const { socket, acks } = await deliver(session.hookToken, undefined, [done], 0);
+
+    await settle();
+    expect(acks()).toEqual([]);
+    socket.destroy();
   });
 });

@@ -66,15 +66,42 @@ describe("local task DELETE (#729, #1014, #746)", () => {
       });
     }
 
-    it("deletes once the linked issue is confirmed closed", async () => {
-      const { cwd, app, githubWrite } = await linkedApp("widgets-729", "ghp_delete_closed");
-      issueState(githubWrite, "closed", ["mullion-task"]);
+    for (const [title, token, state, labels, issueNumber, status] of [
+      [
+        "deletes once the linked issue is confirmed closed",
+        "closed",
+        "closed",
+        "mullion-task",
+        601,
+        204,
+      ],
+      [
+        "deletes once the linked issue is confirmed open but unlabeled",
+        "unlabeled",
+        "open",
+        "bug",
+        602,
+        204,
+      ],
+      [
+        "refuses when the linked issue is still open and labeled",
+        "still_tracked",
+        "open",
+        "mullion-task",
+        603,
+        409,
+      ],
+    ] as const) {
+      it(title, async () => {
+        const { cwd, app, githubWrite } = await linkedApp("widgets-729", `ghp_delete_${token}`);
+        issueState(githubWrite, state, [labels]);
 
-      const row = await createLinkedFailedTask(app, cwd, 601);
-      expect((await del(app, row.id)).statusCode).toBe(204);
+        const row = await createLinkedFailedTask(app, cwd, issueNumber);
+        expect((await del(app, row.id)).statusCode).toBe(status);
 
-      expect(await taskListed(app, row.id)).toBe(false);
-    });
+        expect(await taskListed(app, row.id)).toBe(status === 409);
+      });
+    }
 
     // #729 (Hermes review) — the earlier version of this fix gated only on
     // `status === "failed"`, which also admitted a task that WAS claimed:
@@ -107,24 +134,6 @@ describe("local task DELETE (#729, #1014, #746)", () => {
       expect(await taskListed(app, row.id)).toBe(true);
     });
 
-    it("deletes once the linked issue is confirmed open but unlabeled", async () => {
-      const { cwd, app, githubWrite } = await linkedApp("widgets-729", "ghp_delete_unlabeled");
-      issueState(githubWrite, "open", ["bug"]);
-
-      const row = await createLinkedFailedTask(app, cwd, 602);
-      expect((await del(app, row.id)).statusCode).toBe(204);
-    });
-
-    it("refuses when the linked issue is still open and labeled", async () => {
-      const { cwd, app, githubWrite } = await linkedApp("widgets-729", "ghp_delete_still_tracked");
-      issueState(githubWrite, "open", ["mullion-task"]);
-
-      const row = await createLinkedFailedTask(app, cwd, 603);
-      expect((await del(app, row.id)).statusCode).toBe(409);
-
-      expect(await taskListed(app, row.id)).toBe(true);
-    });
-
     it("refuses when the linked issue's state can't be confirmed (no GitHub connection)", async () => {
       // No connectPat call — resolveGitHubToken has nothing to hand back,
       // so isIssueStillTrackable returns undefined rather than false.
@@ -143,26 +152,32 @@ describe("local task DELETE (#729, #1014, #746)", () => {
   // same "git subprocesses are left real" posture this file's top-level
   // node-pty/child_process mocks already establish.
   describe("DELETE ?force=true (Abandon, #1014)", () => {
-    // A failed GitHub-linked task on acme/<repo>#<issueNumber>.
-    async function failedLinkedTask(
-      app: TestApp,
-      cwd: string,
+    // A failed GitHub-linked task on acme/<repo>#<issueNumber>, on a real task
+    // worktree for `branchName` — or, with `realWorktree` false, on a path
+    // and branch that were never created.
+    async function abandonable(
       repo: string,
+      token: string,
       issueNumber: number,
       title: string,
-      worktreePath: string,
       branchName: string,
+      realWorktree = true,
     ) {
-      return insertTaskRow(app, {
+      const linked = await linkedApp(repo, token, realWorktree ? branchName : undefined);
+      const { cwd, app } = linked;
+      const row = await insertTaskRow(app, {
         projectId: await createProject(app, cwd),
         issueNumber,
         title,
         htmlUrl: `https://github.com/acme/${repo}/issues/${issueNumber}`,
         status: "failed",
         failureReason: "session exited unexpectedly",
-        worktreePath,
+        worktreePath: realWorktree
+          ? linked.worktreePath
+          : `${cwd}/.mullion-worktrees/does-not-exist`,
         branchName,
       });
+      return { ...linked, row };
     }
 
     function branchExists(cwd: string, branchName: string): boolean {
@@ -176,22 +191,10 @@ describe("local task DELETE (#729, #1014, #746)", () => {
 
     it("unlabels the issue, deletes the row, and removes the worktree and branch", async () => {
       const branchName = "mullion/task-9001";
-      const { cwd, app, githubWrite, worktreePath } = await linkedApp(
-        "widgets-1014",
-        "ghp_abandon_ok",
-        branchName,
+      const { cwd, app, githubWrite, worktreePath, row } = await abandonable(
+        ...(["widgets-1014", "ghp_abandon_ok", 901, "abandon me", branchName] as const),
       );
       const removeLabelSpy = vi.spyOn(githubWrite, "removeLabel").mockResolvedValue(undefined);
-
-      const row = await failedLinkedTask(
-        app,
-        cwd,
-        "widgets-1014",
-        901,
-        "abandon me",
-        worktreePath,
-        branchName,
-      );
 
       expect((await del(app, row.id, "?force=true")).statusCode).toBe(204);
       expect(removeLabelSpy).toHaveBeenCalledWith(
@@ -209,22 +212,11 @@ describe("local task DELETE (#729, #1014, #746)", () => {
 
     it("leaves the row, worktree, and branch untouched when the unlabel fails", async () => {
       const branchName = "mullion/task-9002";
-      const { cwd, app, githubWrite, worktreePath } = await linkedApp(
-        "widgets-1014-unlabel-fail",
-        "ghp_abandon_fail",
-        branchName,
+      const { cwd, app, githubWrite, worktreePath, row } = await abandonable(
+        ...(["widgets-1014-unlabel-fail", "ghp_abandon_fail", 902] as const),
+        ...(["abandon me but GitHub is down", branchName] as const),
       );
       vi.spyOn(githubWrite, "removeLabel").mockRejectedValue(new Error("GitHub is down"));
-
-      const row = await failedLinkedTask(
-        app,
-        cwd,
-        "widgets-1014-unlabel-fail",
-        902,
-        "abandon me but GitHub is down",
-        worktreePath,
-        branchName,
-      );
 
       expect((await del(app, row.id, "?force=true")).statusCode).toBe(502);
 
@@ -263,21 +255,11 @@ describe("local task DELETE (#729, #1014, #746)", () => {
       // deleteBranch will both fail to find anything to act on. Abandon's
       // whole point is that cleanup failures are reported, not fatal: the
       // row (and the GitHub label) are already gone by the time this runs.
-      const { cwd, app, githubWrite } = await linkedApp(
-        "widgets-1014-cleanup-fail",
-        "ghp_abandon_cleanup_fail",
+      const { app, githubWrite, row } = await abandonable(
+        ...(["widgets-1014-cleanup-fail", "ghp_abandon_cleanup_fail", 903] as const),
+        ...(["abandon me, no real worktree", branchName, false] as const),
       );
       vi.spyOn(githubWrite, "removeLabel").mockResolvedValue(undefined);
-
-      const row = await failedLinkedTask(
-        app,
-        cwd,
-        "widgets-1014-cleanup-fail",
-        903,
-        "abandon me, no real worktree",
-        `${cwd}/.mullion-worktrees/does-not-exist`,
-        branchName,
-      );
 
       expect((await del(app, row.id, "?force=true")).statusCode).toBe(204);
 
@@ -293,21 +275,9 @@ describe("local task DELETE (#729, #1014, #746)", () => {
     // removeLabel mock itself mutate the row's status mid-request — the
     // only await point between the read and the CAS write.
     it("says the label was already removed when a concurrent status change beats the delete", async () => {
-      const branchName = "mullion/task-9005";
-      const { cwd, app, githubWrite, worktreePath } = await linkedApp(
-        "widgets-1014-race",
-        "ghp_abandon_race",
-        branchName,
-      );
-
-      const row = await failedLinkedTask(
-        app,
-        cwd,
-        "widgets-1014-race",
-        904,
-        "abandon me, but I race",
-        worktreePath,
-        branchName,
+      const { app, githubWrite, row } = await abandonable(
+        ...(["widgets-1014-race", "ghp_abandon_race", 904] as const),
+        ...(["abandon me, but I race", "mullion/task-9005"] as const),
       );
 
       vi.spyOn(githubWrite, "removeLabel").mockImplementation(async () => {

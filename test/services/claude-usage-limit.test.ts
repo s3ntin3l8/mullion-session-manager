@@ -103,26 +103,15 @@ describe("readClaudeUsageLimitSignal", () => {
     const { dir, file } = fakeTranscript(
       `${JSON.stringify(userLine("an earlier turn"))}\n${JSON.stringify(userLine(SENTENCE))}\n`,
     );
-    const signal = await readClaudeUsageLimitSignal({
-      format: "claude-code",
-      path: file,
-      roots: [path.join(dir, "projects", "-tmp-work")],
-    });
-    expect(signal?.message).toBe(SENTENCE);
+    const roots = [path.join(dir, "projects", "-tmp-work")];
+    const read = () => readClaudeUsageLimitSignal({ format: "claude-code", path: file, roots });
+    expect((await read())?.message).toBe(SENTENCE);
 
     // The tail is bounded: the newest line is in it, an arbitrarily old one
     // that is larger than the cap is not.
     const padded = `${JSON.stringify(userLine("x".repeat(DEFAULT_TAIL_BYTES)))}\n${JSON.stringify(userLine(SENTENCE))}\n`;
     writeFileSync(file, padded);
-    expect(
-      (
-        await readClaudeUsageLimitSignal({
-          format: "claude-code",
-          path: file,
-          roots: [path.join(dir, "projects", "-tmp-work")],
-        })
-      )?.message,
-    ).toBe(SENTENCE);
+    expect((await read())?.message).toBe(SENTENCE);
   });
 
   it("never reads a non-Claude transcript or a path outside its roots", async () => {

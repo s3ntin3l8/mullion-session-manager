@@ -203,88 +203,48 @@ describe("local task clear-done & archive (#746, #1015)", () => {
       expect(branches).toContain("mullion/task-branch-off");
     });
 
-    it("force-deletes the branch when deleteBranches is on and the PR is confirmed merged", async () => {
-      const { app, cwd } = await githubProject(
-        "widgets-clear-done-merged",
-        "ghp_clear_done_merged_branch",
-        "mullion/task-branch-merged",
-      );
-      mockPr(true);
+    // `pr` is what the merge check sees: merged or not, or the error it throws.
+    // `survives` is whether the branch is still listed afterwards (unchecked
+    // when undefined). The row deletion is never blocked by the branch outcome.
+    for (const c of [
+      {
+        title: "force-deletes the branch when deleteBranches is on and the PR is confirmed merged",
+        ...{ slug: "merged", pat: "ghp_clear_done_merged_branch", prNumber: 5 },
+        ...{ taskTitle: "done, PR merged", pr: true, survives: false },
+        outcome: { deleted: true },
+      },
+      {
+        title: "reports the branch skipped (not deleted, row still gone) when the PR is not merged",
+        ...{ slug: "unmerged", pat: "ghp_clear_done_unmerged_branch", prNumber: 6 },
+        ...{ taskTitle: "done, PR still open", pr: false, survives: true },
+        outcome: { deleted: false, reason: "not-merged" },
+      },
+      {
+        title: "a branch-delete failure (merge-check throws) still leaves the row deleted",
+        ...{ slug: "checkfail", pat: "ghp_clear_done_checkfail", prNumber: 7 },
+        ...{ taskTitle: "done, merge-check fails", pr: new Error("HTTP 500"), survives: undefined },
+        outcome: { deleted: false, reason: "merge-check-failed" },
+      },
+    ]) {
+      it(c.title, async () => {
+        const branch = `mullion/task-branch-${c.slug}`;
+        const { app, cwd } = await githubProject(`widgets-clear-done-${c.slug}`, c.pat, branch);
+        if (c.pr instanceof Error) {
+          vi.spyOn(githubWrite, "getPullRequestByNumber").mockRejectedValue(c.pr);
+        } else mockPr(c.pr);
 
-      const { projectId, row } = await doneBranchTask(app, cwd, "merged", "done, PR merged", 5);
+        const { projectId, row } = await doneBranchTask(app, cwd, c.slug, c.taskTitle, c.prNumber);
 
-      const res = await clearDoneDeletingBranches(app, projectId);
-      expect(res.statusCode).toBe(200);
-      expect(res.json().deleted).toEqual([row.id]);
-      expect(res.json().branches).toEqual([
-        { id: row.id, branch: "mullion/task-branch-merged", deleted: true },
-      ]);
+        const res = await clearDoneDeletingBranches(app, projectId);
+        expect(res.statusCode).toBe(200);
+        expect(res.json().deleted).toEqual([row.id]);
+        expect(res.json().branches).toEqual([{ id: row.id, branch, ...c.outcome }]);
 
-      const branches = gitOutput(cwd, ["branch", "--list", "mullion/task-branch-merged"]);
-      expect(branches).not.toContain("mullion/task-branch-merged");
-    });
-
-    it("reports the branch skipped (not deleted, row still gone) when the PR is not merged", async () => {
-      const { app, cwd } = await githubProject(
-        "widgets-clear-done-unmerged",
-        "ghp_clear_done_unmerged_branch",
-        "mullion/task-branch-unmerged",
-      );
-      mockPr(false);
-
-      const { projectId, row } = await doneBranchTask(
-        app,
-        cwd,
-        "unmerged",
-        "done, PR still open",
-        6,
-      );
-
-      const res = await clearDoneDeletingBranches(app, projectId);
-      expect(res.statusCode).toBe(200);
-      // The row deletion is not blocked by the branch outcome.
-      expect(res.json().deleted).toEqual([row.id]);
-      expect(res.json().branches).toEqual([
-        {
-          id: row.id,
-          branch: "mullion/task-branch-unmerged",
-          deleted: false,
-          reason: "not-merged",
-        },
-      ]);
-
-      const branches = gitOutput(cwd, ["branch", "--list", "mullion/task-branch-unmerged"]);
-      expect(branches).toContain("mullion/task-branch-unmerged");
-    });
-
-    it("a branch-delete failure (merge-check throws) still leaves the row deleted", async () => {
-      const { app, cwd } = await githubProject(
-        "widgets-clear-done-checkfail",
-        "ghp_clear_done_checkfail",
-        "mullion/task-branch-checkfail",
-      );
-      vi.spyOn(githubWrite, "getPullRequestByNumber").mockRejectedValue(new Error("HTTP 500"));
-
-      const { projectId, row } = await doneBranchTask(
-        app,
-        cwd,
-        "checkfail",
-        "done, merge-check fails",
-        7,
-      );
-
-      const res = await clearDoneDeletingBranches(app, projectId);
-      expect(res.statusCode).toBe(200);
-      expect(res.json().deleted).toEqual([row.id]);
-      expect(res.json().branches).toEqual([
-        {
-          id: row.id,
-          branch: "mullion/task-branch-checkfail",
-          deleted: false,
-          reason: "merge-check-failed",
-        },
-      ]);
-    });
+        const branches = gitOutput(cwd, ["branch", "--list", branch]);
+        if (c.survives === true) expect(branches).toContain(branch);
+        if (c.survives === false) expect(branches).not.toContain(branch);
+      });
+    }
   });
 
   describe("archive (#1015)", () => {
@@ -372,28 +332,37 @@ describe("local task clear-done & archive (#746, #1015)", () => {
       expect((await listedTask(app, row.id))?.mergedAt).not.toBeNull();
     });
 
-    it("reports (not archives) a done task whose PR isn't actually merged", async () => {
-      const { app, cwd } = await githubProject(
-        "widgets-archive-not-merged",
-        "ghp_archive_not_merged",
-      );
-      mockPr(false);
+    for (const c of [
+      {
+        title: "reports (not archives) a done task whose PR isn't actually merged",
+        ...{ repo: "widgets-archive-not-merged", pat: "ghp_archive_not_merged", pr: false },
+        ...{ taskTitle: "not merged yet", prNumber: 56, error: "PR is not merged" },
+      },
+      {
+        title: "reports (not archives) when the PR lookup throws",
+        ...{ repo: "widgets-archive-pr-error", pat: "ghp_archive_pr_error" },
+        pr: new Error(" network timeout"),
+        ...{ taskTitle: "will fail", prNumber: 99, error: "Could not confirm PR merge state" },
+      },
+    ]) {
+      it(c.title, async () => {
+        const { app, cwd } = await githubProject(c.repo, c.pat);
+        if (c.pr instanceof Error) {
+          vi.spyOn(githubWrite, "getPullRequestByNumber").mockRejectedValue(c.pr);
+        } else mockPr(c.pr);
 
-      const projectId = await createProject(app, cwd);
-      const row = insertTask(app, {
-        projectId,
-        title: "not merged yet",
-        status: "done",
-        prNumber: 56,
-      });
+        const projectId = await createProject(app, cwd);
+        const { taskTitle: title, prNumber } = c;
+        const row = insertTask(app, { projectId, title, status: "done", prNumber });
 
-      const res = await POST(app, "/api/tasks/archive-merged", { projectIds: [projectId] });
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({
-        archived: [],
-        failed: [{ id: row.id, error: "PR is not merged" }],
+        const res = await POST(app, "/api/tasks/archive-merged", { projectIds: [projectId] });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({
+          archived: [],
+          failed: [{ id: row.id, error: c.error }],
+        });
       });
-    });
+    }
 
     // Review fix — the candidate filter must gate on mergedAt, not
     // archivedAt. Unarchive (DELETE /api/tasks/:id/archive) deliberately
@@ -436,23 +405,6 @@ describe("local task clear-done & archive (#746, #1015)", () => {
       const app = await buildTestApp();
       const res = await POST(app, "/api/tasks/archive-merged", { projectIds: "not-an-array" });
       expect(res.statusCode).toBe(400);
-    });
-
-    it("reports (not archives) when the PR lookup throws", async () => {
-      const { app, cwd } = await githubProject("widgets-archive-pr-error", "ghp_archive_pr_error");
-      vi.spyOn(githubWrite, "getPullRequestByNumber").mockRejectedValue(
-        new Error(" network timeout"),
-      );
-
-      const projectId = await createProject(app, cwd);
-      const row = insertTask(app, { projectId, title: "will fail", status: "done", prNumber: 99 });
-
-      const res = await POST(app, "/api/tasks/archive-merged", { projectIds: [projectId] });
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({
-        archived: [],
-        failed: [{ id: row.id, error: "Could not confirm PR merge state" }],
-      });
     });
   });
 });

@@ -50,6 +50,14 @@ vi.mock("@xterm/addon-search", () => mockSearchAddonFactory());
 
 setupTerminalPaneTestLifecycle();
 
+// Mounts a pane on an already-open fake socket and waits for the open.
+async function mountOpen(extra?: Parameters<typeof renderPane>[0]) {
+  stubFakeWebSocket(true);
+  const view = renderPane(extra);
+  await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+  return { ...view, pane: view.container.firstElementChild as HTMLElement };
+}
+
 describe("TerminalPane copy failure toast", () => {
   // Hermes review — copyToClipboard's failure toast is deliberately NOT
   // shown for "copy on select": that listener fires on every selection
@@ -61,10 +69,8 @@ describe("TerminalPane copy failure toast", () => {
   // before calling onCopy()) — this one DOES reach copyToClipboard's own
   // !hasClipboardApi() branch and confirms it stays silent anyway.
   it("does not surface a failure toast when copy-on-select has no Clipboard API to write to", async () => {
-    stubFakeWebSocket(true);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     act(() => {
       useDashboardStore.setState((s) => ({
         settings: { ...s.settings, terminal: { ...s.settings.terminal, copyOnSelect: true } },
@@ -92,10 +98,8 @@ describe("TerminalPane copy failure toast", () => {
   // Clipboard API" situation must surface here — with the message that
   // distinguishes it from a genuinely rejected write (see the next test).
   it("surfaces 'Clipboard unavailable' when Ctrl+Insert has no Clipboard API to write to", async () => {
-    stubFakeWebSocket(true);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     const term = getLatestTermInstance() as unknown as {
       hasSelection: ReturnType<typeof vi.fn>;
@@ -129,11 +133,9 @@ describe("TerminalPane copy failure toast", () => {
   // "clipboard write rejects" test above, confirming the message this time
   // rather than just the absence of clearSelection().
   it("surfaces 'Copy failed' (not 'Clipboard unavailable') when Ctrl+Insert's write is rejected", async () => {
-    stubFakeWebSocket(true);
     const writeText = vi.fn().mockRejectedValue(new Error("permission denied"));
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     const term = getLatestTermInstance() as unknown as {
       hasSelection: ReturnType<typeof vi.fn>;
@@ -188,10 +190,8 @@ describe("TerminalPane captureCtrlC for dock monitors (issue #332)", () => {
   }
 
   it("captureCtrlC=true with selection copies text and returns false (no ETX)", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    const { rerender } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { rerender } = await mountOpen();
 
     rerender(<TerminalPane params={{ sessionId: 1 }} captureCtrlC={true} />);
 
@@ -211,10 +211,8 @@ describe("TerminalPane captureCtrlC for dock monitors (issue #332)", () => {
   });
 
   it("captureCtrlC=true without selection is a silent no-op", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    const { rerender } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { rerender } = await mountOpen();
 
     rerender(<TerminalPane params={{ sessionId: 1 }} captureCtrlC={true} />);
 
@@ -225,10 +223,8 @@ describe("TerminalPane captureCtrlC for dock monitors (issue #332)", () => {
   });
 
   it("captureCtrlC=false (default) passes Ctrl+C through to PTY", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     const result = triggerCtrlCChord();
 
@@ -304,10 +300,8 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   }
 
   it("ctrlV disabled (default): Ctrl+V passes through as raw 0x16, no paste", async () => {
-    stubFakeWebSocket(true);
     stubClipboardReadText("clipboard text");
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     const result = triggerCtrlVChord();
 
@@ -316,10 +310,8 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   });
 
   it("ctrlV enabled: Ctrl+V pastes clipboard text through the normal paste path", async () => {
-    stubFakeWebSocket(true);
     stubClipboardReadText("clipboard text");
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     enableClipboardKeys(true, false);
 
     const result = triggerCtrlVChord();
@@ -331,7 +323,6 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   });
 
   it("ctrlV enabled: an image on the clipboard routes through the image-paste path (issue #122)", async () => {
-    stubFakeWebSocket(true);
     const blob = new Blob(["fake"], { type: "image/png" });
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -343,8 +334,7 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
       },
     });
     vi.mocked(api.uploadSessionFile).mockResolvedValue({ path: "/cwd/.mullion-uploads/z.png" });
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     enableClipboardKeys(true, false);
 
     triggerCtrlVChord();
@@ -356,10 +346,8 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   });
 
   it("ctrlC enabled with a selection: copies, clears the selection, and swallows the chord", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     enableClipboardKeys(false, true);
 
     const term = getLatestTermInstance();
@@ -376,14 +364,12 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   });
 
   it("ctrlC enabled, clipboard write rejects: selection is NOT cleared (nothing to retry-copy would be lost)", async () => {
-    stubFakeWebSocket(true);
     const writeText = vi.fn().mockRejectedValue(new Error("permission denied"));
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText },
     });
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     enableClipboardKeys(false, true);
 
     const term = getLatestTermInstance();
@@ -405,10 +391,8 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   });
 
   it("ctrlC enabled, no Clipboard API at all (plain-http deploy): falls through to SIGINT instead of swallowing", async () => {
-    stubFakeWebSocket(true);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     enableClipboardKeys(false, true);
 
     const term = getLatestTermInstance();
@@ -429,10 +413,8 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   });
 
   it("two-press sequence: first Ctrl+C copies and clears, second Ctrl+C (now no selection) reaches SIGINT", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     enableClipboardKeys(false, true);
 
     const term = getLatestTermInstance();
@@ -455,10 +437,8 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   });
 
   it("ctrlC enabled without a selection: falls through to SIGINT (Ctrl+C not swallowed)", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     enableClipboardKeys(false, true);
 
     const term = getLatestTermInstance();
@@ -472,10 +452,8 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   });
 
   it("ctrlC disabled: Ctrl+C with a selection still passes through to SIGINT", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     const term = getLatestTermInstance();
     term.hasSelection.mockReturnValue(true);
@@ -495,10 +473,8 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
     // non-empty getSelection(), so simulate xterm firing it with the
     // now-cleared (empty) selection and assert writeText still only saw the
     // one, real copy — not a second call with "".
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
     act(() => {
       useDashboardStore.setState((s) => ({
         settings: {
@@ -542,10 +518,8 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   });
 
   it("captureCtrlC (dock) still wins over the opt-in ctrlC setting", async () => {
-    stubFakeWebSocket(true);
     const writeText = stubClipboardWrite();
-    const { rerender } = renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    const { rerender } = await mountOpen();
     rerender(<TerminalPane params={{ sessionId: 1 }} captureCtrlC={true} />);
     enableClipboardKeys(false, true);
 
@@ -563,10 +537,8 @@ describe("TerminalPane opt-in Ctrl+V / Ctrl+C clipboard chords (issue #67 follow
   });
 
   it("a settings change after mount still honours ctrlV (regression: three re-attach sites)", async () => {
-    stubFakeWebSocket(true);
     stubClipboardReadText("clipboard text");
-    renderPane();
-    await waitFor(() => expect(fakeSocket.readyState).toBe(1));
+    await mountOpen();
 
     // Forces the settings-sync effect's re-attach (TerminalPane.tsx ~line
     // 800) with an unrelated pref change, then enables ctrlV in the same

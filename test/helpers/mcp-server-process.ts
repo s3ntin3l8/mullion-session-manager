@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 
 // Spawning the real src/mcp/server.mjs and reading its newline-delimited
-// JSON-RPC output, shared by the MCP server tests (server.test.ts for the
-// 2025-11-25 era, server-modern.test.ts for 2026-07-28).
+// JSON-RPC output, shared by the MCP server tests (server.test.ts covers both
+// the 2025-11-25 and the 2026-07-28 protocol eras).
 
 export const SERVER_PATH = fileURLToPath(new URL("../../src/mcp/server.mjs", import.meta.url));
 

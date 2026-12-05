@@ -2,9 +2,10 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
 import { eq } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import { buildTestApp } from "../helpers/app.js";
+import { DELETE, GET, POST } from "../helpers/inject.js";
 import { previews, projects, sessions } from "../../src/db/schema.js";
 import * as sessionBackendModule from "../../src/services/session-backend.js";
 import * as hostGitModule from "../../src/services/host-git.js";
@@ -18,22 +19,29 @@ import { deletePreviewWorktree } from "../../src/services/git-worktree.js";
 import { trackLocalPreviewWorktree } from "../helpers/preview-worktree.js";
 import { verifyPreviewToken } from "../../src/services/preview-auth.js";
 
-const tmpDb = path.join(os.tmpdir(), `previews-test-${process.pid}.db`);
+// Every describe shares the per-file database test/setup.ts provides.
+type App = FastifyInstance;
 
-type App = Awaited<ReturnType<typeof buildApp>>;
-
-const postPreview = (app: App, payload: Record<string, unknown>) =>
-  app.inject({ method: "POST", url: "/api/previews", payload });
+const postPreview = (
+  app: App,
+  payload: Record<string, unknown>,
+  headers?: Record<string, string>,
+) => POST(app, "/api/previews", payload, headers);
 
 /** The `branch` GET /api/previews/:slug reports. */
 async function branchOf(app: App, slug: string) {
-  return (await app.inject({ method: "GET", url: `/api/previews/${slug}` })).json().branch;
+  return (await GET(app, `/api/previews/${slug}`)).json().branch;
+}
+
+/** GET /api/previews's rows. */
+async function listRows(app: App) {
+  return (await GET(app, "/api/previews")).json() as Array<{ slug: string; branch: string | null }>;
 }
 
 /** A new project's preview slug. */
-async function projectPreviewSlug(app: App) {
-  const projectId = await createProject(app);
-  return (await postPreview(app, { kind: "project", projectId })).json().slug as string;
+async function projectPreviewSlug(app: App, headers?: Record<string, string>) {
+  const projectId = await createProject(app, "/tmp/previews-test", headers);
+  return (await postPreview(app, { kind: "project", projectId }, headers)).json().slug as string;
 }
 
 /** Stubs the branch-preview start to answer `feat/x` on port 4000 for `projectId`. */
@@ -50,41 +58,38 @@ function stubBranchPreview(projectId: number) {
   });
 }
 
-async function createProject(app: App) {
-  const res = await app.inject({
-    method: "POST",
-    url: "/api/projects",
-    payload: {
-      allowDuplicate: true,
-      createDir: true,
-      name: "with-dev-server",
-      cwd: "/tmp/previews-test",
-    },
-  });
-  return res.json().id as number;
+async function createProject(
+  app: App,
+  cwd = "/tmp/previews-test",
+  headers?: Record<string, string>,
+) {
+  const payload = { allowDuplicate: true, createDir: true, name: "with-dev-server", cwd };
+  return (await POST(app, "/api/projects", payload, headers)).json().id as number;
+}
+
+// The checkouts gitProject() makes, removed with the file's last test.
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "previews-test-"));
+afterAll(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+
+/** A project whose checkout's `.git/HEAD` names `head`. */
+async function gitProject(app: App, prefix: string, head: string) {
+  const cwd = fs.mkdtempSync(path.join(tmpRoot, prefix));
+  fs.mkdirSync(path.join(cwd, ".git"));
+  fs.writeFileSync(path.join(cwd, ".git", "HEAD"), head);
+  return { cwd, projectId: await createProject(app, cwd) };
 }
 
 describe("previews route (issue #28)", () => {
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.PREVIEW_BASE_HOST = "preview.example.com";
   });
-
   afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.PREVIEW_BASE_HOST;
   });
 
-  // One app per test, as before (the DB file is shared by the describe).
   let app: App;
   beforeEach(async () => {
-    app = await buildApp();
-  });
-  afterEach(async () => {
-    await app.close();
+    app = await buildTestApp();
   });
 
   it("creates a project preview with a slug", async () => {
@@ -113,7 +118,8 @@ describe("previews route (issue #28)", () => {
     it("starts a branch preview when `branch` is given, and maps refusals to their code", async () => {
       const projectId = await createProject(app);
       const start = stubBranchPreview(projectId);
-      const res = await postPreview(app, { kind: "project", projectId, branch: "feat/x" });
+      const post = (branch = "feat/x") => postPreview(app, { kind: "project", projectId, branch });
+      const res = await post();
       expect(res.statusCode).toBe(201);
       expect(res.json()).toMatchObject({ slug: "b1", branch: "feat/x", upstreamPort: 4000 });
       expect(start.mock.calls[0].slice(1)).toEqual([projectId, "feat/x"]);
@@ -121,7 +127,7 @@ describe("previews route (issue #28)", () => {
       start.mockRejectedValueOnce(
         new branchPreviewModule.BranchPreviewError("host_unsupported", "update the host"),
       );
-      const refused = await postPreview(app, { kind: "project", projectId, branch: "feat/x" });
+      const refused = await post();
       expect(refused.statusCode).toBe(409);
       expect(refused.json()).toMatchObject({
         code: "host_unsupported",
@@ -129,11 +135,8 @@ describe("previews route (issue #28)", () => {
       });
 
       start.mockRejectedValueOnce(new Error("boom"));
-      const crashed = await postPreview(app, { kind: "project", projectId, branch: "feat/x" });
-      expect(crashed.statusCode).toBe(500);
-
-      const empty = await postPreview(app, { kind: "project", projectId, branch: "" });
-      expect(empty.statusCode).toBe(400);
+      expect((await post()).statusCode).toBe(500);
+      expect((await post("")).statusCode).toBe(400);
     });
 
     it("reports a branch preview's own branch, never the checkout's", async () => {
@@ -147,7 +150,7 @@ describe("previews route (issue #28)", () => {
       bindBranchPreview(app, row.slug, { sessionId: session.id, upstreamPort: 4100 });
       const live = vi.spyOn(sessionBackendModule, "resolveBackend");
 
-      const res = await app.inject({ method: "GET", url: `/api/previews/${row.slug}` });
+      const res = await GET(app, `/api/previews/${row.slug}`);
       expect(res.json()).toMatchObject({ branch: "feat/x", upstreamPort: 4100 });
       // Nothing to derive: no live-status round trip for a branch preview.
       expect(live).not.toHaveBeenCalled();
@@ -164,41 +167,28 @@ describe("previews route (issue #28)", () => {
     vi.restoreAllMocks();
   });
 
-  it.each<[string, "POST" | "GET" | "DELETE", string, Record<string, unknown> | undefined, number]>(
+  const unknown = "/api/previews/does-not-exist";
+  it.each<[string, "POST" | "GET" | "DELETE", string, object | undefined, number]>([
     [
-      [
-        "404s creating a preview for an unknown projectId",
-        "POST",
-        "/api/previews",
-        { kind: "project", projectId: 999999 },
-        404,
-      ],
-      [
-        "rejects a project preview missing projectId",
-        "POST",
-        "/api/previews",
-        { kind: "project" },
-        400,
-      ],
-      [
-        "rejects a malformed external url",
-        "POST",
-        "/api/previews",
-        { kind: "external", url: "not-a-url" },
-        400,
-      ],
-      [
-        "rejects a non-http(s) external url",
-        "POST",
-        "/api/previews",
-        { kind: "external", url: "ftp://example.com" },
-        400,
-      ],
-      ["404s resolving an unknown slug", "GET", "/api/previews/does-not-exist", undefined, 404],
-      ["404s deleting an unknown slug", "DELETE", "/api/previews/does-not-exist", undefined, 404],
+      "404s creating a preview for an unknown projectId",
+      "POST",
+      "",
+      { kind: "project", projectId: 999999 },
+      404,
     ],
-  )("%s", async (_title, method, url, payload, status) => {
-    const res = await app.inject({ method, url, payload });
+    ["rejects a project preview missing projectId", "POST", "", { kind: "project" }, 400],
+    ["rejects a malformed external url", "POST", "", { kind: "external", url: "not-a-url" }, 400],
+    [
+      "rejects a non-http(s) external url",
+      "POST",
+      "",
+      { kind: "external", url: "ftp://example.com" },
+      400,
+    ],
+    ["404s resolving an unknown slug", "GET", unknown, undefined, 404],
+    ["404s deleting an unknown slug", "DELETE", unknown, undefined, 404],
+  ])("%s", async (_title, method, url, payload, status) => {
+    const res = await app.inject({ method, url: url || "/api/previews", payload });
     expect(res.statusCode).toBe(status);
   });
 
@@ -212,62 +202,48 @@ describe("previews route (issue #28)", () => {
       projectId: null,
     });
 
-    const resolved = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
+    const resolved = await GET(app, `/api/previews/${slug}`);
     expect(resolved.statusCode).toBe(200);
     expect(resolved.json()).toMatchObject({ slug, kind: "external" });
-
-    const deleted = await app.inject({ method: "DELETE", url: `/api/previews/${slug}` });
-    expect(deleted.statusCode).toBe(204);
-
-    const afterDelete = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-    expect(afterDelete.statusCode).toBe(404);
+    expect((await DELETE(app, `/api/previews/${slug}`)).statusCode).toBe(204);
+    expect((await GET(app, `/api/previews/${slug}`)).statusCode).toBe(404);
   });
 
   it("lists all previews and leaves get/delete working (create -> list -> get/delete round trip)", async () => {
     const projectId = await createProject(app);
-
     const projectPreview = await postPreview(app, { kind: "project", projectId });
     const externalPreview = await postPreview(app, {
       kind: "external",
       url: "https://example.com/list-test",
     });
+    const listSlugs = async () => (await listRows(app)).map((r) => r.slug);
 
-    const listed = await app.inject({ method: "GET", url: "/api/previews" });
+    const listed = await GET(app, "/api/previews");
     expect(listed.statusCode).toBe(200);
-    const rows = listed.json();
-    expect(Array.isArray(rows)).toBe(true);
-
-    const slugs = rows.map((r: { slug: string }) => r.slug);
+    expect(Array.isArray(listed.json())).toBe(true);
+    const slugs = await listSlugs();
     expect(slugs).toContain(projectPreview.json().slug);
     expect(slugs).toContain(externalPreview.json().slug);
 
     // get/delete are unaffected by the new list route.
     const slug = externalPreview.json().slug;
-    const resolved = await app.inject({ method: "GET", url: `/api/previews/${slug}` });
-    expect(resolved.statusCode).toBe(200);
-    const deleted = await app.inject({ method: "DELETE", url: `/api/previews/${slug}` });
-    expect(deleted.statusCode).toBe(204);
-
-    const afterDelete = await app.inject({ method: "GET", url: "/api/previews" });
-    expect(afterDelete.json().map((r: { slug: string }) => r.slug)).not.toContain(slug);
+    expect((await GET(app, `/api/previews/${slug}`)).statusCode).toBe(200);
+    expect((await DELETE(app, `/api/previews/${slug}`)).statusCode).toBe(204);
+    expect(await listSlugs()).not.toContain(slug);
   });
 
   describe("POST /api/previews/:slug/token (issue #383)", () => {
     it("mints a bootstrap token for a known slug", async () => {
       const slug = await projectPreviewSlug(app);
 
-      const res = await app.inject({ method: "POST", url: `/api/previews/${slug}/token` });
+      const res = await POST(app, `/api/previews/${slug}/token`);
       expect(res.statusCode).toBe(200);
       expect(typeof res.json().token).toBe("string");
       expect(res.json().token.length).toBeGreaterThan(0);
     });
 
     it("404s for an unknown slug", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/previews/does-not-exist/token",
-      });
-      expect(res.statusCode).toBe(404);
+      expect((await POST(app, `${unknown}/token`)).statusCode).toBe(404);
     });
   });
 
@@ -275,14 +251,13 @@ describe("previews route (issue #28)", () => {
     it("redirects to the preview root with no token when PREVIEW_AUTH_REQUIRED is off", async () => {
       const slug = await projectPreviewSlug(app);
 
-      const res = await app.inject({ method: "GET", url: `/api/previews/${slug}/open` });
+      const res = await GET(app, `/api/previews/${slug}/open`);
       expect(res.statusCode).toBe(302);
       expect(res.headers.location).toBe(`http://preview-${slug}.preview.example.com/`);
     });
 
     it("404s for an unknown slug", async () => {
-      const res = await app.inject({ method: "GET", url: "/api/previews/does-not-exist/open" });
-      expect(res.statusCode).toBe(404);
+      expect((await GET(app, `${unknown}/open`)).statusCode).toBe(404);
     });
   });
 
@@ -290,31 +265,34 @@ describe("previews route (issue #28)", () => {
     // Insert directly with explicit, well-separated createdAt values so the
     // ordering assertion doesn't depend on two real-time inserts landing in
     // different seconds (the column has second-level precision).
-    const external = (name: string, createdAt: string) => ({
-      slug: `${name}-preview`,
-      kind: "external" as const,
-      externalUrl: `https://example.com/${name}`,
-      createdAt: new Date(createdAt),
-    });
-    app.db.insert(previews).values(external("older", "2020-01-01T00:00:00Z")).run();
-    app.db.insert(previews).values(external("newer", "2021-01-01T00:00:00Z")).run();
+    for (const [name, createdAt] of [
+      ["older", "2020-01-01T00:00:00Z"],
+      ["newer", "2021-01-01T00:00:00Z"],
+    ]) {
+      const externalUrl = `https://example.com/${name}`;
+      app.db
+        .insert(previews)
+        .values({
+          slug: `${name}-preview`,
+          kind: "external",
+          externalUrl,
+          createdAt: new Date(createdAt),
+        })
+        .run();
+    }
 
-    const listed = await app.inject({ method: "GET", url: "/api/previews" });
+    const listed = await GET(app, "/api/previews");
     expect(listed.statusCode).toBe(200);
-    const slugs = listed.json().map((r: { slug: string }) => r.slug);
+    const slugs = (listed.json() as Array<{ slug: string }>).map((r) => r.slug);
     expect(slugs.indexOf("newer-preview")).toBeLessThan(slugs.indexOf("older-preview"));
   });
 
   it("carries the project checkout's branch, and null for external or remote (A6)", async () => {
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "previews-branch-"));
-    fs.mkdirSync(path.join(cwd, ".git"));
-    fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/feat/links\n");
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { allowDuplicate: true, createDir: true, name: "branchy", cwd },
-    });
-    const projectId = created.json().id as number;
+    const { cwd, projectId } = await gitProject(
+      app,
+      "previews-branch-",
+      "ref: refs/heads/feat/links\n",
+    );
 
     const preview = await postPreview(app, { kind: "project", projectId });
     // Create responses skip the branch lookup (the pane only needs the slug).
@@ -326,8 +304,7 @@ describe("previews route (issue #28)", () => {
     const external = await postPreview(app, { kind: "external", url: "https://example.com/x" });
     expect(external.json().branch).toBeUndefined();
 
-    const list = await app.inject({ method: "GET", url: "/api/previews" });
-    const rows = list.json() as Array<{ slug: string; branch: string | null }>;
+    const rows = await listRows(app);
     expect(rows.find((r) => r.slug === slug)?.branch).toBe("feat/links");
     expect(rows.find((r) => r.slug === external.json().slug)?.branch).toBeNull();
 
@@ -339,8 +316,6 @@ describe("previews route (issue #28)", () => {
     fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/feat/links\n");
     app.db.update(projects).set({ hostId: "remote-1" }).where(eq(projects.id, projectId)).run();
     expect(await branchOf(app, slug)).toBeNull();
-
-    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
   describe("branch follows the session serving the preview (A7, #2007)", () => {
@@ -357,15 +332,11 @@ describe("previews route (issue #28)", () => {
       fakeLiveStatus(async (ids) => Object.fromEntries(ids.map((id) => [id, { liveBranch }])));
 
     async function setup(app: App) {
-      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "previews-session-"));
-      fs.mkdirSync(path.join(cwd, ".git"));
-      fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main-checkout\n");
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { allowDuplicate: true, createDir: true, name: `sess-${Math.random()}`, cwd },
-      });
-      const projectId = created.json().id as number;
+      const { cwd, projectId } = await gitProject(
+        app,
+        "previews-session-",
+        "ref: refs/heads/main-checkout\n",
+      );
       const [session] = app.db
         .insert(sessions)
         .values({ projectId, command: "claude" })
@@ -405,8 +376,6 @@ describe("previews route (issue #28)", () => {
         throw new Error("down");
       });
       expect(await branchOf(app, slug)).toBe("main-checkout");
-
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
 
     it("ignores a session of another project and unbinds when the session is deleted", async () => {
@@ -420,17 +389,9 @@ describe("previews route (issue #28)", () => {
 
       const bound = getOrCreateProjectPreview(app, a.projectId, a.sessionId);
       expect(bound.sessionId).toBe(a.sessionId);
-      const list = await app.inject({ method: "GET", url: "/api/previews" });
-      expect(
-        (list.json() as Array<{ slug: string; branch: string }>).find((r) => r.slug === bound.slug)
-          ?.branch,
-      ).toBe("feat/live");
+      expect((await listRows(app)).find((r) => r.slug === bound.slug)?.branch).toBe("feat/live");
       app.db.delete(sessions).where(eq(sessions.id, a.sessionId)).run();
-      const after = await app.inject({ method: "GET", url: `/api/previews/${bound.slug}` });
-      expect(after.json().sessionId).toBeNull();
-
-      fs.rmSync(a.cwd, { recursive: true, force: true });
-      fs.rmSync(b.cwd, { recursive: true, force: true });
+      expect((await GET(app, `/api/previews/${bound.slug}`)).json().sessionId).toBeNull();
     });
 
     it("resolves a remote-hosted project's branch through the host client, null on failure", async () => {
@@ -460,57 +421,26 @@ describe("previews route (issue #28)", () => {
         detail: "x",
       });
       expect(await branchOf(app, slug)).toBeNull();
-
-      fs.rmSync(cwd, { recursive: true, force: true });
     });
   });
 });
 
 describe("GET /api/previews/:slug/open with PREVIEW_AUTH_REQUIRED=true (issue #1316)", () => {
-  const localTmpDb = path.join(os.tmpdir(), `previews-open-auth-test-${process.pid}.db`);
   const TEST_AUTH_TOKEN = "test-previews-open-dashboard-token-0123456789";
-  const DASHBOARD_AUTH_HEADERS = { authorization: `Bearer ${TEST_AUTH_TOKEN}` };
+  const AUTH = { authorization: `Bearer ${TEST_AUTH_TOKEN}` };
+  const ENV = {
+    PREVIEW_BASE_HOST: "preview.example.com",
+    PREVIEW_AUTH_REQUIRED: "true",
+    MULLION_SESSION_SECRET: "test-previews-open-session-secret-0123456789", // pragma: allowlist secret
+    MULLION_AUTH_TOKEN: TEST_AUTH_TOKEN,
+  };
 
   beforeAll(() => {
-    fs.rmSync(localTmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${localTmpDb}`;
-    process.env.PREVIEW_BASE_HOST = "preview.example.com";
-    process.env.PREVIEW_AUTH_REQUIRED = "true";
-    process.env.MULLION_SESSION_SECRET = "test-previews-open-session-secret-0123456789"; // pragma: allowlist secret
-    process.env.MULLION_AUTH_TOKEN = TEST_AUTH_TOKEN;
+    Object.assign(process.env, ENV);
   });
-
   afterAll(() => {
-    closeDb();
-    fs.rmSync(localTmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-    delete process.env.PREVIEW_BASE_HOST;
-    delete process.env.PREVIEW_AUTH_REQUIRED;
-    delete process.env.MULLION_SESSION_SECRET;
-    delete process.env.MULLION_AUTH_TOKEN;
+    for (const key of Object.keys(ENV)) delete process.env[key];
   });
-
-  async function createAuthedProjectPreview(app: App) {
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        allowDuplicate: true,
-        createDir: true,
-        name: "open-route-test",
-        cwd: "/tmp/previews-open-test",
-      },
-      headers: DASHBOARD_AUTH_HEADERS,
-    });
-    const projectId = created.json().id as number;
-    const preview = await app.inject({
-      method: "POST",
-      url: "/api/previews",
-      payload: { kind: "project", projectId },
-      headers: DASHBOARD_AUTH_HEADERS,
-    });
-    return preview.json().slug as string;
-  }
 
   it("401s an unauthenticated request the same as the JSON gate would, when PREVIEW_AUTH_DASHBOARD_URL is unset", async () => {
     // This route is exempted from src/plugins/auth.ts's generic /api/* gate
@@ -519,38 +449,31 @@ describe("GET /api/previews/:slug/open with PREVIEW_AUTH_REQUIRED=true (issue #1
     // URL configured to redirect to, there's truly nowhere else to send an
     // unauthenticated caller, so the handler itself falls back to the same
     // plain-JSON 401 that gate would have sent.
-    const app = await buildApp();
-    const slug = await createAuthedProjectPreview(app);
+    const app = await buildTestApp();
+    const slug = await projectPreviewSlug(app, AUTH);
 
-    const res = await app.inject({ method: "GET", url: `/api/previews/${slug}/open` });
-    expect(res.statusCode).toBe(401);
-    await app.close();
+    expect((await GET(app, `/api/previews/${slug}/open`)).statusCode).toBe(401);
   });
 
   it("redirects an unauthenticated request to PREVIEW_AUTH_DASHBOARD_URL when configured (issue #1316)", async () => {
     process.env.PREVIEW_AUTH_DASHBOARD_URL = "https://dashboard.example.com";
     try {
-      const app = await buildApp();
-      const slug = await createAuthedProjectPreview(app);
+      const app = await buildTestApp();
+      const slug = await projectPreviewSlug(app, AUTH);
 
-      const res = await app.inject({ method: "GET", url: `/api/previews/${slug}/open` });
+      const res = await GET(app, `/api/previews/${slug}/open`);
       expect(res.statusCode).toBe(302);
       expect(res.headers.location).toBe("https://dashboard.example.com");
-      await app.close();
     } finally {
       delete process.env.PREVIEW_AUTH_DASHBOARD_URL;
     }
   });
 
   it("mints a fresh bootstrap token and redirects an authenticated session to the preview, token in the query string", async () => {
-    const app = await buildApp();
-    const slug = await createAuthedProjectPreview(app);
+    const app = await buildTestApp();
+    const slug = await projectPreviewSlug(app, AUTH);
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/previews/${slug}/open`,
-      headers: DASHBOARD_AUTH_HEADERS,
-    });
+    const res = await GET(app, `/api/previews/${slug}/open`, AUTH);
     expect(res.statusCode).toBe(302);
     const location = new URL(res.headers.location as string);
     expect(location.origin).toBe(`http://preview-${slug}.preview.example.com`);
@@ -559,44 +482,20 @@ describe("GET /api/previews/:slug/open with PREVIEW_AUTH_REQUIRED=true (issue #1
     expect(verifyPreviewToken(app.config.MULLION_SESSION_SECRET, token ?? undefined, slug)).toBe(
       true,
     );
-    await app.close();
   });
 
   it("404s for an unknown slug even when authenticated", async () => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: "GET",
-      url: "/api/previews/does-not-exist/open",
-      headers: DASHBOARD_AUTH_HEADERS,
-    });
-    expect(res.statusCode).toBe(404);
-    await app.close();
+    const app = await buildTestApp();
+    expect((await GET(app, "/api/previews/does-not-exist/open", AUTH)).statusCode).toBe(404);
   });
 });
 
 describe("previews route with PREVIEW_BASE_HOST unset (default, feature opt-in)", () => {
-  const localTmpDb = path.join(os.tmpdir(), `previews-disabled-test-${process.pid}.db`);
-
-  beforeAll(() => {
-    fs.rmSync(localTmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${localTmpDb}`;
-    delete process.env.PREVIEW_BASE_HOST;
-  });
-
-  afterAll(() => {
-    closeDb();
-    fs.rmSync(localTmpDb, { force: true });
-    delete process.env.DATABASE_URL;
-  });
-
   it("registers no preview routes", async () => {
-    const app = await buildApp();
+    delete process.env.PREVIEW_BASE_HOST;
+    const app = await buildTestApp();
     const res = await postPreview(app, { kind: "external", url: "https://example.com" });
     expect(res.statusCode).toBe(404);
-
-    const listRes = await app.inject({ method: "GET", url: "/api/previews" });
-    expect(listRes.statusCode).toBe(404);
-
-    await app.close();
+    expect((await GET(app, "/api/previews")).statusCode).toBe(404);
   });
 });

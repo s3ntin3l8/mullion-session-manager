@@ -1,21 +1,21 @@
 /**
  * Shared harness for the webhook-route suites (test/routes/webhooks.test.ts
  * and the `webhooks-*.test.ts` suites split out of it, issue #3705): the
- * per-file database lifecycle with its seeded webhook secret, the HMAC
- * signer, the matching-origin git repo fixture, and the small waiters and
- * fakes the task-ingest and dependency suites share.
+ * webhook env and seeded webhook secret, the HMAC signer and signed
+ * `deliver()`, the matching-origin git repo fixture, and the small waiters
+ * and fakes the task-ingest and dependency suites share.
  */
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { beforeAll, afterAll, beforeEach } from "vitest";
+import { beforeAll, afterAll, beforeEach, onTestFinished } from "vitest";
 // The `ws` WebSocket — the very type the broadcast channels take — NOT the
 // global (undici) WebSocket, which is a different shape.
 import type { WebSocket } from "@fastify/websocket";
+import type { FastifyInstance } from "fastify";
 import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
 import { integrations } from "../../src/db/schema.js";
 import { GITHUB_PROVIDER } from "../../src/services/github-integration.js";
 import { gitEnv } from "../../src/services/git-env.js";
@@ -78,7 +78,8 @@ function git(cwd: string, args: string[]) {
 
 // #490 — a real git repo with an `origin` remote matching the payload's
 // `owner/repo`, so `resolveRepoRef` (parseGitRemote under the hood) finds
-// this project as a match, the same way task-watcher's own tests do.
+// this project as a match, the same way task-watcher's own tests do. Called
+// from a test body; the repo is removed when that test finishes.
 export function createMatchingGitRepo(owner: string, repo: string): string {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "webhooks-route-test-repo-"));
   git(cwd, ["init", "-b", "main"]);
@@ -86,47 +87,60 @@ export function createMatchingGitRepo(owner: string, repo: string): string {
   fs.writeFileSync(path.join(cwd, "a.txt"), "a");
   git(cwd, ["add", "-A"]);
   git(cwd, ["commit", "-m", "initial", "--no-verify"]);
+  onTestFinished(() => fs.rmSync(cwd, { recursive: true, force: true }));
   return cwd;
 }
 
 /**
- * The per-file database lifecycle, registered on the calling describe: a
- * fresh SQLite file per suite (named by `slug`, because suites in one worker
- * share a pid), the webhook base URL, and an integrations row seeded with
- * TEST_SECRET before every test.
+ * POSTs a GitHub webhook delivery: `payload` is sent as-is when a string
+ * (the exact signed bytes) and JSON-encoded otherwise; `event` becomes the
+ * `x-github-event` header when given. The delivery is signed with
+ * TEST_SECRET unless `signature` overrides it (`null`: no signature header).
  */
-export function useWebhooksDb(slug: string): void {
-  const tmpDb = path.join(os.tmpdir(), `webhooks-route-test-${slug}-${process.pid}.db`);
+export function deliver(
+  app: Pick<FastifyInstance, "inject">,
+  event: string | undefined,
+  payload: string | object,
+  signature?: string | null,
+) {
+  const body = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const sig = signature === undefined ? signPayload(body, TEST_SECRET) : signature;
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (sig !== null) headers["x-hub-signature-256"] = sig;
+  if (event) headers["x-github-event"] = event;
+  return app.inject({ method: "POST", url: "/api/webhooks/github", headers, payload: body });
+}
 
+/** Seeds the integrations row: webhooks enabled, verified with TEST_SECRET. */
+export function seedWebhookSecret(app: FastifyInstance): void {
+  const secretEnc = app.encryption.encryptString(TEST_SECRET);
+  app.db
+    .insert(integrations)
+    .values({ provider: GITHUB_PROVIDER, webhookEnabled: true, webhookSecretEnc: secretEnc })
+    .onConflictDoUpdate({
+      target: integrations.provider,
+      set: { webhookEnabled: true, webhookSecretEnc: secretEnc },
+    })
+    .run();
+}
+
+/**
+ * Registered on the calling describe: the webhook base URL, and an
+ * integrations row seeded with TEST_SECRET before every test (in the per-file
+ * database test/setup.ts provides).
+ */
+export function useWebhooksDb(): void {
   beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
-    process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_WEBHOOK_BASE_URL = "https://hooks.example.com";
   });
 
   afterAll(() => {
-    closeDb();
-    fs.rmSync(tmpDb, { force: true });
-    delete process.env.DATABASE_URL;
     delete process.env.MULLION_WEBHOOK_BASE_URL;
   });
 
   beforeEach(async () => {
-    // Seed the integrations row with a known webhook secret.
     const app = await buildApp();
-    const secretEnc = app.encryption.encryptString(TEST_SECRET);
-    app.db
-      .insert(integrations)
-      .values({
-        provider: GITHUB_PROVIDER,
-        webhookEnabled: true,
-        webhookSecretEnc: secretEnc,
-      })
-      .onConflictDoUpdate({
-        target: integrations.provider,
-        set: { webhookEnabled: true, webhookSecretEnc: secretEnc },
-      })
-      .run();
+    seedWebhookSecret(app);
     await app.close();
   });
 }

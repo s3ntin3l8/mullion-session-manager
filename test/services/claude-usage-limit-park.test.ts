@@ -17,10 +17,13 @@ import {
   mockGithubWriteFactory,
   mockGithubFactory,
   setupReconcilerTestLifecycle,
-  fakeInfo,
   getTask,
   createSessionAndTaskWithBase,
   gitStatus,
+  openApp,
+  setTask,
+  mockSessionInfo,
+  type TestApp,
 } from "../helpers/task-reconciler-harness.js";
 
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
@@ -36,9 +39,8 @@ vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegratio
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
-const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { tasks, sessionEvents, sessions } = await import("../../src/db/schema.js");
+const { sessionEvents, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 const { mockResolveHostGitStatus } = reconcilerMocks;
@@ -48,8 +50,8 @@ const CLAUDE_LIMIT = "You've hit your 5-hour limit · resets 1:40pm (Europe/Berl
 describe("reconcileTasks — a Claude Code reset parks the worker (#3806)", () => {
   setupReconcilerTestLifecycle("claude-usage-limit-park");
 
-  it("parks an idle in-grace worker until the reset in errorDetails", async () => {
-    const app = await buildApp();
+  async function inGraceClaudeTask() {
+    const app = await openApp();
     await app.inject({
       method: "PATCH",
       url: "/api/settings",
@@ -60,25 +62,33 @@ describe("reconcileTasks — a Claude Code reset parks the worker (#3806)", () =
     // The durable anchor a stop_failure captured on an earlier tick. The
     // session itself derives idle (a TTL-cleared stop_failure), which is the
     // in-grace branch that calls the park.
-    app.db.update(tasks).set({ lastRateLimitAt: new Date() }).where(eq(tasks.id, taskId)).run();
-    const errorAt = Date.now();
+    await setTask(app, taskId, { lastRateLimitAt: new Date() });
+    app.db.update(sessions).set({ command: "claude" }).where(eq(sessions.id, sessionId)).run();
+    mockSessionInfo(app);
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+    return { app, taskId, sessionId };
+  }
+
+  function stopFailure(
+    app: TestApp,
+    sessionId: number,
+    seq: number,
+    ts: number,
+    error: string,
+    errorDetails: string,
+  ) {
+    const payload = JSON.stringify({ error, errorDetails });
     app.db
       .insert(sessionEvents)
-      .values({
-        sessionId,
-        seq: 1,
-        kind: "stop_failure",
-        ts: errorAt,
-        // The live payload: the classification token in `error`, the human
-        // sentence with the reset in `errorDetails`.
-        payload: JSON.stringify({ error: "rate_limit", errorDetails: CLAUDE_LIMIT }),
-      })
+      .values({ sessionId, seq, kind: "stop_failure", ts, payload })
       .run();
-    app.db.update(sessions).set({ command: "claude" }).where(eq(sessions.id, sessionId)).run();
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () => fakeInfo(),
-    } as never);
-    mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+  }
+
+  it("parks an idle in-grace worker until the reset in errorDetails", async () => {
+    const { app, taskId, sessionId } = await inGraceClaudeTask();
+    // The live payload: the classification token in `error`, the human
+    // sentence with the reset in `errorDetails`.
+    stopFailure(app, sessionId, 1, Date.now(), "rate_limit", CLAUDE_LIMIT);
 
     await reconcileTasks(app);
 
@@ -89,20 +99,10 @@ describe("reconcileTasks — a Claude Code reset parks the worker (#3806)", () =
     expect(row.rateLimitUntil!.getTime()).toBeGreaterThan(Date.now());
     const session = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
     expect(session?.status).toBe("killed");
-
-    await app.close();
   });
 
   it("keeps the hard limit's park time when a newer soft-limit event states no reset", async () => {
-    const app = await buildApp();
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { taskMaster: { rateLimitGraceMinutes: 5 } },
-    });
-    vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
-    const { taskId, sessionId } = await createSessionAndTaskWithBase(app, "in_progress");
-    app.db.update(tasks).set({ lastRateLimitAt: new Date() }).where(eq(tasks.id, taskId)).run();
+    const { app, taskId, sessionId } = await inGraceClaudeTask();
 
     // A whole-minute event time with a reset 20 minutes on: parsed against the
     // event's own timestamp, that is the exact instant the task must park to.
@@ -123,31 +123,8 @@ describe("reconcileTasks — a Claude Code reset parks the worker (#3806)", () =
 
     // The hard event first, so the soft-limit sweep's synthesized reset-less
     // event lands under a NEWER id and would be the newest row.
-    app.db
-      .insert(sessionEvents)
-      .values({
-        sessionId,
-        seq: 1,
-        kind: "stop_failure",
-        ts: eventAt,
-        payload: JSON.stringify({ error: "rate_limit", errorDetails: hardLimit }),
-      })
-      .run();
-    app.db
-      .insert(sessionEvents)
-      .values({
-        sessionId,
-        seq: 2,
-        kind: "stop_failure",
-        ts: Date.now(),
-        payload: JSON.stringify({ error: softSentence, errorDetails: softSentence }),
-      })
-      .run();
-    app.db.update(sessions).set({ command: "claude" }).where(eq(sessions.id, sessionId)).run();
-    vi.spyOn(app.pty, "get").mockReturnValue({
-      toInfo: () => fakeInfo(),
-    } as never);
-    mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", false, [{ path: "x" }]));
+    stopFailure(app, sessionId, 1, eventAt, "rate_limit", hardLimit);
+    stopFailure(app, sessionId, 2, Date.now(), softSentence, softSentence);
 
     await reconcileTasks(app);
 
@@ -155,7 +132,5 @@ describe("reconcileTasks — a Claude Code reset parks the worker (#3806)", () =
     expect(row.status).toBe("ready");
     expect(row.rateLimitMessage).toBe(hardLimit);
     expect(row.rateLimitUntil?.getTime()).toBe(reset.getTime());
-
-    await app.close();
   });
 });

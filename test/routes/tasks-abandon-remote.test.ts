@@ -7,6 +7,11 @@
 // worker. Lives in its own file because tasks.test.ts is at its size ceiling.
 
 import { describe, it, expect, vi, onTestFinished } from "vitest";
+// Must come before any import below that could itself trigger loading
+// "node-pty"/"node:child_process" — see test/helpers/mock-pty.ts's header.
+import { plainNodePtyMock } from "../helpers/mock-pty.js";
+import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
+import type * as ChildProcess from "node:child_process";
 import {
   connectPat,
   createTaskProject,
@@ -18,36 +23,15 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { seedHostResponse } from "../helpers/hosts.js";
 import { POST, DELETE } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 
-vi.mock("node-pty", () => ({
-  spawn: vi.fn(() => ({
-    onData: () => ({ dispose: () => {} }),
-    onExit: () => ({ dispose: () => {} }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    kill: vi.fn(),
-  })),
-}));
-
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
-      ee.stdout = new EventEmitter();
-      setImmediate(() => {
-        ee.emit("exit", 0);
-        setImmediate(() => ee.emit("close", 0));
-      });
-      return ee;
-    }),
-  };
-});
+vi.mock("node-pty", () => plainNodePtyMock());
+// Every spawned command (git included) is faked.
+vi.mock("node:child_process", async (importOriginal) =>
+  mockChildProcessSpawn(await importOriginal<typeof ChildProcess>()),
+);
 
 const { sessions, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");

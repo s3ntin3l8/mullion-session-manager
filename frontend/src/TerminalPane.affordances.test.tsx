@@ -120,19 +120,19 @@ describe("TerminalPane inputAffordances (PR3 — dock monitor terminal chrome)",
   });
 });
 
-describe("TerminalPane paste-on-right-click vs touch long-press", () => {
-  function stubPointer(coarse: boolean) {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => ({
-        matches: coarse && query === "(pointer: coarse)",
-        media: query,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-      })),
-    );
-  }
+function stubPointer(coarse: boolean) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: coarse && query === "(pointer: coarse)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  );
+}
 
+describe("TerminalPane paste-on-right-click vs touch long-press", () => {
   function fireContextMenu(container: HTMLElement): MouseEvent {
     act(() => {
       useDashboardStore.setState((s) => ({
@@ -218,17 +218,7 @@ describe("TerminalPane paste-on-right-click vs touch long-press", () => {
 });
 
 describe("TerminalPane attach-image on a coarse pointer (moves into the key bar)", () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => ({
-        matches: query === "(pointer: coarse)",
-        media: query,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-      })),
-    );
-  });
+  beforeEach(() => stubPointer(true));
 
   it("hides the corner button and opens the file picker via the input handle", () => {
     stubFakeWebSocket(true);
