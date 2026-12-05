@@ -10,6 +10,7 @@ import {
 import { readStatus } from "../services/update-apply.js";
 import type { UpdateCheckResult } from "../shared/types.js";
 import { isInstalled, loadLayout, readJsonFile, type InstallLayout } from "./layout.js";
+import { checkWrapper, type MacosAppWrapperStatus, type ScriptRunner } from "./wrapper.js";
 
 // Issue #2194 — `mullion-host status`: what the desktop tray shows. State is
 // data here, not an error: a stopped or unpaired install is a normal answer.
@@ -38,6 +39,8 @@ export interface HostStatus {
   dashboardUrl: string | null;
   update: { available: boolean; targetVersion: string | null } | null;
   updatePhase: string | null;
+  /** macOS: the Mullion Server.app wrapper (issue #3855); null elsewhere. */
+  macosAppWrapper: MacosAppWrapperStatus | null;
 }
 
 export type ReadyProbe = (url: string) => Promise<{ status: number; body: unknown } | null>;
@@ -187,6 +190,8 @@ export interface StatusDeps {
   probe?: ReadyProbe;
   checkLatest: LatestReleaseCheck;
   platform?: NodeJS.Platform;
+  /** Runs scripts/macos-app-wrapper.sh (tests stub it). */
+  runWrapperScript?: ScriptRunner;
 }
 
 export function notInstalledStatus(home: string | null): HostStatus {
@@ -204,6 +209,7 @@ export function notInstalledStatus(home: string | null): HostStatus {
     dashboardUrl: null,
     update: null,
     updatePhase: null,
+    macosAppWrapper: null,
   };
 }
 
@@ -212,11 +218,12 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
   const layout = loadLayout(home, deps.platform);
   // The /ready probe and a primary's GitHub check run side by side, so the
   // worst case is the longer budget (about 2 s), not their sum.
-  const [ready, latest] = await Promise.all([
+  const [ready, latest, macosAppWrapper] = await Promise.all([
     (deps.probe ?? probeReady)(`${localBaseUrl(layout.env)}/ready`),
     layout.role === "primary"
       ? primaryUpdateCheck(layout, deps.checkLatest)
       : Promise.resolve(null),
+    checkWrapper(layout, deps.platform ?? process.platform, deps.runWrapperScript),
   ]);
   const running = ready !== null;
   const body = ready?.body as { sessions?: { alive?: unknown; tracked?: unknown } } | null;
@@ -264,6 +271,7 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
     dashboardUrl: dashboardUrlFor(layout),
     update,
     updatePhase: readStatus(layout.home).phase ?? null,
+    macosAppWrapper,
   };
 }
 
@@ -288,5 +296,17 @@ export function formatStatus(s: HostStatus): string {
   if (s.dashboardUrl) lines.push(`Dashboard: ${s.dashboardUrl}`);
   if (s.update?.available) lines.push(`Update:    ${s.update.targetVersion} available`);
   if (s.updatePhase && s.updatePhase !== "idle") lines.push(`Updating:  ${s.updatePhase}`);
+  if (s.macosAppWrapper) lines.push(`Wrapper:   ${formatWrapper(s.macosAppWrapper)}`);
   return `${lines.join("\n")}\n`;
+}
+
+function formatWrapper(w: MacosAppWrapperStatus): string {
+  if (w.state !== "active") return `${w.state} (the job runs node directly)`;
+  if (!w.exists || !w.signatureValid) {
+    return "missing or damaged — run `mullion-host wrapper refresh`";
+  }
+  if (w.stale) {
+    return "node changed — run `mullion-host wrapper refresh`, then grant Full Disk Access again";
+  }
+  return "active";
 }

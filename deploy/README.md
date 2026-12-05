@@ -907,9 +907,9 @@ small wrapper app around a **private copy** of node and runs that
   how macOS attributes permissions, not something Mullion can narrow; grant it
   only if your sessions need it.
 - **After a node upgrade:** the wrapper keeps running the node it copied until
-  it is refreshed. Refresh it with
-  `~/opt/mullion/current/scripts/macos-app-wrapper.sh build`, then
-  `launchctl kickstart -k gui/$(id -u)/com.mullion.<role>` — or simply re-run
+  it is refreshed. Refresh it with `mullion-host wrapper refresh` (the
+  wrapper `build`, then `launchctl kickstart -k gui/$(id -u)/com.mullion.<role>`;
+  see "Machine-level commands (`mullion-host`)") — or simply re-run
   the installer, which does the same. A refreshed wrapper is a new binary, so
   **grant Full Disk Access again** (remove the old "Mullion Server" entry and
   add the bundle anew). The in-app update refuses to run while the wrapper is
@@ -918,8 +918,8 @@ small wrapper app around a **private copy** of node and runs that
   `codesign --verify` (the restart would leave no running server), and says so.
   A re-install with an unchanged node leaves an intact wrapper untouched, and
   the grant with it; a damaged one is rebuilt by the same `build`.
-- **Checking it:** `scripts/macos-app-wrapper.sh check` (`--json` for the
-  machine-readable form the tray uses) reports whether the bundle exists, its
+- **Checking it:** `scripts/macos-app-wrapper.sh check` (the tray reads the
+  same object from `mullion-host status --json`'s `macosAppWrapper`) reports whether the bundle exists, its
   signature verifies, the job runs it, and whether node changed since it was
   built. `install.json` records the install's choice under `macosAppWrapper`
   (`state`: `active`, `opt-out` or `fallback`).
@@ -1580,11 +1580,13 @@ location (`<home>/releases/<v>/dist/cli/host.mjs`), or from `--home DIR`.
 `install.json` names the exact command as `hostCli`, an argv array: the
 install's own node, then `<home>/current/dist/cli/host.mjs`.
 
-| Command                                                                                              | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mullion-host status [--json]`                                                                       | Reports the install: role, version, service, whether it runs (`GET /ready` on the configured `HOST`/`PORT`, loopback for a wildcard), sessions, pairing, the agent's channel, the dashboard URL and any available update. Exits 0 even when nothing is running: state is data, not an error.                                                                                                                                                                                                                                                                                                  |
-| `mullion-host pair <primary-url> [--name N] [--advertise-url URL] [--force] [--no-restart] [--json]` | Pairs this agent with the primary at `<primary-url>`: an http(s) base URL with no credentials, query or fragment (a path prefix is kept, as `install.sh`'s `MULLION_AGENT_PRIMARY_URL` allows). It reads the code from the **first line of stdin** only, and refuses a code given as an argument without echoing it. It redeems the code (reusing `pairing-request.json`, so a retry converges on the same host), points `MULLION_PRIMARY_URL` in the `.env` at the primary if it named another one, then restarts the service. An already-paired agent is refused unless `--force` is given. |
-| `mullion-host update [--json]`                                                                       | Starts updating to `status`'s `update.targetVersion`. It uses the same self-update path, lock and phases as the dashboard's **Update**. An agent follows its primary's version; a primary follows GitHub's latest release. It refuses when there is no target, or the target is the installed version.                                                                                                                                                                                                                                                                                        |
+| Command                                                                                                                 | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mullion-host status [--json]`                                                                                          | Reports the install: role, version, service, whether it runs (`GET /ready` on the configured `HOST`/`PORT`, loopback for a wildcard), sessions, pairing, the agent's channel, the dashboard URL and any available update. Exits 0 even when nothing is running: state is data, not an error.                                                                                                                                                                                                                                                                                                                                                            |
+| `mullion-host pair <primary-url> [--name N] [--advertise-url URL] [--force] [--no-restart] [--json]`                    | Pairs this agent with the primary at `<primary-url>`: an http(s) base URL with no credentials, query or fragment (a path prefix is kept, as `install.sh`'s `MULLION_AGENT_PRIMARY_URL` allows). It reads the code from the **first line of stdin** only, and refuses a code given as an argument without echoing it. It redeems the code (reusing `pairing-request.json`, so a retry converges on the same host), points `MULLION_PRIMARY_URL` in the `.env` at the primary if it named another one, then restarts the service. An already-paired agent is refused unless `--force` is given.                                                           |
+| `mullion-host update [--json]`                                                                                          | Starts updating to `status`'s `update.targetVersion`. It uses the same self-update path, lock and phases as the dashboard's **Update**. An agent follows its primary's version; a primary follows GitHub's latest release. It refuses when there is no target, or the target is the installed version.                                                                                                                                                                                                                                                                                                                                                  |
+| `mullion-host agent configure [--primary-url URL] [--name N] [--projects-roots DIRS] [--force] [--no-restart] [--json]` | Agent only. The one writer of the agent's connection settings (`MULLION_PRIMARY_URL`, `MULLION_AGENT_NAME`, `PROJECTS_ROOTS`): it validates every value first, writes only what changed in one atomic replace of the `.env` (every other line kept), then restarts the service the way `pair` does. With no option, or nothing changed, it only prints the effective values. `--projects-roots` takes the `.env`'s comma-separated list (repeatable; `""` clears it, as `--name ""` does). Changing the primary URL of a paired agent is refused (exit 15) unless `--force`: the identity belongs to the old primary, so pair with the new one instead. |
+| `mullion-host wrapper refresh [--json]`                                                                                 | macOS only (exit 2 elsewhere). Runs `scripts/macos-app-wrapper.sh build` for the install's own node (a no-op for an intact bundle built from that node), then restarts the job (`launchctl kickstart -k`). `rebuilt: true` means a new binary: grant "Mullion Server" Full Disk Access again. Refused (exit 16) unless the job runs the wrapper (`state` `active`); re-run the installer for that.                                                                                                                                                                                                                                                      |
 
 `deploy/install.sh`'s pairing step runs `mullion-host pair … --force
 --no-restart`. It decides "already paired" itself, with
@@ -1626,7 +1628,8 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   },
   "dashboardUrl": "https://mullion.example.com",
   "update": { "available": true, "targetVersion": "1.3.0" },
-  "updatePhase": "idle"
+  "updatePhase": "idle",
+  "macosAppWrapper": null
 }
 ```
 
@@ -1648,6 +1651,17 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   `status` never waits more than about 2 s for GitHub.
 - `updatePhase` is the phase in `.update-status.json` (`idle` when no update
   has run).
+- `macosAppWrapper` (macOS only; null elsewhere, when the install opted out,
+  or when the check cannot answer) is `scripts/macos-app-wrapper.sh check
+--json`'s object, run for the install's own node, plus the bundle's `path`:
+  `{"path": "/Users/me/opt/mullion/Mullion Server.app", "exists": true,
+"signatureValid": true, "plistPointsAtWrapper": true, "state": "active",
+"nodeSource": "/opt/homebrew/Cellar/node/26.1.0/bin/node", "currentNode":
+"/opt/homebrew/Cellar/node/26.2.0/bin/node", "stale": true}`. `state` is
+  `active` or `fallback` (the job runs node directly). `stale: true` means node
+  changed since the wrapper was built: run `wrapper refresh`, then grant Full
+  Disk Access again. So do `exists: false` or `signatureValid: false` on an
+  `active` wrapper.
 
 **`pair --json` and `update --json`.** Every line carries `schemaVersion`.
 `pair` prints one object per step, in the installers' shape
@@ -1657,25 +1671,42 @@ and ends with `{"step":"done","status":"ok|fail","exitCode":N}`, plus
 `{"status":"started","exitCode":0,"version":"1.3.0","phase":"downloading"}`,
 or `{"status":"fail","exitCode":N,"error":"…"}`.
 
+**`agent configure --json` and `wrapper refresh --json`** each print one
+object. `agent configure`:
+`{"schemaVersion":1,"status":"ok","exitCode":0,"changed":["MULLION_AGENT_NAME"],"restarted":true,"effective":{"primaryUrl":"https://mullion.example.com","name":"Studio Mac","projectsRoots":["~/projects"],"projectsRootsSource":"env"}}`.
+`effective` is what the agent runs with once restarted; `projectsRootsSource`
+is `override` when roots saved from the primary's **Settings → Hosts** win over
+`PROJECTS_ROOTS` (they do unless `PROJECTS_ROOTS_LOCKED` is set). A failure is
+`{"status":"fail","exitCode":N,"error":"…"}`; a failed restart (exit 9) still
+carries `changed` and `effective`, because the `.env` was written. Values are
+refused, not quoted, when one of the `.env`'s readers would read them
+differently: a line break, `#`, a quote at either end, surrounding whitespace,
+or a backslash outside Windows. No field takes a secret; one that ever does is
+read from stdin, like `pair`'s code. `wrapper refresh`:
+`{"schemaVersion":1,"status":"ok","exitCode":0,"path":"…/Mullion Server.app","rebuilt":true,"nodeSource":"…","nodeSha256":"…","restarted":true}`.
+
 **Exit codes:**
 
-| Code | Meaning                                                                                                       |
-| ---- | ------------------------------------------------------------------------------------------------------------- |
-| 0    | OK (for `status`, also "installed but not running" and "not installed")                                       |
-| 1    | Unexpected error                                                                                              |
-| 2    | Bad arguments (including a pairing code on the command line, or a bad primary URL)                            |
-| 3    | Not installed (`pair`, `update`)                                                                              |
-| 4    | `pair`: already paired, and `--force` was not given                                                           |
-| 5    | `pair`: the code is invalid, expired or already used (HTTP 400/401)                                           |
-| 6    | `pair`: rate-limited (HTTP 429); retry later                                                                  |
-| 7    | `pair`: the primary is unreachable, timed out or failed (5xx)                                                 |
-| 8    | `pair`: a login gateway answered (3xx); use the primary's direct address                                      |
-| 9    | `pair`: paired, but the service restart failed — do not retry `pair` (the code is spent); restart the service |
-| 10   | `pair`: this install is a primary                                                                             |
-| 11   | `update`: no update target, or already on it                                                                  |
-| 12   | `update`: an update is already in progress (the routes' 409)                                                  |
-| 13   | `update`: the target release could not be resolved, or has no asset                                           |
-| 14   | `update`: the update could not be started                                                                     |
+| Code | Meaning                                                                                                                                                                            |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | OK (for `status`, also "installed but not running" and "not installed")                                                                                                            |
+| 1    | Unexpected error                                                                                                                                                                   |
+| 2    | Bad arguments (including a pairing code on the command line, or a bad primary URL)                                                                                                 |
+| 3    | Not installed (`pair`, `update`)                                                                                                                                                   |
+| 4    | `pair`: already paired, and `--force` was not given                                                                                                                                |
+| 5    | `pair`: the code is invalid, expired or already used (HTTP 400/401)                                                                                                                |
+| 6    | `pair`: rate-limited (HTTP 429); retry later                                                                                                                                       |
+| 7    | `pair`: the primary is unreachable, timed out or failed (5xx)                                                                                                                      |
+| 8    | `pair`: a login gateway answered (3xx); use the primary's direct address                                                                                                           |
+| 9    | `pair`: paired, but the service restart failed — do not retry `pair` (the code is spent); restart the service. `agent configure` / `wrapper refresh`: done, but the restart failed |
+| 10   | `pair`, `agent configure`: this install is a primary                                                                                                                               |
+| 11   | `update`: no update target, or already on it                                                                                                                                       |
+| 12   | `update`: an update is already in progress (the routes' 409)                                                                                                                       |
+| 13   | `update`: the target release could not be resolved, or has no asset                                                                                                                |
+| 14   | `update`: the update could not be started                                                                                                                                          |
+| 15   | `agent configure`: a new primary URL on a paired agent without `--force`; pair with the new primary instead                                                                        |
+| 16   | `wrapper refresh`: the job does not run the wrapper (opted out or fallback); re-run the installer                                                                                  |
+| 17   | `wrapper refresh`: the wrapper could not be built or signed                                                                                                                        |
 
 **`schemaVersion` policy.** An added field does not bump it, so a reader
 ignores fields it does not know. Removing or renaming a field, or changing

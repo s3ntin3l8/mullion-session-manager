@@ -1,5 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { Readable } from "node:stream";
+import fs from "node:fs";
+import path from "node:path";
 import { main, parseArgs, readFirstLine, type MainDeps } from "../../src/host-cli/main.js";
 import { ExitCode } from "../../src/host-cli/exit-codes.js";
 import { latestReleaseCheck, releaseByTag } from "../../src/host-cli/github.js";
@@ -238,5 +240,70 @@ describe("mullion-host command line", () => {
     expect(githubApiBase()).toBe("http://127.0.0.1:9/api");
     expect(urls[0]).toMatch(/^http:\/\/127\.0\.0\.1:9\/api\/repos\/o\/r\/releases/);
     expect(urls[1]).toMatch(/releases\/tags\/v1\.3\.0$/);
+  });
+  it("agent configure: JSON and human output, flag parsing, usage errors", async () => {
+    const home = makeHome(dirs, { env: { MULLION_ROLE: "agent" } });
+    const restart = vi.fn(async () => ({ ok: true as const }));
+    const deps: MainDeps = { configure: { restart, readRootsOverride: () => null } };
+    const t = io();
+    const argv = ["agent", "configure", "--home", home, "--name", "Mac", "--json"];
+    const roots = ["--projects-roots", "/a", "--projects-roots", "/b"];
+    expect(await main([...argv, ...roots], t.io, deps)).toBe(0);
+    expect(JSON.parse(t.out())).toMatchObject({
+      schemaVersion: 1,
+      status: "ok",
+      exitCode: 0,
+      changed: ["MULLION_AGENT_NAME", "PROJECTS_ROOTS"],
+      restarted: true,
+      effective: { name: "Mac", projectsRoots: ["/a", "/b"], primaryUrl: null },
+    });
+    const h = io();
+    expect(await main(["agent", "configure", "--home", home], h.io, deps)).toBe(0);
+    expect(h.out()).toMatch(/No change[\s\S]*Name: +Mac[\s\S]*Projects roots: \/a, \/b/);
+    const bad = io();
+    const badArgs = ["agent", "configure", "--home", home, "--primary-url", "ftp://x"];
+    expect(await main(badArgs, bad.io, deps)).toBe(ExitCode.BadArguments);
+    expect(bad.err()).toMatch(/--primary-url must be/);
+    expect(await main(["agent", "--home", home], io().io, deps)).toBe(ExitCode.BadArguments);
+    expect(await main(["agent", "configure"], io().io, { home: null })).toBe(ExitCode.NotInstalled);
+    expect(restart).toHaveBeenCalledTimes(1);
+  });
+
+  it("wrapper refresh: macOS only, exit 2 elsewhere; reports a rebuild", async () => {
+    const home = makeHome(dirs, { env: {} });
+    const linux = io();
+    const argv = ["wrapper", "refresh", "--home", home, "--json"];
+    expect(await main(argv, linux.io, { platform: "linux" })).toBe(ExitCode.BadArguments);
+    expect(JSON.parse(linux.out())).toMatchObject({ status: "fail", error: /macOS-only/ });
+    expect(await main(["wrapper", "--home", home], io().io, {})).toBe(ExitCode.BadArguments);
+    const flags = ["wrapper", "refresh", "--force"];
+    expect(await main(flags, io().io, { platform: "darwin" })).toBe(ExitCode.BadArguments);
+    expect(await main(["wrapper", "refresh"], io().io, { home: null, platform: "darwin" })).toBe(
+      ExitCode.NotInstalled,
+    );
+    const answers: Record<string, string> = {
+      check:
+        '{"exists":true,"signatureValid":true,"plistPointsAtWrapper":true,"state":"active","nodeSource":"/n","currentNode":"/n","stale":true}',
+      build:
+        '{"path":"/h/Mullion Server.app","state":"active","rebuilt":true,"nodeSource":"/n","nodeSha256":"ab"}',
+    };
+    fs.mkdirSync(path.join(home, "current", "scripts"));
+    fs.writeFileSync(path.join(home, "current", "scripts", "macos-app-wrapper.sh"), "");
+    const wrapper = {
+      run: async (_f: string, args: string[]) => ({
+        code: 0,
+        stdout: answers[args[0]!]!,
+        stderr: "",
+      }),
+      restart: async () => ({ ok: true as const }),
+    };
+    const mac = io();
+    expect(
+      await main(["wrapper", "refresh", "--home", home], mac.io, { platform: "darwin", wrapper }),
+    ).toBe(0);
+    expect(mac.out()).toMatch(/Rebuilt .*Full Disk Access again[\s\S]*Restarted the job/);
+    const json = io();
+    expect(await main(argv, json.io, { platform: "darwin", wrapper })).toBe(0);
+    expect(JSON.parse(json.out())).toMatchObject({ status: "ok", rebuilt: true, restarted: true });
   });
 });

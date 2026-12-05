@@ -2,9 +2,11 @@ import path from "node:path";
 import { PAIRING_CODE_PATTERN } from "../shared/pairing-link.js";
 import { ExitCode } from "./exit-codes.js";
 import { defaultHome, isInstalled, loadLayout, normalizePrimaryBase } from "./layout.js";
+import type { ConfigureDeps, EffectiveConfig } from "./configure.js";
 import type { PairDeps, StepStatus } from "./pair.js";
 import type { StatusDeps } from "./status.js";
 import type { UpdateDeps } from "./update.js";
+import type { RefreshDeps } from "./wrapper.js";
 
 // Issue #2194 — `mullion-host`, the machine-level CLI (dist/cli/host.mjs). It
 // works without a session: no MULLION_* session environment, no control
@@ -18,6 +20,10 @@ Commands:
   pair <primary-url>   [--name N] [--advertise-url URL] [--force] [--no-restart] [--json]
                                   Pair this agent; the code is read from the first line of stdin.
   update [--json]                 Start updating to the version 'status' reports.
+  agent configure [--primary-url URL] [--name N] [--projects-roots DIRS] [--force] [--no-restart] [--json]
+                                  Change this agent's connection settings and restart it.
+  wrapper refresh [--json]        macOS: rebuild the Mullion Server.app wrapper if needed
+                                  and restart the job.
 
 See deploy/README.md, "Machine-level commands (mullion-host)".
 `;
@@ -33,6 +39,8 @@ export interface MainDeps {
   status?: Partial<StatusDeps>;
   pair?: PairDeps;
   update?: Partial<UpdateDeps>;
+  configure?: ConfigureDeps;
+  wrapper?: RefreshDeps;
   platform?: NodeJS.Platform;
 }
 
@@ -47,9 +55,17 @@ interface ParsedArgs {
   home?: string;
   name?: string;
   advertiseUrl?: string;
+  primaryUrl?: string;
+  projectsRoots?: string;
 }
 
-const VALUE_FLAGS = new Set(["--home", "--name", "--advertise-url"]);
+const VALUE_FLAGS = new Set([
+  "--home",
+  "--name",
+  "--advertise-url",
+  "--primary-url",
+  "--projects-roots",
+]);
 const BOOL_FLAGS = new Set(["--json", "--force", "--no-restart"]);
 
 /**
@@ -101,6 +117,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
       if (arg === "--home") parsed.home = value;
       if (arg === "--name") parsed.name = value;
       if (arg === "--advertise-url") parsed.advertiseUrl = value;
+      if (arg === "--primary-url") parsed.primaryUrl = value;
+      // Repeatable; the .env holds one comma-separated list.
+      if (arg === "--projects-roots") {
+        parsed.projectsRoots =
+          parsed.projectsRoots === undefined ? value : `${parsed.projectsRoots},${value}`;
+      }
     } else if (arg.startsWith("-")) {
       const name = arg.split("=", 1)[0]!;
       throw new UsageError(
@@ -157,6 +179,18 @@ export async function main(argv: string[], io: MainIo, deps: MainDeps = {}): Pro
 
   if (args.command === "pair") return runPairCommand(args, home, io, deps, platform);
   if (args.command === "update") return runUpdateCommand(args, home, io, deps, platform);
+  if (args.command === "agent") {
+    if (args.positionals[0] !== "configure" || args.positionals.length !== 1) {
+      return usage(io, "the agent command is: agent configure [options]");
+    }
+    return runConfigureCommand(args, home, io, deps, platform);
+  }
+  if (args.command === "wrapper") {
+    if (args.positionals[0] !== "refresh" || args.positionals.length !== 1) {
+      return usage(io, "the wrapper command is: wrapper refresh [--json]");
+    }
+    return runWrapperRefreshCommand(args, home, io, deps, platform);
+  }
   return usage(io, `unknown command ${args.command}`);
 }
 
@@ -250,6 +284,94 @@ async function runUpdateCommand(
     log: deps.update?.log ?? noopLog,
     ...(deps.update?.spawn ? { spawn: deps.update.spawn } : {}),
   });
+  const { exitCode, ...fields } = outcome;
+  return report(exitCode, fields);
+}
+
+async function runConfigureCommand(
+  args: ParsedArgs,
+  home: string | null,
+  io: MainIo,
+  deps: MainDeps,
+  platform: NodeJS.Platform,
+): Promise<number> {
+  const report = (exitCode: number, fields: Record<string, unknown>): number => {
+    if (args.json) {
+      jsonLine(io, { status: exitCode === 0 ? "ok" : "fail", exitCode, ...fields });
+      return exitCode;
+    }
+    if (typeof fields.error === "string") io.stderr.write(`mullion-host: ${fields.error}\n`);
+    const effective = fields.effective as EffectiveConfig | null;
+    if (effective) {
+      const changed = fields.changed as string[];
+      io.stdout.write(
+        [
+          changed.length > 0 ? `==> Updated ${changed.join(", ")}` : "==> No change",
+          ...(fields.restarted ? ["==> Restarted the service"] : []),
+          `Primary URL:    ${effective.primaryUrl ?? "(not set)"}`,
+          `Name:           ${effective.name ?? "(the hostname)"}`,
+          `Projects roots: ${effective.projectsRoots.join(", ") || "(none)"}${
+            effective.projectsRootsSource === "override" ? " (set from the primary)" : ""
+          }`,
+          "",
+        ].join("\n"),
+      );
+    }
+    return exitCode;
+  };
+  if (!isInstalled(home)) {
+    return report(ExitCode.NotInstalled, { error: "Mullion is not installed here" });
+  }
+  const { runConfigure } = await import("./configure.js");
+  const outcome = await runConfigure(
+    loadLayout(home, platform),
+    {
+      primaryUrl: args.primaryUrl,
+      name: args.name,
+      projectsRoots: args.projectsRoots,
+      force: args.force,
+      restart: !args.noRestart,
+    },
+    { platform, ...deps.configure },
+  );
+  const { exitCode, ...fields } = outcome;
+  return report(exitCode, fields);
+}
+
+async function runWrapperRefreshCommand(
+  args: ParsedArgs,
+  home: string | null,
+  io: MainIo,
+  deps: MainDeps,
+  platform: NodeJS.Platform,
+): Promise<number> {
+  const report = (exitCode: number, fields: Record<string, unknown>): number => {
+    if (args.json) {
+      jsonLine(io, { status: exitCode === 0 ? "ok" : "fail", exitCode, ...fields });
+      return exitCode;
+    }
+    if (typeof fields.error === "string") io.stderr.write(`mullion-host: ${fields.error}\n`);
+    if (fields.path) {
+      io.stdout.write(
+        fields.rebuilt
+          ? `==> Rebuilt ${String(fields.path)}. Grant "Mullion Server" Full Disk Access again: System Settings -> Privacy & Security -> Full Disk Access.\n`
+          : `==> ${String(fields.path)} is up to date\n`,
+      );
+    }
+    if (fields.restarted) io.stdout.write("==> Restarted the job\n");
+    return exitCode;
+  };
+  if (args.force || args.noRestart) {
+    return usage(io, "wrapper refresh takes no options other than --json");
+  }
+  if (platform !== "darwin") {
+    return report(ExitCode.BadArguments, { error: "wrapper refresh is macOS-only" });
+  }
+  if (!isInstalled(home)) {
+    return report(ExitCode.NotInstalled, { error: "Mullion is not installed here" });
+  }
+  const { refreshWrapper } = await import("./wrapper.js");
+  const outcome = await refreshWrapper(loadLayout(home, platform), platform, deps.wrapper);
   const { exitCode, ...fields } = outcome;
   return report(exitCode, fields);
 }
