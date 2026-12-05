@@ -131,7 +131,9 @@ export interface HookAdapterContext {
    * tool-permission prompt has opted into "unattended, don't stop me,"
    * which is exactly the posture a pre-trusted folder matches — a manual
    * launch with this off (the default) still sees the folder-trust prompt,
-   * unchanged. */
+   * unchanged. claude-code's, codex's and opencode's adapters also read it
+   * through mcpConfirmOn (shared.ts): a skip-permissions launch never gets
+   * `MULLION_MCP_CONFIRM` (see `mcpConfirm` above). */
   skipPermissions?: boolean;
   /** Issue #949 — mirrors `isAuthEnabled(app.config)`, a boot-time constant
    * (same category as pty-manager.ts's own `sshAuthSock` field — read once
