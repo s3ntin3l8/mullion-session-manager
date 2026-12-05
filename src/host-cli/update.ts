@@ -1,5 +1,9 @@
 import { toolNodePath } from "../services/agent-exe.js";
-import { agentStatusPath, readAgentStatusFile } from "../services/agent-status-file.js";
+import {
+  agentStatusPath,
+  isVersionString,
+  readAgentStatusFile,
+} from "../services/agent-status-file.js";
 import {
   spawnSelfUpdateCore,
   type ApplyUpdateBody,
@@ -40,7 +44,8 @@ async function resolveTarget(
 ): Promise<{ body: ApplyUpdateBody } | { exitCode: ExitCodeValue; error: string }> {
   const repo = layout.env.MULLION_UPDATE_REPO?.trim() || "s3ntin3l8/mullion-session-manager";
   if (layout.role === "agent") {
-    const target = readAgentStatusFile(agentStatusPath(layout.sessionsDir))?.primaryVersion;
+    const recorded = readAgentStatusFile(agentStatusPath(layout.sessionsDir))?.primaryVersion;
+    const target = isVersionString(recorded) ? recorded : null;
     if (!target) {
       return {
         exitCode: ExitCode.NoUpdateTarget,

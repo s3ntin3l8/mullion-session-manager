@@ -140,14 +140,29 @@ describe("mullion-host command line", () => {
     );
     expect(t.err()).toMatch(/already paired/);
     for (const origin of [
-      "https://p.example.com/sub",
       "https://u:p@p.example.com", // pragma: allowlist secret
       "ftp://p",
       "https://p.example.com/?x=1",
+      "https://p.example.com/#x",
     ]) {
       expect(await main(["pair", origin, "--home", home], io().io)).toBe(ExitCode.BadArguments);
     }
     expect(await main(["pair"], io().io)).toBe(ExitCode.BadArguments);
+    // A path prefix is a base URL install.sh accepts: kept, not dropped.
+    const redeem = vi.fn(async () => ({ hostId: "h" }));
+    const sub = io(`${CODE}\n`);
+    expect(
+      await main(
+        ["pair", "https://p.example.com/mullion/", "--force", "--no-restart", "--home", home],
+        sub.io,
+        {
+          pair: { redeem },
+        },
+      ),
+    ).toBe(0);
+    expect(redeem).toHaveBeenCalledWith(
+      expect.objectContaining({ primaryUrl: "https://p.example.com/mullion" }),
+    );
     const none = io();
     expect(await main(["pair", "https://p.example.com", "--json"], none.io, { home: null })).toBe(
       ExitCode.NotInstalled,

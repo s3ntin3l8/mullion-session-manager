@@ -43,6 +43,11 @@ export function primaryOriginOf(url: string): string | null {
   }
 }
 
+/** A version string fit to persist, show and hand to a release lookup. */
+export function isVersionString(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9A-Za-z.+-]{1,64}$/.test(value);
+}
+
 /** Null when the file is missing, unreadable or not the expected shape. */
 export function readAgentStatusFile(filePath: string): AgentStatusFile | null {
   try {

@@ -383,6 +383,12 @@ MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_VERSION="$VERSION" MULLION_JSON_S
       };
     }
     info.version = e.MULLION_JSON_VERSION;
+    // A file from before every platform had one (Windows only, without these
+    // two) gains them here, since routine updates never re-run install.sh.
+    if (!info.service) info.service = info.taskName || e.MULLION_JSON_SERVICE;
+    if (!Array.isArray(info.hostCli)) {
+      info.hostCli = [info.node || e.MULLION_JSON_NODE, home + "/current/dist/cli/host.mjs"];
+    }
     fs.writeFileSync(file + ".tmp", JSON.stringify(info, null, 2) + "\n");
     fs.renameSync(file + ".tmp", file);
   ' || echo "WARNING: could not update $MULLION_HOME/install.json" >&2

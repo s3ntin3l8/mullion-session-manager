@@ -6,6 +6,7 @@ import { identityStatePath, loadAgentIdentity } from "../services/agent-identity
 import {
   agentStatusPath,
   createAgentStatusPublisher,
+  isVersionString,
   primaryOriginOf,
 } from "../services/agent-status-file.js";
 import { appVersion } from "../services/app-version.js";
@@ -298,11 +299,7 @@ export const agentChannelClientPlugin = fp(async (app: FastifyInstance) => {
         status.carriedOperations = frame.carriedOperations ?? [];
         // Optional: an older primary omits it. Shape-checked, since it is
         // persisted and shown.
-        primaryVersion =
-          typeof frame.primaryVersion === "string" &&
-          /^[0-9A-Za-z.+-]{1,64}$/.test(frame.primaryVersion)
-            ? frame.primaryVersion
-            : null;
+        primaryVersion = isVersionString(frame.primaryVersion) ? frame.primaryVersion : null;
         publish();
         // We dialed, so we are the "odd" side (the primary accepts as "even").
         mux = createMuxConnection(ws, {

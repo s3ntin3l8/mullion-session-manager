@@ -3,6 +3,7 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 import { fileURLToPath } from "node:url";
 import { savePrivateFileAtomic } from "../services/agent-identity.js";
+import { normalizePairingOrigin } from "../shared/pairing-link.js";
 import { launchdLabelForRole, windowsTaskNameForRole } from "../services/service-unit.js";
 
 // Issue #2194 — how `mullion-host` finds the install it belongs to, without a
@@ -127,6 +128,21 @@ export function loadLayout(
     service,
     sessionsDir: resolveSessionsDir(home, env, envExists),
   };
+}
+
+/**
+ * The primary's base URL as `pair` takes it: the rules of
+ * `normalizePairingOrigin` (http(s), no userinfo) plus no query or fragment.
+ * A path prefix is KEPT, not dropped: install.sh's MULLION_AGENT_PRIMARY_URL is
+ * a base URL, and both the redeem and the daemon's channel URL honour a path
+ * prefix. Trailing slashes are trimmed. Null when it does not qualify.
+ */
+export function normalizePrimaryBase(raw: string): string | null {
+  const origin = normalizePairingOrigin(raw.trim());
+  if (origin === null) return null;
+  const url = new URL(raw.trim());
+  if (url.search || url.hash) return null;
+  return `${origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
 export function isInstalled(home: string | null): home is string {

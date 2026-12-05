@@ -1,7 +1,7 @@
 import path from "node:path";
-import { PAIRING_CODE_PATTERN, normalizePairingOrigin } from "../shared/pairing-link.js";
+import { PAIRING_CODE_PATTERN } from "../shared/pairing-link.js";
 import { ExitCode } from "./exit-codes.js";
-import { defaultHome, isInstalled, loadLayout } from "./layout.js";
+import { defaultHome, isInstalled, loadLayout, normalizePrimaryBase } from "./layout.js";
 import type { PairDeps, StepStatus } from "./pair.js";
 import type { StatusDeps } from "./status.js";
 import type { UpdateDeps } from "./update.js";
@@ -15,7 +15,7 @@ const USAGE = `Usage: mullion-host <command> [--home DIR] [options]
 
 Commands:
   status [--json]                 Show this machine's Mullion install.
-  pair <primary-origin> [--name N] [--advertise-url URL] [--force] [--no-restart] [--json]
+  pair <primary-url>   [--name N] [--advertise-url URL] [--force] [--no-restart] [--json]
                                   Pair this agent; the code is read from the first line of stdin.
   update [--json]                 Start updating to the version 'status' reports.
 
@@ -168,16 +168,13 @@ async function runPairCommand(
   platform: NodeJS.Platform,
 ): Promise<number> {
   if (args.positionals.length !== 1) {
-    return usage(io, "pair takes exactly one argument, the primary's origin");
+    return usage(io, "pair takes exactly one argument, the primary's URL");
   }
-  const raw = args.positionals[0]!;
-  const origin = normalizePairingOrigin(raw);
-  // An origin, nothing else: a path or query would be dropped silently, and a
-  // userinfo part would put a credential where the dashboard links point.
-  if (origin === null || new URL(raw).pathname.replace(/\/+$/, "") !== "" || new URL(raw).search) {
+  const origin = normalizePrimaryBase(args.positionals[0]!);
+  if (origin === null) {
     return usage(
       io,
-      "the primary must be an http(s) origin (scheme://host[:port]) with no path or credentials",
+      "the primary must be an http(s) URL (scheme://host[:port][/path]) with no credentials, query or fragment",
     );
   }
   const emit = (step: string, status: StepStatus, detail?: string): void => {

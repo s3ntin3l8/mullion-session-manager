@@ -2,6 +2,7 @@ import path from "node:path";
 import { identityStatePath, loadAgentIdentity } from "../services/agent-identity.js";
 import {
   agentStatusPath,
+  isVersionString,
   primaryOriginOf,
   readAgentStatusFile,
   writeFileAtomicSync,
@@ -221,7 +222,7 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
       };
     }
     // Agents follow the primary's version (routes/hosts.ts), not GitHub's latest.
-    const target = typeof file?.primaryVersion === "string" ? file.primaryVersion : null;
+    const target = isVersionString(file?.primaryVersion) ? file.primaryVersion : null;
     if (target) update = { available: target !== layout.version, targetVersion: target };
   } else {
     const result = await primaryUpdateCheck(layout, deps.checkLatest);

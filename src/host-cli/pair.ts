@@ -6,10 +6,9 @@ import {
   type RedeemPairingCodeOptions,
   type RedeemPairingCodeResult,
 } from "../services/agent-pairing-redeem.js";
-import { primaryOriginOf } from "../services/agent-status-file.js";
 import { isLoopbackHostname } from "../services/browser-handoff.js";
 import { ExitCode, type ExitCodeValue } from "./exit-codes.js";
-import { setEnvValue, type InstallLayout } from "./layout.js";
+import { normalizePrimaryBase, setEnvValue, type InstallLayout } from "./layout.js";
 import { restartService } from "./service.js";
 
 // Issue #2194 — `mullion-host pair`: the one implementation of the pairing step
@@ -18,6 +17,7 @@ import { restartService } from "./service.js";
 // the daemon owns the identity from then on.
 
 export interface PairOptions {
+  /** The primary's base URL, normalized by `normalizePrimaryBase`. */
   origin: string;
   name?: string;
   advertiseUrl?: string;
@@ -110,7 +110,7 @@ export async function runPair(
   // issued the identity. A missing .env is install.sh's to write.
   if (!layout.envExists) {
     emit("env", "skip", `${layout.envFile} does not exist yet`);
-  } else if (primaryOriginOf(layout.env.MULLION_PRIMARY_URL ?? "") === opts.origin) {
+  } else if (normalizePrimaryBase(layout.env.MULLION_PRIMARY_URL ?? "") === opts.origin) {
     emit("env", "skip", "MULLION_PRIMARY_URL already names this primary");
   } else {
     try {

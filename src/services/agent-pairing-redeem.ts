@@ -239,10 +239,14 @@ async function finishRedeem(
     throw new PairingError("network", `Pairing failed with HTTP ${res.status}`);
   }
 
-  const json = (await res.json()) as {
-    host_id?: unknown;
-    machine_credential?: unknown;
-  };
+  let json: { host_id?: unknown; machine_credential?: unknown };
+  try {
+    json = (await res.json()) as typeof json;
+  } catch {
+    // A 2xx that is not JSON (a gateway's HTML page): the same class as a 2xx
+    // without an identity, not an unexpected crash.
+    json = {};
+  }
   if (
     typeof json.host_id !== "string" ||
     !json.host_id ||

@@ -74,6 +74,12 @@ describe("mullion-host update", () => {
     expect((await runUpdate(loadLayout(agentHome("1.2.3")), deps())).exitCode).toBe(
       ExitCode.NoUpdateTarget,
     );
+    // A malformed recorded version never reaches the release lookup.
+    const d = deps();
+    expect((await runUpdate(loadLayout(agentHome("../../x y")), d)).exitCode).toBe(
+      ExitCode.NoUpdateTarget,
+    );
+    expect(d.releaseByTag).not.toHaveBeenCalled();
   });
 
   it("reports a release that cannot be resolved", async () => {

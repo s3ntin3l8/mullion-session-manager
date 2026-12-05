@@ -549,6 +549,11 @@ describe("headless agent pairing-code redeem (issue #3437)", () => {
     await expect(redeemPairingCode({ ...opts, code: "nope" })).rejects.toMatchObject({
       kind: "invalid-code",
     });
+    // A 2xx that is not JSON (a gateway's page) is an invalid response, not a crash.
+    vi.stubGlobal("fetch", async () => new Response("<html>login</html>", { status: 200 }));
+    await expect(redeemPairingCode({ ...opts, code: "a".repeat(64) })).rejects.toMatchObject({
+      kind: "invalid-response",
+    });
   });
 
   it("agent-pair CLI parses args, reads the first line from stdin, and redeems a pairing code", async () => {

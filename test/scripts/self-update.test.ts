@@ -515,9 +515,10 @@ exec /bin/rm "$@"
     });
   });
 
-  it("keeps an existing install.json and moves only its version", async () => {
+  it("keeps an existing install.json, moves its version and fills in service and hostCli", async () => {
     const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
-    const info = { role: "agent", version: "1.0.0", service: "custom.service", node: "/n" };
+    // The shape a Windows install written before #2194 has.
+    const info = { role: "agent", version: "1.0.0", taskName: "Mullion-agent", node: "/n" };
     fs.writeFileSync(path.join(mullionHome, "install.json"), JSON.stringify(info));
     await runScript({
       version: "9.9.9",
@@ -527,6 +528,8 @@ exec /bin/rm "$@"
     expect(JSON.parse(fs.readFileSync(path.join(mullionHome, "install.json"), "utf8"))).toEqual({
       ...info,
       version: "9.9.9",
+      service: "Mullion-agent",
+      hostCli: ["/n", `${mullionHome}/current/dist/cli/host.mjs`],
     });
   });
 
