@@ -380,8 +380,12 @@ async function holdRateLimitedRebase(
  * reviewer passes, which skip it until the window lapses: a rate-limited worker
  * sat there for up to 30 minutes before it was stopped and the retry parked
  * until the reset. Only the durable read (a stop_failure or Codex rollout that
- * states the limit): no live lookup, and rapid exits stay with the judges that
- * already own them, so nothing else about an in-window attempt changes.
+ * states the limit): no live session lookup, and rapid exits stay with the
+ * judges that already own them, so nothing else about an in-window attempt
+ * changes. A row with no recorded rate limit costs one DB read; the PR head is
+ * read from GitHub only once a limit is recorded, right before the hold.
+ * Rows without a spawn head sha are skipped: without it the hold cannot tell a
+ * worker that already pushed (and so must not be held) from one that did not.
  */
 export async function holdRateLimitedReviewingRebases(app: FastifyInstance): Promise<void> {
   const now = Date.now();
@@ -399,13 +403,20 @@ export async function holdRateLimitedReviewingRebases(app: FastifyInstance): Pro
       ),
     )
     .all();
-  for (const { task, project, session } of rows) {
-    try {
-      await holdRateLimitedRebase(app, task, project, session, null);
-    } catch (err) {
-      app.log.warn({ err, taskId: task.id }, "task auto-rebase: in-flight rate-limit read failed");
-    }
-  }
+  // Concurrent, like the neighbouring reviewer passes: a hold stops the worker's
+  // session, and a slow or unreachable host must not stall the other rows.
+  await Promise.all(
+    rows.map(async ({ task, project, session }) => {
+      try {
+        await holdRateLimitedRebase(app, task, project, session, null);
+      } catch (err) {
+        app.log.warn(
+          { err, taskId: task.id },
+          "task auto-rebase: in-flight rate-limit read failed",
+        );
+      }
+    }),
+  );
 }
 
 /**
