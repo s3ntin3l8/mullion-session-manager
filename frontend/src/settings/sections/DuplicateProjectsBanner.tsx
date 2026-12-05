@@ -48,9 +48,11 @@ export function DuplicateProjectsBanner() {
   const [merging, setMerging] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Bumped by every list read and every merge: only the newest read's answer
-  // is applied, so a read started before a merge cannot bring back the row it
-  // merged away, and of two overlapping reads the older one loses.
+  // Bumped by every list read: only the newest read's answer is applied, so a
+  // read started before a merge cannot bring back the row it merged away (the
+  // merge's own load(true) supersedes it), and of two overlapping reads the
+  // older one loses. A failed merge bumps nothing, so a pending re-read can
+  // still flag the confirm.
   const readSeq = useRef(0);
 
   const load = useCallback((refresh = false) => {
@@ -60,7 +62,7 @@ export function DuplicateProjectsBanner() {
     api
       .getProjectDuplicates(refresh ? { refresh: true } : undefined)
       .then((r) => seq === readSeq.current && setGroups(r.groups))
-      .catch(() => setCheckError(true))
+      .catch(() => seq === readSeq.current && setCheckError(true))
       .finally(() => setChecking(false));
   }, []);
 
@@ -78,7 +80,6 @@ export function DuplicateProjectsBanner() {
 
   const doMerge = async () => {
     if (!confirming || confirming.gone || confirming.dup.refusal) return;
-    readSeq.current++;
     setMerging(true);
     setError(null);
     try {
@@ -137,7 +138,7 @@ export function DuplicateProjectsBanner() {
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
         <SecondaryButton
           onClick={() => void doMerge()}
-          disabled={merging || confirming.gone || confirming.dup.refusal !== null}
+          disabled={merging || confirming.gone || !!confirming.dup.refusal}
         >
           Merge
         </SecondaryButton>
