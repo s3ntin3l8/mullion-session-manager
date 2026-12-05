@@ -236,7 +236,7 @@ export async function spawnSelfUpdateCore(
   ];
 
   if (process.platform === "darwin") {
-    const launched = await launchOneShotUpdateJob(log, mullionHome, version, scriptArgs);
+    const launched = await launchOneShotUpdateJob(log, mullionHome, version, scriptArgs, env.PATH);
     if (!launched.ok) {
       return { ok: false, status: 500, message: launched.message };
     }
@@ -401,13 +401,14 @@ async function launchOneShotUpdateJob(
   mullionHome: string,
   version: string,
   scriptArgs: string[],
+  jobPath: string | undefined,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const label = `com.mullion.update-${version}`;
   const logDir = path.join(mullionHome, "logs");
   const plistPath = path.join(logDir, `${label}.plist`);
   try {
     fs.mkdirSync(logDir, { recursive: true });
-    fs.writeFileSync(plistPath, renderUpdateJobPlist(label, scriptArgs, logDir), "utf8");
+    fs.writeFileSync(plistPath, renderUpdateJobPlist(label, scriptArgs, logDir, jobPath), "utf8");
   } catch (err) {
     const message = `could not write the update job plist at ${plistPath}: ${err instanceof Error ? err.message : String(err)}`;
     log.error({ err, plistPath }, "failed to prepare the launchd update job");
@@ -710,11 +711,32 @@ async function waitForLaunchdLabelGone(
  * The one-shot job's plist. AbandonProcessGroup is set for the same reason
  * the app's own job sets it (see deploy/launchd/*.plist): the updater must
  * survive the restart it triggers.
+ *
+ * The job gets the server's own PATH (issue #3784). Without it the job runs
+ * with launchd's bare /usr/bin:/bin:/usr/sbin:/sbin, and self-update.sh finds
+ * `npm` only through the directory of the node it was handed. That worked by
+ * accident while the server ran Homebrew's node (whose bin/ also holds npm);
+ * under the "Mullion Server.app" wrapper that directory holds only the
+ * wrapper's node, and every update's `npm ci` would fail. The server's PATH is
+ * the job's, which the installer built from the real node's directory.
  */
-function renderUpdateJobPlist(label: string, scriptArgs: string[], logDir: string): string {
+function renderUpdateJobPlist(
+  label: string,
+  scriptArgs: string[],
+  logDir: string,
+  jobPath?: string,
+): string {
   const escape = (value: string): string =>
     value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const args = scriptArgs.map((arg) => `    <string>${escape(arg)}</string>`).join("\n");
+  const environment = jobPath
+    ? `  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>${escape(jobPath)}</string>
+  </dict>
+`
+    : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -725,7 +747,7 @@ function renderUpdateJobPlist(label: string, scriptArgs: string[], logDir: strin
   <array>
 ${args}
   </array>
-  <key>RunAtLoad</key>
+${environment}  <key>RunAtLoad</key>
   <true/>
   <key>AbandonProcessGroup</key>
   <true/>

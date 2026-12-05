@@ -1163,12 +1163,40 @@ elif [ "$PLATFORM_KIND" = "launchd" ]; then
   # already proved it exists) and put it, and node's, on the PATH.
   DTACH_BIN="$(command -v dtach)"
   SERVICE_PATH="$(dirname "$DTACH_BIN"):$(dirname "$NODE_PATH"):/usr/bin:/bin:/usr/sbin:/sbin"
+
+  # The node the job runs (issue #3784): a private copy of node inside an
+  # ad-hoc signed "Mullion Server.app", so the macOS privacy permissions
+  # (Full Disk Access) list it as "Mullion Server", the grant covers this
+  # install's process tree rather than every node script, and `brew upgrade
+  # node` does not silently drop it. scripts/macos-app-wrapper.sh owns the
+  # bundle; it is idempotent, so a re-install keeps an existing grant.
+  # Everything else here (SERVICE_PATH above, install.json's `node` and
+  # `hostCli`) keeps the real $NODE_PATH, so sessions still find the user's
+  # node and npm on PATH. A wrapper that cannot be built or signed must never
+  # leave the host without a running server: the job then runs $NODE_PATH, as
+  # before. MULLION_MACOS_APP_WRAPPER=0 opts out.
+  JOB_NODE="$NODE_PATH"
+  WRAPPER_PATH="$MULLION_HOME/Mullion Server.app"
+  WRAPPER_JSON=""
+  if [ "${MULLION_MACOS_APP_WRAPPER:-1}" = "0" ]; then
+    WRAPPER_STATE="opt-out"
+    echo "==> MULLION_MACOS_APP_WRAPPER=0: the job runs $NODE_PATH directly"
+  elif WRAPPER_JSON="$("$SCRIPT_DIR/../scripts/macos-app-wrapper.sh" build --json --home "$MULLION_HOME" --node "$NODE_PATH")"; then
+    WRAPPER_STATE="active"
+    JOB_NODE="$WRAPPER_PATH/Contents/MacOS/mullion-node"
+    echo "==> The job runs $JOB_NODE"
+  else
+    WRAPPER_STATE="fallback"
+    WRAPPER_JSON=""
+    echo "WARNING: could not build or sign $WRAPPER_PATH — the job runs $NODE_PATH instead, and macOS privacy permissions (Full Disk Access) are granted to that node. Re-run this installer to try again." >&2
+  fi
+
   sed \
     -e "s|CHANGEME_LAUNCHER|$MULLION_HOME/current/scripts/run-with-env.sh|" \
     -e "s|CHANGEME_PATH|$SERVICE_PATH|" \
     -e "s|CHANGEME_WORKING_DIRECTORY|$MULLION_HOME/current|" \
     -e "s|CHANGEME_HOME|$MULLION_HOME|" \
-    -e "s|CHANGEME_NODE|$NODE_PATH|" \
+    -e "s|CHANGEME_NODE|$JOB_NODE|" \
     -e "s|CHANGEME_LOG_DIR|$MULLION_HOME/logs|" \
     "$PLIST_TEMPLATE" \
     > ~/Library/LaunchAgents/"$LABEL.plist"
@@ -1387,10 +1415,33 @@ esac
 MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_ROLE="$ROLE" MULLION_JSON_VERSION="$VERSION" \
   MULLION_JSON_SERVICE="$INSTALL_SERVICE" MULLION_JSON_NODE="$(native_path "$NODE_PATH")" \
   MULLION_JSON_WINDOWS="$([ "$PLATFORM_KIND" = "windows" ] && echo 1)" \
+  MULLION_JSON_WRAPPER_STATE="${WRAPPER_STATE:-}" MULLION_JSON_WRAPPER_PATH="${WRAPPER_PATH:-}" \
+  MULLION_JSON_WRAPPER_BUILD="${WRAPPER_JSON:-}" \
   "$NODE_PATH" -e '
     const fs = require("fs");
     const e = process.env;
     const home = e.MULLION_JSON_HOME;
+    // The macOS app wrapper (issue #3784), when this run installed a launchd
+    // job. nodeSource/nodeSha256 are what the bundle was built from; they are
+    // null when the job runs node directly (opt-out, fallback).
+    let wrapper = null;
+    if (e.MULLION_JSON_WRAPPER_STATE) {
+      let built = {};
+      try { built = JSON.parse(e.MULLION_JSON_WRAPPER_BUILD || "{}"); } catch {}
+      wrapper = {
+        path: e.MULLION_JSON_WRAPPER_PATH,
+        state: e.MULLION_JSON_WRAPPER_STATE,
+        nodeSource: built.nodeSource ?? null,
+        nodeSha256: built.nodeSha256 ?? null,
+      };
+    } else {
+      // A run that left the job alone (--no-systemd) keeps what the last
+      // install recorded: the job it describes is still the one installed.
+      try {
+        const prev = JSON.parse(fs.readFileSync(home + "/install.json", "utf8"));
+        if (prev && prev.macosAppWrapper) wrapper = prev.macosAppWrapper;
+      } catch {}
+    }
     const info = {
       role: e.MULLION_JSON_ROLE,
       version: e.MULLION_JSON_VERSION,
@@ -1401,6 +1452,7 @@ MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_ROLE="$ROLE" MULLION_JSON_VERSION
       ...(e.MULLION_JSON_WINDOWS ? { taskName: e.MULLION_JSON_SERVICE } : {}),
       node: e.MULLION_JSON_NODE,
       hostCli: [e.MULLION_JSON_NODE, home + "/current/dist/cli/host.mjs"],
+      ...(wrapper ? { macosAppWrapper: wrapper } : {}),
     };
     const file = home + "/install.json";
     fs.writeFileSync(file + ".tmp", JSON.stringify(info, null, 2) + "\n");

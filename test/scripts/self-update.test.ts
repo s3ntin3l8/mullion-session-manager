@@ -18,6 +18,7 @@ import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import { buildFakeRelease } from "../helpers/fake-release.js";
 import { pinnedPath } from "../helpers/pinned-path.js";
 
@@ -128,6 +129,7 @@ describeOnLinux("scripts/self-update.sh", () => {
     assetUrl: string;
     checksumUrl: string;
     unitName?: string;
+    nodeExecPath?: string;
     env?: Record<string, string>;
   }) {
     return execFileAsync(
@@ -138,7 +140,7 @@ describeOnLinux("scripts/self-update.sh", () => {
         opts.assetUrl,
         opts.checksumUrl,
         mullionHome,
-        path.join(binDir, "node"),
+        opts.nodeExecPath ?? path.join(binDir, "node"),
         opts.unitName ?? "fake-mullion.service",
       ],
       {
@@ -213,6 +215,90 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
     // the LAST thing it did: the release prune and this status write are both
     // after it.
     expect(readStatus().phase).toBe("done");
+  });
+
+  // Issue #3784 — the job runs a copy of node inside "Mullion Server.app".
+  // When the node on PATH (the one `npm ci` builds native modules with) is no
+  // longer the one that copy was made from, the update stops before anything
+  // is downloaded, with the refresh/re-grant instruction.
+  describe("macOS app wrapper", () => {
+    function darwinShims(): void {
+      writeShim(
+        binDir,
+        "uname",
+        '#!/usr/bin/env bash\nif [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi\n',
+      );
+      writeShim(binDir, "launchctl", "#!/usr/bin/env bash\nexit 0\n");
+      // npm logs its calls, so "before npm ci" is something the test can see.
+      writeShim(
+        binDir,
+        "npm",
+        `#!/usr/bin/env bash\necho "$*" >> "$(dirname "\${BASH_SOURCE[0]}")/npm.log"\nexit 0\n`,
+      );
+    }
+
+    // A wrapper bundle as macos-app-wrapper.sh lays it out, recording the
+    // given SHA-256 as the hash of the node it was built from.
+    function stubWrapper(recordedSha: string): string {
+      const app = path.join(mullionHome, "Mullion Server.app");
+      fs.mkdirSync(path.join(app, "Contents", "MacOS"), { recursive: true });
+      const exe = path.join(app, "Contents", "MacOS", "mullion-node");
+      fs.writeFileSync(exe, "#!/bin/sh\n");
+      fs.chmodSync(exe, 0o755);
+      fs.writeFileSync(
+        path.join(app, "Contents", "Info.plist"),
+        `<plist version="1.0">\n<dict>\n  <key>MullionNodeSource</key>\n  <dict>\n    <key>path</key>\n    <string>${path.join(binDir, "node")}</string>\n    <key>sha256</key>\n    <string>${recordedSha}</string>\n  </dict>\n</dict>\n</plist>\n`,
+      );
+      return exe;
+    }
+
+    function sha256(file: string): string {
+      return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    }
+
+    it("fails early with the refresh/re-grant message when the wrapper's node is stale", async () => {
+      darwinShims();
+      // Any hash but the current node's: the copy predates a node upgrade.
+      const stale = sha256(path.join(binDir, "node")).replace(/^./, (c) => (c === "0" ? "1" : "0"));
+      const exe = stubWrapper(stale);
+      const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
+
+      await expect(
+        runScript({
+          version: "9.9.9",
+          assetUrl: `file://${tarballPath}`,
+          checksumUrl: `file://${checksumPath}`,
+          unitName: "com.mullion.primary",
+          nodeExecPath: exe,
+        }),
+      ).rejects.toThrow();
+
+      const status = readStatus();
+      expect(status.phase).toBe("failed");
+      expect(status.error).toContain("node changed since the Mullion Server wrapper was built");
+      expect(status.error).toContain("scripts/macos-app-wrapper.sh build");
+      expect(status.error).toContain("grant Full Disk Access again");
+      // Before npm ci, and before anything was even downloaded or extracted.
+      expect(fs.existsSync(path.join(binDir, "npm.log"))).toBe(false);
+      expect(fs.existsSync(path.join(mullionHome, "releases", "9.9.9"))).toBe(false);
+    });
+
+    it("goes ahead when the wrapper was built from the node on PATH", async () => {
+      darwinShims();
+      const exe = stubWrapper(sha256(path.join(binDir, "node")));
+      const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
+
+      await runScript({
+        version: "9.9.9",
+        assetUrl: `file://${tarballPath}`,
+        checksumUrl: `file://${checksumPath}`,
+        unitName: "com.mullion.primary",
+        nodeExecPath: exe,
+      }).catch(() => undefined);
+
+      expect(readStatus().error ?? "").not.toContain("Mullion Server wrapper");
+      expect(fs.readFileSync(path.join(binDir, "npm.log"), "utf8")).toContain("ci");
+    });
   });
 
   // The Windows branch (issue #2161, part of #1728). Git for Windows' bash

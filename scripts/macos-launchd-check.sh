@@ -23,6 +23,16 @@
 #      SURVIVES that job being stopped — which is what the plists'
 #      AbandonProcessGroup key buys, and without which every app restart
 #      would take every live session with it.
+#   7. an installed host's "Mullion Server.app" wrapper (issue #3784), when
+#      one is named with --home (or MULLION_HOME): through
+#      `scripts/macos-app-wrapper.sh check --json`, the wrapper exists, its
+#      signature verifies and the job's plist runs it (FAIL otherwise, unless
+#      the install opted out or fell back to plain node), and a wrapper built
+#      from a node that has since changed is a WARN.
+#
+# Usage: macos-launchd-check.sh [--home <install root>] [--wrapper-only]
+#   --wrapper-only runs section 7 alone: it needs no launchctl, plutil or
+#   dtach, and starts no job.
 #
 # What it CANNOT check here (needs a real install): the app booting under
 # launchd, an agent self-registering, and the self-update round trip. Those
@@ -37,15 +47,87 @@
 
 set -u
 
+CHECK_HOME="${MULLION_HOME:-}"
+WRAPPER_ONLY=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --home)
+      CHECK_HOME="${2:-}"
+      shift
+      ;;
+    --wrapper-only) WRAPPER_ONLY=true ;;
+    *)
+      echo "usage: macos-launchd-check.sh [--home <install root>] [--wrapper-only]" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
 FAILS=0
 pass() { echo "PASS  $*"; }
 fail() { echo "FAIL  $*"; FAILS=$((FAILS + 1)); }
 skip() { echo "SKIP  $*"; }
+warn() { echo "WARN  $*"; }
+
+finish() {
+  echo
+  if [ "$FAILS" -eq 0 ]; then
+    echo "ALL CHECKS PASSED"
+  else
+    echo "$FAILS CHECK(S) FAILED"
+  fi
+  exit $((FAILS > 0 ? 1 : 0))
+}
 
 echo "uname: $(uname -a | cut -d' ' -f1-3)"
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "MISSING: this check only makes sense on macOS"
   exit 2
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# Section 7, a function so --wrapper-only can run it alone.
+wrapper_report() {
+  local out state
+  echo
+  echo "=== 7. the Mullion Server.app wrapper of an installed host ==="
+  if [ -z "$CHECK_HOME" ]; then
+    skip "no install to check (pass --home <install root>, or set MULLION_HOME)"
+    return
+  fi
+  if ! out="$("$REPO_DIR/scripts/macos-app-wrapper.sh" check --json --home "$CHECK_HOME" 2>&1)"; then
+    fail "macos-app-wrapper.sh check could not run: $out"
+    return
+  fi
+  echo "check: $out"
+  state="$(printf '%s' "$out" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')"
+  if [ "$state" = "active" ]; then
+    case "$out" in
+      *'"exists":true'*) pass "the wrapper exists in $CHECK_HOME" ;;
+      *) fail "the wrapper is missing from $CHECK_HOME although the install recorded it as active — re-run the installer, or scripts/macos-app-wrapper.sh build" ;;
+    esac
+    case "$out" in
+      *'"signatureValid":true'*) pass "the wrapper's signature verifies (codesign --verify --strict)" ;;
+      *) fail "the wrapper's signature does not verify (codesign --verify --strict) — rebuild it with scripts/macos-app-wrapper.sh build" ;;
+    esac
+    case "$out" in
+      *'"plistPointsAtWrapper":true'*) pass "the job's MULLION_NODE_BIN runs the wrapper" ;;
+      *) fail "the job's MULLION_NODE_BIN does not run the wrapper — re-run the installer" ;;
+    esac
+  else
+    skip "the install's wrapper state is '${state:-unknown}': the job runs node directly, so the wrapper checks do not apply"
+  fi
+  case "$out" in
+    *'"stale":true'*) warn "node changed since the wrapper was built — run scripts/macos-app-wrapper.sh build, restart the job, and grant Full Disk Access again" ;;
+  esac
+}
+
+if [ "$WRAPPER_ONLY" = true ]; then
+  wrapper_report
+  finish
 fi
 if ! command -v launchctl >/dev/null 2>&1; then
   echo "MISSING: launchctl is not available"
@@ -63,8 +145,6 @@ echo "launchctl: $(command -v launchctl)"
 echo "plutil: $(command -v plutil)"
 echo "dtach: $(command -v dtach)"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 TMPD="$(mktemp -d)"
 UID_NUM="$(id -u)"
 GUI="gui/$UID_NUM"
@@ -208,7 +288,14 @@ mkdir -p "$ROLE_HOME"
 # passing path nothing is written at all and the comparison stays green by
 # construction. It fires when the sandbox stops holding — the run would
 # then write a plist, bootstrap a job and link the CLI into the REAL home.
-PLISTS_BEFORE="$(ls -1 "$HOME/Library/LaunchAgents" 2>/dev/null | grep '^com\.mullion\.' | sort -u || true)"
+# The com.mullion.* plists in the REAL ~/Library/LaunchAgents, one per line.
+real_mullion_plists() {
+  local f
+  for f in "$HOME/Library/LaunchAgents"/com.mullion.*; do
+    [ -e "$f" ] && basename "$f"
+  done | sort -u
+}
+PLISTS_BEFORE="$(real_mullion_plists)"
 JOBS_BEFORE="$(launchctl list 2>/dev/null | grep -o 'com\.mullion\.[A-Za-z0-9.-]*' | sort -u || true)"
 CLI_BEFORE="$(stat -f '%i %m %Y' "$HOME/.local/bin/mullion" 2>/dev/null || echo none)"
 # The seeded role is the OPPOSITE of the requested one on purpose: if the
@@ -246,7 +333,7 @@ fi
 # Comparing the real home's state is what can actually fire: the installer
 # never PRINTS the real $HOME, so a log grep for it cannot tell a sandboxed
 # run from an unsandboxed one.
-PLISTS_AFTER="$(ls -1 "$HOME/Library/LaunchAgents" 2>/dev/null | grep '^com\.mullion\.' | sort -u || true)"
+PLISTS_AFTER="$(real_mullion_plists)"
 JOBS_AFTER="$(launchctl list 2>/dev/null | grep -o 'com\.mullion\.[A-Za-z0-9.-]*' | sort -u || true)"
 # The link's identity: its inode, its mtime AND its target (BSD stat's %Y
 # is the target; %N is the file NAME, which is the same constant path in
@@ -335,10 +422,6 @@ else
   fi
 fi
 
-echo
-if [ "$FAILS" -eq 0 ]; then
-  echo "ALL CHECKS PASSED"
-else
-  echo "$FAILS CHECK(S) FAILED"
-fi
-exit $((FAILS > 0 ? 1 : 0))
+wrapper_report
+
+finish

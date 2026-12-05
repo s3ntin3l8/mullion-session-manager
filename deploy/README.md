@@ -820,7 +820,61 @@ transient systemd scopes).
 without an install: that the plists are valid property lists, that they carry
 the keys above, that the installer refuses cleanly without `launchctl`, and —
 the load-bearing one — that a `dtach` master really does survive its launchd
-job being stopped.
+job being stopped. Pointed at an install (`--home ~/opt/mullion`), it also
+reports that install's app wrapper (below); `--wrapper-only` runs just that.
+
+### Privacy permissions (Full Disk Access) on macOS
+
+macOS grants privacy permissions (Full Disk Access, and the rest of System
+Settings → Privacy & Security) per **responsible process**. For the launchd job
+that is the executable the job runs, and every process Mullion spawns —
+`dtach`, shells, the agent CLIs, so **every session** — inherits it. A session
+that reads a protected location (`~/Pictures/Photos Library.photoslibrary`,
+`~/Library/Mail`, …) fails with `EPERM` until that executable holds the
+permission, and macOS shows **no** prompt for direct file access.
+
+So the installer does not run the job with Homebrew's `node` (which the
+settings list would show as "node", whose grant would cover every node script
+on the machine, and which `brew upgrade node` silently drops). It builds a
+small wrapper app around a **private copy** of node and runs that
+([#3784](https://github.com/s3ntin3l8/mullion-session-manager/issues/3784)):
+
+- **Where:** `<install root>/Mullion Server.app`, e.g.
+  `~/opt/mullion/Mullion Server.app`, outside `releases/` and `current`, so an
+  update leaves it, and its grant, alone. The job's `MULLION_NODE_BIN` points
+  at `Mullion Server.app/Contents/MacOS/mullion-node`; its `PATH` still holds
+  the real node's directory, so sessions find your `node` and `npm` as before.
+- **Signing:** ad hoc (`codesign --sign -`), identifier `com.mullion.server`.
+  There is no Developer ID signature, so a grant is tied to this exact copy of
+  node.
+- **Granting it:** System Settings → Privacy & Security → Full Disk Access →
+  **+**, press Cmd+Shift+G, enter the install root (e.g. `~/opt/mullion`) and
+  pick `Mullion Server.app`. It is listed as **Mullion Server**. Then restart the
+  job so the server runs under the grant:
+  `launchctl kickstart -k gui/$(id -u)/com.mullion.<role>`.
+- **What the grant reaches:** every session Mullion spawns inherits it. That is
+  how macOS attributes permissions, not something Mullion can narrow; grant it
+  only if your sessions need it.
+- **After a node upgrade:** the wrapper keeps running the node it copied until
+  it is refreshed. Refresh it with
+  `~/opt/mullion/current/scripts/macos-app-wrapper.sh build`, then
+  `launchctl kickstart -k gui/$(id -u)/com.mullion.<role>` — or simply re-run
+  the installer, which does the same. A refreshed wrapper is a new binary, so
+  **grant Full Disk Access again** (remove the old "Mullion Server" entry and
+  add the bundle anew). The in-app update refuses to run while the wrapper is
+  stale (`npm ci` would build the new release's native modules for a different
+  node than the one the job runs), and says so. A re-install with an unchanged
+  node leaves the wrapper untouched, and the grant with it.
+- **Checking it:** `scripts/macos-app-wrapper.sh check` (`--json` for the
+  machine-readable form the tray uses) reports whether the bundle exists, its
+  signature verifies, the job runs it, and whether node changed since it was
+  built. `install.json` records the install's choice under `macosAppWrapper`
+  (`state`: `active`, `opt-out` or `fallback`).
+- **Fallback:** when the wrapper cannot be built or signed, the installer warns
+  and the job runs node directly, as before; a host is never left without a
+  running server. Re-running the installer tries again.
+- **Opting out:** `MULLION_MACOS_APP_WRAPPER=0 ./deploy/install.sh …` keeps the
+  job on node directly (and any permission is then granted to that node).
 
 ### Preparing a Mac to build mobile tasks
 
