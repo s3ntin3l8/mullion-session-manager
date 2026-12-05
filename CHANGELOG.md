@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.74](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.73...v0.3.74) (2026-12-05)
+
+
+### Features
+
+* **deploy:** installer JSON mode and pairing-code parity ([#3858](https://github.com/s3ntin3l8/mullion-session-manager/issues/3858)) ([94de2e7](https://github.com/s3ntin3l8/mullion-session-manager/commit/94de2e70bc313c2416e2624863bcff0cd2e9f20f))
+* **hosts:** mullion-host machine CLI — status, pair and update ([#3860](https://github.com/s3ntin3l8/mullion-session-manager/issues/3860)) ([cf3cf03](https://github.com/s3ntin3l8/mullion-session-manager/commit/cf3cf03aea473d253d62dd7ec5ef09e4dbff1b44))
+
+
+### Bug Fixes
+
+* **hooks:** skip the destructive-tool confirm in skip-permissions Claude Code sessions ([#3862](https://github.com/s3ntin3l8/mullion-session-manager/issues/3862)) ([2f58f4c](https://github.com/s3ntin3l8/mullion-session-manager/commit/2f58f4c11baf110a8d9d1b1a3f66ff033a46d1d4))
+* **uiux:** keep a docked coordinator's cross-project children in the sidebar ([#3857](https://github.com/s3ntin3l8/mullion-session-manager/issues/3857)) ([59051a1](https://github.com/s3ntin3l8/mullion-session-manager/commit/59051a1611819afa4fa17a5df6eb524d57aa541b))
+
 ## [0.3.73](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.72...v0.3.73) (2026-12-05)
 
 
