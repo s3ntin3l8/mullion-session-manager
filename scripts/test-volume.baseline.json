@@ -64,7 +64,7 @@
       "stem": "projects",
       "prodCode": 1403,
       "testCode": 5839,
-      "note": "#3690 split the module into projects-*.ts (same family) and #3701 split `test/routes/projects.test.ts` to follow it (one suite per route module, the CRUD module's tests across projects.test.ts, projects-update and projects-webhooks/-duplicate-prevention; all the same family, so the ratio did not move); #3705 split `test/routes/projects-docker.test.ts` (1,221 code lines) into it and projects-docker-actions.test.ts with the harness in test/helpers/projects-docker-harness.ts, and moved the createKeyedLock unit tests to test/routes/project-docker.test.ts, the module they test (6168 -> 6013). #3734 tracks the rest."
+      "note": "#3690 split the module into projects-*.ts (same family) and #3701 split `test/routes/projects.test.ts` to follow it (one suite per route module, the CRUD module's tests across projects.test.ts, projects-update and projects-webhooks/-duplicate-prevention; all the same family, so the ratio did not move); #3705 split `test/routes/projects-docker.test.ts` (1,221 code lines) into it and projects-docker-actions.test.ts with the harness in test/helpers/projects-docker-harness.ts, and moved the createKeyedLock unit tests to test/routes/project-docker.test.ts, the module they test (6168 -> 6013; 5839 once #3835 shortened the projects-docker suites). #3734 tracks the rest."
     }
   ]
 }
