@@ -39,7 +39,7 @@ vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { buildApp } = await import("../../src/app.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { WORKER_STALL_MS, NUDGE_TURN_GRACE_MS, MAX_WORKER_NUDGES } =
+const { WORKER_STALL_MS, NUDGE_TURN_GRACE_MS, MAX_WORKER_NUDGES, nudgeStalledWorker } =
   await import("../../src/services/task-nudge.js");
 const { registerTaskTransitionListener } = await import("../../src/services/task-state.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
@@ -126,6 +126,46 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
 
     await app.close();
   });
+
+  it.each(["snapshot", "fresh"] as const)(
+    "never types a stall nudge into a worker flagged worker-not-started (%s row)",
+    async (source) => {
+      const app = await buildApp();
+      const { taskId } = await createSessionAndTask(app, "in_progress");
+      app.db
+        .update(tasks)
+        .set({
+          claimedAt: new Date(Date.now() - 60 * 60_000),
+          needsHumanReason: "worker-not-started",
+        })
+        .where(eq(tasks.id, taskId))
+        .run();
+      const info = fakeInfo({
+        agentTurnInFlight: false,
+        lastTurnEndedAt: null,
+        lastActivityAt: Date.now() - (WORKER_STALL_MS + 60_000),
+      });
+      vi.spyOn(app.pty, "get").mockReturnValue({ toInfo: () => info } as never);
+      if (source === "snapshot") {
+        await reconcileTasks(app);
+      } else {
+        // The tick's snapshot predates a flag set earlier in the same tick.
+        const row = await getTask(app, taskId);
+        const result = await nudgeStalledWorker(
+          app,
+          { ...row, needsHumanReason: null },
+          info as never,
+          new Date(),
+        );
+        expect(result).toEqual({ action: "none" });
+      }
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("in_progress");
+      expect(row.nudgeCount).toBe(0);
+      expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
+      await app.close();
+    },
+  );
 
   it("fails the task with worker-stalled when still silent NUDGE_TURN_GRACE_MS after the nudge (including nudge echo)", async () => {
     const app = await buildApp();

@@ -164,7 +164,7 @@ describe("reconcileTasks — worker never started", () => {
     },
   );
 
-  it("clears when leaving in_progress and cleans stale flags through a tick", async () => {
+  it("clears when leaving in_progress (but not for failed) and cleans stale flags through a tick", async () => {
     const { app, taskId } = await setup();
     await reconcileTasks(app);
     const row = await getTask(app, taskId);
@@ -176,7 +176,18 @@ describe("reconcileTasks — worker never started", () => {
       to: "failed",
       via: "test",
     });
+    await reconcileTasks(app);
+    expect((await getTask(app, taskId)).needsHumanReason).toBe("worker-not-started");
+    app.db.update(tasks).set({ status: "claimed" }).where(eq(tasks.id, taskId)).run();
+    recordTaskTransition(app, {
+      taskId,
+      projectId: row.projectId,
+      from: "failed",
+      to: "claimed",
+      via: "test",
+    });
     expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
+    app.db.update(tasks).set({ status: "reviewing" }).where(eq(tasks.id, taskId)).run();
     app.db
       .update(tasks)
       .set({ needsHumanReason: "worker-not-started" })
@@ -264,6 +275,44 @@ describe("reconcileTasks — worker never started", () => {
       await app.close();
     },
   );
+  it.each([
+    {
+      screen: "readable",
+      reason:
+        /^worker never started a turn \(budget exceeded after 120 minutes\): The 'gpt-6\.2-sol' model is not supported for @\u200Bowner #\u200B12 GH-\u200B3 https:\u200B\/\/x\.io$/,
+    },
+    { screen: "unreadable", reason: /^budget exceeded after 120 minutes$/ },
+  ] as const)(
+    "fails a flagged worker on its budget with a $screen startup screen",
+    async ({ screen, reason }) => {
+      const { app, taskId } = await setup();
+      await reconcileTasks(app);
+      expect((await getTask(app, taskId)).needsHumanReason).toBe("worker-not-started");
+      const error = `{"type":"error","status":400,"message":"The 'gpt-6.2-sol' model is not supported for @owner #12 GH-3 https://x.io","code":"model_not_found"}`;
+      if (screen === "readable")
+        vi.mocked(render.renderScrollback).mockResolvedValue(
+          `Switch to gpt-6-luna?\n${error}\n› 1. Yes\n`,
+        );
+      else vi.mocked(render.renderScrollback).mockRejectedValue(new Error("gone"));
+      app.db
+        .update(tasks)
+        .set({ claimedAt: new Date(Date.now() - 121 * 60_000) })
+        .where(eq(tasks.id, taskId))
+        .run();
+      await reconcileTasks(app);
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("failed");
+      expect(row.failureReason).toMatch(reason);
+      // The flag survives into the failure; a retry's transition clears it.
+      expect(row.needsHumanReason).toBe("worker-not-started");
+      if (screen === "readable")
+        expect(row.failureDiagnostics).toMatch(
+          /^Agent: [\s\S]*\n\nWorker never started a turn \(worker-not-started\)\. Startup screen:\nSwitch to gpt-6-luna\?\n\{"type":"error"[^\n]*model_not_found"\}\n› 1\. Yes$/,
+        );
+      await app.close();
+    },
+  );
+
   it("accepts positive turn evidence for an adopted worker even when its environment was lost", async () => {
     const { app, taskId, writeTurn } = await setup({ restored: true });
     app.db

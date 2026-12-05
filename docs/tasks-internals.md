@@ -637,6 +637,11 @@ done, so `failReviewingGate` (`task-gate-failure.ts`) first asks
   later stall), the reconciler fails it early with `worker stalled: no output
 for <N> minutes` and `via: "worker-stalled"` through the same
   diagnostics/kill/sync/worktree-cleanup path as the budget.
+- A worker flagged `worker-not-started` (below) is never stall-nudged
+  (#3811): it sits on a startup prompt a human may still answer, and a
+  continuation typed into that prompt would answer it blindly. The check reads
+  the snapshot and then the fresh row, because `checkWorkerStarted` can set the
+  flag earlier in the same tick. Its budget stays the backstop.
 
 ## The agent's contract
 
@@ -1274,7 +1279,22 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   and spawn time; Claude transcript discovery looks for a user turn, before any
   assistant output is required. Remote hosts use their transcript API. Unsupported,
   unreadable or inconclusive sources fail open. The flag clears when a turn is
-  observed or the task leaves `in_progress`.
+  observed or the task leaves `in_progress` for anything but `failed`; on a
+  failed row it stays, so the failure can name it, and the transition out of
+  `failed` (a retry) clears it. The stall nudge skips a flagged worker
+  (Continuation nudge, above), so it fails on its budget. When it does, the
+  shared budget/stall fail path (`failActiveTaskWithDiagnostics`,
+  `task-active-failure.ts`) calls
+  `workerNotStartedFailure` (`task-worker-start.ts`): it re-reads the startup
+  screen before the kill and fails with `worker never started a turn
+(<budget/stall reason>): <excerpt>`. The excerpt is the screen's last
+  error-looking line, or its JSON `message`, as Codex prints its API errors.
+  It is redacted (`sanitizeDiagnosticText`), capped at 200 characters and
+  neutralised for the issue comment (no `@` mentions, no `#123`/`GH-123` or URL links, no
+  backticks or angle brackets). The redacted screen (its tail, capped at
+  1500 characters) follows the structured snapshot in `failureDiagnostics`,
+  so neither cuts the other. The 10-minute activity note carries the same
+  redacted screen. An unreadable or empty screen keeps the generic reason.
 - **Merge-tied reasons.** `tasks.needsHumanReason` also takes
   `rebase-exhausted` (the merge path's `recordMergeError` in
   `task-reconciler.ts` hit `MAX_REBASE_ATTEMPTS` with the PR still dirty) and

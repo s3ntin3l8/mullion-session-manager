@@ -5,7 +5,7 @@
   "recordedAtMeaning": "the commit whose tree these sizes were measured from — the fork point this branch started from. The baseline is the RECORD of the giants and the fallback reference when there is no git reference commit; when there is one, the guard measures against the reference commit instead, and that already absorbs the default branch's own growth.",
   "pins": {
     "src/mcp/tools.mjs": 138,
-    "src/services/task-reconciler.ts": 382,
+    "src/services/task-reconciler.ts": 328,
     "frontend/src/UnifiedBoard.test.tsx": 751,
     "test/cli/core.test.ts": 139,
     "frontend/src/dock/DockMonitor.test.tsx": 757,
