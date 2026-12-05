@@ -7,6 +7,7 @@
 // check (a leaked GIT_DIR once emptied a worktree's index on pre-push). Logic
 // and known limits:
 // test/helpers/checkout-config.ts.
+import fs from "node:fs";
 import path from "node:path";
 import {
   assertConfigUnchanged,
@@ -31,10 +32,21 @@ import {
 } from "./helpers/scope-guard.js";
 
 const ROOT = path.resolve(__dirname, "..");
+// The schema default of BROWSER_DATA_DIR. test/setup.ts gives every file its
+// own; a suite that reaches this one shares it with every other suite, and
+// BrowserManager sweeps a project's downloads there by id on launch and close.
+const REAL_BROWSER_DATA_DIR = path.join(ROOT, "data", "browsers");
+
+/** `dir` itself and every path under it, sorted; a missing dir lists nothing. */
+function listTree(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  return [".", ...(fs.readdirSync(dir, { recursive: true }) as string[]).sort()];
+}
 
 let configPath: string | null = null;
 let before = "";
 let indexBefore: IndexSnapshot | null = null;
+let browserDataBefore: string[] = [];
 let suiteTmpDir: string | null = null;
 let scopeGuard: ScopeGuard | null = null;
 let origPath: string | undefined;
@@ -46,6 +58,7 @@ export function setup(): void {
   configPath = resolveConfigPath(ROOT);
   if (configPath) before = snapshotConfig(configPath);
   indexBefore = snapshotIndex(ROOT);
+  browserDataBefore = listTree(REAL_BROWSER_DATA_DIR);
 
   // Snapshot caller process environment so teardown() can cleanly restore it
   origTmpDir = process.env.TMPDIR;
@@ -84,6 +97,18 @@ export function teardown(): void {
     for (const check of [
       () => configPath && assertConfigUnchanged(configPath, before),
       () => assertIndexIntact(ROOT, indexBefore),
+      () => {
+        const after = listTree(REAL_BROWSER_DATA_DIR);
+        if (after.join("\n") === browserDataBefore.join("\n")) return;
+        const added = after.filter((p) => !browserDataBefore.includes(p));
+        const removed = browserDataBefore.filter((p) => !after.includes(p));
+        throw new Error(
+          `The run changed the real ${REAL_BROWSER_DATA_DIR} (added: ${added.join(", ") || "none"}; ` +
+            `removed: ${removed.join(", ") || "none"}). A suite ran on BROWSER_DATA_DIR's default ` +
+            "(test/setup.ts gives each file its own; do not delete it). A dev server " +
+            "running in this checkout writes there too.",
+        );
+      },
       () => {
         if (!scopeGuard || !suiteTmpDir) return;
         const msg = describeScopeLeaks(

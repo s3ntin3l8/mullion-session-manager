@@ -1,7 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 
@@ -244,20 +241,13 @@ function collectMessages(ws: WebSocket): Array<{ binary: boolean; data: Buffer |
 }
 
 describe("browser route (/ws/browser/:sessionId)", () => {
-  let dataDir = "";
   beforeAll(() => {
-    // Its own browser data dir: downloads dirs are keyed by project id, which
-    // a suite running beside this one reuses.
-    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "browser-attach-data-"));
-    process.env.BROWSER_DATA_DIR = dataDir;
     // High framerate keeps this test's real-time waits short — the route's
     // frame loop uses a genuine setInterval, not a mockable virtual clock.
     process.env.BROWSER_FRAMERATE = "100";
   });
 
   afterAll(() => {
-    fs.rmSync(dataDir, { recursive: true, force: true });
-    delete process.env.BROWSER_DATA_DIR;
     delete process.env.BROWSER_FRAMERATE;
   });
 

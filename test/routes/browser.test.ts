@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import { listSessionBrowserBindings } from "../../src/services/session-browsers.js";
-import { launchedPages, useIsolatedBrowserDataDir } from "../helpers/browser-automation-fakes.js";
+import { launchedPages } from "../helpers/browser-automation-fakes.js";
 
 // The route's own half of /ws/browser/:sessionId: rejecting a bad request
 // before the WS upgrade, and resolving a session's own target before handing
@@ -33,7 +33,6 @@ function waitForOpenOrClose(ws: WebSocket): Promise<"open" | "close"> {
 }
 
 describe("browser route (/ws/browser/:sessionId)", () => {
-  useIsolatedBrowserDataDir();
 
   async function buildAndListen(browserEnabled = true) {
     if (browserEnabled) process.env.BROWSER_ENABLED = "true";

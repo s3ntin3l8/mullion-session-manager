@@ -1,8 +1,4 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { buildTestApp } from "../helpers/app.js";
 import { pendingBrowserCloses, projects } from "../../src/db/schema.js";
@@ -41,12 +37,8 @@ vi.mock("playwright", () => ({
 const TARGET = { projectId: 1, hostId: "local", checkoutRoot: "/x", legacy: true };
 
 describe("browser plugin", () => {
-  let dataDir: string;
-
   afterEach(() => {
     delete process.env.BROWSER_ENABLED;
-    delete process.env.BROWSER_DATA_DIR;
-    if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
   it("decorates app.browser, disabled by default", async () => {
@@ -57,12 +49,7 @@ describe("browser plugin", () => {
   });
 
   it("closes every pooled browser on app close when enabled", async () => {
-    dataDir = path.join(
-      os.tmpdir(),
-      `browser-plugin-test-${crypto.randomBytes(4).toString("hex")}`,
-    );
     process.env.BROWSER_ENABLED = "true";
-    process.env.BROWSER_DATA_DIR = dataDir;
 
     const app = await buildTestApp();
     expect(app.browser.isEnabled()).toBe(true);

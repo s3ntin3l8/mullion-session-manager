@@ -344,30 +344,11 @@ export function mockPlaywright() {
 }
 
 /**
- * A per-file BROWSER_DATA_DIR. BrowserManager keys a target's downloads dir
- * by project id and sweeps it on launch and close, and every suite's
- * database starts its ids at 1: suites running side by side on the default
- * data dir would delete each other's downloads.
- */
-export function useIsolatedBrowserDataDir(): void {
-  let dir = "";
-  beforeAll(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "browser-data-"));
-    process.env.BROWSER_DATA_DIR = dir;
-  });
-  afterAll(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-    delete process.env.BROWSER_DATA_DIR;
-  });
-}
-
-/**
  * The per-file database lifecycle (named by `slug`, because suites in one
- * worker share a pid), its own browser data dir, the BROWSER_ENABLED flag, and the per-test reset of
+ * worker share a pid), the BROWSER_ENABLED flag, and the per-test reset of
  * `launchedPages`. Registered on the calling describe.
  */
 export function useBrowserAutomationDb(slug: string): void {
-  useIsolatedBrowserDataDir();
   const tmpDb = path.join(os.tmpdir(), `browser-automation-test-${slug}-${process.pid}.db`);
 
   beforeAll(() => {
