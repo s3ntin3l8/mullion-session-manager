@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HostPairings } from "./HostPairings.js";
+import { HostPairingDialog, HostPairings } from "./HostPairings.js";
+import {
+  HELPER_DOWNLOAD_URL,
+  HELPER_MACOS_DMG_URL,
+  HELPER_WINDOWS_EXE_URL,
+} from "../../hostPairing.js";
 import { useDashboardStore } from "../../store/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { makeHost } from "../../test/fixtures.js";
@@ -94,5 +99,60 @@ describe("HostPairings (issue #2449)", () => {
     expect(await screen.findByTestId("pairing-stage-p1")).toHaveTextContent(
       "paired · not reachable yet",
     );
+  });
+});
+
+describe("HostPairingDialog downloads (issue #2257)", () => {
+  const code = "c".repeat(64);
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "/api/host-pairings" && init?.method === "POST") {
+          return Promise.resolve(
+            jsonResponse(200, {
+              id: "pair-1",
+              pairing_link: `mullion://pair?code=${code}`,
+              url: "http://primary.test",
+              code,
+              expires_at: new Date(Date.now() + 600_000).toISOString(),
+            }),
+          );
+        }
+        return Promise.reject(new Error(`unhandled fetch in test: ${String(input)}`));
+      }),
+    );
+  });
+  afterEach(() => {
+    delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["MacIntel", 0, HELPER_MACOS_DMG_URL],
+    ["MacIntel", 5, HELPER_DOWNLOAD_URL],
+    ["Win32", 0, HELPER_WINDOWS_EXE_URL],
+    ["Linux x86_64", 0, HELPER_DOWNLOAD_URL],
+  ])("links %s (touch points %i) to its Helper download", async (platform, touch, href) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    // jsdom has no maxTouchPoints; define it for this test only.
+    Object.defineProperty(navigator, "maxTouchPoints", { value: touch, configurable: true });
+    const user = userEvent.setup();
+    render(<HostPairingDialog onClose={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: "Generate pairing code" }));
+    const panel = await screen.findByTestId("pairing-link-panel");
+    expect(within(panel).getByRole("link", { name: "Download Mullion Helper" })).toHaveAttribute(
+      "href",
+      href,
+    );
+    expect(
+      within(panel).getByRole("button", { name: "Copy Install command (Linux / macOS)" }),
+    ).toBeInTheDocument();
+    expect(panel).toHaveTextContent("-PairingCodeFromStdin");
+    await user.click(
+      within(panel).getByRole("button", { name: "Copy Install command (Windows PowerShell)" }),
+    );
+    expect(await navigator.clipboard.readText()).toContain(`'${code}' | powershell`);
   });
 });

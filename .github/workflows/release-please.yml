@@ -77,6 +77,17 @@ jobs:
           # instead of only ever running inside this workflow.
           bash scripts/assemble-release-tarball.sh "$version" .
 
+      # Before the upload on purpose: `gh release upload` has no --clobber
+      # here, so on a re-run of this job it fails and would skip a later step.
+      # The script replaces its own marked block, so a re-run does not stack it.
+      - name: Prepend the Download block to the release notes
+        run: |
+          set -euo pipefail
+          tag="${{ needs.release-please.outputs.tag_name }}"
+          gh release view "$tag" --json body --jq .body > release-notes.md
+          node scripts/release-download-notes.mjs release-notes.md
+          gh release edit "$tag" --notes-file release-notes.md
+
       - name: Upload tarball and checksum to the GitHub Release
         run: |
           version="${VERSION#v}"

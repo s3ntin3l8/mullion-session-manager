@@ -46,3 +46,34 @@ export const PAIRING_STAGE_LABEL: Record<PairingStage, string> = {
 };
 
 export const HELPER_DOWNLOAD_URL = "https://github.com/s3ntin3l8/mullion-helper/releases/latest";
+
+// Stable-named installers every mullion-helper release carries (issue #2257);
+// `latest/download/<name>` always resolves to the newest release's copy.
+const HELPER_ASSET_BASE = `${HELPER_DOWNLOAD_URL}/download`;
+export const HELPER_MACOS_DMG_URL = `${HELPER_ASSET_BASE}/mullion-helper-arm64.dmg`;
+export const HELPER_WINDOWS_EXE_URL = `${HELPER_ASSET_BASE}/mullion-helper-setup-x64.exe`;
+
+type DesktopOs = "macos" | "windows" | "other";
+
+function desktopOs(nav: Navigator): DesktopOs {
+  const uaData = (nav as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
+  const platform = uaData?.platform || nav.platform || "";
+  // An iPad in desktop mode reports "MacIntel" too, but has touch points and
+  // cannot run a DMG.
+  if (/^mac/i.test(platform)) return (nav.maxTouchPoints ?? 0) > 1 ? "other" : "macos";
+  if (/^win/i.test(platform)) return "windows";
+  return "other";
+}
+
+/** The Helper download for the viewer's OS: the macOS DMG, the Windows
+ * installer, or the releases page for anything else. */
+export function helperDownloadUrl(nav: Navigator = navigator): string {
+  switch (desktopOs(nav)) {
+    case "macos":
+      return HELPER_MACOS_DMG_URL;
+    case "windows":
+      return HELPER_WINDOWS_EXE_URL;
+    default:
+      return HELPER_DOWNLOAD_URL;
+  }
+}
