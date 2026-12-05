@@ -28,10 +28,9 @@
 #
 #   build  (Re)builds the bundle from PATH (default: `command -v node`). When
 #          the bundle exists, was built from a binary with the same SHA-256,
-#          and its executable is still the one that was signed (a hash kept in
-#          <home>/.mullion-server-exe.sha256), it is left untouched (no
-#          re-sign), so an existing grant survives a reinstall. A damaged
-#          bundle is rebuilt. Otherwise it is rebuilt in a temp dir, signed, verified
+#          and still passes `codesign --verify --strict`, it is left untouched
+#          (verified, never re-signed), so an existing grant survives a
+#          reinstall. A bundle that fails the verify is rebuilt. Otherwise it is rebuilt in a temp dir, signed, verified
 #          and only then moved into place, and a rebuilt bundle needs its
 #          privacy permissions granted again. Exits non-zero, leaving any
 #          existing bundle as it was, when it cannot build or sign.
@@ -132,11 +131,6 @@ BUNDLE="$HOME_DIR/$BUNDLE_NAME"
 EXE="$BUNDLE/Contents/MacOS/$EXEC_NAME"
 INFO="$BUNDLE/Contents/Info.plist"
 INSTALL_JSON="$HOME_DIR/install.json"
-# The SHA-256 of the bundle's executable as signed, written after a build. It
-# lives outside the bundle (writing into a signed bundle breaks its seal) and
-# is how `build` tells an intact bundle from a damaged one WITHOUT calling
-# codesign, which must not run on the no-op path.
-EXE_SHA_FILE="$HOME_DIR/.mullion-server-exe.sha256"
 
 # resolve_real PATH — PATH with every symlink resolved (BSD readlink has no -f).
 resolve_real() {
@@ -361,7 +355,7 @@ print_build_result() {
 }
 
 cmd_build() {
-  local link src sha recorded version app reason="" exe_sha
+  local link src sha recorded version app reason=""
   [ -d "$HOME_DIR" ] || die "the install root $HOME_DIR does not exist"
   link="${NODE_ARG:-$(command -v node 2>/dev/null || true)}"
   [ -n "$link" ] || die "no node found on PATH — pass --node PATH"
@@ -378,12 +372,14 @@ cmd_build() {
       if [ "$recorded" != "$sha" ]; then
         reason="node-changed"
       else
-        # Built from this node: up to date only while its executable is
-        # still the one that was signed. A damaged bundle is rebuilt, since
-        # `build` is the repair the checks point at.
-        exe_sha="$(sha256_file "$EXE" 2>/dev/null || true)"
-        if [ -n "$exe_sha" ] && [ -f "$EXE_SHA_FILE" ] && [ "$exe_sha" = "$(cat "$EXE_SHA_FILE")" ]; then
-          # Untouched, not re-signed: a new signature would drop the grant.
+        # Built from this node: up to date only while its seal still
+        # verifies — the same test `check`, the update gate and the launchd
+        # check apply, so `build` repairs whatever they report as broken.
+        # Verifying is read-only; it is re-SIGNING that would drop the grant.
+        # (Without codesign there is no telling, and nothing could be rebuilt
+        # anyway: the bundle is left as it is.)
+        if ! command -v codesign >/dev/null 2>&1 ||
+          codesign --verify --strict "$BUNDLE" >/dev/null 2>&1; then
           print_build_result false "$src" "$sha"
           return 0
         fi
@@ -422,13 +418,11 @@ cmd_build() {
     die "cannot move the new bundle into $BUNDLE"
   fi
 
-  sha256_file "$EXE" >"$EXE_SHA_FILE" 2>/dev/null ||
-    echo "macos-app-wrapper: WARNING: could not record the hash of $EXE — the next build will rebuild it" >&2
   update_install_json "$src" "$src" "$sha"
   if [ "$reason" = "node-changed" ]; then
     echo "Node changed, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
   elif [ "$reason" = "damaged" ]; then
-    echo "$BUNDLE_NAME was damaged and has been rebuilt, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
+    echo "$BUNDLE_NAME failed codesign --verify and has been rebuilt, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
   else
     echo "Built $BUNDLE_NAME. If sessions need protected folders, grant \"Mullion Server\" Full Disk Access (System Settings -> Privacy & Security -> Full Disk Access -> +, then $BUNDLE) and restart the job." >&2
   fi

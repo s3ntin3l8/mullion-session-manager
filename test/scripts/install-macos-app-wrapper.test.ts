@@ -120,11 +120,13 @@ describeOnLinux("deploy/install.sh — the macOS app wrapper", () => {
     const home = freshMullionHome();
     skipDownload(home);
     await install(home);
-    const signs = readCodesignLog(binDir).length;
-    expect(signs).toBeGreaterThan(0);
+    const signings = () => readCodesignLog(binDir).filter((line) => line.startsWith("--force"));
+    expect(signings()).toHaveLength(1);
 
+    // Unchanged node: the bundle is only verified (read-only), never re-signed,
+    // since a new signature would drop the user's grant.
     await install(home);
-    expect(readCodesignLog(binDir)).toHaveLength(signs);
+    expect(signings()).toHaveLength(1);
 
     // A new node build: same binary plus one byte, so it still runs. Written
     // beside it and renamed over it, as an upgrade replaces a file: a node
@@ -133,7 +135,7 @@ describeOnLinux("deploy/install.sh — the macOS app wrapper", () => {
     fs.appendFileSync(`${cellarNode}.new`, "\n");
     fs.renameSync(`${cellarNode}.new`, cellarNode);
     const { stdout, stderr } = await install(home);
-    expect(readCodesignLog(binDir).length).toBeGreaterThan(signs);
+    expect(signings()).toHaveLength(2);
     expect(`${stdout}${stderr}`).toContain(
       'Node changed, so Full Disk Access (and any other privacy permission) for "Mullion Server" must be granted again',
     );

@@ -134,24 +134,38 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
       await run(["build", "--home", home]);
       const again = await run(["build", "--json", "--home", home]);
       expect(JSON.parse(again.stdout)).toMatchObject({ rebuilt: false });
-      expect(readCodesignLog(binDir)).toHaveLength(2);
+      // Verified (read-only), never re-signed: a new signature drops the grant.
+      expect(readCodesignLog(binDir).slice(2)).toEqual([
+        `--verify --strict ${path.join(home, WRAPPER_DIR)}`,
+      ]);
 
       writeNode("26.2.0");
       const rebuilt = await run(["build", "--json", "--home", home]);
       expect(JSON.parse(rebuilt.stdout)).toMatchObject({ rebuilt: true });
       expect(rebuilt.stderr).toContain("must be granted again");
-      expect(readCodesignLog(binDir)).toHaveLength(4);
+      expect(readCodesignLog(binDir).filter((line) => line.startsWith("--force"))).toHaveLength(2);
       expect(sha256File(path.join(home, WRAPPER_EXE))).toBe(sha256File(cellarNode));
     });
 
-    it("repairs a bundle whose executable no longer matches its signature", async () => {
+    it.each([
+      ["its executable no longer matches its signature", "exe"],
+      ["its signature is gone", "seal"],
+    ])("repairs a bundle when %s", async (_label, damage) => {
+      // `build` repairs exactly what `check` reports as broken: whatever
+      // fails `codesign --verify`, not only a changed executable.
       await run(["build", "--home", home]);
-      fs.appendFileSync(path.join(home, WRAPPER_EXE), "tampered\n");
+      if (damage === "exe") {
+        fs.appendFileSync(path.join(home, WRAPPER_EXE), "tampered\n");
+      } else {
+        fs.rmSync(path.join(home, WRAPPER_DIR, "Contents", "_CodeSignature"), {
+          recursive: true,
+        });
+      }
       expect(await check()).toMatchObject({ signatureValid: false });
 
       const { stdout, stderr } = await run(["build", "--json", "--home", home]);
       expect(JSON.parse(stdout)).toMatchObject({ rebuilt: true });
-      expect(stderr).toContain("was damaged and has been rebuilt");
+      expect(stderr).toContain("failed codesign --verify and has been rebuilt");
       expect(await check()).toMatchObject({ exists: true, signatureValid: true, stale: false });
     });
 

@@ -286,6 +286,28 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
       expect(fs.existsSync(path.join(binDir, "npm.log"))).toBe(false);
     });
 
+    it("fails early when the wrapper in use no longer verifies", async () => {
+      darwinShims();
+      const exe = stubWrapper(sha256(path.join(binDir, "node")));
+      fs.appendFileSync(exe, "tampered\n");
+      const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
+
+      await expect(
+        runScript({
+          version: "9.9.9",
+          assetUrl: `file://${tarballPath}`,
+          checksumUrl: `file://${checksumPath}`,
+          unitName: "com.mullion.primary",
+          nodeExecPath: exe,
+        }),
+      ).rejects.toThrow();
+
+      expect(readStatus().error).toContain(
+        "the Mullion Server wrapper is missing or its signature does not verify",
+      );
+      expect(fs.existsSync(path.join(binDir, "npm.log"))).toBe(false);
+    });
+
     it("fails early with the refresh/re-grant message when the wrapper's node is stale", async () => {
       darwinShims();
       // Any hash but the current node's: the copy predates a node upgrade.
