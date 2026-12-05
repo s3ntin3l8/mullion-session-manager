@@ -13,7 +13,6 @@ import {
 import type { LayoutTier } from "../lib/layoutTier.js";
 import type { DockviewApi } from "dockview-react";
 import { DockviewApi as RealDockviewApi, DockviewComponent } from "dockview-react";
-import type { DockviewGroupPanel } from "dockview";
 
 // A real EventTarget (not a bare vi.fn() addEventListener no-op) so the
 // breakpoint effect's own `change` subscription and its cleanup are actually
@@ -52,34 +51,34 @@ const MATCHES_AT: Record<string, (width: StubWidth) => boolean> = {
   [RAILS_HALVES_BAND_QUERY]: (w) => w === "halves",
   [DESKTOP_NARROW_BAND_QUERY]: (w) => w === "tablet",
 };
-function stubBreakpointMedia(initialTier: StubWidth) {
+// `lenient` answers a query the table does not know (dockview's own pointer
+// queries) with a non-matching list instead of failing the test.
+function stubBreakpointMedia(initialTier: StubWidth, lenient = false) {
   const mqls = new Map(
     Object.entries(MATCHES_AT).map(([q, at]) => [q, new FakeMediaQueryList(q, at(initialTier))]),
   );
   const mql = (query: string) => {
-    const found = mqls.get(query);
+    const found = mqls.get(query) ?? (lenient ? new FakeMediaQueryList(query, false) : undefined);
     if (!found) throw new Error(`unexpected matchMedia query in test: ${query}`);
     return found;
   };
   const setTier = (tier: StubWidth) => mqls.forEach((m, q) => (m.matches = MATCHES_AT[q](tier)));
   vi.stubGlobal("matchMedia", vi.fn(mql));
-  const [phone, desktop, railsHalves, desktopNarrow] = [
-    PHONE_BREAKPOINT_QUERY,
-    DESKTOP_BREAKPOINT_QUERY,
-    RAILS_HALVES_BAND_QUERY,
-    DESKTOP_NARROW_BAND_QUERY,
-  ].map(mql);
+  // The boundary queries the hook subscribes to.
+  const boundary = {
+    phone: mql(PHONE_BREAKPOINT_QUERY),
+    desktop: mql(DESKTOP_BREAKPOINT_QUERY),
+    railsHalves: mql(RAILS_HALVES_BAND_QUERY),
+    desktopNarrow: mql(DESKTOP_NARROW_BAND_QUERY),
+  };
   return {
-    phone,
-    desktop,
-    railsHalves,
-    desktopNarrow,
+    boundary,
     setTier,
     // A live crossing: move the window to `tier`, then fire `change` on the
     // boundary query `via` that the move crossed.
-    cross: (tier: StubWidth, via: "phone" | "desktop" | "railsHalves") => {
+    cross: (tier: StubWidth, via: keyof typeof boundary) => {
       setTier(tier);
-      ({ phone, desktop, railsHalves })[via].dispatchEvent(new Event("change"));
+      boundary[via].dispatchEvent(new Event("change"));
     },
   };
 }
@@ -91,15 +90,20 @@ function stubBreakpointMedia(initialTier: StubWidth) {
 // useWorkspacePersistence.test.ts's own makeMockApi, extended with the two
 // group-event emitters this hook additionally subscribes to.
 // A dockview event: subscribing records the listener and hands back a
-// disposable (a fresh spy per subscription unless one is given).
-function mockEvent<A extends unknown[]>(dispose?: () => void) {
+// disposable with a fresh `dispose` spy per subscription, all of which the
+// event exposes.
+function mockEvent<A extends unknown[]>() {
   const listeners: Array<(...args: A) => void> = [];
+  const disposers: Array<ReturnType<typeof vi.fn>> = [];
   return {
     on: vi.fn((cb: (...args: A) => void) => {
       listeners.push(cb);
-      return { dispose: dispose ?? vi.fn() };
+      const dispose = vi.fn();
+      disposers.push(dispose);
+      return { dispose };
     }),
     fire: (...args: A) => listeners.forEach((cb) => cb(...args)),
+    disposers,
   };
 }
 
@@ -125,40 +129,29 @@ function mockGroup(
   locationType: "grid" | "floating",
   options: { width?: number; height?: number },
 ) {
-  let width = options.width ?? 0;
-  let height = options.height ?? 0;
-  return {
-    id,
-    header: { hidden: false },
-    api: {
-      location: { type: locationType as string },
-      get width() {
-        return width;
-      },
-      get height() {
-        return height;
-      },
-      setSize: vi.fn((event: { width?: number; height?: number }) => {
-        if (event.width !== undefined) width = event.width;
-        if (event.height !== undefined) height = event.height;
-      }),
-    },
+  const api = {
+    location: { type: locationType as string },
+    width: options.width ?? 0,
+    height: options.height ?? 0,
+    setSize: vi.fn((event: { width?: number; height?: number }) => Object.assign(api, event)),
   };
+  return { id, header: { hidden: false }, api };
 }
+type MockGroup = ReturnType<typeof mockGroup>;
 
-function makeMockApi(options: { activePanel?: unknown } = {}) {
-  const maximized = mockEvent<[{ group: DockviewGroupPanel }]>();
-  const added = mockEvent<[DockviewGroupPanel]>();
-  const removeGroupDispose = vi.fn();
-  const removed = mockEvent<[]>(removeGroupDispose);
-  const groups: Array<ReturnType<typeof mockGroup>> = [];
+// `panels` is the api's panel list (empty unless given).
+function makeMockApi(options: { activePanel?: unknown; panels?: unknown[] } = {}) {
+  const maximized = mockEvent<[{ group: MockGroup }]>();
+  const added = mockEvent<[MockGroup]>();
+  const removed = mockEvent<[]>();
+  const groups: MockGroup[] = [];
   const api = {
     groups,
     hasMaximizedGroup: vi.fn(() => false),
     exitMaximizedGroup: vi.fn(),
     maximizeGroup: vi.fn(),
     activePanel: options.activePanel,
-    panels: [] as unknown[],
+    panels: options.panels ?? [],
     onDidMaximizedGroupChange: maximized.on,
     onDidAddGroup: added.on,
     onDidRemoveGroup: removed.on,
@@ -175,11 +168,14 @@ function makeMockApi(options: { activePanel?: unknown } = {}) {
       return group;
     },
     fireRemoveGroup: () => removed.fire(),
-    removeGroupDispose,
-    fireMaximizedGroupChange: (group: { header: { hidden: boolean } }) =>
-      maximized.fire({ group: group as unknown as DockviewGroupPanel }),
-    fireAddGroup: (group: { header: { hidden: boolean } }) =>
-      added.fire(group as unknown as DockviewGroupPanel),
+    // Each event's subscription disposers, one per subscription.
+    disposes: {
+      maximized: maximized.disposers,
+      added: added.disposers,
+      removed: removed.disposers,
+    },
+    fireMaximizedGroupChange: (group: MockGroup) => maximized.fire({ group }),
+    fireAddGroup: added.fire,
   };
 }
 
@@ -338,9 +334,7 @@ describe("useLayoutPresentation", () => {
     // window width at all — only its own value changing can flip the
     // resolved tier.
     it("does not subscribe to width-boundary queries when layoutMode is an explicit override", () => {
-      const matchMediaSpy = vi.fn((query: string) => new FakeMediaQueryList(query, false));
-      vi.stubGlobal("matchMedia", matchMediaSpy);
-      const { api } = makeMockApi();
+      const { api } = setupAt("desktop");
 
       const { setLayoutTier } = renderPresentation(api, { layoutMode: "tablet" });
 
@@ -348,7 +342,7 @@ describe("useLayoutPresentation", () => {
       // resolveLayoutTier itself never calls matchMedia for a non-"auto"
       // mode (lib/layoutTier.ts), so no subscription — and therefore no
       // addEventListener call — should exist to remove either.
-      expect(matchMediaSpy).not.toHaveBeenCalled();
+      expect(window.matchMedia).not.toHaveBeenCalled();
     });
 
     it("re-resolves the tier when the layoutMode override itself changes, without any width change", () => {
@@ -521,10 +515,7 @@ describe("useLayoutPresentation", () => {
       setLayoutTier.mockClear();
 
       media.setTier("tablet");
-      media.phone.dispatchEvent(new Event("change"));
-      media.desktop.dispatchEvent(new Event("change"));
-      media.railsHalves.dispatchEvent(new Event("change"));
-      media.desktopNarrow.dispatchEvent(new Event("change"));
+      for (const mql of Object.values(media.boundary)) mql.dispatchEvent(new Event("change"));
 
       expect(setLayoutTier).not.toHaveBeenCalled();
     });
@@ -537,22 +528,13 @@ describe("useLayoutPresentation", () => {
     // here too: a group that somehow gets maximized (e.g. a direct
     // dockviewApi.maximizeGroup() call elsewhere) still doesn't have its
     // header hidden on tablet.
-    for (const [title, tier, startsHidden, hidden] of [
-      ["hides a group's header on onDidMaximizedGroupChange while phone", "phone", false, true],
-      [
-        "un-hides a group's header on onDidMaximizedGroupChange while desktop",
-        "desktop",
-        true,
-        false,
-      ],
-      [
-        "un-hides a group's header on onDidMaximizedGroupChange while tablet",
-        "tablet",
-        true,
-        false,
-      ],
-    ] as const) {
-      it(title, () => {
+    it.each([
+      ["hides", "phone", false, true],
+      ["un-hides", "desktop", true, false],
+      ["un-hides", "tablet", true, false],
+    ] as const)(
+      "%s a group's header on onDidMaximizedGroupChange while %s",
+      (_verb, tier, startsHidden, hidden) => {
         const { api, addGroup, fireMaximizedGroupChange } = setupAt(tier);
         const group = addGroup();
         group.header.hidden = startsHidden;
@@ -561,8 +543,8 @@ describe("useLayoutPresentation", () => {
         fireMaximizedGroupChange(group);
 
         expect(group.header.hidden).toBe(hidden);
-      });
-    }
+      },
+    );
 
     // Dockview exits the maximize when a group is removed, which on the phone
     // left the whole grid on screen after the open pane closed.
@@ -575,10 +557,11 @@ describe("useLayoutPresentation", () => {
 
       // The mock grid on `width` with session-2 as the panel dockview made
       // active, the hook mounted, and the mount's own maximize forgotten.
-      function mountWithNextActive(width: StubWidth) {
+      // `listed` also puts it in the api's panel list.
+      function mountWithNextActive(width: StubWidth, listed = false) {
         stubBreakpointMedia(width);
         const next = tiledPanel("session-2");
-        const mock = makeMockApi({ activePanel: next });
+        const mock = makeMockApi({ activePanel: next, panels: listed ? [next] : [] });
         const { unmount } = renderPresentation(mock.api);
         vi.mocked(mock.api.maximizeGroup).mockClear();
         return { ...mock, next, unmount };
@@ -587,16 +570,8 @@ describe("useLayoutPresentation", () => {
       // Real dockview, so the premise is pinned too: it does drop the
       // maximize when a group is removed (three groups, as two leave one).
       it("keeps one pane on screen in a real three-pane grid when the open one closes", async () => {
-        stubBreakpointMedia("phone");
         // Dockview asks about the pointer too; the stub knows only the widths.
-        const widths = window.matchMedia;
-        vi.stubGlobal("matchMedia", (query: string) => {
-          try {
-            return widths(query);
-          } catch {
-            return new FakeMediaQueryList(query, false);
-          }
-        });
+        stubBreakpointMedia("phone", true);
         const container = document.createElement("div");
         document.body.appendChild(container);
         const component = new DockviewComponent(container, {
@@ -632,12 +607,7 @@ describe("useLayoutPresentation", () => {
       });
 
       it("maximizes the pane dockview made active, on the phone", async () => {
-        stubBreakpointMedia("phone");
-        const next = tiledPanel("session-2");
-        const { api, fireRemoveGroup } = makeMockApi({ activePanel: next });
-        (api as unknown as { panels: unknown[] }).panels = [next];
-        renderPresentation(api);
-        (api.maximizeGroup as ReturnType<typeof vi.fn>).mockClear();
+        const { api, fireRemoveGroup, next } = mountWithNextActive("phone", true);
 
         fireRemoveGroup();
         // Deferred: dockview has not picked its next active panel yet.
@@ -667,14 +637,15 @@ describe("useLayoutPresentation", () => {
       });
 
       it("does nothing once unmounted, and drops its listener", async () => {
-        const { api, fireRemoveGroup, removeGroupDispose, unmount } = mountWithNextActive("phone");
+        const { api, fireRemoveGroup, disposes, unmount } = mountWithNextActive("phone");
 
         fireRemoveGroup();
         unmount();
         await Promise.resolve();
 
         expect(api.maximizeGroup).not.toHaveBeenCalled();
-        expect(removeGroupDispose).toHaveBeenCalled();
+        expect(disposes.removed).not.toHaveLength(0);
+        for (const dispose of disposes.removed) expect(dispose).toHaveBeenCalled();
       });
 
       it("logs, rather than throws, when dockview refuses the maximize", async () => {
@@ -699,31 +670,19 @@ describe("useLayoutPresentation", () => {
     // branch), and hiding a floating group's header removes its only drag
     // handle and close button, so this path needs the same isTiledGroup
     // check applyLayoutPresentation uses.
-    for (const [title, tier, location, hidden] of [
-      ["hides a newly added group's header via onDidAddGroup while phone", "phone", "grid", true],
-      [
-        "leaves a newly added group's header visible via onDidAddGroup while tablet",
-        "tablet",
-        "grid",
-        false,
-      ],
-      [
-        "leaves a newly added floating group's header visible via onDidAddGroup while phone",
-        "phone",
-        "floating",
-        false,
-      ],
-    ] as const) {
-      it(title, () => {
-        const { api, addGroup, fireAddGroup } = setupAt(tier);
-        const group = addGroup(location);
+    it.each([
+      ["hides a newly added group's header", "phone", "grid", true],
+      ["leaves a newly added group's header visible", "tablet", "grid", false],
+      ["leaves a newly added floating group's header visible", "phone", "floating", false],
+    ] as const)("%s via onDidAddGroup while %s", (_what, tier, location, hidden) => {
+      const { api, addGroup, fireAddGroup } = setupAt(tier);
+      const group = addGroup(location);
 
-        renderPresentation(api);
-        fireAddGroup(group);
+      renderPresentation(api);
+      fireAddGroup(group);
 
-        expect(group.header.hidden).toBe(hidden);
-      });
-    }
+      expect(group.header.hidden).toBe(hidden);
+    });
 
     it("does not subscribe to group events when dockviewApi is null", () => {
       stubBreakpointMedia("desktop");
@@ -732,19 +691,17 @@ describe("useLayoutPresentation", () => {
     });
 
     it("disposes both group-event subscriptions on unmount", () => {
-      const { api } = setupAt("desktop");
+      const { api, disposes } = setupAt("desktop");
 
       const { unmount } = renderPresentation(api);
-      const maximizedDisposable = vi.mocked(api.onDidMaximizedGroupChange).mock.results[0]
-        .value as { dispose: ReturnType<typeof vi.fn> };
-      const addedDisposable = vi.mocked(api.onDidAddGroup).mock.results[0].value as {
-        dispose: ReturnType<typeof vi.fn>;
-      };
 
       unmount();
 
-      expect(maximizedDisposable.dispose).toHaveBeenCalledTimes(1);
-      expect(addedDisposable.dispose).toHaveBeenCalledTimes(1);
+      // Every subscription is disposed, not just the latest one.
+      for (const subscriptions of [disposes.maximized, disposes.added]) {
+        expect(subscriptions).not.toHaveLength(0);
+        for (const dispose of subscriptions) expect(dispose).toHaveBeenCalledTimes(1);
+      }
     });
 
     it("re-subscribes group events when dockviewApi changes identity", () => {

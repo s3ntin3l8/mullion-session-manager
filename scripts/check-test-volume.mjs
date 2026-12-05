@@ -145,15 +145,74 @@
 //     change an unbounded ceiling, which would be a way to smuggle new tests
 //     past the guard by adding a one-line production file.
 //
+// TEST HELPERS ARE TEST CODE (#3825)
+//
+// A shared harness that is not itself a `.test.` file — `test/helpers/*.ts`,
+// `frontend/src/test/dockMonitorHarness.tsx` — used to be measured as
+// PRODUCTION code (the frontend's) or not at all (the backend's). So code
+// moved out of a suite into a harness left the family it was written for,
+// and the guard could not tell a harness that really is shared from
+// single-use code parked there to bring a number down. The decision (#3825):
+// a helper is test code, charged to the families of the suites that use it.
+//
+//   - WHAT IS A HELPER. Every non-test source file under the backend's
+//     `test/` tree and under `frontend/src/test/`, and any other non-test
+//     file that imports `vitest`, `@vitest/*` or `@testing-library/*` —
+//     production code never does, so such a file is test code wherever it
+//     lives (`frontend/src/github/prDetailTestKit.ts`). So is any non-test
+//     file that IMPORTS a helper, to a fixed point, so a harness cannot pass
+//     as production by reaching the framework through another file. A
+//     helper is never a production family.
+//   - WHO USES IT. A suite uses a helper it imports (statically, by
+//     re-export, or by dynamic `import()`), one it names by path in a string
+//     literal (a fixture it compiles, a fake it spawns), and every helper
+//     those helpers use in turn. A family uses the union of what its suites
+//     use, counted once however many of them import it.
+//   - HOW MUCH IT IS CHARGED. A helper's code lines are SPLIT EVENLY between
+//     the families that use it, and each family's share is rounded to whole
+//     lines. Charging the full helper to every family was the first choice,
+//     because then moving code into a helper could never lower a family's
+//     ratio — but measured against this tree it made some sixty families that are
+//     well under the limit on their own suites into new violations, almost
+//     all by a share of `frontend/src/test/fixtures.ts` or
+//     `test/helpers/app.ts`, which hundreds of suites import. A rule that
+//     reports a third of the tree's small modules as out of balance stops
+//     meaning anything. The split's weakness, stated plainly: a family's
+//     share falls when ANOTHER family starts using the same helper, so code
+//     moved into a helper many families already use is diluted. It still
+//     counts — moving it can no longer make it vanish, which is what #3825
+//     was about — and a single-use harness is charged in full to its one
+//     family. The reference ratio applies TODAY's split to the reference
+//     commit's sizes, so a change that only moves the split is judged
+//     against the same split.
+//   - WHAT IS NOT CHARGED. A helper only the test runner loads (the
+//     `setupFiles`/`globalSetup` of the two vitest configs, listed in
+//     `RUNNER_LOADED_HELPERS`, and what they import) or only unattributed
+//     suites use is reported as unattributed. A helper NOTHING uses is
+//     reported in a warning, not dropped: it is dead test code, or a
+//     reference this guard cannot follow.
+//
+// A recorded entry keeps the two parts apart: `testCode` is its suites and
+// `helperCode` its helper share, and its ratio is their sum over `prodCode`.
+// An entry with no `helperCode` was recorded before #3825, as suites only.
+//
 // THE LIMITS, STATED PLAINLY
 //
-// Not every test file belongs to a module. Test helpers, fixtures, the
-// end-to-end suite and the integration suite cover the system rather than one
-// module, and a few frontend test files are named after a FEATURE
-// (`Settings.devices.test.tsx`) rather than after the module they cover
-// (`DevicesSection.tsx`). Those files are reported as unattributed, so the
+// Not every test file belongs to a module. The end-to-end suite and the
+// integration suite cover the system rather than one module, and a few
+// frontend test files are named after a FEATURE (`Settings.devices.test.tsx`)
+// rather than after the module they cover (`DevicesSection.tsx`). Those
+// files, and the helpers only they load, are reported as unattributed, so the
 // number is visible — but they are not policed, because there is no module to
 // measure them against.
+//
+// A suite's NAME is what pairs it, so renaming a suite moves its code to
+// another family, and can retire a recorded entry. That is the sanctioned way
+// to correct a suite named after the wrong module (#3825 moved
+// `BrowserHandoff.test.tsx`, which drives BrowserShell's whole handoff flow, to
+// `BrowserShell.handoff.test.tsx`), and like any baseline change it is a
+// review decision: a rename that retires an entry has to say which module
+// the suite really covers.
 //
 // Usage:
 //   node scripts/check-test-volume.mjs [root] [--baseline <path>] [--update]
@@ -210,7 +269,8 @@ const DEFAULT_LIMIT = 4;
  * These are the directories that exist on both sides. `test/e2e/`,
  * `test/integration/`, `test/helpers/`, `test/fixtures/` and `test/types/`
  * are deliberately absent: they cover the system rather than one module, so
- * their files are unattributed.
+ * a SUITE there is unattributed. The helpers in them are charged to the
+ * families of the suites that use them (#3825).
  */
 const MIRRORED_AREAS = [
   "cli",
@@ -332,13 +392,135 @@ function continuesStem(ancestor, descendant) {
 }
 
 /**
+ * The test helpers that no suite imports, because the test runner loads them
+ * itself: the `setupFiles` and `globalSetup` of `vitest.config.ts` and
+ * `frontend/vitest.config.ts`. They run for EVERY suite, so they belong to no
+ * one family; they are reported as unattributed rather than as orphans. A
+ * setup file added to a config and not to this list shows up in the orphan
+ * warning, which is how this list stays honest.
+ */
+const RUNNER_LOADED_HELPERS = new Set([
+  "test/setup.ts",
+  "test/global-setup.ts",
+  "test/helpers/default-host-protocol.ts",
+  "frontend/src/testSetup.ts",
+]);
+
+/**
+ * Does this file's source import a test framework? Production code never
+ * does, so a non-test file that does is test code wherever it lives.
+ */
+const TEST_FRAMEWORK_IMPORT = /from\s*["'](?:vitest|@vitest\/[^"']*|@testing-library\/[^"']*)["']/;
+
+/**
+ * Is this non-test file a TEST HELPER — test code that is not itself a suite?
+ *
+ *   - anything under the backend's `test/` tree (`test/helpers/`,
+ *     `test/hooks/helpers/`, `test/fixtures/*.ts`, a fixture beside its
+ *     suite): nothing under `test/` is production code;
+ *   - anything under `frontend/src/test/`, the frontend's harness directory;
+ *   - anywhere else, a file that imports `vitest`, `@vitest/*` or
+ *     `@testing-library/*` (`frontend/src/github/prDetailTestKit.ts`). That is
+ *     what stops a harness from passing as production code by living outside
+ *     the harness directory.
+ *
+ * @param {string} relPath
+ * @param {string} text  the file's source
+ * @returns {boolean}
+ */
+function isHelperFile(relPath, text) {
+  if (isTestFile(relPath)) return false;
+  if (relPath.startsWith("test/") || relPath.startsWith("frontend/src/test/")) return true;
+  return TEST_FRAMEWORK_IMPORT.test(text);
+}
+
+/**
+ * The helpers a file may load, as lists of candidate repo-relative paths:
+ *
+ *   - its relative imports: static imports and re-exports, side-effect
+ *     imports, and dynamic `import()`. Bare specifiers (packages) are
+ *     dropped, because a helper is always reached by a relative path;
+ *   - its PATH REFERENCES: a string literal naming a source file by a
+ *     relative path (`path.resolve(here, "./fake-idb-companion.mjs")`) or by
+ *     its repo-relative path (`"test/fixtures/route-op-types.ts"`). That is
+ *     how a suite loads a fixture it compiles or a fake it spawns, and that
+ *     fixture is test code it owns just as much as an import is.
+ *
+ * @param {string} file  the referring file, repo-relative
+ * @param {string} text  its source
+ * @returns {string[][]}
+ */
+function referencedPathsOf(file, text) {
+  const found = importedPathsOf(file, text);
+  for (const match of text.matchAll(/["'](\.{1,2}\/[^"'\s]+\.(?:[cm]?[jt]sx?))["']/g)) {
+    found.push(candidatePathsFor(file, match[1]));
+  }
+  for (const match of text.matchAll(
+    /["']((?:test|frontend\/src)\/[^"'\s]+\.(?:[cm]?[jt]sx?))["']/g,
+  )) {
+    found.push([match[1]]);
+  }
+  return found;
+}
+
+/**
+ * The files a file IMPORTS by a relative specifier — static imports and
+ * re-exports, side-effect imports and dynamic `import()` — as lists of
+ * candidate repo-relative paths. Unlike `referencedPathsOf` it ignores path
+ * strings, so a tool that merely names a test file (this guard names the
+ * setup files) does not import it.
+ *
+ * @param {string} file  the importing file, repo-relative
+ * @param {string} text  its source
+ * @returns {string[][]}
+ */
+function importedPathsOf(file, text) {
+  const found = [];
+  for (const pattern of [
+    /\b(?:import|export)\s[^;]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["']/g,
+    /\bimport\s*["'](\.{1,2}\/[^"']+)["']/g,
+    /\bimport\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g,
+  ]) {
+    for (const match of text.matchAll(pattern)) found.push(candidatePathsFor(file, match[1]));
+  }
+  return found;
+}
+
+/**
+ * The repo-relative files a relative specifier may name. The tree is ESM with
+ * Node16 resolution, so `./x.js` names `x.ts` or `x.tsx` as often as `x.js`.
+ *
+ * @param {string} importer  the importing file, repo-relative
+ * @param {string} specifier
+ * @returns {string[]}
+ */
+function candidatePathsFor(importer, specifier) {
+  const target = path.posix.normalize(path.posix.join(dirOf(importer), specifier));
+  const candidates = [target];
+  const ext = path.posix.extname(target);
+  if (ext === ".js" || ext === ".jsx") {
+    const base = target.slice(0, -ext.length);
+    candidates.push(`${base}.ts`, `${base}.tsx`);
+  } else if (ext === ".mjs") {
+    candidates.push(`${target.slice(0, -4)}.mts`);
+  } else if (ext === "") {
+    for (const suffix of [".ts", ".tsx", ".js", ".mjs", "/index.ts", "/index.tsx", "/index.js"]) {
+      candidates.push(`${target}${suffix}`);
+    }
+  }
+  return candidates;
+}
+
+/**
  * @typedef {object} Family
- * @property {string} dir                the production directory the family lives in
- * @property {string} stem               the family's stem
- * @property {Map<string, number>} prod  production files -> code lines
- * @property {Map<string, number>} test  test files -> code lines
- * @property {number} prodCode           summed production code lines
- * @property {number} testCode           summed test code lines
+ * @property {string} dir                  the production directory the family lives in
+ * @property {string} stem                 the family's stem
+ * @property {Map<string, number>} prod    production files -> code lines
+ * @property {Map<string, number>} test    test files -> code lines
+ * @property {Map<string, number>} helpers test helpers its suites import -> code lines
+ * @property {number} prodCode             summed production code lines
+ * @property {number} testCode             summed test code lines (suites only)
+ * @property {number} helperCode           summed code lines of the helpers it is charged
  */
 
 /**
@@ -378,16 +560,85 @@ function productionAreaOf(relPath) {
  * Build every module family in the tree.
  *
  * @param {ReturnType<typeof countSourceFiles>} counts
- * @returns {{families: Map<string, Family>, unattributed: {path: string, code: number}[]}}
+ * @param {string} treeRoot  the repository root, to read sources from
+ * @returns {{
+ *   families: Map<string, Family>,
+ *   unattributed: {path: string, code: number}[],
+ *   helpers: Map<string, number>,
+ *   importers: Map<string, number>,
+ *   orphans: string[],
+ * }}
  */
-function buildFamilies(counts) {
+function buildFamilies(counts, treeRoot) {
   /** @type {Map<string, Map<string, {path: string, code: number}[]>>} */
   const productionByDir = new Map();
   /** @type {Map<string, string>} */
   const familyStem = new Map();
 
+  /** @type {Map<string, string>} */
+  const sources = new Map();
+  const sourceOf = (/** @type {string} */ relPath) => {
+    let text = sources.get(relPath);
+    if (text === undefined) {
+      try {
+        text = readFileSync(path.join(treeRoot, relPath), "utf8");
+      } catch {
+        text = "";
+      }
+      sources.set(relPath, text);
+    }
+    return text;
+  };
+
+  /** @type {Map<string, number>} */
+  const helpers = new Map();
   for (const c of counts) {
     if (isTestFile(c.path)) continue;
+    if (!/^(src\/|frontend\/src\/|scripts\/|test\/)/.test(c.path)) continue;
+    if (isHelperFile(c.path, sourceOf(c.path))) helpers.set(c.path, c.code);
+  }
+  // A file that IMPORTS a helper is a helper too, to a fixed point: production
+  // code never imports test code, so a harness cannot pass as production by
+  // reaching the test framework through another file.
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const c of counts) {
+      if (helpers.has(c.path) || isTestFile(c.path)) continue;
+      if (!/^(src\/|frontend\/src\/|scripts\/)/.test(c.path)) continue;
+      const imports = importedPathsOf(c.path, sourceOf(c.path));
+      if (imports.some((candidates) => candidates.some((candidate) => helpers.has(candidate)))) {
+        helpers.set(c.path, c.code);
+        grew = true;
+      }
+    }
+  }
+
+  /**
+   * Every helper a file reaches, directly or through other helpers.
+   *
+   * @param {string} start
+   * @returns {Set<string>}
+   */
+  const helpersReachedFrom = (start) => {
+    /** @type {Set<string>} */
+    const reached = new Set();
+    const pending = [start];
+    while (pending.length > 0) {
+      const file = /** @type {string} */ (pending.pop());
+      for (const candidates of referencedPathsOf(file, sourceOf(file))) {
+        const hit = candidates.find((candidate) => helpers.has(candidate));
+        if (hit && !reached.has(hit)) {
+          reached.add(hit);
+          pending.push(hit);
+        }
+      }
+    }
+    return reached;
+  };
+
+  for (const c of counts) {
+    if (isTestFile(c.path)) continue;
+    if (helpers.has(c.path)) continue;
     if (!/^(src\/|frontend\/src\/|scripts\/)/.test(c.path)) continue;
     const dir = dirOf(c.path);
     const stem = stemOf(c.path);
@@ -421,7 +672,16 @@ function buildFamilies(counts) {
       const key = `${dir}/${root}`;
       let family = families.get(key);
       if (!family) {
-        family = { dir, stem: root, prod: new Map(), test: new Map(), prodCode: 0, testCode: 0 };
+        family = {
+          dir,
+          stem: root,
+          prod: new Map(),
+          test: new Map(),
+          helpers: new Map(),
+          prodCode: 0,
+          testCode: 0,
+          helperCode: 0,
+        };
         families.set(key, family);
       }
       for (const file of files) {
@@ -467,7 +727,108 @@ function buildFamilies(counts) {
     family.testCode += c.code;
   }
 
-  return { families, unattributed };
+  // A helper is charged to every family whose suites reach it, directly or
+  // through other helpers — once per family, however many of that family's
+  // suites import it.
+  /** @type {Set<string>} */
+  const reachedBySuite = new Set();
+  /** @type {Set<string>} */
+  const charged = new Set();
+  /** @type {Map<string, Family>} */
+  const familyOfTest = new Map();
+  for (const family of families.values()) {
+    for (const file of family.test.keys()) familyOfTest.set(file, family);
+  }
+  for (const c of counts) {
+    if (!isTestFile(c.path)) continue;
+    const family = familyOfTest.get(c.path);
+    for (const helper of helpersReachedFrom(c.path)) {
+      reachedBySuite.add(helper);
+      if (!family || family.helpers.has(helper)) continue;
+      const code = /** @type {number} */ (helpers.get(helper));
+      family.helpers.set(helper, code);
+      charged.add(helper);
+    }
+  }
+
+  // A helper charged to no family is still test code, so it is reported:
+  // as unattributed when only unattributed suites (or the runner) load it,
+  // and as an ORPHAN when nothing does — dead test code, or an import this
+  // guard cannot follow, and either way something a human should look at.
+  /** @type {string[]} */
+  const orphans = [];
+  for (const [helper, code] of helpers) {
+    if (charged.has(helper)) continue;
+    unattributed.push({ path: helper, code });
+    if (!reachedBySuite.has(helper) && !isRunnerLoaded(helper, helpersReachedFrom)) {
+      orphans.push(helper);
+    }
+  }
+
+  // Then SPLIT each helper evenly between the families charged with it, and
+  // round each family's total to whole lines so a recorded entry reproduces
+  // exactly. See "TEST HELPERS" in the header for why it is a split.
+  /** @type {Map<string, number>} */
+  const importers = new Map();
+  for (const family of families.values()) {
+    for (const helper of family.helpers.keys()) {
+      importers.set(helper, (importers.get(helper) ?? 0) + 1);
+    }
+  }
+  for (const family of families.values()) {
+    family.helperCode = helperShareOf(family, importers, (helper) => family.helpers.get(helper));
+  }
+
+  return { families, unattributed, helpers, importers, orphans };
+}
+
+/**
+ * A family's share of the helpers it is charged: each helper's code divided
+ * by the number of families charged with it, summed and rounded to whole
+ * lines.
+ *
+ * @param {Family} family
+ * @param {Map<string, number>} importers  helper -> families charged with it
+ * @param {(helper: string) => number | null | undefined} codeOf  the helper's size, or null when it is absent
+ * @returns {number}
+ */
+function helperShareOf(family, importers, codeOf) {
+  let share = 0;
+  for (const helper of family.helpers.keys()) {
+    share += (codeOf(helper) ?? 0) / (importers.get(helper) ?? 1);
+  }
+  return Math.round(share);
+}
+
+/**
+ * Is this helper loaded by the test runner itself — a setup file, a helper a
+ * setup file imports, or an ambient declaration file?
+ *
+ * @param {string} helper
+ * @param {(start: string) => Set<string>} helpersReachedFrom
+ * @returns {boolean}
+ */
+function isRunnerLoaded(helper, helpersReachedFrom) {
+  if (helper.endsWith(".d.ts")) return true;
+  if (RUNNER_LOADED_HELPERS.has(helper)) return true;
+  for (const setup of RUNNER_LOADED_HELPERS) {
+    if (helpersReachedFrom(setup).has(helper)) return true;
+  }
+  return false;
+}
+
+/**
+ * A family's test code, for a message: its suites, plus its helper share
+ * when it has one.
+ *
+ * @param {Family} family
+ * @returns {string}
+ */
+function describeTestCode(family) {
+  const total = family.testCode + family.helperCode;
+  return family.helperCode > 0
+    ? `${total} test code lines, ${family.helperCode} of them a share of shared helpers,`
+    : `${total} test code lines`;
 }
 
 /**
@@ -634,6 +995,12 @@ function ratioAtReference(root, reference, family, prodFloor) {
     const atReference = codeLinesAtReference(root, reference, file);
     test += atReference === null ? 0 : atReference;
   }
+  // Its helper share counts like its suites, split by TODAY's importers (so
+  // a change that only moves the split is judged against the same split),
+  // and a helper that did not exist at the reference counts as zero there.
+  test += helperShareOf(family, helperImporters, (helper) =>
+    codeLinesAtReference(root, reference, helper),
+  );
   return ratioOf(test, prod, prodFloor);
 }
 
@@ -642,7 +1009,8 @@ function ratioAtReference(root, reference, family, prodFloor) {
  * @property {string} dir
  * @property {string} stem
  * @property {number} prodCode
- * @property {number} testCode
+ * @property {number} testCode    the family's suites
+ * @property {number} helperCode  its share of the test helpers its suites import (#3825)
  * @property {string} note
  */
 
@@ -681,6 +1049,7 @@ function readBaseline(file) {
       stem: String(entry.stem ?? ""),
       prodCode: Number(entry.prodCode ?? 0),
       testCode: Number(entry.testCode ?? 0),
+      helperCode: Number(entry.helperCode ?? 0),
       note: String(entry.note ?? ""),
     });
   }
@@ -692,7 +1061,13 @@ function readBaseline(file) {
 }
 
 const counts = countSourceFiles(options.root, AUDIT_ROOTS);
-const { families, unattributed } = buildFamilies(counts);
+const {
+  families,
+  unattributed,
+  helpers,
+  importers: helperImporters,
+  orphans,
+} = buildFamilies(counts, options.root);
 const baseline = readBaseline(options.baseline);
 const reference = resolveReferenceCommit(options.root);
 
@@ -733,7 +1108,10 @@ function degradationReason(reference, root) {
 const measured = [];
 for (const family of families.values()) {
   if (family.testCode === 0) continue;
-  measured.push({ family, ratio: ratioOf(family.testCode, family.prodCode, baseline.prodFloor) });
+  measured.push({
+    family,
+    ratio: ratioOf(family.testCode + family.helperCode, family.prodCode, baseline.prodFloor),
+  });
 }
 measured.sort((a, b) => b.ratio - a.ratio);
 
@@ -748,6 +1126,7 @@ if (options.update) {
       stem: family.stem,
       prodCode: family.prodCode,
       testCode: family.testCode,
+      helperCode: family.helperCode,
       note: existing?.note ?? "",
     });
   }
@@ -763,7 +1142,9 @@ if (options.update) {
       "and read the diff — and note that `--update` writes a NEW entry with an " +
       "empty note, which the check then rejects: `--update` can record that a " +
       "family is out of balance, but only a human can say why it is allowed, so " +
-      "fill the note in before the check will pass.",
+      "fill the note in before the check will pass. An entry's ratio is " +
+      "(testCode + helperCode) / prodCode: testCode is the family's suites, " +
+      "helperCode its share of the shared test helpers they use (#3825).",
     limit: baseline.limit,
     prodFloor: baseline.prodFloor,
     families: next,
@@ -795,6 +1176,18 @@ if (degradation !== null) {
   process.exit(0);
 }
 
+// A helper nothing loads is reported, not dropped: it is test code the
+// guard cannot charge to anyone. One warning for all of them, because each
+// warning is a CI annotation.
+if (orphans.length > 0) {
+  warn(
+    `${orphans.length} test helper(s) are imported by no test suite, so their ` +
+      `code is charged to no family: ${orphans.sort().join(", ")}. Delete ` +
+      "them if they are dead, or import them by a relative path the guard " +
+      "can follow.",
+  );
+}
+
 /** @type {{path: string, reason: string, detail: string}[]} */
 const failures = [];
 /** @type {{path: string, ceiling: number, ratio: number}[]} */
@@ -812,12 +1205,12 @@ for (const { family, ratio } of measured) {
         reason: "new violation",
         detail:
           `${ratio.toFixed(2)}× the limit of ${baseline.limit}× ` +
-          `(${family.testCode} test code lines against ${family.prodCode} production)`,
+          `(${describeTestCode(family)} against ${family.prodCode} production)`,
       });
     }
     continue;
   }
-  const recorded = ratioOf(entry.testCode, entry.prodCode, baseline.prodFloor);
+  const recorded = ratioOf(entry.testCode + entry.helperCode, entry.prodCode, baseline.prodFloor);
   const atReference = ratioAtReference(options.root, reference, family, baseline.prodFloor);
   const ceiling = Math.max(recorded, atReference ?? 0);
   if (ratio > ceiling + 1e-9) {
@@ -826,7 +1219,7 @@ for (const { family, ratio } of measured) {
       reason: "got worse",
       detail:
         `${ratio.toFixed(2)}× against a ceiling of ${ceiling.toFixed(2)}× ` +
-        `(${family.testCode} test code lines against ${family.prodCode} production)`,
+        `(${describeTestCode(family)} against ${family.prodCode} production)`,
     });
     continue;
   }
@@ -867,9 +1260,16 @@ for (const [key, entry] of listed) {
   });
 }
 
-const totalTest = counts.filter((c) => isTestFile(c.path)).reduce((sum, c) => sum + c.code, 0);
+const totalTest = counts
+  .filter((c) => isTestFile(c.path) || helpers.has(c.path))
+  .reduce((sum, c) => sum + c.code, 0);
 const totalProd = counts
-  .filter((c) => !isTestFile(c.path) && /^(src\/|frontend\/src\/|scripts\/)/.test(c.path))
+  .filter(
+    (c) =>
+      !isTestFile(c.path) &&
+      !helpers.has(c.path) &&
+      /^(src\/|frontend\/src\/|scripts\/)/.test(c.path),
+  )
   .reduce((sum, c) => sum + c.code, 0);
 const unattributedCode = unattributed.reduce((sum, u) => sum + u.code, 0);
 
@@ -899,7 +1299,7 @@ console.log("");
 console.log("The most out-of-balance families:");
 for (const { family, ratio } of measured.slice(0, 10)) {
   console.log(
-    `  ${ratio.toFixed(2).padStart(6)}×  ${String(family.testCode).padStart(6)} test / ` +
+    `  ${ratio.toFixed(2).padStart(6)}×  ${String(family.testCode + family.helperCode).padStart(6)} test / ` +
       `${String(family.prodCode).padStart(6)} prod  ${family.dir}/${family.stem}`,
   );
 }
@@ -909,8 +1309,13 @@ console.log(
     `(${(totalTest / Math.max(totalProd, 1)).toFixed(2)}×).`,
 );
 console.log(
-  `Unattributed test code (helpers, fixtures, end-to-end and integration ` +
-    `suites, and test files named\nafter a feature rather than a module): ` +
+  `Test helpers: ${helpers.size} files, ${[...helpers.values()].reduce((a, b) => a + b, 0)} ` +
+    `code lines, each split evenly between the families whose suites import it.`,
+);
+console.log(
+  `Unattributed test code (helpers only setup files or unattributed suites load, ` +
+    `fixtures, end-to-end\nand integration suites, and test files named after a ` +
+    `feature rather than a module): ` +
     `${unattributedCode} lines in ${unattributed.length} files — reported, not policed.`,
 );
 if (shrinkable.length > 0) {

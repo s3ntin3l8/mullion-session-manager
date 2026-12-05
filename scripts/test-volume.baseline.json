@@ -1,5 +1,5 @@
 {
-  "$comment": "The test-volume baseline — issue #3730. Every module family whose test code outgrows its production code is listed here with the numbers it was recorded at and a note saying why it is still allowed. The guard (scripts/check-test-volume.mjs) fails on a family that is NOT listed and is over the limit, on a listed family whose ratio rose, and on a listed family whose ratio has fallen to or below the limit — the baseline only turns DOWN. Regenerate with `node scripts/check-test-volume.mjs --update` and read the diff — and note that `--update` writes a NEW entry with an empty note, which the check then rejects: `--update` can record that a family is out of balance, but only a human can say why it is allowed, so fill the note in before the check will pass.",
+  "$comment": "The test-volume baseline — issue #3730. Every module family whose test code outgrows its production code is listed here with the numbers it was recorded at and a note saying why it is still allowed. The guard (scripts/check-test-volume.mjs) fails on a family that is NOT listed and is over the limit, on a listed family whose ratio rose, and on a listed family whose ratio has fallen to or below the limit — the baseline only turns DOWN. Regenerate with `node scripts/check-test-volume.mjs --update` and read the diff — and note that `--update` writes a NEW entry with an empty note, which the check then rejects: `--update` can record that a family is out of balance, but only a human can say why it is allowed, so fill the note in before the check will pass. An entry's ratio is (testCode + helperCode) / prodCode: testCode is the family's suites, helperCode its share of the shared test helpers they use (#3825).",
   "limit": 4,
   "prodFloor": 100,
   "families": [
@@ -8,63 +8,112 @@
       "stem": "browser",
       "prodCode": 625,
       "testCode": 4954,
-      "note": "#3705 split `test/routes/browser-automation.test.ts` (1,341 code lines) into `browser-automation.test.ts` and the `-features`, `-download` and `-frame` suites, with the Playwright fakes moved to test/helpers/browser-automation-fakes.ts; the family's other suites are the browser routes' own, and #3734 tracks bringing it back into balance."
+      "helperCode": 340,
+      "note": "#3705 split `test/routes/browser-automation.test.ts` (1,341 code lines) into `browser-automation.test.ts` and the `-features`, `-download` and `-frame` suites, with the Playwright fakes moved to test/helpers/browser-automation-fakes.ts; the family's other suites are the browser routes' own, and #3734 tracks bringing it back into balance. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use is 340 lines, which takes it from 7.93x on its suites alone to 8.47x. Re-recorded for that, not for any new test."
     },
     {
       "dir": "frontend/src/dock",
       "stem": "DockMonitor",
       "prodCode": 385,
       "testCode": 3088,
-      "note": "#3699 split `frontend/src/dock/DockMonitor.test.tsx` (2,875 code lines) into DockMonitor.test/.docker/.worktree/.a11y (the `.branchPicker` suite folded into `.worktree`), with the shared fake backend moved out of the family to `frontend/src/test/dockMonitorHarness.tsx` (~75 code lines) and the per-file imports, mocks and wrappers it needs coming back in, so the family's test code only fell from 3,096 to 3,088; #3734 tracks bringing the family itself back into balance."
+      "helperCode": 85,
+      "note": "#3699 split `frontend/src/dock/DockMonitor.test.tsx` (2,875 code lines) into DockMonitor.test/.docker/.worktree/.a11y (the `.branchPicker` suite folded into `.worktree`), with the shared fake backend moved out of the family to `frontend/src/test/dockMonitorHarness.tsx` (~75 code lines) and the per-file imports, mocks and wrappers it needs coming back in, so the family's test code only fell from 3,096 to 3,088; #3734 tracks bringing the family itself back into balance. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use is 85 lines, which takes it from 8.02x on its suites alone to 8.24x. Re-recorded for that, not for any new test."
     },
     {
       "dir": "src/services",
       "stem": "task-reconciler",
-      "prodCode": 2742,
+      "prodCode": 2743,
       "testCode": 14868,
-      "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3734's dedup pass (shared openApp/setTask/mockSessionInfo helpers, harness factories in place of hand-rolled preambles, tables, and two moves to task-auto-rebase and task-late-findings) brought it to 14,868 against 2,742 — 5.42×, measured after rebasing onto main's own later changes to the module and suite — without dropping a test or an assertion; what is left is mostly distinct per-test scenario setup, and #3734 still tracks the rest."
-    },
-    {
-      "dir": "frontend/src/hooks",
-      "stem": "useLayoutPresentation",
-      "prodCode": 120,
-      "testCode": 524,
-      "note": "#3734 deduplicated the suite's setup (one matchMedia table, shared mount/render helpers, the per-tier header cases as tables) from 701 to 524 test code lines against a 120-line hook (5.84x -> 4.37x) without dropping a case or an assertion. #3734 tracks the rest."
+      "helperCode": 112,
+      "note": "the audit's F2 headline: the suite went from 8,069 code lines in one file to 18,541 across 40 while the module shrank from 2,909 to 2,572 — 2.77× to 7.21×. #3734's dedup pass (shared openApp/setTask/mockSessionInfo helpers, harness factories in place of hand-rolled preambles, tables, and two moves to task-auto-rebase and task-late-findings) brought it to 14,868 against 2,742 — 5.42×, measured after rebasing onto main's own later changes to the module and suite — without dropping a test or an assertion; what is left is mostly distinct per-test scenario setup, and #3734 still tracks the rest. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use is 112 lines, which takes it from 5.42x on its suites alone to 5.46x. Re-recorded for that, not for any new test."
     },
     {
       "dir": "src/routes",
       "stem": "previews",
       "prodCode": 218,
       "testCode": 1021,
-      "note": "1021 test code lines across 3 suites against a 218-line route module (1250 before #3734's first pass deduplicated them); #3734 tracks bringing this family back into balance."
-    },
-    {
-      "dir": "frontend/src",
-      "stem": "BrowserHandoff",
-      "prodCode": 28,
-      "testCode": 435,
-      "note": "The suite drives the whole ⇄ flow (BrowserShell, hooks/useBrowserHandoff, lib/browserHandoff) through the grid's pane, against the 28-line button it is named after (floored to 100). #3734 deduplicated it from 564 to 435 test code lines (5.64x -> 4.35x) without dropping a case or an assertion: the pane harness it shared with BrowserPaneHost.test.tsx is one helper in test/browserHostHarness.tsx, and the pure previewResetPatch case moved to lib/browserHandoff.test.ts. #3734 tracks the rest."
+      "helperCode": 175,
+      "note": "1021 test code lines across 3 suites against a 218-line route module (1250 before #3734's first pass deduplicated them); #3734 tracks bringing this family back into balance. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use is 175 lines, which takes it from 4.68x on its suites alone to 5.49x. Re-recorded for that, not for any new test."
     },
     {
       "dir": "src/plugins",
       "stem": "hooks",
       "prodCode": 519,
       "testCode": 2447,
-      "note": "#3704 split `test/plugins/hooks.test.ts` (1,566 code lines) into hooks.test.ts, hooks-gates and hooks-session-start, with the shared real-socket fixture in `test/helpers/hooks-socket.ts`; all the same family, so the split moved code between files, not out of the family (the ratio fell only by the setup the suites now share). The family's suites are the hook socket's own protocol, gate, session-start, delivery and agent-host paths."
+      "helperCode": 109,
+      "note": "#3704 split `test/plugins/hooks.test.ts` (1,566 code lines) into hooks.test.ts, hooks-gates and hooks-session-start, with the shared real-socket fixture in `test/helpers/hooks-socket.ts`; all the same family, so the split moved code between files, not out of the family (the ratio fell only by the setup the suites now share). The family's suites are the hook socket's own protocol, gate, session-start, delivery and agent-host paths. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use is 109 lines, which takes it from 4.71x on its suites alone to 4.92x. Re-recorded for that, not for any new test."
     },
     {
       "dir": "src/routes",
       "stem": "webhooks",
       "prodCode": 443,
       "testCode": 1977,
-      "note": "#3705 split `test/routes/webhooks.test.ts` (1,807 code lines) into `webhooks.test.ts` and the `webhooks-task-ingest`, `-merge-signal` and `-dependency-claiming` suites, with the shared harness in test/helpers/webhooks-routes.ts; the move shrank the family slightly but does not bring it under the limit, so #3734 tracks the rest."
+      "helperCode": 89,
+      "note": "#3705 split `test/routes/webhooks.test.ts` (1,807 code lines) into `webhooks.test.ts` and the `webhooks-task-ingest`, `-merge-signal` and `-dependency-claiming` suites, with the shared harness in test/helpers/webhooks-routes.ts; the move shrank the family slightly but does not bring it under the limit, so #3734 tracks the rest. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use is 89 lines, which takes it from 4.46x on its suites alone to 4.66x. Re-recorded for that, not for any new test."
     },
     {
       "dir": "src/routes",
       "stem": "projects",
       "prodCode": 1403,
       "testCode": 5839,
-      "note": "#3690 split the module into projects-*.ts (same family) and #3701 split `test/routes/projects.test.ts` to follow it (one suite per route module, the CRUD module's tests across projects.test.ts, projects-update and projects-webhooks/-duplicate-prevention; all the same family, so the ratio did not move); #3705 split `test/routes/projects-docker.test.ts` (1,221 code lines) into it and projects-docker-actions.test.ts with the harness in test/helpers/projects-docker-harness.ts, and moved the createKeyedLock unit tests to test/routes/project-docker.test.ts, the module they test (6168 -> 6013; 5839 once #3835 shortened the projects-docker suites). #3734 tracks the rest."
+      "helperCode": 310,
+      "note": "#3690 split the module into projects-*.ts (same family) and #3701 split `test/routes/projects.test.ts` to follow it (one suite per route module, the CRUD module's tests across projects.test.ts, projects-update and projects-webhooks/-duplicate-prevention; all the same family, so the ratio did not move); #3705 split `test/routes/projects-docker.test.ts` (1,221 code lines) into it and projects-docker-actions.test.ts with the harness in test/helpers/projects-docker-harness.ts, and moved the createKeyedLock unit tests to test/routes/project-docker.test.ts, the module they test (6168 -> 6013; 5839 once #3835 shortened the projects-docker suites). #3734 tracks the rest. #3825 counts shared test helpers as test code: this family’s share of the helpers its suites use is 310 lines, which takes it from 4.16x on its suites alone to 4.38x. Re-recorded for that, not for any new test."
+    },
+    {
+      "dir": "src/services",
+      "stem": "task-in-progress-grace",
+      "prodCode": 114,
+      "testCode": 441,
+      "helperCode": 104,
+      "note": "#3825 counts shared test helpers as test code. On its suites alone this family is 3.87x, within the limit; its share of the helpers those suites use (104 lines) takes it to 4.78x. Recorded as that decision’s consequence, not for any new test; #3734 tracks bringing it down."
+    },
+    {
+      "dir": "frontend/src",
+      "stem": "TerminalPane",
+      "prodCode": 1023,
+      "testCode": 4050,
+      "helperCode": 225,
+      "note": "#3825 counts shared test helpers as test code. On its suites alone this family is 3.96x, within the limit; its share of the helpers those suites use (225 lines) takes it to 4.18x. Recorded as that decision’s consequence, not for any new test; #3734 tracks bringing it down."
+    },
+    {
+      "dir": "src/routes",
+      "stem": "tasks",
+      "prodCode": 1192,
+      "testCode": 4606,
+      "helperCode": 316,
+      "note": "#3825 counts shared test helpers as test code. On its suites alone this family is 3.86x, within the limit; its share of the helpers those suites use (316 lines) takes it to 4.13x. Recorded as that decision’s consequence, not for any new test; #3734 tracks bringing it down."
+    },
+    {
+      "dir": "src/services",
+      "stem": "claude-usage-limit",
+      "prodCode": 118,
+      "testCode": 379,
+      "helperCode": 107,
+      "note": "#3825 counts shared test helpers as test code. On its suites alone this family is 3.21x, within the limit; its share of the helpers those suites use (107 lines) takes it to 4.12x. Recorded as that decision’s consequence, not for any new test; #3734 tracks bringing it down."
+    },
+    {
+      "dir": "src/mcp",
+      "stem": "server",
+      "prodCode": 211,
+      "testCode": 780,
+      "helperCode": 82,
+      "note": "#3825 counts shared test helpers as test code. On its suites alone this family is 3.70x, within the limit; its share of the helpers those suites use (82 lines) takes it to 4.09x. Recorded as that decision’s consequence, not for any new test; #3734 tracks bringing it down."
+    },
+    {
+      "dir": "src/routes",
+      "stem": "hosts",
+      "prodCode": 530,
+      "testCode": 2115,
+      "helperCode": 27,
+      "note": "#3825 counts shared test helpers as test code. On its suites alone this family is 3.99x, within the limit; its share of the helpers those suites use (27 lines) takes it to 4.04x. Recorded as that decision’s consequence, not for any new test; #3734 tracks bringing it down."
+    },
+    {
+      "dir": "src/routes",
+      "stem": "events",
+      "prodCode": 167,
+      "testCode": 668,
+      "helperCode": 4,
+      "note": "#3825 counts shared test helpers as test code. On its suites alone this family is 4.00x, within the limit; its share of the helpers those suites use (4 lines) takes it to 4.02x. Recorded as that decision’s consequence, not for any new test; #3734 tracks bringing it down."
     }
   ]
 }

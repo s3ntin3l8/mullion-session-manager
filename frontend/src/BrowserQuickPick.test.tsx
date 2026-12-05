@@ -27,7 +27,7 @@ import { resetStore } from "./test/resetStore.js";
 
 // #3003 — the Browser pane's quick pick: its list (three groups, in the
 // owner's order), and what a pick opens in each mode, through the grid pane.
-// The engines are stand-ins, as in BrowserHandoff.test.tsx: the preview
+// The engines are stand-ins, as in BrowserShell.handoff.test.tsx: the preview
 // reports its params, the agent's browser the navigation it was asked for.
 let coarse = false;
 vi.mock("./lib/layoutTier.js", async (importOriginal) => ({
