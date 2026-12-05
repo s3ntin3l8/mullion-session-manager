@@ -61,6 +61,7 @@ vi.mock("../../src/services/remote-host-client.js", () => ({
 const {
   resolveHostGitStatus,
   resolveHostBaseRef,
+  resolveHostWorktreeTipState,
   pushHostBranch,
   resolveHostFileDiff,
   commitHostWipChanges,
@@ -204,6 +205,29 @@ describe("host-git.ts", () => {
 
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.reason).toBe("unreachable");
+    });
+  });
+
+  describe("resolveHostWorktreeTipState (#2135)", () => {
+    const tip = {
+      headSha: "a",
+      branchSha: "a",
+      operationInProgress: false,
+      baseRef: "origin/main",
+      filesChanged: 0,
+    };
+
+    it("remote: proxies to the tip-state route; a 404 is 'unsupported'", async () => {
+      const worktreeTipState = vi.fn().mockResolvedValue(tip);
+      mockGetRemoteHostClient.mockReturnValue({ git: { worktreeTipState } });
+      expect(await resolveHostWorktreeTipState(fakeApp, "remote-host-1", "/wt", "b")).toEqual({
+        ok: true,
+        value: tip,
+      });
+      expect(worktreeTipState).toHaveBeenCalledWith("/wt", "b");
+      worktreeTipState.mockRejectedValue(new HostRequestError("remote-host-1", 404, ""));
+      const old = await resolveHostWorktreeTipState(fakeApp, "remote-host-1", "/wt", "b");
+      expect(old).toMatchObject({ ok: false, reason: "unsupported" });
     });
   });
 

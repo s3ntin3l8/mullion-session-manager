@@ -1,6 +1,7 @@
 import type { CloneResult } from "./git-clone.js";
 import type { GitBranchOpResult } from "./git-branch-ops.js";
 import type { BranchHeadComparison } from "./git-diff.js";
+import type { WorktreeTipState } from "./worktree-tip-state.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "./git-doctor.js";
 import type { GitDiffStats } from "./git-diff.js";
@@ -596,6 +597,20 @@ export function createGitClient({ request }: GitClientDeps) {
     compareBranchToCommit(cwd: string, branch: string, sha: string): Promise<BranchHeadComparison> {
       return request(
         `/internal/git-compare-branch${q(cwd)}&branch=${encodeURIComponent(branch)}&sha=${encodeURIComponent(sha)}`,
+        undefined,
+        GIT_COMPARE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Issue #2135 — mirrors /internal/git-worktree/tip-state (worktree-tip-state.ts's
+     * readWorktreeTipState). An agent that predates it answers 404. `base`
+     * is optional and unsent by the primary today (resolveHostWorktreeTipState
+     * diffs against the agent's own default base, as the local rule does);
+     * the route refuses a position such as `HEAD` or `@{0}` for it. */
+    worktreeTipState(cwd: string, branch: string, base?: string): Promise<WorktreeTipState> {
+      const baseParam = base === undefined ? "" : `&base=${encodeURIComponent(base)}`;
+      return request(
+        `/internal/git-worktree/tip-state${q(cwd)}&branch=${encodeURIComponent(branch)}${baseParam}`,
         undefined,
         GIT_COMPARE_REQUEST_TIMEOUT_MS,
       );

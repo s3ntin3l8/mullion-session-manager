@@ -20,6 +20,7 @@ import type { GitBranchInfo } from "../shared/types.js";
 import { pushBranch } from "./git-push.js";
 import type { PushResult, ComparedPush } from "./git-push.js";
 import type { BranchHeadComparison } from "./git-diff.js";
+import type { WorktreeTipState } from "./worktree-tip-state.js";
 import { parseGitRemote, parseRemoteUrl, type GitHubRepoRef } from "./git-remote.js";
 import { cloneCheckout, type CloneResult } from "./git-clone.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -280,6 +281,23 @@ export function compareHostBranchToCommit(
   sha: string,
 ): Promise<HostGitResult<BranchHeadComparison>> {
   return viaGit(app, hostId, (client) => client.git.compareBranchToCommit(cwd, branch, sha));
+}
+
+/**
+ * HEAD, `branch`'s tip, a stopped rebase/merge and the files changed against
+ * the agent's own default base (no fetch) for a worktree on a REMOTE host
+ * (issue #2135), via `/internal/git-worktree/tip-state`. Remote hosts only:
+ * `branchHasNothingToMerge` keeps the local rule inline, so there is a single
+ * local reading to maintain. An agent that predates the route is
+ * `unsupported`, distinct from `unreachable`.
+ */
+export function resolveHostWorktreeTipState(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  branch: string,
+): Promise<HostGitResult<WorktreeTipState>> {
+  return viaGit(app, hostId, (client) => client.git.worktreeTipState(cwd, branch));
 }
 
 /**

@@ -27,6 +27,9 @@ import {
   syncWorktree,
 } from "../services/git-worktree.js";
 import { deleteBranch } from "../services/git-branch-delete.js";
+import { isPlainBranchName } from "../services/git-refs.js";
+import { isRefName } from "../services/git-branch-ops.js";
+import { readWorktreeTipState } from "../services/worktree-tip-state.js";
 import { allocatePreviewPort } from "../services/preview-port.js";
 import {
   runGenerationTurnInScratchWorktree,
@@ -298,6 +301,35 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       return { dirs: listTaskWorktreeDirs(resolvedCwd) };
+    },
+  );
+
+  // Issue #2135 — the agent-side counterpart of resolveHostWorktreeTipState
+  // (host-git.ts): HEAD, a branch's tip, a stopped rebase/merge and the files
+  // changed against a base, so a remote-hosted task's "superseded" check has
+  // the same evidence as a local one. `branch` and `base` are single ref
+  // names (no option-shaped or revision syntax); `base` is optional and
+  // defaults to the repo's own default base, read without a fetch. The
+  // primary never sends `base` today (it diffs against the agent's own
+  // default, as the local rule does); the param exists for parity with
+  // readWorktreeTipState and is validated as strictly as any ref name.
+  app.get<{ Querystring: { cwd?: string; branch?: string; base?: string } }>(
+    "/internal/git-worktree/tip-state",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, branch, base } = request.query;
+      if (!cwd || !branch || !isPlainBranchName(branch)) {
+        return reply.badRequest("cwd and a branch name are required");
+      }
+      // isRefName, not isPlainBranchName: a position (`HEAD`, `@`, `@{0}`)
+      // as the base diffs the worktree against itself and reads as zero
+      // files changed, the very answer that ends a task as superseded.
+      if (base !== undefined && !isRefName(base)) {
+        return reply.badRequest("base must be a ref name");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return await readWorktreeTipState(resolvedCwd, branch, base);
     },
   );
 
