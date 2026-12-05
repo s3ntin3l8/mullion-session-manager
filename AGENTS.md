@@ -198,7 +198,9 @@ How this repo applies the conventions above — facts and commands, not rules.
   recorded at; a family that crosses the limit and is not recorded fails.
   Splitting a module is not a way around it: a split moves code between files
   without moving it between families, so the ratio it is judged by does not
-  move either.
+  move either. Neither is moving code into a shared test helper
+  (`test/helpers/`, `frontend/src/test/`): a helper is test code, split evenly
+  between the families whose suites use it (#3825).
 - **Two distinct worktree concepts** — don't conflate them: `.mullion-worktrees/`
   is a product feature (`src/services/git-worktree.ts`, end-user session
   isolation, managed by the backend); `.wt/` is _your own_ developer

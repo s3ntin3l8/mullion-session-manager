@@ -43,6 +43,7 @@ type BaselineEntry = {
   stem: string;
   prodCode: number;
   testCode: number;
+  helperCode?: number;
   note: string;
 };
 
@@ -68,6 +69,16 @@ describe("check-test-volume.mjs", () => {
     const full = path.join(root, relPath);
     fs.mkdirSync(path.dirname(full), { recursive: true });
     fs.writeFileSync(full, "const value = 1;\n".repeat(lines));
+  }
+
+  /** Write a file: the given header lines, then `lines` more CODE lines. */
+  function writeFile(relPath: string, header: string[], lines: number): void {
+    const full = path.join(root, relPath);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(
+      full,
+      header.map((line) => `${line}\n`).join("") + "const value = 1;\n".repeat(lines),
+    );
   }
 
   /** Write the fixture's baseline. */
@@ -383,6 +394,154 @@ describe("check-test-volume.mjs", () => {
       expect(written.families).toHaveLength(0);
     });
   });
+
+  // #3825: a shared test helper is test code, charged to the families whose
+  // suites use it — split evenly between them — and never a production
+  // family of its own.
+  describe("test helpers", () => {
+    it("charges a frontend harness to the family of the suite that imports it", async () => {
+      writeCodeLines("frontend/src/Widget.tsx", 100);
+      writeFile(
+        "frontend/src/Widget.test.tsx",
+        ['import { mount } from "./test/harness.js";'],
+        299,
+      );
+      writeCodeLines("frontend/src/test/harness.tsx", 200);
+      writeBaseline([]);
+
+      const result = await runCheck();
+      // 300 suite lines alone would be 3×; with the 200-line harness it is
+      // 5×, a new violation, and the harness is no production family.
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("frontend/src/Widget — new violation: 5.00×");
+      expect(result.stderr).toContain("200 of them a share of shared helpers");
+      expect(result.stdout + result.stderr).not.toContain("frontend/src/test/harness");
+    });
+
+    it("charges a backend helper, and the helpers it imports, to the suite's family", async () => {
+      writeCodeLines("src/services/widget.ts", 100);
+      writeFile("test/services/widget.test.ts", ['import { app } from "../helpers/app.js";'], 199);
+      writeFile("test/helpers/app.ts", ['export * from "./db";'], 49);
+      writeCodeLines("test/helpers/db.ts", 50);
+      writeBaseline([]);
+
+      const result = await runCheck();
+      // 200 + 50 + 50 = 300 test lines against 100.
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("300 test /");
+      expect(result.stdout).toContain("src/services/widget");
+    });
+
+    it("charges a helper once per family, however many of its suites import it", async () => {
+      writeCodeLines("src/services/widget.ts", 100);
+      writeFile("test/services/widget.test.ts", ['import { h } from "../helpers/h.js";'], 99);
+      writeFile("test/services/widget-more.test.ts", ['import { h } from "../helpers/h.js";'], 99);
+      writeCodeLines("test/helpers/h.ts", 100);
+      writeBaseline([]);
+
+      const result = await runCheck();
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("300 test /");
+    });
+
+    it("splits a helper evenly between the families that use it", async () => {
+      for (const name of ["widget", "gadget"]) {
+        writeCodeLines(`src/services/${name}.ts`, 100);
+        writeFile(`test/services/${name}.test.ts`, ['import { h } from "../helpers/h.js";'], 299);
+      }
+      writeCodeLines("test/helpers/h.ts", 200);
+      writeBaseline([]);
+
+      const result = await runCheck();
+      // Each family is charged half of the 200 lines: 400 / 100 is 4×, at
+      // the limit. Charged in full, each would be 5× and fail.
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("400 test /    100 prod  src/services/widget");
+      expect(result.stdout).toContain("400 test /    100 prod  src/services/gadget");
+    });
+
+    it("charges a fixture a suite names by path, as well as one it imports", async () => {
+      writeCodeLines("src/services/widget.ts", 100);
+      writeFile(
+        "test/services/widget.test.ts",
+        [
+          'const fake = path.resolve(here, "./fake-widget.mjs");',
+          'const fixture = "test/fixtures/widget-types.ts";',
+        ],
+        98,
+      );
+      writeCodeLines("test/services/fake-widget.mjs", 100);
+      writeCodeLines("test/fixtures/widget-types.ts", 100);
+      writeBaseline([]);
+
+      const result = await runCheck();
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("300 test /");
+      expect(result.stderr).not.toContain("imported by no test suite");
+    });
+
+    it("treats a file that imports a test framework as a helper wherever it lives", async () => {
+      writeCodeLines("frontend/src/github/PrView.tsx", 100);
+      writeFile(
+        "frontend/src/github/PrView.test.tsx",
+        ['import { PR } from "./prTestKit.js";'],
+        99,
+      );
+      writeFile("frontend/src/github/prTestKit.ts", ['import { vi } from "vitest";'], 199);
+      writeBaseline([]);
+
+      const result = await runCheck();
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("300 test /    100 prod  frontend/src/github/PrView");
+      expect(result.stdout).not.toContain("frontend/src/github/prTestKit");
+    });
+
+    it("reports a helper nothing uses in one warning, and a setup file as unattributed", async () => {
+      writeCodeLines("src/services/widget.ts", 100);
+      writeCodeLines("test/services/widget.test.ts", 100);
+      writeCodeLines("test/helpers/dead.ts", 30);
+      writeCodeLines("test/helpers/also-dead.ts", 20);
+      writeCodeLines("test/setup.ts", 10);
+      writeBaseline([]);
+
+      const result = await runCheck();
+      expect(result.code).toBe(0);
+      expect(result.stderr).toContain(
+        "2 test helper(s) are imported by no test suite, so their code is charged to no family: " +
+          "test/helpers/also-dead.ts, test/helpers/dead.ts.",
+      );
+      expect(result.stderr).not.toContain("test/setup.ts");
+      expect(result.stdout).toContain("60 lines in 3 files");
+    });
+
+    it("measures a recorded entry by its suites plus its helper share", async () => {
+      writeCodeLines("src/services/widget.ts", 100);
+      writeFile("test/services/widget.test.ts", ['import { h } from "../helpers/h.js";'], 399);
+      writeCodeLines("test/helpers/h.ts", 100);
+      writeBaseline([
+        { dir: "src/services", stem: "widget", prodCode: 100, testCode: 400, helperCode: 100 },
+      ]);
+
+      expect((await runCheck()).code).toBe(0);
+
+      // Recorded as suites only, the same family got worse.
+      writeBaseline([{ dir: "src/services", stem: "widget", prodCode: 100, testCode: 400 }]);
+      const worse = await runCheck();
+      expect(worse.code).not.toBe(0);
+      expect(worse.stderr).toContain("got worse");
+    });
+
+    it("records the helper share apart from the suites under --update", async () => {
+      writeCodeLines("src/services/widget.ts", 100);
+      writeFile("test/services/widget.test.ts", ['import { h } from "../helpers/h.js";'], 399);
+      writeCodeLines("test/helpers/h.ts", 100);
+      writeBaseline([]);
+
+      await runCheck(["--update"]);
+      const written = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
+      expect(written.families[0]).toMatchObject({ testCode: 400, helperCode: 100 });
+    });
+  });
 });
 
 describe("check-test-volume.mjs: the reference commit", () => {
@@ -477,6 +636,28 @@ describe("check-test-volume.mjs: the reference commit", () => {
     const result = await runCheck();
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain("src/services/widget");
+  });
+
+  it("fails a family whose shared helper grew on this branch", async () => {
+    git(["init", "-q", "-b", "main"]);
+    write("src/services/widget.ts", 100);
+    fs.mkdirSync(path.join(repo, "test/services"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, "test/services/widget.test.ts"),
+      'import { h } from "../helpers/h.js";\n' + "const value = 1;\n".repeat(399),
+    );
+    write("test/helpers/h.ts", 100);
+    commit("base");
+
+    git(["checkout", "-q", "-b", "feature"]);
+    // Growing the harness grows the family: moving code into a helper does
+    // not move it out of the family that uses it (#3825).
+    write("test/helpers/h.ts", 200);
+    commit("grow the helper");
+
+    const result = await runCheck();
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("src/services/widget — got worse");
   });
 
   it("passes a family the DEFAULT BRANCH grew, when this branch did not", async () => {
