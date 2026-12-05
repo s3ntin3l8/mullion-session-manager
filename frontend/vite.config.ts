@@ -91,6 +91,13 @@ export default defineConfig(({ command, mode }) => {
           // font imports (main.tsx) were already outside the precache set
           // for the same "no offline claim being made" reason.
           runtimeCaching: [],
+          // vite 8.4 (rolldown 1.3) folds the shared chunks the entry
+          // already imports statically (panelUtils, icons, primitives, ...)
+          // into the entry chunk itself, so index-*.js went from ~1.75 MB to
+          // ~2.32 MB with the same total bytes loaded at startup. Workbox's
+          // 2 MiB default would then drop the entry from the precache and
+          // vite-plugin-pwa fails the build on that. 3 MiB keeps headroom.
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           // Issue #95 — imports public/push-sw.js's push/notificationclick/
           // pushsubscriptionchange handlers into the generated service
           // worker (Workbox's own generateSW option, emitted as a literal
