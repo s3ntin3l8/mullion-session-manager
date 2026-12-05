@@ -145,3 +145,27 @@ export function crossProjectChildCount(
 ): number {
   return crossProjectChildren(allSessions, parentId).length;
 }
+
+// The projects a workspace-scoped sidebar keeps in its tree only because a
+// coordinator open in this workspace has live children there. A child's
+// project is not tiled once its pane is closed and is not Dock-pinned (it is
+// only temporarily part of this work), yet its children are still this
+// workspace's work. `projectIds` is first-seen order, deduped; `sessionIds`
+// are those children, the only rows such a project lists. Same "live
+// cross-project child" basis as crossProjectChildren / the parent's badge.
+export function coordinatedProjects<
+  T extends Pick<Session, "id" | "parentSessionId" | "status" | "projectId">,
+>(
+  openSessionIds: readonly number[],
+  allSessions: T[],
+): { projectIds: number[]; sessionIds: Set<number> } {
+  const projectIds: number[] = [];
+  const sessionIds = new Set<number>();
+  for (const parentId of openSessionIds) {
+    for (const child of crossProjectChildren(allSessions, parentId)) {
+      sessionIds.add(child.id);
+      if (!projectIds.includes(child.projectId)) projectIds.push(child.projectId);
+    }
+  }
+  return { projectIds, sessionIds };
+}

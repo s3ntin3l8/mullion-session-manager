@@ -180,3 +180,61 @@ describe("Sidebar spawned-by marker, coordinator outside the virtualized window 
     expect(scrollTo).not.toHaveBeenCalled();
   });
 });
+
+// A coordinator open in this workspace keeps the project its live children
+// run in, even with their panes closed and the project pinned nowhere: that
+// project lists the children only, and drops back to "Other projects" once
+// they end or the coordinator's pane closes.
+describe.each([
+  ["below the virtualization threshold", 0],
+  ["above the virtualization threshold", 31],
+])("Sidebar keeps a docked coordinator's cross-project children, %s", (_label, fillerCount) => {
+  const base = fillerCount > 0 ? 870 : 850;
+  const coordinatorId = base * 10;
+  beforeEach(() => {
+    if (fillerCount > 0) stubVirtualizerLayout();
+    store.projects = [
+      makeProject({ id: base, name: "coord-proj" }),
+      makeProject({ id: base + 1, name: "worker-proj" }),
+      // Empty projects outside the workspace: the tree virtualizes on project
+      // count, and these stay in the collapsed "Other projects" section, so
+      // the rows under test are inside the mounted window.
+      ...Array.from({ length: fillerCount }, (_, i) =>
+        makeProject({ id: base + 2 + i, name: `filler-proj-${i}` }),
+      ),
+    ];
+    store.sessions = [
+      makeSession({ id: coordinatorId, projectId: base, command: "coordinator agent" }),
+      makeSession({
+        id: coordinatorId + 1,
+        projectId: base + 1,
+        command: "spawned worker",
+        parentSessionId: coordinatorId,
+      }),
+      makeSession({ id: coordinatorId + 2, projectId: base + 1, command: "unrelated worker" }),
+    ];
+  });
+
+  it("lists the child's project with only the child while the coordinator is open", () => {
+    renderSidebar({ workspaceProjectIds: [base], openSessionIds: [coordinatorId] });
+    // "Other projects" lists header rows only, so a session row at all means
+    // its project is in the tree.
+    expect(screen.getByText("spawned worker")).toBeInTheDocument();
+    expect(screen.queryByText("unrelated worker")).toBeNull();
+  });
+
+  it("drops the project once the coordinator's pane is closed", () => {
+    renderSidebar({ workspaceProjectIds: [base], openSessionIds: [] });
+    expect(screen.queryByText("spawned worker")).toBeNull();
+    expect(screen.getByRole("button", { name: /Other projects/ })).toBeInTheDocument();
+  });
+
+  it("drops the project once the child has ended", () => {
+    store.sessions = store.sessions.map((s) =>
+      s.id === coordinatorId + 1 ? { ...s, status: "exited" } : s,
+    );
+    renderSidebar({ workspaceProjectIds: [base], openSessionIds: [coordinatorId] });
+    expect(screen.queryByText("spawned worker")).toBeNull();
+    expect(screen.getByRole("button", { name: /Other projects/ })).toBeInTheDocument();
+  });
+});
