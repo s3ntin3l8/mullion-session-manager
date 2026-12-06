@@ -14,7 +14,7 @@ import type {
   QrPairingStatus,
   SimulatorCatalog,
 } from "./types.js";
-import type { CreateDeviceBody } from "../../../src/shared/types.js";
+import type { CreateDeviceBody, PhysicalIphone } from "../../../src/shared/types.js";
 export type { CreateDeviceBody } from "../../../src/shared/types.js";
 
 export const devicesApi = {
@@ -24,6 +24,9 @@ export const devicesApi = {
 
   // One entry per host that could hold a device, with the kinds it can run.
   listDeviceHosts: () => request<DeviceHostEntry[]>("/api/devices/hosts"),
+
+  listPhysicalIphones: (hostId: string) =>
+    request<PhysicalIphone[]>(`/api/devices/iphones?hostId=${encodeURIComponent(hostId)}`),
 
   listSimulators: (hostId?: string) =>
     request<IosSimulator[]>(

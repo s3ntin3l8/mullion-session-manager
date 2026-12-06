@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { listConnectedPhysicalIphones } from "../services/device-drivers/ios-physical-discovery.js";
 import { attachSocketToDevice } from "../services/device-attach.js";
 import { deviceQueryError, deviceStreamParams } from "../services/internal-streams.js";
 import { DEVICE_PAIR_RATE_LIMIT } from "./internal-rate-limits.js";
@@ -12,6 +13,7 @@ import {
 import { isValidDeviceAddress, isValidPairingSecret } from "../services/device-address.js";
 import {
   iosSimulatorAvailable,
+  iosPhysicalUnavailableReason,
   physicalDeviceEnabled,
   physicalDeviceUnavailableMessage,
   localDeviceSupport,
@@ -69,6 +71,16 @@ export function registerDeviceRoutes(app: FastifyInstance, rateLimit: { config: 
   app.get<{ Reply: DeviceKindsResponse }>("/internal/devices/kinds", rateLimit, () =>
     localDeviceSupport(app),
   );
+
+  app.get("/internal/devices/iphones", rateLimit, async (_request, reply) => {
+    const reason = await iosPhysicalUnavailableReason(app);
+    if (reason) return reply.badRequest(reason);
+    try {
+      return await listConnectedPhysicalIphones();
+    } catch (err) {
+      return replyFailedDependency(reply, err instanceof Error ? err.message : String(err), 502);
+    }
+  });
 
   app.get<{ Reply: SimulatorsResponse }>(
     "/internal/simulators",
@@ -135,7 +147,10 @@ export function registerDeviceRoutes(app: FastifyInstance, rateLimit: { config: 
       // An iOS device is gated by iOS availability here, never by the Android
       // emulator gate; without it the spec must not reach the Android manager.
       if (spec.platform === "ios") {
-        if (!(await iosSimulatorAvailable(app))) {
+        if (spec.kind === "physical") {
+          const reason = await iosPhysicalUnavailableReason(app);
+          if (reason) return reply.badRequest(reason);
+        } else if (!(await iosSimulatorAvailable(app))) {
           return reply.badRequest("iOS Simulator is not available on this host");
         }
         if (!spec.udid) return reply.badRequest("udid is required for an ios device");

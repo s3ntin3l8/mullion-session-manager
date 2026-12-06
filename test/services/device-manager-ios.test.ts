@@ -9,7 +9,11 @@ import {
   type DeviceManagerOptions,
   deviceCapabilities,
 } from "../../src/services/device-manager.js";
-import { IosDevice, createIdbIosEngine } from "../../src/services/ios-device.js";
+import {
+  IosDevice,
+  createIdbIosEngine,
+  createPhysicalIosEngine,
+} from "../../src/services/ios-device.js";
 import type { IosEngine, IosEngineFactory } from "../../src/services/ios-device.js";
 import { IdbCompanion } from "../../src/services/device-drivers/idb-companion.js";
 import {
@@ -17,6 +21,8 @@ import {
   type IdbCompanionHandle,
   type SimctlRunner,
 } from "../../src/services/device-drivers/ios-simulator.js";
+import { IosSyslog } from "../../src/services/device-drivers/ios-syslog.js";
+import { WdaRunner } from "../../src/services/device-drivers/wda-runner.js";
 import type { ScopeBackend } from "../../src/services/scope/types.js";
 
 // execFile is simctl's runner: a real `xcrun` must never fire from a test.
@@ -317,6 +323,38 @@ describe("DeviceManager iOS Simulator devices", () => {
       expect(stop).toHaveBeenCalledTimes(2);
     } finally {
       stop.mockRestore();
+    }
+  });
+  it("uses the physical engine without adb or idb and stops its runner and syslog", async () => {
+    const runnerStart = vi
+      .spyOn(WdaRunner.prototype, "start")
+      .mockResolvedValue("http://127.0.0.1:8100");
+    const runnerStop = vi.spyOn(WdaRunner.prototype, "stop").mockResolvedValue();
+    const syslogStart = vi.spyOn(IosSyslog.prototype, "start").mockImplementation(() => undefined);
+    const syslogStop = vi.spyOn(IosSyslog.prototype, "stop").mockImplementation(() => undefined);
+    try {
+      const iosPhysicalEngineFactory = createPhysicalIosEngine({
+        DEVICE_IOS_WDA_XCTESTRUN: "/opt/WDA.xctestrun",
+        DEVICE_IOS_PYMOBILEDEVICE3_PATH: "pymobiledevice3",
+      });
+      const { manager } = makeManager({
+        adbPath: "",
+        idbCompanionPath: undefined,
+        iosPhysicalEngineFactory,
+      });
+      const device = await manager.getOrCreate({ ...spawnOpts(), kind: "physical" });
+      expect(device.kind).toBe("physical");
+      expect(manager.getDriver(device.toInfo().id)?.supports("logcat")).toBe(true);
+      expect(runnerStart).toHaveBeenCalledWith(UDID);
+      expect(syslogStart).toHaveBeenCalledWith(UDID);
+      await manager.killAll();
+      expect(runnerStop).toHaveBeenCalledOnce();
+      expect(syslogStop).toHaveBeenCalledOnce();
+    } finally {
+      runnerStart.mockRestore();
+      runnerStop.mockRestore();
+      syslogStart.mockRestore();
+      syslogStop.mockRestore();
     }
   });
 });

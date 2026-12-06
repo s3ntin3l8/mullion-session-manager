@@ -10,6 +10,7 @@ import {
   isDevicePanelSupported,
 } from "../services/device-manager.js";
 import { DeviceDiscoveryService } from "../services/device-discovery.js";
+import { createPhysicalIosEngine } from "../services/ios-device.js";
 import { devices } from "../db/schema.js";
 import type { DeviceKind } from "../services/device-drivers/types.js";
 import { resolveSessionsDirs } from "./pty.js";
@@ -124,8 +125,8 @@ export const devicePlugin = fp(async (app: FastifyInstance) => {
     demo || (app.config.DEVICE_ENABLED && emulatorSupported && androidConfigured),
   );
   app.decorate("deviceEmulatorUnavailableMessage", emulatorUnavailableMessage);
-  // The Android device KINDS only: "ios-simulator" is a capability, not a kind,
-  // and is reported through the platforms list instead.
+  // This decoration feeds the Android gates. iOS kinds are reported separately
+  // by localDeviceSupport, after checking the host's runtime dependencies.
   app.decorate(
     "deviceKinds",
     demo
@@ -163,6 +164,9 @@ export const devicePlugin = fp(async (app: FastifyInstance) => {
     // configured sessions dir (not `sessionsDirs.current`, which may be a
     // sun_path fallback under /tmp) on the first stream start.
     resolveScrcpyServerPath: scrcpyServerResolver(app.config.SESSIONS_DIR),
+    iosPhysicalEngineFactory: app.config.DEVICE_IOS_WDA_XCTESTRUN.trim()
+      ? createPhysicalIosEngine(app.config)
+      : undefined,
     idbCompanionPath: app.config.DEVICE_IDB_COMPANION_PATH || undefined,
     videoMaxSize: app.config.DEVICE_VIDEO_MAX_SIZE,
     videoMaxFps: app.config.DEVICE_VIDEO_MAX_FPS,

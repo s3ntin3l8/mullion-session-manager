@@ -2,7 +2,12 @@ import type { FastifyInstance } from "fastify";
 import { access, constants as fsConstants, stat } from "node:fs/promises";
 import type { DeviceKind, DevicePlatform } from "./device-drivers/types.js";
 import type { DeviceUnavailable } from "../shared/types.js";
-import { ANDROID_NOT_CONFIGURED_MESSAGE, isDeviceKindSupported } from "./device-manager.js";
+import {
+  ANDROID_NOT_CONFIGURED_MESSAGE,
+  isDeviceKindSupported,
+  unsupportedKindMessage,
+} from "./device-manager.js";
+import { listUsbDevices } from "./device-drivers/usbmux.js";
 import { getCachedCapabilities } from "./host-capabilities.js";
 import { ANDROID_SDK_DETECTION_SKIPPED, androidSdkNotFoundReason } from "./android-sdk-detect.js";
 
@@ -91,6 +96,55 @@ export async function iosSimulatorAvailable(app: FastifyInstance): Promise<boole
   return (await iosSimulatorUnavailableReason(app)) === null;
 }
 
+export const IOS_WDA_UNSET_REASON =
+  "WebDriverAgent is not configured — set DEVICE_IOS_WDA_XCTESTRUN to its .xctestrun file.";
+export const IOS_PHYSICAL_VIDEO_UNAVAILABLE = "Live video is unavailable for physical iPhones.";
+const IOS_WDA_FILE_REASON = "DEVICE_IOS_WDA_XCTESTRUN must name an existing .xctestrun file.";
+const IOS_USBMUX_REASON = "Cannot reach usbmuxd on this host.";
+
+const USBMUX_PROBE_TTL_MS = 10_000;
+const usbmuxProbes = new WeakMap<object, { reachable: Promise<boolean>; expiresAt: number }>();
+
+/** Share one probe across concurrent requests. Discovery still reads the live USB list. */
+function usbmuxReachable(app: FastifyInstance): Promise<boolean> {
+  // Fastify's route plugins share the server even when their instances differ.
+  const key = app.server;
+  const cached = usbmuxProbes.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.reachable;
+  const probe = {
+    expiresAt: Infinity,
+    reachable: listUsbDevices()
+      .then(
+        () => true,
+        () => false,
+      )
+      .finally(() => {
+        probe.expiresAt = Date.now() + USBMUX_PROBE_TTL_MS;
+      }),
+  };
+  usbmuxProbes.set(key, probe);
+  return probe.reachable;
+}
+
+export async function iosPhysicalUnavailableReason(app: FastifyInstance): Promise<string | null> {
+  if (app.config.MULLION_DEMO) return "Physical iPhones are unavailable in the demo.";
+  if (!isDeviceKindSupported("ios-physical"))
+    return unsupportedKindMessage("ios-physical", process.platform);
+  if (!app.devicePanelEnabled) return app.devicePanelUnavailableMessage;
+  if (!app.config.DEVICE_IOS_ENABLED) {
+    return "Physical iPhone support is off — set DEVICE_IOS_ENABLED=true.";
+  }
+  if (!(await getCachedCapabilities(app)).includes("xcode")) return IOS_XCODE_REASON;
+  const xctestrun = app.config.DEVICE_IOS_WDA_XCTESTRUN.trim();
+  if (!xctestrun) return IOS_WDA_UNSET_REASON;
+  if (!(await stat(xctestrun).catch(() => undefined))?.isFile()) return IOS_WDA_FILE_REASON;
+  return (await usbmuxReachable(app)) ? null : IOS_USBMUX_REASON;
+}
+
+export async function iosPhysicalAvailable(app: FastifyInstance): Promise<boolean> {
+  return (await iosPhysicalUnavailableReason(app)) === null;
+}
+
 /** Why a host that pairs phones cannot run an emulator: the panel's one
  * emulator setting left unset. Names the setting, as the iOS reasons do. */
 export const ANDROID_EMULATOR_NOT_CONFIGURED_REASON =
@@ -151,12 +205,13 @@ export function androidUnavailableReason(app: FastifyInstance): AndroidUnavailab
 }
 
 /** The device platforms this host can run right now: Android when any Android
- * kind is available, iOS when the simulator is. Empty when the panel is off. */
+ * kind is available, iOS when either iOS kind is available. Empty when the panel is off. */
 export async function localDevicePlatforms(app: FastifyInstance): Promise<DevicePlatform[]> {
   if (!app.devicePanelEnabled) return [];
   const platforms: DevicePlatform[] = [];
   if (localDeviceKinds(app).length > 0) platforms.push("android");
-  if (await iosSimulatorAvailable(app)) platforms.push("ios");
+  if ((await iosSimulatorAvailable(app)) || (await iosPhysicalAvailable(app)))
+    platforms.push("ios");
   return platforms;
 }
 
@@ -171,13 +226,15 @@ export function withUnavailable(unavailable: DeviceUnavailable | undefined): {
 /** What this host can run, and why it does not offer a platform it could
  * (#3510): iOS on a macOS host, and Android anywhere
  * ({@link androidUnavailableReason}). One derivation feeds both `platforms` and
- * `unavailable`, so the iOS probe runs once per answer. No iOS reason is given
- * when iOS is available, nor on a platform that cannot run it at all — the
+ * `unavailable`, so each iOS kind is probed once per answer. No simulator
+ * reason is given when it is available or on a platform that cannot run iOS. The
  * platform is checked before the panel, so a Linux host with the panel off
  * reports no iOS reason — nor on the demo instance. */
 export interface LocalDeviceSupport {
   deviceKinds: DeviceKind[];
   platforms: DevicePlatform[];
+  /** Absent when the only iOS kind offered is the simulator. */
+  iosKinds?: DeviceKind[];
   unavailable?: DeviceUnavailable;
   /** This host can pair a phone by QR code (#3745): it pairs physical phones
    * and its mDNS scanner runs. Absent otherwise, and from an agent that
@@ -211,13 +268,18 @@ export async function localDeviceSupport(app: FastifyInstance): Promise<LocalDev
       }),
     };
   }
-  const reason = await iosSimulatorUnavailableReason(app);
+  const [reason, physical] = await Promise.all([
+    iosSimulatorUnavailableReason(app),
+    iosPhysicalAvailable(app),
+  ]);
   const platforms: DevicePlatform[] = [];
   if (deviceKinds.length > 0) platforms.push("android");
-  if (reason === null) platforms.push("ios");
+  if (reason === null || physical) platforms.push("ios");
+  const iosKinds: DeviceKind[] = reason === null ? ["emulator", "physical"] : ["physical"];
   return {
     deviceKinds,
     platforms,
+    ...(physical ? { iosKinds } : {}),
     ...withUnavailable({ ...(typeof reason === "string" ? { ios: reason } : {}), ...android }),
     ...(localQrPairingAvailable(app) ? { qrPairing: true as const } : {}),
   };

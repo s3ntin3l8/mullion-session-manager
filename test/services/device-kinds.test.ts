@@ -41,6 +41,7 @@ function fakeApp(overrides: Record<string, unknown> = {}, config: Record<string,
     config: {
       DEVICE_IOS_ENABLED: true,
       DEVICE_IDB_COMPANION_PATH: companion,
+      DEVICE_IOS_WDA_XCTESTRUN: "",
       DEVICE_EMULATOR_PATH: "/sdk/emulator/emulator",
       ...config,
     },

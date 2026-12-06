@@ -86,8 +86,19 @@ export interface DeviceHostEntry {
   status: "ok" | "unsupported" | "unreachable";
   deviceKinds: DeviceKind[];
   platforms: DevicePlatform[];
+  /** If absent, an advertised iOS platform supports simulators only. */
+  iosKinds?: DeviceKind[];
   /** Present only when the host reports a reason (see {@link DeviceUnavailable}). */
   unavailable?: DeviceUnavailable;
+}
+
+export interface PhysicalIphone {
+  udid: string;
+  name: string;
+  model: string;
+  osVersion: string;
+  /** devicectl's own word for it ("connected", "unavailable", ...). */
+  state: string;
 }
 
 export type IosSimulatorState = "Booted" | "Shutdown";
@@ -150,7 +161,7 @@ export interface CreateDeviceBody {
   hostId?: string;
   /** Which platform runs the device (#3202); defaults to "android". */
   platform?: DevicePlatform;
-  /** An iOS Simulator's UDID; only for `platform: "ios"`. */
+  /** An iOS device's UDID; only for `platform: "ios"`. */
   udid?: string;
 }
 

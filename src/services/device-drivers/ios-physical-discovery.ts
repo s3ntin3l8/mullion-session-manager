@@ -2,18 +2,9 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-
-// Lists the physical iPhones `xcrun devicectl` knows about. Nothing calls this
-// yet; the "enable physical iPhones" slice does.
-
-export interface PhysicalIphone {
-  udid: string;
-  name: string;
-  model: string;
-  osVersion: string;
-  /** devicectl's own word for it ("connected", "unavailable", ...). */
-  state: string;
-}
+import type { PhysicalIphone } from "../../shared/types.js";
+import { listUsbDevices } from "./usbmux.js";
+export type { PhysicalIphone } from "../../shared/types.js";
 
 /** Runs `xcrun <args>` and resolves on a zero exit; rejects otherwise. */
 export type XcrunRunner = (args: string[]) => Promise<void>;
@@ -104,4 +95,15 @@ export async function listPhysicalIphones(
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/** devicectl also lists remembered and network devices. Only USB phones can
+ * use the WebDriverAgent tunnel. */
+export async function listConnectedPhysicalIphones(): Promise<PhysicalIphone[]> {
+  const [phones, usbDevices] = await Promise.all([listPhysicalIphones(), listUsbDevices()]);
+  const usbUdids = new Map(usbDevices.map((device) => [device.udid.toLowerCase(), device.udid]));
+  return phones.flatMap((phone) => {
+    const udid = usbUdids.get(phone.udid.toLowerCase());
+    return udid ? [{ ...phone, udid }] : [];
+  });
 }

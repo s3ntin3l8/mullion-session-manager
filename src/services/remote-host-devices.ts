@@ -1,3 +1,5 @@
+import type { PhysicalIphone } from "../shared/types.js";
+import { isDeviceKind } from "./device-kinds.js";
 import type { WebSocket as NodeWebSocket } from "ws";
 import type { AgentChannelStreamKind } from "../shared/agent-channel.js";
 import { HostRequestError } from "./remote-host-errors.js";
@@ -37,6 +39,7 @@ import type { DeviceUnavailable } from "../shared/types.js";
 export interface HostDeviceSupport {
   deviceKinds: DeviceKind[];
   platforms: DevicePlatform[];
+  iosKinds?: DeviceKind[];
   /** Absent when the host reports no reason (or predates the field, #3510). */
   unavailable?: DeviceUnavailable;
   /** The host can pair a phone by QR code (#3745); absent when it cannot or
@@ -114,6 +117,9 @@ export function createDevicesClient({ request, openChannel }: DevicesClientDeps)
         return {
           deviceKinds: res.deviceKinds,
           platforms: res.platforms ?? (res.deviceKinds.length > 0 ? ["android"] : []),
+          ...(res.platforms?.includes("ios") && Array.isArray(res.iosKinds)
+            ? { iosKinds: res.iosKinds.filter(isDeviceKind) }
+            : {}),
           ...(unavailable ? { unavailable } : {}),
           ...(res.qrPairing === true ? { qrPairing: true as const } : {}),
         };
@@ -142,6 +148,10 @@ export function createDevicesClient({ request, openChannel }: DevicesClientDeps)
         jsonPost({ pairingAddress, pairingCode }),
         DEVICE_REQUEST_TIMEOUT_MS,
       );
+    },
+
+    physicalIphones(): Promise<PhysicalIphone[]> {
+      return request("/internal/devices/iphones", undefined, DEVICE_REQUEST_TIMEOUT_MS);
     },
 
     /** Available iOS simulators on this host, or null when the agent predates

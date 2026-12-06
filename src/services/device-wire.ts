@@ -26,7 +26,7 @@ export interface DeviceSpawnSpec {
    * predates the field only knows Android, and the primary sends it only for a
    * device that is not one (#3202). */
   platform?: DevicePlatform;
-  /** An iOS Simulator's UDID; only with `platform: "ios"`. */
+  /** An iOS device's UDID; only with `platform: "ios"`. */
   udid?: string | null;
   /** The ports of this host's OTHER active devices. The agent keeps no record
    * of them across a restart, so without this a fresh emulator could be
@@ -78,6 +78,8 @@ export interface DeviceKindsResponse {
   /** The device platforms this host can run right now. Absent from an agent that
    * predates iOS support, which is Android-only. */
   platforms?: DevicePlatform[];
+  /** If absent, an advertised iOS platform supports simulators only. */
+  iosKinds?: DeviceKind[];
   /** Why a platform this host could run is not offered (#3510). Absent when
    * there is none, and from an agent that predates it. */
   unavailable?: DeviceUnavailable;

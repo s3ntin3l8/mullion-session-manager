@@ -23,6 +23,7 @@ import { attachSocketToSession } from "./session-attach.js";
 import { attachLocalEventsSocket, attachCursorsAndSeenBroadcast } from "./session-events.js";
 import {
   isDeviceKind,
+  IOS_PHYSICAL_VIDEO_UNAVAILABLE,
   iosSimulatorAvailable,
   physicalDeviceEnabled,
   physicalDeviceUnavailableMessage,
@@ -355,6 +356,7 @@ export async function deviceQueryError(
     return "platform must be android or ios";
   }
   if (platform === "ios") {
+    if (kind === "physical") return IOS_PHYSICAL_VIDEO_UNAVAILABLE;
     if (!(await iosSimulatorAvailable(app))) {
       return "iOS Simulator is not available on this host";
     }

@@ -71,6 +71,16 @@ describe("WdaClient", () => {
     expect(calls).toEqual([{ method: "GET", url: "/screenshot", body: undefined }]);
   });
 
+  it("uses the current runner URL and reports when the tunnel is down", async () => {
+    let url: string | undefined;
+    const client = new WdaClient(() => url);
+    await expect(client.screenshot()).rejects.toMatchObject({ statusCode: 409 });
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    expect(Buffer.from(await client.screenshot())).toEqual(png);
+    url = undefined;
+    await expect(client.screenshot()).rejects.toMatchObject({ statusCode: 409 });
+  });
+
   it("windowSize GETs the session window size", async () => {
     expect(await client.windowSize()).toEqual({ width: 390, height: 844 });
     expect(calls.map((c) => [c.method, c.url])).toEqual([

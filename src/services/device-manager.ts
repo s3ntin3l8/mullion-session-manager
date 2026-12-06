@@ -81,7 +81,7 @@ import { sleepUnref } from "../shared/sleep.js";
  * Keyed per platform × kind so a further driver can add its own capability
  * without another special case: `ios-simulator` (macOS hosts, #1943) is one.
  */
-export type DeviceCapability = "physical" | "emulator" | "ios-simulator";
+export type DeviceCapability = "physical" | "emulator" | "ios-simulator" | "ios-physical";
 
 export const DEVICE_PLATFORM_CAPABILITIES: Readonly<
   Partial<Record<NodeJS.Platform, readonly DeviceCapability[]>>
@@ -90,7 +90,7 @@ export const DEVICE_PLATFORM_CAPABILITIES: Readonly<
   // "ios-simulator" is the platform half only: whether a given Mac can actually
   // run one is a runtime fact (the `xcode` placement capability, DEVICE_IOS_ENABLED
   // and an idb_companion), answered by iosSimulatorAvailable() in device-kinds.ts.
-  darwin: ["physical", "emulator", "ios-simulator"],
+  darwin: ["physical", "emulator", "ios-simulator", "ios-physical"],
 };
 
 /** The capabilities the device panel has on `platform` (empty when none). */
@@ -129,6 +129,7 @@ export function unsupportedKindMessage(
   // "only physical devices are" is only true where physical devices exist — on a
   // platform with no capability at all (win32) it would contradict the panel's own
   // "not supported" answer for a physical create.
+  if (kind === "ios-physical") return `Physical iPhones are not supported on ${platform}.`;
   if (kind === "ios-simulator") {
     return `iOS Simulator devices are not supported on ${platform}.`;
   }
@@ -275,6 +276,7 @@ export interface DeviceManagerOptions {
    * IosSimulatorDriver with an IdbCompanion; tests inject a fake so no real
    * simulator is involved. */
   iosEngineFactory?: IosEngineFactory;
+  iosPhysicalEngineFactory?: IosEngineFactory;
 }
 
 export interface DeviceSpawnOptions {
@@ -303,7 +305,7 @@ export interface DeviceSpawnOptions {
   port: number | null;
   /** Which engine runs the device; absent means "android". */
   platform?: DevicePlatform;
-  /** The iOS Simulator's UDID. Required for `platform: "ios"`, ignored otherwise. */
+  /** The iOS device's UDID. Required for `platform: "ios"`, ignored otherwise. */
   udid?: string | null;
 }
 
@@ -1402,7 +1404,7 @@ export class DeviceManager {
     if (!this.opts.enabled) {
       throw new Error("device panel is disabled (set DEVICE_ENABLED=true)");
     }
-    if (kind !== "ios-simulator" && !this.opts.adbPath) {
+    if ((kind === "physical" || kind === "emulator") && !this.opts.adbPath) {
       throw new Error(ANDROID_NOT_CONFIGURED_MESSAGE);
     }
   }
@@ -1504,29 +1506,36 @@ export class DeviceManager {
   }
 
   /**
-   * Get-or-create for an iOS Simulator (#1943). Same fire-and-forget shape as
-   * the Android branches: the simulator's boot continues in the background and
-   * the outcome is read from `get(id).toInfo()`. A simulator that is still
+   * Same fire-and-forget shape as Android: startup runs in the background
+   * and the outcome is read from `get(id).toInfo()`. A simulator that is still
    * Booted from before a Mullion or agent restart is reattached (the driver
    * boots only a Shutdown one) and gets a fresh companion; the driver, not this
    * method, tracks whether this process booted it.
    */
   private getOrCreateIos(opts: DeviceSpawnOptions): IosDevice {
-    this.assertEnabled("ios-simulator");
+    const physical = opts.kind === "physical";
+    this.assertEnabled(physical ? "ios-physical" : "ios-simulator");
     const udid = opts.udid;
-    if (!udid) throw new Error(`iOS device ${opts.id} has no simulator UDID`);
+    if (!udid)
+      throw new Error(
+        `iOS device ${opts.id} has no ${physical ? "physical device" : "simulator"} UDID`,
+      );
     const existing = this.iosDevices.get(opts.id);
     if (existing && existing.isAlive) return existing;
 
-    const factory =
-      this.opts.iosEngineFactory ??
-      (this.opts.idbCompanionPath ? createIdbIosEngine(this.opts.idbCompanionPath) : null);
+    const factory = physical
+      ? this.opts.iosPhysicalEngineFactory
+      : (this.opts.iosEngineFactory ??
+        (this.opts.idbCompanionPath ? createIdbIosEngine(this.opts.idbCompanionPath) : undefined));
     if (!factory) {
-      throw new Error("iOS Simulator devices need DEVICE_IDB_COMPANION_PATH (idb_companion)");
+      throw new Error(
+        physical
+          ? "Physical iPhones need DEVICE_IOS_WDA_XCTESTRUN (WebDriverAgent)"
+          : "iOS Simulator devices need DEVICE_IDB_COMPANION_PATH (idb_companion)",
+      );
     }
-    // A failed or exited one is replaced; stop what it left behind (its
-    // companion) first. Best effort: the driver shuts a simulator down only if
-    // this process booted it.
+    // Stop any host processes left by a failed or exited driver. A simulator
+    // driver shuts down only a simulator it booted.
     existing?.kill().catch(() => undefined);
     const device = new IosDevice(factory({ id: opts.id, udid, label: opts.label }));
     this.iosDevices.set(opts.id, device);
@@ -1792,7 +1801,7 @@ export class DeviceManager {
     // reads correctly on its own, without relying on that fact.
     await Promise.all([
       ...[...this.devices.entries()].map(([id, device]) => this.kill(id, device.kind)),
-      ...[...this.iosDevices.keys()].map((id) => this.kill(id, "emulator", "ios")),
+      ...[...this.iosDevices].map(([id, device]) => this.kill(id, device.kind, "ios")),
     ]);
   }
 

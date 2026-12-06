@@ -17,6 +17,7 @@ import {
   DevicePlacementError,
   getDeviceHost,
   liveInfoForRows,
+  physicalIosPlacementMessage,
   type DeviceHost,
 } from "../services/device-host.js";
 import { getAvdHost } from "../services/avd-host.js";
@@ -24,6 +25,7 @@ import { SimctlError, SimulatorRequestError } from "../services/ios-simulators.j
 import { getHostRow, listHosts, LOCAL_HOST_ID } from "../services/host-registry.js";
 import {
   iosSimulatorAvailable,
+  iosPhysicalUnavailableReason,
   physicalDeviceEnabled,
   physicalDeviceUnavailableMessage,
   localDeviceSupport,
@@ -65,7 +67,7 @@ export const DEVICE_HOSTS_TIMEOUT_MS = 5_000;
 
 type RemoteKindsAnswer = Pick<
   DeviceHostEntry,
-  "status" | "deviceKinds" | "platforms" | "unavailable"
+  "status" | "deviceKinds" | "platforms" | "iosKinds" | "unavailable"
 >;
 
 // Per app instance, so two apps in one process (tests) never share an answer.
@@ -89,6 +91,7 @@ async function askRemoteKinds(app: FastifyInstance, hostId: string): Promise<Rem
           status: "ok",
           deviceKinds: support.deviceKinds,
           platforms: support.platforms,
+          ...(support.iosKinds ? { iosKinds: support.iosKinds } : {}),
           ...withUnavailable(support.unavailable),
         };
   } catch {
@@ -188,59 +191,78 @@ const IOS_UNAVAILABLE_MESSAGE =
   "iOS Simulator is not available on this host (needs macOS with Xcode, DEVICE_IOS_ENABLED=true and DEVICE_IDB_COMPANION_PATH).";
 
 /**
- * Creates an iOS Simulator device (#1943). Placement is checked before a row
- * exists: the host must report `ios` (an agent that predates the field would
- * strip it from the spawn and run its Android path), and the UDID must be one
- * of that host's own simulators. The duplicate check and the insert share one
+ * Creates an iOS device. Physical iPhones and simulators have different
+ * placement requirements. The duplicate check and the insert share one
  * synchronous stretch, after the awaits, so two requests cannot both pass it.
  */
 async function createIosDevice(
   app: FastifyInstance,
   reply: FastifyReply,
   host: DeviceHost,
-  input: { udid: string; projectId: number | undefined; name: string | undefined },
+  input: {
+    kind: DeviceKind;
+    udid: string;
+    projectId: number | undefined;
+    name: string | undefined;
+  },
 ) {
-  const { udid } = input;
-  try {
-    const support = await host.kinds();
-    if (support === null) {
-      return reply.badRequest(
-        `Host ${host.hostId} does not report device support — update its agent.`,
-      );
-    }
-    if (!support.platforms.includes("ios")) {
-      // The panel being off is its own cause: say so, as the Android branch does.
-      if (host.isLocal && !app.devicePanelEnabled) {
-        return reply.badRequest(app.devicePanelUnavailableMessage);
+  const { kind, udid } = input;
+  if (kind === "physical") {
+    try {
+      if (!host.isLocal && !(await host.kinds())?.iosKinds?.includes("physical")) {
+        return reply.badRequest(physicalIosPlacementMessage(host.hostId));
       }
-      return reply.badRequest(
-        host.isLocal
-          ? IOS_UNAVAILABLE_MESSAGE
-          : `Host ${host.hostId} does not support iOS simulators (supported platforms: ${support.platforms.join(", ") || "none"}).`,
-      );
+      const phones = await host.physicalIphones();
+      if (!phones.some((phone) => phone.udid === udid)) {
+        return reply.badRequest(`iPhone ${udid} is not connected to host ${host.hostId}`);
+      }
+    } catch (err) {
+      return replyDeviceError(reply, host, err, "checking connected iPhones");
     }
-    const simulators = await host.simulators();
-    if (simulators === null) {
-      return reply.badRequest(
-        `Host ${host.hostId} does not report simulator support — update its agent.`,
-      );
+  } else {
+    try {
+      const support = await host.kinds();
+      if (support === null) {
+        return reply.badRequest(
+          `Host ${host.hostId} does not report device support — update its agent.`,
+        );
+      }
+      if (!support.platforms.includes("ios") || support.iosKinds?.includes("emulator") === false) {
+        // The panel being off is its own cause: say so, as the Android branch does.
+        if (host.isLocal && !app.devicePanelEnabled) {
+          return reply.badRequest(app.devicePanelUnavailableMessage);
+        }
+        return reply.badRequest(
+          host.isLocal
+            ? IOS_UNAVAILABLE_MESSAGE
+            : `Host ${host.hostId} does not support iOS simulators (supported platforms: ${support.platforms.join(", ") || "none"}).`,
+        );
+      }
+      const simulators = await host.simulators();
+      if (simulators === null) {
+        return reply.badRequest(
+          `Host ${host.hostId} does not report simulator support — update its agent.`,
+        );
+      }
+      if (!simulators.some((simulator) => simulator.udid === udid)) {
+        return reply.badRequest(`Simulator ${udid} was not found on host ${host.hostId}`);
+      }
+    } catch (err) {
+      if (err instanceof SimctlError) return reply.badGateway(err.message);
+      if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
+      return replyHostUnreachable(reply, host.hostId, err, "checking the host's simulators");
     }
-    if (!simulators.some((simulator) => simulator.udid === udid)) {
-      return reply.badRequest(`Simulator ${udid} was not found on host ${host.hostId}`);
-    }
-  } catch (err) {
-    if (err instanceof SimctlError) return reply.badGateway(err.message);
-    if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
-    return replyHostUnreachable(reply, host.hostId, err, "checking the host's simulators");
   }
 
   // Synchronous from here to the insert (better-sqlite3): no await between them.
   const existingActive = findActiveIosOwner(app, udid, host.hostId);
   if (existingActive) {
-    return reply.conflict(`device ${existingActive.id} is already active for simulator ${udid}`);
+    return reply.conflict(
+      `device ${existingActive.id} is already active for ${kind === "physical" ? "iPhone" : "simulator"} ${udid}`,
+    );
   }
   const row = insertDevice(app, {
-    kind: "emulator",
+    kind,
     platform: "ios",
     udid,
     avdName: null,
@@ -280,17 +302,12 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
     if (platform !== "android" && platform !== "ios") {
       return reply.badRequest('platform must be "android" or "ios"');
     }
-    // `kind`, `avdName` and `address` are adb concepts and `udid` is a
-    // Simulator's: each platform takes only its own (#3202). A null `udid` is
-    // not a value: the list item always returns `udid: null` for an Android
-    // device, so a client re-posting a GET body must not be refused for it.
+    // The AVD and address are Android-specific; the UDID is iOS-specific.
+    // The Android list item returns `udid: null`; let a client re-post it.
     if (platform === "android" && udid !== undefined && udid !== null) {
       return reply.badRequest("udid must not be set for an android device");
     }
     if (platform === "ios") {
-      if (kind === "physical") {
-        return reply.badRequest('kind "physical" is not valid for an ios device');
-      }
       if (avdName !== undefined)
         return reply.badRequest("avdName must not be set for an ios device");
       if (address !== undefined)
@@ -304,6 +321,7 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
     const host = getDeviceHost(app, hostId);
     if (platform === "ios") {
       return createIosDevice(app, reply, host, {
+        kind,
         udid: udid as string,
         projectId,
         name,
@@ -709,6 +727,19 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
     },
   );
 
+  app.get<{ Querystring: { hostId?: string } }>("/api/devices/iphones", async (request, reply) => {
+    const hostId = request.query?.hostId || LOCAL_HOST_ID;
+    if (hostId !== LOCAL_HOST_ID && !getHostRow(app, hostId)) {
+      return reply.badRequest(`Unknown host ${hostId}`);
+    }
+    const host = getDeviceHost(app, hostId);
+    try {
+      return await host.physicalIphones();
+    } catch (err) {
+      return replyDeviceError(reply, host, err, "listing connected iPhones");
+    }
+  });
+
   /**
    * Resolves the host a simulator route targets and checks it reports iOS
    * support. Replies 400 itself and returns null when the host is unknown, an
@@ -729,7 +760,7 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
       reply.badRequest(`Host ${host.hostId} does not report device support — update its agent.`);
       return null;
     }
-    if (!support.platforms.includes("ios")) {
+    if (!support.platforms.includes("ios") || support.iosKinds?.includes("emulator") === false) {
       reply.badRequest(
         `Host ${host.hostId} does not support iOS simulators (supported platforms: ${support.platforms.join(", ") || "none"}).`,
       );
@@ -864,6 +895,9 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
       if (row.kind !== "physical") {
         return reply.badRequest("only a physical device's address can be edited");
       }
+      if (row.platform === "ios") {
+        return reply.badRequest("iPhones use a UDID and have no editable adb address");
+      }
       const host = getDeviceHost(app, row.hostId);
       // Only THIS host's own Android config gates a local row; an agent
       // enforces its own (#3436).
@@ -964,7 +998,12 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
     const host = getDeviceHost(app, row.hostId);
     // An iOS row is gated by iOS availability, never by the Android emulator gate.
     if (host.isLocal && row.platform === "ios") {
-      if (!(await iosSimulatorAvailable(app))) return reply.badRequest(IOS_UNAVAILABLE_MESSAGE);
+      if (row.kind === "physical") {
+        const reason = await iosPhysicalUnavailableReason(app);
+        if (reason) return reply.badRequest(reason);
+      } else if (!(await iosSimulatorAvailable(app))) {
+        return reply.badRequest(IOS_UNAVAILABLE_MESSAGE);
+      }
     } else if (host.isLocal && row.kind !== "physical" && !app.deviceEmulatorEnabled) {
       return reply.badRequest(app.deviceEmulatorUnavailableMessage);
     }
@@ -986,12 +1025,13 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
       }
     }
 
-    // The iOS counterpart of the guard above: one ACTIVE row per simulator on a
-    // host, or two companions would fight over its HID connection.
+    // The iOS counterpart of the guard above: one ACTIVE row per UDID on a host.
     if (row.platform === "ios" && row.udid !== null) {
       const owner = findActiveIosOwner(app, row.udid, row.hostId);
       if (owner && owner.id !== id) {
-        return reply.conflict(`device ${owner.id} is already active for simulator ${row.udid}`);
+        return reply.conflict(
+          `device ${owner.id} is already active for ${row.kind === "physical" ? "iPhone" : "simulator"} ${row.udid}`,
+        );
       }
     }
 

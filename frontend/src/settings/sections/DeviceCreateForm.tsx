@@ -186,7 +186,13 @@ export function DeviceCreateForm({
   const avdNameError = describeAvdNameError(newAvdName);
 
   const iosHosts = useMemo(
-    () => (deviceHosts ?? []).filter((h) => h.status === "ok" && h.platforms?.includes("ios")),
+    () =>
+      (deviceHosts ?? []).filter(
+        (h) =>
+          h.status === "ok" &&
+          h.platforms?.includes("ios") &&
+          h.iosKinds?.includes("emulator") !== false,
+      ),
     [deviceHosts],
   );
   const hasIosHost = iosHosts.length > 0;
