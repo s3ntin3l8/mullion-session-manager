@@ -69,7 +69,7 @@ describe("reviewPhaseText", () => {
 
   it("says the push failed and no review will start", () => {
     expect(reviewPhaseText("push-failed", null, false)).toMatch(
-      /could not be pushed.*no review will start/,
+      /no pull request yet.*no review will start/,
     );
   });
 

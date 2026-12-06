@@ -6,12 +6,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { UnifiedBoard } from "../UnifiedBoard.js";
 import type { Task } from "../api/index.js";
+import { boardStoreStubs } from "../test/boardStoreStubs.js";
 import { makeProject, makeTask } from "../test/fixtures.js";
 
 let tasks: Task[];
 
 function storeState() {
   return {
+    ...boardStoreStubs,
     sessions: [],
     hosts: [],
     projects: [makeProject({ id: 1, name: "demo" })],
@@ -75,7 +77,7 @@ describe("TaskCard push-failed phase (#3847)", () => {
       .getAllByRole("status")
       .map((e) => e.textContent ?? "")
       .join(" ");
-    expect(status).toMatch(/could not be pushed/);
+    expect(status).toMatch(/no pull request yet/);
     expect(status).not.toMatch(/Waiting for the review to start/);
     expect(screen.getAllByText(/refused the push over workflow permission/).length).toBeGreaterThan(
       0,

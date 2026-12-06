@@ -807,8 +807,9 @@ leans on.
 (`task-approval-state.ts`) names what the board shows while no reviewer runs:
 `rebasing`, `rebase-rate-limited`, `head-diverged`, `no-reviewer`,
 `push-failed` or `awaiting-review`. `push-failed` is a task with no `prNumber`
-and a non-null `githubSyncError`: the branch never reached GitHub, so no review
-can start until the push is fixed (the card shows the error next to the text).
+and a non-null `githubSyncError`: GitHub has no pull request for the branch (the push was refused, or the
+push worked but opening the PR failed), so no review can start until the
+recorded GitHub error is fixed; the text points to it rather than naming a cause.
 It outranks `awaiting-review` but not a live review session/run, the `rebasing`
 hold or the rate-limit hold. A task that has a PR is never `push-failed`, so a
 stale sync error cannot trigger it.
