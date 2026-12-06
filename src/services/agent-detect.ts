@@ -213,6 +213,11 @@ export async function detectAgents(
 // /api/actions, GET /api/projects/:id/actions) share this one cache rather
 // than each probing independently.
 const CACHE_TTL_MS = 60_000;
+// A result holding a failed probe (timeout/error) is not an answer, so it must
+// not be served for the full TTL: a startup burst of probes on a busy host
+// would otherwise pin "not found" for a minute (and the primary's re-read
+// cadence stretches that further). Re-probe sooner.
+const FAILED_PROBE_TTL_MS = 10_000;
 
 let cache: { data: DetectedAgent[]; expiresAt: number } | null = null;
 // One shared in-flight probe batch: concurrent misses and background
@@ -227,7 +232,8 @@ function refreshAgents(): Promise<DetectedAgent[]> {
   refreshPromise = resolveUserShellEnv()
     .then(() => detectAgents(cache?.data))
     .then((data) => {
-      cache = { data, expiresAt: Date.now() + CACHE_TTL_MS };
+      const ttl = data.some((a) => a.probeError) ? FAILED_PROBE_TTL_MS : CACHE_TTL_MS;
+      cache = { data, expiresAt: Date.now() + ttl };
       return data;
     })
     .finally(() => {

@@ -568,6 +568,35 @@ describe("getCachedAgents", () => {
     }
   });
 
+  it("re-probes a result holding a failed probe after 10 s, not the full 60 s TTL", async () => {
+    available = {};
+    clearAgentsCacheForTests();
+    const spawnMock = vi.mocked((await import("node:child_process")).spawn);
+    hangBins = new Set(["codex"]);
+    vi.useFakeTimers();
+    try {
+      const pending = getCachedAgents();
+      await vi.advanceTimersByTimeAsync(5_000);
+      const first = await pending;
+      expect(first.find((r) => r.id === "agent:codex")?.probeError).toBe("timeout");
+      hangBins = new Set();
+      spawnMock.mockClear();
+
+      // Still inside the failed-probe window: served from cache.
+      await vi.advanceTimersByTimeAsync(5_000);
+      await getCachedAgents();
+      expect(spawnMock).not.toHaveBeenCalled();
+
+      // Past it (but well under 60 s): the next read triggers a re-probe.
+      await vi.advanceTimersByTimeAsync(6_000);
+      await getCachedAgents();
+      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalled());
+    } finally {
+      vi.useRealTimers();
+      hangBins = new Set();
+    }
+  });
+
   it("shares one probe batch between concurrent cold callers", async () => {
     available = {};
     clearAgentsCacheForTests();
