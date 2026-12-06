@@ -28,14 +28,16 @@ interface AttemptState {
   startedAt: number;
   /** Set once the push landed (or the PR already carried the head) or can only be fixed by an operator. */
   settled: boolean;
-  /** When the worker was handed a failed push; at most one prompt per attempt. */
-  promptedAt: number | null;
-  /** The worker's `workFinishedAt` (host clock) when it was prompted; a retry needs a strictly later one. */
-  finishedAtPrompt: number | null;
+  /**
+   * Non-null once the worker was handed a failed push (at most one prompt per
+   * attempt): the worker's `workFinishedAt` (host clock) at that moment. A retry
+   * needs a strictly later one. One field, so a prompt cannot exist without it.
+   */
+  promptedAtTurnEnd: number | null;
   /** Earliest next push attempt after an outcome that is neither settled nor prompted. */
   retryAfter: number;
 }
-// Memory only: a restart forgets `settled` and `promptedAt`, so the one-prompt
+// Memory only: a restart forgets `settled` and `promptedAtTurnEnd`, so the one-prompt
 // guarantee is per process, not per attempt (a restart inside the 30-minute
 // window can repeat the prompt or re-push an already pushed head).
 const RETRY_BACKOFF_MS = 5 * 60_000;
@@ -105,8 +107,7 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
     state = {
       startedAt: startedAt.getTime(),
       settled: false,
-      promptedAt: null,
-      finishedAtPrompt: null,
+      promptedAtTurnEnd: null,
       retryAfter: 0,
     };
     attempts.set(task.id, state);
@@ -138,8 +139,8 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
   // stamps its own). After a prompt, a new turn is a strictly later host stamp,
   // compared host to host so skew in either direction cannot admit the old turn.
   if (!info || info.workFinishedAt === null) return;
-  if (state.promptedAt !== null) {
-    if (state.finishedAtPrompt !== null && info.workFinishedAt <= state.finishedAtPrompt) return;
+  if (state.promptedAtTurnEnd !== null) {
+    if (info.workFinishedAt <= state.promptedAtTurnEnd) return;
   } else if (info.workFinishedAt < startedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS) return;
 
   // The worker (or an earlier tick) already pushed this head.
@@ -169,7 +170,7 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
   }
   if (outcome.reason !== "push-failed") return;
   state.retryAfter = 0;
-  if (state.promptedAt !== null) {
+  if (state.promptedAtTurnEnd !== null) {
     recordMergeError(app, task.id, `Auto-rebase push failed again${detail}`);
     state.settled = true;
     return;
@@ -180,10 +181,8 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
     buildPushFailedPrompt(outcome.detail),
     "task rebase push",
   );
-  if (typed === "typed") {
-    state.promptedAt = Date.now();
-    state.finishedAtPrompt = info.workFinishedAt;
-  } else recordMergeError(app, task.id, `Auto-rebase push failed${detail}`);
+  if (typed === "typed") state.promptedAtTurnEnd = info.workFinishedAt;
+  else recordMergeError(app, task.id, `Auto-rebase push failed${detail}`);
 }
 
 /**
