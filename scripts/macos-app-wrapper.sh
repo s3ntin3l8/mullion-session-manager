@@ -380,7 +380,9 @@ dynamic_deps() {
 smoke_test() {
   local exe="$1" src="$2" want got
   want="$("$src" --version 2>/dev/null || true)"
-  if ! got="$("$exe" --version 2>&1)"; then
+  # stdout only for the comparison: a warning on stderr must not fail it.
+  if ! got="$("$exe" --version 2>/dev/null)"; then
+    got="$("$exe" --version 2>&1 || true)"
     printf 'the bundled node does not start: %s' "$(printf '%s' "$got" | head -n 1)"
     return 1
   fi
@@ -429,11 +431,14 @@ cmd_build() {
         # anyway: the bundle is left as it is.)
         # A bundle that verifies but does not start (built by a version
         # before the smoke test) is not up to date either.
-        if { ! command -v codesign >/dev/null 2>&1 ||
-          codesign --verify --strict "$BUNDLE" >/dev/null 2>&1; } &&
-          smoke_test "$EXE" "$src" >/dev/null; then
+        if command -v codesign >/dev/null 2>&1 &&
+          ! codesign --verify --strict "$BUNDLE" >/dev/null 2>&1; then
+          :
+        elif smoke_test "$EXE" "$src" >/dev/null; then
           print_build_result false "$src" "$sha"
           return 0
+        else
+          reason="unusable"
         fi
       fi
     fi
@@ -483,6 +488,8 @@ cmd_build() {
   update_install_json "$src" "$src" "$sha"
   if [ "$reason" = "node-changed" ]; then
     echo "Node changed, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
+  elif [ "$reason" = "unusable" ]; then
+    echo "The bundled node in $BUNDLE_NAME did not start, so it has been rebuilt; Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
   elif [ "$reason" = "damaged" ]; then
     echo "$BUNDLE_NAME failed codesign --verify and has been rebuilt, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
   else
