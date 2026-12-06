@@ -112,6 +112,7 @@ import {
   warnLegacyEnrollmentSecretAtBoot,
 } from "./services/legacy-host-deprecation.js";
 import { identityStatePath, loadAgentIdentity } from "./services/agent-identity.js";
+import { ensureInstallJson } from "./host-cli/install-json.js";
 
 export async function buildApp() {
   // The config module's merged view of this process's environment:
@@ -148,6 +149,13 @@ export async function buildApp() {
   warnLegacyAgentTokenAtBoot(app, dotenvOverrides);
   // Issue #3619 — the tailnet opt-in only widened the (removed) host URL check.
   warnLegacyAllowTailnetHostsAtBoot(app, dotenvOverrides);
+  // Issue #3913 — an install self-updated from a pre-0.3.75 release has no
+  // install.json; recreate it when absent. Never throws, never overwrites.
+  await ensureInstallJson({
+    home: app.config.MULLION_HOME,
+    role: app.config.MULLION_ROLE,
+    log: app.log,
+  });
 
   // Multi-host support (issue #26). "primary" (default) is today's full
   // single-process app, unchanged below. "agent" is a lightweight, DB-less
