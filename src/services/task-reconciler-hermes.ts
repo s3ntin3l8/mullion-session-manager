@@ -54,7 +54,13 @@ const hermesDispatchFailures = new Map<number, number>();
 // When the current round's dispatch first failed, keyed by task. `enteredMs` is
 // the task's `reviewingAt` the entry belongs to: a task that re-enters `reviewing`
 // (a re-review after a rebase) is a new round and must not inherit a stale clock.
-const hermesDispatchFirstFailure = new Map<number, { enteredMs: number; firstFailedMs: number }>();
+// `heldSinceMs` is set while a GitHub rate limit holds the dispatch: that wait is
+// added to `firstFailedMs` on the next real failure, so it is not counted against Hermes.
+// The clock is process-local: a restart restarts the window.
+const hermesDispatchFirstFailure = new Map<
+  number,
+  { enteredMs: number; firstFailedMs: number; heldSinceMs?: number }
+>();
 
 function bumpBounded<K>(map: Map<K, number>, key: K): number {
   const next = (map.get(key) ?? 0) + 1;
@@ -285,10 +291,11 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
           );
         }
         // A GitHub rate limit is a known, bounded wait, not an outage: retry on a
-        // later tick without recording anything, and restart the give-up clock so
-        // the wait does not count against Hermes.
+        // later tick without recording anything. Outage time already accrued in this
+        // round is kept; only the held interval is excluded from the give-up window.
         if (err instanceof GitHubRateLimitError) {
-          hermesDispatchFirstFailure.delete(task.id);
+          const held = hermesDispatchFirstFailure.get(task.id);
+          if (held && held.heldSinceMs === undefined) held.heldSinceMs = now;
           return;
         }
         // The give-up window runs from this round's first failed attempt, not from
@@ -299,6 +306,10 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
         if (!window || window.enteredMs !== enteredMs) {
           window = { enteredMs, firstFailedMs: now };
           setBounded(hermesDispatchFirstFailure, task.id, window, HERMES_STATE_MAX_ENTRIES);
+        }
+        if (window.heldSinceMs !== undefined) {
+          window.firstFailedMs += now - window.heldSinceMs;
+          window.heldSinceMs = undefined;
         }
         if (now - window.firstFailedMs < HERMES_DISPATCH_GIVE_UP_MS) return;
 
@@ -325,7 +336,10 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
             ),
           )
           .run();
-        if (written.changes === 0) return;
+        if (written.changes === 0) {
+          hermesDispatchFirstFailure.delete(task.id);
+          return;
+        }
         hermesDispatchFailures.delete(task.id);
         hermesDispatchFirstFailure.delete(task.id);
         await ingestHermesInconclusive(

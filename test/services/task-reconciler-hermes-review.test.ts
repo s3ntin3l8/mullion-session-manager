@@ -890,6 +890,59 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         expect((await getTask(app, taskId)).reviewRunId).toMatch(/^unsent:/);
       });
 
+      it("keeps outage time accrued before a rate-limit hold and excludes only the held interval", async () => {
+        const { app, taskId } = await hermesTask();
+        const t0 = Date.now();
+        const min = 60_000;
+        const tickAt = async (ms: number) => {
+          failedAt(t0 + ms);
+          await reconcileTasks(app);
+          return (await getTask(app, taskId)).reviewRunId;
+        };
+        try {
+          mockDispatchTaskReview.mockRejectedValue(new Error("connection refused"));
+          expect(await tickAt(0)).toBeNull();
+
+          // A rate-limited tick 20 min in holds the dispatch for 5 min.
+          mockGetPullRequestByNumber.mockRejectedValue(
+            new GitHubRateLimitError("GitHub rate limit is in effect", 403, 60_000),
+          );
+          expect(await tickAt(20 * min)).toBeNull();
+          prAt("sha1");
+          expect(await tickAt(25 * min)).toBeNull();
+
+          // 36 min after the first failure, 31 min of it outside the hold: given up.
+          expect(await tickAt(36 * min)).toMatch(/^unsent:/);
+        } finally {
+          nowSpy?.mockRestore();
+          nowSpy = undefined;
+        }
+      });
+
+      it("does not carry a failure clock into a new round of the same task", async () => {
+        const { app, taskId } = await hermesTask();
+        mockDispatchTaskReview.mockRejectedValue(new Error("connection refused"));
+        const t0 = Date.now();
+        const min = 60_000;
+        try {
+          failedAt(t0);
+          await reconcileTasks(app);
+
+          // The task re-enters review (a re-review after a rebase): a new round.
+          await setTask(app, taskId, { reviewingAt: new Date(t0 + 5 * min) });
+          failedAt(t0 + 31 * min);
+          await reconcileTasks(app);
+          expect((await getTask(app, taskId)).reviewRunId).toBeNull();
+
+          failedAt(t0 + 31 * min + 31 * min);
+          await reconcileTasks(app);
+        } finally {
+          nowSpy?.mockRestore();
+          nowSpy = undefined;
+        }
+        expect((await getTask(app, taskId)).reviewRunId).toMatch(/^unsent:/);
+      });
+
       it("stops the run it just started when the task left reviewing mid-dispatch", async () => {
         const { app, taskId } = await hermesTask();
         mockDispatchTaskReview.mockImplementationOnce(async () => {
