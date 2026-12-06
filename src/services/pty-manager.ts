@@ -11,15 +11,11 @@ import { ipcPath, isPipePath } from "../cli/ipc-path.mjs";
 // server-info/placement rather than read from package.json a second time.
 import { appVersion as APP_VERSION } from "./app-version.js";
 import {
-  detectAttentionSignals,
   classifyActivityFromTitle,
   advanceAttention,
   INITIAL_ATTENTION_STATE,
-  type AttentionSignalKind,
-  type AttentionSignal,
 } from "./attention-detect.js";
 import { ProtocolTrace } from "./terminal-protocol-trace.js";
-import { getSessionPalette, splitStartupQueries } from "./terminal-query-reply.js";
 import { AttentionTracker } from "./attention-tracker.js";
 import { GateRegistry } from "./gate-registry.js";
 import {
@@ -27,7 +23,9 @@ import {
   type StoredStateFields,
   type StoredStateHost,
 } from "./session-state-persistence.js";
-import { SessionErrorState, defineErrorHookAccessors } from "./session-error-state.js";
+import { SessionErrorState } from "./session-error-state.js";
+import { buildHookContext } from "./session-hook-context.js";
+import { wireAttachClient, type AttachWiringPorts } from "./session-attach-client.js";
 import { sweepStaleLatches, isLatchStale, type StaleLatch } from "./stale-latch-sweep.js";
 import { TerminalModeTracker } from "./terminal-mode-tracker.js";
 import { buildSessionEnv } from "./session-env.js";
@@ -121,29 +119,18 @@ type ExitListener = () => void;
 // physically lives in src/shared/types.ts — see that file for the full doc
 // comment (the byte-driven "something happened" model, `seq`'s per-session
 // keying, and each `kind`'s own rationale). Deliberately does NOT include a
-// `working`/`idle` kind — see Session.onData's own comment on why activity
+// `working`/`idle` kind — see wireAttachClient's onData (session-attach-client.ts) on why activity
 // stays poll-derived.
 
-type EventListener = (event: NotificationEvent) => void;
-
-// Cap on each session's own event ring buffer — mirrors ScrollbackBuffer's
-// (scrollback-buffer.ts) FIFO-eviction shape but bounded by count rather than
-// bytes, since events are small structured records, not raw terminal bytes.
-const EVENTS_MAX = 100;
+// The per-session event ring buffer (and its EVENTS_MAX cap) lives in
+// session-event-bus.ts (#2403).
+import { SessionEventBus, type EventListener } from "./session-event-bus.js";
 
 import { clampTerminalSize } from "./terminal-size.js";
 import { mcodeRateLimitDetectorFor, type McodeRateLimitDetector } from "./mcode-rate-limit.js";
 // The terminal-size bounds were split out; re-exported for existing importers.
 export * from "./terminal-size.js";
-import { constants as osConstants, homedir } from "node:os";
-
-/** node-pty reports a killing signal as a number; map it back to its name. */
-const SIGNAL_NAMES = new Map<number, string>();
-// First name wins: os.constants.signals lists Linux aliases after the
-// canonical name (SIGIOT after SIGABRT, SIGPOLL after SIGIO).
-for (const [name, num] of Object.entries(osConstants.signals)) {
-  if (!SIGNAL_NAMES.has(num)) SIGNAL_NAMES.set(num, name);
-}
+import { homedir } from "node:os";
 
 // Issue #1715 — `isUsableCwd` used to live here, for bootstrapMaster()'s own
 // ENOENT classification: a path that exists but is a plain file (not a
@@ -154,7 +141,7 @@ for (const [name, num] of Object.entries(osConstants.signals)) {
 // and every backend needs it.
 
 // Phase 5 (Track A) — cap on each session's subagent registry, same
-// bounded-not-unbounded posture as EVENTS_MAX above. A runaway parent
+// bounded-not-unbounded posture as EVENTS_MAX (session-event-bus.ts). A runaway parent
 // spawning far more subagents than this evicts its OLDEST FINISHED entry
 // per new start (see recordSubagentStart) — a still-running entry is never
 // evicted, so this is a soft cap under pathological load, not a hard one.
@@ -287,15 +274,8 @@ const SILENCE_SCAN_TAIL_BYTES = 8 * 1024;
 // of its own once eventPersistence is on.
 const SILENCE_CONTEXT_MAX_CHARS = 120;
 
-// A gap of at least this long since the previous chunk starts a fresh
-// activity streak — see the streak tracking in onData. Deliberately larger
-// than IDLE_THRESHOLD_MS: a program that pings a status line every couple of
-// seconds should still accrue a streak rather than have it reset on every
-// chunk (which would leave `sustained` permanently false despite steady
-// output). Kept below Settings -> Notifications & status's minimum
-// configurable idle threshold (5s) so it doesn't itself mask a real idle
-// gap at the tightest setting.
-const STREAK_GAP_MS = 4_000;
+// STREAK_GAP_MS (the gap that starts a fresh activity streak) lives with the
+// onData wiring in session-attach-client.ts.
 
 // An activity streak must span at least this long before it counts as
 // "working" rather than a single spawn-time prompt-draw burst.
@@ -325,19 +305,6 @@ const AGENT_TURN_IN_FLIGHT_MAX_MS = 15 * 60_000;
 // not activity being masked indefinitely.
 const USER_INPUT_ECHO_MS = 1_000;
 
-// Result of detectAttentionSignals() for a chunk with no ESC/BEL byte — see the
-// onData fast path. Frozen: shared across every plain chunk.
-const NO_ATTENTION_SIGNALS: AttentionSignal = Object.freeze({
-  bell: false,
-  notification: false,
-  titleChange: null,
-});
-
-// Only a program's STARTUP queries are answered on its behalf (see
-// terminal-query-reply.ts): a stray `ESC [ c` in output hours later (a
-// `cat`ted capture, say) must not inject bytes into stdin.
-const STARTUP_QUERY_REPLY_WINDOW_MS = 30_000;
-
 const SESSION_ID_RE = /^\d+$/;
 
 /** Session ids are DB-issued digit strings; reject anything else before it is used to build a path. */
@@ -353,10 +320,6 @@ const PORT_IN_USE_SCAN_TAIL_BYTES = 16 * 1024;
 
 export class Session {
   readonly id: string;
-  // Numeric form of `id`, validated once at construction — see the
-  // constructor's guard. Used by emitEvent() instead of re-parsing `id` on
-  // every call.
-  private readonly numericId: number;
   readonly cwd: string;
   readonly command: string;
   readonly socketPath: string;
@@ -577,7 +540,8 @@ export class Session {
   private readonly scrollbackBuffer = new ScrollbackBuffer();
   // Tracked screen-mode / mouse-tracking / bracketed-paste truth plus the two
   // detect carries (and the scrollback-replay preamble synthesized from them)
-  // live in terminal-mode-tracker.ts — see its header and Session.onData for
+  // live in terminal-mode-tracker.ts — see its header and wireAttachClient's
+  // onData (session-attach-client.ts) for
   // the order the steps are driven in. Persisted/restored via
   // collectState()/readStateFile() (`termModes`); modes deliberately persist
   // across a respawn (they track true, ongoing screen/mouse state), unlike the
@@ -603,11 +567,11 @@ export class Session {
   // termModes on reattach (unlike inAltScreen itself): a freshly restored
   // Session gets a brand-new, empty ScrollbackBuffer, so 0 — "nothing to
   // exclude yet" — is already correct.
-  private altScreenExitedAtBytes = 0;
+  altScreenExitedAtBytes = 0;
   // The shell's last-announced cwd via OSC 7 — see SessionInfo.liveCwd's
   // docstring. `null` until the first OSC 7 sequence arrives (or forever, for
   // a shell without the injected integration hook).
-  private _liveCwd: string | null = null;
+  _liveCwd: string | null = null;
 
   get liveCwd(): string | null {
     return this._liveCwd;
@@ -625,10 +589,11 @@ export class Session {
   // sidebar worktree display's Part B) — each check is a real `git`
   // shell-out (git-ignore.ts's isPathGitIgnored), so chaining onto this
   // promise rather than firing each check independently keeps same-session
-  // file_change events landing in `this.events` in the order they actually
+  // file_change events landing in the event bus's ring buffer
+  // (SessionEventBus, session-event-bus.ts) in the order they actually
   // arrived, even though emitHookEvent() itself stays synchronous for every
   // other message kind.
-  private fileChangeQueue: Promise<void> = Promise.resolve();
+  fileChangeQueue: Promise<void> = Promise.resolve();
   // Perf audit finding B8(3) — memoizes isPathGitIgnoredCached's
   // check-ignore results (both a directory-level "is this whole directory
   // excluded" answer and, for a directory that isn't, per-file answers —
@@ -642,7 +607,7 @@ export class Session {
   // LRU) — a session realistically touches at most a few hundred distinct
   // directories/files over its lifetime, nowhere near a memory concern, and
   // it's fully discarded at kill() either way.
-  private gitIgnoreDirCache = new Map<string, boolean>();
+  gitIgnoreDirCache = new Map<string, boolean>();
   // The redraw-nudge state machine itself (Milestone 1's Risk 1, hardened by
   // #107 — see redraw-nudge.ts's own header comment for why Claude's
   // Ink-based TUI needs a real dip/restore resize on attach, not just
@@ -687,31 +652,23 @@ export class Session {
    * a protocol this build cannot (issue #2168) - its program is still running,
    * it just cannot be attached. Reset when the next attach client is wired.
    */
-  private incompatibleMaster: { masterVersion: number; minClient: number } | null = null;
-  private eventListeners = new Set<EventListener>();
-  // This session's own notification-event ring buffer (issue #166) — same
-  // FIFO-eviction shape as scrollback above, capped by count (EVENTS_MAX)
-  // rather than bytes. `eventSeq` is monotonic per-session, never reset or
-  // reused, so a client's read cursor (lastSeenSeq below) only ever needs to
-  // compare against it, never worry about wraparound within a session's
-  // lifetime.
-  private events: NotificationEvent[] = [];
-  private eventSeq = 0;
-  // The read cursor for this session's event stream (issue #166's shared
-  // read/unread primitive future PRs — 1.3's tab badges, 1.4's event feed —
-  // both reuse): unread = events with seq > lastSeenSeq. Advanced only via
-  // markEventsSeen(), driven by a client's "seen" WS message
-  // (services/session-events.ts). Starts at 0 so every event a session has ever
-  // produced is initially unread.
-  private lastSeenSeq = 0;
-  private lastActivityAt: number | null = null;
-  private activityStreakStart: number | null = null;
+  incompatibleMaster: { masterVersion: number; minClient: number } | null = null;
+  // This session's own notification-event ring buffer, its seq counter, its
+  // read cursor and its listeners (issue #166) — see session-event-bus.ts.
+  private readonly eventBus: SessionEventBus;
+  lastActivityAt: number | null = null;
+  activityStreakStart: number | null = null;
   // ms-epoch of the last agent prompt (beginAgentTurn); see agentTurnInFlight.
   private agentPromptAt: number | null = null;
   // Lazily-built, then reused for every hook message — see emitHookEvent().
+  // The hook-driven state fields that facade proxies onto (HookContextSource
+  // in session-hook-context.ts: liveCwd/liveBranch, the gate/promote/
+  // permission/plan/question/elicitation/compact/subagent latches, attention,
+  // gates, error, endedReason/exitCode, hookNow) are non-private ONLY so that
+  // module can reach them (#2403). Nothing else should touch them directly.
   private hookContext: SessionHookContext | null = null;
   // The `now` of the emitHookEvent() call currently dispatching.
-  private hookNow = 0;
+  hookNow = 0;
   // PR 33b (Wave 6) — the attention state machine's own live state
   // (`attention.state`, issue #171/#98) plus issue #428's outstanding-
   // background-task tracking (`backgroundTasks`/`backgroundTasksAt`/
@@ -726,7 +683,7 @@ export class Session {
   // being reached through the same SessionHookContext. Constructed in the
   // constructor body below (not as a field initializer) so `this.id` is
   // already assigned by the time it's built.
-  private readonly attention: AttentionTracker;
+  readonly attention: AttentionTracker;
   // Minimal review gate (Phase 2, issue #178) — see SessionInfo.gateState's
   // doc comment for the state meanings. Set from emitHookEvent's
   // "review_gate" case and from resolveGate() below; read by toInfo().
@@ -753,7 +710,7 @@ export class Session {
   // renders from.
   // The registry owns the live pendingGates map and the derived
   // gateState/gatePrompt/gateAt summary — see gate-registry.ts.
-  private readonly gates = new GateRegistry({
+  readonly gates = new GateRegistry({
     emitEvent: (kind, payload) => this.emitEvent(kind, payload),
     clearReviewGateAttention: () => this.attention.clearIfConfirmedKind("reviewGate"),
   });
@@ -761,12 +718,12 @@ export class Session {
   // Issue #271, option 2 — see SessionInfo.promoteState's doc comment. Set
   // from emitHookEvent's "promote_request" case and from resolvePromote()
   // below; read by toInfo().
-  private promoteState: "idle" | "pending" | "accepted" | "declined" = "idle";
-  private promoteSummary: string | null = null;
-  private promoteSuggestedBaseRef: string | null = null;
-  private promoteAt: number | null = null;
-  private permissionState: "idle" | "pending" = "idle";
-  private permissionAt: number | null = null;
+  promoteState: "idle" | "pending" | "accepted" | "declined" = "idle";
+  promoteSummary: string | null = null;
+  promoteSuggestedBaseRef: string | null = null;
+  promoteAt: number | null = null;
+  permissionState: "idle" | "pending" = "idle";
+  permissionAt: number | null = null;
   // Fix: status-clearing-semantics — the tool name from the permission_request
   // that set permissionState to "pending" (or null once resolved/never set).
   // Claude Code has no "permission granted" hook, so a completed tool call
@@ -778,49 +735,49 @@ export class Session {
   // accepted residual edge this leaves (two same-named tools in one parallel
   // batch). Cleared everywhere permissionState resets to "idle", including by
   // the "tool_done" case itself once a release actually happens.
-  private pendingPermissionTool: string | null = null;
-  private planState: "idle" | "pending" = "idle";
-  private planAt: number | null = null;
+  pendingPermissionTool: string | null = null;
+  planState: "idle" | "pending" = "idle";
+  planAt: number | null = null;
   // Issue #3274 — errorState/errorAt/errorDetail are one latch. Public names
   // and the .state.json keys stay the three fields on SessionErrorState.
-  private error = new SessionErrorState();
+  error = new SessionErrorState();
   private clearError(): void {
     this.error.clear();
   }
-  private endedReason: string | null = null;
+  endedReason: string | null = null;
   // Issue #2069 — "port N in use", derived once from the output of a session
   // whose process has ended without a hook-reported reason. undefined = not
   // scanned yet (a live session is never scanned: its output isn't final).
   private portInUseEndedReason: string | null | undefined = undefined;
-  private exitCode: number | null = null;
-  private _liveBranch: string | null = null;
+  exitCode: number | null = null;
+  _liveBranch: string | null = null;
   // Issue #271 follow-up — see SessionInfo.agentSessionId's own doc comment.
-  private _agentSessionId: string | null = null;
+  _agentSessionId: string | null = null;
   // Issue #2268 — Claude Code's conversation file, reported by the `cwd_changed`
   // hook. Not persisted: every Claude hook repeats it, so a restarted backend
   // relearns it on the session's next hook.
-  private _agentTranscriptPath: string | null = null;
+  _agentTranscriptPath: string | null = null;
   // Rich statuses (issue: extend surfaced session statuses) — see each
   // field's own doc comment on SessionInfo above for what it means; toInfo()
   // reads these straight through (or, for attentionKind, off attentionState
   // directly — see that field's own doc comment for why).
-  private lastAssistantMessage: string | null = null;
-  private currentTodo: { content: string; status: string } | null = null;
-  private compactState: "idle" | "compacting" = "idle";
-  private compactAt: number | null = null;
-  private subagentCount = 0;
-  private subagentCountAt: number | null = null;
+  lastAssistantMessage: string | null = null;
+  currentTodo: { content: string; status: string } | null = null;
+  compactState: "idle" | "compacting" = "idle";
+  compactAt: number | null = null;
+  subagentCount = 0;
+  subagentCountAt: number | null = null;
   // Phase 5 (Track A) — keyed by agentId. Purely additive to subagentCount
   // above (see SubagentInfo's doc comment for why they can legitimately
   // disagree in length).
   private subagents = new Map<string, SubagentInfo>();
-  private elicitationState: "idle" | "pending" = "idle";
-  private elicitationServer: string | null = null;
-  private elicitationAt: number | null = null;
+  elicitationState: "idle" | "pending" = "idle";
+  elicitationServer: string | null = null;
+  elicitationAt: number | null = null;
   // OpenCode v2 question events — see SessionInfo.questionState's doc comment.
-  private questionState: "idle" | "pending" = "idle";
-  private questionHeader: string | null = null;
-  private questionAt: number | null = null;
+  questionState: "idle" | "pending" = "idle";
+  questionHeader: string | null = null;
+  questionAt: number | null = null;
   // lastTurnEndedAt/backgroundTasks/backgroundTasksAt/turnEndPingSent moved
   // to the composed AttentionTracker (this.attention) above — issue #428's
   // outstanding-background-task tracking is part of the attention machine's
@@ -848,8 +805,8 @@ export class Session {
   // working just went idle — "ready for input") — distinct from `activity`
   // in toInfo(), which recomputes this from scratch on every poll and has
   // no memory of the previous read.
-  private lastTitleActivity: "working" | "idle" | null = null;
-  private lastTitle: string | null = null;
+  lastTitleActivity: "working" | "idle" | null = null;
+  lastTitle: string | null = null;
   // A1: debounced title_change EVENT emission bookkeeping (ring buffer/DB
   // persistence/WS broadcast) — deliberately separate from lastTitle/
   // lastTitleActivity above, which stay driven by the RAW, un-coalesced
@@ -1066,8 +1023,12 @@ export class Session {
     this.hookToken = loadOrCreateHookToken(this.sessionsDir, this.id);
     // Computed once here (rather than re-parsed on every emitEvent() call);
     // the id was already validated at the top of the constructor.
+    // Numeric form of `id`, validated once at the constructor's guard above;
+    // the event bus stamps it on every event instead of re-parsing `id`.
     const numericId = Number(this.id);
-    this.numericId = numericId;
+    // Must exist before readStateFile() below, which can emit; `afterEmit` is
+    // a deferred closure, so stateFile need not exist yet.
+    this.eventBus = new SessionEventBus(this.id, numericId, () => this.stateFile.schedule());
 
     this.stateFile = new SessionStateFile<StoredStateFields>(
       stateFilePath(this.sessionsDir, this.id),
@@ -1614,7 +1575,30 @@ export class Session {
           readPtyHostToken(this.sessionsDir, this.id),
         )
       : this.spawnDtachClient();
-    this.wireAttachClient(ptyProcess);
+    wireAttachClient(this, this.attachWiringPorts(), ptyProcess);
+  }
+
+  /** The private parts of this session that `wireAttachClient`
+   * (session-attach-client.ts) needs — see AttachWiringPorts there. */
+  private attachWiringPorts(): AttachWiringPorts {
+    return {
+      protocolTrace: this.protocolTrace,
+      scrollbackBuffer: this.scrollbackBuffer,
+      modes: this.modes,
+      redrawNudge: this.redrawNudge,
+      mcodeRateLimit: this.mcodeRateLimit,
+      dataListeners: this.dataListeners,
+      exitListeners: this.exitListeners,
+      isRetired: () => this.retired,
+      currentClient: () => this.ptyProcess,
+      setClient: (client) => {
+        this.ptyProcess = client;
+      },
+      writeToPty: (data, now) => this.writeToPty(data, now),
+      emitEvent: (kind, payload) => this.emitEvent(kind, payload),
+      scheduleTitleChangeEvent: (title) => this.scheduleTitleChangeEvent(title),
+      flushTitleChangeEvent: () => this.flushTitleChangeEvent(),
+    };
   }
 
   /** The `dtach -a` attach client every platform with dtach uses. */
@@ -1654,327 +1638,6 @@ export class Session {
     );
   }
 
-  /** Routes an attach client's output and exit into this session. */
-  private wireAttachClient(ptyProcess: AttachClient): void {
-    this.incompatibleMaster = null;
-    ptyProcess.onData((rawData) => {
-      this.protocolTrace.record("from-pty", rawData);
-      // Answer the program's startup color/DA1 query here, whether or not a pane
-      // is attached: Codex waits only 250 ms for its startup probe, and a reply
-      // that detours through the browser can miss it (see
-      // terminal-query-reply.ts). The answered queries are stripped so a pane
-      // does not answer them again, live or on replay.
-      let data = rawData;
-      if (Date.now() - this.createdAt < STARTUP_QUERY_REPLY_WINDOW_MS) {
-        const { reply, rest } = splitStartupQueries(rawData, getSessionPalette(this.id));
-        if (reply) this.writeToPty(reply, Date.now());
-        data = rest;
-      }
-      const chunk = Buffer.from(data, "utf8");
-      // Capture follows RedrawNudge.shouldCapture (#3154): real output in a nudge
-      // window is kept, the dip/repeat repaint is not. Listeners still get it live.
-      // A chunk of only answered startup queries has nothing left to store/fan out.
-      const pushedToScrollback = this.redrawNudge.shouldCapture(chunk, this.scrollbackBuffer);
-      if (pushedToScrollback) this.scrollbackBuffer.push(chunk);
-
-      // Prepend any carry from the previous chunk so a `?1049h`/mouse-mode
-      // DECSET split across two PTY reads is still recognized — detection
-      // only, `data`/`chunk` above are untouched (see detectCarry's
-      // docstring; feeding this into scrollback or the fan-out below would
-      // duplicate the carried bytes in the replayed stream).
-      // Fast path: a chunk with no ESC and no BEL, arriving with both detect
-      // carries empty, cannot contain any sequence the detectors below look
-      // for (alt-screen/mouse/bracketed-paste/OSC 7/title/notification/bell
-      // all need an ESC or BEL byte) and cannot leave a carry behind, so every
-      // detector would return its "nothing found" result — skip them.
-      const plainChunk =
-        this.modes.carriesEmpty && !data.includes("\x1b") && !data.includes("\x07");
-      let altScreenExited = false;
-      if (!plainChunk) {
-        const detectChunk = this.modes.detectChunk(data);
-        const altScreenSwitch = this.modes.applyAltScreen(detectChunk);
-        // #98: exiting alt-screen (a TUI/editor closing back to the shell
-        // prompt) is itself an attention candidate — "done, awaiting input".
-        // Only a genuine alt -> primary flip counts, never a chunk that
-        // merely re-asserts a mode already tracked.
-        if (altScreenSwitch !== null) {
-          // Transition-guarded (issue #166): detectAltScreenSwitch reports the
-          // switch a chunk landed on even when that's the same mode already
-          // tracked (e.g. two back-to-back "enter alt" sequences with no exit
-          // between them, or a chunk that happens to re-assert the current
-          // mode) — only emit a status_change event on a genuine flip, so a
-          // chatty program can't spam this session's 100-slot event ring
-          // buffer with no-op repeats.
-          if (altScreenSwitch.flipped) {
-            altScreenExited = altScreenSwitch.exited;
-            if (altScreenExited) {
-              // Issue #1303 — endIndex is relative to detectChunk (this carry +
-              // data); carryPartialEscape only ever carries an UNTERMINATED
-              // prefix (no closing h/l byte), so the match's closing byte, and
-              // therefore endIndex, always falls within `data` itself, never
-              // inside the carry. Map back to a `data`-relative offset by
-              // subtracting the carry's length, then measure everything before
-              // that offset in bytes (not chars) since scrollbackBuffer tracks
-              // byte offsets — `chunk` above is exactly `data` encoded as
-              // UTF-8. The result: trailing real text sharing this PTY read
-              // with the exit sequence stays after the watermark instead of
-              // being excluded along with the whole chunk (issue #1296's
-              // conservative chunk-boundary reading).
-              //
-              // Only meaningful when this chunk actually landed in the ring
-              // (pushedToScrollback): if it didn't (a redraw-nudge suppression
-              // window), there's no trailing text IN THE RING to preserve —
-              // subtracting trailingBytes from totalBytesEverPushed() would
-              // instead walk the watermark backward into bytes from an
-              // EARLIER, already-pushed chunk (still alt-screen redraw, since
-              // the TUI was up until this one), reopening #1296's bug.
-              if (pushedToScrollback) {
-                // Clamped rather than trusted outright: this line rests on the
-                // implicit carryPartialEscape contract above never changing.
-                // Without the clamp, a future violation would pass a NEGATIVE
-                // end argument to data.slice() below, which JS reinterprets as
-                // "count back from the end" — a silently wrong bytesBeforeOffset
-                // rather than an obviously-wrong one. Clamping to 0 instead
-                // degrades to treating this whole chunk as post-exit content
-                // (trailingBytes = chunk.length), the same direction #1303's
-                // own fix already treats real trailing text.
-                const offsetInData = Math.max(
-                  0,
-                  altScreenSwitch.endIndex - this.modes.detectCarryLength,
-                );
-                const bytesBeforeOffset = Buffer.byteLength(data.slice(0, offsetInData), "utf8");
-                const trailingBytes = chunk.length - bytesBeforeOffset;
-                this.altScreenExitedAtBytes =
-                  this.scrollbackBuffer.totalBytesEverPushed() - trailingBytes;
-              } else {
-                this.altScreenExitedAtBytes = this.scrollbackBuffer.totalBytesEverPushed();
-              }
-            }
-            this.emitEvent("status_change", { screen: altScreenSwitch.mode });
-          }
-        }
-        this.modes.applyInputModes(detectChunk);
-
-        // Live cwd tracking (issue: sidebar worktree display) — its own carry
-        // chunk since an OSC 7 payload (a full path) is long enough that a PTY
-        // read boundary landing mid-path is a real possibility, unlike the
-        // short fixed-shape CSI sequences detectCarry above tracks.
-        const cwdChange = this.modes.detectCwd(data);
-        if (cwdChange !== null) this._liveCwd = cwdChange;
-      }
-
-      const now = Date.now();
-      // A gap longer than STREAK_GAP_MS since the last chunk starts a new
-      // activity streak — used to tell a single spawn-time prompt-draw burst
-      // apart from sustained output (see toInfo()).
-      if (this.lastActivityAt === null || now - this.lastActivityAt >= STREAK_GAP_MS) {
-        this.activityStreakStart = now;
-      }
-      this.lastActivityAt = now;
-
-      const signals = plainChunk ? NO_ATTENTION_SIGNALS : detectAttentionSignals(data);
-
-      // #98: a working->idle TITLE transition ("program that was working
-      // just became idle") is an attention candidate — only on an actual
-      // title CHANGE (matches the de-dup below, and means a session that
-      // never had a "working" title read to transition FROM can't false-fire
-      // on its very first idle title).
-      let titleWentIdle = false;
-      if (signals.titleChange !== null) {
-        if (signals.titleChange !== this.lastTitle) {
-          // A1: only the EVENT (ring buffer/DB/WS) is debounced here — the
-          // idle/working classification just below always runs off this
-          // raw, un-coalesced signal, on every tick, so the #98 attention
-          // transition can never be delayed or missed by the coalescing.
-          // See scheduleTitleChangeEvent()'s doc comment for the full split.
-          this.scheduleTitleChangeEvent(signals.titleChange);
-          const newTitleActivity = classifyActivityFromTitle(signals.titleChange, this.command);
-          if (this.lastTitleActivity === "working" && newTitleActivity === "idle") {
-            titleWentIdle = true;
-          }
-          if (newTitleActivity !== null) this.lastTitleActivity = newTitleActivity;
-        }
-        this.lastTitle = signals.titleChange;
-      }
-
-      // Attention state machine (issue #171/#98) — feed this chunk's
-      // strongest candidate signal (or, if it carries none, its mere
-      // arrival as plain output) through advanceAttention(). Priority when
-      // more than one signal lands in the SAME chunk (rare but possible —
-      // e.g. a TUI's alt-screen exit and its title flip to idle in one
-      // read): the more deliberate, zero-threshold signals win over a bare
-      // bell, the noisiest of the four and exactly what PENDING_ATTENTION's
-      // debounce exists to tame (see attention-detect.ts).
-      let candidateKind: AttentionSignalKind | null = null;
-      if (altScreenExited) candidateKind = "altScreenExit";
-      else if (titleWentIdle) candidateKind = "titleIdle";
-      else if (signals.notification) candidateKind = "notification";
-      else if (signals.bell) candidateKind = "bell";
-
-      // A genuine candidate signal always feeds through, even during a
-      // suppressed reattach repaint (see below) — those are real, deliberate
-      // program transitions, not an artifact of the repaint itself. But the
-      // bare "output" input — one of two things that can CLEAR a confirmed
-      // attention flag, the other being a genuine "userInput" (see write()
-      // and OUTPUT_IMMUNE_KINDS's doc comment in attention-detect.ts) — must
-      // NOT be fed during requestRedraw()'s synthetic dip/restore repaint:
-      // that repaint is output WE caused by resizing the pty, not the
-      // program resuming work, and feeding it as `{type:"output"}` would
-      // clear a "needs permission" flag the instant the user merely opens
-      // the workspace tab. Reuses the same redrawNudge.suppressingOutput
-      // flag that gates scrollback capture one guard above — see redraw-
-      // nudge.ts's own docstring for why one flag deliberately serves both.
-      // Real output confirming an actual resolution still arrives once the
-      // grace window ends and clears normally for output-clearable kinds —
-      // but follow-up to #275 (gap #3): for an OUTPUT_IMMUNE_KINDS-confirmed
-      // flag (a hook's own "needs permission"/"blocked on a decision"
-      // signal), output NEVER clears it, suppressed window or not — only a
-      // real "userInput" or a superseding resolution does (see
-      // advanceAttention's "attention" + "output" case).
-      if (candidateKind !== null) {
-        this.attention.applyAttentionTransition(
-          advanceAttention(this.attention.state, { type: "signal", kind: candidateKind, now }),
-        );
-        // See the cancelDeferred() call below — a genuine candidate signal
-        // is real program output by construction (a bell/OSC/title change
-        // can't fire from nothing), so it counts too.
-        this.attention.cancelDeferred("toolFailure");
-        this.attention.cancelDeferred("apiError");
-      } else if (!this.redrawNudge.suppressingOutput) {
-        this.attention.applyAttentionTransition(
-          advanceAttention(this.attention.state, { type: "output", now }),
-        );
-        // Settle-window cancel (attention-tracker.ts's ATTENTION_SETTLE_MS):
-        // for these two kinds specifically, the agent's own next output
-        // chunk genuinely IS the resolution — "it recovered on its own
-        // turn" (140/140 measured tool failures cleared this way) — unlike
-        // permissionRequest/agentIdle, which need an explicit hook message
-        // to cancel (see ATTENTION_SETTLE_MS's own comment for why those
-        // two would be wrongly killed by this same gate). Gated on
-        // !suppressingOutput for the identical reason the plain-output
-        // `{type:"output"}` feed just above is: Mullion's own synthetic
-        // resize repaint is not the agent doing anything.
-        this.attention.cancelDeferred("toolFailure");
-        this.attention.cancelDeferred("apiError");
-      }
-
-      // Not a delivered hook, so it does not prove the hook pipeline. Skipped
-      // during our own redraw repaint: a restart's reattach repaints an old
-      // Failed screen, which must not re-arm the grace window.
-      const quota = this.redrawNudge.suppressingOutput
-        ? null
-        : this.mcodeRateLimit?.report(data, this.lastTitle);
-      if (quota) this.emitHookEvent(quota, now, { provesHookPipeline: false });
-
-      if (data !== "") {
-        for (const listener of this.dataListeners) {
-          try {
-            listener(chunk);
-          } catch (err) {
-            console.error(`[pty-manager] data listener threw for session ${this.id}:`, err);
-          }
-        }
-      }
-    });
-
-    // Issue #1529 — emit/clean up at most once per pty instance. After the
-    // first exit `this.ptyProcess` is null, which the identity check below
-    // lets through, so a duplicate exit callback would otherwise re-emit.
-    let exitHandled = false;
-    ptyProcess.onExit((e) => {
-      if (exitHandled) return;
-      exitHandled = true;
-      // M2 — this handler captures `this`, not the pty instance. If a later
-      // respawn has already installed a NEWER attach-client, this is the old
-      // one's late exit: nulling ptyProcess / cancelling the nudge / emitting
-      // "exited" now would clobber the live client's state.
-      if (this.ptyProcess !== null && this.ptyProcess !== ptyProcess) {
-        // Not the current client dying, but its own small mystery (crash vs
-        // teardown): keep it visible without claiming the session's client died.
-        console.debug(
-          `[pty-manager] session ${this.id} superseded attach client exited (code=${e.exitCode})`,
-        );
-        return;
-      }
-      // Attribution for "my session just vanished": `retired` is set only by
-      // kill(), so retired=false means the attach client died on its own.
-      // After the stale-client guard so a superseded client's late exit is
-      // not logged as the current one dying.
-      const signalName = e.signal ? (SIGNAL_NAMES.get(e.signal) ?? String(e.signal)) : "none";
-      console.log(
-        `[pty-manager] session ${this.id} attach client exited (code=${e.exitCode}, signal=${signalName}, retired=${this.retired})`,
-      );
-      this.incompatibleMaster = e.incompatible ?? null;
-      if (e.incompatible) {
-        console.warn(
-          `[pty-manager] session ${this.id} cannot be attached: its pty-host master speaks protocol v${e.incompatible.masterVersion} (serves clients >= v${e.incompatible.minClient}), this build is incompatible; the session's process is still running`,
-        );
-      }
-      this.ptyProcess = null;
-      // Cancels any nudge timer still pending against this now-dead client —
-      // not just for suppressingOutput tidiness, but because a stale
-      // dip/restore timer left running would fire against whichever NEW
-      // attach-client a later respawn creates (the closure captures `this`,
-      // not the pty instance), mis-resizing an unrelated process
-      // incarnation. See redraw-nudge.ts's RedrawNudge.cancel() doc comment.
-      this.redrawNudge.cancel();
-      // A1 (Hermes review, PR #593): kill()'s own flushTitleChangeEvent()
-      // call only covers the EXPLICIT-detach path. A pty process can also
-      // die on its own — a crash, or (very commonly) an agent program
-      // exiting cleanly right after a final title rewrite, e.g. "Done" or
-      // an error summary — and that path reaches this onExit handler
-      // WITHOUT ever going through kill(). Without this call, a pending
-      // debounced title_change would fire 3-15s later than it should:
-      // landing after the "exited" status_change emitted just below
-      // (inverting chronological order), and — if this same session is
-      // reattached (getOrCreate -> spawn()) before that stale timer fires —
-      // racing a brand-new incarnation's own fresh title_change events on
-      // the same numeric session id. Same flush, same rationale as kill()'s
-      // own call (see its doc comment); calling it again from kill()'s own
-      // ptyProcess?.kill() -> onExit chain is a harmless no-op here, since
-      // flushTitleChangeEvent() already cleared `pendingTitleChangeTitle`.
-      this.flushTitleChangeEvent();
-      // Same reasoning as detectCarry's clear in kill() below — a client can
-      // also die on its own (crash, not an explicit kill()), and this exit
-      // handler is the only place that path passes through before a later
-      // respawn's first chunk arrives.
-      this.modes.clearDetectCarry();
-      // A settling permission/tool-failure/turn-end ping has nothing left
-      // to settle for once the process is gone — drop it rather than let a
-      // stray drainDeferred() tick fire it for a session that already
-      // reported "exited" (or, if reattached, that a fresh incarnation's
-      // own hooks will re-raise from scratch if still relevant).
-      this.attention.clearDeferred();
-      // Issue #166: mirrors terminal.ts's own onExit handler, which sends a
-      // `{type:"exited"}` control message to every attached browser socket
-      // on this exact same event regardless of whether the client died from
-      // an explicit detach (kill()) or the program genuinely exiting on its
-      // own — same "attach-client death is treated uniformly" posture, kept
-      // consistent here rather than trying to discriminate the two causes.
-      this.emitEvent("status_change", {
-        reason: e.incompatible ? "incompatible" : "exited",
-      });
-      for (const listener of this.exitListeners) {
-        try {
-          listener();
-        } catch (err) {
-          console.error(`[pty-manager] exit listener threw for session ${this.id}:`, err);
-        }
-      }
-    });
-
-    this.ptyProcess = ptyProcess;
-    // Force a real repaint on every fresh attach — see redraw-nudge.ts's
-    // own header comment for why dtach's `-r winch` redraw request above
-    // isn't enough on its own for an Ink-based TUI. Runs unconditionally,
-    // regardless of whether the size actually changed, so a real resize
-    // from the client still lands correctly on top of it. Deliberately NOT
-    // suppressCapture: true here (unlike requestRedraw() below) — this is
-    // the session's actual starting screen state and is exactly what a
-    // later attach should see.
-    this.redrawNudge.trigger();
-  }
-
   /** Records a PR transition (github-pr-poller) on this session — the one
    * public door onto the private emitEvent, restricted to the pr_* kinds. */
   emitPrEvent(kind: NotificationEvent["kind"], payload: Record<string, unknown>): void {
@@ -2006,28 +1669,10 @@ export class Session {
    * guarantee onData's other call sites already have).
    */
   private emitEvent(kind: NotificationEvent["kind"], payload: Record<string, unknown>): void {
-    this.eventSeq += 1;
-    const event: NotificationEvent = {
-      seq: this.eventSeq,
-      sessionId: this.numericId,
-      kind,
-      ts: Date.now(),
-      payload,
-    };
-    this.events.push(event);
-    if (this.events.length > EVENTS_MAX) this.events.shift();
-    for (const listener of this.eventListeners) {
-      try {
-        listener(event);
-      } catch (err) {
-        console.error(`[pty-manager] event listener threw for session ${this.id}:`, err);
-      }
-    }
-    // Issue #323: persist state to disk so it survives server restarts.
-    // Every state change flows through emitEvent (directly or via
-    // emitHookEvent), so this is the single funnel point for scheduling a
-    // debounced write.
-    this.stateFile.schedule();
+    // Issue #323: the bus's afterEmit schedules the debounced state-file
+    // write — every state change flows through here (directly or via
+    // emitHookEvent), so that is the single funnel point for it.
+    this.eventBus.emit(kind, payload);
   }
 
   // applyAttentionTransition()/clearIfConfirmedKind() moved to the composed
@@ -2109,292 +1754,6 @@ export class Session {
    * layer already accepts verbatim (extensibility) is likewise a no-op here
    * until a later phase teaches this method about it.
    */
-  /**
-   * PR 33a (Wave 6) — builds the narrow `SessionHookContext` facade the
-   * HOOK_HANDLERS table (hook-handlers.ts) operates over, one per
-   * emitHookEvent() call. A plain `this` can't be passed directly: Session's
-   * state fields/methods below are `private`, and TypeScript refuses to
-   * assign a class instance to a structurally-matching external interface
-   * when the class has private members the interface doesn't know about
-   * (confirmed empirically — `Session` is "not assignable" to
-   * `SessionHookContext` with `this` passed raw). Each accessor here is a
-   * thin proxy onto the real private field/method — this is the ONE place
-   * that boundary is crossed, so every handler in hook-handlers.ts stays
-   * provably scoped to just what's declared on SessionHookContext, not
-   * Session's full surface.
-   */
-  private buildHookContext(): SessionHookContext {
-    // The object literal's own get/set accessors below each have their OWN
-    // dynamic `this` (bound to the ctx object itself, not this Session) —
-    // an arrow function is the only way to close over the real Session
-    // instance from inside them, hence capturing it under a plain name here.
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const self = this;
-    // errorState/errorAt/errorDetail are defined onto this object (they live
-    // on this.error). A spread would copy values and drop the setters. The
-    // base is built first so its type is not contextually forced to
-    // SessionHookContext before those three accessors exist.
-    const base: Omit<SessionHookContext, "errorState" | "errorAt" | "errorDetail"> = {
-      get id() {
-        return self.id;
-      },
-      get cwd() {
-        return self.cwd;
-      },
-      get liveCwd() {
-        return self._liveCwd;
-      },
-      set liveCwd(v: string | null) {
-        self._liveCwd = v;
-      },
-      get liveBranch() {
-        return self._liveBranch;
-      },
-      set liveBranch(v: string | null) {
-        self._liveBranch = v;
-      },
-      get agentSessionId() {
-        return self._agentSessionId;
-      },
-      set agentSessionId(v: string | null) {
-        self._agentSessionId = v;
-      },
-      get agentTranscriptPath() {
-        return self._agentTranscriptPath;
-      },
-      set agentTranscriptPath(v: string | null) {
-        self._agentTranscriptPath = v;
-      },
-      get fileChangeQueue() {
-        return self.fileChangeQueue;
-      },
-      set fileChangeQueue(v: Promise<void>) {
-        self.fileChangeQueue = v;
-      },
-      get gitIgnoreDirCache() {
-        return self.gitIgnoreDirCache;
-      },
-      get gateState() {
-        return self.gates.state;
-      },
-      set gateState(v) {
-        self.gates.state = v;
-      },
-      get gatePrompt() {
-        return self.gates.prompt;
-      },
-      set gatePrompt(v) {
-        self.gates.prompt = v;
-      },
-      get gateAt() {
-        return self.gates.at;
-      },
-      set gateAt(v) {
-        self.gates.at = v;
-      },
-      get promoteState() {
-        return self.promoteState;
-      },
-      set promoteState(v) {
-        self.promoteState = v;
-      },
-      get promoteSummary() {
-        return self.promoteSummary;
-      },
-      set promoteSummary(v) {
-        self.promoteSummary = v;
-      },
-      get promoteSuggestedBaseRef() {
-        return self.promoteSuggestedBaseRef;
-      },
-      set promoteSuggestedBaseRef(v) {
-        self.promoteSuggestedBaseRef = v;
-      },
-      get promoteAt() {
-        return self.promoteAt;
-      },
-      set promoteAt(v) {
-        self.promoteAt = v;
-      },
-      get permissionState() {
-        return self.permissionState;
-      },
-      set permissionState(v) {
-        self.permissionState = v;
-      },
-      get now() {
-        return self.hookNow;
-      },
-      get permissionAt() {
-        return self.permissionAt;
-      },
-      set permissionAt(v) {
-        self.permissionAt = v;
-      },
-      get pendingPermissionTool() {
-        return self.pendingPermissionTool;
-      },
-      set pendingPermissionTool(v) {
-        self.pendingPermissionTool = v;
-      },
-      get planState() {
-        return self.planState;
-      },
-      set planState(v) {
-        self.planState = v;
-      },
-      get planAt() {
-        return self.planAt;
-      },
-      set planAt(v) {
-        self.planAt = v;
-      },
-      get questionState() {
-        return self.questionState;
-      },
-      set questionState(v) {
-        self.questionState = v;
-      },
-      get questionHeader() {
-        return self.questionHeader;
-      },
-      set questionHeader(v) {
-        self.questionHeader = v;
-      },
-      get questionAt() {
-        return self.questionAt;
-      },
-      set questionAt(v) {
-        self.questionAt = v;
-      },
-      get elicitationState() {
-        return self.elicitationState;
-      },
-      set elicitationState(v) {
-        self.elicitationState = v;
-      },
-      get elicitationServer() {
-        return self.elicitationServer;
-      },
-      set elicitationServer(v) {
-        self.elicitationServer = v;
-      },
-      get elicitationAt() {
-        return self.elicitationAt;
-      },
-      set elicitationAt(v) {
-        self.elicitationAt = v;
-      },
-      get lastAssistantMessage() {
-        return self.lastAssistantMessage;
-      },
-      set lastAssistantMessage(v) {
-        self.lastAssistantMessage = v;
-      },
-      get currentTodo() {
-        return self.currentTodo;
-      },
-      set currentTodo(v) {
-        self.currentTodo = v;
-      },
-      get lastTurnEndedAt() {
-        return self.attention.lastTurnEndedAt;
-      },
-      set lastTurnEndedAt(v) {
-        self.attention.lastTurnEndedAt = v;
-      },
-      // Issue #1735 — who authored the current turn. See
-      // AttentionTracker.turnPromptSource's own doc comment.
-      get turnPromptSource() {
-        return self.attention.turnPromptSource;
-      },
-      set turnPromptSource(v) {
-        self.attention.turnPromptSource = v;
-      },
-      // Issue #1735 — the last turn end that meant "the agent's work is
-      // done". See AttentionTracker.workFinishedAt's own doc comment.
-      get workFinishedAt() {
-        return self.attention.workFinishedAt;
-      },
-      set workFinishedAt(v) {
-        self.attention.workFinishedAt = v;
-      },
-      get turnEndPingSent() {
-        return self.attention.turnEndPingSent;
-      },
-      set turnEndPingSent(v) {
-        self.attention.turnEndPingSent = v;
-      },
-      get backgroundTasks() {
-        return self.attention.backgroundTasks;
-      },
-      set backgroundTasks(v) {
-        self.attention.backgroundTasks = v;
-      },
-      get backgroundTasksAt() {
-        return self.attention.backgroundTasksAt;
-      },
-      set backgroundTasksAt(v) {
-        self.attention.backgroundTasksAt = v;
-      },
-      get compactState() {
-        return self.compactState;
-      },
-      set compactState(v) {
-        self.compactState = v;
-      },
-      get compactAt() {
-        return self.compactAt;
-      },
-      set compactAt(v) {
-        self.compactAt = v;
-      },
-      get subagentCount() {
-        return self.subagentCount;
-      },
-      set subagentCount(v) {
-        self.subagentCount = v;
-      },
-      get subagentCountAt() {
-        return self.subagentCountAt;
-      },
-      set subagentCountAt(v) {
-        self.subagentCountAt = v;
-      },
-      get endedReason() {
-        return self.endedReason;
-      },
-      set endedReason(v) {
-        self.endedReason = v;
-      },
-      get exitCode() {
-        return self.exitCode;
-      },
-      set exitCode(v) {
-        self.exitCode = v;
-      },
-      emitEvent: (kind, payload) => self.emitEvent(kind, payload),
-      emitAttentionSignalWithExtras: (kind, extras) =>
-        self.attention.emitAttentionSignalWithExtras(kind, extras, self.hookNow),
-      emitAttentionSignalDeferred: (kind, extras, alsoEmit) =>
-        self.attention.emitAttentionSignalDeferred(kind, extras, alsoEmit, self.hookNow),
-      cancelDeferred: (kind) => self.attention.cancelDeferred(kind),
-      markStateDirty: () => self.stateFile.schedule(),
-      clearIfConfirmedKind: (kind) => self.attention.clearIfConfirmedKind(kind, self.hookNow),
-      clearAttention: () => self.attention.clearAttention(self.hookNow),
-      resolveDeferredTurnEnd: () => self.attention.resolveDeferredTurnEnd(self.hookNow),
-      setBackgroundTasks: (tasks) => self.attention.setBackgroundTasks(tasks, self.hookNow),
-      bumpSubagentActivity: (agentId, kind) => self.bumpSubagentActivity(agentId, kind),
-      recordSubagentStart: (agentId, agentType, now) =>
-        self.recordSubagentStart(agentId, agentType, now),
-      recordSubagentStop: (agentId, summary, now) => self.recordSubagentStop(agentId, summary, now),
-      registerPendingGate: (gid, prompt) => self.registerPendingGate(gid, prompt, self.hookNow),
-      resolveGate: (gateId, decision, reason) => self.resolveGate(gateId, decision, reason),
-      pendingGateIds: () => self.pendingGateIds(),
-    };
-    return defineErrorHookAccessors(base, self.error);
-  }
-
   // `now` defaults to Date.now() (identical production behavior) — a
   // parameter purely so tests can drive a settle-window-eligible hook
   // message (permission_request/tool_failure/api_error) and later
@@ -2429,7 +1788,7 @@ export class Session {
     // PR 33a (Wave 6) — was a 24-case switch; now a thin dispatch through
     // HOOK_HANDLERS (hook-handlers.ts), one entry per hook kind, each
     // operating over the narrow SessionHookContext built by
-    // buildHookContext() above rather than a full Session. A kind with no
+    // buildHookContext() (session-hook-context.ts) rather than a full Session. A kind with no
     // entry (`"browser_action"`, or any future/unrecognized kind — see
     // HOOK_HANDLERS' own doc comment for why a missing key is never an
     // error) is a silent no-op, same as the original switch's
@@ -2441,7 +1800,15 @@ export class Session {
       // ~60 accessor closures per message; the only per-call input it needs
       // is `now`, passed through hookNow (saved/restored so a handler that
       // re-enters emitHookEvent can't clobber the outer call's clock).
-      this.hookContext ??= this.buildHookContext();
+      this.hookContext ??= buildHookContext(this, {
+        emitEvent: (kind, payload) => this.emitEvent(kind, payload),
+        markStateDirty: () => this.stateFile.schedule(),
+        bumpSubagentActivity: (agentId, kind) => this.bumpSubagentActivity(agentId, kind),
+        recordSubagentStart: (agentId, agentType, now) =>
+          this.recordSubagentStart(agentId, agentType, now),
+        recordSubagentStop: (agentId, summary, now) =>
+          this.recordSubagentStop(agentId, summary, now),
+      });
       const prevNow = this.hookNow;
       this.hookNow = now;
       try {
@@ -2975,8 +2342,7 @@ export class Session {
    * services/session-attach.ts's per-session subscriptions — except here the
    * manager itself is the aggregation point, not each route call. */
   onEvent(listener: EventListener): () => void {
-    this.eventListeners.add(listener);
-    return () => this.eventListeners.delete(listener);
+    return this.eventBus.onEvent(listener);
   }
 
   /** Everything currently buffered for this session, oldest first — replay
@@ -2984,7 +2350,7 @@ export class Session {
    * connecting /ws/events client. Mirrors getScrollback()'s "replay on
    * connect" role, just for structured events instead of raw bytes. */
   getEvents(): NotificationEvent[] {
-    return [...this.events];
+    return this.eventBus.getEvents();
   }
 
   /** Public accessor for `eventSeq` — the highest seq this session has ever
@@ -2995,13 +2361,13 @@ export class Session {
    * visible so a client can tell "the server restarted, my seq is stale"
    * apart from "I've simply seen further than the server has replayed". */
   get eventSeqHead(): number {
-    return this.eventSeq;
+    return this.eventBus.head;
   }
 
   /** Public accessor for `lastSeenSeq` — this session's own server-side read
    * cursor. See `eventSeqHead` above for why it's ephemeral by design. */
   get seenSeq(): number {
-    return this.lastSeenSeq;
+    return this.eventBus.seen;
   }
 
   /** Advance this session's read cursor to `seq` (a no-op if `seq` is behind
@@ -3016,11 +2382,7 @@ export class Session {
    * stale/duplicate "seen" message (e.g. replayed by a reconnecting
    * client) doesn't re-broadcast a no-op update to every other connection. */
   markEventsSeen(seq: number): boolean {
-    if (seq > this.lastSeenSeq) {
-      this.lastSeenSeq = seq;
-      return true;
-    }
-    return false;
+    return this.eventBus.markEventsSeen(seq);
   }
 
   /**
@@ -3110,7 +2472,7 @@ export class Session {
    * Writes browser/control-socket input into the pty. B9 — services/session-attach.ts's
    * `message` handler (and control-socket.ts's `sessions.input` op, which
    * ultimately calls this too) used to write straight through with no cap,
-   * while the PTY->WS direction (Session.onData's consumer in terminal.ts)
+   * while the PTY->WS direction (the onData fan-out's consumer in terminal.ts)
    * has always dropped past BACKPRESSURE_MAX_BUFFERED_BYTES using the
    * browser WS socket's own live `bufferedAmount`. There's no equivalent
    * signal on this side: node-pty's IPty.write() returns void, and the
@@ -4259,6 +3621,19 @@ export class PtyManager {
     return session;
   }
 
+  /** The one implementation behind every pure per-id delegation below
+   * (markEventsSeen, emitHookEvent, markHooksProven, areHooksProven,
+   * setCodexTranscriptPath, reportedCodexRateLimitTurnId,
+   * setReportedCodexRateLimitTurnId, resolveGate, resolvePromote,
+   * acceptDevServerPort, dismissDevServerPort, acknowledgeAttention): runs
+   * `fn` against the tracked session, or returns `fallback` for an id this
+   * process isn't tracking — the "unknown id is quietly ignored" posture
+   * every per-id lookup in this class shares (#2403). */
+  private withSession<T>(id: string, fallback: T, fn: (session: Session) => T): T {
+    const session = this.sessions.get(id);
+    return session ? fn(session) : fallback;
+  }
+
   get(id: string): Session | undefined {
     return this.sessions.get(id);
   }
@@ -4375,7 +3750,7 @@ export class PtyManager {
    * as every other per-id lookup in this class (e.g. get()). Returns
    * whether the cursor actually advanced (see Session.markEventsSeen). */
   markEventsSeen(id: string, seq: number): boolean {
-    return this.sessions.get(id)?.markEventsSeen(seq) ?? false;
+    return this.withSession(id, false, (s) => s.markEventsSeen(seq));
   }
 
   /** Routes one validated hook message (src/plugins/hooks.ts) to the session
@@ -4397,7 +3772,7 @@ export class PtyManager {
     now?: number,
     options?: { provesHookPipeline?: boolean },
   ): void {
-    this.sessions.get(id)?.emitHookEvent(message, now, options);
+    this.withSession(id, undefined, (s) => s.emitHookEvent(message, now, options));
   }
 
   /** Follow-up to #275 (gap #1) — see Session.markHooksProven's doc comment
@@ -4405,7 +3780,7 @@ export class PtyManager {
    * going through emitHookEvent above. Same "unknown id is quietly ignored"
    * posture as every other per-id lookup in this class. */
   markHooksProven(id: string): void {
-    this.sessions.get(id)?.markHooksProven();
+    this.withSession(id, undefined, (s) => s.markHooksProven());
   }
 
   /**
@@ -4413,13 +3788,13 @@ export class PtyManager {
    * message. See Session.areHooksProven's own doc comment.
    */
   areHooksProven(id: string): boolean {
-    return this.sessions.get(id)?.areHooksProven() ?? false;
+    return this.withSession(id, false, (s) => s.areHooksProven());
   }
 
   /** Issue #1734 — see Session.setCodexTranscriptPath's doc comment. Same
    * "unknown id is quietly ignored" posture as emitHookEvent above. */
   setCodexTranscriptPath(id: string, path: string): void {
-    this.sessions.get(id)?.setCodexTranscriptPath(path);
+    this.withSession(id, undefined, (s) => s.setCodexTranscriptPath(path));
   }
 
   /**
@@ -4446,12 +3821,12 @@ export class PtyManager {
    * already reported, so the sweep reports each failed turn exactly once.
    */
   reportedCodexRateLimitTurnId(id: string): string | null {
-    return this.sessions.get(id)?.getReportedCodexRateLimitTurnId() ?? null;
+    return this.withSession(id, null, (s) => s.getReportedCodexRateLimitTurnId());
   }
 
   /** Issue #1734 — see reportedCodexRateLimitTurnId. */
   setReportedCodexRateLimitTurnId(id: string, turnId: string | null): void {
-    this.sessions.get(id)?.setReportedCodexRateLimitTurnId(turnId);
+    this.withSession(id, undefined, (s) => s.setReportedCodexRateLimitTurnId(turnId));
   }
 
   /** Issue #178 — see Session.resolveGate's doc comment. A no-op (never
@@ -4469,13 +3844,13 @@ export class PtyManager {
     decision: "approved" | "denied" | "lapsed",
     reason?: string,
   ): void {
-    this.sessions.get(id)?.resolveGate(gateId, decision, reason);
+    this.withSession(id, undefined, (s) => s.resolveGate(gateId, decision, reason));
   }
 
   /** Issue #271 — see Session.resolvePromote's doc comment. Same "unknown id
    * is quietly ignored" posture as resolveGate above. */
   resolvePromote(id: string, decision: "accepted" | "declined"): void {
-    this.sessions.get(id)?.resolvePromote(decision);
+    this.withSession(id, undefined, (s) => s.resolvePromote(decision));
   }
 
   /**
@@ -4509,13 +3884,13 @@ export class PtyManager {
    * "unknown id is quietly ignored" posture as resolveGate/resolvePromote
    * above (returns false, the route's own 409). */
   acceptDevServerPort(id: string, port: string): boolean {
-    return this.sessions.get(id)?.acceptDevServerPort(port) ?? false;
+    return this.withSession(id, false, (s) => s.acceptDevServerPort(port));
   }
 
   /** Issue #404 — see Session.dismissDevServerPort's doc comment. Same
    * "unknown id is quietly ignored" posture as acceptDevServerPort above. */
   dismissDevServerPort(id: string, port: string): boolean {
-    return this.sessions.get(id)?.dismissDevServerPort(port) ?? false;
+    return this.withSession(id, false, (s) => s.dismissDevServerPort(port));
   }
 
   /** Issue #1430 — see Session.acknowledgeAttention's (and, underneath it,
@@ -4535,7 +3910,7 @@ export class PtyManager {
    * route reports, since there's nothing more specific to tell the caller
    * either way. */
   acknowledgeAttention(id: string): boolean {
-    return this.sessions.get(id)?.acknowledgeAttention() ?? false;
+    return this.withSession(id, false, (s) => s.acknowledgeAttention());
   }
 
   /**

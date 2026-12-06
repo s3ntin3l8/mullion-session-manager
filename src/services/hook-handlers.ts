@@ -7,11 +7,11 @@
 // and write through the narrow `SessionHookContext` facade instead of a full
 // `Session` instance.
 //
-// `SessionHookContext` is deliberately NOT `Session` itself: Session's own
-// state fields stay `private`, and pty-manager.ts's `buildHookContext()`
-// constructs one of these per emitHookEvent() call as a thin accessor
-// facade (get/set pairs proxying the real private fields, methods
-// forwarding to the real private methods) — see that method's own doc
+// `SessionHookContext` is deliberately NOT `Session` itself:
+// session-hook-context.ts's `buildHookContext()` constructs one of these
+// (once per Session, lazily, from emitHookEvent()) as a thin accessor
+// facade (get/set pairs proxying Session's hook-driven state fields, methods
+// forwarding to Session's own methods) — see that function's own doc
 // comment for why a plain `this` can't satisfy this interface (TypeScript
 // rejects assigning a class with private members to a structurally-matching
 // external interface). The set of members below is exactly the union of
@@ -28,8 +28,8 @@
 // emitAttentionSignalWithExtras/clearIfConfirmedKind/resolveDeferredTurnEnd/
 // setBackgroundTasks members, and the lastTurnEndedAt/turnEndPingSent/
 // backgroundTasks/backgroundTasksAt get/set pairs, are still proxied by
-// pty-manager.ts's `buildHookContext()` — only now onto `self.attention.*`
-// instead of `self.*` directly. This file's handlers are unchanged either
+// session-hook-context.ts's `buildHookContext()` — onto `session.attention.*`
+// rather than onto Session's own fields directly. This file's handlers are unchanged either
 // way: they only ever went through the ctx facade, never Session's fields
 // directly. bumpSubagentActivity/recordSubagentStart/recordSubagentStop
 // stayed on Session — they never touch attention state, despite being

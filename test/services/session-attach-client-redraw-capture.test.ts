@@ -16,7 +16,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const { PtyManager } = await import("../../src/services/pty-manager.js");
 
-// #3154 — Session.wireAttachClient's onData used to drop EVERYTHING during the
+// #3154 — the attach wiring's onData (wireAttachClient) used to drop EVERYTHING during the
 // ~1.2 s redraw-nudge window, including real program output. Drives the real
 // Session onData path (not RedrawNudge in isolation).
 describe("Session scrollback during a redraw-nudge window (#3154)", () => {
