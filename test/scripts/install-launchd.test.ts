@@ -65,6 +65,38 @@ env > "$OUT"
       // The comment line and the blank one are not variables.
       expect(printed).not.toMatch(/^# a comment$/m);
     });
+
+    // The server rotates its own log (launchd never rotates StandardOutPath),
+    // into a file that is NOT one of launchd's own out/err files.
+    async function logFileSeenByServer(dotenv: string): Promise<string | undefined> {
+      fs.writeFileSync(path.join(fakeHome, ".env"), dotenv);
+      const outFile = path.join(fakeHome, "env.out");
+      writeShim(binDir, "fake-node", `#!/usr/bin/env bash\nenv > "$OUT"\n`);
+      await execFileAsync("sh", [LAUNCHER_SCRIPT], {
+        env: {
+          ...baseEnv,
+          HOME: fakeHome,
+          MULLION_HOME: fakeHome,
+          MULLION_NODE_BIN: path.join(binDir, "fake-node"),
+          OUT: outFile,
+        },
+      });
+      return /^MULLION_LOG_FILE=(.*)$/m.exec(fs.readFileSync(outFile, "utf8"))?.[1];
+    }
+
+    it("points the server at a per-role rotated log, distinct from launchd's out/err files", async () => {
+      expect(await logFileSeenByServer("")).toBe(
+        path.join(fakeHome, "logs/com.mullion.primary.log"),
+      );
+      expect(await logFileSeenByServer("MULLION_ROLE=agent\n")).toBe(
+        path.join(fakeHome, "logs/com.mullion.agent.log"),
+      );
+    });
+
+    it("lets the .env override the log file, or turn it off with an empty value", async () => {
+      expect(await logFileSeenByServer("MULLION_LOG_FILE=/var/log/m.log\n")).toBe("/var/log/m.log");
+      expect(await logFileSeenByServer("MULLION_LOG_FILE=\n")).toBe("");
+    });
   });
 
   // The macOS branch (issue #1718, roadmap 8.4). The platform detection goes

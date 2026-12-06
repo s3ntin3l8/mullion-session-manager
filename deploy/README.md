@@ -853,8 +853,19 @@ gui/$UID <plist>` + `launchctl enable`. The job is booted out first (that is
 - **The label.** `com.mullion.primary` / `com.mullion.agent` is what the
   self-update restarts. It is written into the job's `MULLION_SERVICE_UNIT`,
   so renaming the job does not need a script edit.
-- **Logs.** `<install root>/logs/com.mullion.<role>.{out,err}.log` — the
-  launchd analogue of the journal (`journalctl --user -u mullion.service -f`).
+- **Logs.** `<install root>/logs/com.mullion.<role>.log` is the server's own
+  log — the launchd analogue of the journal (`journalctl --user -u
+mullion.service -f`). The server rotates it itself at 10 MiB, keeping one
+  previous generation (`com.mullion.<role>.log.1`), so it is bounded at about
+  20 MiB. launchd never rotates its `StandardOutPath`/`StandardErrorPath`
+  files, and the job `exec`s node (so launchd keeps tracking node) leaving no
+  parent to do it; that is why the server does. `com.mullion.<role>.{out,err}.log`
+  now hold what is written before the server starts, crashes, and the occasional runtime `console.*` warning. An
+  `out.log` that grew large under an earlier release is left untouched: launchd
+  holds it open, so renaming it would only redirect launchd's writes into the
+  renamed file. It no longer grows from request logging; delete it by hand when
+  you no longer need it. Set `MULLION_LOG_FILE` in the `.env` to log elsewhere,
+  or empty to log to stdout (launchd's `out.log`) again.
 - **Updates.** The in-app "Update now" button works the same way: the updater
   runs as its own **one-shot launchd job** (the app's own job is killed by
   the restart the update triggers, so the updater cannot be a child of it),
@@ -942,7 +953,7 @@ Homebrew tools or the Android SDK, or whether Homebrew is on a session's `PATH`.
 An incomplete setup does not fail fast: a build can hang or loop until the
 task's time budget runs out. If a Mac lacks `xcode`, the agent logs the failing
 step once per state change at `info` in
-`<install root>/logs/com.mullion.<role>.out.log`
+`<install root>/logs/com.mullion.<role>.log` (`tail -f` it)
 (`[host-capabilities] xcode unavailable: simctl missing` /
 `first launch incomplete` / `no simulator runtime`); **Settings → Hosts** shows
 the `Xcode` capability chip once present (and **Session environment** shows the
