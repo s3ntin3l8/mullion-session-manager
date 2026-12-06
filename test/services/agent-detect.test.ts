@@ -568,6 +568,88 @@ describe("getCachedAgents", () => {
     }
   });
 
+  it("re-probes a result holding a failed probe after 10 s, not the full 60 s TTL", async () => {
+    available = {};
+    clearAgentsCacheForTests();
+    const spawnMock = vi.mocked((await import("node:child_process")).spawn);
+    hangBins = new Set(["codex"]);
+    vi.useFakeTimers();
+    try {
+      const pending = getCachedAgents();
+      await vi.advanceTimersByTimeAsync(5_000);
+      const first = await pending;
+      expect(first.find((r) => r.id === "agent:codex")?.probeError).toBe("timeout");
+      hangBins = new Set();
+      spawnMock.mockClear();
+
+      // Still inside the failed-probe window: served from cache.
+      await vi.advanceTimersByTimeAsync(5_000);
+      await getCachedAgents();
+      expect(spawnMock).not.toHaveBeenCalled();
+
+      // Past it (but well under 60 s): the next read triggers a re-probe.
+      await vi.advanceTimersByTimeAsync(6_000);
+      await getCachedAgents();
+      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalled());
+    } finally {
+      vi.useRealTimers();
+      hangBins = new Set();
+    }
+  });
+
+  it("backs off while the agent probes keep failing: 10 s, then 20 s", async () => {
+    available = {};
+    clearAgentsCacheForTests();
+    const spawnMock = vi.mocked((await import("node:child_process")).spawn);
+    hangBins = new Set(["codex"]);
+    vi.useFakeTimers();
+    try {
+      const first = getCachedAgents();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await first;
+
+      // 10 s later the entry is stale: this read serves it and re-probes.
+      await vi.advanceTimersByTimeAsync(10_001);
+      spawnMock.mockClear();
+      await getCachedAgents();
+      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      // Second consecutive failed batch: the TTL doubled to 20 s.
+      spawnMock.mockClear();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await getCachedAgents();
+      expect(spawnMock).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(6_000);
+      await getCachedAgents();
+      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalled());
+    } finally {
+      vi.useRealTimers();
+      hangBins = new Set();
+    }
+  });
+
+  it("does not shorten the TTL for a failed shell probe alone", async () => {
+    available = {};
+    clearAgentsCacheForTests();
+    const spawnMock = vi.mocked((await import("node:child_process")).spawn);
+    hangBins = new Set(["bash"]);
+    vi.useFakeTimers();
+    try {
+      const first = getCachedAgents();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await first;
+      hangBins = new Set();
+      spawnMock.mockClear();
+      await vi.advanceTimersByTimeAsync(20_000);
+      await getCachedAgents();
+      expect(spawnMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      hangBins = new Set();
+    }
+  });
+
   it("shares one probe batch between concurrent cold callers", async () => {
     available = {};
     clearAgentsCacheForTests();

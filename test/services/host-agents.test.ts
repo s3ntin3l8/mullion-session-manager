@@ -125,6 +125,16 @@ describe("host agent tracker (issue #2240)", () => {
     ).toEqual(["claude"]);
   });
 
+  it("is unknown (null) when an agent probe failed, so a startup timeout never reads as not installed", () => {
+    const timedOut = { ...agent("claude", false), probeError: "timeout" as const };
+    expect(availableAgentBins([timedOut, agent("codex", true)])).toBeNull();
+  });
+
+  it("ignores a failed shell probe: it says nothing about the agent CLIs", () => {
+    const timedOut = { ...agent("bash", false, "shell"), probeError: "timeout" as const };
+    expect(availableAgentBins([timedOut, agent("codex", true)])).toEqual(["codex"]);
+  });
+
   it("keeps each available agent CLI's version, never shells or unavailable ones", () => {
     expect(
       availableAgentVersions([

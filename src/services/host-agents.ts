@@ -65,8 +65,24 @@ export interface HostProtocol extends AgentProtocolInfo {
 
 const LEGACY_PROTOCOL: HostProtocol = { ...LEGACY_BASELINE, legacy: true };
 
-/** The agent binaries (`claude`, `codex`, …) a probe found, shells excluded. */
-export function availableAgentBins(detected: readonly DetectedAgent[]): string[] {
+/**
+ * The agent binaries (`claude`, `codex`, …) a probe found, shells excluded, or
+ * `null` (UNKNOWN) when an agent CLI's probe FAILED.
+ *
+ * A failed probe (timed out, errored) is not an answer: with no earlier
+ * positive to keep, `detectAgents` reports it `available: false` plus a
+ * `probeError`. Listing the host without that CLI would record a KNOWN list
+ * lacking it, and placement refuses a host it knows lacks one, so a startup
+ * timeout would refuse the host until the next re-read. Advertising the CLI as
+ * present would be a lie `/api/hosts` shows as installed. The honest value is
+ * `null`, as for an agent that predates `/internal/agents`: placement fails
+ * open on it and notes "agent list unknown". A shell probe failing says
+ * nothing about the agent CLIs.
+ */
+export function availableAgentBins(detected: readonly DetectedAgent[]): string[] | null {
+  if (detected.some((a) => a.kind === "agent" && !a.available && a.probeError !== undefined)) {
+    return null;
+  }
   return detected.filter((a) => a.kind === "agent" && a.available).map((a) => a.command);
 }
 
