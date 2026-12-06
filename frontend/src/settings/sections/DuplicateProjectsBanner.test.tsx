@@ -208,7 +208,9 @@ describe("DuplicateProjectsBanner", () => {
       .mockReturnValueOnce(
         new Promise((resolve) => (finishConfirmRead = () => resolve({ groups: [] }))),
       )
-      .mockReturnValueOnce(new Promise((resolve) => (finishCheck = () => resolve({ groups: [] }))))
+      .mockReturnValueOnce(
+        new Promise((resolve) => (finishCheck = () => resolve({ groups: [group] }))),
+      )
       .mockReturnValueOnce(
         new Promise((resolve) => (finishMergeRead = () => resolve({ groups: [remainingGroup] }))),
       );
@@ -232,6 +234,34 @@ describe("DuplicateProjectsBanner", () => {
 
     await act(async () => finishMergeRead());
     expect(screen.getByText("#31 · macbook · /m → #19 · this machine · /a")).toBeInTheDocument();
+    expect(screen.queryByText("#30 · macbook · /m → #19 · this machine · /a")).toBeNull();
+  });
+
+  it("clears checking when a confirm re-read supersedes the refresh after merging", async () => {
+    vi.mocked(api.mergeProject).mockResolvedValue({ survivor: {} as never, counts });
+    const user = open();
+    const rowButton = { name: "Merge into #19 (this machine)" };
+    await user.click(await screen.findByRole("button", rowButton));
+
+    let finishMergeRead!: () => void;
+    let finishConfirmRead!: () => void;
+    vi.mocked(api.getProjectDuplicates)
+      .mockReturnValueOnce(
+        new Promise((resolve) => (finishMergeRead = () => resolve({ groups: [group] }))),
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => (finishConfirmRead = () => resolve({ groups: [] }))),
+      );
+
+    await user.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(api.getProjectDuplicates).toHaveBeenCalledTimes(3));
+    await user.click(screen.getByRole("button", rowButton));
+    expect(api.getProjectDuplicates).toHaveBeenCalledTimes(4);
+
+    await act(async () => finishMergeRead());
+    await act(async () => finishConfirmRead());
+    expect(screen.getByRole("button", { name: "Check" })).toBeEnabled();
+    expect(screen.getByText("No duplicates found")).toBeInTheDocument();
   });
 
   it("says so when there are none", async () => {
