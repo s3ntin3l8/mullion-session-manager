@@ -521,27 +521,23 @@ function relocateHostMappings(tx: HostTx, fromId: string, toId: string | null): 
       meta.auto.includes(fromId) || meta.declined.includes(fromId) || meta.managed.includes(fromId);
     if (!hasMapping && !hasMeta && !ownedByFrom) continue;
 
-    const nextMap: Record<string, string> = Object.create(null) as Record<string, string>;
+    // A Map, not an object keyed by host id: the ids are caller-supplied, so a
+    // plain-object write by id is a property-injection sink.
+    const nextMap = new Map<string, string>();
     for (const [hostId, cwd] of Object.entries(map)) {
-      if (hostId !== fromId)
-        Object.defineProperty(nextMap, hostId, { value: cwd, enumerable: true });
+      if (hostId !== fromId) nextMap.set(hostId, cwd);
     }
     let cwd = project.cwd;
     const ownerAfter = ownedByFrom ? toId : project.hostId;
     if (toId !== null) {
-      if (Object.hasOwn(nextMap, toId)) {
+      if (nextMap.has(toId)) {
         // toId already has a path for this project: it wins.
         if (ownerAfter === toId) {
-          cwd = nextMap[toId];
-          delete nextMap[toId];
+          cwd = nextMap.get(toId) as string;
+          nextMap.delete(toId);
         }
       } else if (hasMapping && ownerAfter !== toId) {
-        Object.defineProperty(nextMap, toId, {
-          value: map[fromId],
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
+        nextMap.set(toId, map[fromId]);
       }
     }
     const swap = (list: string[]): string[] => {
@@ -551,12 +547,12 @@ function relocateHostMappings(tx: HostTx, fromId: string, toId: string | null): 
     };
     let declined = swap(meta.declined);
     // An entry exists for toId now, so it is not declined.
-    if (toId !== null && Object.hasOwn(nextMap, toId)) {
+    if (toId !== null && nextMap.has(toId)) {
       declined = declined.filter((h) => h !== toId);
     }
     tx.update(projects)
       .set({
-        hostCwds: serializeHostCwds(nextMap),
+        hostCwds: serializeHostCwds(Object.fromEntries(nextMap)),
         hostCwdsMeta: serializeHostCwdsMeta({
           auto: swap(meta.auto),
           declined,
