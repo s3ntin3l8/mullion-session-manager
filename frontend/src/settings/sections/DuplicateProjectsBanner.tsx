@@ -63,7 +63,7 @@ export function DuplicateProjectsBanner() {
       .getProjectDuplicates(refresh ? { refresh: true } : undefined)
       .then((r) => seq === readSeq.current && setGroups(r.groups))
       .catch(() => seq === readSeq.current && setCheckError(true))
-      .finally(() => setChecking(false));
+      .finally(() => seq === readSeq.current && setChecking(false));
   }, []);
 
   useEffect(() => {
@@ -213,7 +213,9 @@ export function DuplicateProjectsBanner() {
                               : { ...prev, gone: true },
                         );
                       })
-                      .catch(() => undefined);
+                      .catch(() => undefined)
+                      // This read can supersede a load that set checking.
+                      .finally(() => seq === readSeq.current && setChecking(false));
                   }}
                   disabled={d.refusal !== null || merging}
                 >

@@ -91,6 +91,19 @@ describe("DuplicateProjectsBanner", () => {
     );
   });
 
+  it("keeps the existing counts and Merge available if the confirm re-read fails", async () => {
+    const user = open();
+    const button = await screen.findByRole("button", { name: "Merge into #19 (this machine)" });
+    vi.mocked(api.getProjectDuplicates).mockRejectedValueOnce(new Error("down"));
+
+    await user.click(button);
+
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "5 tasks (1 live), 2 active sessions",
+    );
+    expect(screen.getByRole("button", { name: "Merge" })).toBeEnabled();
+  });
+
   it("does not reopen a confirm that was cancelled before the re-read landed", async () => {
     const user = open();
     const button = await screen.findByRole("button", { name: "Merge into #19 (this machine)" });
@@ -182,6 +195,73 @@ describe("DuplicateProjectsBanner", () => {
     vi.mocked(api.getProjectDuplicates).mockResolvedValue({ groups: [] });
     await check();
     expect(api.getProjectDuplicates).toHaveBeenLastCalledWith({ refresh: true });
+  });
+
+  it("keeps Check disabled until the newest overlapping load settles", async () => {
+    const remainingGroup = { ...group, duplicates: [{ ...group.duplicates[0], id: 31 }] };
+    let finishConfirmRead!: () => void;
+    let finishCheck!: () => void;
+    let finishMergeRead!: () => void;
+    let finishMerge!: () => void;
+    vi.mocked(api.getProjectDuplicates)
+      .mockResolvedValueOnce({ groups: [group] })
+      .mockReturnValueOnce(
+        new Promise((resolve) => (finishConfirmRead = () => resolve({ groups: [] }))),
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => (finishCheck = () => resolve({ groups: [group] }))),
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => (finishMergeRead = () => resolve({ groups: [remainingGroup] }))),
+      );
+    vi.mocked(api.mergeProject).mockReturnValueOnce(
+      new Promise((resolve) => (finishMerge = () => resolve({ survivor: {} as never, counts }))),
+    );
+
+    const user = open();
+    await user.click(await screen.findByRole("button", { name: "Merge into #19 (this machine)" }));
+    await user.click(screen.getByRole("button", { name: "Merge" }));
+    // The confirm's read reveals Check while the merge request is still in flight.
+    await act(async () => finishConfirmRead());
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    await act(async () => finishMerge());
+    expect(api.getProjectDuplicates).toHaveBeenCalledTimes(4);
+
+    await act(async () => finishCheck());
+    expect(screen.getByRole("button", { name: "Check" })).toBeDisabled();
+    expect(screen.queryByText("No duplicates found")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("duplicate-projects")).not.toBeInTheDocument();
+
+    await act(async () => finishMergeRead());
+    expect(screen.getByText("#31 · macbook · /m → #19 · this machine · /a")).toBeInTheDocument();
+    expect(screen.queryByText("#30 · macbook · /m → #19 · this machine · /a")).toBeNull();
+  });
+
+  it("clears checking when a confirm re-read supersedes the refresh after merging", async () => {
+    vi.mocked(api.mergeProject).mockResolvedValue({ survivor: {} as never, counts });
+    const user = open();
+    const rowButton = { name: "Merge into #19 (this machine)" };
+    await user.click(await screen.findByRole("button", rowButton));
+
+    let finishMergeRead!: () => void;
+    let finishConfirmRead!: () => void;
+    vi.mocked(api.getProjectDuplicates)
+      .mockReturnValueOnce(
+        new Promise((resolve) => (finishMergeRead = () => resolve({ groups: [group] }))),
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => (finishConfirmRead = () => resolve({ groups: [] }))),
+      );
+
+    await user.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(api.getProjectDuplicates).toHaveBeenCalledTimes(3));
+    await user.click(screen.getByRole("button", rowButton));
+    expect(api.getProjectDuplicates).toHaveBeenCalledTimes(4);
+
+    await act(async () => finishMergeRead());
+    await act(async () => finishConfirmRead());
+    expect(screen.getByRole("button", { name: "Check" })).toBeEnabled();
+    expect(screen.getByText("No duplicates found")).toBeInTheDocument();
   });
 
   it("says so when there are none", async () => {
