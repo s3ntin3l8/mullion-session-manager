@@ -121,14 +121,14 @@ label"` vs. `"GitHub issue was closed"` — even though both route
   guard exists so Retry can still resume a `failed` task, and `done` has no
   Retry to protect: every done task from the normal pipeline has a branch,
   so requiring one to be absent would make this exception dead on arrival.
-  Deleting a done task's row only removes Mullion's own record: the closed
-  issue and its PR stay on GitHub untouched — not necessarily _merged_:
-  `approveTask` sets `prNumber`/`prUrl` unconditionally but only requests a
+  Deleting a done task removes Mullion's record and attempts to delete its
+  `mullion/task-*` branch on origin after confirming the branch has no open PR.
+  The closed issue and its PR stay on GitHub. The PR may still be open because
+  `approveTask` sets `prNumber`/`prUrl` unconditionally and only requests a
   merge when the project has `mergeOnApprove` on (default off), and even
-  then the merge sweep is async/best-effort, so a done task's PR is often
-  still open — and the local branch is untouched too (worktree cleanup at
-  approve time already removed the worktree directory, never the branch —
-  see the Worktree lifecycle section below). `failed` task cleanup beyond
+  then the merge sweep is async/best-effort. The local branch stays in place
+  after approval removes the worktree directory (see the Worktree lifecycle
+  section below). `failed` task cleanup beyond
   the `#729` case above is deliberately out of scope here — a separate
   effort, since Retry must still be able to resume an ordinary
   claimed-then-failed task.

@@ -482,7 +482,9 @@ export async function updatePullRequestBranch(
 }
 
 /**
- * Deletes an origin branch ref after a merge or explicit task cleanup.
+ * Deletes an origin branch ref after a successful merge or after the task
+ * record is explicitly discarded. A live failed task needs its branch for
+ * Retry, so failure transitions must leave the ref in place.
  * GitHub may answer 404 or 422 for an already-absent ref.
  */
 export async function deleteRemoteBranch(

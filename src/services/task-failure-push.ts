@@ -44,12 +44,12 @@ export async function preserveTaskBranchOnFailure(
     // Check the branch after the WIP commit, which may itself edit workflows.
     // Preservation uses the ordinary push credential.
     const gate = await evaluateWorkflowGate(app, task, hostId);
-    if (gate.kind !== "clear") {
-      throw new Error(
-        gate.kind === "unverified"
-          ? gate.detail
-          : "The task branch changes .github/workflows/ and needs the workflow push path",
-      );
+    if (gate.kind === "unverified") throw new Error(gate.detail);
+    if (gate.kind === "approved") {
+      throw new Error("The approved workflow changes can only be pushed through task promotion");
+    }
+    if (gate.kind === "held") {
+      throw new Error("The changes to .github/workflows/ need operator approval before pushing");
     }
 
     const repo = await resolveRepoRefResult(app, project);

@@ -80,6 +80,8 @@ export async function parkRateLimitedTask(
   const beyondCap = reset.getTime() - Date.now() > maxParkMs;
   const project = getProjectById(app, projectId);
   const hostId = resolveSessionHostId(app, row);
+  // The park opt-in covers resumable parks. Resets beyond the cap use the
+  // existing reviewing-gate failure path, which salvages work locally.
   const pushError =
     project && !beyondCap ? await preserveTaskBranchOnFailure(app, task, project, hostId) : null;
 

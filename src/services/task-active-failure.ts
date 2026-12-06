@@ -46,8 +46,8 @@ export async function failActiveTaskWithDiagnostics(
   );
   const failureReason = notStarted?.failureReason ?? params.failureReason;
   const diagnostics = notStarted?.failureDiagnostics ?? killDiagnostics;
-  // Keep the task out of Retry and Abandon until the preservation attempt
-  // has finished with the worker's checkout.
+  // Preserve the checkout before publishing the failed state. This precedes
+  // the CAS, so a concurrent transition can still win while git is running.
   const pushError =
     via === "budget-exceeded"
       ? await preserveTaskBranchOnFailure(app, task, project, hostId)
@@ -68,7 +68,12 @@ export async function failActiveTaskWithDiagnostics(
       ),
     )
     .run();
-  if (updated.changes === 0) return;
+  if (updated.changes === 0) {
+    if (pushError) {
+      app.log.warn({ taskId: task.id, sessionId: session.id }, pushError);
+    }
+    return;
+  }
   recordTaskTransition(app, {
     taskId: task.id,
     projectId: project.id,
