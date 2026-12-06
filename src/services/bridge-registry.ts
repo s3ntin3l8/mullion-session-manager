@@ -457,7 +457,7 @@ export interface PairingPayload {
  * encrypted or signed — the pairing code inside it is already the secret
  * (short-lived, single-use); the URL is not sensitive. Symmetric with
  * `decodePairingPayload`, and both are meant to be shared by the future
- * `/ws/agent-bridge` route (which encodes) and Mullion Helper (which
+ * `/ws/agent-bridge` route (which encodes) and Mullion desktop app (which
  * decodes), so the two ends can't drift on the format
  * independently. */
 export function encodePairingPayload(payload: PairingPayload): string {

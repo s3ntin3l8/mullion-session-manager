@@ -96,7 +96,7 @@ export function resolveCommand(rest) {
   if (first === "helper") {
     return {
       error:
-        "'mullion helper' has moved to the Mullion Helper tray app — " +
+        "'mullion helper' has moved to the Mullion desktop app — " +
         "install it from https://github.com/s3ntin3l8/mullion-helper/releases/latest",
     };
   }

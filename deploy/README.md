@@ -52,7 +52,7 @@ applied by anything in this repo or its CI. `install.sh` and
   pointing at the app's local port. Also includes a commented-out webhook
   router for GitHub webhook delivery — see
   [`docs/github-integration.md`](../docs/github-integration.md) — a
-  commented-out router exempting the SSH-agent bridge helper's two paths
+  commented-out router exempting the SSH-agent bridge's two paths
   from forwardAuth — see "Optional: SSH-agent bridge behind a forwardAuth
   gateway" below — and a commented-out `mullion-agent` router for remote
   execution agents on a dedicated hostname — see "Optional: dedicated agent
@@ -377,8 +377,8 @@ The one-time pairing link (Settings → Hosts & SSH bridges → Add host →
 _Generate pairing code_) embeds the primary's address. By default the primary
 derives it from the request's `Host` header and scheme. A reverse proxy that
 rewrites `Host` or terminates TLS without a correct `X-Forwarded-Proto` can
-yield a link the desktop Helper cannot use. Set `MULLION_PUBLIC_URL` in `.env`
-to the address the Helper should dial:
+yield a link the desktop app cannot use. Set `MULLION_PUBLIC_URL` in `.env`
+to the address the desktop app should dial:
 
 ```sh
 MULLION_PUBLIC_URL=https://mullion.example.com
@@ -394,15 +394,15 @@ See [`docs/ssh-agent.md`](../docs/ssh-agent.md) for the feature itself; this
 section covers only what a Traefik + forwardAuth (Authentik/Authelia/etc.)
 deployment needs on top.
 
-**The problem.** Mullion Helper's bundled bridge worker has no browser cookie
+**The problem.** The Mullion desktop app's bundled bridge worker has no browser cookie
 jar and runs no OIDC flow. It authenticates by presenting its own
 credential directly in the first handshake frame of the
 `/ws/agent-bridge` connection, or in the body of its periodic
 `POST /api/bridges/renew` renewal call — never a browser session cookie or a
-`MULLION_AUTH_TOKEN` bearer header, since a laptop/PC running the helper has
+`MULLION_AUTH_TOKEN` bearer header, since a laptop/PC running the desktop app has
 no way to obtain either. When Mullion sits behind a forwardAuth gateway, the
 gateway's SSO middleware intercepts every request before it reaches Mullion
-at all and 302s it to the SSO challenge, so the helper's handshake and its
+at all and 302s it to the SSO challenge, so the desktop app's handshake and its
 renewal call never get a chance to present that credential:
 
 ```
@@ -421,7 +421,7 @@ These match `isProtectedPath`'s own `/ws/agent-bridge` and
 `/api/bridges/renew` exemptions in `src/plugins/auth.ts` exactly — both are
 exact-path matches there, not prefix matches — so a router-level exemption
 that drifts from that in-app list either reopens a path the app still
-expects to gate, or leaves the helper unable to reach a path the app
+expects to gate, or leaves the desktop app unable to reach a path the app
 already treats as self-authenticating. Keep the two lists in sync.
 
 **Explicitly NOT exempt, and why the shape matters.** `POST /api/bridges`
@@ -471,7 +471,7 @@ mullion-agent-bridge:
 It matches only the two exact paths above (`Path()`, not `PathPrefix`, and
 method-blind — the rule matches every HTTP method on those paths, same as
 `isProtectedPath`'s own check) and carries no auth middleware, since the
-helper's own credential is the auth check for this surface. Unlike
+desktop app's own credential is the auth check for this surface. Unlike
 `mullion-webhooks`, which sidesteps any overlap by using its own
 `CHANGEME_WEBHOOK_HOSTNAME`, this router shares `CHANGEME_HOSTNAME` with the
 main router, so both match the same two paths. Because this router's rule is
@@ -660,26 +660,26 @@ If you run inside containers, test scratchpads, or manage the systemd service in
 
 This installs the release package, node_modules, and `.env`, but skips writing `~/.config/systemd/user/` and invoking `systemctl`. On macOS the same flag skips writing `~/Library/LaunchAgents/` and invoking `launchctl`.
 
-## Adding a host: the Helper or a one-liner (issue #2257)
+## Adding a host: the desktop app or a one-liner (issue #2257)
 
 There are two ways to bring a machine up as an agent of an existing primary.
 Both start from Settings → Hosts → **Add host**, which mints a one-time
 pairing code.
 
-**Graphical (macOS, Windows): Mullion Helper.** The desktop tray app installs
+**Graphical (macOS, Windows): the Mullion desktop app.** It installs
 and pairs the agent for you. It is needed only for the first install: after
 that the tray's own updater keeps it current, and Mullion's self-update keeps
-the agent current. Every mullion-helper release from v0.1.18 on carries the
+the agent current. Every mullion-helper release from v0.1.21 on carries the
 same stable installer names, so these links always serve the newest copy:
 
-- macOS (Apple silicon): [`mullion-helper-arm64.dmg`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-arm64.dmg)
-- Windows (x64): [`mullion-helper-setup-x64.exe`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-setup-x64.exe)
+- macOS (Apple silicon): [`mullion-arm64.dmg`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-arm64.dmg)
+- Windows (x64): [`mullion-setup-x64.exe`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-setup-x64.exe)
 
 They are not code-signed yet, so Gatekeeper (macOS) and SmartScreen (Windows)
-warn on first launch. The Add-host card's "Download Mullion Helper" button
+warn on first launch. The Add-host card's "Download Mullion for macOS (Apple silicon)" button (or its Windows/generic variant)
 links the one for the viewer's OS (the
 [releases page](https://github.com/s3ntin3l8/mullion-helper/releases/latest)
-on anything else); "Open in Helper" then hands it the pairing link.
+on anything else); "Open in Mullion" then hands it the pairing link.
 
 **Scripted (Linux, servers, a headless Mac or PC): the one-liners.** The
 Add-host card also prints both bootstrap commands with the code filled in,

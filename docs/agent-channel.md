@@ -326,7 +326,7 @@ fallback to another host.
 ## Ownership
 
 The dialer is a plugin of the **daemon** (`src/plugins/agent-channel-client.ts`).
-Mullion Helper only configures and shows status: closing or updating Helper does
+The Mullion desktop app only configures and shows status: closing or updating it does
 not stop the daemon, its channel, or running sessions.
 
 ## Readiness

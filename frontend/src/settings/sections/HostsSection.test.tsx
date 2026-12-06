@@ -787,12 +787,12 @@ describe("HostsSection", () => {
     const panel = await dialog.findByTestId("pairing-link-panel");
     expect(panel).toHaveTextContent("http://primary.test");
     expect(within(panel).getByText(code)).toBeInTheDocument();
-    expect(within(panel).getByRole("link", { name: "Open in Helper" })).toHaveAttribute(
+    expect(within(panel).getByRole("link", { name: "Open in Mullion" })).toHaveAttribute(
       "href",
       pairingLink,
     );
     expect(
-      within(panel).getByRole("link", { name: "Download Mullion Helper" }),
+      within(panel).getByRole("link", { name: "Download the Mullion desktop app" }),
     ).toBeInTheDocument();
     expect(panel).toHaveTextContent("MULLION_AGENT_PAIRING_CODE_STDIN=1");
     expect(panel).not.toHaveTextContent("MULLION_AGENT_PAIRING_FORCE=1");

@@ -244,7 +244,7 @@ host has an unacknowledged `replaced` event within the last 30 days (queried via
 
 In **Settings → Hosts & SSH bridges**, select **Add host**, then
 **Generate pairing code**. For a Mac or Windows machine, open the pairing link on that machine in the
-Mullion Helper. For a headless Linux or macOS host, copy and run the install
+Mullion desktop app. For a headless Linux or macOS host, copy and run the install
 command there. Pairing grants permission to run sessions. Configure SSH key
 sharing separately with an SSH-agent bridge.
 
@@ -260,20 +260,20 @@ URL-encoded. It carries the primary's URL and the bootstrap code and nothing
 else — never a durable credential or the enrollment secret, and the code is
 never logged. A link with another scheme or action, a non-http(s) `url`, a
 `url` carrying userinfo (`user:pass@`), a code that is not 64 lowercase hex
-characters, or any extra parameter is invalid and the Helper must refuse it;
+characters, or any extra parameter is invalid and the desktop app must refuse it;
 a valid `url` is reduced to its origin. A primary served under a path prefix
 therefore keeps it only where the agent already knows it: `mullion-host pair`
 given the bare origin, while the `.env`'s `MULLION_PRIMARY_URL` names that
 origin with a prefix, redeems against that prefixed base URL and leaves the
 `.env` as it is; a fresh install takes the full base URL as
 `MULLION_AGENT_PRIMARY_URL`. `parsePairingLink`
-(`src/shared/pairing-link.ts`) is the reference for the Helper's own parser
+(`src/shared/pairing-link.ts`) is the reference for the desktop app's own parser
 (the dashboard only builds, displays and copies the link). The `url` is the
 primary's `MULLION_PUBLIC_URL` when set (see `deploy/README.md`), otherwise
 derived from the request's `Host` and scheme. The dashboard also shows the server
-address and code separately, so a Helper that cannot receive the deep link
+address and code separately, so a desktop app that cannot receive the deep link
 (the OS did not route it) can be given them by hand. The panel offers
-**Download Mullion Helper** and **Open in Helper**.
+**Download Mullion for macOS (Apple silicon)** (or **Download Mullion for Windows** / **Download the Mullion desktop app**, depending on the viewer's OS) and **Open in Mullion**.
 
 **The code.** 10 minutes, single use. Generating another does not invalidate
 earlier ones. **Cancel** in **Pairing activity** withdraws a pending code.
@@ -313,7 +313,7 @@ characters:
 ```json
 {
   "code": "<64 hex>",
-  "requestId": "<Helper-generated, persisted before the first call>",
+  "requestId": "<desktop-app-generated, persisted before the first call>",
   "hostname": "mac-mini",
   "name": "optional display name",
   "platform": "darwin",
@@ -321,16 +321,16 @@ characters:
 }
 ```
 
-A `baseUrl` an older Helper still sends is accepted and ignored: a host
+A `baseUrl` an older desktop app still sends is accepted and ignored: a host
 stores no address (issue #3619).
 
 `200` returns `host_id`, `session_id`, `expires_at` and
 `machine_credential`, exactly as `/api/internal/register` does. Whoever
-redeems the code is the agent daemon's own install, never the Helper: the
-Helper hands the code on stdin to `mullion-host pair` (or to the installer),
+redeems the code is the agent daemon's own install, never the desktop app: it
+hands the code on stdin to `mullion-host pair` (or to the installer),
 which persists `{hostId, machineCredential}` in the daemon's
 `agent-identity.json`. The daemon owns that credential from then on — it
-registers with it and rotates it — and the Helper never holds it (issue
+registers with it and rotates it — and the desktop app never holds it (issue
 #2194; see deploy/README.md, "Machine-level commands (`mullion-host`)"). Every failure —
 unknown, malformed, expired, cancelled or replayed code — is the same `401`,
 so the response does not say which. `400` is a malformed body.
@@ -338,9 +338,9 @@ so the response does not say which. `400` is a malformed body.
 **Replay, retry and recovery.** The code is consumed in the same transaction
 that creates the host, so concurrent redemptions yield exactly one host. A
 second redeem is refused — except a retry carrying the **same `requestId`**
-within 10 minutes of the first, _before_ the Helper has renewed its
+within 10 minutes of the first, _before_ the desktop app has renewed its
 credential: that converges onto the same host and issues a fresh credential
-(discarding the one the Helper never received), so an interrupted setup
+(discarding the one the desktop app never received), so an interrupted setup
 creates no duplicate identity. A new `requestId`, a renewed or revoked host,
 or a later retry needs a new code. Revoking a host
 (`POST /api/hosts/:id/revoke`) is final for its pairing too.
@@ -380,7 +380,7 @@ paths and nothing else:
 
 - `/api/internal/register` (`src/routes/enrollment.ts`)
 - `/api/internal/pair` (`src/routes/host-pairing.ts` — pairing-code redeem
-  endpoint used by the desktop Helper and by `deploy/install.sh` via
+  endpoint used by the desktop app and by `deploy/install.sh` via
   `dist/agent-pair.js`; an already-enrolled or paired agent only calls
   register, deregister, and `/ws/agent-channel`)
 - `/api/internal/deregister` (`src/routes/enrollment.ts`)
@@ -2486,7 +2486,7 @@ and what is not yet supported remotely:
   PR, and Retry — given an agent build new enough to serve the routes it
   needs; an older build degrades per-path rather than breaking (see
   [`tasks.md`](tasks.md)'s Known limitations).
-- **SSH agent bridge**: the Mullion Helper tray app owns and supervises the
+- **SSH agent bridge**: the Mullion desktop app owns and supervises the
   laptop-side worker; Mullion owns the primary and agent-host relay.
   An inherited ambient `SSH_AUTH_SOCK` on an agent host or the primary
   deliberately outranks the bridge in precedence (upgrade-safety

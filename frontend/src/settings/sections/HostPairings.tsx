@@ -95,7 +95,7 @@ export function HostPairingDialog({ host, onClose }: HostPairingDialogProps) {
         <div className="create-modal-field" data-testid="pairing-link-panel">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <a className="settings-secondary-btn" href={created.pairing_link}>
-              Open in Helper
+              Open in Mullion
             </a>
             <a
               className="settings-secondary-btn"
@@ -108,8 +108,8 @@ export function HostPairingDialog({ host, onClose }: HostPairingDialogProps) {
           </div>
           <span className="create-modal-field-hint">
             On macOS or Windows, open the link on the machine you want to pair. You can also paste
-            the server address and code into the Helper. Pairing grants permission to run sessions.
-            SSH key sharing is configured separately.
+            the server address and code into the Mullion desktop app. Pairing grants permission to
+            run sessions. SSH key sharing is configured separately.
           </span>
           <CopyBlock compact label="Pairing link" text={created.pairing_link} />
           <CopyBlock compact label="Server address" text={created.url} />

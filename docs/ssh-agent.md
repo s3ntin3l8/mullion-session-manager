@@ -3,21 +3,21 @@
 A Mullion session runs on a host, so it cannot directly reach an SSH agent
 that remains on your laptop. Mullion supports two ways to bridge that gap:
 
-- **Mullion Helper** (recommended) pairs once with the primary and serves every
+- **Mullion desktop app** (recommended) pairs once with the primary and serves every
   enrolled host.
 - **A manual `ssh -R` tunnel** forwards one socket to one host.
 
 The private key never leaves your laptop in either setup. Approval prompts
 from 1Password, Touch ID, `ssh-agent`, or `gpg-agent` still happen there.
 
-## Mullion Helper
+## Mullion desktop app
 
-[Mullion Helper](https://github.com/s3ntin3l8/mullion-helper) is the
+[Mullion desktop app](https://github.com/s3ntin3l8/mullion-helper) is the
 laptop-side tray application. While its tray icon is present, it owns and
 supervises the bundled bridge worker. Closing the settings window only hides
 the window; choosing **Quit** from the tray stops the worker and the app.
 
-One helper connection supplies `SSH_AUTH_SOCK` to sessions on the primary
+One desktop app connection supplies `SSH_AUTH_SOCK` to sessions on the primary
 and every enrolled agent host. Adding another host does not require another
 laptop-side installation or tunnel.
 
@@ -29,8 +29,8 @@ just errors with a pointer to install the tray app instead
 ### Install
 
 - **macOS 13.5 or newer on Apple silicon:** download the DMG from the
-  [latest Mullion Helper release](https://github.com/s3ntin3l8/mullion-helper/releases/latest),
-  drag Mullion Helper to Applications, and open it.
+  [latest Mullion desktop app release](https://github.com/s3ntin3l8/mullion-helper/releases/latest),
+  drag Mullion to Applications, and open it.
 - **Windows 10 or 11 on x64:** download and run the NSIS `setup.exe` from
   the same release page.
 
@@ -49,18 +49,18 @@ Use the [manual tunnel](#manual-tunnel-ssh--r) on those platforms for now.
 1. In Mullion, open **Settings → Hosts & SSH bridges → SSH agent bridges**
    and choose **Pair a new bridge**.
 2. Copy the one-time payload. It expires after 10 minutes.
-3. Open Mullion Helper, paste the payload into its pairing screen, and pair.
-4. Confirm that the helper shows **Connected** and Mullion shows the bridge
+3. Open the Mullion desktop app, paste the payload into its pairing screen, and pair.
+4. Confirm that the desktop app shows **Connected** and Mullion shows the bridge
    as connected.
 
-The helper starts at login after onboarding. Its settings let you select the
+The desktop app starts at login after onboarding. Its settings let you select the
 SSH-agent socket, pause or resume the bridge, control autostart, inspect local
 status, and check for updates. Update checks run at startup, daily while the
 app remains open, and on demand; installation is always prompted.
 
 ### Existing helper migration
 
-On first launch, Mullion Helper detects credentials from the former
+On first launch, the Mullion desktop app detects credentials from the former
 `mullion helper` command-line installation. It imports and validates the
 credential, starts its bundled worker, and only disables the old launchd or
 Windows autostart entry after the new worker has connected successfully. If
@@ -73,12 +73,12 @@ so recovery remains possible.
 The tray app reports the state of the bridge on the current laptop. Mullion's
 Settings screen remains the source of truth for the list of paired laptops:
 
-| Mullion status    | Meaning                                                 |
-| ----------------- | ------------------------------------------------------- |
-| `connected`       | The helper is connected and sessions can use the agent. |
-| `pairing pending` | A payload exists but has not been redeemed, or expired. |
-| `session expired` | The credential can no longer reconnect; pair again.     |
-| `last seen … ago` | Paired but currently disconnected.                      |
+| Mullion status    | Meaning                                                      |
+| ----------------- | ------------------------------------------------------------ |
+| `connected`       | The desktop app is connected and sessions can use the agent. |
+| `pairing pending` | A payload exists but has not been redeemed, or expired.      |
+| `session expired` | The credential can no longer reconnect; pair again.          |
+| `last seen … ago` | Paired but currently disconnected.                           |
 
 Choose **Revoke** beside a bridge in Mullion to delete its server-side
 credential and close its live connection immediately. Re-pairing afterward
@@ -186,7 +186,7 @@ For each host, Mullion resolves the session socket in this order
    shadow warning at boot when this shadowing happens, since Settings'
    `connected` bridge status doesn't otherwise distinguish it from a session
    actually using the bridge.
-3. Otherwise, the local socket the Mullion Helper bridge materializes on
+3. Otherwise, the local socket the Mullion desktop app bridge materializes on
    this host — bound unconditionally at boot, whether or not a laptop has
    ever paired, so a session spawned before any laptop pairs starts working
    the moment one does, with no respawn needed. Resolution isn't gated on
@@ -251,7 +251,7 @@ a file at `<SESSIONS_DIR>/ssh-agent.sock` naming a port on `127.0.0.1` and a
 ## Not the GitHub auth path
 
 The bridge exists mainly for server-to-server `ssh`. It only helps git over ssh
-when your key is registered on GitHub, needs the Helper connected, and never
+when your key is registered on GitHub, needs the desktop app connected, and never
 helps `https` remotes or `gh`. Giving a session's own `git fetch` / `gh` GitHub
 access is a separate mechanism — a session-scoped token served over the
 session's hook socket; see
@@ -260,14 +260,14 @@ session's hook socket; see
 ## Troubleshooting
 
 - `ssh-add -l` reports no agent: start a new session after connecting the
-  helper or changing host configuration.
-- Helper is paired but disconnected: open it from the tray and verify the
+  desktop app or changing host configuration.
+- The desktop app is paired but disconnected: open it from the tray and verify the
   configured socket and primary URL.
 - A manual tunnel will not bind after reconnecting: verify
   `StreamLocalBindUnlink yes` is active and remove any stale socket.
 - Signatures time out: unlock the laptop's SSH agent and check for a local
   approval prompt.
-- Helper logs "did not complete the WebSocket upgrade":
+- The desktop app logs "did not complete the WebSocket upgrade":
   - Look in Mullion's log (`journalctl --user -u mullion | grep agent-bridge`)
     for `agent-bridge websocket upgrade rejected`. It is logged at `warn` with
     the `statusCode`, `hasUpgradeHeader` and `hasOrigin` of the request:

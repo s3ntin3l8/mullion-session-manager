@@ -131,12 +131,12 @@ describe("HostPairingDialog downloads (issue #2257)", () => {
   });
 
   it.each([
-    ["MacIntel", 0, undefined, HELPER_MACOS_DMG_URL, "Download Mullion Helper (Apple silicon)"],
-    ["MacIntel", 5, undefined, HELPER_DOWNLOAD_URL, "Download Mullion Helper"],
-    ["Win32", 0, undefined, HELPER_WINDOWS_EXE_URL, "Download Mullion Helper"],
-    ["Linux x86_64", 0, undefined, HELPER_DOWNLOAD_URL, "Download Mullion Helper"],
+    ["MacIntel", 0, undefined, HELPER_MACOS_DMG_URL, "Download Mullion for macOS (Apple silicon)"],
+    ["MacIntel", 5, undefined, HELPER_DOWNLOAD_URL, "Download the Mullion desktop app"],
+    ["Win32", 0, undefined, HELPER_WINDOWS_EXE_URL, "Download Mullion for Windows"],
+    ["Linux x86_64", 0, undefined, HELPER_DOWNLOAD_URL, "Download the Mullion desktop app"],
     // Chrome/Edge report the OS through userAgentData, which wins.
-    ["Linux x86_64", 0, "Windows", HELPER_WINDOWS_EXE_URL, "Download Mullion Helper"],
+    ["Linux x86_64", 0, "Windows", HELPER_WINDOWS_EXE_URL, "Download Mullion for Windows"],
   ])(
     "links %s (touch %i, uaData %s) to its Helper download",
     async (platform, touch, uaPlatform, href, name) => {

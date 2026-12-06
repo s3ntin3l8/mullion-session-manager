@@ -36,13 +36,13 @@ export type { BridgeSummary } from "../shared/types.js";
 //     an unrotated session id on every reconnect after), carried in the
 //     connection's own first frame rather than an Authorization header, so
 //     a plain global `WebSocket` — no custom-header support — works for
-//     Mullion Helper's bundled worker. Deliberately exempted from
+//     Mullion desktop app's bundled worker. Deliberately exempted from
 //     authPlugin's global gate (src/plugins/auth.ts's isProtectedPath) the
 //     same way /api/internal/register and /api/internal/deregister are:
 //     the helper is never going to hold this deployment's
 //     MULLION_AUTH_TOKEN or an OIDC session cookie.
 //   - POST /api/bridges/renew (round 3) — the helper's own periodic
-//     credential refresh, called on a timer by Mullion Helper's worker
+//     credential refresh, called on a timer by Mullion desktop app's worker
 //     WITHOUT tearing down the live `/ws/agent-bridge` connection (unlike
 //     the WS "auth" handshake above, which stays a plain, non-rotating
 //     verify — see below for why). Mirrors src/plugins/agent-enrollment.ts's

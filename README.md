@@ -301,9 +301,9 @@ Authentik forwardAuth reference — see
 steps.
 
 **Adding a host.** On macOS or Windows, install
-[Mullion Helper](https://github.com/s3ntin3l8/mullion-helper/releases/latest)
-([macOS DMG](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-arm64.dmg),
-[Windows installer](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-setup-x64.exe), from helper v0.1.18 on;
+[the Mullion desktop app](https://github.com/s3ntin3l8/mullion-helper/releases/latest)
+([macOS DMG](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-arm64.dmg),
+[Windows installer](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-setup-x64.exe), from desktop app v0.1.21 on;
 not code-signed yet, so Gatekeeper/SmartScreen warn) and pair it from
 Settings → Hosts → Add host. On Linux, a server or a headless machine, run the
 scripted install that card prints:
