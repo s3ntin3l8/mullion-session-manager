@@ -34,6 +34,7 @@ import {
   normalizeHostPaths,
   sameHostPaths,
   slugifyProjectName,
+  fromName,
   trailingSegment,
 } from "./createProjectModalUtils.js";
 import { BrowseButton, FolderPicker } from "./FolderPicker.js";
@@ -517,8 +518,7 @@ export function CreateProjectModal({
     // A path the Display name generated ("<base>/<slug>": never hand-edited, and
     // no longer the bare base) is created on add; a typed or picked path never is
     // without the explicit "Create folder" confirmation.
-    const nameMadePath = !isEdit && !pathEdited && hostId === LOCAL_HOST_ID && path !== initialPath;
-    const createDir = Boolean(opts?.createDir) || nameMadePath;
+    const createDir = opts?.createDir || fromName(path, initialPath, isEdit || pathEdited, hostId);
     const trimmedPath = path.trim();
     if (!trimmedPath) {
       // Say why nothing was saved, rather than only moving focus (#2082).

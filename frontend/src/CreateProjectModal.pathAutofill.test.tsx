@@ -20,6 +20,7 @@ vi.mock("./api/index.js", async (importOriginal) => {
       previewPlacement: vi.fn(),
       getHostSuggestions: vi.fn(),
       listProjects: vi.fn(),
+      listDirectories: vi.fn(),
       getProject: vi.fn(),
       attachHostCheckout: vi.fn(),
     },
@@ -32,6 +33,7 @@ beforeEach(() => {
   vi.mocked(api.previewPlacement).mockReset();
   vi.mocked(api.getHostSuggestions).mockReset();
   vi.mocked(api.listProjects).mockReset();
+  vi.mocked(api.listDirectories).mockReset();
   vi.mocked(api.getProject).mockReset();
   // Default answers, so a test that renders the modal without caring about
   // one of these fetches still has a promise to await (the hook calls
@@ -148,6 +150,76 @@ describe("CreateProjectModal — the Display name fills the path (issue #2901)",
 
     const arg = onCreate.mock.calls[0]![0];
     expect(arg.cwd).toBe("/set/up/earlier");
+    expect(arg.createDir).toBeUndefined();
+  });
+
+  it("does not create the base folder when a trailing-slash base is restored by clearing the name", async () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(
+      <CreateProjectModal
+        mode="create"
+        initialPath="/base/"
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    );
+
+    const name = fieldInput("Display name");
+    await user.type(name, "x");
+    await user.clear(name);
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+
+    expect(onCreate.mock.calls[0]![0].createDir).toBeUndefined();
+  });
+
+  it("never creates a folder picked with Browse, even after the name filled the path", async () => {
+    vi.mocked(api.listDirectories).mockResolvedValue({
+      path: "/base/launcher",
+      parent: "/base",
+      directories: [],
+      truncated: false,
+    });
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(
+      <CreateProjectModal
+        mode="create"
+        initialPath="/base"
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    );
+
+    await user.type(fieldInput("Display name"), "launcher");
+    await user.click(screen.getByRole("button", { name: "Browse…" }));
+    await user.click(await screen.findByRole("button", { name: "Select this folder" }));
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+
+    const arg = onCreate.mock.calls[0]![0];
+    expect(arg.cwd).toBe("/base/launcher");
+    expect(arg.createDir).toBeUndefined();
+  });
+
+  it("never sends createDir for a remote host", async () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(
+      <CreateProjectModal
+        mode="create"
+        initialPath="/base"
+        hosts={hosts}
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    );
+
+    await user.type(fieldInput("Display name"), "launcher");
+    pickDropdownOption(fieldSelect("Host"), "mac-1");
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+
+    const arg = onCreate.mock.calls[0]![0];
+    expect(arg.hostId).toBe("mac-1");
     expect(arg.createDir).toBeUndefined();
   });
 

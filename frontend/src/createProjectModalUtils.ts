@@ -1,3 +1,4 @@
+import { LOCAL_HOST_ID } from "../../src/shared/constants.js";
 import type { PlacementCapability, PlacementPlatform } from "../../src/shared/constants.js";
 
 export const PLATFORM_LABELS: Record<PlacementPlatform, string> = {
@@ -47,3 +48,18 @@ export const trailingSegment = (p: string) =>
     .replace(/[\\/]+$/, "")
     .split(/[\\/]/)
     .pop() || "my-project";
+
+const bareFolder = (v: string) => v.trim().replace(/\/+$/, "");
+
+/**
+ * Is the path in the create-project dialog one the Display name generated
+ * (`<base>/<slug>`) rather than one the user chose? Only then does adding the
+ * project create the folder. `userOwned` is true when the path cannot be the
+ * name's work: an edit or a hand-typed / browsed path. A remote host is never
+ * name-made either: the autofill base is this machine's. The base is compared
+ * without its trailing slash, because the autofill writes from a slash-stripped
+ * base, so the bare base folder stays the untouched default.
+ */
+export function fromName(path: string, basePath: string, userOwned: boolean, hostId: string) {
+  return !userOwned && hostId === LOCAL_HOST_ID && bareFolder(path) !== bareFolder(basePath);
+}
