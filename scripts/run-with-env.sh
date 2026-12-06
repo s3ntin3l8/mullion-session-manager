@@ -59,6 +59,21 @@ read_env_file() {
 
 read_env_file "$MULLION_HOME/.env"
 
+# Where the server writes its own log. launchd's StandardOutPath/StandardErrorPath
+# files are only ever appended to — nothing rotates them, and one grew to
+# 835 MB. Because node is exec'd below (so launchd keeps tracking node itself),
+# there is no parent to rotate for it: the server rotates its own log instead
+# (src/services/log-destination.ts, scripts/rotating-log.mjs: 10 MiB, one
+# `.1` generation). It must be a DIFFERENT file from the launchd ones: a
+# rename would leave launchd's open descriptor writing into the `.1` file.
+# The out/err files keep what is written before the server starts, and crashes.
+# Set after the .env is read, so MULLION_ROLE is known; an operator can point
+# it elsewhere (or set it empty to log to stdout again) from the .env.
+if [ -z "${MULLION_LOG_FILE+x}" ]; then
+  MULLION_LOG_FILE="$MULLION_HOME/logs/com.mullion.${MULLION_ROLE:-primary}.log"
+  export MULLION_LOG_FILE
+fi
+
 # `exec` replaces this shell with node, so launchd's job is node's process
 # (and launchd tracks it as such). The relative `dist/server.js` resolves
 # against the job's WorkingDirectory — the versioned-release layout's
