@@ -2,7 +2,9 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   IosSyslog,
+  SYSLOG_MAX_PARTIAL_CHARS,
   SYSLOG_REATTACH_NOTICE,
+  SYSLOG_STOP_GRACE_MS,
   createIosSyslog,
   type SyslogProcess,
 } from "../../../src/services/device-drivers/ios-syslog.js";
@@ -10,8 +12,10 @@ import {
 class FakeProc extends EventEmitter {
   stdout = new EventEmitter();
   killed = false;
-  kill() {
+  signals: Array<string | undefined> = [];
+  kill(signal?: string) {
     this.killed = true;
+    this.signals.push(signal);
   }
   write(s: string) {
     this.stdout.emit("data", Buffer.from(s));
@@ -65,6 +69,7 @@ describe("IosSyslog", () => {
     procs[0].write("before\n");
     procs[0].emit("exit");
     expect(log.tail()).toBe(`${SYSLOG_REATTACH_NOTICE}\nbefore`);
+    expect(log.tail({ lines: 1 })).toBe(SYSLOG_REATTACH_NOTICE);
     vi.advanceTimersByTime(4999);
     expect(procs).toHaveLength(1);
     vi.advanceTimersByTime(1);
@@ -100,6 +105,41 @@ describe("IosSyslog", () => {
     log.stop();
     vi.advanceTimersByTime(60_000);
     expect(procs).toHaveLength(1);
+  });
+
+  it("defaults to the last 200 lines", () => {
+    const { log, procs } = setup();
+    log.start("U1");
+    procs[0].write(Array.from({ length: 300 }, (_, i) => `l${i}`).join("\n") + "\n");
+    const out = log.tail().split("\n");
+    expect(out).toHaveLength(200);
+    expect(out[0]).toBe("l100");
+  });
+
+  it("SIGKILLs a stream that ignores SIGTERM after the grace period", () => {
+    const { log, procs } = setup();
+    log.start("U1");
+    log.stop();
+    expect(procs[0].signals).toEqual(["SIGTERM"]);
+    vi.advanceTimersByTime(SYSLOG_STOP_GRACE_MS);
+    expect(procs[0].signals).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
+  it("does not SIGKILL a stream that exited after SIGTERM", () => {
+    const { log, procs } = setup();
+    log.start("U1");
+    log.stop();
+    procs[0].emit("exit");
+    vi.advanceTimersByTime(SYSLOG_STOP_GRACE_MS);
+    expect(procs[0].signals).toEqual(["SIGTERM"]);
+  });
+
+  it("bounds a partial line that never ends", () => {
+    const { log, procs } = setup();
+    log.start("U1");
+    procs[0].write("x".repeat(SYSLOG_MAX_PARTIAL_CHARS + 500));
+    procs[0].write("\n");
+    expect(log.tail()).toHaveLength(SYSLOG_MAX_PARTIAL_CHARS);
   });
 
   it("start() for another udid replaces the stream", () => {

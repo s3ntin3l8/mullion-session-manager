@@ -9,7 +9,7 @@ export interface SyslogProcess {
   stdout: { on(event: "data", cb: (chunk: Buffer | string) => void): unknown } | null;
   on(event: "exit", cb: () => void): unknown;
   on(event: "error", cb: (err: Error) => void): unknown;
-  kill(): unknown;
+  kill(signal?: NodeJS.Signals): unknown;
 }
 
 export type SyslogSpawner = (command: string, args: string[]) => SyslogProcess;
@@ -18,6 +18,30 @@ const defaultSpawner: SyslogSpawner = (command, args) =>
   spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] }) as unknown as SyslogProcess;
 
 export const SYSLOG_BUFFER_LINES = 2000;
+/** What `tail` returns when the caller gives no `lines`; matches the Android driver's logcat default. */
+export const SYSLOG_DEFAULT_TAIL_LINES = 200;
+/** Grace between SIGTERM and SIGKILL when stopping the stream. */
+export const SYSLOG_STOP_GRACE_MS = 2000;
+/** A partial line longer than this is trimmed to its tail, so one newline-free blob can't grow unbounded. */
+export const SYSLOG_MAX_PARTIAL_CHARS = 64 * 1024;
+
+// Children that have not exited yet, SIGKILLed when Mullion itself exits.
+const liveProcs = new Set<SyslogProcess>();
+let exitHookRegistered = false;
+function trackForExit(proc: SyslogProcess): void {
+  liveProcs.add(proc);
+  if (exitHookRegistered) return;
+  exitHookRegistered = true;
+  process.on("exit", () => {
+    for (const p of liveProcs) {
+      try {
+        p.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+  });
+}
 export const SYSLOG_RESTART_MS = 5000;
 export const SYSLOG_REATTACH_NOTICE = "[syslog stream is reattaching to the device]";
 
@@ -66,23 +90,38 @@ export class IosSyslog {
     this.proc = null;
     if (proc) {
       try {
-        proc.kill();
+        proc.kill("SIGTERM");
       } catch {
         // already gone
       }
+      // A stream that ignores SIGTERM would keep running beside the next start().
+      const killTimer = setTimeout(() => {
+        if (!liveProcs.has(proc)) return;
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // already gone
+        }
+      }, SYSLOG_STOP_GRACE_MS);
+      killTimer.unref?.();
     }
   }
 
-  /** The last `lines` lines (all when omitted), keeping those containing `filter` (case-insensitive). */
+  /**
+   * The last `lines` lines (200 when omitted, like the Android driver), keeping those containing `filter` (case-insensitive).
+   * While the stream is down one notice line is prepended, counted within `lines`.
+   */
   tail({ lines, filter }: { lines?: number; filter?: string } = {}): string {
     let out = this.lines;
     if (filter) {
       const needle = filter.toLowerCase();
       out = out.filter((l) => l.toLowerCase().includes(needle));
     }
-    if (lines !== undefined && lines >= 0) out = lines === 0 ? [] : out.slice(-lines);
-    else out = out.slice();
-    if (this.udid !== null && this.proc === null) out.unshift(SYSLOG_REATTACH_NOTICE);
+    const notice = this.udid !== null && this.proc === null;
+    const want = lines !== undefined && lines >= 0 ? lines : SYSLOG_DEFAULT_TAIL_LINES;
+    const cap = notice && want > 0 ? want - 1 : want;
+    out = cap === 0 ? [] : out.slice(-cap);
+    if (notice && want > 0) out.unshift(SYSLOG_REATTACH_NOTICE);
     return out.join("\n");
   }
 
@@ -98,8 +137,10 @@ export class IosSyslog {
     }
     this.proc = proc;
     this.partial = "";
+    trackForExit(proc);
     let ended = false;
     const onEnd = () => {
+      liveProcs.delete(proc);
       if (ended) return;
       ended = true;
       if (this.proc !== proc) return; // stopped or replaced
@@ -125,6 +166,9 @@ export class IosSyslog {
   private push(text: string): void {
     const parts = (this.partial + text).split(/\r?\n/);
     this.partial = parts.pop() ?? "";
+    if (this.partial.length > SYSLOG_MAX_PARTIAL_CHARS) {
+      this.partial = this.partial.slice(-SYSLOG_MAX_PARTIAL_CHARS);
+    }
     for (const l of parts) if (l !== "") this.lines.push(l);
     if (this.lines.length > this.maxLines) this.lines.splice(0, this.lines.length - this.maxLines);
   }
