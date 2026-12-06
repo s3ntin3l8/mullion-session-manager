@@ -67,6 +67,12 @@ describe("reviewPhaseText", () => {
     expect(reviewPhaseText("awaiting-review", null, false)).toBe("Waiting for the review to start");
   });
 
+  it("says there is no PR and no review will start", () => {
+    expect(reviewPhaseText("push-failed", null, false)).toMatch(
+      /no pull request yet.*no review will start/,
+    );
+  });
+
   it("says nothing will start a review when no review agent is configured", () => {
     expect(reviewPhaseText("no-reviewer", null, false)).toMatch(/^No review agent is configured/);
   });

@@ -38,7 +38,12 @@ export type ApprovalState = "awaiting-human" | "auto-pending";
 
 /** The reason review dispatch is pending. */
 export type ReviewPhase =
-  "rebasing" | "rebase-rate-limited" | "awaiting-review" | "no-reviewer" | "head-diverged";
+  | "rebasing"
+  | "rebase-rate-limited"
+  | "awaiting-review"
+  | "no-reviewer"
+  | "head-diverged"
+  | "push-failed";
 
 export interface ResolvedTaskMasterConfig {
   enabled: boolean;
