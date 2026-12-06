@@ -21,7 +21,7 @@ export interface EnsureInstallJsonOptions {
   platform?: NodeJS.Platform;
 }
 
-export type EnsureInstallJsonResult = "written" | "exists" | "skipped" | "failed";
+export type EnsureInstallJsonResult = "written" | "repaired" | "exists" | "skipped" | "failed";
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -32,48 +32,115 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
+async function isFile(p: string): Promise<boolean> {
+  try {
+    return (await fs.stat(p)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The release `current` points at, or null when it is not a symlink/junction. */
+async function currentRelease(currentLink: string): Promise<string | null> {
+  let target: string;
+  try {
+    target = await fs.readlink(currentLink);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EINVAL") return null;
+    throw err;
+  }
+  // A Windows junction reads back as `C:\...\releases\0.3.75`, possibly with a
+  // `\\?\` prefix: split on either separator.
+  return (
+    target
+      .split(/[\\/]+/)
+      .filter(Boolean)
+      .pop() ?? null
+  );
+}
+
+const isStringArray = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string" && x !== "");
+const isNonEmptyString = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
 /**
- * Creates `<home>/install.json` when it is absent. Never overwrites an
- * existing file (well-formed or not — it may carry `macosAppWrapper` state); a
- * malformed one is left in place with one warning. Never throws: a failure is
- * logged once and startup goes on.
+ * Fills in what an older release's install.json lacks and refreshes a stale
+ * `version`, touching nothing else (unknown keys, `macosAppWrapper`, order).
+ * Returns the repaired object, or null when nothing needs to change.
+ */
+async function repairInfo(
+  info: Record<string, unknown>,
+  opts: { home: string; role: string; platform: NodeJS.Platform; release: string | null },
+): Promise<Record<string, unknown> | null> {
+  const next = { ...info };
+  let changed = false;
+  if (!isStringArray(info.hostCli)) {
+    const node =
+      isNonEmptyString(info.node) && (await isFile(info.node)) ? info.node : process.execPath;
+    // Write paths in the form the file already uses (`C:\...` stays backslashed).
+    const base = isNonEmptyString(info.home) ? info.home : opts.home;
+    const p = /^[A-Za-z]:|\\/.test(base) ? path.win32 : path.posix;
+    next.hostCli = [node, p.join(base, "current", "dist", "cli", "host.mjs")];
+    changed = true;
+  }
+  if (!isNonEmptyString(info.service)) {
+    const role = info.role === "agent" || info.role === "primary" ? info.role : opts.role;
+    next.service = isNonEmptyString(info.taskName)
+      ? info.taskName
+      : defaultServiceName(role === "agent" ? "agent" : "primary", opts.platform);
+    changed = true;
+  }
+  if (opts.release !== null && info.version !== opts.release) {
+    next.version = opts.release;
+    changed = true;
+  }
+  return changed ? next : null;
+}
+
+/**
+ * Creates `<home>/install.json` when it is absent (not on Windows, where the
+ * installer always writes it), and repairs an existing well-formed one that is
+ * incomplete or stale (#3926). A malformed file is left in place with one
+ * warning. Never throws: a failure is logged once and startup goes on.
  */
 export async function ensureInstallJson(
   opts: EnsureInstallJsonOptions,
 ): Promise<EnsureInstallJsonResult> {
   const platform = opts.platform ?? process.platform;
   const home = (opts.home ?? "").trim();
-  // Windows installs always have the file (deploy/windows/mullion-install.ps1).
-  if (home === "" || (platform !== "darwin" && platform !== "linux")) return "skipped";
+  if (home === "") return "skipped";
   const file = path.join(home, "install.json");
   try {
     const currentLink = path.join(home, "current");
     if (!(await pathExists(currentLink))) return "skipped";
+    const release = await currentRelease(currentLink);
 
     if (await pathExists(file)) {
-      let malformed = false;
+      let parsed: unknown;
       try {
-        const parsed: unknown = JSON.parse(await fs.readFile(file, "utf8"));
-        malformed = typeof parsed !== "object" || parsed === null || Array.isArray(parsed);
+        parsed = JSON.parse(await fs.readFile(file, "utf8"));
       } catch {
-        malformed = true;
+        parsed = undefined;
       }
-      if (malformed) {
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
         opts.log.warn({ path: file }, "install.json is not valid JSON; leaving it untouched");
+        return "exists";
       }
-      return "exists";
+      const next = await repairInfo(parsed as Record<string, unknown>, {
+        home,
+        role: opts.role,
+        platform,
+        release,
+      });
+      if (next === null) return "exists";
+      await writeAtomic(file, next, platform);
+      return "repaired";
     }
 
-    // Only a symlink names a release; a real `current` directory has no version
-    // to record, so there is nothing to repair (and nothing to warn about).
-    let target: string;
-    try {
-      target = await fs.readlink(currentLink);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "EINVAL") return "skipped";
-      throw err;
-    }
-    const version = path.basename(target.replace(/[\\/]+$/, ""));
+    // Windows installs always have the file (deploy/windows/mullion-install.ps1);
+    // and only a symlink names a release to record.
+    if (platform !== "darwin" && platform !== "linux") return "skipped";
+    if (release === null) return "skipped";
     const role = opts.role === "agent" ? "agent" : "primary";
     const node = process.execPath;
     const info: InstallJson = {
@@ -84,7 +151,7 @@ export async function ensureInstallJson(
       service: defaultServiceName(role, platform),
       node,
       hostCli: [node, path.join(home, "current", "dist", "cli", "host.mjs")],
-      version,
+      version: release,
     };
     // A temp name self-update.sh's `install.json.tmp` cannot collide with.
     const tmp = `${file}.${process.pid}.repair.tmp`;
@@ -113,5 +180,17 @@ export async function ensureInstallJson(
       "could not write install.json; the desktop tray may not find this install",
     );
     return "failed";
+  }
+}
+
+/** Unique temp name + rename: a concurrent reader never sees half a file. */
+async function writeAtomic(file: string, info: object, platform: NodeJS.Platform): Promise<void> {
+  const tmp = `${file}.${process.pid}.repair.tmp`;
+  try {
+    await fs.writeFile(tmp, JSON.stringify(info, null, 2) + "\n", { mode: 0o644 });
+    if (platform !== "win32") await fs.chmod(tmp, 0o644);
+    await fs.rename(tmp, file);
+  } finally {
+    await fs.rm(tmp, { force: true });
   }
 }
