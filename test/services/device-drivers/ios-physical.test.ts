@@ -21,6 +21,8 @@ describe("IosPhysicalDriver", () => {
   let server: http.Server;
   let calls: { method: string; url: string; body: unknown }[];
   let client: WdaClient;
+  let sessionFails = false;
+  let windowWidth = 390;
   let exitCb: ((reason: string) => void) | undefined;
   let runner: { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; onExit: unknown };
   let syslog: {
@@ -41,6 +43,8 @@ describe("IosPhysicalDriver", () => {
 
   beforeEach(async () => {
     calls = [];
+    sessionFails = false;
+    windowWidth = 390;
     exitCb = undefined;
     runner = {
       start: vi.fn(async () => "http://127.0.0.1:1"),
@@ -61,12 +65,17 @@ describe("IosPhysicalDriver", () => {
           body: raw ? JSON.parse(raw) : undefined,
         });
         res.setHeader("content-type", "application/json");
-        if (req.url === "/session") {
+        if (req.url === "/session" && sessionFails) {
+          res.statusCode = 500;
+          res.end(
+            JSON.stringify({ value: { error: "unknown error", message: "device is locked" } }),
+          );
+        } else if (req.url === "/session") {
           res.end(JSON.stringify({ value: { sessionId: "s1" } }));
         } else if (req.url === "/screenshot") {
           res.end(JSON.stringify({ value: pngOf(1170, 2532).toString("base64") }));
         } else if (req.url?.endsWith("/window/size")) {
-          res.end(JSON.stringify({ value: { width: 390, height: 844 } }));
+          res.end(JSON.stringify({ value: { width: windowWidth, height: 844 } }));
         } else {
           res.end(JSON.stringify({ value: null }));
         }
@@ -87,6 +96,21 @@ describe("IosPhysicalDriver", () => {
     const png = await make(false).screenshot();
     expect(Buffer.from(png).readUInt32BE(16)).toBe(1170);
     expect(Buffer.from(png).readUInt32BE(20)).toBe(2532);
+  });
+
+  it("still returns the screenshot when no WDA session can be created", async () => {
+    sessionFails = true;
+    const png = await make(false).screenshot();
+    expect(Buffer.from(png).readUInt32BE(16)).toBe(1170);
+  });
+
+  it("refuses to tap when the scale cannot be measured", async () => {
+    windowWidth = 0;
+    const err = await make(false)
+      .tap(300, 600)
+      .catch((e: unknown) => e);
+    expect((err as DeviceActionError).statusCode).toBe(502);
+    expect(wdaCalls()).toEqual([]);
   });
 
   it("sends a tap at screenshot pixels as points, measuring the scale itself", async () => {
@@ -185,6 +209,9 @@ describe("IosPhysicalDriver", () => {
     await d.start();
     expect(runner.start).toHaveBeenCalledWith("UDID-1");
     expect(syslog.start).toHaveBeenCalledWith("UDID-1");
+    expect(runner.start.mock.invocationCallOrder[0]).toBeLessThan(
+      syslog.start.mock.invocationCallOrder[0],
+    );
     expect(d.isAlive).toBe(true);
     expect(d.hasLiveControl).toBe(true);
     expect(d.toInfo()).toMatchObject({ kind: "physical", serial: "UDID-1", status: "streaming" });
@@ -192,6 +219,56 @@ describe("IosPhysicalDriver", () => {
     expect(runner.stop).toHaveBeenCalled();
     expect(syslog.stop).toHaveBeenCalled();
     expect(d.isAlive).toBe(false);
+  });
+
+  it("stop() does not fire onExit listeners", async () => {
+    const d = make(true);
+    await d.start();
+    const a = vi.fn();
+    d.onExit(a);
+    await d.stop();
+    expect(a).not.toHaveBeenCalled();
+  });
+
+  it("a stop() landing during start() is not undone", async () => {
+    let release: () => void = () => undefined;
+    runner.start.mockImplementationOnce(
+      () => new Promise<string>((r) => (release = () => r("http://127.0.0.1:1"))),
+    );
+    const d = make(true);
+    const starting = d.start();
+    await d.stop();
+    release();
+    await starting;
+    expect(d.isAlive).toBe(false);
+    expect(d.hasLiveControl).toBe(false);
+    expect(d.toInfo().status).toBe("exited");
+    expect(syslog.start).not.toHaveBeenCalled();
+  });
+
+  it("a start() that fails because stop() killed it stays exited", async () => {
+    let fail: (e: Error) => void = () => undefined;
+    runner.start.mockImplementationOnce(() => new Promise<string>((_, rej) => (fail = rej)));
+    const d = make(false);
+    const starting = d.start();
+    await d.stop();
+    fail(new Error("xcodebuild exited (signal SIGTERM)"));
+    await starting;
+    expect(d.toInfo()).toMatchObject({ status: "exited", error: null });
+  });
+
+  it("rejects non-finite tap/swipe numbers and a bad duration with 400", async () => {
+    const d = make(false);
+    for (const p of [
+      d.tap(Infinity, 0),
+      d.swipe(0, 0, NaN, 1),
+      d.swipe(0, 0, 1, 1, "500" as unknown as number),
+      d.swipe(0, 0, 1, 1, -1),
+    ]) {
+      const err = await p.catch((e: unknown) => e);
+      expect((err as DeviceActionError).statusCode).toBe(400);
+    }
+    expect(calls).toEqual([]);
   });
 
   it("records a failed start as an error", async () => {

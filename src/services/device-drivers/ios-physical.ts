@@ -52,8 +52,10 @@ export class IosPhysicalDriver implements DeviceDriver {
   private alive = false;
   private ready = false;
   private exitFired = false;
+  /** Bumped by stop(): a start() still in flight sees it move and backs off. */
+  private teardownEpoch = 0;
   private readonly exitListeners = new Set<() => void>();
-  /** Screenshot pixels per WDA point; refreshed by every screenshot. */
+  /** Screenshot pixels per WDA point; measured once, from the first screenshot. */
   private scale: number | undefined;
 
   constructor(options: IosPhysicalDriverOptions) {
@@ -88,16 +90,21 @@ export class IosPhysicalDriver implements DeviceDriver {
 
   /** Starts WebDriverAgent (resolves once it answers /status), then the syslog. */
   async start(): Promise<void> {
+    const epoch = this.teardownEpoch;
     this.status = "booting";
     this.error = null;
     this.exitFired = false;
     try {
       await this.runner.start(this.udid);
     } catch (err) {
+      // A stop() killed the runner mid-start: that is `exited`, not an error.
+      if (epoch !== this.teardownEpoch) return;
       this.status = "error";
       this.error = err instanceof Error ? err.message : String(err);
       throw err;
     }
+    // A stop() during the start: do not resurrect the device.
+    if (epoch !== this.teardownEpoch) return;
     this.alive = true;
     this.ready = true;
     this.status = "streaming";
@@ -105,6 +112,7 @@ export class IosPhysicalDriver implements DeviceDriver {
   }
 
   async stop(): Promise<void> {
+    this.teardownEpoch++;
     this.alive = false;
     this.ready = false;
     if (this.status !== "error") this.status = "exited";
@@ -160,18 +168,33 @@ export class IosPhysicalDriver implements DeviceDriver {
     const dims = pngDimensions(png);
     if (!dims)
       throw new DeviceActionError(502, "WebDriverAgent returned a screenshot that is not a PNG");
-    const size = await this.client.windowSize();
-    if (size.width > 0) this.scale = dims.width / size.width;
+    // Best effort: measuring needs a WDA session, and a capture that already
+    // succeeded must not fail because one cannot be created (locked phone,
+    // another client holding the single session).
+    if (this.scale === undefined) {
+      try {
+        const size = await this.client.windowSize();
+        if (size.width > 0) this.scale = dims.width / size.width;
+      } catch {
+        // tap/swipe retry the measurement and report it
+      }
+    }
     return png;
   }
 
   /** Screenshot pixels per point, measured from a screenshot when none is cached. */
   private async pixelScale(): Promise<number> {
     if (this.scale === undefined) await this.screenshot();
-    return this.scale && this.scale > 0 ? this.scale : 1;
+    if (this.scale === undefined || !(this.scale > 0)) {
+      throw new DeviceActionError(502, "cannot measure the screenshot scale; try again");
+    }
+    return this.scale;
   }
 
   async tap(x: number, y: number): Promise<void> {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new DeviceActionError(400, "tap coordinates must be finite numbers");
+    }
     const s = await this.pixelScale();
     await this.client.tap(x / s, y / s);
   }
@@ -183,6 +206,12 @@ export class IosPhysicalDriver implements DeviceDriver {
     y2: number,
     durationMs = DEFAULT_SWIPE_MS,
   ): Promise<void> {
+    if (![x1, y1, x2, y2].every(Number.isFinite)) {
+      throw new DeviceActionError(400, "swipe coordinates must be finite numbers");
+    }
+    if (!Number.isFinite(durationMs) || durationMs < 0) {
+      throw new DeviceActionError(400, "swipe durationMs must be a non-negative finite number");
+    }
     const s = await this.pixelScale();
     await this.client.drag(x1 / s, y1 / s, x2 / s, y2 / s, durationMs / 1000);
   }

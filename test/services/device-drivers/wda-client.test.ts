@@ -85,6 +85,7 @@ describe("WdaClient", () => {
     await client.typeText("hi");
     await client.pressButton("volumeUp");
     await client.openUrl("https://example.com");
+    await client.lock();
     expect(calls.slice(1)).toEqual([
       { method: "POST", url: "/session/s1/wda/tap/0", body: { x: 10, y: 20 } },
       {
@@ -95,6 +96,7 @@ describe("WdaClient", () => {
       { method: "POST", url: "/session/s1/wda/keys", body: { value: ["h", "i"] } },
       { method: "POST", url: "/session/s1/wda/pressButton", body: { name: "volumeUp" } },
       { method: "POST", url: "/session/s1/url", body: { url: "https://example.com" } },
+      { method: "POST", url: "/session/s1/wda/lock", body: {} },
     ]);
     expect(sessionCounter).toBe(1);
   });
