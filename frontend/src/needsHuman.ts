@@ -168,7 +168,7 @@ export function reviewPhaseText(
     return `${hadReview ? "Reviewed, then conflicted with main — " : "Conflicted with main — "}the auto-rebase worker hit its usage limit; retrying${when}`;
   }
   if (phase === "push-failed") {
-    return "There is no pull request yet, so no review will start until the GitHub error is fixed (open the task to see it)";
+    return "There is no pull request yet, so no review will start until the GitHub error is fixed (see the task's GitHub sync error)";
   }
   if (phase === "awaiting-review") return "Waiting for the review to start";
   if (phase === "no-reviewer") {

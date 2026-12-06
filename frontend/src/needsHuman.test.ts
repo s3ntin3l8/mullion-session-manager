@@ -67,7 +67,7 @@ describe("reviewPhaseText", () => {
     expect(reviewPhaseText("awaiting-review", null, false)).toBe("Waiting for the review to start");
   });
 
-  it("says the push failed and no review will start", () => {
+  it("says there is no PR and no review will start", () => {
     expect(reviewPhaseText("push-failed", null, false)).toMatch(
       /no pull request yet.*no review will start/,
     );

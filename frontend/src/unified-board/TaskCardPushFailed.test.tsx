@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #3847 — a task whose branch push failed names the push error, not a review
+// #3847 — a task whose branch push failed says there is no pull request, not a review
 // that will never start. Split from TaskCard.test.tsx (at its size ceiling).
 import type * as layoutTierModule from "../lib/layoutTier.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -62,7 +62,7 @@ beforeEach(() => {
 });
 
 describe("TaskCard push-failed phase (#3847)", () => {
-  it("names the push failure, not 'Waiting for the review to start', for a task with no PR", () => {
+  it("says there is no PR yet, not 'Waiting for the review to start', for a task with no PR", () => {
     tasks = [
       makeTask({
         id: 1,
@@ -79,8 +79,6 @@ describe("TaskCard push-failed phase (#3847)", () => {
       .join(" ");
     expect(status).toMatch(/no pull request yet/);
     expect(status).not.toMatch(/Waiting for the review to start/);
-    expect(screen.getAllByText(/refused the push over workflow permission/).length).toBeGreaterThan(
-      0,
-    );
+    expect(status).toMatch(/GitHub sync error/);
   });
 });

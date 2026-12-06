@@ -63,7 +63,7 @@ export interface ReviewPhaseRow {
   rapidExitRetryAfter?: Date | null;
   /** The provider's rate-limit text the hold was stamped with. */
   rateLimitMessage?: string | null;
-  /** No pull request exists yet; with `githubSyncError` it means the branch push failed. */
+  /** No pull request exists yet; with `githubSyncError` it means the branch has no PR because the push or the PR creation failed. */
   prNumber?: number | null;
   /** The last GitHub sync/push failure; optional so a row that omits it reads as none. */
   githubSyncError?: string | null;
