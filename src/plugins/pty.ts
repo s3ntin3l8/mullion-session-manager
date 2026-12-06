@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { DEFAULT_SETTINGS, getStoredSettings } from "../services/settings.js";
@@ -124,13 +124,13 @@ function readStaleBusyMs(app: FastifyInstance): number {
 // between scans, not a faster one).
 const DEV_SERVER_DETECT_INTERVAL_MS = 10_000;
 
-// Issue #3206 — how often an agent-role host re-checks the scopes it ADOPTED
+// Issue #3206 — how often a host (either role since #3881) re-checks the scopes it ADOPTED
 // at boot, so a session whose scope died after that sweep stops resolving its
 // hook token.
 //
 // A fixed cadence, deliberately its OWN timer rather than piggybacked onto the
 // reconcile timer: that one is primary-only (it reads DB settings), while
-// this one runs on the agent role, which has no database at all. 30s is the
+// this one also runs on the agent role, which has no database at all. 30s is the
 // same order as the default reconcile interval (settings.ts's
 // `reconcileIntervalSeconds`), so the extra `systemctl --user list-units`
 // spawn per tick is no heavier than the sweep the primary already does on the
@@ -537,10 +537,38 @@ function secureFallbackDir(dir: string): void {
 }
 
 /**
+ * Issue #3881 — the session ids whose persisted hook token the PRIMARY may
+ * re-register at boot: every `sessions` row that is not explicitly killed and
+ * lives on THIS host (its own host, or its project's when it has none — the
+ * same rule `resolveSessionHostId` applies).
+ *
+ * The row records INTENT (AGENTS.md's session model): a killed row means the
+ * session must not be accepted, whatever its scope says. An "exited" row is
+ * not a kill — it is the reconciler's verdict about liveness, which the boot
+ * sweep re-asks the scope backend itself.
+ */
+function qualifyingLocalSessionIds(app: FastifyInstance): Set<string> {
+  const rows = app.db
+    .select({
+      id: sessions.id,
+      hostId: sql<string | null>`coalesce(${sessions.hostId}, ${projects.hostId})`,
+    })
+    .from(sessions)
+    .leftJoin(projects, eq(sessions.projectId, projects.id))
+    .where(ne(sessions.status, "killed"))
+    .all();
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if ((row.hostId ?? LOCAL_HOST_ID) === LOCAL_HOST_ID) ids.add(String(row.id));
+  }
+  return ids;
+}
+
+/**
  * Re-checks the liveness of every scope this process ADOPTED, and forgets the
  * token of an id whose scope is confirmed dead (issue #3206).
  *
- * The agent boot path's timer calls this; the test that pins the invariant
+ * The boot path's timer calls this (both roles, issue #3881); the test that pins the invariant
  * calls it too — the same reason `findEligibleDevServerSessions` above is
  * exported.
  *
@@ -997,9 +1025,9 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   // entirely). An agent still gets app.pty for local session spawn/attach;
   // it just isn't the one deciding "exited" for anything.
   let devServerDetectTimer: ReturnType<typeof setInterval> | null = null;
-  // Issue #3206 — the agent-role re-check of the ADOPTED scopes' liveness.
-  // Only the agent role arms it (the adoption is agent-role only), but the
-  // variable lives here so the onClose hook below can clear it.
+  // Issue #3206 — the re-check of the ADOPTED scopes' liveness. Armed by
+  // the adoption block below (both roles, issue #3881); the variable lives
+  // here so the onClose hook below can clear it.
   let hookTokenRecheckTimer: ReturnType<typeof setInterval> | null = null;
   if (app.config.MULLION_ROLE === "primary") {
     armReconcileTimer(readReconcileIntervalMs(app));
@@ -1040,8 +1068,8 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
     devServerDetectTimer.unref();
   }
 
-  // Issue #3166 — an agent-role host re-registers the hook tokens of the
-  // sessions that survived its restart.
+  // Issue #3166 — re-register the hook tokens of the sessions that survived
+  // this host's restart.
   //
   // A session's token is persisted next to its socket (`<id>.token`) and
   // outlives the process that minted it; the process-wide hook-token
@@ -1049,15 +1077,11 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   // restart, every hook handshake the surviving session's agent makes is
   // refused ("hook connection presented an unknown or invalid token") —
   // including the final `Stop`, which is how a Task Master worker reports
-  // that it finished.
+  // that it finished, and every `gh`/`mullion` CLI and MCP call that goes
+  // through the control socket.
   //
-  // The primary's own answer is `adoptActiveTaskSessions` above (#2945),
-  // which rebuilds the `Session` — and re-reading the token file is a side
-  // effect of that rebuild. That path reads the `sessions`/`projects`
-  // TABLES, so an agent-role host (no database at all — see app.ts's role
-  // branch) cannot use it. This is the database-free half: it registers the
-  // token WITHOUT rebuilding the session, so the handshake is accepted
-  // again.
+  // The sweep registers the token WITHOUT rebuilding the session, so the
+  // handshake is accepted again and nothing is respawned or reattached.
   //
   // Fire-and-forget, same posture as the tmp sweep above: onReady must not
   // wait on systemd, and a failure here costs one boot's worth of
@@ -1065,87 +1089,118 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   // hook socket coming up and this sweep finishing is the same restart
   // window the forwarder retries in (#3174).
   //
-  // Agent-role ONLY. The primary's local sessions are covered by #2945,
-  // and registering their tokens here would accept tokens for local
-  // sessions the primary has not adopted — turning #2945's deliberate
-  // "adopted or not, and the operator can see which" into a silent
-  // acceptance.
-  if (app.config.MULLION_ROLE === "agent") {
-    app.addHook("onReady", () => {
-      adoptSurvivingHookTokens({
-        // The same ownership set PtyManager itself was given (it adds the
-        // current sessions dir, which `resolveSessionsDirs` already puts in
-        // `owned`).
-        ownedDirs: new Set(sessionsDirs.owned),
-        // The host's own scope backend answers "is this scope alive AND
-        // ours" — on Linux `listOwnedScopes` (ownership by the scope's
-        // dtach socket path, never by unit name), on macOS the detached
-        // backend's probe of that same socket.
-        isAliveBatch: (ids) => manager.isMasterAliveStateBatch(ids),
-      })
-        .then((result) => {
-          if (result.registered.length > 0) {
-            // Session ids only — never a token value (see the service's own
-            // doc comment).
-            app.log.info(
-              { sessionIds: result.registered },
-              "re-registered the hook tokens of surviving sessions",
-            );
-          }
-          if (result.skipped.length > 0) {
-            // A skipped candidate is a session whose token stays UNRESOLVABLE
-            // for the whole lifetime of this process — its agent's hook
-            // connections keep being refused, with no retry. That is exactly
-            // the symptom an operator comes here to debug, so the skip is
-            // logged instead of swallowed: ids and reasons only, never a
-            // token value.
-            app.log.warn(
-              { skipped: result.skipped },
-              "some surviving hook tokens could not be re-registered",
-            );
-          }
-          // Always: "the sweep ran" is otherwise unobservable (both lines
-          // above are conditional), and that is what tells an operator
-          // whether a refused handshake is a deliberate skip or a sweep that
-          // never ran. Counts only — the ids are in the lines above.
+  // BOTH roles run it (issue #3881), with one difference:
+  //
+  //   - An agent-role host has no database (see app.ts's role branch), so
+  //     a live scope it owns is all it can check.
+  //   - The primary DOES know which sessions it accepts: its `sessions`
+  //     rows. Its own `adoptActiveTaskSessions` (#2945) only rebuilds TASK
+  //     sessions, so an interactive one — a child spawned with
+  //     `spawn_child_session`, whose terminal nobody has open — stayed cut
+  //     off until a browser reattached it. The primary therefore runs the
+  //     same sweep with `allowIds`: only a session that has a LOCAL row
+  //     that is not explicitly killed (the row records intent — AGENTS.md's
+  //     session model) gets its token back. A token for a live scope with
+  //     no row, or a killed one, stays refused and is logged at warn below,
+  //     which keeps #2945's deliberate "adopted or not, and the operator can
+  //     see which" instead of turning it into a silent acceptance.
+  //
+  // This was chosen over rebuilding the interactive sessions' `Session`
+  // objects at boot (the way `adoptActiveTaskSessions` does for tasks):
+  // registering a token is read-only towards the session, while a rebuild
+  // reattaches a client to every surviving terminal (at its stored size, or
+  // a guessed one when none was recorded). The later
+  // reattach (`PtyManager.getOrCreate`) registers the very same token for
+  // the very same id — the registry is a map, so that is idempotent — and
+  // the re-check's `isTracked` hands the id over to the manager from then
+  // on.
+  app.addHook("onReady", () => {
+    let allowIds: ReadonlySet<string> | undefined;
+    if (app.config.MULLION_ROLE === "primary") {
+      try {
+        allowIds = qualifyingLocalSessionIds(app);
+      } catch (err) {
+        // Without the row check the primary must not register anything:
+        // fail CLOSED rather than fall back to the agent role's
+        // database-free acceptance.
+        app.log.error({ err }, "boot adoption of surviving hook tokens failed");
+        return;
+      }
+    }
+    adoptSurvivingHookTokens({
+      // The same ownership set PtyManager itself was given (it adds the
+      // current sessions dir, which `resolveSessionsDirs` already puts in
+      // `owned`).
+      ownedDirs: new Set(sessionsDirs.owned),
+      // The host's own scope backend answers "is this scope alive AND
+      // ours" — on Linux `listOwnedScopes` (ownership by the scope's
+      // dtach socket path, never by unit name), on macOS the detached
+      // backend's probe of that same socket.
+      isAliveBatch: (ids) => manager.isMasterAliveStateBatch(ids),
+      ...(allowIds ? { allowIds } : {}),
+    })
+      .then((result) => {
+        if (result.registered.length > 0) {
+          // Session ids only — never a token value (see the service's own
+          // doc comment).
           app.log.info(
-            {
-              registered: result.registered.length,
-              skipped: result.skipped.length,
-            },
-            "boot sweep of surviving hook tokens finished",
+            { sessionIds: result.registered },
+            "re-registered the hook tokens of surviving sessions",
           );
-        })
-        .catch((err) => {
-          app.log.error({ err }, "boot adoption of surviving hook tokens failed");
-        });
-    });
+        }
+        if (result.skipped.length > 0) {
+          // A skipped candidate is a session whose token stays UNRESOLVABLE
+          // for the whole lifetime of this process — its agent's hook
+          // connections keep being refused, with no retry. That is exactly
+          // the symptom an operator comes here to debug, so the skip is
+          // logged instead of swallowed: ids and reasons only, never a
+          // token value.
+          app.log.warn(
+            { skipped: result.skipped },
+            "some surviving hook tokens could not be re-registered",
+          );
+        }
+        // Always: "the sweep ran" is otherwise unobservable (both lines
+        // above are conditional), and that is what tells an operator
+        // whether a refused handshake is a deliberate skip or a sweep that
+        // never ran. Counts only — the ids are in the lines above.
+        app.log.info(
+          {
+            registered: result.registered.length,
+            skipped: result.skipped.length,
+          },
+          "boot sweep of surviving hook tokens finished",
+        );
+      })
+      .catch((err) => {
+        app.log.error({ err }, "boot adoption of surviving hook tokens failed");
+      });
+  });
 
-    // Issue #3206 — the sweep above is a SNAPSHOT: it registers the tokens
-    // of the scopes that were alive when it ran, and nothing took them back
-    // out. An ADOPTED id has no `Session` object in this process (the
-    // session was never rebuilt — that is what the adoption is), so the
-    // manager's own `kill()` path, the only thing that used to drop a
-    // token, never saw it: a session whose scope died after the sweep kept
-    // its token resolvable until this process exited.
-    //
-    // So the boot path RE-CHECKS the adopted scopes on a timer and forgets
-    // the token of an id whose scope is confirmed dead. The liveness
-    // question is the same one the sweep asked, asked again through the
-    // same seam (`ScopeBackend.isAliveBatch` → the host's own backend), and
-    // it FAILS CLOSED: only a confident "dead" drops a token, an "unknown"
-    // keeps it (see `recheckAdoptedHookTokens`'s own doc comment).
-    //
-    // Read-only towards the sessions, like the sweep itself: the re-check
-    // asks the backend for liveness and forgets a token, and never stops,
-    // terminates, respawns or reattaches anything.
-    hookTokenRecheckTimer = setInterval(() => {
-      void recheckAdoptedHookTokensForApp(app);
-    }, HOOK_TOKEN_RECHECK_INTERVAL_MS);
-    // unref() so this timer alone never keeps the process alive — same
-    // reasoning as the reconcile timer above.
-    hookTokenRecheckTimer.unref();
-  }
+  // Issue #3206 — the sweep above is a SNAPSHOT: it registers the tokens
+  // of the scopes that were alive when it ran, and nothing took them back
+  // out. An ADOPTED id has no `Session` object in this process (the
+  // session was never rebuilt — that is what the adoption is), so the
+  // manager's own `kill()` path, the only thing that used to drop a
+  // token, never saw it: a session whose scope died after the sweep kept
+  // its token resolvable until this process exited.
+  //
+  // So the boot path RE-CHECKS the adopted scopes on a timer and forgets
+  // the token of an id whose scope is confirmed dead. The liveness
+  // question is the same one the sweep asked, asked again through the
+  // same seam (`ScopeBackend.isAliveBatch` → the host's own backend), and
+  // it FAILS CLOSED: only a confident "dead" drops a token, an "unknown"
+  // keeps it (see `recheckAdoptedHookTokens`'s own doc comment).
+  //
+  // Read-only towards the sessions, like the sweep itself: the re-check
+  // asks the backend for liveness and forgets a token, and never stops,
+  // terminates, respawns or reattaches anything.
+  hookTokenRecheckTimer = setInterval(() => {
+    void recheckAdoptedHookTokensForApp(app);
+  }, HOOK_TOKEN_RECHECK_INTERVAL_MS);
+  // unref() so this timer alone never keeps the process alive — same
+  // reasoning as the reconcile timer above.
+  hookTokenRecheckTimer.unref();
 
   // Dismissed in GHAS as alert #124 (js/missing-rate-limiting) — CodeQL
   // treats any app.addHook(...) callback as a candidate route handler, but

@@ -29,7 +29,9 @@ import type { ScopeLiveness } from "./scope/types.js";
 // This module is the database-free half: it finds the sessions this host
 // still owns, and makes each one's persisted token resolvable again WITHOUT
 // rebuilding the session, WITHOUT a database row, and WITHOUT touching the
-// running program.
+// running program. Issue #3881 — the primary runs it too, for its
+// interactive sessions (which #2945 does not rebuild), and narrows it with
+// `allowIds` to the sessions it has a qualifying row for.
 //
 // Two independent facts have to hold before a token is registered, and both
 // are checked here:
@@ -122,7 +124,13 @@ export type HookTokenSkipReason =
    */
   | "dead-scope"
   /** The scope's liveness (or its ownership) could not be confirmed. */
-  | "unverified-scope";
+  | "unverified-scope"
+  /**
+   * The scope is live and ours, but the caller's `allowIds` excludes the id
+   * (issue #3881 — on the primary: no `sessions` row, a killed one, or a row
+   * that does not live on this host).
+   */
+  | "not-allowed";
 
 export interface AdoptSurvivingHookTokensOptions {
   /**
@@ -138,6 +146,23 @@ export interface AdoptSurvivingHookTokensOptions {
    * key (see `ScopeBackend.isAliveBatch`).
    */
   isAliveBatch: (ids: string[]) => Promise<Record<string, ScopeLiveness>>;
+  /**
+   * Issue #3881 — when given, ONLY these session ids may have their token
+   * registered. A candidate whose scope is live and ours but whose id is not
+   * in the set is skipped as `"not-allowed"`.
+   *
+   * The primary passes the ids of its `sessions` rows that are not explicitly
+   * killed (the row records intent — AGENTS.md's session model), so a token
+   * for a scope the primary has no qualifying row for stays refused, which
+   * keeps #2945's "adopted or not" a decision rather than a silent
+   * acceptance. The agent role (no database) passes nothing.
+   *
+   * Checked AFTER the two liveness checks, so a `"not-allowed"` skip always
+   * means "a live, owned scope this host will not accept" — the anomaly
+   * worth a warning — and a stale token file of a long-dead session reads
+   * as the dead scope it is.
+   */
+  allowIds?: ReadonlySet<string>;
 }
 
 export interface AdoptSurvivingHookTokensResult {
@@ -238,6 +263,13 @@ export async function adoptSurvivingHookTokens(
       });
       continue;
     }
+    // Issue #3881 — the caller's allow list, when it gave one. Live and
+    // owned is necessary but not sufficient on the primary: the session
+    // must also have a row the primary accepts.
+    if (opts.allowIds && !opts.allowIds.has(candidate.sessionId)) {
+      result.skipped.push({ sessionId: candidate.sessionId, reason: "not-allowed" });
+      continue;
+    }
     // The one write this performs: the token -> id entry the hook socket's
     // handshake resolves against (`registerHookToken` in
     // src/services/hook-token-registry.ts). A registered token is not
@@ -281,7 +313,7 @@ export interface RecheckAdoptedHookTokensOptions {
    * being dropped.
    *
    * Optional: a caller that cannot tell keeps the older behaviour (the id
-   * is treated as adopted). The agent boot path DOES pass it.
+   * is treated as adopted). The boot path (both roles) DOES pass it.
    */
   isTracked?: (id: string) => boolean;
 }
