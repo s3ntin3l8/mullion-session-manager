@@ -76,6 +76,33 @@ describe("listPhysicalIphones", () => {
     ]);
   });
 
+  it("merges hardware fields across the old and new blocks", () => {
+    const doc = {
+      result: {
+        devices: [
+          {
+            hardwareProperties: { reality: "physical", udid: "U1" },
+            properties: {
+              hardware: { platform: "iOS", udid: "U1", marketingName: "iPhone 18" },
+              connection: { tunnelState: "connected" },
+            },
+          },
+          {
+            hardwareProperties: { reality: "physical", platform: "iOS", udid: "U2" },
+            properties: {
+              hardware: { marketingName: "iPhone 17", productType: "iPhone18,1" },
+              connection: { tunnelState: "connected" },
+            },
+          },
+        ],
+      },
+    };
+    expect(parseDevicectlDevices(doc).map((p) => [p.udid, p.model])).toEqual([
+      ["U1", "iPhone 18"],
+      ["U2", "iPhone 17"],
+    ]);
+  });
+
   it("returns nothing for an empty document and propagates runner failure", async () => {
     expect(await listPhysicalIphones(async (a) => writeFile(a[a.length - 1], "{}"))).toEqual([]);
     await expect(

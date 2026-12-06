@@ -27,7 +27,7 @@ export interface ListUsbDevicesOptions extends UsbmuxOptions {
   includeNetwork?: boolean;
 }
 
-export function usbmuxSocketPath(override?: string): string {
+function usbmuxSocketPath(override?: string): string {
   return override ?? DEFAULT_SOCKET;
 }
 

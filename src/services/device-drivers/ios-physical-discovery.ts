@@ -64,7 +64,8 @@ export function parseDevicectlDevices(doc: unknown): PhysicalIphone[] {
   if (!Array.isArray(devices)) return [];
   const byUdid = new Map<string, PhysicalIphone>();
   for (const d of devices as DevicectlDevice[]) {
-    const hw = d.hardwareProperties ?? d.properties?.hardware;
+    // Merge per field so no value depends on which block happened to win.
+    const hw = { ...d.properties?.hardware, ...d.hardwareProperties };
     // Only "simulated"/"virtual" are excluded; a missing reality is a phone.
     const reality = str(hw?.reality);
     if (reality === "virtual" || reality === "simulated") continue;
