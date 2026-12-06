@@ -119,7 +119,7 @@ type ExitListener = () => void;
 // physically lives in src/shared/types.ts — see that file for the full doc
 // comment (the byte-driven "something happened" model, `seq`'s per-session
 // keying, and each `kind`'s own rationale). Deliberately does NOT include a
-// `working`/`idle` kind — see Session.onData's own comment on why activity
+// `working`/`idle` kind — see wireAttachClient's onData (session-attach-client.ts) on why activity
 // stays poll-derived.
 
 // The per-session event ring buffer (and its EVENTS_MAX cap) lives in
@@ -320,9 +320,6 @@ const PORT_IN_USE_SCAN_TAIL_BYTES = 16 * 1024;
 
 export class Session {
   readonly id: string;
-  // Numeric form of `id`, validated once at construction — see the
-  // constructor's guard. Used by emitEvent() instead of re-parsing `id` on
-  // every call.
   readonly cwd: string;
   readonly command: string;
   readonly socketPath: string;
@@ -543,7 +540,8 @@ export class Session {
   private readonly scrollbackBuffer = new ScrollbackBuffer();
   // Tracked screen-mode / mouse-tracking / bracketed-paste truth plus the two
   // detect carries (and the scrollback-replay preamble synthesized from them)
-  // live in terminal-mode-tracker.ts — see its header and Session.onData for
+  // live in terminal-mode-tracker.ts — see its header and wireAttachClient's
+  // onData (session-attach-client.ts) for
   // the order the steps are driven in. Persisted/restored via
   // collectState()/readStateFile() (`termModes`); modes deliberately persist
   // across a respawn (they track true, ongoing screen/mouse state), unlike the
@@ -591,7 +589,8 @@ export class Session {
   // sidebar worktree display's Part B) — each check is a real `git`
   // shell-out (git-ignore.ts's isPathGitIgnored), so chaining onto this
   // promise rather than firing each check independently keeps same-session
-  // file_change events landing in `this.events` in the order they actually
+  // file_change events landing in the event bus's ring buffer
+  // (SessionEventBus, session-event-bus.ts) in the order they actually
   // arrived, even though emitHookEvent() itself stays synchronous for every
   // other message kind.
   fileChangeQueue: Promise<void> = Promise.resolve();
@@ -1024,6 +1023,8 @@ export class Session {
     this.hookToken = loadOrCreateHookToken(this.sessionsDir, this.id);
     // Computed once here (rather than re-parsed on every emitEvent() call);
     // the id was already validated at the top of the constructor.
+    // Numeric form of `id`, validated once at the constructor's guard above;
+    // the event bus stamps it on every event instead of re-parsing `id`.
     const numericId = Number(this.id);
     // Must exist before readStateFile() below, which can emit; `afterEmit` is
     // a deferred closure, so stateFile need not exist yet.
@@ -1577,8 +1578,8 @@ export class Session {
     wireAttachClient(this, this.attachWiringPorts(), ptyProcess);
   }
 
-  /** The private parts of this session session-attach-client.ts's
-   * wireAttachClient needs — see AttachWiringPorts there. */
+  /** The private parts of this session that `wireAttachClient`
+   * (session-attach-client.ts) needs — see AttachWiringPorts there. */
   private attachWiringPorts(): AttachWiringPorts {
     return {
       protocolTrace: this.protocolTrace,
@@ -2471,7 +2472,7 @@ export class Session {
    * Writes browser/control-socket input into the pty. B9 — services/session-attach.ts's
    * `message` handler (and control-socket.ts's `sessions.input` op, which
    * ultimately calls this too) used to write straight through with no cap,
-   * while the PTY->WS direction (Session.onData's consumer in terminal.ts)
+   * while the PTY->WS direction (the onData fan-out's consumer in terminal.ts)
    * has always dropped past BACKPRESSURE_MAX_BUFFERED_BYTES using the
    * browser WS socket's own live `bufferedAmount`. There's no equivalent
    * signal on this side: node-pty's IPty.write() returns void, and the
