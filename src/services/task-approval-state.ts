@@ -63,6 +63,10 @@ export interface ReviewPhaseRow {
   rapidExitRetryAfter?: Date | null;
   /** The provider's rate-limit text the hold was stamped with. */
   rateLimitMessage?: string | null;
+  /** No pull request exists yet; with `githubSyncError` it means the branch push failed. */
+  prNumber?: number | null;
+  /** The last GitHub sync/push failure; optional so a row that omits it reads as none. */
+  githubSyncError?: string | null;
 }
 
 /** What the spawn pass needs to be willing to start a reviewer at all. */
@@ -105,6 +109,8 @@ export interface ReviewPhaseResult {
 // `rebase-rate-limited` = the rebase worker's provider rate-limited it, so the
 // retry (and the review behind it) waits for the quota's reset
 // (`rapidExitRetryAfter`, which the reviewer passes honour too).
+// `push-failed` = no PR and a `githubSyncError`: the branch push was refused,
+// so nothing can review it until a human fixes the push.
 //
 // Like deriveApprovalState, only a promise the machine will keep: when the
 // spawn pass would never start a reviewer (`canSpawnReviewer`) there is no
@@ -137,6 +143,11 @@ export function deriveReviewPhase(
   }
   if (row.needsHumanReason === "head-diverged") {
     return { reviewPhase: "head-diverged", reReviewAt: null };
+  }
+  // No PR and a recorded sync error: the branch never reached GitHub, so no
+  // review can ever start. A stale error on a task that has a PR is not this.
+  if (row.prNumber === null && typeof row.githubSyncError === "string" && row.githubSyncError) {
+    return { reviewPhase: "push-failed", reReviewAt: null };
   }
   return { reviewPhase: "awaiting-review", reReviewAt: null };
 }
