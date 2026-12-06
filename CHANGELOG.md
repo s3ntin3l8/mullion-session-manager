@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.76](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.75...v0.3.76) (2026-12-06)
+
+
+### Features
+
+* **devices:** syslog stream for a physical iPhone's logs action ([2d6c777](https://github.com/s3ntin3l8/mullion-session-manager/commit/2d6c77785b03aa48535eb1ea9afc69b33f99dcae))
+* **devices:** usbmuxd client and physical iPhone discovery ([e35f444](https://github.com/s3ntin3l8/mullion-session-manager/commit/e35f4441d2f59b1f1bb8da1faee86cbac88e103d))
+* **devices:** WebDriverAgent runner and forwarded HTTP client for a physical iPhone ([5e96be8](https://github.com/s3ntin3l8/mullion-session-manager/commit/5e96be8c8ea6bdb1cff50ae575345cca5d7358f2))
+* **hosts:** expose and flag stale agent CLI versions on remote hosts ([df104e8](https://github.com/s3ntin3l8/mullion-session-manager/commit/df104e8c6099745ba367ad4efac7f32a1b35d03f))
+* **hosts:** recognise a re-paired machine by a stable fingerprint and offer to adopt its old host ([9bf603d](https://github.com/s3ntin3l8/mullion-session-manager/commit/9bf603df13ca6ab558fe82beadb62b6179db78ed))
+* **tasks:** push a finished auto-rebase for a worker that did not call mullion task push ([ed3d74f](https://github.com/s3ntin3l8/mullion-session-manager/commit/ed3d74fd3d13eed4acd3166cde85d8b3aae4db2d))
+* **tasks:** push the task branch when a remote task fails or is parked ([cc20cef](https://github.com/s3ntin3l8/mullion-session-manager/commit/cc20cef901e921eaa9be1c93ba5c0800e3b1a16a))
+
+
+### Bug Fixes
+
+* **github:** the GitHub API error body is empty when the response body read fails ([6c401d8](https://github.com/s3ntin3l8/mullion-session-manager/commit/6c401d83997c98f16bc5fc50ba9a3d20d5a19820))
+* **hosts:** a timed-out agent-CLI probe no longer makes placement refuse the host ([#3912](https://github.com/s3ntin3l8/mullion-session-manager/issues/3912)) ([f62971d](https://github.com/s3ntin3l8/mullion-session-manager/commit/f62971d8e1d71a29396960a372add709923beb52))
+* **hosts:** recreate a missing install.json at agent startup ([cb3b954](https://github.com/s3ntin3l8/mullion-session-manager/commit/cb3b9540649f5e59f9d929dafa8d90c3d3dcc408))
+* **projects:** a superseded duplicates check no longer clears the checking state early ([5987ff2](https://github.com/s3ntin3l8/mullion-session-manager/commit/5987ff27fac64b6a50b105fa2d42645c62624285))
+* **projects:** create the folder a name-generated path points at ([#3903](https://github.com/s3ntin3l8/mullion-session-manager/issues/3903)) ([5f1f942](https://github.com/s3ntin3l8/mullion-session-manager/commit/5f1f942d60c93aa06d39ebd667fd7a24fcf9f7bd))
+* **sessions:** an interactive session that survives a restart loses its hook token until reattached ([e37d5d5](https://github.com/s3ntin3l8/mullion-session-manager/commit/e37d5d5dddea2dec7dfb0243144715fc9cfff37e))
+* **tasks:** give a re-review its own Hermes dispatch window and hold on a GitHub rate limit ([0bc1cd7](https://github.com/s3ntin3l8/mullion-session-manager/commit/0bc1cd7d42576170f18beb0c87d46e614340bc78))
+
 ## [0.3.75](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.74...v0.3.75) (2026-12-05)
 
 
