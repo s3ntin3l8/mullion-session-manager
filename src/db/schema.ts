@@ -438,6 +438,10 @@ export const projects = sqliteTable("projects", {
   // "reviewing" task on its own once its review agent's last verdict is
   // approving (approved or approved-with-suggestions) AND CI on the PR head is green — see tasks.lastReviewVerdict.
   autoApprove: integer("auto_approve", { mode: "boolean" }),
+  // Preserve task branches on origin when the worker exhausts its budget or parks.
+  pushTaskBranchOnFailure: integer("push_task_branch_on_failure", { mode: "boolean" })
+    .notNull()
+    .default(false),
   // Issue #2110 — "coordinator" project. When on, this project's sessions may
   // spawn child sessions in OTHER projects (`spawn_child_session` with a
   // `project`). Per-project only and default-off (null/false), for the same

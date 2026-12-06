@@ -32,6 +32,7 @@ export function ProjectEditModal({
       initialDefaultReviewAgent={project.defaultReviewAgent}
       initialMergeOnApprove={project.mergeOnApprove}
       initialAutoApprove={project.autoApprove}
+      initialPushTaskBranchOnFailure={project.pushTaskBranchOnFailure}
       initialAllowCrossProjectSpawn={project.allowCrossProjectSpawn}
       initialCrossProjectTargets={project.crossProjectTargets}
       initialAcceptsChildrenFrom={project.acceptsChildrenFrom}
@@ -61,6 +62,7 @@ export function ProjectEditModal({
         defaultReviewAgent,
         mergeOnApprove,
         autoApprove,
+        pushTaskBranchOnFailure,
         allowCrossProjectSpawn,
         crossProjectTargets,
         acceptsChildrenFrom,
@@ -86,6 +88,7 @@ export function ProjectEditModal({
           defaultReviewAgent,
           mergeOnApprove,
           autoApprove,
+          pushTaskBranchOnFailure,
           allowCrossProjectSpawn,
           crossProjectTargets,
           acceptsChildrenFrom,

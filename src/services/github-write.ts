@@ -482,19 +482,10 @@ export async function updatePullRequestBranch(
 }
 
 /**
- * Deletes a remote branch ref — `DELETE /git/refs/heads/:branch`. Needed
- * because this repo's `delete_branch_on_merge` is `false`, so a successful
- * squash-merge otherwise leaves the branch behind forever. Safe ONLY on the
- * merge-sweep's `merged` path: `-> failed` deliberately preserves a task's
- * branch for Retry to resume (docs/tasks.md's Worktree lifecycle section),
- * but that path never reaches here — this only runs after a real, successful
- * merge, which has no Retry path to protect. Best-effort from the caller's
- * point of view: a 404 (already deleted, e.g. by someone clicking GitHub's
- * own post-merge "Delete branch" button) is already the desired end state,
- * so it's swallowed as a no-op — same `removeLabel`-precedent posture above.
- * `githubRequest` routes a non-GET 404 to `GitHubWriteScopeError` (not the
- * base `GitHubApiError`), so that's what's caught here; any other failure,
- * including a real 403 scope problem, still throws.
+ * Deletes an origin branch ref after a successful merge or after the task
+ * record is explicitly discarded. A live failed task needs its branch for
+ * Retry, so failure transitions must leave the ref in place.
+ * GitHub may answer 404 or 422 for an already-absent ref.
  */
 export async function deleteRemoteBranch(
   token: string,
@@ -511,7 +502,7 @@ export async function deleteRemoteBranch(
       `/git/refs/heads/${encodeURIComponent(branch)}`,
     );
   } catch (err) {
-    if (err instanceof GitHubWriteScopeError && err.statusCode === 404) return;
+    if (err instanceof GitHubApiError && (err.statusCode === 404 || err.statusCode === 422)) return;
     throw err;
   }
 }
@@ -1581,8 +1572,8 @@ export async function fetchViewerLogin(token: string): Promise<string | null> {
  * before that got recorded — see task-promote.ts's own doc comment) can be
  * resolved to the real PR instead of surfaced as a generic failure. `head`
  * must be `owner:branch` per GitHub's own `head` query-param format. Not
- * used on the happy path — only on this narrow 422 retry — so a GET here,
- * same read-only shape as getIssueState above.
+ * used on the promotion happy path. Task cleanup also uses it to protect
+ * the head of any open PR.
  *
  * `state=open` deliberately, not `state=all` (Hermes review, PR #494): the
  * 422 this resolves means an OPEN PR currently exists for this head — a

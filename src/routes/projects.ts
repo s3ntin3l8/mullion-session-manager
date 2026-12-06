@@ -248,6 +248,7 @@ interface UpdateProjectBody {
   // see schema.ts's own doc comment on these two columns.
   mergeOnApprove?: boolean | null;
   autoApprove?: boolean | null;
+  pushTaskBranchOnFailure?: boolean;
   // Issue #2110 — this project's sessions may spawn children in other
   // projects. Per-project, `null`/`false` = off (the default).
   allowCrossProjectSpawn?: boolean | null;
@@ -444,6 +445,7 @@ const updateProjectSchema = {
       setupRecipe: { type: ["string", "null"], maxLength: SETUP_RECIPE_MAX_LENGTH },
       mergeOnApprove: { type: ["boolean", "null"] },
       autoApprove: { type: ["boolean", "null"] },
+      pushTaskBranchOnFailure: { type: "boolean" },
       allowCrossProjectSpawn: { type: ["boolean", "null"] },
       crossProjectTargets: PROJECT_ID_LIST_SCHEMA,
       acceptsChildrenFrom: { type: ["string", "null"], enum: [...ACCEPTS_CHILDREN_FROM, null] },
@@ -1024,6 +1026,7 @@ export async function projectsRoute(app: FastifyInstance) {
         placement,
         mergeOnApprove,
         autoApprove,
+        pushTaskBranchOnFailure,
         allowCrossProjectSpawn,
         crossProjectTargets,
         acceptsChildrenFrom,
@@ -1153,6 +1156,7 @@ export async function projectsRoute(app: FastifyInstance) {
         gitIdentity === undefined &&
         mergeOnApprove === undefined &&
         autoApprove === undefined &&
+        pushTaskBranchOnFailure === undefined &&
         allowCrossProjectSpawn === undefined &&
         crossProjectTargets === undefined &&
         acceptsChildrenFrom === undefined &&
@@ -1168,7 +1172,7 @@ export async function projectsRoute(app: FastifyInstance) {
         suppressConventionsInjectionAfterScaffold === undefined
       ) {
         return reply.badRequest(
-          "At least one of name, cwd, devServerUrl, autoFetch, defaultAgent, defaultReviewAgent, setupRecipe, placement, hostCwds, placementConstraints, preProvision, gitIdentity, mergeOnApprove, autoApprove, allowCrossProjectSpawn, crossProjectTargets, acceptsChildrenFrom, acceptsChildrenFromList, acceptsMessagesFrom, acceptsMessagesFromList, maxAutoReturnRounds, conventionalCommitTitles, autoTagRelease, injectAgentGuide, injectProjectBriefing, injectWorkflowConventions, or suppressConventionsInjectionAfterScaffold must be provided.",
+          "At least one of name, cwd, devServerUrl, autoFetch, defaultAgent, defaultReviewAgent, setupRecipe, placement, hostCwds, placementConstraints, preProvision, gitIdentity, mergeOnApprove, autoApprove, pushTaskBranchOnFailure, allowCrossProjectSpawn, crossProjectTargets, acceptsChildrenFrom, acceptsChildrenFromList, acceptsMessagesFrom, acceptsMessagesFromList, maxAutoReturnRounds, conventionalCommitTitles, autoTagRelease, injectAgentGuide, injectProjectBriefing, injectWorkflowConventions, or suppressConventionsInjectionAfterScaffold must be provided.",
         );
       }
 
@@ -1271,6 +1275,7 @@ export async function projectsRoute(app: FastifyInstance) {
           : {}),
         ...(mergeOnApprove !== undefined ? { mergeOnApprove } : {}),
         ...(autoApprove !== undefined ? { autoApprove } : {}),
+        ...(pushTaskBranchOnFailure !== undefined ? { pushTaskBranchOnFailure } : {}),
         ...(allowCrossProjectSpawn !== undefined ? { allowCrossProjectSpawn } : {}),
         ...(crossProjectTargets !== undefined
           ? { crossProjectTargets: serializeProjectIdList(crossProjectTargets) }

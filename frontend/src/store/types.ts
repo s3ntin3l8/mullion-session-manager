@@ -163,6 +163,7 @@ export interface ProjectsSlice {
         | "defaultReviewAgent"
         | "mergeOnApprove"
         | "autoApprove"
+        | "pushTaskBranchOnFailure"
         | "allowCrossProjectSpawn"
         | "crossProjectTargets"
         | "acceptsChildrenFrom"

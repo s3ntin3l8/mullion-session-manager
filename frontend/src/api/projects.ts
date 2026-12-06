@@ -139,6 +139,7 @@ export const projectsApi = {
         | "defaultReviewAgent"
         | "mergeOnApprove"
         | "autoApprove"
+        | "pushTaskBranchOnFailure"
         | "allowCrossProjectSpawn"
         | "crossProjectTargets"
         | "acceptsChildrenFrom"

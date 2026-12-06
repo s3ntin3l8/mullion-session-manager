@@ -1065,6 +1065,7 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
       />,
     );
 
+    expect(screen.queryByText("Dev server")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(onCreate).toHaveBeenCalledWith({
@@ -1075,6 +1076,7 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
       defaultReviewAgent: null,
       mergeOnApprove: false,
       autoApprove: false,
+      pushTaskBranchOnFailure: false,
       allowCrossProjectSpawn: false,
       maxAutoReturnRounds: null,
       conventionalCommitTitles: false,
@@ -1084,17 +1086,5 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
       placement: "pinned",
     });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-  });
-  it("does not expose preview configuration in Edit project", () => {
-    render(
-      <CreateProjectModal
-        mode="edit"
-        initialName="mullion"
-        initialPath="/home/x/mullion"
-        onClose={vi.fn()}
-        onCreate={vi.fn()}
-      />,
-    );
-    expect(screen.queryByText("Dev server")).not.toBeInTheDocument();
   });
 });

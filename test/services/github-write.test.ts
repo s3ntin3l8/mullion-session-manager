@@ -382,8 +382,8 @@ describe("github-write service", () => {
     );
   });
 
-  it("deleteRemoteBranch swallows a 404 (branch already gone) instead of throwing", async () => {
-    fetchMock.mockResolvedValueOnce(textResponse(404, "Reference does not exist"));
+  it.each([404, 422])("deleteRemoteBranch accepts %s for an already absent ref", async (status) => {
+    fetchMock.mockResolvedValueOnce(textResponse(status, "Reference does not exist"));
     await expect(
       deleteRemoteBranch("tok", "owner", "repo", "mullion/task-9"),
     ).resolves.toBeUndefined();

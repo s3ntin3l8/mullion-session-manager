@@ -318,8 +318,33 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       const errorAt = Date.now();
       const { app, taskId, sessionId } = await idleInGraceWorker(AGY("5h"), errorAt);
 
+      const { projectId } = await getTask(app, taskId);
+      const project = await app.inject({
+        method: "PATCH",
+        url: `/api/projects/${projectId}`,
+        payload: { pushTaskBranchOnFailure: true },
+      });
+      expect(project.statusCode).toBe(200);
+      mockResolveRepoRef.mockResolvedValue({ owner: "acme", repo: "widgets" });
+      mockResolveGitHubToken.mockResolvedValue("test-token");
+      vi.spyOn(
+        await import("../../src/services/task-workflow-gate.js"),
+        "evaluateWorkflowGate",
+      ).mockResolvedValue({ kind: "clear" });
+      const push = vi
+        .spyOn(await import("../../src/services/git-push.js"), "pushBranch")
+        .mockResolvedValue({ ok: true });
+
       const row = await tick(app, taskId);
       expect(row.status).toBe("ready");
+      expect(row.resumeQueued).toBe(true);
+      expect(push).toHaveBeenCalledWith(
+        "/tmp/mullion-task-worktree",
+        "mullion/task-999",
+        "test-token",
+      );
+      expect(mockCommitHostWipChanges).toHaveBeenCalledBefore(push);
+      expect(push).toHaveBeenCalledBefore(app.pty.terminate as ReturnType<typeof vi.fn>);
       expect(row.rateLimitUntil).not.toBeNull();
       expect(row.rateLimitUntil?.getTime()).toBe(
         Math.floor((errorAt + 5 * 3_600_000) / 1000) * 1000,

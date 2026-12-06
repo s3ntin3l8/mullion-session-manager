@@ -6,6 +6,10 @@
 // SessionBackend, not the local function directly.
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
+import { TASK_BRANCH_PREFIX } from "./git-push.js";
+import { resolveGitHubToken } from "./github-integration.js";
+import { deleteRemoteBranch, findPullRequestByHead } from "./github-write.js";
+import { resolveRepoRef } from "./host-git.js";
 import { resolveBackend, unknownOutcomeMessage } from "./session-backend.js";
 
 export interface TaskBranchDelete {
@@ -43,5 +47,26 @@ export async function deleteTaskBranch(
     return unknown
       ? { deleted: false, reason: "outcome-unknown", detail: unknown }
       : { deleted: false, reason: "delete-failed" };
+  }
+}
+
+/** After discarding a task, remove its origin ref only if GitHub confirms
+ * the head has no open PR, including PRs that Mullion never recorded. */
+export async function deleteTaskBranchOnOrigin(
+  app: FastifyInstance,
+  project: Pick<typeof projects.$inferSelect, "hostId" | "cwd">,
+  branch: string | null,
+): Promise<void> {
+  if (!branch?.startsWith(TASK_BRANCH_PREFIX)) return;
+  try {
+    const ref = await resolveRepoRef(app, project);
+    if (!ref) return;
+    const { owner, repo } = ref;
+    const token = await resolveGitHubToken(app, ref, "write");
+    if (!token) return;
+    if (await findPullRequestByHead(token, owner, repo, `${owner}:${branch}`)) return;
+    await deleteRemoteBranch(token, owner, repo, branch);
+  } catch (err) {
+    app.log.warn({ err, branch }, "task cleanup: could not delete the task branch on origin");
   }
 }

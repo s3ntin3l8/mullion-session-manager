@@ -7,40 +7,13 @@ import { DEFAULT_SETTINGS } from "../api/index.js";
 import type { AppSettings, Launcher, Project } from "../api/index.js";
 import { jsonResponse } from "../test/jsonResponse.js";
 import { mockFetch } from "../test/mockFetch.js";
-import { makeSession, makeWorkspace } from "../test/fixtures.js";
+import { makeProject, makeSession, makeWorkspace } from "../test/fixtures.js";
 import { resetStore } from "../test/resetStore.js";
 import { dropdownOptions, dropdownValue, pickDropdownOption } from "../test/dropdown.js";
 import { useDashboardStore } from "../store/index.js";
 import launcherCss from "../styles/session-launcher.css?raw";
 
-const PROJECT: Project = {
-  id: 5,
-  name: "mullion",
-  cwd: "/home/x/mullion",
-  hostId: "local",
-  placement: "pinned",
-  hostCwds: {},
-  devServerUrl: null,
-  detectedDevServerPort: null,
-  currentBranch: null,
-  autoFetch: null,
-  ruleFiles: [],
-  defaultAgent: null,
-  defaultReviewAgent: null,
-  mergeOnApprove: null,
-  autoApprove: null,
-  allowCrossProjectSpawn: null,
-  maxAutoReturnRounds: null,
-  conventionalCommitTitles: null,
-  autoTagRelease: null,
-  injectAgentGuide: null,
-  injectProjectBriefing: null,
-  injectWorkflowConventions: null,
-  suppressConventionsInjectionAfterScaffold: null,
-  conventionsHash: null,
-  conventionsDrifted: false,
-  createdAt: "2026-01-01T00:00:00.000Z",
-};
+const PROJECT = makeProject({ id: 5, name: "mullion", cwd: "/home/x/mullion" });
 const OTHER: Project = { ...PROJECT, id: 6, name: "runway", cwd: "/home/x/runway" };
 
 const CLAUDE: Launcher = { id: "agent:claude", kind: "agent", title: "claude", command: "claude" };

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ApiError } from "./api/index.js";
+import { isTaskBranch } from "./hooks/useMullionLinks.js";
 import { useDashboardStore } from "./store/index.js";
 
 // Independent review, PR #477 — a "click again to confirm" step, same
@@ -63,36 +64,26 @@ export function DeleteTaskAction({
     );
   }
 
-  // #746 — a done task's local row is the only thing this removes: the
-  // closed issue and its PR stay on GitHub (whatever state that PR is in —
-  // approveTask sets prNumber/prUrl unconditionally, but only requests a
-  // merge when the project has mergeOnApprove on, default off, and even
-  // then the merge sweep is async/best-effort, so "done" does not imply
-  // "merged"), and cleanupTaskWorktree already removed the worktree
-  // directory at approve time — the branch itself is untouched (see the
-  // DELETE route's own doc comment on why that's true for the
-  // GitHub-linked case).
-  //
-  // #1014 — once a plain delete has 409'd, the hint switches to naming
-  // exactly what a force-delete (Abandon) destroys: the GitHub label (only
-  // for a linked task), the worktree, the branch, and any live sessions.
-  const hint = needsForce
+  const actionHint = needsForce
     ? [
         "This task can't be deleted normally.",
         isGithubLinked
           ? `Abandoning it removes the ${taskLabel} label from the linked issue,`
           : "Abandoning it",
         worktreePath ? `deletes its worktree (${worktreePath}),` : null,
-        branchName ? `deletes its branch (${branchName}),` : null,
-        "and kills any of its sessions still running. This can't be undone.",
+        branchName ? `deletes its local branch (${branchName}),` : null,
+        "and kills any of its sessions still running.",
       ]
         .filter(Boolean)
         .join(" ")
     : isDone && isGithubLinked
-      ? "Delete this task? The closed issue and its PR stay on GitHub, and the branch is untouched. This can't be undone."
-      : isDone
-        ? "Delete this task? The branch is untouched. This can't be undone."
-        : "Delete this task? This can't be undone.";
+      ? "Delete this task? The closed issue and its PR stay on GitHub."
+      : "Delete this task?";
+  const originHint =
+    (isDone || needsForce) && isTaskBranch(branchName)
+      ? " Mullion also tries to delete the branch on origin if it has no open PR."
+      : "";
+  const hint = `${actionHint}${originHint} This can't be undone.`;
 
   // The buttons keep the right-aligned slot "Delete task" occupied (same
   // wrapper class), and the hint/error go in a following full-width sibling so
