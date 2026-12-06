@@ -737,6 +737,13 @@ export const schema = {
       type: "boolean",
       default: false,
     },
+    // Absolute path to the `pymobiledevice3` binary, used to stream a physical
+    // iPhone's syslog for the `logs` action. Empty means "not configured": the
+    // action is unsupported, nothing else degrades.
+    DEVICE_IOS_PYMOBILEDEVICE3_PATH: {
+      type: "string",
+      default: "",
+    },
     // Absolute path to the `idb_companion` binary. Empty means "not configured"
     // (no PATH fallback), same posture as DEVICE_EMULATOR_PATH.
     DEVICE_IDB_COMPANION_PATH: {
@@ -1159,6 +1166,7 @@ declare module "fastify" {
       DEVICE_ADB_SERVER_PORT: number;
       DEVICE_EMULATOR_PATH: string;
       DEVICE_IOS_ENABLED: boolean;
+      DEVICE_IOS_PYMOBILEDEVICE3_PATH: string;
       DEVICE_IDB_COMPANION_PATH: string;
       DEVICE_SCRCPY_SERVER_PATH: string;
       DEVICE_VIDEO_MAX_SIZE: number;
