@@ -246,7 +246,6 @@ describe("HostsSection", () => {
   it("names the match reason and adopts the old host on confirmation (issue #3181)", async () => {
     stubFetch({});
     const adopt = vi.spyOn(api, "adoptHost").mockResolvedValue({ projectsMoved: 1 });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     useDashboardStore.setState({
       hosts: [
         makeHost({ id: "old", name: "desk-old", health: "offline" }),
@@ -261,29 +260,32 @@ describe("HostsSection", () => {
     const user = userEvent.setup();
     render(<HostsSection />);
     expect(screen.getByText(/Possible duplicate of desk-old \(same machine\)/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Replace old host" }));
+    await user.click(screen.getByRole("button", { name: /Replace old host/ }));
+    expect(adopt).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /Confirm replace/ }));
     await vi.waitFor(() => expect(adopt).toHaveBeenCalledWith("new", "old"));
   });
 
-  it("does not adopt when the confirmation is declined (issue #3181)", async () => {
+  it("labels each old host with its own rule and does not adopt on the first click (issue #3181)", async () => {
     stubFetch({});
     const adopt = vi.spyOn(api, "adoptHost").mockResolvedValue({ projectsMoved: 0 });
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     useDashboardStore.setState({
       hosts: [
-        makeHost({ id: "old", name: "a", health: "offline" }),
+        makeHost({ id: "o1", name: "a", health: "offline" }),
+        makeHost({ id: "o2", name: "c", health: "offline" }),
         makeHost({
           id: "new",
           name: "b",
-          possibleDuplicateOf: ["old"],
-          duplicateReason: "hostname",
+          possibleDuplicateOf: ["o1", "o2"],
+          duplicateReason: "machine",
+          duplicateReasons: ["hostname", "machine"],
         }),
       ],
     });
     const user = userEvent.setup();
     render(<HostsSection />);
-    expect(screen.getByText(/\(same hostname\)/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Replace old host" }));
+    expect(screen.getByText(/a \(same hostname\), c \(same machine\)/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Replace old host a/ }));
     expect(adopt).not.toHaveBeenCalled();
   });
 

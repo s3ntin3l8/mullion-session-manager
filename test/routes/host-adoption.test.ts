@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import crypto from "node:crypto";
 import { eq } from "drizzle-orm";
-import { hosts, projects } from "../../src/db/schema.js";
+import { hosts, projects, sessions } from "../../src/db/schema.js";
 import {
   createPairedHost,
   getHostRow,
@@ -86,6 +86,23 @@ describe("hosts route: fingerprint match and adopt (issue #3181)", () => {
     expect(row?.duplicateReason).toBeNull();
   });
 
+  it("does not flag an old row with a live session, own or inherited from its project", async () => {
+    const app = await open();
+    const ownSession = pair(app, { fp: FP, ageSec: 90 });
+    const inherited = pair(app, { fp: FP, ageSec: 80 });
+    const fresh = pair(app, { fp: FP });
+    await health(app, { [ownSession]: "offline", [inherited]: "offline", [fresh]: "online" });
+    const p1 = addProject(app, "local");
+    app.db
+      .insert(sessions)
+      .values({ projectId: p1.id, command: "bash", hostId: ownSession, status: "active" })
+      .run();
+    const p2 = addProject(app, inherited);
+    app.db.insert(sessions).values({ projectId: p2.id, command: "bash", status: "active" }).run();
+    expect((await listedHost(app, fresh))?.possibleDuplicateOf).toEqual([]);
+    expect((await adopt(app, fresh, ownSession)).statusCode).toBe(409);
+  });
+
   it("flags nothing for a fingerprint two online hosts report (cloned image)", async () => {
     const app = await open();
     const oldId = pair(app, { fp: FP, ageSec: 90 });
@@ -117,6 +134,12 @@ describe("hosts route: fingerprint match and adopt (issue #3181)", () => {
       hostCwds: JSON.stringify({ [oldId]: "C:\\old", [fresh]: "C:\\new" }),
     });
 
+    // owned by the old host while the new host already has its own path
+    const ownedBoth = addProject(app, oldId, {
+      hostCwds: JSON.stringify({ [fresh]: "/own/new" }),
+      hostCwdsMeta: JSON.stringify({ auto: [], declined: [oldId, fresh], managed: [] }),
+    });
+
     const res = await adopt(app, fresh, oldId);
     expect(res.statusCode).toBe(200);
     expect(getHostRow(app, oldId)).toBeUndefined();
@@ -133,6 +156,9 @@ describe("hosts route: fingerprint match and adopt (issue #3181)", () => {
     // the old decline would contradict the entry it just moved
     expect(get(mapped.id).hostCwdsMeta).toBeNull();
     expect(JSON.parse(get(both.id).hostCwds!)).toEqual({ [fresh]: "C:\\new" });
+    expect(get(ownedBoth.id).cwd).toBe("/own/new");
+    expect(JSON.stringify(get(ownedBoth.id))).not.toContain(oldId);
+    expect(get(ownedBoth.id).hostCwdsMeta ?? "").not.toContain(fresh);
     for (const p of [owned, mapped, both]) {
       expect(JSON.stringify(get(p.id))).not.toContain(oldId);
     }

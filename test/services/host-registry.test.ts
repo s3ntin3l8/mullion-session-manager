@@ -12,7 +12,7 @@ import {
   clearHostSession,
   createPairedHost,
   deleteHost,
-  findPossibleDuplicates,
+  findPossibleDuplicateMatches,
   getHostRow,
   HostHasProjectsError,
   listHosts,
@@ -421,6 +421,13 @@ describe("host-registry", () => {
   // hostname is the only thing left to match on, and only an identity-less
   // (needs re-pair) older row may be matched on it.
   describe("findPossibleDuplicates (issue #2582, #3619)", () => {
+    const findPossibleDuplicates = (
+      app: Parameters<typeof findPossibleDuplicateMatches>[0],
+      healthOf: (id: string) => string,
+    ) =>
+      new Map(
+        [...findPossibleDuplicateMatches(app, healthOf)].map(([k, v]) => [k, v.map((m) => m.id)]),
+      );
     let appRef: Awaited<ReturnType<typeof buildApp>> | undefined;
     const backdate = (hostId: string, ageSec: number) =>
       appRef!.db
@@ -451,6 +458,31 @@ describe("host-registry", () => {
       return hostId;
     };
     const n = () => `h-${crypto.randomUUID()}`;
+
+    it("reports the rule per matched row, not one for the whole list (issue #3181)", async () => {
+      appRef = await buildApp();
+      const name = n();
+      const FP = "c".repeat(64);
+      const byName = legacy(name, 120);
+      const old = createPairedHost(appRef, {
+        hostname: n(),
+        platform: "win32",
+        machineFingerprint: FP,
+      }).hostId;
+      backdate(old, 100);
+      const fresh = createPairedHost(appRef, {
+        hostname: name,
+        platform: "win32",
+        machineFingerprint: FP,
+      }).hostId;
+      const health = (id: string) => (id === fresh ? "online" : "offline");
+      const found = findPossibleDuplicateMatches(appRef, health).get(fresh);
+      expect(found).toEqual([
+        { id: byName, reason: "hostname" },
+        { id: old, reason: "machine" },
+      ]);
+      await appRef.close();
+    });
 
     it("flags the re-paired row when an offline identity-less row shares its hostname", async () => {
       appRef = await buildApp();

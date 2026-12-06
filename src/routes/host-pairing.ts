@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { HostPairingCreated, HostPairingSummary } from "../shared/types.js";
+import { MACHINE_FINGERPRINT_RE } from "../services/machine-fingerprint.js";
 import {
   issueHostPairingCode,
   listHostPairings,
@@ -92,7 +93,7 @@ const redeemSchema = {
       baseUrl: { type: "string" },
       platform: { type: "string", maxLength: 64 },
       // Issue #3181 — sha256 hex of the machine's OS id; a hint, never an identity.
-      machineFingerprint: { type: "string", pattern: "^[0-9a-f]{64}$" },
+      machineFingerprint: { type: "string", pattern: MACHINE_FINGERPRINT_RE.source },
       capabilities: {
         type: "array",
         maxItems: 64,

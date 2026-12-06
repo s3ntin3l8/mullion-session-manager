@@ -174,19 +174,34 @@ returned **exactly once** in `machine_credential`.
   logs once at info level when it registers without a stored identity ("no
   stored identity found at the state path"); seeing that on every restart
   means the state path is not persistent.
-  The primary never merges these rows by hostname (that is the hijack risk
-  the identity removed). Instead `GET /api/hosts` marks the newer row with
-  `possibleDuplicateOf`: older enrolled rows **without** a machine identity
-  (rows that need re-pair) that share its self-reported hostname, are offline
-  and have no active session. A row that carries a machine identity is never
-  offered on hostname alone, so two agents that share a hostname are not
-  flagged, and an agent that lost its state (a new identity) leaves its old
-  row unmatched by duplicate detection. It can still be offered for cleanup
-  after a long absence, as described below. Settings → Hosts shows "Possible
+  The primary never merges these rows on its own (that is the hijack risk the
+  identity removed). Instead `GET /api/hosts` marks the newer row with
+  `possibleDuplicateOf`, and `duplicateReasons` (parallel to it; `duplicateReason`
+  is the strongest of them) says which rule flagged each older row. Both rules
+  need the older row to be offline with no active session:
+  - `hostname`: an enrolled row **without** a machine identity that shares the
+    self-reported hostname. A row that carries an identity is never offered on
+    hostname alone, so two agents that share a hostname are not flagged.
+  - `machine` (issue #3181): the same `machineFingerprint` (a salted sha256 of
+    the OS machine id, reported at register/pair time; the raw id never leaves
+    the machine) and the same platform, **with or without** a machine identity,
+    because a re-paired machine always has a new identity and its old row holds
+    the old one. A fingerprint reported by more than one **online** host (a
+    cloned VM image) flags nothing. A fingerprint is not a secret, so a match
+    is only a hint.
+
+  `POST /api/hosts/:newId/adopt/:oldId` is the operator's confirmation: it is
+  refused (409) unless `oldId` is currently flagged for `newId`; then, in one
+  transaction, it moves `oldId`'s `host_cwds`/`host_cwds_meta` entries and
+  `projects.host_id` to `newId` (an existing path for `newId` wins) and deletes
+  the old row. Settings → Hosts offers it as _Replace old host_ (click again to
+  confirm) next to each flagged row. An agent that lost its state can still be
+  offered for cleanup after a long absence, as described below. Settings → Hosts shows "Possible
   duplicate of <name>" on the newer row and offers _Remove stale host_ on the
   stale ones, which is the normal delete (with its confirmation, and its
   refusal while projects still reference the host). Nothing is deleted
   automatically.
+
 - **Hosts offline for a long time.** Settings → Hosts also shows a "Not seen for
   N days" badge when a remote host is offline, has no active session, and its
   persisted last successful contact is older than `hosts.staleAfterDays` (30

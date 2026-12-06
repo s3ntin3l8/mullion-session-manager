@@ -9,6 +9,7 @@ import {
   type RegisterAgentInput,
 } from "../services/host-registry.js";
 import { refreshHostProtocolSoon } from "../services/host-agents.js";
+import { MACHINE_FINGERPRINT_RE } from "../services/machine-fingerprint.js";
 
 // Issue #245 / roadmap 7.1 — the primary-side half of agent-initiated
 // registration — plus, below, issue #248 / roadmap 7.3's graceful
@@ -72,7 +73,7 @@ const registerSchema = {
       // primary (which strips it) and a NEW agent (which sends it) simply
       // mean "no platform recorded", never a failed registration.
       platform: { type: "string" },
-      machineFingerprint: { type: "string", pattern: "^[0-9a-f]{64}$" },
+      machineFingerprint: { type: "string", pattern: MACHINE_FINGERPRINT_RE.source },
     },
   },
 };

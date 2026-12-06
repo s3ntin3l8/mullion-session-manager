@@ -268,6 +268,9 @@ export async function hostsRoute(app: FastifyInstance) {
           if (found.length === 0) return null;
           return found.some((m) => m.reason === "machine") ? "machine" : "hostname";
         })(),
+        // The rule per id, parallel to possibleDuplicateOf: the operator
+        // confirms each adoption on ITS evidence, not the strongest one.
+        duplicateReasons: (duplicates.get(host.id) ?? []).map((m) => m.reason),
         // Issue #2641 — browsers still running on this host that the primary
         // could not close and stopped retrying.
         leakedBrowsers: leakedByHost.get(host.id) ?? 0,

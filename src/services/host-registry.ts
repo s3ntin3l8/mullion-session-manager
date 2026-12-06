@@ -12,6 +12,7 @@ import {
 } from "../db/schema.js";
 import { forgetHostWarnings } from "./host-warn-throttle.js";
 import { timingSafeTokenMatch } from "./crypto-utils.js";
+import { MACHINE_FINGERPRINT_RE } from "./machine-fingerprint.js";
 import { parseHostCwds, serializeHostCwds } from "./host-cwds.js";
 import { parseHostCwdsMeta, serializeHostCwdsMeta } from "./host-cwds-meta.js";
 // Used only inside listHosts (call time). The constant lives in its own
@@ -266,7 +267,7 @@ function reportedFingerprint(row: HostRow): string | null {
   try {
     const meta: unknown = JSON.parse(row.agentMetadata);
     const fp = (meta as { machineFingerprint?: unknown } | null)?.machineFingerprint;
-    return typeof fp === "string" && /^[0-9a-f]{64}$/.test(fp) ? fp : null;
+    return typeof fp === "string" && MACHINE_FINGERPRINT_RE.test(fp) ? fp : null;
   } catch {
     return null;
   }
@@ -304,36 +305,6 @@ export function activeSessionHostIds(app: FastifyInstance): Set<string> {
   }
 
   return busy;
-}
-
-/**
- * Issue #2582 — flags probable duplicate rows left by an agent that lost its
- * identity (its state file did not survive a restart) and so re-enrolled as a
- * new host. Computed on read, no column; never merges or deletes anything.
- *
- * Returns newer-host-id -> ids of OLDER enrolled rows without a machine
- * identity that share its self-reported hostname, are offline, and have no
- * active session. Since #3619 a row stores no address, so the hostname is the
- * only thing left to match on — and a hostname is not an identity: a row that
- * carries an identity (#2568) belongs to the agent that holds it, and two such
- * agents on one hostname (cloned images, a shared default) must never be
- * offered for cleanup because of the name alone. Only an identity-less row
- * (nothing else can tell it from its successor) may be matched on it.
- * `healthOf` is the heartbeat verdict, so this module stays free of the tracker.
- */
-export function findPossibleDuplicates(
-  app: FastifyInstance,
-  healthOf: (hostId: string) => string,
-  busy: ReadonlySet<string> = activeSessionHostIds(app),
-): Map<string, string[]> {
-  const result = new Map<string, string[]>();
-  for (const [newer, matches] of findPossibleDuplicateMatches(app, healthOf, busy)) {
-    result.set(
-      newer,
-      matches.map((m) => m.id),
-    );
-  }
-  return result;
 }
 
 export type DuplicateReason = "hostname" | "machine";
@@ -547,7 +518,7 @@ function relocateHostMappings(tx: HostTx, fromId: string, toId: string | null): 
     };
     let declined = swap(meta.declined);
     // An entry exists for toId now, so it is not declined.
-    if (toId !== null && nextMap.has(toId)) {
+    if (toId !== null && (nextMap.has(toId) || ownerAfter === toId)) {
       declined = declined.filter((h) => h !== toId);
     }
     tx.update(projects)

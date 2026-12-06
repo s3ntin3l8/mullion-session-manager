@@ -59,6 +59,8 @@ export interface Host {
   // fingerprint ("machine") or the same hostname ("hostname"). Absent from an
   // older primary.
   duplicateReason?: "hostname" | "machine" | null;
+  // The rule per id, parallel to possibleDuplicateOf. Absent from an older primary.
+  duplicateReasons?: ("hostname" | "machine")[];
   // Issue #2641 — browsers left running on this host after the primary gave up
   // closing them. Absent from an older primary.
   leakedBrowsers?: number;
