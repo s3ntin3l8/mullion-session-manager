@@ -83,7 +83,16 @@ vi.mock("../../src/services/remote-host-client.js", async (orig) => ({
 import { eq } from "drizzle-orm";
 import { projects, sessions, tasks } from "../../src/db/schema.js";
 import { repoRefMemoSize } from "../../src/routes/review-relay.js";
-import { app, sessionId, useReviewRelayApp } from "../helpers/review-relay-routes.js";
+import * as hermesClient from "../../src/services/hermes-client.js";
+import { applySettingsPatch, getStoredSettings } from "../../src/services/settings.js";
+import { processHermesRuns } from "../../src/services/task-reconciler-hermes.js";
+import * as githubSync from "../../src/services/task-github-sync.js";
+import {
+  app,
+  remoteSessionId,
+  sessionId,
+  useReviewRelayApp,
+} from "../helpers/review-relay-routes.js";
 
 describe("review-request routes", () => {
   useReviewRelayApp("review-relay-other-repo", mocks);
@@ -103,6 +112,170 @@ describe("review-request routes", () => {
       payload,
       remoteAddress,
     });
+
+  describe("adopting a relay review for a parked task", () => {
+    let prNumber = 400;
+    function taskForPr(overrides: Partial<typeof tasks.$inferInsert> = {}, caller = sessionId) {
+      const { projectId } = app.db.select().from(sessions).where(eq(sessions.id, caller)).get()!;
+      return app.db
+        .insert(tasks)
+        .values({
+          projectId,
+          title: "A task with an inconclusive review",
+          status: "reviewing",
+          prNumber: prNumber++,
+          lastReviewVerdict: "inconclusive",
+          reviewRunId: "run_old",
+          reviewRunIngestedId: "run_old",
+          reviewRunHeadSha: "sha-old",
+          needsHumanReason: "review-inconclusive",
+          autoReturnCapAnnouncedAt: new Date(0),
+          inconclusiveReviewRearmCount: 1,
+          ...overrides,
+        })
+        .returning()
+        .get();
+    }
+
+    const readTask = (id: number) => app.db.select().from(tasks).where(eq(tasks.id, id)).get();
+
+    it("dispatches findings JSON through Hermes and ingests the adopted run", async () => {
+      const task = taskForPr();
+      const target = { prNumber: task.prNumber };
+      const actual = await vi.importActual<typeof HermesReview>(
+        "../../src/services/hermes-review.js",
+      );
+      mocks.requestHermesReview.mockImplementationOnce(actual.requestHermesReview);
+      const { reviewRelay } = getStoredSettings(app.db);
+      applySettingsPatch(app, {
+        reviewRelay: { apiUrl: "http://localhost:8643", ledgerName: "" },
+      });
+      const config = vi.spyOn(hermesClient, "resolveHermesConfig").mockReturnValue({
+        root: "http://localhost:8643",
+        key: "test",
+      });
+      const health = vi.spyOn(hermesClient, "checkHealth").mockResolvedValue();
+      const dispatch = vi.spyOn(hermesClient, "postRun").mockResolvedValue({
+        runId: "run_adopted",
+        status: "queued",
+        replayed: false,
+      });
+      const poll = vi.spyOn(hermesClient, "getRun").mockResolvedValue({
+        status: "completed",
+        output: JSON.stringify({ verdict: "approved", summary: "Clean.", findings: [] }),
+        shuttingDown: false,
+      });
+      const publish = vi.spyOn(githubSync, "postReviewFindingsComment").mockResolvedValue("posted");
+      try {
+        const reply = await post(sessionId, target);
+        expect(reply.statusCode).toBe(200);
+        expect(reply.json()).toMatchObject({ status: "dispatched", runId: "run_adopted" });
+        const input = dispatch.mock.calls[0][1].input;
+        expect(input).toContain("reply with ONLY the findings JSON");
+        expect(input).toContain("post nothing to GitHub");
+        expect(dispatch.mock.calls[0][1].idempotencyKey).toMatch(/-task-[0-9a-f]{16}$/);
+        expect(readTask(task.id)).toMatchObject({
+          reviewRunId: "run_adopted",
+          reviewRunDispatchedAt: expect.any(Date),
+          reviewRunHeadSha: `sha${task.prNumber}`,
+          reviewRunIngestedId: null,
+          needsHumanReason: null,
+          autoReturnCapAnnouncedAt: null,
+          inconclusiveReviewRearmCount: 1,
+        });
+
+        await processHermesRuns(app);
+        expect(poll.mock.calls.map(([, id]) => id)).toEqual(["run_adopted"]);
+        expect(readTask(task.id)).toMatchObject({
+          reviewRunIngestedId: "run_adopted",
+          lastReviewVerdict: "approved",
+          needsHumanReason: null,
+        });
+        expect(publish).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ id: task.id }),
+          expect.anything(),
+          expect.objectContaining({ verdict: "approved", commitId: `sha${task.prNumber}` }),
+        );
+      } finally {
+        config.mockRestore();
+        health.mockRestore();
+        dispatch.mockRestore();
+        poll.mockRestore();
+        publish.mockRestore();
+        applySettingsPatch(app, { reviewRelay });
+      }
+    });
+
+    it.each([
+      { needsHumanReason: null },
+      { status: "failed" },
+      { reviewRunId: null, reviewRunIngestedId: null },
+    ])("leaves an ineligible task unchanged (%j)", async (overrides) => {
+      const task = taskForPr(overrides);
+      expect((await post(sessionId, { prNumber: task.prNumber })).statusCode).toBe(200);
+      expect(readTask(task.id)).toEqual(task);
+    });
+
+    it("matches the repo as well as the PR number", async () => {
+      mocks.resolveRepoRefResult.mockImplementation(async (_app, project: { cwd: string }) => ({
+        ok: true,
+        value: { owner: "acme", repo: project.cwd === "/srv/remote" ? "sibling" : "widgets" },
+      }));
+      const task = taskForPr({}, remoteSessionId);
+      expect((await post(sessionId, { prNumber: task.prNumber })).statusCode).toBe(200);
+      expect(readTask(task.id)).toEqual(task);
+      expect(
+        (await post(sessionId, { prNumber: task.prNumber, repo: "ACME/SIBLING" })).statusCode,
+      ).toBe(200);
+      expect(readTask(task.id)?.reviewRunId).toBe("run_1");
+    });
+
+    it("preserves a concurrent re-review and returns the dispatched run normally", async () => {
+      const task = taskForPr();
+      mocks.requestHermesReview.mockImplementationOnce(async () => {
+        const reply = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/re-review` });
+        expect(reply.statusCode).toBe(200);
+        return { runId: "run_relay_loser", status: "queued", replayed: false };
+      });
+      const reply = await post(sessionId, { prNumber: task.prNumber });
+      expect(reply.statusCode).toBe(200);
+      expect(reply.json()).toMatchObject({ status: "dispatched", runId: "run_relay_loser" });
+      expect(readTask(task.id)).toMatchObject({
+        reviewRunId: null,
+        reviewRunIngestedId: null,
+        inconclusiveReviewRearmCount: 2,
+      });
+    });
+
+    it("keeps the first adopted handle when two dispatches succeed", async () => {
+      const task = taskForPr();
+      const payload = { prNumber: task.prNumber };
+      mocks.requestHermesReview.mockImplementationOnce(async () => {
+        expect((await post(sessionId, payload)).statusCode).toBe(200);
+        return { runId: "run_second", status: "queued", replayed: false };
+      });
+      const reply = await post(sessionId, payload);
+      expect(reply.statusCode).toBe(200);
+      expect(reply.json().runId).toBe("run_second");
+      expect(readTask(task.id)?.reviewRunId).toBe("run_1");
+    });
+
+    it("returns the relay success when storing the adopted run fails", async () => {
+      const task = taskForPr();
+      const update = vi.spyOn(app.db, "update").mockImplementationOnce(() => {
+        throw new Error("task write failed");
+      });
+      try {
+        const reply = await post(sessionId, { prNumber: task.prNumber });
+        expect(reply.statusCode).toBe(200);
+        expect(reply.json().runId).toBe("run_1");
+        expect(readTask(task.id)).toEqual(task);
+      } finally {
+        update.mockRestore();
+      }
+    });
+  });
 
   // The triage half of the relay (issue #1629) — its own routes, its own
   // target kind, the same scoping rules.
