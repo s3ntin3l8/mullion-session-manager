@@ -68,7 +68,7 @@ function desktopOs(nav: Navigator): DesktopOs {
   return "other";
 }
 
-/** The Helper download for the viewer's OS: the macOS DMG (Apple silicon
+/** The desktop-app download for the viewer's OS: the macOS DMG (Apple silicon
  * only, the one DMG mullion-helper publishes, so the label says so), the
  * Windows installer, or the releases page for anything else. */
 export function helperDownload(nav: Navigator = navigator): { href: string; label: string } {
