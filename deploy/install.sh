@@ -1178,6 +1178,7 @@ elif [ "$PLATFORM_KIND" = "launchd" ]; then
   JOB_NODE="$NODE_PATH"
   WRAPPER_PATH="$MULLION_HOME/Mullion Server.app"
   WRAPPER_JSON=""
+  WRAPPER_REASON=""
   if [ "${MULLION_MACOS_APP_WRAPPER:-1}" = "0" ]; then
     WRAPPER_STATE="opt-out"
     echo "==> MULLION_MACOS_APP_WRAPPER=0: the job runs $NODE_PATH directly"
@@ -1187,8 +1188,11 @@ elif [ "$PLATFORM_KIND" = "launchd" ]; then
     echo "==> The job runs $JOB_NODE"
   else
     WRAPPER_STATE="fallback"
+    # An unusable bundle (exit 3) says why in its JSON; any other failure
+    # (no codesign, ...) already said so on stderr.
+    WRAPPER_REASON="$(MULLION_WRAPPER_OUT="$WRAPPER_JSON" "$NODE_PATH" -e 'try { process.stdout.write(String(JSON.parse(process.env.MULLION_WRAPPER_OUT).reason || "")); } catch {}' 2>/dev/null || true)"
     WRAPPER_JSON=""
-    echo "WARNING: could not build or sign $WRAPPER_PATH — the job runs $NODE_PATH instead, and macOS privacy permissions (Full Disk Access) are granted to that node. Re-run this installer to try again." >&2
+    echo "WARNING: could not build or sign $WRAPPER_PATH${WRAPPER_REASON:+ ($WRAPPER_REASON)} — the job runs $NODE_PATH instead, and macOS privacy permissions (Full Disk Access) are granted to that node. Re-run this installer to try again." >&2
   fi
 
   sed \
@@ -1416,7 +1420,7 @@ MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_ROLE="$ROLE" MULLION_JSON_VERSION
   MULLION_JSON_SERVICE="$INSTALL_SERVICE" MULLION_JSON_NODE="$(native_path "$NODE_PATH")" \
   MULLION_JSON_WINDOWS="$([ "$PLATFORM_KIND" = "windows" ] && echo 1)" \
   MULLION_JSON_WRAPPER_STATE="${WRAPPER_STATE:-}" MULLION_JSON_WRAPPER_PATH="${WRAPPER_PATH:-}" \
-  MULLION_JSON_WRAPPER_BUILD="${WRAPPER_JSON:-}" \
+  MULLION_JSON_WRAPPER_BUILD="${WRAPPER_JSON:-}" MULLION_JSON_WRAPPER_REASON="${WRAPPER_REASON:-}" \
   "$NODE_PATH" -e '
     const fs = require("fs");
     const e = process.env;
@@ -1433,6 +1437,8 @@ MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_ROLE="$ROLE" MULLION_JSON_VERSION
         state: e.MULLION_JSON_WRAPPER_STATE,
         nodeSource: built.nodeSource ?? null,
         nodeSha256: built.nodeSha256 ?? null,
+        // Why the job runs node directly (fallback), for status --json.
+        ...(e.MULLION_JSON_WRAPPER_REASON ? { reason: e.MULLION_JSON_WRAPPER_REASON } : {}),
       };
     } else {
       // A run that left the job alone (--no-systemd) keeps what the last
