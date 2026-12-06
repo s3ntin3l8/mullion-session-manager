@@ -334,6 +334,46 @@ describe("DevicesSection — the useAsyncData loads (issue #2411)", () => {
     });
   });
 
+  it("lists connected iPhones on the reporting host without offering simulator creation there", async () => {
+    const { fetchMock, unexpectedCalls } = mockFetch({
+      "GET /api/server-info": () =>
+        jsonResponse(200, {
+          ...SERVER_INFO_FIXTURE,
+          features: { ...SERVER_INFO_FIXTURE.features, devices: true, deviceKinds: [] },
+        }),
+      "GET /api/devices": () => jsonResponse(200, []),
+      "GET /api/devices/hosts": () =>
+        jsonResponse(200, [
+          {
+            hostId: "mac",
+            name: "Build Mac",
+            status: "ok",
+            deviceKinds: [],
+            platforms: ["ios"],
+            iosKinds: ["physical"],
+          },
+        ]),
+      "GET /api/devices/iphones": () =>
+        jsonResponse(200, [
+          {
+            udid: "00008130-0011223344556677",
+            name: "Test iPhone",
+            model: "iPhone 17 Pro",
+            osVersion: "26.0",
+            state: "connected",
+          },
+        ]),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    unexpectedRequestLog = unexpectedCalls;
+    render(<DevicesSection />);
+
+    expect(await screen.findByText("Test iPhone")).toBeInTheDocument();
+    expect(screen.getByText("iPhone 17 Pro · iOS 26.0 · Build Mac")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add a simulator" })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/devices/iphones?hostId=mac", expect.anything());
+  });
+
   describe("an iOS-only host (#3472)", () => {
     function serveFeatures(features: Record<string, unknown>) {
       const { fetchMock, unexpectedCalls } = mockFetch({

@@ -5,7 +5,7 @@ import { getDeviceRow, type DeviceRow } from "../services/device-store.js";
 import { getDeviceHost } from "../services/device-host.js";
 import type { DeviceInfo } from "../services/device-drivers/types.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
-import { iosSimulatorAvailable } from "../services/device-kinds.js";
+import { IOS_PHYSICAL_VIDEO_UNAVAILABLE, iosSimulatorAvailable } from "../services/device-kinds.js";
 import { getRemoteHostClient } from "../services/remote-host-client.js";
 import {
   attachSocketToDevice,
@@ -567,6 +567,9 @@ export async function deviceRoute(app: FastifyInstance): Promise<void> {
         }
         if (!row) return reply.notFound(`No device ${deviceId}`);
         if (row.status === "killed") return reply.badRequest(`Device ${deviceId} was killed`);
+        if (row.platform === "ios" && row.kind === "physical") {
+          return reply.badRequest(IOS_PHYSICAL_VIDEO_UNAVAILABLE);
+        }
         // An iOS row is gated by iOS availability, never by the Android emulator gate.
         if (row.hostId === LOCAL_HOST_ID && row.platform === "ios") {
           if (!(await iosSimulatorAvailable(app))) {

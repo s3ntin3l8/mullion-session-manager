@@ -89,7 +89,12 @@ describe("device panel platform gate (issue #1720, roadmap 8.6)", () => {
       expect(isDevicePanelSupported("darwin")).toBe(true);
       expect(isDeviceKindSupported("physical", "darwin")).toBe(true);
       expect(isDeviceKindSupported("emulator", "darwin")).toBe(true);
-      expect([...deviceCapabilities("darwin")]).toEqual(["physical", "emulator", "ios-simulator"]);
+      expect([...deviceCapabilities("darwin")]).toEqual([
+        "physical",
+        "emulator",
+        "ios-simulator",
+        "ios-physical",
+      ]);
     });
 
     it("only darwin supports the iOS Simulator", () => {

@@ -16,6 +16,13 @@ import { HostUnreachableError } from "../../src/services/remote-host-errors.js";
 import { insertDevice, listDeviceRows } from "../../src/services/device-store.js";
 import type { IosEngine, IosEngineSpec } from "../../src/services/ios-device.js";
 import type { DeviceVideoPacket } from "../../src/services/device-drivers/types.js";
+import { waitForStatus } from "../helpers/device-manager-harness.js";
+import { makePng } from "../helpers/png.js";
+import { fakeIo } from "../helpers/cli-core-fakes.js";
+import { runCommand } from "../../src/cli/core.mjs";
+import { MullionSocketClient } from "../../src/cli/client.mjs";
+import { MullionClient } from "../../src/mcp/client.mjs";
+import { TOOLS } from "../../src/mcp/tools.mjs";
 import { agentAuth } from "../helpers/agent-identity.js";
 
 // Creating, placing, running and tearing down an iOS Simulator device through
@@ -25,7 +32,30 @@ const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
-  return mockChildProcessSpawn(actual);
+  return {
+    ...mockChildProcessSpawn(actual),
+    execFile: (...args: Parameters<typeof actual.execFile>) => {
+      const [command, argv] = args;
+      if (command === "xcrun" && Array.isArray(argv) && argv[0] === "devicectl") {
+        fs.writeFileSync(
+          argv[4]!,
+          JSON.stringify({
+            result: {
+              devices: [PHONE_UDID, OTHER_UDID].map((udid) => ({
+                hardwareProperties: { udid, reality: "physical", platform: "iOS" },
+                deviceProperties: { name: "USB phone" },
+                connectionProperties: { tunnelState: "connected" },
+              })),
+            },
+          }),
+        );
+        const callback = args.at(-1) as (err: null) => void;
+        callback(null);
+        return new actual.ChildProcess();
+      }
+      return Reflect.apply(actual.execFile, actual, args);
+    },
+  };
 });
 
 const getCachedCapabilities = vi.fn();
@@ -37,11 +67,18 @@ vi.mock("../../src/services/host-capabilities.js", async (importOriginal) => ({
 }));
 
 const UDID = "0F4A9B7E-1111-2222-3333-444455556666";
+const PHONE_UDID = "00008130-0011223344556677";
 const OTHER_UDID = "1A2B3C4D-1111-2222-3333-444455556666";
 const SIMULATORS = [
   { udid: UDID, name: "iPhone 16 Pro", runtime: "iOS 18.2", state: "Booted" },
   { udid: OTHER_UDID, name: "iPhone 16", runtime: "iOS 18.2", state: "Shutdown" },
 ];
+
+const listUsbDevices = vi.hoisted(() => vi.fn());
+vi.mock("../../src/services/device-drivers/usbmux.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  listUsbDevices,
+}));
 
 const listIosSimulators = vi.hoisted(() => vi.fn());
 vi.mock("../../src/services/ios-simulators.js", async (importOriginal) => ({
@@ -56,6 +93,7 @@ const devices = {
   terminate: vi.fn(),
   action: vi.fn(),
   simulators: vi.fn(),
+  physicalIphones: vi.fn(),
 };
 vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -81,7 +119,12 @@ class FakeEngine implements IosEngine {
   });
   status = "booting";
   readonly input = vi.fn(async () => undefined);
-  constructor(readonly spec: IosEngineSpec) {
+  readonly screenshot = vi.fn(async () => makePng(40, 20));
+  readonly tap = vi.fn(async (_x: number, _y: number) => undefined);
+  constructor(
+    readonly spec: IosEngineSpec,
+    readonly kind: "physical" | "emulator" = "emulator",
+  ) {
     this.driver = this.makeDriver();
   }
   private makeDriver() {
@@ -98,7 +141,7 @@ class FakeEngine implements IosEngine {
       hasLiveControl: true,
       toInfo: () => ({
         id: this.spec.id,
-        kind: "emulator" as const,
+        kind: this.kind,
         avdName: null,
         label: this.spec.label,
         status: this.status,
@@ -114,12 +157,19 @@ class FakeEngine implements IosEngine {
       onClipboard: () => () => undefined,
       requestKeyframe: async () => undefined,
       input: this.input,
-      supports: () => true,
+      supports: (action: string) => this.kind === "emulator" || action !== "logcat",
+      screenshot: this.screenshot,
+      tap: this.tap,
     } as unknown as IosEngine["driver"];
   }
 }
 vi.mock("../../src/services/ios-device.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  createPhysicalIosEngine: () => (spec: IosEngineSpec) => {
+    const engine = new FakeEngine(spec, "physical");
+    engines.push(engine);
+    return engine;
+  },
   createIdbIosEngine: () => (spec: IosEngineSpec) => {
     const engine = new FakeEngine(spec);
     engines.push(engine);
@@ -144,8 +194,10 @@ describe("iOS Simulator devices (#1943)", () => {
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.DEVICE_ENABLED = "true";
     process.env.DEVICE_IOS_ENABLED = "true";
+    process.env.DEVICE_IOS_WDA_XCTESTRUN = "";
     process.env.DEVICE_IDB_COMPANION_PATH = companion;
     getCachedCapabilities.mockReset().mockResolvedValue(["xcode"]);
+    listUsbDevices.mockReset().mockResolvedValue([{ udid: PHONE_UDID, connection: "USB" }]);
     listIosSimulators.mockReset().mockResolvedValue(SIMULATORS);
     getDeviceScopeBackend.mockReset();
     for (const fn of Object.values(devices)) fn.mockReset();
@@ -161,6 +213,7 @@ describe("iOS Simulator devices (#1943)", () => {
       "DATABASE_URL",
       "DEVICE_ENABLED",
       "DEVICE_IOS_ENABLED",
+      "DEVICE_IOS_WDA_XCTESTRUN",
       "DEVICE_IDB_COMPANION_PATH",
       "MULLION_ROLE",
       "MULLION_PRIMARY_URL",
@@ -392,6 +445,46 @@ describe("iOS Simulator devices (#1943)", () => {
       await app.close();
     });
 
+    it("places a physical iPhone only on an agent that advertises that kind", async () => {
+      const app = await buildTestAppOnPlatform("darwin");
+      const mac = placeOnAgent(app);
+      const phone = { kind: "physical", udid: PHONE_UDID, hostId: mac };
+      try {
+        devices.kinds.mockResolvedValue({
+          deviceKinds: ["physical"],
+          platforms: ["android", "ios"],
+        });
+        const legacy = await create(app, phone);
+        expect(legacy.statusCode).toBe(400);
+        expect(legacy.json().message).toContain("does not report physical iPhone support");
+        expect(devices.spawn).not.toHaveBeenCalled();
+        expect(listDeviceRows(app)).toHaveLength(0);
+
+        devices.kinds.mockResolvedValue({
+          deviceKinds: [],
+          platforms: ["ios"],
+          iosKinds: ["physical"],
+        });
+        devices.spawn.mockResolvedValue({ port: null });
+        devices.physicalIphones.mockResolvedValue([{ udid: PHONE_UDID }]);
+        const added = await create(app, phone);
+        expect(added.statusCode).toBe(201);
+        expect(devices.spawn).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: "physical", udid: PHONE_UDID, platform: "ios" }),
+        );
+        expect(devices.simulators).not.toHaveBeenCalled();
+        expect((await app.inject(`/api/devices/iphones?hostId=${mac}`)).json()).toEqual([
+          { udid: PHONE_UDID },
+        ]);
+        const hosts = (await app.inject("/api/devices/hosts")).json();
+        expect(hosts).toContainEqual(
+          expect.objectContaining({ hostId: mac, iosKinds: ["physical"] }),
+        );
+      } finally {
+        await app.close();
+      }
+    });
+
     it("refuses an agent that does not report ios: 400 naming the host, no row, no spawn", async () => {
       const app = await buildTestAppOnPlatform("darwin");
       const mac = placeOnAgent(app);
@@ -463,6 +556,149 @@ describe("iOS Simulator devices (#1943)", () => {
       expect(outdated.statusCode).toBe(400);
       expect(outdated.json().message).toContain("update its agent");
       await app.close();
+    });
+  });
+
+  describe("physical iPhones", () => {
+    function configureWda() {
+      const runFile = path.join(tmpDir, "WDA.xctestrun");
+      fs.writeFileSync(runFile, "");
+      process.env.DEVICE_IOS_WDA_XCTESTRUN = runFile;
+    }
+
+    it("lists the USB phone and runs actions through HTTP, the CLI and both MCP tool names", async () => {
+      configureWda();
+      const app = await buildTestAppOnPlatform("darwin");
+      const socketPath = app.pty.controlSocketPath;
+      const cli = new MullionSocketClient({ socketPath, env: {} });
+      try {
+        expect((await app.inject("/api/devices/iphones")).json()).toEqual([
+          expect.objectContaining({ udid: PHONE_UDID, name: "USB phone" }),
+        ]);
+        const simulator = await create(app, { udid: UDID });
+        expect(simulator.statusCode).toBe(201);
+        const phone = await create(app, { kind: "physical", udid: PHONE_UDID });
+        expect(phone.statusCode).toBe(201);
+        expect(phone.json()).toMatchObject({ kind: "physical", platform: "ios", udid: PHONE_UDID });
+        const id = String(phone.json().id);
+        const video = await app.inject(`/ws/device/${id}`);
+        expect(video.statusCode).toBe(400);
+        expect(video.json().message).toContain("Live video is unavailable");
+        await waitForStatus(app.device, id, "streaming");
+        expect(app.device.list()).toMatchObject([
+          { id: String(simulator.json().id), kind: "emulator" },
+          { id, kind: "physical" },
+        ]);
+        const action = (payload: object) =>
+          app.inject({ method: "POST", url: `/api/devices/${id}/action`, payload });
+        expect((await action({ action: "screenshot" })).statusCode).toBe(200);
+        expect((await action({ action: "tap", x: 7, y: 8 })).json()).toEqual({ ok: true });
+        const logcat = await action({ action: "logcat" });
+        expect(logcat.statusCode).toBe(400);
+        expect(logcat.json().message).toContain('action "logcat" is not supported on ios');
+
+        expect(
+          await runCommand(["device", "tap", id, "9", "10"], { client: cli, io: fakeIo() }),
+        ).toBe(0);
+        const mcp = new MullionClient({ MULLION_SOCKET_PATH: socketPath });
+        for (const name of ["use_device", "device_action"]) {
+          const tool = TOOLS.find((candidate) => candidate.name === name)!;
+          await tool.handler({ deviceId: id, action: "tap", x: 11, y: 12 }, mcp);
+        }
+        const engine = engines[1]!;
+        expect(engine.screenshot).toHaveBeenCalledOnce();
+        expect(engine.tap.mock.calls).toEqual([
+          [7, 8],
+          [9, 10],
+          [11, 12],
+          [11, 12],
+        ]);
+        expect(
+          (await app.inject({ method: "POST", url: `/api/devices/${id}/stop` })).statusCode,
+        ).toBe(204);
+        expect(engine.stop).toHaveBeenCalledOnce();
+        expect(
+          (await app.inject({ method: "POST", url: `/api/devices/${id}/start` })).statusCode,
+        ).toBe(200);
+        expect(engines.at(-1)?.kind).toBe("physical");
+      } finally {
+        cli.close();
+        await app.close();
+      }
+    });
+
+    it.each([
+      ["unset", "", "DEVICE_IOS_WDA_XCTESTRUN"],
+      ["missing file", "/missing/WDA.xctestrun", "existing .xctestrun file"],
+      ["unreachable usbmuxd", null, "usbmuxd"],
+    ])("refuses a physical iPhone when WDA is %s", async (_scenario, xctestrun, expected) => {
+      if (xctestrun === null) {
+        configureWda();
+        listUsbDevices.mockRejectedValue(new Error("ECONNREFUSED"));
+      } else {
+        process.env.DEVICE_IOS_WDA_XCTESTRUN = xctestrun;
+      }
+      const app = await buildTestAppOnPlatform("darwin");
+      try {
+        const response = await create(app, { kind: "physical", udid: PHONE_UDID });
+        expect(response.statusCode).toBe(400);
+        expect(response.json().message).toContain(expected);
+        expect(listDeviceRows(app)).toHaveLength(0);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it("advertises and spawns physical iPhones on agents without idb_companion", async () => {
+      configureWda();
+      process.env.DEVICE_IDB_COMPANION_PATH = "";
+      process.env.MULLION_ROLE = "agent";
+      seedAgentIdentity();
+      const app = await buildTestAppOnPlatform("darwin");
+      const headers = agentAuth(app);
+      try {
+        const kinds = await app.inject({ url: "/internal/devices/kinds", headers });
+        expect(kinds.json()).toMatchObject({
+          platforms: expect.arrayContaining(["ios"]),
+          iosKinds: ["physical"],
+        });
+        const discovered = await app.inject({ url: "/internal/devices/iphones", headers });
+        expect(discovered.json()).toEqual([expect.objectContaining({ udid: PHONE_UDID })]);
+        const spawned = await app.inject({
+          method: "POST",
+          url: "/internal/devices",
+          headers,
+          payload: {
+            id: "5",
+            kind: "physical",
+            platform: "ios",
+            udid: PHONE_UDID,
+            avdName: null,
+            serial: null,
+            label: null,
+            port: null,
+            reservedPorts: [],
+          },
+        });
+        expect(spawned.statusCode).toBe(200);
+        expect(spawned.json()).toMatchObject({
+          port: null,
+          info: { kind: "physical", serial: PHONE_UDID },
+        });
+        const video = await app.inject({
+          url: `/internal/ws/device/5?kind=physical&platform=ios&udid=${PHONE_UDID}`,
+          headers,
+        });
+        expect(video.statusCode).toBe(400);
+        expect(video.json().message).toContain("Live video is unavailable");
+
+        app.config.DEVICE_IOS_WDA_XCTESTRUN = "";
+        const disabled = await app.inject({ url: "/internal/devices/kinds", headers });
+        expect(disabled.json().platforms).not.toContain("ios");
+        expect(disabled.json()).not.toHaveProperty("iosKinds");
+      } finally {
+        await app.close();
+      }
     });
   });
 

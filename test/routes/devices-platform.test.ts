@@ -94,7 +94,7 @@ describe("devices platform and udid (#3202)", () => {
   it.each([
     [
       { platform: "ios", kind: "physical", udid: "U" },
-      /kind "physical" is not valid for an ios device/,
+      /Physical iPhones are not supported on linux/,
     ],
     [{ platform: "ios", avdName: "dev35", udid: "U" }, /avdName must not be set for an ios device/],
     [

@@ -3,6 +3,7 @@ import { useDashboardStore } from "../../store/index.js";
 import { useShallow } from "zustand/react/shallow";
 import { api, ApiError } from "../../api/index.js";
 import type { Device, DiscoveredDevice, IosSimulator } from "../../api/index.js";
+import type { PhysicalIphone } from "../../../../src/shared/types.js";
 import { LOCAL_HOST_ID } from "../../../../src/shared/constants.js";
 import { hostDisplayName } from "../../lib/hostBadge.js";
 import { deviceDotClass } from "../../deviceStatus.js";
@@ -60,7 +61,7 @@ function describeDevice(device: Device): string {
   if (device.status === "killed") return "stopped";
   switch (device.live?.status) {
     case "streaming":
-      return "streaming";
+      return device.platform === "ios" && device.kind === "physical" ? "ready" : "streaming";
     case "booting":
       return "booting";
     case "starting":
@@ -123,6 +124,47 @@ const IOS_HINTS_STYLE = {
   display: "grid",
   gap: 4,
 } as const;
+
+function ConnectedIphones({ hostId, hostName }: { hostId: string; hostName: string }) {
+  const [phones, setPhones] = useState<PhysicalIphone[] | null>(null);
+  const [error, setError] = useState(false);
+  usePolling(
+    (isCancelled) => {
+      api.listPhysicalIphones(hostId).then(
+        (list) => {
+          if (isCancelled()) return;
+          setPhones(list);
+          setError(false);
+        },
+        () => {
+          if (isCancelled()) return;
+          setError(true);
+        },
+      );
+    },
+    30_000,
+    { pauseWhenHidden: true },
+  );
+  if (error) return <ErrorText>Couldn’t list connected iPhones on {hostName}.</ErrorText>;
+  if (phones === null) return <div className="settings-readonly-value">Checking {hostName}…</div>;
+  if (phones.length === 0) {
+    return <div className="settings-readonly-value">No USB iPhones connected to {hostName}.</div>;
+  }
+  return (
+    <StyledList>
+      {phones.map((phone) => (
+        <ListRow
+          key={phone.udid}
+          title={phone.name || phone.model || "iPhone"}
+          subtitle={[phone.model, phone.osVersion && `iOS ${phone.osVersion}`, hostName]
+            .filter(Boolean)
+            .join(" · ")}
+          trailing={<span className="settings-readonly-value">{phone.udid}</span>}
+        />
+      ))}
+    </StyledList>
+  );
+}
 
 export function DevicesSection({
   onPairPhone,
@@ -207,7 +249,9 @@ export function DevicesSection({
   const deviceKinds = serverInfo?.features.deviceKinds;
   const noAndroidKind = deviceKinds?.length === 0;
   const emulatorOn = emulatorsOn(serverInfo);
-  const hasPhysical = devices.some((d) => d.kind === "physical" && d.status === "active");
+  const hasPhysical = devices.some(
+    (d) => d.platform !== "ios" && d.kind === "physical" && d.status === "active",
+  );
   usePolling(
     (isCancelled) => {
       api
@@ -356,7 +400,10 @@ export function DevicesSection({
     const isIos = device.platform === "ios";
     const sim = isIos && device.udid ? simulatorsByHost[device.hostId]?.[device.udid] : undefined;
     const rowTitle = isIos
-      ? device.name || sim?.name || device.udid || "iOS Simulator"
+      ? device.name ||
+        sim?.name ||
+        device.udid ||
+        (device.kind === "physical" ? "iPhone" : "iOS Simulator")
       : device.name || device.avdName || device.serial;
     const detailText = isIos
       ? sim
@@ -386,7 +433,7 @@ export function DevicesSection({
                           persists it without touching the process (routes/
                           devices.ts) — so gating this on `status === "active"`
                           would have made the fix require a running device. */}
-              {device.kind === "physical" && (
+              {!isIos && device.kind === "physical" && (
                 <SecondaryButton
                   onClick={() => (editingId === device.id ? cancelEdit() : startEdit(device))}
                 >
@@ -476,15 +523,26 @@ export function DevicesSection({
   };
 
   const androidDevices = devices.filter((d) => d.platform !== "ios");
-  const iosDevices = devices.filter((d) => d.platform === "ios");
+  const iosSimulators = devices.filter((d) => d.platform === "ios" && d.kind === "emulator");
+  const iphones = devices.filter((d) => d.platform === "ios" && d.kind === "physical");
+  const iphoneHosts = (deviceHosts ?? []).filter(
+    (h) => h.status === "ok" && h.iosKinds?.includes("physical"),
+  );
+  const hasSimulatorHost = (deviceHosts ?? []).some(
+    (h) =>
+      h.status === "ok" &&
+      h.platforms?.includes("ios") &&
+      h.iosKinds?.includes("emulator") !== false,
+  );
   const hostsKnown = deviceHosts !== null && deviceHosts.length > 0;
-  const reportsPlatform = (platform: "android" | "ios") =>
-    (deviceHosts ?? []).some((h) => h.status === "ok" && h.platforms?.includes(platform));
+  const hasAndroidHost = (deviceHosts ?? []).some(
+    (h) => h.status === "ok" && h.platforms?.includes("android"),
+  );
   // A platform with no host that can run it, and no row left over from one that
   // could, is not shown (an iOS-only Mac has no Android section, and a server
   // that cannot run simulators has no iOS one). Until the hosts are known,
   // Android stays, as it was before the page had platform sections.
-  const androidConfirmed = reportsPlatform("android") || androidDevices.length > 0;
+  const androidConfirmed = hasAndroidHost || androidDevices.length > 0;
   // Once shown it stays: the hosts are re-read as they come and go (a host that
   // drops out for a poll must not unmount the SDK image state, an install or a
   // license prompt in flight, under the user).
@@ -493,7 +551,7 @@ export function DevicesSection({
   const showAndroid = !hostsKnown || androidConfirmed || androidSeen;
   // The same for iOS: one failed probe of the only simulator host (a Mac asleep)
   // must not close an open "Add a simulator" form under the user.
-  const iosConfirmed = reportsPlatform("ios") || iosDevices.length > 0;
+  const iosConfirmed = hasSimulatorHost || iosSimulators.length > 0;
   const [iosSeen, setIosSeen] = useState(false);
   if (iosConfirmed && !iosSeen) setIosSeen(true);
   const showIos = iosConfirmed || iosSeen;
@@ -501,7 +559,9 @@ export function DevicesSection({
   // agent sends a reason only on macOS, so a Linux host never shows one. It
   // shows the section without latching it: the hint goes when the reason does.
   const iosHints = (deviceHosts ?? []).flatMap((h) =>
-    h.status === "ok" && !h.platforms?.includes("ios") && h.unavailable?.ios
+    h.status === "ok" &&
+    (!h.platforms?.includes("ios") || h.iosKinds?.includes("emulator") === false) &&
+    h.unavailable?.ios
       ? [{ hostId: h.hostId, name: h.name, reason: h.unavailable.ios }]
       : [],
   );
@@ -586,7 +646,7 @@ export function DevicesSection({
             title="iOS Simulator"
             desc="Xcode simulators on a Mac host, streamed into a panel."
           />
-          {showIos && renderList("ios", iosDevices)}
+          {showIos && renderList("ios", iosSimulators)}
           {iosHints.length > 0 && (
             <ul role="list" data-testid="devices-ios-unavailable" style={IOS_HINTS_STYLE}>
               {iosHints.map((hint) => (
@@ -597,7 +657,7 @@ export function DevicesSection({
             </ul>
           )}
           <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {reportsPlatform("ios") ? (
+            {hasSimulatorHost ? (
               <AddButton onClick={() => toggleCreate("ios")}>
                 <PlusIcon size={13} />
                 Add a simulator
@@ -620,6 +680,16 @@ export function DevicesSection({
               onSimulatorsLoaded={handleSimulatorsLoaded}
             />
           )}
+        </section>
+      )}
+
+      {(iphoneHosts.length > 0 || iphones.length > 0) && (
+        <section aria-label="Physical iPhones" style={{ marginTop: 20 }}>
+          <GroupHeading title="Physical iPhones" desc="iPhones connected to Mac hosts over USB." />
+          {iphones.length > 0 && <StyledList>{iphones.map(renderDevice)}</StyledList>}
+          {iphoneHosts.map((host) => (
+            <ConnectedIphones key={host.hostId} hostId={host.hostId} hostName={host.name} />
+          ))}
         </section>
       )}
 

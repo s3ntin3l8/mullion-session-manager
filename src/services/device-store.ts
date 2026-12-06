@@ -48,10 +48,8 @@ export function findActivePhysicalOwner(
   return owner;
 }
 
-/** The id of the ACTIVE iOS row that already holds this simulator ON THIS HOST,
- * if any. A UDID names a simulator only on the Mac whose CoreSimulator owns it,
- * so two hosts may each hold the same UDID. Two active rows for one simulator
- * would each run a companion against it and fight over its HID connection. */
+/** The active row that already holds this iOS device on the same host, if any.
+ * One row owns the simulator's companion or the iPhone's WebDriverAgent runner. */
 export function findActiveIosOwner(
   app: FastifyInstance,
   udid: string,

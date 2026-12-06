@@ -60,6 +60,30 @@ describe("remote-host-devices", () => {
     });
   });
 
+  it("reads physical iPhone support and requests the agent's connected list", async () => {
+    const request = vi.fn();
+    const devices = createDevicesClient({ request, openChannel: unusedOpenChannel });
+    request.mockResolvedValueOnce({ deviceKinds: [], platforms: ["ios"], iosKinds: ["physical"] });
+    await expect(devices.kinds()).resolves.toEqual({
+      deviceKinds: [],
+      platforms: ["ios"],
+      iosKinds: ["physical"],
+    });
+    request.mockResolvedValueOnce({ deviceKinds: ["physical"], iosKinds: ["physical"] });
+    await expect(devices.kinds()).resolves.toEqual({
+      deviceKinds: ["physical"],
+      platforms: ["android"],
+    });
+    const phones = [{ udid: "00008130-0011223344556677", name: "USB phone" }];
+    request.mockResolvedValueOnce(phones);
+    await expect(devices.physicalIphones()).resolves.toEqual(phones);
+    expect(request).toHaveBeenLastCalledWith(
+      "/internal/devices/iphones",
+      undefined,
+      DEVICE_REQUEST_TIMEOUT_MS,
+    );
+  });
+
   it("passes an agent's iOS unavailable reason on, and drops a malformed or missing one (#3510)", async () => {
     const request = vi.fn();
     const devices = createDevicesClient({

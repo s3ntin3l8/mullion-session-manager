@@ -19,14 +19,16 @@ export class WdaClient {
   private sessionId: string | undefined;
 
   constructor(
-    private readonly baseUrl: string,
+    private readonly baseUrl: string | (() => string | undefined),
     private readonly requestTimeoutMs = 30_000,
   ) {}
 
   private async raw(method: string, path: string, body?: unknown): Promise<WdaResponse> {
+    const url = typeof this.baseUrl === "string" ? this.baseUrl : this.baseUrl();
+    if (!url) throw new DeviceActionError(409, "WebDriverAgent is not running");
     let res: Response;
     try {
-      res = await fetch(`${this.baseUrl}${path}`, {
+      res = await fetch(`${url}${path}`, {
         method,
         headers: body === undefined ? undefined : { "content-type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),

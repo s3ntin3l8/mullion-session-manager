@@ -9,7 +9,9 @@ import {
   type DeviceInfo,
   type DeviceKind,
 } from "./device-drivers/types.js";
-import { localDeviceSupport } from "./device-kinds.js";
+import type { PhysicalIphone } from "../shared/types.js";
+import { listConnectedPhysicalIphones } from "./device-drivers/ios-physical-discovery.js";
+import { iosPhysicalUnavailableReason, localDeviceSupport } from "./device-kinds.js";
 import type { HostDeviceSupport } from "./remote-host-devices.js";
 import { performDeviceAction } from "./device-drivers/actions.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -59,6 +61,10 @@ export class DevicePlacementError extends Error {
   }
 }
 
+export function physicalIosPlacementMessage(hostId: string): string {
+  return `Host ${hostId} does not report physical iPhone support (needs a current Mac agent with Xcode, DEVICE_IOS_ENABLED=true, DEVICE_IOS_WDA_XCTESTRUN and usbmuxd).`;
+}
+
 export interface DeviceHost {
   readonly hostId: string;
   readonly isLocal: boolean;
@@ -74,6 +80,8 @@ export interface DeviceHost {
   action(id: number, action: DeviceAction): Promise<DeviceActionResult>;
   /** Available iOS simulators on this host, or null when a remote agent predates `/internal/simulators`. */
   simulators(): Promise<IosSimulator[] | null>;
+  /** USB iPhones visible on this host. */
+  physicalIphones(): Promise<PhysicalIphone[]>;
   /** Device types and iOS runtimes a simulator can be created from, or null when a remote agent predates the route. */
   simulatorCatalog(): Promise<SimulatorCatalog | null>;
   /** Creates an iOS simulator on this host, or null when a remote agent predates the route. */
@@ -133,6 +141,12 @@ class LocalDeviceHost implements DeviceHost {
       );
     }
     return performDeviceAction(driver, action);
+  }
+
+  async physicalIphones(): Promise<PhysicalIphone[]> {
+    const reason = await iosPhysicalUnavailableReason(this.app);
+    if (reason) throw new DevicePlacementError(reason);
+    return listConnectedPhysicalIphones();
   }
 
   async simulators(): Promise<IosSimulator[]> {
@@ -218,7 +232,14 @@ class RemoteDeviceHost implements DeviceHost {
     // host that does not report `ios` (an absent report reads as Android-only).
     if (row.platform === "ios") {
       const support = await this.kinds();
-      if (!support?.platforms.includes("ios")) {
+      if (row.kind === "physical") {
+        if (!support?.iosKinds?.includes("physical")) {
+          throw new DevicePlacementError(physicalIosPlacementMessage(this.hostId));
+        }
+      } else if (
+        !support?.platforms.includes("ios") ||
+        support.iosKinds?.includes("emulator") === false
+      ) {
         throw new DevicePlacementError(
           `Host ${this.hostId} does not support iOS simulators (supported platforms: ${support?.platforms.join(", ") || "none"}).`,
         );
@@ -273,6 +294,10 @@ class RemoteDeviceHost implements DeviceHost {
     } catch (err) {
       throw unwrapDeviceFailure(err, this.hostId, 502);
     }
+  }
+
+  physicalIphones(): Promise<PhysicalIphone[]> {
+    return this.client.devices.physicalIphones();
   }
 
   simulators(): Promise<IosSimulator[] | null> {
