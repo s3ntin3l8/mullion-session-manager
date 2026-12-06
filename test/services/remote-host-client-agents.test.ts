@@ -17,6 +17,7 @@ const { RemoteHostClient } = await import("../../src/services/remote-host-client
 const { AGENTS_REQUEST_TIMEOUT_MS } = await import("../../src/services/remote-host-config.js");
 const { KNOWN_AGENTS } = await import("../../src/services/agent-detect.js");
 const { DEFAULT_RESOLVE_TIMEOUT_MS } = await import("../../src/services/user-shell-env.js");
+const { PROBE_TIMEOUT_MS } = await import("../../src/services/login-shell.js");
 
 describe("RemoteHostClient config.agents budget (#3524)", () => {
   beforeEach(() => {
@@ -41,10 +42,12 @@ describe("RemoteHostClient config.agents budget (#3524)", () => {
       undefined,
       AGENTS_REQUEST_TIMEOUT_MS,
     );
-    // Allow headroom above the interactive resolve, one path probe and all
-    // two-at-a-time version probe waves.
+    // Shell capture settles at its deadline while kill escalation runs
+    // separately. Reserve extra time for the rest of the request.
+    const requestHeadroomMs = 2_000;
+    const probeWaves = 1 + Math.ceil(KNOWN_AGENTS.length / 2);
     expect(AGENTS_REQUEST_TIMEOUT_MS).toBeGreaterThan(
-      DEFAULT_RESOLVE_TIMEOUT_MS + 2_000 + (1 + Math.ceil(KNOWN_AGENTS.length / 2)) * 5_000,
+      DEFAULT_RESOLVE_TIMEOUT_MS + probeWaves * PROBE_TIMEOUT_MS + requestHeadroomMs,
     );
   });
 });

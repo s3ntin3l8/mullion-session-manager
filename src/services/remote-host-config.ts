@@ -18,11 +18,11 @@ import type { ComposeService } from "./docker-service-detect.js";
 // agent bundle. It absorbs the former remote-host-dock.ts (#3426) and
 // remote-host-docker.ts (#3427) request builders.
 
-// A cold /internal/agents read waits up to 12 s for the default interactive
-// PATH resolve (including kill escalation), 5 s for the batched path probe,
-// and 20 s for seven version probes in four waves of at most two at a time.
-// Leave headroom above those 37 s. A longer SESSION_ENV_RESOLVE_TIMEOUT_MS
-// can still outlast the request, in which case the primary retains its answer.
+// A cold /internal/agents read waits for the interactive PATH resolve, one
+// batched path probe, and up to ceil(KNOWN_AGENTS.length / 2) waves of version
+// probes. The budget test checks headroom above the default resolve deadline
+// plus those probe deadlines. A longer SESSION_ENV_RESOLVE_TIMEOUT_MS can
+// still outlast the request, in which case the primary retains its answer.
 export const AGENTS_REQUEST_TIMEOUT_MS = 40_000;
 
 // Issue #1951 follow-up — the agent validates every root with a few stat/realpath
