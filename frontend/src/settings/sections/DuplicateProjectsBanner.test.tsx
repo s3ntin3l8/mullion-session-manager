@@ -91,6 +91,19 @@ describe("DuplicateProjectsBanner", () => {
     );
   });
 
+  it("keeps the existing counts and Merge available if the confirm re-read fails", async () => {
+    const user = open();
+    const button = await screen.findByRole("button", { name: "Merge into #19 (this machine)" });
+    vi.mocked(api.getProjectDuplicates).mockRejectedValueOnce(new Error("down"));
+
+    await user.click(button);
+
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "5 tasks (1 live), 2 active sessions",
+    );
+    expect(screen.getByRole("button", { name: "Merge" })).toBeEnabled();
+  });
+
   it("does not reopen a confirm that was cancelled before the re-read landed", async () => {
     const user = open();
     const button = await screen.findByRole("button", { name: "Merge into #19 (this machine)" });
