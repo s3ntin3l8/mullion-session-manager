@@ -171,4 +171,13 @@ describe("pushFinishedRebases", () => {
     expect(m.prompt).not.toHaveBeenCalled();
     expect(getTask(app, task.id).mergeError).toContain("workflow-approval-required");
   });
+
+  it("backs off an outcome that neither settles nor prompts", async () => {
+    const { app } = await setup("p-rp-backoff");
+    m.push.mockResolvedValue({ ok: false, reason: "dirty-tree" });
+    await pushFinishedRebases(app);
+    await pushFinishedRebases(app);
+    expect(m.push).toHaveBeenCalledTimes(1);
+    expect(m.prompt).not.toHaveBeenCalled();
+  });
 });

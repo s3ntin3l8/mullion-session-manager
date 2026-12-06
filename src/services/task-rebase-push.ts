@@ -30,7 +30,13 @@ interface AttemptState {
   settled: boolean;
   /** When the worker was handed a failed push; at most one prompt per attempt. */
   promptedAt: number | null;
+  /** Earliest next push attempt after an outcome that is neither settled nor prompted. */
+  retryAfter: number;
 }
+// Memory only: a restart forgets `settled` and `promptedAt`, so the one-prompt
+// guarantee is per process, not per attempt (a restart inside the 30-minute
+// window can repeat the prompt or re-push an already pushed head).
+const RETRY_BACKOFF_MS = 5 * 60_000;
 const attempts = new Map<number, AttemptState>();
 
 /** Test hook: forget every attempt. */
@@ -94,10 +100,21 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
   if (startedAt === null || task.sessionId === null || task.rebaseSpawnHeadSha === null) return;
   let state = attempts.get(task.id);
   if (state === undefined || state.startedAt !== startedAt.getTime()) {
-    state = { startedAt: startedAt.getTime(), settled: false, promptedAt: null };
+    state = { startedAt: startedAt.getTime(), settled: false, promptedAt: null, retryAfter: 0 };
     attempts.set(task.id, state);
   }
   if (state.settled) return;
+
+  if (Date.now() < state.retryAfter) return;
+
+  // Guards before any push, and before the session lookup (so a worker that
+  // has not moved HEAD costs no live-status read): a detached HEAD or a
+  // stopped rebase/merge is a half-finished rebase.
+  const hostId = resolveTaskWorkerHost(app, task);
+  const tip = await readTip(app, task, hostId);
+  if (tip === null || tip.inProgress) return;
+  if (tip.headSha === null || tip.headSha !== tip.branchSha) return;
+  if (tip.headSha === task.rebaseSpawnHeadSha) return;
 
   const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
   if (session === undefined) return;
@@ -110,16 +127,9 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
   )[String(session.id)];
   // The worker's work must have finished since the rebase began (and, after a
   // prompt, since that prompt): the same comparison as turnFinishedSinceClaim.
-  const floor = Math.max(startedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS, state.promptedAt ?? 0);
+  // Both bounds tolerate the same clock skew (a remote host stamps its own).
+  const floor = Math.max(startedAt.getTime(), state.promptedAt ?? 0) - CLOCK_SKEW_TOLERANCE_MS;
   if (!info || info.workFinishedAt === null || info.workFinishedAt < floor) return;
-
-  // Guards before any push: a detached HEAD or a stopped rebase/merge is a
-  // half-finished rebase.
-  const hostId = resolveTaskWorkerHost(app, task);
-  const tip = await readTip(app, task, hostId);
-  if (tip === null || tip.inProgress) return;
-  if (tip.headSha === null || tip.headSha !== tip.branchSha) return;
-  if (tip.headSha === task.rebaseSpawnHeadSha) return;
 
   // The worker (or an earlier tick) already pushed this head.
   if ((await readPrHeadSha(app, task, project)) === tip.headSha) {
@@ -133,6 +143,9 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
     return;
   }
   const detail = outcome.detail ? `: ${outcome.detail}` : "";
+  // Every outcome below that does not settle or prompt (dirty tree, no
+  // worktree, approval pending, ...) retries on a backoff, not every tick.
+  state.retryAfter = Date.now() + RETRY_BACKOFF_MS;
   if (OPERATOR_ONLY.has(outcome.reason)) {
     recordMergeError(
       app,
@@ -144,6 +157,7 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
     return;
   }
   if (outcome.reason !== "push-failed") return;
+  state.retryAfter = 0;
   if (state.promptedAt !== null) {
     recordMergeError(app, task.id, `Auto-rebase push failed again${detail}`);
     state.settled = true;
