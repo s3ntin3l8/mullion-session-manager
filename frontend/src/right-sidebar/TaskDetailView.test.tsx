@@ -673,6 +673,15 @@ describe("TaskDetailView delete / abandon", () => {
     },
   );
 
+  it("omits the origin cleanup hint for a done task on a non-task branch", async () => {
+    const t = task({ status: "done", branchName: "feat/x" });
+    setTasks([t]);
+    renderDetail(t.id);
+    await userEvent.click(screen.getByRole("button", { name: "Delete task" }));
+    expect(screen.getByRole("button", { name: "Confirm delete" })).toBeVisible();
+    expect(screen.queryByText(/delete the branch on origin/)).toBeNull();
+  });
+
   it("re-prompts with Abandon on a 409 and force-deletes", async () => {
     const { ApiError } = await import("../api/index.js");
     const t = local({ status: "failed", branchName: "mullion/task-x" });
