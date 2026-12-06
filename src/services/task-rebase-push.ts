@@ -1,0 +1,192 @@
+// Pushes a finished auto-rebase for a worker that did not call
+// `mullion task push` (#2143). The rebase worker is told to push through
+// Mullion, but an older CLI or an agent that ignored the prompt just ends its
+// turn, and the correct rebase would age out unpushed. This sweep pushes it
+// through the same gated path the route uses (`openDraftPRForTask`), never a
+// raw `git push`.
+import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import { projects, sessions, tasks } from "../db/schema.js";
+import { resolveBackend } from "./session-backend.js";
+import { resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
+import { getStoredSettings } from "./settings.js";
+import { LOCAL_HOST_ID } from "./host-registry.js";
+import { resolveHostWorktreeTipState } from "./host-git.js";
+import { resolveCommitSha } from "./git-refs.js";
+import { operationInProgress } from "./git-branch-ops.js";
+import { CLOCK_SKEW_TOLERANCE_MS, REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
+import { openDraftPRForTask } from "./task-promote.js";
+import { recordMergeError } from "./task-merge-human.js";
+import { promptLiveTaskWorker } from "./task-reseed.js";
+import { readPrHeadSha } from "./worker-rapid-exit.js";
+
+type TaskRow = typeof tasks.$inferSelect;
+type ProjectRow = typeof projects.$inferSelect;
+
+/** What this process has done for a task's current rebase attempt (keyed by `rebaseStartedAt`). */
+interface AttemptState {
+  startedAt: number;
+  /** Set once the push landed (or the PR already carried the head) or can only be fixed by an operator. */
+  settled: boolean;
+  /** When the worker was handed a failed push; at most one prompt per attempt. */
+  promptedAt: number | null;
+}
+const attempts = new Map<number, AttemptState>();
+
+/** Test hook: forget every attempt. */
+export function resetRebasePushState(): void {
+  attempts.clear();
+}
+
+// Failures only the operator can fix: recorded on the card, never prompted.
+const OPERATOR_ONLY = new Set([
+  "workflow-approval-required",
+  "push-forbidden",
+  "no-token",
+  "no-repo",
+]);
+
+interface TipState {
+  headSha: string | null;
+  branchSha: string | null;
+  inProgress: boolean;
+}
+
+/** HEAD, the branch tip and a stopped rebase/merge, on the worker's host; null when unreadable. */
+async function readTip(
+  app: FastifyInstance,
+  task: TaskRow,
+  hostId: string,
+): Promise<TipState | null> {
+  const cwd = task.worktreePath;
+  const branch = task.branchName;
+  if (!cwd || !branch) return null;
+  try {
+    if (hostId !== LOCAL_HOST_ID) {
+      const res = await resolveHostWorktreeTipState(app, hostId, cwd, branch);
+      if (!res.ok || typeof res.value !== "object" || res.value === null) return null;
+      return {
+        headSha: res.value.headSha,
+        branchSha: res.value.branchSha,
+        inProgress: res.value.operationInProgress !== false,
+      };
+    }
+    const [headSha, branchSha, inProgress] = await Promise.all([
+      resolveCommitSha(cwd, "HEAD"),
+      resolveCommitSha(cwd, `refs/heads/${branch}`),
+      operationInProgress(cwd),
+    ]);
+    return { headSha, branchSha, inProgress };
+  } catch {
+    return null;
+  }
+}
+
+function buildPushFailedPrompt(detail: string | undefined): string {
+  return (
+    `Mullion's push of your rebase failed: ${detail ?? "unknown error"}; ` +
+    "fix it, then run `mullion task push`"
+  );
+}
+
+async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRow): Promise<void> {
+  const startedAt = task.rebaseStartedAt;
+  if (startedAt === null || task.sessionId === null || task.rebaseSpawnHeadSha === null) return;
+  let state = attempts.get(task.id);
+  if (state === undefined || state.startedAt !== startedAt.getTime()) {
+    state = { startedAt: startedAt.getTime(), settled: false, promptedAt: null };
+    attempts.set(task.id, state);
+  }
+  if (state.settled) return;
+
+  const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
+  if (session === undefined) return;
+  const idleMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
+  const info = (
+    await resolveBackend(app, resolveSessionHostId(app, session)).liveStatus(
+      [String(session.id)],
+      idleMs,
+    )
+  )[String(session.id)];
+  // The worker's work must have finished since the rebase began (and, after a
+  // prompt, since that prompt): the same comparison as turnFinishedSinceClaim.
+  const floor = Math.max(startedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS, state.promptedAt ?? 0);
+  if (!info || info.workFinishedAt === null || info.workFinishedAt < floor) return;
+
+  // Guards before any push: a detached HEAD or a stopped rebase/merge is a
+  // half-finished rebase.
+  const hostId = resolveTaskWorkerHost(app, task);
+  const tip = await readTip(app, task, hostId);
+  if (tip === null || tip.inProgress) return;
+  if (tip.headSha === null || tip.headSha !== tip.branchSha) return;
+  if (tip.headSha === task.rebaseSpawnHeadSha) return;
+
+  // The worker (or an earlier tick) already pushed this head.
+  if ((await readPrHeadSha(app, task, project)) === tip.headSha) {
+    state.settled = true;
+    return;
+  }
+
+  const outcome = await openDraftPRForTask(app, task, project, hostId);
+  if (outcome.ok) {
+    state.settled = true;
+    return;
+  }
+  const detail = outcome.detail ? `: ${outcome.detail}` : "";
+  if (OPERATOR_ONLY.has(outcome.reason)) {
+    recordMergeError(
+      app,
+      task.id,
+      `Auto-rebase push needs an operator (${outcome.reason})${detail}`,
+    );
+    // An approval can still arrive within the window; the rest cannot.
+    if (outcome.reason !== "workflow-approval-required") state.settled = true;
+    return;
+  }
+  if (outcome.reason !== "push-failed") return;
+  if (state.promptedAt !== null) {
+    recordMergeError(app, task.id, `Auto-rebase push failed again${detail}`);
+    state.settled = true;
+    return;
+  }
+  const typed = await promptLiveTaskWorker(
+    app,
+    task,
+    buildPushFailedPrompt(outcome.detail),
+    "task rebase push",
+  );
+  if (typed === "typed") state.promptedAt = Date.now();
+  else recordMergeError(app, task.id, `Auto-rebase push failed${detail}`);
+}
+
+/**
+ * Pushes the rebased branch of every `reviewing`/`done` task whose rebase
+ * window is open and whose worker finished its turn without pushing. Each task
+ * fails open and alone: one unreadable host never stalls the others.
+ */
+export async function pushFinishedRebases(app: FastifyInstance): Promise<void> {
+  const now = Date.now();
+  const rows = app.db
+    .select({ task: tasks, project: projects })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .where(
+      and(
+        inArray(tasks.status, ["reviewing", "done"]),
+        isNotNull(tasks.rebaseSpawnHeadSha),
+        gt(tasks.rebaseStartedAt, new Date(now - REBASE_ATTEMPT_STALE_MS)),
+      ),
+    )
+    .all();
+  const live = new Set(rows.map((r) => r.task.id));
+  for (const id of attempts.keys()) if (!live.has(id)) attempts.delete(id);
+  await Promise.all(
+    rows.map(async ({ task, project }) => {
+      try {
+        await sweepTask(app, task, project);
+      } catch (err) {
+        app.log.warn({ err, taskId: task.id }, "task rebase push: sweep failed");
+      }
+    }),
+  );
+}

@@ -16,6 +16,7 @@ import { resolveReviewerSmallModel } from "./task-model-patch.js";
 import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
 import { spawnReviewAgentNow } from "./task-review-spawn.js";
 import { REBASE_ATTEMPT_STALE_MS, holdRateLimitedReviewingRebases } from "./task-auto-rebase.js";
+import { pushFinishedRebases } from "./task-rebase-push.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
 
@@ -107,6 +108,8 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
   // worker is inside its window, so a rate-limited worker is judged here
   // rather than once the window lapses.
   await holdRateLimitedReviewingRebases(app);
+  // A finished rebase worker that never called `mullion task push`: push it for it.
+  await pushFinishedRebases(app);
 
   const now = Date.now();
 
