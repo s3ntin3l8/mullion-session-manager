@@ -1242,7 +1242,7 @@ export async function githubGraphQL<T>(
   });
 
   if (!res.ok) {
-    const responseBody = await res.text().catch(() => "");
+    const responseBody = await res.text().catch(() => `(no response body — HTTP ${res.status})`);
     // #759 — same classify-before-scope-error ordering as githubRequest
     // above. githubApiFetch already recorded this into the shared budget;
     // this call site still needs to throw its own typed error rather than
