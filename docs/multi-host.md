@@ -326,8 +326,8 @@ stores no address (issue #3619).
 
 `200` returns `host_id`, `session_id`, `expires_at` and
 `machine_credential`, exactly as `/api/internal/register` does. Whoever
-redeems the code is the agent daemon's own install, never the desktop app: the
-The desktop app hands the code on stdin to `mullion-host pair` (or to the installer),
+redeems the code is the agent daemon's own install, never the desktop app: it
+hands the code on stdin to `mullion-host pair` (or to the installer),
 which persists `{hostId, machineCredential}` in the daemon's
 `agent-identity.json`. The daemon owns that credential from then on — it
 registers with it and rotates it — and the desktop app never holds it (issue

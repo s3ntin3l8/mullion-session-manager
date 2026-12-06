@@ -471,7 +471,7 @@ mullion-agent-bridge:
 It matches only the two exact paths above (`Path()`, not `PathPrefix`, and
 method-blind — the rule matches every HTTP method on those paths, same as
 `isProtectedPath`'s own check) and carries no auth middleware, since the
-The desktop app's own credential is the auth check for this surface. Unlike
+desktop app's own credential is the auth check for this surface. Unlike
 `mullion-webhooks`, which sidesteps any overlap by using its own
 `CHANGEME_WEBHOOK_HOSTNAME`, this router shares `CHANGEME_HOSTNAME` with the
 main router, so both match the same two paths. Because this router's rule is
