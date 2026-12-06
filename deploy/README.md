@@ -388,6 +388,13 @@ It must be a bare http(s) origin (`scheme://host[:port]`): no path, query,
 fragment or credentials, or the primary refuses to boot. Unset keeps the
 request-derived behavior.
 
+It also controls the dashboard link agents open: an agent host asks its
+primary (`GET /api/server-info`, `publicUrl`) and `mullion-host status` reports
+that origin as `dashboardUrl` (what the desktop tray's "Open dashboard" opens),
+so an agent can reach the primary on a direct `ip:port` while people use the
+public domain. The answer is cached for an hour (five minutes after a failure);
+an unreachable primary or an unset value keeps the primary's own origin.
+
 ## Optional: SSH-agent bridge behind a forwardAuth gateway (issues #820, #1072)
 
 See [`docs/ssh-agent.md`](../docs/ssh-agent.md) for the feature itself; this
@@ -1654,7 +1661,8 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   null when the service is not running, because a stopped daemon leaves its
   last state behind. `channel.state` is one of `idle`, `connecting`, `ready`,
   `backoff`, `rejected` or `superseded`.
-- `dashboardUrl` is the primary's origin on an agent. On a primary it is
+- `dashboardUrl` is the primary's `MULLION_PUBLIC_URL` on an agent when it
+  reports one, else the primary's origin. On a primary it is
   `MULLION_PUBLIC_URL`, or `http://localhost:<PORT>`.
 - `update` is null when no target is known. On an agent, the target is the
   primary's version from its handshake; a primary from before #2194 does not
