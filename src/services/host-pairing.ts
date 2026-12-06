@@ -151,7 +151,7 @@ export function revokeHostPairing(app: FastifyInstance, id: string): boolean {
 
 export type RedeemHostPairingInput = Pick<
   RegisterAgentInput,
-  "hostname" | "name" | "platform" | "capabilities"
+  "hostname" | "name" | "platform" | "capabilities" | "machineFingerprint"
 > & { requestId: string };
 
 /**
@@ -271,6 +271,7 @@ export function consumeHostPairing(
       hostname: input.hostname,
       name: input.name ?? pairing.label ?? undefined,
       platform: input.platform,
+      machineFingerprint: input.machineFingerprint,
       capabilities: input.capabilities,
     };
     const registration = claimed[0].targetHostId

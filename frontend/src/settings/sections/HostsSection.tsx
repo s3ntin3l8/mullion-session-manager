@@ -11,6 +11,7 @@ import { formatCapacityAge, formatHostCapacityNow } from "../../hostCapacity.js"
 import { formatRelativeUntil } from "../../relativeTime.js";
 import { HOST_UPDATE_POLL_MS, useHostUpdateStatusPoll } from "../useHostUpdateStatusPoll.js";
 import { KebabMenu } from "../../ui/KebabMenu.js";
+import { ConfirmButton } from "../../ui/ConfirmButton.js";
 import { useArmConfirm } from "../../hooks/useArmConfirm.js";
 import { useCoarsePointer } from "../../lib/layoutTier.js";
 import { usePolling } from "../../hooks/usePolling.js";
@@ -281,6 +282,7 @@ export function HostsSection() {
   const [acknowledging, setAcknowledging] = useState<Record<string, boolean>>({});
   const [ackError, setAckError] = useState<string | null>(null);
   const [approving, setApproving] = useState<Record<string, boolean>>({});
+  const [adopting, setAdopting] = useState<Record<string, boolean>>({});
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const coarse = useCoarsePointer();
   const {
@@ -548,6 +550,23 @@ export function HostsSection() {
       });
   };
 
+  const reasonAt = (host: Host, i: number) =>
+    host.duplicateReasons?.[i] ?? host.duplicateReason ?? "hostname";
+
+  const handleAdopt = (host: Host, oldId: string) => {
+    setApprovalError(null);
+    setAdopting((prev) => ({ ...prev, [oldId]: true }));
+    void api
+      .adoptHost(host.id, oldId)
+      .then(() => refreshHosts())
+      .catch((err: unknown) =>
+        setApprovalError(err instanceof Error ? err.message : "Could not replace the old host."),
+      )
+      .finally(() => {
+        setAdopting((prev) => ({ ...prev, [oldId]: false }));
+      });
+  };
+
   const handleReject = (host: Host) => {
     setApprovalError(null);
     setApproving((prev) => ({ ...prev, [host.id]: true }));
@@ -727,13 +746,38 @@ export function HostsSection() {
                         {" · "}
                         <span
                           style={{ color: "var(--y)" }}
-                          title="An older offline host with no sessions reports the same URL or hostname — likely this agent's previous registration, left behind when its state file was lost."
+                          title={
+                            reasonAt(host, 0) === "machine" &&
+                            host.possibleDuplicateOf!.length === 1
+                              ? "An older offline host with no sessions reported the same machine fingerprint — likely this machine's previous registration, left behind when it paired again."
+                              : "Older offline hosts with no sessions match this one on the same machine fingerprint or the same hostname — likely previous registrations of this agent."
+                          }
                         >
                           Possible duplicate of{" "}
                           {host
-                            .possibleDuplicateOf!.map((id) => hostNameById.get(id) ?? id)
+                            .possibleDuplicateOf!.map((id, i) => {
+                              const reason = reasonAt(host, i);
+                              return `${hostNameById.get(id) ?? id} (${reason === "machine" ? "same machine" : "same hostname"})`;
+                            })
                             .join(", ")}
                         </span>
+                        {host.possibleDuplicateOf!.map((oldId) => (
+                          <span key={oldId}>
+                            {" "}
+                            <ConfirmButton
+                              variant="neutral"
+                              title={`Replace ${hostNameById.get(oldId) ?? oldId} with ${host.name}: its project folders and settings move here and the old host is deleted`}
+                              armedLabel="Confirm replace"
+                              onConfirm={() => handleAdopt(host, oldId)}
+                              disabled={adopting[oldId] === true}
+                            >
+                              Replace old host
+                              {host.possibleDuplicateOf!.length > 1
+                                ? ` ${hostNameById.get(oldId) ?? oldId}`
+                                : ""}
+                            </ConfirmButton>
+                          </span>
+                        ))}
                       </>
                     )}
                     {host.approvalPending && (

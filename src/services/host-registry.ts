@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import crypto from "node:crypto";
 import { eq, and, desc, gte, inArray, isNotNull, isNull, ne, notInArray, or } from "drizzle-orm";
 import {
+  devices,
   hostIdentityEvents,
   hostPairings,
   hosts,
@@ -11,6 +12,7 @@ import {
 } from "../db/schema.js";
 import { forgetHostWarnings } from "./host-warn-throttle.js";
 import { timingSafeTokenMatch } from "./crypto-utils.js";
+import { MACHINE_FINGERPRINT_RE } from "./machine-fingerprint.js";
 import { parseHostCwds, serializeHostCwds } from "./host-cwds.js";
 import { parseHostCwdsMeta, serializeHostCwdsMeta } from "./host-cwds-meta.js";
 // Used only inside listHosts (call time). The constant lives in its own
@@ -260,6 +262,33 @@ function reportedHostname(row: HostRow): string | null {
   }
 }
 
+function reportedFingerprint(row: HostRow): string | null {
+  if (!row.agentMetadata) return null;
+  try {
+    const meta: unknown = JSON.parse(row.agentMetadata);
+    const fp = (meta as { machineFingerprint?: unknown } | null)?.machineFingerprint;
+    return typeof fp === "string" && MACHINE_FINGERPRINT_RE.test(fp) ? fp : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The `agent_metadata` JSON for a self-report. A report that omits the
+ * fingerprint (an older agent, or an OS id it could not read) keeps the one
+ * already stored rather than erasing it. */
+function buildAgentMetadata(
+  input: Pick<RegisterAgentInput, "hostname" | "capabilities" | "machineFingerprint">,
+  existing?: HostRow,
+): string {
+  const machineFingerprint =
+    input.machineFingerprint ?? (existing ? reportedFingerprint(existing) : null) ?? undefined;
+  return JSON.stringify({
+    hostname: input.hostname,
+    capabilities: input.capabilities ?? null,
+    ...(machineFingerprint ? { machineFingerprint } : {}),
+  });
+}
+
 /** Hosts with an active session, including sessions inheriting their project's host. */
 export function activeSessionHostIds(app: FastifyInstance): Set<string> {
   // A session runs on its own host when it has one, else its project's.
@@ -278,49 +307,70 @@ export function activeSessionHostIds(app: FastifyInstance): Set<string> {
   return busy;
 }
 
+export type DuplicateReason = "hostname" | "machine";
+
 /**
- * Issue #2582 — flags probable duplicate rows left by an agent that lost its
- * identity (its state file did not survive a restart) and so re-enrolled as a
- * new host. Computed on read, no column; never merges or deletes anything.
+ * Issue #3181 — the same match as `findPossibleDuplicates`, saying which rule
+ * flagged each older row. Two rules, both needing an OLDER row that is offline
+ * with no active session:
  *
- * Returns newer-host-id -> ids of OLDER enrolled rows without a machine
- * identity that share its self-reported hostname, are offline, and have no
- * active session. Since #3619 a row stores no address, so the hostname is the
- * only thing left to match on — and a hostname is not an identity: a row that
- * carries an identity (#2568) belongs to the agent that holds it, and two such
- * agents on one hostname (cloned images, a shared default) must never be
- * offered for cleanup because of the name alone. Only an identity-less row
- * (nothing else can tell it from its successor) may be matched on it.
- * `healthOf` is the heartbeat verdict, so this module stays free of the tracker.
+ * - `hostname`: as described above (identity-less rows only).
+ * - `machine`: both rows report the same machine fingerprint and the same
+ *   platform. A re-paired machine always comes back with a new identity, so
+ *   unlike the hostname rule this matches rows WITH a machine credential — the
+ *   old one is exactly the row to flag. A fingerprint reported by more than one
+ *   ONLINE host (a cloned VM image shares its machine id) flags nothing: it
+ *   says nothing about which host is the previous identity.
+ *
+ * A match is a hint: nothing is merged or moved until the operator adopts.
  */
-export function findPossibleDuplicates(
+export function findPossibleDuplicateMatches(
   app: FastifyInstance,
   healthOf: (hostId: string) => string,
   busy: ReadonlySet<string> = activeSessionHostIds(app),
-): Map<string, string[]> {
+): Map<string, { id: string; reason: DuplicateReason }[]> {
   const enrolled = app.db
     .select()
     .from(hosts)
     .where(eq(hosts.origin, "enrolled"))
     .all()
     .filter((r) => r.id !== LOCAL_HOST_ID);
-  const result = new Map<string, string[]>();
+  const result = new Map<string, { id: string; reason: DuplicateReason }[]>();
   if (enrolled.length < 2) return result;
+
+  const onlinePerFingerprint = new Map<string, number>();
+  for (const row of enrolled) {
+    const fp = reportedFingerprint(row);
+    if (fp !== null && healthOf(row.id) === "online") {
+      onlinePerFingerprint.set(fp, (onlinePerFingerprint.get(fp) ?? 0) + 1);
+    }
+  }
 
   const stale = enrolled.filter((r) => healthOf(r.id) === "offline" && !busy.has(r.id));
   for (const newer of enrolled) {
     const hostname = reportedHostname(newer);
-    const olderIds = stale
-      .filter(
-        (old) =>
-          old.id !== newer.id &&
-          old.createdAt.getTime() < newer.createdAt.getTime() &&
-          hostname !== null &&
-          old.machineCredentialEnc === null &&
-          reportedHostname(old) === hostname,
-      )
-      .map((old) => old.id);
-    if (olderIds.length > 0) result.set(newer.id, olderIds);
+    const fingerprint = reportedFingerprint(newer);
+    const cloned = fingerprint !== null && (onlinePerFingerprint.get(fingerprint) ?? 0) > 1;
+    const matches: { id: string; reason: DuplicateReason }[] = [];
+    for (const old of stale) {
+      if (old.id === newer.id || old.createdAt.getTime() >= newer.createdAt.getTime()) continue;
+      if (
+        fingerprint !== null &&
+        !cloned &&
+        newer.platform !== null &&
+        old.platform === newer.platform &&
+        reportedFingerprint(old) === fingerprint
+      ) {
+        matches.push({ id: old.id, reason: "machine" });
+      } else if (
+        hostname !== null &&
+        old.machineCredentialEnc === null &&
+        reportedHostname(old) === hostname
+      ) {
+        matches.push({ id: old.id, reason: "hostname" });
+      }
+    }
+    if (matches.length > 0) result.set(newer.id, matches);
   }
   return result;
 }
@@ -380,41 +430,7 @@ export function deleteHost(app: FastifyInstance, id: string, opts: { cascade?: b
 
     // Mappings are JSON rather than foreign keys, including declined hosts
     // that have no cwd entry. Remove those references atomically with the host.
-    const mappedProjects = tx
-      .select({ id: projects.id, hostCwds: projects.hostCwds, hostCwdsMeta: projects.hostCwdsMeta })
-      .from(projects)
-      .where(or(isNotNull(projects.hostCwds), isNotNull(projects.hostCwdsMeta)))
-      .all();
-    for (const project of mappedProjects) {
-      const map = parseHostCwds(project.hostCwds);
-      const meta = parseHostCwdsMeta(project.hostCwdsMeta);
-      const hasMapping = Object.hasOwn(map, id);
-      const hasMeta =
-        meta.auto.includes(id) || meta.declined.includes(id) || meta.managed.includes(id);
-      if (!hasMapping && !hasMeta) continue;
-
-      tx.update(projects)
-        .set({
-          ...(hasMapping
-            ? {
-                hostCwds: serializeHostCwds(
-                  Object.fromEntries(Object.entries(map).filter(([hostId]) => hostId !== id)),
-                ),
-              }
-            : {}),
-          ...(hasMeta
-            ? {
-                hostCwdsMeta: serializeHostCwdsMeta({
-                  auto: meta.auto.filter((hostId) => hostId !== id),
-                  declined: meta.declined.filter((hostId) => hostId !== id),
-                  managed: meta.managed.filter((hostId) => hostId !== id),
-                }),
-              }
-            : {}),
-        })
-        .where(eq(projects.id, project.id))
-        .run();
-    }
+    relocateHostMappings(tx, id, null);
     // A task's host choice (Task Details → Host) names the host by id too. A
     // stale one would make the task's claim refuse "no such host" forever;
     // clearing it returns the task to the usual placement.
@@ -431,6 +447,144 @@ export function deleteHost(app: FastifyInstance, id: string, opts: { cascade?: b
   // The unreachable-host log throttle keys by host id; a removed host never
   // recovers, so nothing else would ever clear its entries.
   forgetHostWarnings(id);
+}
+
+type HostTx = Parameters<Parameters<FastifyInstance["db"]["transaction"]>[0]>[0];
+
+/**
+ * Moves (`toId` set) or prunes (`toId` null) every JSON reference to `fromId`
+ * in `projects.host_cwds` and `projects.host_cwds_meta` (all three lists), and,
+ * when moving, repoints `projects.host_id`. Shared by host delete (prune) and
+ * adopt (move) so neither can leave an id behind in the meta lists. Must run
+ * inside the caller's transaction.
+ *
+ * A move never overwrites: if the project already has a path for `toId`, that
+ * path wins and `fromId`'s is dropped. A project whose own host is `fromId`
+ * becomes `toId`'s; its `cwd` is the path it had there, unless `toId` already
+ * had an entry, whose path then becomes the `cwd` (the own host is never in the
+ * map). Returns the number of projects changed.
+ */
+function relocateHostMappings(tx: HostTx, fromId: string, toId: string | null): number {
+  const rows = tx
+    .select({
+      id: projects.id,
+      hostId: projects.hostId,
+      cwd: projects.cwd,
+      hostCwds: projects.hostCwds,
+      hostCwdsMeta: projects.hostCwdsMeta,
+    })
+    .from(projects)
+    .where(
+      or(
+        eq(projects.hostId, fromId),
+        isNotNull(projects.hostCwds),
+        isNotNull(projects.hostCwdsMeta),
+      ),
+    )
+    .all();
+  let changed = 0;
+  for (const project of rows) {
+    const map = parseHostCwds(project.hostCwds);
+    const meta = parseHostCwdsMeta(project.hostCwdsMeta);
+    const ownedByFrom = toId !== null && project.hostId === fromId;
+    const hasMapping = Object.hasOwn(map, fromId);
+    const hasMeta =
+      meta.auto.includes(fromId) || meta.declined.includes(fromId) || meta.managed.includes(fromId);
+    if (!hasMapping && !hasMeta && !ownedByFrom) continue;
+
+    // A Map, not an object keyed by host id: the ids are caller-supplied, so a
+    // plain-object write by id is a property-injection sink.
+    const nextMap = new Map<string, string>();
+    for (const [hostId, cwd] of Object.entries(map)) {
+      if (hostId !== fromId) nextMap.set(hostId, cwd);
+    }
+    let cwd = project.cwd;
+    const ownerAfter = ownedByFrom ? toId : project.hostId;
+    if (toId !== null) {
+      if (nextMap.has(toId)) {
+        // toId already has a path for this project: it wins.
+        if (ownerAfter === toId) {
+          cwd = nextMap.get(toId) as string;
+          nextMap.delete(toId);
+        }
+      } else if (hasMapping && ownerAfter !== toId) {
+        nextMap.set(toId, Object.entries(map).find(([h]) => h === fromId)?.[1] as string);
+      }
+    }
+    const swap = (list: string[]): string[] => {
+      const out = list.filter((h) => h !== fromId);
+      if (toId !== null && list.includes(fromId) && !out.includes(toId)) out.push(toId);
+      return out;
+    };
+    let declined = swap(meta.declined);
+    // An entry exists for toId now, so it is not declined.
+    if (toId !== null && (nextMap.has(toId) || ownerAfter === toId)) {
+      declined = declined.filter((h) => h !== toId);
+    }
+    tx.update(projects)
+      .set({
+        hostCwds: serializeHostCwds(nextMap),
+        hostCwdsMeta: serializeHostCwdsMeta({
+          auto: swap(meta.auto),
+          declined,
+          managed: swap(meta.managed),
+        }),
+        ...(ownedByFrom ? { hostId: toId, cwd } : {}),
+      })
+      .where(eq(projects.id, project.id))
+      .run();
+    changed++;
+  }
+  return changed;
+}
+
+export type AdoptHostResult = { projectsMoved: number };
+
+export class AdoptNotAllowedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AdoptNotAllowedError";
+  }
+}
+
+/**
+ * Issue #3181 — the operator confirms that `oldId` was a previous identity of
+ * `newId`: everything that referred to the old host moves to the new one, and
+ * the old row is deleted. Atomic. Refused unless `findPossibleDuplicates`
+ * (passed in as `matches`, computed with the live heartbeat verdicts) flags
+ * `oldId` for `newId`: the old row is older, offline and has no active session,
+ * and a fingerprint shared by several online hosts (a cloned image) is never
+ * flagged, so it is never adoptable.
+ */
+export function adoptHost(
+  app: FastifyInstance,
+  newId: string,
+  oldId: string,
+  matches: ReadonlyMap<string, { id: string; reason: DuplicateReason }[]>,
+): AdoptHostResult {
+  if (newId === LOCAL_HOST_ID || oldId === LOCAL_HOST_ID) {
+    throw new AdoptNotAllowedError("the local host cannot take part in an adoption");
+  }
+  if (!getHostRow(app, newId)) throw new UnknownHostError(newId);
+  if (!getHostRow(app, oldId)) throw new UnknownHostError(oldId);
+  const match = matches.get(newId)?.find((m) => m.id === oldId);
+  if (!match) {
+    throw new AdoptNotAllowedError(`${oldId} is not a possible previous identity of ${newId}`);
+  }
+  let projectsMoved = 0;
+  app.db.transaction((tx) => {
+    projectsMoved = relocateHostMappings(tx, oldId, newId);
+    // Not foreign keys (or not enforced): a task's host choice, historical
+    // sessions placed there, and any emulator rows follow the machine.
+    tx.update(tasks).set({ hostOverride: newId }).where(eq(tasks.hostOverride, oldId)).run();
+    tx.update(sessions).set({ hostId: newId }).where(eq(sessions.hostId, oldId)).run();
+    tx.update(devices).set({ hostId: newId }).where(eq(devices.hostId, oldId)).run();
+    tx.delete(hostIdentityEvents).where(eq(hostIdentityEvents.hostId, oldId)).run();
+    const deleted = tx.delete(hosts).where(eq(hosts.id, oldId)).returning().all();
+    if (deleted.length === 0) throw new UnknownHostError(oldId);
+  });
+  forgetHostWarnings(oldId);
+  return { projectsMoved };
 }
 
 // Issue #245 / roadmap 7.1 — agent-initiated registration & rotation.
@@ -463,6 +617,10 @@ export interface RegisterAgentInput {
   // column stays null. Never a gate — nothing branches on it (see
   // bridges.platform's own posture).
   platform?: string;
+  // Issue #3181 — sha256 hex of the machine's OS id (see machine-fingerprint.ts).
+  // A hint for recognising a re-paired machine, never an identity: nothing
+  // authenticates with it and nothing acts on a match without the operator.
+  machineFingerprint?: string;
   // Issue #2568 — set by an agent that persists a machine identity. An agent
   // that predates it (or any manual caller) leaves it unset and is served the
   // legacy way: no credential is issued.
@@ -516,10 +674,7 @@ export function createPairedHost(
       id,
       name: input.name?.trim() || input.hostname,
       origin: "enrolled",
-      agentMetadata: JSON.stringify({
-        hostname: input.hostname,
-        capabilities: input.capabilities ?? null,
-      }),
+      agentMetadata: buildAgentMetadata(input),
       platform: input.platform ?? null,
       approvedAt: opts?.approved !== false ? new Date() : null,
     })
@@ -547,10 +702,7 @@ export function rePairHost(
   app.db
     .update(hosts)
     .set({
-      agentMetadata: JSON.stringify({
-        hostname: input.hostname,
-        capabilities: input.capabilities ?? null,
-      }),
+      agentMetadata: buildAgentMetadata(input, row),
       ...(input.platform ? { platform: input.platform } : {}),
     })
     .where(eq(hosts.id, hostId))
@@ -666,7 +818,10 @@ export function renewMachineCredential(
   app: FastifyInstance,
   hostId: string,
   presented: string,
-  input: Pick<RegisterAgentInput, "hostname" | "name" | "platform" | "capabilities">,
+  input: Pick<
+    RegisterAgentInput,
+    "hostname" | "name" | "platform" | "capabilities" | "machineFingerprint"
+  >,
 ): HostRegistration | null {
   const row = getHostRow(app, hostId);
   if (!row || row.id === LOCAL_HOST_ID || !hasLiveMachineIdentity(row)) return null;
@@ -681,10 +836,7 @@ export function renewMachineCredential(
   if (!isCurrent && !isPrev) return null;
 
   const selfReport = {
-    agentMetadata: JSON.stringify({
-      hostname: input.hostname,
-      capabilities: input.capabilities ?? null,
-    }),
+    agentMetadata: buildAgentMetadata(input, row),
     ...(input.platform ? { platform: input.platform } : {}),
   };
   const expiresAt = new Date(Date.now() + MACHINE_CREDENTIAL_TTL_MS);

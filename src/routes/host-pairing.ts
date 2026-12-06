@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { HostPairingCreated, HostPairingSummary } from "../shared/types.js";
+import { MACHINE_FINGERPRINT_RE } from "../services/machine-fingerprint.js";
 import {
   issueHostPairingCode,
   listHostPairings,
@@ -60,6 +61,7 @@ interface RedeemBody {
   hostname: string;
   name?: string;
   platform?: string;
+  machineFingerprint?: string;
   capabilities?: unknown;
 }
 
@@ -90,6 +92,8 @@ const redeemSchema = {
       // pairing; the value is ignored (a host stores no address).
       baseUrl: { type: "string" },
       platform: { type: "string", maxLength: 64 },
+      // Issue #3181 — sha256 hex of the machine's OS id; a hint, never an identity.
+      machineFingerprint: { type: "string", pattern: MACHINE_FINGERPRINT_RE.source },
       capabilities: {
         type: "array",
         maxItems: 64,
@@ -248,7 +252,8 @@ export async function hostPairingRoute(app: FastifyInstance) {
       },
     },
     async (request, reply) => {
-      const { code, requestId, hostname, name, platform, capabilities } = request.body;
+      const { code, requestId, hostname, name, platform, machineFingerprint, capabilities } =
+        request.body;
       // A malformed code can never match; reject before touching the table.
       if (!PAIRING_CODE_PATTERN.test(code)) return reply.unauthorized("invalid pairing code");
       const result = redeemHostPairingCode(
@@ -259,6 +264,7 @@ export async function hostPairingRoute(app: FastifyInstance) {
           hostname,
           name,
           platform,
+          machineFingerprint,
           capabilities,
         },
         getRawRemoteAddress(request) || null,

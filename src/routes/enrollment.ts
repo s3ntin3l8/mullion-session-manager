@@ -9,6 +9,7 @@ import {
   type RegisterAgentInput,
 } from "../services/host-registry.js";
 import { refreshHostProtocolSoon } from "../services/host-agents.js";
+import { MACHINE_FINGERPRINT_RE } from "../services/machine-fingerprint.js";
 
 // Issue #245 / roadmap 7.1 — the primary-side half of agent-initiated
 // registration — plus, below, issue #248 / roadmap 7.3's graceful
@@ -44,6 +45,8 @@ interface RegisterBody {
   // "linux" | …), free-form and informational. Optional: an agent build
   // that predates the field does not send it, and the column stays null.
   platform?: string;
+  // Issue #3181 — sha256 hex of the machine's OS id; a hint, never an identity.
+  machineFingerprint?: string;
 }
 
 const registerSchema = {
@@ -70,6 +73,7 @@ const registerSchema = {
       // primary (which strips it) and a NEW agent (which sends it) simply
       // mean "no platform recorded", never a failed registration.
       platform: { type: "string" },
+      machineFingerprint: { type: "string", pattern: MACHINE_FINGERPRINT_RE.source },
     },
   },
 };
@@ -132,6 +136,7 @@ export async function enrollmentRoute(app: FastifyInstance) {
         name,
         capabilities,
         platform,
+        machineFingerprint,
       } = request.body;
 
       // Fresh registration with a bootstrap token (no hostId, no machine
@@ -149,6 +154,7 @@ export async function enrollmentRoute(app: FastifyInstance) {
         name,
         capabilities,
         platform,
+        machineFingerprint,
         wantsMachineCredential,
       };
 

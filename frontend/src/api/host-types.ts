@@ -63,6 +63,12 @@ export interface Host {
   // Issue #2582 — ids of older, offline, session-free enrolled rows this host
   // probably replaced. Absent from an older primary.
   possibleDuplicateOf?: string[];
+  // Issue #3181 — which rule flagged them: the same reported machine
+  // fingerprint ("machine") or the same hostname ("hostname"). Absent from an
+  // older primary.
+  duplicateReason?: "hostname" | "machine" | null;
+  // The rule per id, parallel to possibleDuplicateOf. Absent from an older primary.
+  duplicateReasons?: ("hostname" | "machine")[];
   // Issue #2641 — browsers left running on this host after the primary gave up
   // closing them. Absent from an older primary.
   leakedBrowsers?: number;

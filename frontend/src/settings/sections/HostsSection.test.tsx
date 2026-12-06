@@ -311,6 +311,52 @@ describe("HostsSection", () => {
     expect(screen.getByText("Delete host")).toBeInTheDocument();
   });
 
+  it("names the match reason and adopts the old host on confirmation (issue #3181)", async () => {
+    stubFetch({});
+    const adopt = vi.spyOn(api, "adoptHost").mockResolvedValue({ projectsMoved: 1 });
+    useDashboardStore.setState({
+      hosts: [
+        makeHost({ id: "old", name: "desk-old", health: "offline" }),
+        makeHost({
+          id: "new",
+          name: "desk-new",
+          possibleDuplicateOf: ["old"],
+          duplicateReason: "machine",
+        }),
+      ],
+    });
+    const user = userEvent.setup();
+    render(<HostsSection />);
+    expect(screen.getByText(/Possible duplicate of desk-old \(same machine\)/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Replace old host/ }));
+    expect(adopt).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /Confirm replace/ }));
+    await vi.waitFor(() => expect(adopt).toHaveBeenCalledWith("new", "old"));
+  });
+
+  it("labels each old host with its own rule and does not adopt on the first click (issue #3181)", async () => {
+    stubFetch({});
+    const adopt = vi.spyOn(api, "adoptHost").mockResolvedValue({ projectsMoved: 0 });
+    useDashboardStore.setState({
+      hosts: [
+        makeHost({ id: "o1", name: "a", health: "offline" }),
+        makeHost({ id: "o2", name: "c", health: "offline" }),
+        makeHost({
+          id: "new",
+          name: "b",
+          possibleDuplicateOf: ["o1", "o2"],
+          duplicateReason: "machine",
+          duplicateReasons: ["hostname", "machine"],
+        }),
+      ],
+    });
+    const user = userEvent.setup();
+    render(<HostsSection />);
+    expect(screen.getByText(/a \(same hostname\), c \(same machine\)/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Replace old host a/ }));
+    expect(adopt).not.toHaveBeenCalled();
+  });
+
   it("shows capability chips, or says capabilities are unknown", () => {
     stubFetch({});
     useDashboardStore.setState({

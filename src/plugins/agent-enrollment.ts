@@ -8,6 +8,7 @@ import {
   saveAgentIdentity,
   type AgentIdentity,
 } from "../services/agent-identity.js";
+import { getMachineFingerprint } from "../services/machine-fingerprint.js";
 import { sleepUnref } from "../shared/sleep.js";
 
 // Issue #245 / roadmap 7.1 — the agent-side half of agent-initiated
@@ -90,6 +91,7 @@ async function callRegister(
   identity: AgentIdentity,
   advertiseUrl: string | undefined = resolveAdvertiseUrl(app),
 ): Promise<AgentSession> {
+  const machineFingerprint = await getMachineFingerprint();
   const body = {
     hostId: identity.hostId,
     machineCredential: identity.machineCredential,
@@ -104,6 +106,8 @@ async function callRegister(
     // `additionalProperties: false`) simply records no platform — never a
     // failed registration.
     platform: process.platform,
+    // Issue #3181 — omitted when the OS id cannot be read.
+    ...(machineFingerprint ? { machineFingerprint } : {}),
   };
   const res = await fetch(
     `${app.config.MULLION_PRIMARY_URL.replace(/\/+$/, "")}/api/internal/register`,

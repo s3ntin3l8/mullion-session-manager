@@ -4,9 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { PAIRING_CODE_PATTERN } from "../shared/pairing-link.js";
 import { identityStatePath, saveAgentIdentity, savePrivateFileAtomic } from "./agent-identity.js";
+import { getMachineFingerprint } from "./machine-fingerprint.js";
 
 const PAIRING_REQUEST_FILE = "pairing-request.json";
 const DEFAULT_PAIR_TIMEOUT_MS = 15_000;
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX_DIGITS = "0123456789abcdef";
 
@@ -150,6 +152,7 @@ export async function redeemPairingCode(
   const platform = opts.platform?.trim() || process.platform;
   const name = opts.name?.trim() || undefined;
   const advertiseUrl = opts.advertiseUrl?.trim() || undefined;
+  const machineFingerprint = await getMachineFingerprint();
 
   let res: Response;
   try {
@@ -160,6 +163,7 @@ export async function redeemPairingCode(
       platform,
       name,
       advertiseUrl,
+      machineFingerprint,
     });
   } catch (err) {
     // Unreachable or timed out: transient, so the request file is kept.
@@ -178,9 +182,10 @@ function postPair(
     platform: string;
     name?: string;
     advertiseUrl?: string;
+    machineFingerprint?: string;
   },
 ): Promise<Response> {
-  const { code, requestId, hostname, platform, name, advertiseUrl } = body;
+  const { code, requestId, hostname, platform, name, advertiseUrl, machineFingerprint } = body;
   return fetch(`${primaryUrl}/api/internal/pair`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -191,6 +196,7 @@ function postPair(
       platform,
       ...(name ? { name } : {}),
       ...(advertiseUrl ? { baseUrl: advertiseUrl } : {}),
+      ...(machineFingerprint ? { machineFingerprint } : {}),
     }),
     signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_PAIR_TIMEOUT_MS),
     redirect: "manual",

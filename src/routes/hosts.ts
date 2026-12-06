@@ -18,7 +18,7 @@ import {
   listHosts,
   listPendingEnrollmentPeers,
   listRecentIdentityReplacements,
-  findPossibleDuplicates,
+  findPossibleDuplicateMatches,
   activeSessionHostIds,
   revokeMachineIdentity,
   updateHost,
@@ -181,7 +181,7 @@ export async function hostsRoute(app: FastifyInstance) {
     const busy = activeSessionHostIds(app);
     const { staleAfterDays } = getStoredSettings(app.db).hosts;
     const now = Date.now();
-    const duplicates = findPossibleDuplicates(
+    const duplicates = findPossibleDuplicateMatches(
       app,
       (id) => app.hostHeartbeatTracker?.getHealth(id).status ?? "pending",
       busy,
@@ -272,7 +272,17 @@ export async function hostsRoute(app: FastifyInstance) {
         lastCheckedAt: toIso(health.lastCheckedAt),
         capacity,
         // Issue #2582 — older offline rows this one probably replaced.
-        possibleDuplicateOf: duplicates.get(host.id) ?? [],
+        possibleDuplicateOf: (duplicates.get(host.id) ?? []).map((m) => m.id),
+        // Issue #3181 — which rule flagged them: "machine" (same fingerprint)
+        // wins over "hostname"; null when nothing is flagged.
+        duplicateReason: (() => {
+          const found = duplicates.get(host.id) ?? [];
+          if (found.length === 0) return null;
+          return found.some((m) => m.reason === "machine") ? "machine" : "hostname";
+        })(),
+        // The rule per id, parallel to possibleDuplicateOf: the operator
+        // confirms each adoption on ITS evidence, not the strongest one.
+        duplicateReasons: (duplicates.get(host.id) ?? []).map((m) => m.reason),
         // Issue #2641 — browsers still running on this host that the primary
         // could not close and stopped retrying.
         leakedBrowsers: leakedByHost.get(host.id) ?? 0,

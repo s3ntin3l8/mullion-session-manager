@@ -63,6 +63,27 @@ describe("agentEnrollmentPlugin machine identity", () => {
     }
   });
 
+  it("reports the machine fingerprint when the OS id is readable, and omits it otherwise (issue #3181)", async () => {
+    const fingerprints = await import("../../src/services/machine-fingerprint.js");
+    const spy = vi.spyOn(fingerprints, "getMachineFingerprint");
+    for (const fp of ["c3".repeat(32), undefined]) {
+      spy.mockResolvedValue(fp);
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValue(registered());
+      const app = await buildApp();
+      try {
+        await app.ready();
+        await waitUntil(() => fetchMock.mock.calls.length > 0);
+        const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+        if (fp) expect(body.machineFingerprint).toBe(fp);
+        else expect("machineFingerprint" in body).toBe(false);
+      } finally {
+        await app.close();
+      }
+    }
+    spy.mockRestore();
+  });
+
   it("registers with the stored identity on boot and persists a rotated credential 0600", async () => {
     fetchMock.mockResolvedValue(registered({ machine_credential: "b2".repeat(32) }));
     const app = await buildApp();
