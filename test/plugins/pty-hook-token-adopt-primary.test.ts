@@ -92,10 +92,16 @@ async function expectHandshakeAccepted(app: FastifyInstance, token: string): Pro
 
 async function expectHandshakeRefused(app: FastifyInstance, token: string): Promise<void> {
   const socket = await connect(app.pty.hookSocketPath);
-  const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+  // Bounded, so a regression that keeps the connection open fails fast
+  // instead of burning the whole test timeout.
+  const closed = Promise.race([
+    new Promise<boolean>((resolve) => socket.once("close", () => resolve(true))),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1000)),
+  ]);
   socket.write(`${JSON.stringify({ token })}\n`);
-  await closed;
-  expect(socket.destroyed).toBe(true);
+  const wasClosed = await closed;
+  socket.destroy();
+  expect(wasClosed).toBe(true);
 }
 
 describe("the primary re-registers surviving interactive sessions' hook tokens (issue #3881)", () => {
@@ -218,6 +224,35 @@ describe("the primary re-registers surviving interactive sessions' hook tokens (
     await expectHandshakeRefused(app, tokenFor(103));
     const skip = warn.mock.calls.find((call: unknown[]) => call.includes(SWEEP_SKIPPED));
     expect(skip?.[0]).toEqual({ skipped: [{ sessionId: "103", reason: "not-allowed" }] });
+  });
+
+  it("registers nothing when the sessions row query fails (fails closed)", async () => {
+    await addAliveScope(107);
+    const app = await buildTestApp();
+    insertRow(app, 107, "active");
+    const error = vi.spyOn(app.log, "error");
+    // Fail only qualifyingLocalSessionIds's own query (selection `{ id, hostId }`):
+    // other onReady hooks read the DB too and must keep working.
+    const select = app.db.select.bind(app.db);
+    vi.spyOn(app.db, "select").mockImplementation(((fields?: Record<string, unknown>) => {
+      if (fields && Object.keys(fields).sort().join(",") === "hostId,id") {
+        throw new Error("row query failed");
+      }
+      return fields ? select(fields as never) : select();
+    }) as typeof app.db.select);
+    await app.ready();
+    await vi.waitFor(
+      () =>
+        expect(
+          error.mock.calls.some((call) =>
+            call.includes("boot adoption of surviving hook tokens failed"),
+          ),
+        ).toBe(true),
+      { timeout: 10_000, interval: 20 },
+    );
+
+    await expectHandshakeRefused(app, tokenFor(107));
+    expect(adoptedHookTokenIds()).not.toContain("107");
   });
 
   it("forgets a primary-adopted token once its scope reports dead", async () => {

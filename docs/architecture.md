@@ -58,6 +58,13 @@ probed too, so a token is never paired with a scope that is not the one it
 belongs to. It is strictly read-only: no respawn, no reattach, no
 `terminate()`, no scope stop — a dead scope's token stays unresolvable, and
 the summaries it logs carry session ids and reasons, never a token value.
+The primary runs the same sweep at boot (issue #3881), with an `allowIds`
+filter built from its own `sessions` rows (`status != killed`, host resolved
+the way `resolveSessionHostId` does, local only), so a surviving INTERACTIVE
+session — which `adoptActiveTaskSessions` does not rebuild — gets its token
+back without a browser reattach, while a live scope with no row or a killed
+row stays refused (logged at warn as `not-allowed`); if that row query fails,
+the primary registers nothing.
 
 That re-registration is what the handshake needs, and only that: the hook
 socket now ACCEPTS the surviving session's agent again, and the hook kinds
