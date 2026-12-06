@@ -6,7 +6,9 @@ const execMock = vi.hoisted(() => ({ execFile: vi.fn() }));
 vi.mock("node:fs", () => ({ default: fsMock, ...fsMock }));
 vi.mock("node:child_process", () => ({ execFile: execMock.execFile }));
 
-import { getMachineFingerprint } from "../../src/services/machine-fingerprint.js";
+// The setup files import src/ modules that can pull machine-fingerprint.js in
+// before this file's mocks apply, so load a fresh copy under the mocks.
+let getMachineFingerprint: (platform?: NodeJS.Platform) => Promise<string | undefined>;
 
 const expected = (id: string) =>
   crypto
@@ -28,7 +30,9 @@ function execFails() {
 }
 
 describe("getMachineFingerprint (issue #3181)", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    vi.resetModules();
+    ({ getMachineFingerprint } = await import("../../src/services/machine-fingerprint.js"));
     fsMock.readFileSync.mockReset();
     execMock.execFile.mockReset();
   });
