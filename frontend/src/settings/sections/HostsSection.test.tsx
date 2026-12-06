@@ -243,6 +243,50 @@ describe("HostsSection", () => {
     expect(screen.getByText("Delete host")).toBeInTheDocument();
   });
 
+  it("names the match reason and adopts the old host on confirmation (issue #3181)", async () => {
+    stubFetch({});
+    const adopt = vi.spyOn(api, "adoptHost").mockResolvedValue({ projectsMoved: 1 });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    useDashboardStore.setState({
+      hosts: [
+        makeHost({ id: "old", name: "desk-old", health: "offline" }),
+        makeHost({
+          id: "new",
+          name: "desk-new",
+          possibleDuplicateOf: ["old"],
+          duplicateReason: "machine",
+        }),
+      ],
+    });
+    const user = userEvent.setup();
+    render(<HostsSection />);
+    expect(screen.getByText(/Possible duplicate of desk-old \(same machine\)/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Replace old host" }));
+    await vi.waitFor(() => expect(adopt).toHaveBeenCalledWith("new", "old"));
+  });
+
+  it("does not adopt when the confirmation is declined (issue #3181)", async () => {
+    stubFetch({});
+    const adopt = vi.spyOn(api, "adoptHost").mockResolvedValue({ projectsMoved: 0 });
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    useDashboardStore.setState({
+      hosts: [
+        makeHost({ id: "old", name: "a", health: "offline" }),
+        makeHost({
+          id: "new",
+          name: "b",
+          possibleDuplicateOf: ["old"],
+          duplicateReason: "hostname",
+        }),
+      ],
+    });
+    const user = userEvent.setup();
+    render(<HostsSection />);
+    expect(screen.getByText(/\(same hostname\)/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Replace old host" }));
+    expect(adopt).not.toHaveBeenCalled();
+  });
+
   it("shows capability chips, or says capabilities are unknown", () => {
     stubFetch({});
     useDashboardStore.setState({

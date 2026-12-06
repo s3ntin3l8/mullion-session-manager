@@ -44,6 +44,8 @@ interface RegisterBody {
   // "linux" | …), free-form and informational. Optional: an agent build
   // that predates the field does not send it, and the column stays null.
   platform?: string;
+  // Issue #3181 — sha256 hex of the machine's OS id; a hint, never an identity.
+  machineFingerprint?: string;
 }
 
 const registerSchema = {
@@ -70,6 +72,7 @@ const registerSchema = {
       // primary (which strips it) and a NEW agent (which sends it) simply
       // mean "no platform recorded", never a failed registration.
       platform: { type: "string" },
+      machineFingerprint: { type: "string", pattern: "^[0-9a-f]{64}$" },
     },
   },
 };
@@ -132,6 +135,7 @@ export async function enrollmentRoute(app: FastifyInstance) {
         name,
         capabilities,
         platform,
+        machineFingerprint,
       } = request.body;
 
       // Fresh registration with a bootstrap token (no hostId, no machine
@@ -149,6 +153,7 @@ export async function enrollmentRoute(app: FastifyInstance) {
         name,
         capabilities,
         platform,
+        machineFingerprint,
         wantsMachineCredential,
       };
 

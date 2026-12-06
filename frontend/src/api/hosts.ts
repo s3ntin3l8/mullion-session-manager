@@ -28,6 +28,14 @@ export const hostsApi = {
       method: "POST",
     }),
 
+  // Issue #3181 — the operator confirms `oldId` was a previous identity of
+  // `newId`: its project mappings move to `newId` and the old row is deleted.
+  adoptHost: (newId: string, oldId: string) =>
+    request<{ projectsMoved: number }>(
+      `/api/hosts/${encodeURIComponent(newId)}/adopt/${encodeURIComponent(oldId)}`,
+      { method: "POST" },
+    ),
+
   // Issue #3435 — acknowledgement of replaced machine identities.
   acknowledgeHostIdentityReplacement: (id: string) =>
     request<{ ok: boolean }>(`/api/hosts/${encodeURIComponent(id)}/identity-events/acknowledge`, {

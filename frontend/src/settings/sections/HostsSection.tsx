@@ -238,6 +238,7 @@ export function HostsSection() {
   const [acknowledging, setAcknowledging] = useState<Record<string, boolean>>({});
   const [ackError, setAckError] = useState<string | null>(null);
   const [approving, setApproving] = useState<Record<string, boolean>>({});
+  const [adopting, setAdopting] = useState<Record<string, boolean>>({});
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const coarse = useCoarsePointer();
   const {
@@ -505,6 +506,28 @@ export function HostsSection() {
       });
   };
 
+  const handleAdopt = (host: Host, oldId: string) => {
+    const oldName = hostNameById.get(oldId) ?? oldId;
+    if (
+      !window.confirm(
+        `Replace ${oldName} with ${host.name}? Its project folders and settings move to ${host.name}, and ${oldName} is deleted.`,
+      )
+    ) {
+      return;
+    }
+    setApprovalError(null);
+    setAdopting((prev) => ({ ...prev, [oldId]: true }));
+    void api
+      .adoptHost(host.id, oldId)
+      .then(() => refreshHosts())
+      .catch((err: unknown) =>
+        setApprovalError(err instanceof Error ? err.message : "Could not replace the old host."),
+      )
+      .finally(() => {
+        setAdopting((prev) => ({ ...prev, [oldId]: false }));
+      });
+  };
+
   const handleReject = (host: Host) => {
     setApprovalError(null);
     setApproving((prev) => ({ ...prev, [host.id]: true }));
@@ -682,13 +705,33 @@ export function HostsSection() {
                         {" · "}
                         <span
                           style={{ color: "var(--y)" }}
-                          title="An older offline host with no sessions reports the same URL or hostname — likely this agent's previous registration, left behind when its state file was lost."
+                          title={
+                            host.duplicateReason === "machine"
+                              ? "An older offline host with no sessions reported the same machine fingerprint — likely this machine's previous registration, left behind when it paired again."
+                              : "An older offline host with no sessions reports the same hostname — likely this agent's previous registration, left behind when its state file was lost."
+                          }
                         >
                           Possible duplicate of{" "}
                           {host
                             .possibleDuplicateOf!.map((id) => hostNameById.get(id) ?? id)
-                            .join(", ")}
+                            .join(", ")}{" "}
+                          ({host.duplicateReason === "machine" ? "same machine" : "same hostname"})
                         </span>
+                        {host.possibleDuplicateOf!.map((oldId) => (
+                          <span key={oldId}>
+                            {" "}
+                            <SecondaryButton
+                              data-testid={`host-adopt-${host.id}-${oldId}`}
+                              onClick={() => handleAdopt(host, oldId)}
+                              disabled={adopting[oldId] === true}
+                            >
+                              Replace old host
+                              {host.possibleDuplicateOf!.length > 1
+                                ? ` ${hostNameById.get(oldId) ?? oldId}`
+                                : ""}
+                            </SecondaryButton>
+                          </span>
+                        ))}
                       </>
                     )}
                     {host.approvalPending && (
