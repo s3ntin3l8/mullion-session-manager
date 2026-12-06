@@ -66,6 +66,7 @@ import { opencodeModelsRoute } from "./routes/opencode-models.js";
 import { pushRoute } from "./routes/push.js";
 import { internalRoutes } from "./routes/internal.js";
 import { hostsRoute } from "./routes/hosts.js";
+import { hostAdoptionRoute } from "./routes/host-adoption.js";
 import { enrollmentRoute } from "./routes/enrollment.js";
 import { hostPairingRoute } from "./routes/host-pairing.js";
 import { automationTokensRoute } from "./routes/automation-tokens.js";
@@ -622,6 +623,7 @@ export async function buildApp() {
   await app.register(opencodeModelsRoute);
   await app.register(pushRoute);
   await app.register(hostsRoute);
+  await app.register(hostAdoptionRoute);
   await app.register(enrollmentRoute);
   await app.register(hostPairingRoute);
   await app.register(automationTokensRoute);
