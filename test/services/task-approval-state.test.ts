@@ -147,6 +147,45 @@ describe("deriveReviewPhase", () => {
     });
   });
 
+  it("is push-failed with no PR and a sync error", () => {
+    expect(
+      deriveReviewPhase(
+        { ...row, prNumber: null, githubSyncError: "! [remote rejected] refusing to allow" },
+        STALE,
+        ctx,
+        now,
+      ),
+    ).toEqual({ reviewPhase: "push-failed", reReviewAt: null });
+  });
+
+  it("stays awaiting-review with no PR and no sync error", () => {
+    expect(
+      deriveReviewPhase({ ...row, prNumber: null, githubSyncError: null }, STALE, ctx, now)
+        .reviewPhase,
+    ).toBe("awaiting-review");
+  });
+
+  it("stays awaiting-review when a PR exists, whatever stale sync error remains", () => {
+    expect(
+      deriveReviewPhase({ ...row, prNumber: 7, githubSyncError: "old failure" }, STALE, ctx, now)
+        .reviewPhase,
+    ).toBe("awaiting-review");
+  });
+
+  it("keeps rebasing and a live review ahead of push-failed", () => {
+    const failed = { ...row, prNumber: null, githubSyncError: "refused" };
+    const started = new Date(now - 5 * 60_000);
+    expect(
+      deriveReviewPhase({ ...failed, rebaseStartedAt: started }, STALE, ctx, now).reviewPhase,
+    ).toBe("rebasing");
+    expect(deriveReviewPhase({ ...failed, reviewSessionId: 3 }, STALE, ctx, now).reviewPhase).toBe(
+      null,
+    );
+    expect(
+      deriveReviewPhase({ ...failed, reviewRunId: "run-1" }, STALE, ctx, now).reviewPhase,
+    ).toBe(null);
+  });
+
   it("is rebase-rate-limited, with the retry time, while a rate-limited rebase is held", () => {
     const retry = new Date(now + 80 * 60_000);
     const held = { ...row, rapidExitRetryAfter: retry, rateLimitMessage: "usage limit" };
