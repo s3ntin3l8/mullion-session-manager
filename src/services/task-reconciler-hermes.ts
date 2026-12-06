@@ -24,6 +24,7 @@ import { priorRoundFor } from "./task-prior-round.js";
 import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
+import { GitHubRateLimitError } from "./github-fetch.js";
 import { getPullRequestByNumber } from "./github-write.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
@@ -38,8 +39,8 @@ import { REVIEW_SPAWN_CLAIM_STALE_MS } from "./task-reconciler-review-spawn.js";
 // `ingestReviewOutcome` a session review ends in.
 // ---------------------------------------------------------------------------
 
-// Dispatch keeps retrying while Hermes is unreachable; this long after the task
-// entered `reviewing` it gives up and records an inconclusive review, so the
+// Dispatch keeps retrying while Hermes is unreachable; this long after the round's first
+// failed attempt it gives up and records an inconclusive review, so the
 // one automatic re-arm (and then a human) takes over. No CLI fallback.
 const HERMES_DISPATCH_GIVE_UP_MS = 30 * 60_000;
 // A run that has not finished this long after it was dispatched is stopped.
@@ -50,6 +51,10 @@ const HERMES_GONE_POLLS = 3;
 const HERMES_STATE_MAX_ENTRIES = 500;
 const hermesGonePolls = new Map<string, number>();
 const hermesDispatchFailures = new Map<number, number>();
+// When the current round's dispatch first failed, keyed by task. `enteredMs` is
+// the task's `reviewingAt` the entry belongs to: a task that re-enters `reviewing`
+// (a re-review after a rebase) is a new round and must not inherit a stale clock.
+const hermesDispatchFirstFailure = new Map<number, { enteredMs: number; firstFailedMs: number }>();
 
 function bumpBounded<K>(map: Map<K, number>, key: K): number {
   const next = (map.get(key) ?? 0) + 1;
@@ -263,6 +268,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
           return;
         }
         hermesDispatchFailures.delete(task.id);
+        hermesDispatchFirstFailure.delete(task.id);
         app.log.info(
           { taskId: task.id, runId: run.runId, replayed: run.replayed },
           "task reconcile: Hermes review dispatched",
@@ -278,11 +284,23 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
             "task reconcile: Hermes review dispatch failed — will retry",
           );
         }
-        // Every path into `reviewing` stamps `reviewingAt`; the fallbacks keep the
-        // give-up bound unconditional if one ever does not.
+        // A GitHub rate limit is a known, bounded wait, not an outage: retry on a
+        // later tick without recording anything, and restart the give-up clock so
+        // the wait does not count against Hermes.
+        if (err instanceof GitHubRateLimitError) {
+          hermesDispatchFirstFailure.delete(task.id);
+          return;
+        }
+        // The give-up window runs from this round's first failed attempt, not from
+        // `reviewingAt`, which is hours old on a re-review after a rebase. Every
+        // path into `reviewing` stamps `reviewingAt`; the fallbacks keep the key defined.
         const enteredMs = (task.reviewingAt ?? task.claimedAt ?? task.createdAt).getTime();
-        const waitedMs = now - enteredMs;
-        if (waitedMs < HERMES_DISPATCH_GIVE_UP_MS) return;
+        let window = hermesDispatchFirstFailure.get(task.id);
+        if (!window || window.enteredMs !== enteredMs) {
+          window = { enteredMs, firstFailedMs: now };
+          setBounded(hermesDispatchFirstFailure, task.id, window, HERMES_STATE_MAX_ENTRIES);
+        }
+        if (now - window.firstFailedMs < HERMES_DISPATCH_GIVE_UP_MS) return;
 
         // Give up: record an inconclusive review against a stand-in run id so
         // the one automatic re-arm retries it.
@@ -309,6 +327,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
           .run();
         if (written.changes === 0) return;
         hermesDispatchFailures.delete(task.id);
+        hermesDispatchFirstFailure.delete(task.id);
         await ingestHermesInconclusive(
           app,
           { task: { ...task, reviewRunId: standIn, reviewRunHeadSha: null }, project },

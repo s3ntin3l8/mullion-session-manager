@@ -1438,9 +1438,13 @@ has no fresh id per round the way a session does. Two reconcile passes drive it:
   (`reviewSpawnClaimedAt`) as the session spawn. The prompt is `buildReviewPrompt` in `reply` mode with a
   `clone` workspace, so Hermes checks out the PR head itself and replies with
   the findings JSON; Mullion posts the review. An unreachable Hermes is retried
-  every tick; 30 minutes after the task entered `reviewing` the round is
-  recorded as inconclusive against a stand-in id (`unsent:<task>:r<round>:x<n>`),
-  and the one automatic inconclusive re-arm retries it. There is no CLI fallback.
+  every tick; 30 minutes after the round's first failed dispatch attempt
+  (an in-memory clock tied to `reviewingAt`, so a re-review after a rebase gets
+  the full window) the round is recorded as inconclusive against a stand-in id (`unsent:<task>:r<round>:x<n>`),
+  and the one automatic inconclusive re-arm retries it. A `GitHubRateLimitError`
+  (reading the PR head) is not an outage: the claim is released and the next
+  tick retries, with nothing recorded, no re-arm spent, and the give-up clock
+  restarted. There is no CLI fallback.
 - `processHermesRuns` (before `processReviewingTasks`) polls each in-flight run
   by id, so a Mullion restart resumes it. A completed run's reply goes through
   `extractFindingsJson` and `parseReviewFindings`; a reply that is not the

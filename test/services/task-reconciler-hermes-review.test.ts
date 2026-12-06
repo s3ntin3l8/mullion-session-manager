@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
+import { GitHubRateLimitError } from "../../src/services/github-fetch.js";
 import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
@@ -773,13 +774,37 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         expect(row.reviewRunId).toBe("run_1");
       });
 
-      it("gives up after 30 minutes with an inconclusive review on a stand-in run id", async () => {
-        const { app, taskId } = await hermesTask({
-          reviewingAt: new Date(Date.now() - 31 * 60_000),
-        });
-        mockDispatchTaskReview.mockRejectedValue(new Error("connection refused"));
+      // The give-up window runs from the round's first failed attempt, so these
+      // move the clock instead of back-dating `reviewingAt`.
+      let nowSpy: ReturnType<typeof vi.spyOn> | undefined;
+      const failedAt = (ms: number) => {
+        nowSpy ??= vi.spyOn(Date, "now");
+        nowSpy.mockReturnValue(ms);
+      };
+      afterEach(() => {
+        nowSpy?.mockRestore();
+        nowSpy = undefined;
+      });
 
-        await reconcileTasks(app);
+      it("gives up 30 minutes after the first failed attempt with an inconclusive review on a stand-in run id", async () => {
+        const { app, taskId } = await hermesTask();
+        mockDispatchTaskReview.mockRejectedValue(new Error("connection refused"));
+        const t0 = Date.now();
+        try {
+          failedAt(t0);
+          await reconcileTasks(app);
+          expect((await getTask(app, taskId)).reviewRunId).toBeNull();
+
+          failedAt(t0 + 29 * 60_000);
+          await reconcileTasks(app);
+          expect((await getTask(app, taskId)).reviewRunId).toBeNull();
+
+          failedAt(t0 + 31 * 60_000);
+          await reconcileTasks(app);
+        } finally {
+          nowSpy?.mockRestore();
+          nowSpy = undefined;
+        }
 
         const row = await getTask(app, taskId);
         expect(row.reviewRunId).toMatch(/^unsent:/);
@@ -791,6 +816,78 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         await reconcileTasks(app);
         expect(mockPollTaskReview).not.toHaveBeenCalled();
         expect(mockStopHermesRun).not.toHaveBeenCalled();
+      });
+
+      it("does not give up on the first failed attempt of a re-review whose reviewingAt is hours old", async () => {
+        const { app, taskId } = await hermesTask({
+          reviewingAt: new Date(Date.now() - 3 * HOUR),
+        });
+        mockDispatchTaskReview.mockRejectedValue(new Error("connection refused"));
+
+        await reconcileTasks(app);
+
+        const row = await getTask(app, taskId);
+        expect(row.reviewRunId).toBeNull();
+        expect(row.lastReviewVerdict).toBeNull();
+        expect(row.reviewSpawnClaimedAt).toBeNull();
+      });
+
+      it("holds a rate-limited dispatch past the window without an inconclusive round or a spent re-arm", async () => {
+        const { app, taskId } = await hermesTask({
+          reviewingAt: new Date(Date.now() - 3 * HOUR),
+          inconclusiveReviewRearmCount: 0,
+        });
+        mockGetPullRequestByNumber.mockRejectedValue(
+          new GitHubRateLimitError("GitHub rate limit is in effect", 403, 60_000),
+        );
+        const t0 = Date.now();
+        try {
+          for (const offset of [0, 31 * 60_000, 62 * 60_000]) {
+            failedAt(t0 + offset);
+            await reconcileTasks(app);
+            const row = await getTask(app, taskId);
+            expect(row.reviewRunId).toBeNull();
+            expect(row.lastReviewVerdict).toBeNull();
+            expect(row.inconclusiveReviewRearmCount).toBe(0);
+            expect(row.reviewSpawnClaimedAt).toBeNull();
+          }
+          expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+
+          // The limit clears: the next tick dispatches normally.
+          prAt("sha1");
+          failedAt(t0 + 63 * 60_000);
+          await reconcileTasks(app);
+        } finally {
+          nowSpy?.mockRestore();
+          nowSpy = undefined;
+        }
+        expect((await getTask(app, taskId)).reviewRunId).toBe("run_1");
+      });
+
+      it("still gives up on an unreachable Hermes once a rate limit has cleared", async () => {
+        const { app, taskId } = await hermesTask();
+        const t0 = Date.now();
+        try {
+          mockGetPullRequestByNumber.mockRejectedValue(
+            new GitHubRateLimitError("GitHub rate limit is in effect", 403, 60_000),
+          );
+          failedAt(t0);
+          await reconcileTasks(app);
+
+          expect((await getTask(app, taskId)).reviewRunId).toBeNull();
+          prAt("sha1");
+          mockDispatchTaskReview.mockRejectedValue(new Error("connection refused"));
+          failedAt(t0 + 60_000);
+          await reconcileTasks(app);
+          expect((await getTask(app, taskId)).reviewRunId).toBeNull();
+
+          failedAt(t0 + 60_000 + 31 * 60_000);
+          await reconcileTasks(app);
+        } finally {
+          nowSpy?.mockRestore();
+          nowSpy = undefined;
+        }
+        expect((await getTask(app, taskId)).reviewRunId).toMatch(/^unsent:/);
       });
 
       it("stops the run it just started when the task left reviewing mid-dispatch", async () => {
