@@ -1091,7 +1091,7 @@ warn_if_port_collision() {
 # set before the install branch so it is defined even when the install is
 # skipped.
 if [ "$PLATFORM_KIND" = "launchd" ]; then
-  SERVICE_LOG_HINT="tail -f $MULLION_HOME/logs/com.mullion.$ROLE.err.log"
+  SERVICE_LOG_HINT="tail -f $MULLION_HOME/logs/com.mullion.$ROLE.log"
 elif [ "$PLATFORM_KIND" = "windows" ]; then
   SERVICE_LOG_HINT="tail -f $MULLION_HOME/logs/mullion.log"
 else

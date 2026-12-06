@@ -106,6 +106,9 @@ const RUNTIME_ONLY_SERVER_ENV_KEYS = [
   "MULLION_FORWARDER_PATH",
   "MULLION_FORWARDER_NODE",
   "MULLION_WORKTREES_IN_DOT_WT",
+  // The service's own rotated log path (scripts/run-with-env.sh): a child
+  // server inheriting it would open a second writer on the same file.
+  "MULLION_LOG_FILE",
   "OPENCODE_CONFIG_CONTENT",
   // opencode v2: absolute paths of the per-session instruction files the
   // plugin injects (hook-adapters/opencode.ts) — a stale value inherited from

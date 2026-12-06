@@ -113,6 +113,7 @@ import {
 } from "./services/legacy-host-deprecation.js";
 import { identityStatePath, loadAgentIdentity } from "./services/agent-identity.js";
 import { ensureInstallJson } from "./host-cli/install-json.js";
+import { openLogDestination } from "./services/log-destination.js";
 
 export async function buildApp() {
   // The config module's merged view of this process's environment:
@@ -129,9 +130,14 @@ export async function buildApp() {
   const dotenvOverrides = loadDotenvOverrides();
   const mergedEnv = { ...process.env, ...dotenvOverrides };
 
+  // MULLION_LOG_FILE (set by the macOS launchd launcher) sends the log to a
+  // size-rotated file instead of stdout, which launchd only ever appends to.
+  const logStream = await openLogDestination(mergedEnv.MULLION_LOG_FILE);
+
   const app = Fastify({
     logger: {
       level: mergedEnv.LOG_LEVEL || "info",
+      ...(logStream ? { stream: logStream } : {}),
     },
   });
 

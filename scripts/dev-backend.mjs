@@ -17,7 +17,9 @@
 // here must also be in src/services/session-env.ts's SERVER_ENV_KEYS, and
 // test/scripts/dev-backend.test.ts fails if the list and
 // test/helpers/session-runtime-env.ts's (plus MULLION_SOCKET_PATH) differ in
-// either direction (precedent: scripts/git-env.mjs).
+// either direction (precedent: scripts/git-env.mjs). MULLION_LOG_FILE is listed
+// although a session never injects it: it is a service-launcher variable that a
+// nested server would inherit, giving two writers on one rotated log.
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -32,6 +34,7 @@ export const SESSION_INJECTED_ENV_KEYS = [
   "MULLION_FORWARDER_PATH",
   "MULLION_FORWARDER_NODE",
   "MULLION_WORKTREES_IN_DOT_WT",
+  "MULLION_LOG_FILE",
   "MULLION_OPENCODE_INSTRUCTIONS",
   "OPENCODE_CONFIG_CONTENT",
 ];

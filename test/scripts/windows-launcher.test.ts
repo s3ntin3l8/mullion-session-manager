@@ -12,11 +12,9 @@ import { fileURLToPath } from "node:url";
 import {
   HEALTHY_UPTIME_MS,
   describeExit,
-  LOG_MAX_BYTES,
   RESTART_BASE_MS,
   RESTART_MAX_MS,
   STDIO_DRAIN_MS,
-  RotatingLog,
   main,
   nextRestartDelay,
   parseEnvFile,
@@ -113,70 +111,6 @@ describe("nextRestartDelay", () => {
   it("resets to the base once the server stayed up long enough to be healthy", () => {
     expect(nextRestartDelay(RESTART_MAX_MS, HEALTHY_UPTIME_MS)).toBe(RESTART_BASE_MS);
     expect(nextRestartDelay(RESTART_MAX_MS, HEALTHY_UPTIME_MS - 1)).toBe(RESTART_MAX_MS);
-  });
-});
-
-describe("RotatingLog", () => {
-  it("appends, and carries on from a file that already has content", () => {
-    const file = path.join(tmpDir(), "logs", "mullion.log");
-    const first = new RotatingLog(file, 1000);
-    first.write("one\n");
-    first.close();
-    const second = new RotatingLog(file, 1000);
-    second.write("two\n");
-    second.close();
-    expect(fs.readFileSync(file, "utf8")).toBe("one\ntwo\n");
-  });
-
-  it("rotates to <file>.1 when a write would pass the limit, keeping one generation", () => {
-    const file = path.join(tmpDir(), "mullion.log");
-    const log = new RotatingLog(file, 10);
-    log.write("aaaaaaaa\n"); // 9 bytes
-    log.write("bbbbbbbb\n"); // would be 18 > 10 → rotate first
-    log.write("cccccccc\n"); // rotates again, replacing .1
-    log.close();
-    expect(fs.readFileSync(`${file}.1`, "utf8")).toBe("bbbbbbbb\n");
-    expect(fs.readFileSync(file, "utf8")).toBe("cccccccc\n");
-  });
-
-  it("never rotates an empty file for one oversized write", () => {
-    const file = path.join(tmpDir(), "mullion.log");
-    const log = new RotatingLog(file, 4);
-    log.write("a line longer than the limit\n");
-    log.close();
-    expect(fs.existsSync(`${file}.1`)).toBe(false);
-    expect(fs.readFileSync(file, "utf8")).toBe("a line longer than the limit\n");
-  });
-
-  it("never throws: a log that cannot be written loses the line, not the supervisor", () => {
-    const file = path.join(tmpDir(), "mullion.log");
-    const log = new RotatingLog(file, 1000);
-    log.write("before\n");
-    log.close();
-    // fd closed under it: the old code threw EBADF here, inside a stream handler.
-    expect(() => log.write("after close\n")).not.toThrow();
-    // ...and a later write recovers by reopening.
-    log.write("recovered\n");
-    log.close();
-    expect(fs.readFileSync(file, "utf8")).toContain("recovered");
-  });
-
-  it("keeps appending, and does not rotate on every write, when the old generation cannot be replaced", () => {
-    const file = path.join(tmpDir(), "mullion.log");
-    // A non-empty directory at <file>.1 makes the rename fail.
-    fs.mkdirSync(`${file}.1`);
-    fs.writeFileSync(path.join(`${file}.1`, "occupied"), "x");
-    const log = new RotatingLog(file, 25);
-    const lines = ["aaaaaaaa\n", "bbbbbbbb\n", "cccccccc\n", "dddddddd\n", "eeeeeeee\n"];
-    for (const line of lines) log.write(line);
-    log.close();
-    // Nothing lost, nothing thrown, and the occupant is untouched.
-    expect(fs.readFileSync(file, "utf8")).toBe(lines.join(""));
-    expect(fs.readFileSync(path.join(`${file}.1`, "occupied"), "utf8")).toBe("x");
-  });
-
-  it("defaults to a 10 MiB limit", () => {
-    expect(LOG_MAX_BYTES).toBe(10 * 1024 * 1024);
   });
 });
 
