@@ -36,7 +36,8 @@ describe("WdaRunner", () => {
     statusAnswers = true;
     proc = new FakeProc();
     spawner.mockClear();
-    connect.mockClear();
+    connect.mockReset();
+    connect.mockImplementation(async () => net.connect(stubPort, "127.0.0.1"));
     stub = http.createServer((req, res) => {
       if (req.url === "/status" && statusAnswers) {
         res.setHeader("content-type", "application/json");
@@ -88,10 +89,10 @@ describe("WdaRunner", () => {
   it("ignores the late exit of a previous run after a restart", async () => {
     const first = new FakeProc();
     first.kill = vi.fn(() => {
-      setTimeout(() => first.emit("exit", null, "SIGTERM"), 30);
+      setTimeout(() => first.emit("exit", null, "SIGTERM"), 120);
     });
     proc = first;
-    const r = runner();
+    const r = runner({ stopGraceMs: 20 });
     const onExit = vi.fn();
     r.onExit(onExit);
     await r.start("U");
@@ -99,7 +100,7 @@ describe("WdaRunner", () => {
     const second = new FakeProc();
     proc = second;
     const url = await r.start("U");
-    await new Promise((res) => setTimeout(res, 60));
+    await new Promise((res) => setTimeout(res, 200));
     expect(onExit).not.toHaveBeenCalled();
     expect(second.kill).not.toHaveBeenCalled();
     expect(r.baseUrl).toBe(url);
@@ -123,7 +124,6 @@ describe("WdaRunner", () => {
     connect.mockRejectedValue(new Error("usbmuxd has no USB device matching udid U"));
     const err = (await r.start("U").catch((e: unknown) => e)) as DeviceActionError;
     expect(err.message).toMatch(/last tunnel error: usbmuxd has no USB device/);
-    connect.mockImplementation(async () => net.connect(stubPort, "127.0.0.1"));
   });
 
   it("reports an unexpected xcodebuild exit to onExit listeners", async () => {
