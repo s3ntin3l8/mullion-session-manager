@@ -160,6 +160,19 @@ describe("pushFinishedRebases", () => {
     expect(getTask(app, task.id).mergeError).toContain("failed again");
   });
 
+  it("waits for a new turn after the prompt: the same workFinishedAt does not re-push", async () => {
+    const { app, task } = await setup("p-rp-sameturn");
+    m.push.mockResolvedValue({ ok: false, reason: "push-failed", detail: "stale info" });
+    const stamp = Date.now() - 1000;
+    mockSessionInfo(app, { lastTurnEndedAt: stamp, workFinishedAt: stamp });
+    await pushFinishedRebases(app);
+    expect(m.push).toHaveBeenCalledTimes(1);
+    expect(m.prompt).toHaveBeenCalledTimes(1);
+    await pushFinishedRebases(app);
+    expect(m.push).toHaveBeenCalledTimes(1);
+    expect(getTask(app, task.id).mergeError ?? "").not.toContain("failed again");
+  });
+
   it("only records mergeError for workflow-approval-required", async () => {
     const { app, task } = await setup("p-rp-workflow");
     m.push.mockResolvedValue({

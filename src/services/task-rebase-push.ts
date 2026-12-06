@@ -30,6 +30,8 @@ interface AttemptState {
   settled: boolean;
   /** When the worker was handed a failed push; at most one prompt per attempt. */
   promptedAt: number | null;
+  /** The worker's `workFinishedAt` (host clock) when it was prompted; a retry needs a strictly later one. */
+  finishedAtPrompt: number | null;
   /** Earliest next push attempt after an outcome that is neither settled nor prompted. */
   retryAfter: number;
 }
@@ -100,7 +102,13 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
   if (startedAt === null || task.sessionId === null || task.rebaseSpawnHeadSha === null) return;
   let state = attempts.get(task.id);
   if (state === undefined || state.startedAt !== startedAt.getTime()) {
-    state = { startedAt: startedAt.getTime(), settled: false, promptedAt: null, retryAfter: 0 };
+    state = {
+      startedAt: startedAt.getTime(),
+      settled: false,
+      promptedAt: null,
+      finishedAtPrompt: null,
+      retryAfter: 0,
+    };
     attempts.set(task.id, state);
   }
   if (state.settled) return;
@@ -125,11 +133,14 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
       idleMs,
     )
   )[String(session.id)];
-  // The worker's work must have finished since the rebase began (and, after a
-  // prompt, since that prompt): the same comparison as turnFinishedSinceClaim.
-  // Both bounds tolerate the same clock skew (a remote host stamps its own).
-  const floor = Math.max(startedAt.getTime(), state.promptedAt ?? 0) - CLOCK_SKEW_TOLERANCE_MS;
-  if (!info || info.workFinishedAt === null || info.workFinishedAt < floor) return;
+  // The worker's work must have finished since the rebase began (the same
+  // comparison as turnFinishedSinceClaim, tolerating clock skew: a remote host
+  // stamps its own). After a prompt, a new turn is a strictly later host stamp,
+  // compared host to host so skew in either direction cannot admit the old turn.
+  if (!info || info.workFinishedAt === null) return;
+  if (state.promptedAt !== null) {
+    if (state.finishedAtPrompt !== null && info.workFinishedAt <= state.finishedAtPrompt) return;
+  } else if (info.workFinishedAt < startedAt.getTime() - CLOCK_SKEW_TOLERANCE_MS) return;
 
   // The worker (or an earlier tick) already pushed this head.
   if ((await readPrHeadSha(app, task, project)) === tip.headSha) {
@@ -169,8 +180,10 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
     buildPushFailedPrompt(outcome.detail),
     "task rebase push",
   );
-  if (typed === "typed") state.promptedAt = Date.now();
-  else recordMergeError(app, task.id, `Auto-rebase push failed${detail}`);
+  if (typed === "typed") {
+    state.promptedAt = Date.now();
+    state.finishedAtPrompt = info.workFinishedAt;
+  } else recordMergeError(app, task.id, `Auto-rebase push failed${detail}`);
 }
 
 /**
