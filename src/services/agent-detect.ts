@@ -170,9 +170,11 @@ export async function detectAgents(
   const probed = await runLoginShellDetailed(PATH_PROBE_SCRIPT);
   const paths = parseAgentPaths(probed.stdout ?? "");
   const versions = new Map<string, string | null>();
-  const resolvedAgents = KNOWN_AGENTS.filter((bin) => paths.has(bin)).values();
+  const resolvedAgents = KNOWN_AGENTS.filter((bin) => paths.has(bin));
+  let nextAgent = 0;
   const probeVersions = async () => {
-    for (const bin of resolvedAgents) {
+    while (nextAgent < resolvedAgents.length) {
+      const bin = resolvedAgents[nextAgent++];
       versions.set(bin, await probeVersion(bin));
     }
   };

@@ -38,9 +38,9 @@ async function start() {
   try {
     const address = await listenWithAgentFallback(app);
     app.log.info(`Server listening at ${address}`);
-    // Warm the launcher/agent probe cache (login-shell `command -v` per
-    // binary) so the first palette open doesn't pay for it. Fire-and-forget:
-    // it must never delay or fail boot.
+    // Warm the launcher/agent probe cache (one batched login-shell path
+    // lookup followed by version probes) before the first palette open.
+    // The background refresh must never delay or fail boot.
     getCachedAgents()
       .then((agents) => app.log.debug({ agents: agents.length }, "warmed agent probe cache"))
       .catch(() => {});

@@ -167,7 +167,7 @@ export function createInternalChildProcessHarness() {
           return ee as unknown as ChildProcess.ChildProcess;
         }
 
-        // agent-detect probe(): `$SHELL -lc "command -v <bin>"` waits on 'close' only.
+        // The batched agent path probe waits for the login shell's 'close' event.
         ee.stdout = new EventEmitter();
         setImmediate(() => ee.emit("close", 0));
         return ee as unknown as ChildProcess.ChildProcess;

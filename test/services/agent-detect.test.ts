@@ -198,6 +198,10 @@ describe("detectAgents", () => {
     const results = await detectAgents();
     const kinds = new Set(results.map((r) => r.kind));
     expect(spawn).toHaveBeenCalledTimes(1);
+    const script = vi.mocked(spawn).mock.calls[0][1]?.at(-1);
+    for (const bin of ["bash", "zsh", ...KNOWN_AGENTS]) {
+      expect(script).toContain(`printf '%s=' ${bin}; command -v ${bin} || printf '\\n'`);
+    }
     expect(kinds).toEqual(new Set(["shell", "agent"]));
     expect(results.every((r) => r.available === false)).toBe(true);
   });
@@ -584,6 +588,31 @@ describe("getCachedAgents", () => {
       await vi.advanceTimersByTimeAsync(6_000);
       await getCachedAgents();
       await vi.waitFor(() => expect(spawnMock).toHaveBeenCalled());
+    } finally {
+      vi.useRealTimers();
+      hangPathProbe = false;
+    }
+  });
+
+  it("keeps the full TTL when only shell entries record a probe failure", async () => {
+    clearAgentsCacheForTests();
+    available = Object.fromEntries(KNOWN_AGENTS.map((bin) => [bin, `/bin/${bin}`]));
+    await getCachedAgents();
+    vi.useFakeTimers();
+    hangPathProbe = true;
+    try {
+      const pending = getCachedAgents(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const refreshed = await pending;
+      expect(refreshed.find((r) => r.id === "shell:zsh")?.probeError).toBe("timeout");
+      expect(
+        refreshed.filter((r) => r.kind === "agent" && r.available && !r.probeError),
+      ).toHaveLength(KNOWN_AGENTS.length);
+      vi.mocked(spawn).mockClear();
+
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(await getCachedAgents()).toBe(refreshed);
+      expect(spawn).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
       hangPathProbe = false;

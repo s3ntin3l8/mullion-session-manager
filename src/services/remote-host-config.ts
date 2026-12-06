@@ -18,16 +18,12 @@ import type { ComposeService } from "./docker-service-detect.js";
 // agent bundle. It absorbs the former remote-host-dock.ts (#3426) and
 // remote-host-docker.ts (#3427) request builders.
 
-// Issue #3524 — the agent-list call's own budget. On a cold cache the agent's
-// `/internal/agents` first waits on the interactive-PATH resolve
-// (user-shell-env.ts: 10 s by default, plus its 2 s kill escalation) and then
-// on the login-shell probes (login-shell.ts: 5 s each, run in parallel).
-// Issue #3812 added a second, sequential 5 s probe per binary (its version),
-// so the budget has to cover both. The 5 s request default would time the
-// primary out of exactly the read that recovers a slow rc. An agent configured
-// with a longer SESSION_ENV_RESOLVE_TIMEOUT_MS can still outlast this; the read
-// then keeps its previous answer and the next one hits the warm cache.
-export const AGENTS_REQUEST_TIMEOUT_MS = 25_000;
+// A cold /internal/agents read waits up to 12 s for the default interactive
+// PATH resolve (including kill escalation), 5 s for the batched path probe,
+// and 20 s for seven version probes in four waves of at most two at a time.
+// Leave headroom above those 37 s. A longer SESSION_ENV_RESOLVE_TIMEOUT_MS
+// can still outlast the request, in which case the primary retains its answer.
+export const AGENTS_REQUEST_TIMEOUT_MS = 40_000;
 
 // Issue #1951 follow-up — the agent validates every root with a few stat/realpath
 // calls on its own disk; a network share or a sleeping disk makes that slower
