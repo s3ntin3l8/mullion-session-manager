@@ -89,6 +89,7 @@ import {
   buildModelFlag,
   resolveHooksDir,
   resolveMcpServerPath,
+  parseLastDottedVersion,
 } from "./shared.js";
 import { runLoginShell } from "../login-shell.js";
 
@@ -194,7 +195,7 @@ let mcodeVersionOverride: string | null | undefined;
  * unknown rather than guessed at.
  */
 export function parseMcodeVersion(output: string): string | null {
-  return [...output.matchAll(/(\d+)\.(\d+)\.(\d+)/g)].at(-1)?.[0] ?? null;
+  return parseLastDottedVersion(output);
 }
 
 /** Splits a dotted version into its numeric parts. */
@@ -994,6 +995,10 @@ export const mcodeAdapter = {
   matches(command: string): boolean {
     return matchesMcodeCommand(command);
   },
+
+  // `mcode --version` prints the bare version; its parser is shared with the
+  // adapter's own minimum-version warning.
+  versionProbe: { args: "--version", parse: parseMcodeVersion },
 
   emits: MCODE_EMITS,
 

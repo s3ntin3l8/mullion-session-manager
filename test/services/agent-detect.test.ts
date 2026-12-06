@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import type { Mock } from "vitest";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
@@ -42,10 +42,16 @@ let available: Record<string, string>;
 let hangBins: Set<string> = new Set();
 // Bins whose shell fails to spawn at all ('error' event, no pid).
 let errorBins: Set<string> = new Set();
+// Bins whose `--version` probe hangs forever (issue #3812), while their
+// `command -v` probe still succeeds — the version probe must be bounded too.
+let hangVersionBins: Set<string> = new Set();
+const hungVersionChildren = new Map<string, FakeChild>();
 const hungChildren = new Map<string, FakeChild>();
 let lastSpawnOpts: { stdio?: unknown } | undefined;
 // What `opencode --version` prints (issue #1593); null = the probe prints nothing.
 let opencodeVersionOutput: string | null = null;
+// What each other CLI's version probe prints (issue #3812); unset = nothing.
+let versionOutputs: Record<string, string | null> = {};
 
 // resolveUserShellEnv() would spawn a real interactive shell through the same
 // faked child_process — covered by user-shell-env.test.ts, kept out of here.
@@ -85,9 +91,16 @@ vi.mock("node:child_process", async (importOriginal) => {
       const child = makeFakeChild();
       lastSpawnOpts = opts;
       const script = args[args.length - 1] ?? "";
-      if (script === "opencode --version") {
+      const versionMatch = /^(\S+) --version$/.exec(script);
+      if (versionMatch) {
+        const bin = versionMatch[1];
+        if (hangVersionBins.has(bin)) {
+          hungVersionChildren.set(bin, child);
+          return child;
+        }
+        const output = bin === "opencode" ? opencodeVersionOutput : (versionOutputs[bin] ?? null);
         setImmediate(() => {
-          if (opencodeVersionOutput) child.stdout.emit("data", Buffer.from(opencodeVersionOutput));
+          if (output) child.stdout.emit("data", Buffer.from(output));
           child.emit("close", 0);
         });
         return child;
@@ -128,8 +141,12 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const { detectAgents, getCachedAgents, clearAgentsCacheForTests } =
+const { detectAgents, getCachedAgents, clearAgentsCacheForTests, KNOWN_AGENTS } =
   await import("../../src/services/agent-detect.js");
+
+beforeEach(() => {
+  versionOutputs = {};
+});
 
 describe("detectAgents", () => {
   it("marks probed binaries available/unavailable based on command -v output", async () => {
@@ -233,11 +250,113 @@ describe("opencode version detection (issue #1593)", () => {
     expect(agent.available).toBe(false);
     expect(agent.version).toBeUndefined();
   });
+});
 
-  it("never reports a version for other agents", async () => {
+describe("agent version detection (issue #3812)", () => {
+  it("records a version for every known CLI, through its own probe", async () => {
+    available = Object.fromEntries(KNOWN_AGENTS.map((bin) => [bin, `/usr/local/bin/${bin}`]));
+    opencodeVersionOutput = "opencode v2.4.4\n";
+    versionOutputs = {
+      claude: "2.1.331 (Claude Code)\n",
+      codex: "codex-cli 0.174.0\n",
+      gemini: "0.21.0\n",
+      agy: "1.5.25\n",
+      pi: "1.6.0\n",
+      mcode: "0.7.6\n",
+    };
+    const results = await detectAgents();
+    const versions = Object.fromEntries(
+      results.filter((r) => r.kind === "agent").map((r) => [r.command, r.version]),
+    );
+    expect(versions).toEqual({
+      claude: "2.1.331",
+      codex: "0.174.0",
+      opencode: "2.4.4",
+      gemini: "0.21.0",
+      agy: "1.5.25",
+      pi: "1.6.0",
+      mcode: "0.7.6",
+    });
+    // Every version probe is the CLI's own pure `--version` query — never a
+    // server start or a session.
+    const spawnMock = vi.mocked((await import("node:child_process")).spawn);
+    const probes = spawnMock.mock.calls
+      .map((call) => String(call[1]?.at(-1)))
+      .filter((script) => script.endsWith(" --version"))
+      .sort();
+    expect(probes).toEqual(KNOWN_AGENTS.map((bin) => `${bin} --version`).sort());
+  });
+
+  it("does not version-probe the shell rows", async () => {
+    available = { bash: "/bin/bash", zsh: "/usr/bin/zsh" };
+    versionOutputs = { bash: "5.1.8\n", zsh: "5.8.0\n" };
+    const results = await detectAgents();
+    const spawnMock = vi.mocked((await import("node:child_process")).spawn);
+    const shellProbes = spawnMock.mock.calls
+      .map((call) => String(call[1]?.at(-1)))
+      .filter((script) => /^(bash|zsh) --version$/.test(script));
+    expect(shellProbes).toEqual([]);
+    expect(results.filter((r) => r.kind === "shell").map((r) => r.version)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("takes the last triple, so login-shell profile noise cannot win", async () => {
     available = { claude: "/usr/local/bin/claude" };
+    versionOutputs = { claude: "nvm v0.39.7\ndirenv 2.32.1\n2.1.331 (Claude Code)\n" };
+    const results = await detectAgents();
+    expect(results.find((r) => r.id === "agent:claude")?.version).toBe("2.1.331");
+  });
+
+  it("omits an unparseable version (unknown), and never warns about it", async () => {
+    available = { codex: "/usr/local/bin/codex" };
+    versionOutputs = { codex: "dev build\n" };
+    const results = await detectAgents();
+    const codex = results.find((r) => r.id === "agent:codex");
+    expect(codex?.available).toBe(true);
+    expect(codex?.version).toBeUndefined();
+    expect(codex?.versionWarning).toBeUndefined();
+  });
+
+  it(
+    "bounds a hung version probe by the same timeout, without failing detection",
+    { timeout: 15_000 },
+    async () => {
+      available = { claude: "/usr/local/bin/claude" };
+      hangVersionBins = new Set(["claude"]);
+      hungVersionChildren.clear();
+      try {
+        // The login-shell timeout is 5 s; the probe must settle on its own.
+        const results = await detectAgents();
+        const claude = results.find((r) => r.id === "agent:claude");
+        expect(claude?.available).toBe(true);
+        expect(claude?.version).toBeUndefined();
+
+        const hung = hungVersionChildren.get("claude")!;
+        expect(hung).toBeDefined();
+        expect(hung.killSpy).toHaveBeenCalledTimes(1);
+        expect(hung.killSpy).not.toHaveBeenCalledWith("SIGKILL");
+        // Escalates like the path probe if the CLI ignores SIGTERM.
+        await new Promise((resolve) => setTimeout(resolve, 2_100));
+        expect(hung.killSpy).toHaveBeenLastCalledWith("SIGKILL");
+      } finally {
+        hangVersionBins = new Set();
+        hungVersionChildren.clear();
+      }
+    },
+  );
+
+  it("does not probe the version of a CLI that is not installed", async () => {
+    available = {};
+    versionOutputs = { claude: "2.1.331" };
+    const spawnMock = vi.mocked((await import("node:child_process")).spawn);
+    spawnMock.mockClear();
     const results = await detectAgents();
     expect(results.find((r) => r.id === "agent:claude")?.version).toBeUndefined();
+    expect(spawnMock.mock.calls.some((c) => String(c[1]?.at(-1)) === "claude --version")).toBe(
+      false,
+    );
   });
 });
 

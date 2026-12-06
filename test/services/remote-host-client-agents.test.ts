@@ -40,7 +40,10 @@ describe("RemoteHostClient config.agents budget (#3524)", () => {
       undefined,
       AGENTS_REQUEST_TIMEOUT_MS,
     );
-    // resolve + 2 s kill escalation + the 5 s login-shell probe, with headroom.
-    expect(AGENTS_REQUEST_TIMEOUT_MS).toBeGreaterThan(DEFAULT_RESOLVE_TIMEOUT_MS + 2_000 + 5_000);
+    // resolve + 2 s kill escalation + two sequential 5 s login-shell probes
+    // (the path probe and the version probe, issue #3812), with headroom.
+    expect(AGENTS_REQUEST_TIMEOUT_MS).toBeGreaterThan(
+      DEFAULT_RESOLVE_TIMEOUT_MS + 2_000 + 5_000 + 5_000,
+    );
   });
 });

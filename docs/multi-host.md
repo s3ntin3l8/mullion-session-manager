@@ -532,13 +532,23 @@ host it runs on. The primary reads each remote host's installed CLIs and Mullion
 version when the host comes online and again every `HOST_AGENTS_TTL_SECONDS`
 (its own list is read on demand, so the very first launch on the primary can
 read `agent list unknown`)
-(`agents` and `mullionVersion` in `GET /api/hosts`). A host **known** to lack
+(`agents`, `agentVersions` and `mullionVersion` in `GET /api/hosts`). A host
+**known** to lack
 the launch command's CLI is excluded with `no <cli> CLI on this host`; the
 preview takes the command as `?command=`. Task Master requires both the
 worker's and the reviewer's CLI on the host. A host whose list is **unknown**
 (an agent too old to answer, or not read yet) is never excluded — the
 placement reason says `agent list unknown`. A chosen agent running an older
 Mullion than the primary is flagged `(agent vX, older than the primary)`.
+
+Each CLI's own version is carried beside the binary list: `agentVersions` in
+`GET /api/hosts` is keyed like `agents`, and is recorded by the same detection
+pass (`/internal/agents`) that finds the binary. Settings → Hosts shows it next
+to the host's Mullion version, and `agentVersionWarnings` flags a remote CLI
+whose version is older than the primary's copy of the same binary as an
+advisory tooltip on the host row. That warning never gates placement, and a
+missing or unparseable version is **unknown**, not older. The map is nullable,
+so a host (or a primary) that predates it still reads normally.
 
 **Host roles.** Each host has a role, set in **Settings → Hosts** or with
 `PATCH /api/hosts/:id` `{"role": "worker" | "burst"}`:

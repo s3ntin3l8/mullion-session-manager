@@ -8,13 +8,12 @@ import { getCodexHookTrust, type CodexHookTrust } from "./hook-adapters/codex-tr
 import type { HookMessageKind } from "./hook-protocol.js";
 import { claudeCodeAdapter } from "./hook-adapters/claude-code.js";
 import { codexAdapter } from "./hook-adapters/codex.js";
-import {
-  openCodeAdapter,
-  opencodeVersionWarning,
-  parseOpencodeVersion,
-} from "./hook-adapters/opencode.js";
+import { openCodeAdapter, opencodeVersionWarning } from "./hook-adapters/opencode.js";
 import { agyAdapter } from "./hook-adapters/agy.js";
 import { mcodeAdapter } from "./hook-adapters/mcode.js";
+import { getAdapterVersionProbe } from "./hook-adapters/index.js";
+import { parseLastDottedVersion } from "./hook-adapters/shared.js";
+import type { AgentVersionProbe } from "./hook-adapters/types.js";
 
 // Detects which shells and AI-CLI agents are actually usable on this host —
 // vision item #6 ("autodetect AI CLIs, similar to claude cloudcli"). Probes
@@ -47,8 +46,10 @@ export interface DetectedAgent {
    * per-machine (not per-session), so it belongs in this host-level probe
    * rather than a new route — see getCodexHookTrust(). */
   hookTrust?: CodexHookTrust;
-  /** The CLI's reported `x.y.z` — only probed for opencode (issue #1593),
-   * whose adapter targets v2 only. Omitted when unavailable or unparseable. */
+  /** The CLI's reported `x.y.z`, probed with its adapter's `versionProbe`
+   * (issue #3812; opencode's was the first, issue #1593). Omitted when the
+   * agent is unavailable, or when the output has no parseable version —
+   * unknown, never "older". */
   version?: string;
   /** Set (opencode only) when `version` is older than the adapter's minimum,
    * so the UI can say why a hosted session would fail to launch. */
@@ -62,6 +63,16 @@ export interface DetectedAgent {
    * states derived from PTY output, never a hook-confirmed one. */
   emits: readonly HookMessageKind[];
 }
+
+// A binary with no adapter (gemini, pi) still reports a version through the
+// same login-shell probe; only the invocation/parser is adapter-specific.
+// `--version` is a pure query for both (never a server start or a session):
+// `pi --version` prints its bare version (observed: `1.6.0`), and so does
+// gemini-cli's (observed: `0.38.2`).
+const DEFAULT_VERSION_PROBE: AgentVersionProbe = {
+  args: "--version",
+  parse: parseLastDottedVersion,
+};
 
 const KNOWN_SHELLS = ["bash", "zsh"];
 // Deliberately not exhaustive — a curated set of common AI-CLI launch
@@ -119,6 +130,16 @@ function probe(bin: string): Promise<{ path: string | null; failure: LoginShellF
   }));
 }
 
+/** Ask one resolved CLI for its version, in the same login shell and under the
+ * same 5 s deadline the path probe uses. `--version` is a pure query for every
+ * KNOWN_AGENTS binary — never a server start or a session. An empty or
+ * unparseable output is `null` (unknown), not an error. */
+async function probeVersion(bin: string): Promise<string | null> {
+  const spec = getAdapterVersionProbe(bin) ?? DEFAULT_VERSION_PROBE;
+  const output = await runLoginShell(`${bin} ${spec.args}`);
+  return output === null ? null : spec.parse(output);
+}
+
 /** True when the interactive-PATH resolve failed for a transient reason (not a
  * deliberate opt-out or an unsupported shell), so a probe's "not found" may
  * only mean the user's rc-file PATH entries are missing. */
@@ -159,14 +180,13 @@ export async function detectAgents(
         // failure says nothing about whether the CLI is installed.
         if (prior && (prior.available || prior.probeError)) return prior;
       }
-      // opencode's adapter is v2-only (issue #1593): record its version and,
-      // if too old, why a hosted session would fail. The `--version` flag is
-      // global (never starts a server).
-      const version =
-        bin === "opencode" && resolvedPath !== null
-          ? parseOpencodeVersion((await runLoginShell("opencode --version")) ?? "")
-          : null;
-      const versionWarning = opencodeVersionWarning(version);
+      // Record every available agent CLI's version (issue #3812) through its
+      // adapter's probe; opencode's is also checked against its v2 minimum
+      // (issue #1593), so the UI can say why a hosted session would fail.
+      // Agent-only: a shell row has no version consumer, and probing bash/zsh
+      // would double every detection batch's shell spawns for nothing.
+      const version = kind === "agent" && resolvedPath !== null ? await probeVersion(bin) : null;
+      const versionWarning = bin === "opencode" ? opencodeVersionWarning(version) : null;
       return {
         id: `${kind}:${bin}`,
         title: bin,

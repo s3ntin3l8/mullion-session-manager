@@ -10,6 +10,7 @@ import {
   SHELL_METACHARACTERS_RE,
   standardPromptFraming,
   mcpConfirmOn,
+  parseLastDottedVersion,
 } from "./shared.js";
 import { resolveMullionBundleDir, composeClaudeSessionBundle } from "./mullion-bundle.js";
 import { isBundleSyncedFor, removeBundleContentForCli } from "../bundle-sync.js";
@@ -600,6 +601,9 @@ export const claudeCodeAdapter: HookAgentAdapter = {
     const trimmed = command.trim();
     return CLAUDE_COMMAND_RE.test(trimmed) && !SHELL_METACHARACTERS_RE.test(trimmed);
   },
+  // `claude --version` prints `2.1.331 (Claude Code)`; the shared parser takes
+  // the last triple (a login-shell profile may print its own first).
+  versionProbe: { args: "--version", parse: parseLastDottedVersion },
   prepareLaunch,
   emits: CLAUDE_CODE_EMITS,
   // `null` (no clause) for a delegate outside the Task tool's four-alias enum:

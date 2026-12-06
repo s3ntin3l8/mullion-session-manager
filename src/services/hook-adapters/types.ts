@@ -297,6 +297,17 @@ export interface HookLaunchPlan {
   managedInstall?: () => Promise<void> | void;
 }
 
+/** How a CLI is asked for its version (issue #3812), for the host inventory's
+ * per-agent version map. `args` is appended after the binary and must be a
+ * pure version query — never a server start or a session. */
+export interface AgentVersionProbe {
+  /** The argv suffix after the binary, normally `--version`. */
+  args: string;
+  /** The `x.y.z` triple in the output, or null when there is none. A null
+   * leaves the version unknown; it must never be read as "older". */
+  parse(output: string): string | null;
+}
+
 export interface HookAgentAdapter {
   /** Short, stable identifier — also the `<agent>` argv the shared forwarder
    * receives (see src/hooks/forwarder.mjs), e.g. "claude-code". */
@@ -307,6 +318,12 @@ export interface HookAgentAdapter {
    * rewrite the command) no shell metacharacters anywhere in it, so a
    * transform never misattaches to the wrong part of a chained command. */
   matches(command: string): boolean;
+  /** How agent-detect asks this CLI for its version (issue #3812). Optional:
+   * a binary with no adapter (gemini, pi) gets the default `--version` probe
+   * with the shared dotted parser. Declare one here when the invocation or
+   * output shape differs, so the parser lives beside the adapter that knows
+   * the CLI. */
+  versionProbe?: AgentVersionProbe;
   /** Builds this launch's plan. Pure aside from what it returns — actually
    * writing settingsFiles/running managedInstall is the caller's job (see
    * applyHookAdapters in index.ts), so this stays easy to unit test. */

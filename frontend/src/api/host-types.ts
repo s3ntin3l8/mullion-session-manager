@@ -29,6 +29,14 @@ export interface HostSessionEnv {
   recoveredKeys: string[];
 }
 
+/** Issue #3812 — a remote CLI older than the primary's copy of the same one. */
+export interface HostAgentVersionSkew {
+  agent: string;
+  version: string;
+  primaryVersion: string;
+  message: string;
+}
+
 export interface Host {
   id: string;
   name: string;
@@ -88,6 +96,13 @@ export interface Host {
   // Issue #2240 — the agent CLIs (claude, codex, …) the host has, null while
   // unknown (an old agent, or not read yet), and the Mullion version it runs.
   agents?: string[] | null;
+  // Issue #3812 — the version each of those CLIs reported, null while unknown
+  // (an old agent, or not read yet). A missing bin's version is unknown, not
+  // older.
+  agentVersions?: Record<string, string> | null;
+  // Issue #3812 — CLIs whose version is older than the primary's. Advisory:
+  // placement never reads it, and absent from an older primary.
+  agentVersionWarnings?: HostAgentVersionSkew[];
   // Issue #2306 — "xcode" / "android-emulator"; null while unknown (an old agent).
   capabilities?: PlacementCapability[] | null;
   // Issue #3156 — the environment this host gives its sessions. Null = not

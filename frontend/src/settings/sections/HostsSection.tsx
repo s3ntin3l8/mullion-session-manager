@@ -86,6 +86,49 @@ function HostCapabilitiesLine({ host }: { host: Host }) {
 }
 
 /**
+ * Issue #3812 — the Mullion version and each agent CLI's version this host
+ * reported, next to one another. A CLI whose remote version is older than the
+ * primary's for the same binary is flagged amber, advisory only (placement
+ * never reads it); a missing/unparseable version reads "unknown", never older.
+ * Null (an older agent that reports neither field) renders nothing.
+ */
+function HostAgentVersionsLine({ host }: { host: Host }) {
+  const versions = host.agentVersions;
+  const skewByAgent = new Map((host.agentVersionWarnings ?? []).map((s) => [s.agent, s]));
+  const agents =
+    host.agents ?? (versions && Object.keys(versions).length > 0 ? Object.keys(versions) : null);
+  if (versions == null && !host.mullionVersion) return null;
+  return (
+    <span data-testid={`host-agent-versions-${host.id}`}>
+      {" · "}
+      {host.mullionVersion ? `Mullion ${host.mullionVersion}` : "Mullion version unknown"}
+      {agents?.map((agent) => {
+        const version = versions?.[agent];
+        const skew = skewByAgent.get(agent);
+        return (
+          <span key={agent}>
+            {" · "}
+            {skew ? (
+              <span style={{ color: "var(--y)" }} title={skew.message}>
+                {agent} {version} (older than this machine's {skew.primaryVersion})
+              </span>
+            ) : version ? (
+              <span>
+                {agent} {version}
+              </span>
+            ) : (
+              <span title="This host did not report a parseable version for this CLI. Unknown is not the same as older.">
+                {agent} version unknown
+              </span>
+            )}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/**
  * Issue #3156 — the environment a session on this host starts with: whether the
  * interactive-shell PATH recovery worked, the shell, and the PATH entries.
  * Collapsed by default; a fallback shows a warning chip naming the reason, and
@@ -549,6 +592,7 @@ export function HostsSection() {
             localHost ? (
               <>
                 local · <HostCapacityLine host={localHost} />
+                <HostAgentVersionsLine host={localHost} />
               </>
             ) : (
               "local"
@@ -664,6 +708,7 @@ export function HostsSection() {
                     <HostCapacityLine host={host} />
                     {" · "}
                     <HostCapabilitiesLine host={host} />
+                    <HostAgentVersionsLine host={host} />
                     <HostProtocolLine host={host} />
                     <HostSessionEnvDetail host={host} />
                     {(host.leakedBrowsers ?? 0) > 0 && (

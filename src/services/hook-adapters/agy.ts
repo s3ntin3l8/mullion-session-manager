@@ -8,6 +8,7 @@ import {
   buildModelFlag,
   standardPromptFraming,
   SHELL_METACHARACTERS_RE,
+  parseLastDottedVersion,
 } from "./shared.js";
 import { ensureForwarderShim, forwarderHookCommand } from "./forwarder-shim.js";
 import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js";
@@ -535,6 +536,8 @@ const AGY_EMITS = [
 export const agyAdapter: HookAgentAdapter = {
   name: "agy",
   matches: (command) => AGY_COMMAND_RE.test(command.trim()),
+  // `agy --version` prints the bare version (`1.5.25`).
+  versionProbe: { args: "--version", parse: parseLastDottedVersion },
   prepareLaunch,
   emits: AGY_EMITS,
   delegationHint: (delegateModel) =>

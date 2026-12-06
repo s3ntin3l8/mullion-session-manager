@@ -6,6 +6,7 @@ import {
   shellQuote,
   standardPromptFraming,
   mcpConfirmOn,
+  parseLastDottedVersion,
 } from "./shared.js";
 import {
   agentGuideSourceExists,
@@ -75,11 +76,11 @@ import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./typ
 export const OPENCODE_MIN_VERSION = "2.0.29";
 
 /** The `x.y.z` triple in `opencode --version` output (e.g. "opencode v2.0.29"
- * or "1.19.0"), or null if there isn't one. The LAST match wins: the probe
- * runs in a login shell, whose profile (nvm, direnv, motd…) can print its own
- * versions to stdout before opencode's line. */
+ * or "1.19.0"), or null if there isn't one. The last-triple-wins rule lives in
+ * `parseLastDottedVersion` (shared.ts), which every adapter's version probe
+ * uses, so the rule has one home rather than one copy per adapter. */
 export function parseOpencodeVersion(output: string): string | null {
-  return [...output.matchAll(/(\d+)\.(\d+)\.(\d+)/g)].at(-1)?.[0] ?? null;
+  return parseLastDottedVersion(output);
 }
 
 function versionTuple(version: string): [number, number, number] {
@@ -551,6 +552,9 @@ export const openCodeAdapter: HookAgentAdapter = {
   // opencodeStandaloneTransform), so — unlike an appended flag — it can't be
   // misattached to another part of a chained command.
   matches: (command) => OPENCODE_COMMAND_RE.test(command.trim()),
+  // `opencode --version` prints `opencode v2.4.4`; the existing parser keeps
+  // the minimum-version warning and the inventory reading on one function.
+  versionProbe: { args: "--version", parse: parseOpencodeVersion },
   prepareLaunch,
   emits: OPENCODE_EMITS,
   // Verified against the installed opencode v2.1.3 (the version this host's

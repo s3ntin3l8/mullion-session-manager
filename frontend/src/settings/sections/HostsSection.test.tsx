@@ -126,6 +126,74 @@ describe("HostsSection", () => {
     expect(screen.getByText("2 leaked browsers")).toBeInTheDocument();
   });
 
+  it("shows each host's Mullion and agent CLI versions, and flags one older than the primary's (issue #3812)", () => {
+    stubFetch({});
+    useDashboardStore.setState({
+      hosts: [
+        makeHost({
+          id: "h",
+          name: "mac",
+          health: "online",
+          agents: ["claude", "codex"],
+          agentVersions: { claude: "2.1.331", codex: "0.170.0" },
+          agentVersionWarnings: [
+            {
+              agent: "codex",
+              version: "0.170.0",
+              primaryVersion: "0.174.0",
+              message: "codex 0.170.0 on this host is older than the primary's 0.174.0",
+            },
+          ],
+          mullionVersion: "0.3.75",
+        }),
+      ],
+    });
+    render(<HostsSection />);
+    const line = screen.getByTestId("host-agent-versions-h");
+    expect(line).toHaveTextContent("Mullion 0.3.75");
+    expect(line).toHaveTextContent("claude 2.1.331");
+    const stale = screen.getByText(/codex 0\.170\.0 \(older than this machine's 0\.174\.0\)/);
+    expect(stale).toHaveAttribute("title", expect.stringMatching(/older than the primary's/));
+  });
+
+  it("reads a missing or unparseable agent version as unknown, never older (issue #3812)", () => {
+    stubFetch({});
+    useDashboardStore.setState({
+      hosts: [
+        makeHost({
+          id: "h",
+          name: "mac",
+          health: "online",
+          agents: ["claude", "codex"],
+          agentVersions: { claude: "2.1.331" },
+          agentVersionWarnings: [],
+          mullionVersion: "0.3.75",
+        }),
+      ],
+    });
+    render(<HostsSection />);
+    expect(screen.getByText("codex version unknown")).toBeInTheDocument();
+    expect(screen.queryByText(/older than this machine/)).toBeNull();
+  });
+
+  it("still renders a host that predates the agent-version field (issue #3812)", () => {
+    stubFetch({});
+    useDashboardStore.setState({
+      hosts: [
+        makeHost({
+          id: "h",
+          name: "old",
+          health: "online",
+          agents: ["claude"],
+          // No agentVersions/agentVersionWarnings/mullionVersion at all.
+        }),
+      ],
+    });
+    render(<HostsSection />);
+    expect(screen.getByText("old")).toBeInTheDocument();
+    expect(screen.queryByTestId("host-agent-versions-h")).toBeNull();
+  });
+
   // Issue #3573 / #3578 / #3619 — the row shows the same chip as the places
   // that name a host, so a host with no machine identity says "needs re-pair"
   // where the operator looks.
