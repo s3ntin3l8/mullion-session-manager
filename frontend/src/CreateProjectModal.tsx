@@ -34,6 +34,7 @@ import {
   normalizeHostPaths,
   sameHostPaths,
   slugifyProjectName,
+  fromName,
   trailingSegment,
 } from "./createProjectModalUtils.js";
 import { BrowseButton, FolderPicker } from "./FolderPicker.js";
@@ -514,6 +515,10 @@ export function CreateProjectModal({
 
   const confirm = async (opts?: { createDir?: boolean; allowDuplicate?: boolean }) => {
     if (submitting) return;
+    // A path the Display name generated ("<base>/<slug>": never hand-edited, and
+    // no longer the bare base) is created on add; a typed or picked path never is
+    // without the explicit "Create folder" confirmation.
+    const createDir = opts?.createDir || fromName(path, initialPath, isEdit || pathEdited, hostId);
     const trimmedPath = path.trim();
     if (!trimmedPath) {
       // Say why nothing was saved, rather than only moving focus (#2082).
@@ -681,7 +686,7 @@ export function CreateProjectModal({
             }
           : {}),
         ...(isEdit && preProvisionChanged ? { preProvision } : {}),
-        ...(opts?.createDir ? { createDir: true, gitInit } : {}),
+        ...(createDir ? { createDir: true, gitInit } : {}),
         ...(opts?.allowDuplicate ? { allowDuplicate: true } : {}),
       });
       // `gitInitialized: false` alone is ambiguous — it also means "never
@@ -691,7 +696,7 @@ export function CreateProjectModal({
       // ever runs when this request actually created the directory, so
       // `dirCreated && gitInitialized === false` is specifically "attempted
       // and failed".
-      if (opts?.createDir && gitInit && result?.dirCreated && result.gitInitialized === false) {
+      if (createDir && gitInit && result?.dirCreated && result.gitInitialized === false) {
         setSubmitting(false);
         setGitInitFailed(true);
         return;
