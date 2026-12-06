@@ -86,13 +86,14 @@ describe("ensureInstallJson", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("fails softly when current is not a symlink (no release to name)", async () => {
+  it("skips quietly when current is a real directory (no release to name)", async () => {
     fs.rmSync(path.join(home, "current"));
     fs.mkdirSync(path.join(home, "current"));
     await expect(ensureInstallJson({ home, role: "agent", log, platform: "linux" })).resolves.toBe(
-      "failed",
+      "skipped",
     );
     expect(fs.existsSync(file())).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it.skipIf(process.getuid?.() === 0)(
@@ -119,6 +120,13 @@ describe("buildApp startup", () => {
     const app = await boot({ MULLION_ROLE: "agent", MULLION_HOME: home });
     await app.close();
     if (process.platform === "darwin" || process.platform === "linux") expectRepaired();
+  });
+
+  it("boots with a malformed install.json and leaves it untouched", async () => {
+    fs.writeFileSync(file(), "{ not json");
+    const app = await boot({ MULLION_ROLE: "agent", MULLION_HOME: home });
+    await app.close();
+    expect(fs.readFileSync(file(), "utf8")).toBe("{ not json");
   });
 
   it("writes nothing when MULLION_HOME is unset", async () => {

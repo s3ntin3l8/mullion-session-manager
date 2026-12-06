@@ -1,3 +1,4 @@
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { defaultServiceName, type InstallJson } from "./layout.js";
@@ -18,7 +19,6 @@ export interface EnsureInstallJsonOptions {
   role: string;
   log: InstallJsonLog;
   platform?: NodeJS.Platform;
-  nodePath?: string;
 }
 
 export type EnsureInstallJsonResult = "written" | "exists" | "skipped" | "failed";
@@ -64,11 +64,18 @@ export async function ensureInstallJson(
       return "exists";
     }
 
-    // Only a symlink names a release; without one there is no version to record.
-    const target = await fs.readlink(currentLink);
+    // Only a symlink names a release; a real `current` directory has no version
+    // to record, so there is nothing to repair (and nothing to warn about).
+    let target: string;
+    try {
+      target = await fs.readlink(currentLink);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EINVAL") return "skipped";
+      throw err;
+    }
     const version = path.basename(target.replace(/[\\/]+$/, ""));
     const role = opts.role === "agent" ? "agent" : "primary";
-    const node = opts.nodePath ?? process.execPath;
+    const node = process.execPath;
     const info: InstallJson = {
       role,
       home,
@@ -86,7 +93,15 @@ export async function ensureInstallJson(
       await fs.chmod(tmp, 0o644);
       // link() fails with EEXIST instead of replacing: if self-update.sh wrote
       // install.json since the check above, theirs wins.
-      await fs.link(tmp, file);
+      try {
+        await fs.link(tmp, file);
+      } catch (err) {
+        // No hard links here (exFAT, CIFS, some FUSE): COPYFILE_EXCL still
+        // refuses to clobber an existing file.
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP") throw err;
+        await fs.copyFile(tmp, file, fsConstants.COPYFILE_EXCL);
+      }
     } finally {
       await fs.rm(tmp, { force: true });
     }
