@@ -41,9 +41,11 @@ export function parseHostCwds(raw: string | null | undefined): Record<string, st
  * an empty map serializes to null — "this project lives on its own host and
  * nowhere else", which is what an absent map means.
  */
-export function serializeHostCwds(map: Record<string, string> | null | undefined): string | null {
+export function serializeHostCwds(
+  map: Record<string, string> | ReadonlyMap<string, string> | null | undefined,
+): string | null {
   if (map === null || map === undefined) return null;
-  const entries = Object.entries(map).filter(
+  const entries = (map instanceof Map ? [...map.entries()] : Object.entries(map)).filter(
     ([, cwd]) => typeof cwd === "string" && cwd.trim() !== "",
   );
   if (entries.length === 0) return null;

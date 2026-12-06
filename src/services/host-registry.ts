@@ -537,7 +537,7 @@ function relocateHostMappings(tx: HostTx, fromId: string, toId: string | null): 
           nextMap.delete(toId);
         }
       } else if (hasMapping && ownerAfter !== toId) {
-        nextMap.set(toId, map[fromId]);
+        nextMap.set(toId, Object.entries(map).find(([h]) => h === fromId)?.[1] as string);
       }
     }
     const swap = (list: string[]): string[] => {
@@ -552,7 +552,7 @@ function relocateHostMappings(tx: HostTx, fromId: string, toId: string | null): 
     }
     tx.update(projects)
       .set({
-        hostCwds: serializeHostCwds(Object.fromEntries(nextMap)),
+        hostCwds: serializeHostCwds(nextMap),
         hostCwdsMeta: serializeHostCwdsMeta({
           auto: swap(meta.auto),
           declined,
