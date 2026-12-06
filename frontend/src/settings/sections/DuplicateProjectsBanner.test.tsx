@@ -184,6 +184,43 @@ describe("DuplicateProjectsBanner", () => {
     expect(api.getProjectDuplicates).toHaveBeenLastCalledWith({ refresh: true });
   });
 
+  it("keeps Check disabled until the newest overlapping load settles", async () => {
+    const remainingGroup = { ...group, duplicates: [{ ...group.duplicates[0], id: 31 }] };
+    let finishConfirmRead!: () => void;
+    let finishCheck!: () => void;
+    let finishMergeRead!: () => void;
+    let finishMerge!: () => void;
+    vi.mocked(api.getProjectDuplicates)
+      .mockResolvedValueOnce({ groups: [group] })
+      .mockReturnValueOnce(
+        new Promise((resolve) => (finishConfirmRead = () => resolve({ groups: [] }))),
+      )
+      .mockReturnValueOnce(new Promise((resolve) => (finishCheck = () => resolve({ groups: [] }))))
+      .mockReturnValueOnce(
+        new Promise((resolve) => (finishMergeRead = () => resolve({ groups: [remainingGroup] }))),
+      );
+    vi.mocked(api.mergeProject).mockReturnValueOnce(
+      new Promise((resolve) => (finishMerge = () => resolve({ survivor: {} as never, counts }))),
+    );
+
+    const user = open();
+    await user.click(await screen.findByRole("button", { name: "Merge into #19 (this machine)" }));
+    await user.click(screen.getByRole("button", { name: "Merge" }));
+    // The confirm's read reveals Check while the merge request is still in flight.
+    await act(async () => finishConfirmRead());
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    await act(async () => finishMerge());
+    expect(api.getProjectDuplicates).toHaveBeenCalledTimes(4);
+
+    await act(async () => finishCheck());
+    expect(screen.getByRole("button", { name: "Check" })).toBeDisabled();
+    expect(screen.queryByText("No duplicates found")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("duplicate-projects")).not.toBeInTheDocument();
+
+    await act(async () => finishMergeRead());
+    expect(screen.getByText("#31 · macbook · /m → #19 · this machine · /a")).toBeInTheDocument();
+  });
+
   it("says so when there are none", async () => {
     vi.mocked(api.getProjectDuplicates).mockResolvedValue({ groups: [] });
     await check();
