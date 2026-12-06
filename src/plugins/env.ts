@@ -744,6 +744,13 @@ export const schema = {
       type: "string",
       default: "",
     },
+    // Path to the operator-built WebDriverAgent .xctestrun used to drive a
+    // physical iPhone (`xcodebuild test-without-building -xctestrun <path>`).
+    // Empty means "not configured". Mullion never builds or signs WDA.
+    DEVICE_IOS_WDA_XCTESTRUN: {
+      type: "string",
+      default: "",
+    },
     // Absolute path to the `idb_companion` binary. Empty means "not configured"
     // (no PATH fallback), same posture as DEVICE_EMULATOR_PATH.
     DEVICE_IDB_COMPANION_PATH: {
@@ -1167,6 +1174,7 @@ declare module "fastify" {
       DEVICE_EMULATOR_PATH: string;
       DEVICE_IOS_ENABLED: boolean;
       DEVICE_IOS_PYMOBILEDEVICE3_PATH: string;
+      DEVICE_IOS_WDA_XCTESTRUN: string;
       DEVICE_IDB_COMPANION_PATH: string;
       DEVICE_SCRCPY_SERVER_PATH: string;
       DEVICE_VIDEO_MAX_SIZE: number;
