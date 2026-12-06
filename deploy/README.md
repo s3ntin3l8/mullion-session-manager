@@ -394,7 +394,7 @@ See [`docs/ssh-agent.md`](../docs/ssh-agent.md) for the feature itself; this
 section covers only what a Traefik + forwardAuth (Authentik/Authelia/etc.)
 deployment needs on top.
 
-**The problem.** Mullion Helper's bundled bridge worker has no browser cookie
+**The problem.** The Mullion desktop app's bundled bridge worker has no browser cookie
 jar and runs no OIDC flow. It authenticates by presenting its own
 credential directly in the first handshake frame of the
 `/ws/agent-bridge` connection, or in the body of its periodic
@@ -666,20 +666,20 @@ There are two ways to bring a machine up as an agent of an existing primary.
 Both start from Settings → Hosts → **Add host**, which mints a one-time
 pairing code.
 
-**Graphical (macOS, Windows): Mullion Helper.** The desktop tray app installs
+**Graphical (macOS, Windows): the Mullion desktop app.** It installs
 and pairs the agent for you. It is needed only for the first install: after
 that the tray's own updater keeps it current, and Mullion's self-update keeps
-the agent current. Every mullion-helper release from v0.1.18 on carries the
+the agent current. Every mullion-helper release from v0.1.21 on carries the
 same stable installer names, so these links always serve the newest copy:
 
-- macOS (Apple silicon): [`mullion-helper-arm64.dmg`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-arm64.dmg)
-- Windows (x64): [`mullion-helper-setup-x64.exe`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-helper-setup-x64.exe)
+- macOS (Apple silicon): [`mullion-arm64.dmg`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-arm64.dmg)
+- Windows (x64): [`mullion-setup-x64.exe`](https://github.com/s3ntin3l8/mullion-helper/releases/latest/download/mullion-setup-x64.exe)
 
 They are not code-signed yet, so Gatekeeper (macOS) and SmartScreen (Windows)
-warn on first launch. The Add-host card's "Download Mullion Helper" button
+warn on first launch. The Add-host card's "Download Mullion for macOS (Apple silicon)" button (or its Windows/generic variant)
 links the one for the viewer's OS (the
 [releases page](https://github.com/s3ntin3l8/mullion-helper/releases/latest)
-on anything else); "Open in Helper" then hands it the pairing link.
+on anything else); "Open in Mullion" then hands it the pairing link.
 
 **Scripted (Linux, servers, a headless Mac or PC): the one-liners.** The
 Add-host card also prints both bootstrap commands with the code filled in,

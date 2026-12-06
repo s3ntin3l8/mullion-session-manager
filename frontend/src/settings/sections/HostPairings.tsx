@@ -95,7 +95,7 @@ export function HostPairingDialog({ host, onClose }: HostPairingDialogProps) {
         <div className="create-modal-field" data-testid="pairing-link-panel">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <a className="settings-secondary-btn" href={created.pairing_link}>
-              Open in Helper
+              Open in Mullion
             </a>
             <a
               className="settings-secondary-btn"

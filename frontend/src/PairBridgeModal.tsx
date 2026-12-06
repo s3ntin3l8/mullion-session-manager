@@ -76,7 +76,7 @@ export function PairBridgeModal({
       onClose={onClose}
       icon={<HostsIcon size={16} />}
       title="Pair an SSH agent bridge"
-      subtitle="Connect Mullion Helper on your laptop."
+      subtitle="Connect the Mullion desktop app on your laptop."
       footer={
         <>
           <span className="create-modal-footer-hint">
@@ -106,7 +106,7 @@ export function PairBridgeModal({
           >
             <li>
               <a href={helperDownload().href} target="_blank" rel="noreferrer">
-                Install Mullion Helper
+                Install the Mullion desktop app
               </a>{" "}
               on the laptop whose SSH agent you want to use.
             </li>
@@ -126,8 +126,8 @@ export function PairBridgeModal({
             }}
           >
             {paired
-              ? "Pairing accepted — waiting for Mullion Helper to connect…"
-              : "Waiting for Mullion Helper…"}
+              ? "Pairing accepted — waiting for the Mullion desktop app to connect…"
+              : "Waiting for the Mullion desktop app…"}
           </div>
         </>
       )}

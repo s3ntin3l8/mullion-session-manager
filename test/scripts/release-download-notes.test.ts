@@ -15,14 +15,17 @@ const NOTES = "## [0.3.74](https://example)\n\n### Features\n\n* a thing\n";
 describe("release-download-notes", () => {
   it("links both stable helper installers and both headless one-liners", () => {
     for (const asset of [
-      "mullion-helper/releases/latest/download/mullion-helper-arm64.dmg",
-      "mullion-helper/releases/latest/download/mullion-helper-setup-x64.exe",
+      "mullion-helper/releases/latest/download/mullion-arm64.dmg",
+      "mullion-helper/releases/latest/download/mullion-setup-x64.exe",
       "mullion-session-manager/releases/latest/download/mullion-install.sh",
       "mullion-session-manager/releases/latest/download/mullion-install.ps1",
     ]) {
       expect(DOWNLOAD_BLOCK).toContain(asset);
     }
     expect(DOWNLOAD_BLOCK).toMatch(/not code-signed/);
+    expect(DOWNLOAD_BLOCK).toContain("Mullion desktop app");
+    expect(DOWNLOAD_BLOCK).not.toContain("mullion-helper-");
+    expect(DOWNLOAD_BLOCK).not.toContain("Mullion Helper");
   });
 
   it("prepends the block once, however often it runs", () => {

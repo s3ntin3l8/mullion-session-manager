@@ -11,7 +11,7 @@ import { pipeChannelDirection, type MuxChannel } from "./ssh-agent-mux.js";
 // requests flowing FROM an SSH client TOWARD the real agent are filtered,
 // replies flowing back are relayed unmodified — see ssh-agent-filter.ts's
 // own header comment on why only the request direction needs policy at
-// all. Mullion Helper's bundled worker applies the authoritative copy at
+// all. Mullion desktop app's bundled worker applies the authoritative copy at
 // the laptop's real agent socket; this copy is the independent
 // defense-in-depth leg on the primary.
 //

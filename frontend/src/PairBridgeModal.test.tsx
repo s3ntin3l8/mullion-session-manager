@@ -26,10 +26,10 @@ describe("PairBridgeModal", () => {
     Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
   });
 
-  it("directs users to Mullion Helper and copies only the payload", async () => {
+  it("directs users to the Mullion desktop app and copies only the payload", async () => {
     render(<PairBridgeModal onClose={vi.fn()} onPaired={vi.fn()} />);
     expect(await screen.findByText(pairing.pairing_payload)).toBeVisible();
-    expect(screen.getByRole("link", { name: "Install Mullion Helper" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Install the Mullion desktop app" })).toHaveAttribute(
       "href",
       "https://github.com/s3ntin3l8/mullion-helper/releases/latest",
     );

@@ -244,7 +244,7 @@ host has an unacknowledged `replaced` event within the last 30 days (queried via
 
 In **Settings → Hosts & SSH bridges**, select **Add host**, then
 **Generate pairing code**. For a Mac or Windows machine, open the pairing link on that machine in the
-Mullion Helper. For a headless Linux or macOS host, copy and run the install
+the Mullion desktop app. For a headless Linux or macOS host, copy and run the install
 command there. Pairing grants permission to run sessions. Configure SSH key
 sharing separately with an SSH-agent bridge.
 
@@ -271,9 +271,9 @@ origin with a prefix, redeems against that prefixed base URL and leaves the
 (the dashboard only builds, displays and copies the link). The `url` is the
 primary's `MULLION_PUBLIC_URL` when set (see `deploy/README.md`), otherwise
 derived from the request's `Host` and scheme. The dashboard also shows the server
-address and code separately, so a Helper that cannot receive the deep link
+address and code separately, so a desktop app that cannot receive the deep link
 (the OS did not route it) can be given them by hand. The panel offers
-**Download Mullion Helper** and **Open in Helper**.
+**Download Mullion for macOS (Apple silicon)** and **Open in Mullion**.
 
 **The code.** 10 minutes, single use. Generating another does not invalidate
 earlier ones. **Cancel** in **Pairing activity** withdraws a pending code.
@@ -2476,7 +2476,7 @@ and what is not yet supported remotely:
   PR, and Retry — given an agent build new enough to serve the routes it
   needs; an older build degrades per-path rather than breaking (see
   [`tasks.md`](tasks.md)'s Known limitations).
-- **SSH agent bridge**: the Mullion Helper tray app owns and supervises the
+- **SSH agent bridge**: the Mullion desktop app owns and supervises the
   laptop-side worker; Mullion owns the primary and agent-host relay.
   An inherited ambient `SSH_AUTH_SOCK` on an agent host or the primary
   deliberately outranks the bridge in precedence (upgrade-safety

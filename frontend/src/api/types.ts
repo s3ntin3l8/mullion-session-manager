@@ -343,12 +343,12 @@ export * from "./deviceTypes.js";
 
 // Mirrors POST /api/bridges's response shape 1:1 (src/routes/agent-bridge.ts's
 // PairResponse) — snake_case field names, unlike every other type in this
-// file, because this is also exactly the wire shape Mullion Helper decodes
+// file, because this is also exactly the wire shape Mullion desktop app decodes
 // on the laptop side. Keeping the frontend's type a literal passthrough
 // avoids a translation layer that could silently drift from the app.
 export interface BridgePairingResponse {
   bridge_id: string;
-  /** The full one-paste payload a user pastes into Mullion Helper. */
+  /** The full one-paste payload a user pastes into Mullion desktop app. */
   pairing_payload: string;
   expires_at: string;
 }

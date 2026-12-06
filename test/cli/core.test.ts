@@ -52,7 +52,7 @@ describe("resolveCommand", () => {
 
   it("redirects invocations of the retired helper command to the tray app", () => {
     expect(resolveCommand(["helper", "pair", "payload"])).toEqual({
-      error: expect.stringMatching(/Mullion Helper tray app.*releases\/latest/),
+      error: expect.stringMatching(/Mullion desktop app.*releases\/latest/),
     });
   });
 });
@@ -79,7 +79,7 @@ describe("runCommand", () => {
     });
     expect(code).toBe(2);
     expect(io.stderr.write).toHaveBeenCalledWith(
-      expect.stringMatching(/Mullion Helper tray app.*releases\/latest/),
+      expect.stringMatching(/Mullion desktop app.*releases\/latest/),
     );
   });
 
