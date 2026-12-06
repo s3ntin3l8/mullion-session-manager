@@ -23,6 +23,7 @@ describe("IosPhysicalDriver", () => {
   let client: WdaClient;
   let sessionFails = false;
   let windowWidth = 390;
+  let pngWidth = 1170;
   let exitCb: ((reason: string) => void) | undefined;
   let runner: { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; onExit: unknown };
   let syslog: {
@@ -45,6 +46,7 @@ describe("IosPhysicalDriver", () => {
     calls = [];
     sessionFails = false;
     windowWidth = 390;
+    pngWidth = 1170;
     exitCb = undefined;
     runner = {
       start: vi.fn(async () => "http://127.0.0.1:1"),
@@ -73,7 +75,7 @@ describe("IosPhysicalDriver", () => {
         } else if (req.url === "/session") {
           res.end(JSON.stringify({ value: { sessionId: "s1" } }));
         } else if (req.url === "/screenshot") {
-          res.end(JSON.stringify({ value: pngOf(1170, 2532).toString("base64") }));
+          res.end(JSON.stringify({ value: pngOf(pngWidth, 2532).toString("base64") }));
         } else if (req.url?.endsWith("/window/size")) {
           res.end(JSON.stringify({ value: { width: windowWidth, height: 844 } }));
         } else {
@@ -111,6 +113,27 @@ describe("IosPhysicalDriver", () => {
       .catch((e: unknown) => e);
     expect((err as DeviceActionError).statusCode).toBe(502);
     expect(wdaCalls()).toEqual([]);
+  });
+
+  it("names why the scale could not be measured", async () => {
+    sessionFails = true;
+    const err = await make(false)
+      .tap(300, 600)
+      .catch((e: unknown) => e);
+    expect((err as DeviceActionError).message).toContain("device is locked");
+  });
+
+  it("re-measures the scale when the screenshot width changes", async () => {
+    const d = make(false);
+    await d.tap(390, 390);
+    pngWidth = 2532;
+    windowWidth = 844;
+    await d.screenshot();
+    await d.tap(844, 844);
+    expect(wdaCalls().map((c) => c.body)).toEqual([
+      { x: 130, y: 130 },
+      { x: 281.3333333333333, y: 281.3333333333333 },
+    ]);
   });
 
   it("sends a tap at screenshot pixels as points, measuring the scale itself", async () => {

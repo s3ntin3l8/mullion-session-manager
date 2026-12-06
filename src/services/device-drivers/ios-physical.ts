@@ -55,8 +55,12 @@ export class IosPhysicalDriver implements DeviceDriver {
   /** Bumped by stop(): a start() still in flight sees it move and backs off. */
   private teardownEpoch = 0;
   private readonly exitListeners = new Set<() => void>();
-  /** Screenshot pixels per WDA point; measured once, from the first screenshot. */
+  /** Screenshot pixels per WDA point; re-measured whenever the PNG width changes (rotation). */
   private scale: number | undefined;
+  /** The PNG width `scale` was derived from. */
+  private scaleFromWidth: number | undefined;
+  /** Why the last measurement failed, so a later tap/swipe can say so. */
+  private scaleError: string | undefined;
 
   constructor(options: IosPhysicalDriverOptions) {
     this.id = options.id;
@@ -171,12 +175,19 @@ export class IosPhysicalDriver implements DeviceDriver {
     // Best effort: measuring needs a WDA session, and a capture that already
     // succeeded must not fail because one cannot be created (locked phone,
     // another client holding the single session).
-    if (this.scale === undefined) {
+    if (this.scale === undefined || dims.width !== this.scaleFromWidth) {
+      this.scale = undefined;
+      this.scaleFromWidth = undefined;
       try {
         const size = await this.client.windowSize();
-        if (size.width > 0) this.scale = dims.width / size.width;
-      } catch {
+        if (size.width > 0) {
+          this.scale = dims.width / size.width;
+          this.scaleFromWidth = dims.width;
+          this.scaleError = undefined;
+        }
+      } catch (err) {
         // tap/swipe retry the measurement and report it
+        this.scaleError = err instanceof Error ? err.message : String(err);
       }
     }
     return png;
@@ -186,7 +197,10 @@ export class IosPhysicalDriver implements DeviceDriver {
   private async pixelScale(): Promise<number> {
     if (this.scale === undefined) await this.screenshot();
     if (this.scale === undefined || !(this.scale > 0)) {
-      throw new DeviceActionError(502, "cannot measure the screenshot scale; try again");
+      throw new DeviceActionError(
+        502,
+        `cannot measure the screenshot scale; try again${this.scaleError ? ` (${this.scaleError})` : ""}`,
+      );
     }
     return this.scale;
   }
