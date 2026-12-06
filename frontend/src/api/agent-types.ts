@@ -17,8 +17,11 @@ export interface Agent {
   /** Codex's `/hooks` trust status for Mullion's merged hooks (issue #259).
    * Only present on the "codex" agent. */
   hookTrust?: CodexHookTrust;
-  /** opencode only (issue #1593): its reported x.y.z, and a warning when too old for Mullion. */
+  /** The CLI's reported x.y.z (issue #3812; opencode's was first, issue
+   * #1593). Omitted when the agent is unavailable or its output has no
+   * parseable version — unknown, never "older". */
   version?: string;
+  /** Set (opencode only) when `version` is older than Mullion's minimum. */
   versionWarning?: string;
   /** Rich statuses (issue: extend surfaced session statuses) — the
    * hook-protocol `kind`s this agent's launch can ever produce (mirrors

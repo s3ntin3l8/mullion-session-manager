@@ -88,6 +88,51 @@ describe("GET /api/hosts sessionEnv (issue #3156)", () => {
   });
 });
 
+describe("GET /api/hosts agent CLI versions (issue #3812)", () => {
+  it("exposes the per-agent map and flags a remote CLI older than the primary's", async () => {
+    const app = await open();
+    const id = await remoteHostId(app, "mac");
+    app.hostAgentTracker?.record("local", {
+      agents: ["claude", "codex"],
+      agentVersions: { claude: "2.1.331", codex: "0.174.0" },
+      capabilities: null,
+      mullionVersion: "0.3.75",
+    });
+    app.hostAgentTracker?.record(id, {
+      agents: ["claude", "codex"],
+      agentVersions: { claude: "2.1.331", codex: "0.170.0" },
+      capabilities: null,
+      mullionVersion: "0.3.75",
+    });
+
+    const row = await listedHost(app, id);
+    expect(row?.agentVersions).toEqual({ claude: "2.1.331", codex: "0.170.0" });
+    expect(row?.agentVersionWarnings).toEqual([
+      expect.objectContaining({
+        agent: "codex",
+        version: "0.170.0",
+        primaryVersion: "0.174.0",
+      }),
+    ]);
+  });
+
+  it("keeps a host that predates the version map readable", async () => {
+    const app = await open();
+    const id = await remoteHostId(app, "old");
+    app.hostAgentTracker?.record(id, {
+      agents: ["claude"],
+      capabilities: null,
+      mullionVersion: "0.2.0",
+    });
+
+    expect(await listedHost(app, id)).toMatchObject({
+      agents: ["claude"],
+      agentVersions: null,
+      agentVersionWarnings: [],
+    });
+  });
+});
+
 describe("hosts route channel binding (#2622)", () => {
   it("reports a bound host as 'bound to the outbound channel, not connected' and supports unbinding", async () => {
     const app = await open();

@@ -32,6 +32,11 @@ import { hosts } from "../db/schema.js";
 export interface HostAgentEntry {
   /** `KNOWN_AGENTS` binaries the host has on its PATH; null when unknown. */
   agents: string[] | null;
+  /** The `x.y.z` each available agent reported (issue #3812); null when the
+   * list could not be read (an agent without the route). A host that reports
+   * binaries but no versions yields an empty map: a bin absent from it has an
+   * UNKNOWN version, which must not be read as "older". */
+  agentVersions?: Record<string, string> | null;
   /** `PLACEMENT_CAPABILITIES` the host has (issue #2306); null when unknown. */
   capabilities: string[] | null;
   /** The session environment its agent reports (issue #3156); null/absent when unknown. */
@@ -63,6 +68,22 @@ const LEGACY_PROTOCOL: HostProtocol = { ...LEGACY_BASELINE, legacy: true };
 /** The agent binaries (`claude`, `codex`, …) a probe found, shells excluded. */
 export function availableAgentBins(detected: readonly DetectedAgent[]): string[] {
   return detected.filter((a) => a.kind === "agent" && a.available).map((a) => a.command);
+}
+
+/**
+ * The version each available agent CLI reported (issue #3812), keyed by the
+ * same binary name `availableAgentBins` uses. An unparseable or unprobed
+ * version is simply absent: unknown, which the skew check never treats as
+ * older.
+ */
+export function availableAgentVersions(detected: readonly DetectedAgent[]): Record<string, string> {
+  const versions: Record<string, string> = {};
+  for (const agent of detected) {
+    if (agent.kind === "agent" && agent.available && agent.version) {
+      versions[agent.command] = agent.version;
+    }
+  }
+  return versions;
 }
 
 export class HostAgentTracker {
@@ -235,8 +256,11 @@ async function readRemoteHostAgents(
   // probe can take minutes, and the agent list and protocol must not wait.
   const capabilitiesRead = startCapabilitiesRead(tracker, client, hostId);
   let agents: string[] | null;
+  let agentVersions: Record<string, string> | null = null;
   try {
-    agents = availableAgentBins(await client.config.agents());
+    const detected = await client.config.agents();
+    agents = availableAgentBins(detected);
+    agentVersions = availableAgentVersions(detected);
   } catch (err) {
     if (!(err instanceof HostRequestError && err.statusCode === 404)) throw err;
     agents = null;
@@ -292,6 +316,7 @@ async function readRemoteHostAgents(
   if (tracker.epoch(hostId) !== epoch) return;
   tracker.record(hostId, {
     agents,
+    agentVersions,
     capabilities,
     sessionEnv,
     mullionVersion,
@@ -323,6 +348,7 @@ export function refreshLocalAgents(app: FastifyInstance): void {
       });
       tracker.record(LOCAL_HOST_ID, {
         agents: availableAgentBins(detected),
+        agentVersions: availableAgentVersions(detected),
         capabilities,
         sessionEnv: getSessionEnvInfo(),
         mullionVersion: appVersion,
@@ -623,6 +649,44 @@ export function isOlderVersion(a: string, b: string): boolean {
     if (d !== 0) return d < 0;
   }
   return false;
+}
+
+/** A remote CLI version older than the primary's for the same binary (issue #3812). */
+export interface AgentVersionSkew {
+  /** The binary both hosts run (`claude`, `codex`, …). */
+  agent: string;
+  /** The remote host's version. */
+  version: string;
+  /** The primary's version of the same CLI. */
+  primaryVersion: string;
+  /** Advisory text for the host row's warning/tooltip. */
+  message: string;
+}
+
+/**
+ * Agent CLIs whose remote version is older than the primary's (issue #3812).
+ * Advisory only — placement never reads this. A missing version on either side
+ * (an older agent, an unparseable output) is UNKNOWN and never flagged, and
+ * `isOlderVersion` itself returns false on an unparseable pair.
+ */
+export function staleAgentVersions(
+  remote: Record<string, string> | null | undefined,
+  primary: Record<string, string> | null | undefined,
+): AgentVersionSkew[] {
+  if (!remote || !primary) return [];
+  const skews: AgentVersionSkew[] = [];
+  for (const agent of Object.keys(remote).sort()) {
+    const version = remote[agent];
+    const primaryVersion = primary[agent];
+    if (!version || !primaryVersion || !isOlderVersion(version, primaryVersion)) continue;
+    skews.push({
+      agent,
+      version,
+      primaryVersion,
+      message: `${agent} ${version} on this host is older than the primary's ${primaryVersion} — update the CLI on that host`,
+    });
+  }
+  return skews;
 }
 
 declare module "fastify" {

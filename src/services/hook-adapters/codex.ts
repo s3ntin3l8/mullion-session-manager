@@ -11,6 +11,7 @@ import {
   SHELL_METACHARACTERS_RE,
   standardPromptFraming,
   mcpConfirmOn,
+  parseLastDottedVersion,
 } from "./shared.js";
 import { ensureForwarderShim, forwarderHookCommand } from "./forwarder-shim.js";
 import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js";
@@ -776,6 +777,8 @@ export const codexAdapter: HookAgentAdapter = {
   // guard is meant to prevent. The guard belongs on the flag it protects,
   // not the adapter; see commandTransform's own check.
   matches: (command) => CODEX_COMMAND_RE.test(command.trim()),
+  // `codex --version` prints `codex-cli 0.174.0`.
+  versionProbe: { args: "--version", parse: parseLastDottedVersion },
   prepareLaunch,
   emits: CODEX_EMITS,
   delegationHint: (delegateModel) =>

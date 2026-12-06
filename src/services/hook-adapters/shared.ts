@@ -167,6 +167,18 @@ export function tomlString(value: string): string {
 // backticks, or leading `-` (which would read as another flag).
 const CLI_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/;
 
+/**
+ * The LAST dotted `x.y.z` in a CLI's `--version` output, or null (issue
+ * #3812). Last, not first: the probe runs in a login shell, whose profile
+ * (nvm, direnv, a motd…) can print its own versions before the CLI's line.
+ * Shared by the adapters' version probes so a CLI that prints
+ * `<version> (Claude Code)` and one that prints `codex-cli <version>` read the
+ * same way.
+ */
+export function parseLastDottedVersion(output: string): string | null {
+  return [...output.matchAll(/(\d+)\.(\d+)\.(\d+)/g)].at(-1)?.[0] ?? null;
+}
+
 export function validateCliModel(value: string): boolean {
   return CLI_MODEL_RE.test(value);
 }

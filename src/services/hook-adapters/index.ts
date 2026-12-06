@@ -1,6 +1,11 @@
 import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import type { HookAdapterContext, HookAgentAdapter, PromptFraming } from "./types.js";
+import type {
+  AgentVersionProbe,
+  HookAdapterContext,
+  HookAgentAdapter,
+  PromptFraming,
+} from "./types.js";
 import type { HookMessageKind } from "../hook-protocol.js";
 import { claudeCodeAdapter } from "./claude-code.js";
 import { openCodeAdapter } from "./opencode.js";
@@ -9,7 +14,12 @@ import { agyAdapter } from "./agy.js";
 import { mcodeAdapter } from "./mcode.js";
 import { delegationApplies, type DelegationContext } from "./delegation.js";
 
-export type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
+export type {
+  AgentVersionProbe,
+  HookAdapterContext,
+  HookAgentAdapter,
+  HookLaunchPlan,
+} from "./types.js";
 export { resolveForwarderPath, resolveOpenCodePluginPath } from "./shared.js";
 
 // Registered in dependency-sequence order per the plan (Claude Code in PR4;
@@ -62,6 +72,17 @@ export interface AppliedHooks {
 export function getAdapterEmits(command: string): readonly HookMessageKind[] {
   const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
   return adapter?.emits ?? [];
+}
+
+/**
+ * The version probe for the first adapter matching `command`, or null when no
+ * adapter registers one (or none matches — gemini/pi have no adapter at all).
+ * Issue #3812: agent-detect asks this rather than hard-coding each CLI's
+ * version output. Pure lookup, no I/O.
+ */
+export function getAdapterVersionProbe(command: string): AgentVersionProbe | null {
+  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  return adapter?.versionProbe ?? null;
 }
 
 /**

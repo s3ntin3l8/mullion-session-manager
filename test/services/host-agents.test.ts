@@ -37,7 +37,9 @@ const {
   CAPABILITIES_INLINE_WAIT_MS,
   HostAgentTracker,
   availableAgentBins,
+  availableAgentVersions,
   isOlderVersion,
+  staleAgentVersions,
   hostLaunchOptions,
   gateLaunchOptions,
   gateOperation,
@@ -59,7 +61,12 @@ const { HostRequestError } = await import("../../src/services/remote-host-client
 const { AGENT_OPERATIONS, LEGACY_BASELINE, PROTOCOL_VERSION } =
   await import("../../src/shared/agent-protocol.js");
 
-function agent(bin: string, available: boolean, kind: "agent" | "shell" = "agent"): DetectedAgent {
+function agent(
+  bin: string,
+  available: boolean,
+  kind: "agent" | "shell" = "agent",
+  version?: string,
+): DetectedAgent {
   return {
     id: `${kind}:${bin}`,
     title: bin,
@@ -67,6 +74,7 @@ function agent(bin: string, available: boolean, kind: "agent" | "shell" = "agent
     kind,
     available,
     path: available ? `/usr/bin/${bin}` : null,
+    ...(version ? { version } : {}),
     emits: [],
   };
 }
@@ -117,6 +125,17 @@ describe("host agent tracker (issue #2240)", () => {
     ).toEqual(["claude"]);
   });
 
+  it("keeps each available agent CLI's version, never shells or unavailable ones", () => {
+    expect(
+      availableAgentVersions([
+        agent("bash", true, "shell", "5.9.0"),
+        agent("claude", true, "agent", "2.1.331"),
+        agent("codex", false, "agent", "0.174.0"),
+        agent("agy", true, "agent"),
+      ]),
+    ).toEqual({ claude: "2.1.331" });
+  });
+
   it("goes stale after the TTL, and when nothing is cached", () => {
     const tracker = new HostAgentTracker();
     expect(tracker.isStale("h", 1000)).toBe(true);
@@ -144,6 +163,31 @@ describe("host agent tracker (issue #2240)", () => {
     expect(isOlderVersion("unknown", "0.3.2")).toBe(false);
   });
 
+  it("flags only a remote CLI older than the primary's copy (issue #3812)", () => {
+    const warnings = staleAgentVersions(
+      { claude: "2.1.331", codex: "0.170.0", agy: "1.6.0" },
+      { claude: "2.1.331", codex: "0.174.0", agy: "1.6.0" },
+    );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({
+      agent: "codex",
+      version: "0.170.0",
+      primaryVersion: "0.174.0",
+    });
+    expect(warnings[0].message).toMatch(/codex 0\.170\.0/);
+    expect(warnings[0].message).toMatch(/0\.174\.0/);
+  });
+
+  it("treats a missing or unparseable version as unknown, never older (issue #3812)", () => {
+    // The remote version map is absent, or the versions are unparseable.
+    expect(staleAgentVersions(null, { codex: "0.174.0" })).toEqual([]);
+    expect(staleAgentVersions({}, { codex: "0.174.0" })).toEqual([]);
+    expect(staleAgentVersions({ codex: "dev build" }, { codex: "0.174.0" })).toEqual([]);
+    // A version the primary has no reading for is unknown too.
+    expect(staleAgentVersions({ codex: "0.170.0" }, {})).toEqual([]);
+    expect(staleAgentVersions({ codex: "0.170.0" }, null)).toEqual([]);
+  });
+
   it("fills a remote host from config.agents() and config.read().version", async () => {
     const tracker = new HostAgentTracker();
     client.config.agents.mockResolvedValue([agent("claude", true), agent("codex", false)]);
@@ -153,6 +197,22 @@ describe("host agent tracker (issue #2240)", () => {
       agents: ["claude"],
       capabilities: [],
       mullionVersion: "0.3.40",
+    });
+  });
+
+  it("round-trips the per-agent version map in the host inventory (issue #3812)", async () => {
+    const tracker = new HostAgentTracker();
+    client.config.agents.mockResolvedValue([
+      agent("claude", true, "agent", "2.1.331"),
+      agent("codex", true, "agent", "0.174.0"),
+      agent("agy", true, "agent"),
+      agent("gemini", false, "agent", "0.21.0"),
+    ]);
+    client.config.read.mockResolvedValue({ version: "0.3.40" });
+    await refreshRemoteHostAgents(fakeApp(tracker), "mac");
+    expect(tracker.get("mac")).toMatchObject({
+      agents: ["claude", "codex", "agy"],
+      agentVersions: { claude: "2.1.331", codex: "0.174.0" },
     });
   });
 
@@ -185,7 +245,21 @@ describe("host agent tracker (issue #2240)", () => {
     client.config.agents.mockRejectedValue(new HostRequestError("mac", 404, ""));
     client.config.read.mockResolvedValue({ version: "0.2.0" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
-    expect(tracker.get("mac")).toMatchObject({ agents: null, mullionVersion: "0.2.0" });
+    expect(tracker.get("mac")).toMatchObject({
+      agents: null,
+      agentVersions: null,
+      mullionVersion: "0.2.0",
+    });
+  });
+
+  it("keeps an entry that predates the version map readable (issue #3812)", () => {
+    const tracker = new HostAgentTracker();
+    tracker.record("old", { agents: ["claude"], capabilities: null, mullionVersion: "0.2.0" });
+    expect(tracker.get("old")).toMatchObject({
+      agents: ["claude"],
+      mullionVersion: "0.2.0",
+    });
+    expect(tracker.get("old")?.agentVersions).toBeUndefined();
   });
 
   it("keeps the previous entry when the host is unreachable, and survives a version failure", async () => {

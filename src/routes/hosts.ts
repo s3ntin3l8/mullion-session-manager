@@ -42,6 +42,7 @@ import {
   refreshHostProtocolSoon,
   refreshLocalAgents,
   gateOperation,
+  staleAgentVersions,
 } from "../services/host-agents.js";
 import { resolveReleaseByTag, UpdateCheckError } from "../services/update-checker.js";
 import type { ReleaseByTagResult } from "../services/update-checker.js";
@@ -193,6 +194,9 @@ export async function hostsRoute(app: FastifyInstance) {
     }
     const recentReplacements = listRecentIdentityReplacements(app);
     const pendingEnrollmentPeers = listPendingEnrollmentPeers(app);
+    // Issue #3812 — the primary's own CLI versions are the reference for the
+    // advisory per-host skew warning. Unknown until the local list is read.
+    const primaryAgentVersions = app.hostAgentTracker?.get(LOCAL_HOST_ID)?.agentVersions ?? null;
     return listHosts(app).map((host) => {
       const health = app.hostHeartbeatTracker?.getHealth(host.id) ?? {
         status: "pending" as const,
@@ -232,6 +236,14 @@ export async function hostsRoute(app: FastifyInstance) {
       return {
         ...host,
         agents: agentEntry?.agents ?? null,
+        // Issue #3812 — per-CLI versions, and the advisory "older than the
+        // primary" flag. Neither gates placement; absent/nullable so an older
+        // agent or primary still reads normally.
+        agentVersions: agentEntry?.agentVersions ?? null,
+        agentVersionWarnings:
+          host.id === LOCAL_HOST_ID
+            ? []
+            : staleAgentVersions(agentEntry?.agentVersions, primaryAgentVersions),
         capabilities: agentEntry?.capabilities ?? null,
         // Issue #3156 — null = not reported (an older agent, or nothing read yet).
         sessionEnv: agentEntry?.sessionEnv ?? null,
