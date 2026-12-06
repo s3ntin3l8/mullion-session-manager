@@ -12,7 +12,7 @@ import fs from "node:fs";
 import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { createPairedHost } from "../../src/services/host-registry.js";
-import { HostUnreachableError } from "../../src/services/remote-host-errors.js";
+import { HostRequestError, HostUnreachableError } from "../../src/services/remote-host-errors.js";
 import { insertDevice, listDeviceRows } from "../../src/services/device-store.js";
 import type { IosEngine, IosEngineSpec } from "../../src/services/ios-device.js";
 import type { DeviceVideoPacket } from "../../src/services/device-drivers/types.js";
@@ -29,6 +29,7 @@ import { agentAuth } from "../helpers/agent-identity.js";
 // the real entry points (#1943). The engine is a fake driver behind
 // createIdbIosEngine; no simulator, simctl or idb_companion is involved.
 const ptyMock = createNodePtyMock();
+const devicectlError = vi.hoisted(() => vi.fn<() => Error | null>());
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
@@ -37,6 +38,12 @@ vi.mock("node:child_process", async (importOriginal) => {
     execFile: (...args: Parameters<typeof actual.execFile>) => {
       const [command, argv] = args;
       if (command === "xcrun" && Array.isArray(argv) && argv[0] === "devicectl") {
+        const callback = args.at(-1) as (err: Error | null) => void;
+        const error = devicectlError();
+        if (error) {
+          callback(error);
+          return new actual.ChildProcess();
+        }
         fs.writeFileSync(
           argv[4]!,
           JSON.stringify({
@@ -49,7 +56,6 @@ vi.mock("node:child_process", async (importOriginal) => {
             },
           }),
         );
-        const callback = args.at(-1) as (err: null) => void;
         callback(null);
         return new actual.ChildProcess();
       }
@@ -197,6 +203,7 @@ describe("iOS Simulator devices (#1943)", () => {
     process.env.DEVICE_IOS_WDA_XCTESTRUN = "";
     process.env.DEVICE_IDB_COMPANION_PATH = companion;
     getCachedCapabilities.mockReset().mockResolvedValue(["xcode"]);
+    devicectlError.mockReset().mockReturnValue(null);
     listUsbDevices.mockReset().mockResolvedValue([{ udid: PHONE_UDID, connection: "USB" }]);
     listIosSimulators.mockReset().mockResolvedValue(SIMULATORS);
     getDeviceScopeBackend.mockReset();
@@ -466,6 +473,13 @@ describe("iOS Simulator devices (#1943)", () => {
           iosKinds: ["physical"],
         });
         devices.spawn.mockResolvedValue({ port: null });
+        devices.physicalIphones.mockResolvedValue([]);
+        const disconnected = await create(app, phone);
+        expect(disconnected.statusCode).toBe(400);
+        expect(disconnected.json().message).toContain(`not connected to host ${mac}`);
+        expect(devices.spawn).not.toHaveBeenCalled();
+        expect(listDeviceRows(app)).toHaveLength(0);
+
         devices.physicalIphones.mockResolvedValue([{ udid: PHONE_UDID }]);
         const added = await create(app, phone);
         expect(added.statusCode).toBe(201);
@@ -480,6 +494,16 @@ describe("iOS Simulator devices (#1943)", () => {
         expect(hosts).toContainEqual(
           expect.objectContaining({ hostId: mac, iosKinds: ["physical"] }),
         );
+        devices.physicalIphones.mockRejectedValue(
+          new HostRequestError(
+            mac,
+            424,
+            JSON.stringify({ deviceStatus: 502, message: "xcrun failed" }),
+          ),
+        );
+        const failed = await app.inject(`/api/devices/iphones?hostId=${mac}`);
+        expect(failed.statusCode).toBe(502);
+        expect(failed.json().message).toBe("xcrun failed");
       } finally {
         await app.close();
       }
@@ -575,6 +599,17 @@ describe("iOS Simulator devices (#1943)", () => {
         expect((await app.inject("/api/devices/iphones")).json()).toEqual([
           expect.objectContaining({ udid: PHONE_UDID, name: "USB phone" }),
         ]);
+        const disconnected = await create(app, { kind: "physical", udid: OTHER_UDID });
+        expect(disconnected.statusCode).toBe(400);
+        expect(disconnected.json().message).toBe(
+          `iPhone ${OTHER_UDID} is not connected to host local`,
+        );
+        expect(listDeviceRows(app)).toHaveLength(0);
+        devicectlError.mockReturnValueOnce(new Error("xcrun failed"));
+        const failed = await app.inject("/api/devices/iphones");
+        expect(failed.statusCode).toBe(502);
+        expect(failed.json().message).toBe("xcrun failed");
+
         const simulator = await create(app, { udid: UDID });
         expect(simulator.statusCode).toBe(201);
         const phone = await create(app, { kind: "physical", udid: PHONE_UDID });
@@ -657,11 +692,21 @@ describe("iOS Simulator devices (#1943)", () => {
       const app = await buildTestAppOnPlatform("darwin");
       const headers = agentAuth(app);
       try {
-        const kinds = await app.inject({ url: "/internal/devices/kinds", headers });
+        const [kinds, concurrentKinds] = await Promise.all([
+          app.inject({ url: "/internal/devices/kinds", headers }),
+          app.inject({ url: "/internal/devices/kinds", headers }),
+        ]);
         expect(kinds.json()).toMatchObject({
           platforms: expect.arrayContaining(["ios"]),
           iosKinds: ["physical"],
         });
+        expect(concurrentKinds.json()).toEqual(kinds.json());
+        expect(listUsbDevices).toHaveBeenCalledOnce();
+        devicectlError.mockReturnValueOnce(new Error("xcrun failed"));
+        const failed = await app.inject({ url: "/internal/devices/iphones", headers });
+        expect(failed.statusCode).toBe(424);
+        expect(failed.json()).toMatchObject({ deviceStatus: 502, message: "xcrun failed" });
+
         const discovered = await app.inject({ url: "/internal/devices/iphones", headers });
         expect(discovered.json()).toEqual([expect.objectContaining({ udid: PHONE_UDID })]);
         const spawned = await app.inject({

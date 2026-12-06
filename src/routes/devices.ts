@@ -209,14 +209,15 @@ async function createIosDevice(
   const { kind, udid } = input;
   if (kind === "physical") {
     try {
-      const reason = host.isLocal
-        ? await iosPhysicalUnavailableReason(app)
-        : (await host.kinds())?.iosKinds?.includes("physical")
-          ? null
-          : physicalIosPlacementMessage(host.hostId);
-      if (reason) return reply.badRequest(reason);
+      if (!host.isLocal && !(await host.kinds())?.iosKinds?.includes("physical")) {
+        return reply.badRequest(physicalIosPlacementMessage(host.hostId));
+      }
+      const phones = await host.physicalIphones();
+      if (!phones.some((phone) => phone.udid === udid)) {
+        return reply.badRequest(`iPhone ${udid} is not connected to host ${host.hostId}`);
+      }
     } catch (err) {
-      return replyDeviceError(reply, host, err, "checking physical iPhone support");
+      return replyDeviceError(reply, host, err, "checking connected iPhones");
     }
   } else {
     try {

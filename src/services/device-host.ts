@@ -146,7 +146,11 @@ class LocalDeviceHost implements DeviceHost {
   async physicalIphones(): Promise<PhysicalIphone[]> {
     const reason = await iosPhysicalUnavailableReason(this.app);
     if (reason) throw new DevicePlacementError(reason);
-    return listConnectedPhysicalIphones();
+    try {
+      return await listConnectedPhysicalIphones();
+    } catch (err) {
+      throw new DeviceActionError(502, err instanceof Error ? err.message : String(err));
+    }
   }
 
   async simulators(): Promise<IosSimulator[]> {
@@ -296,8 +300,12 @@ class RemoteDeviceHost implements DeviceHost {
     }
   }
 
-  physicalIphones(): Promise<PhysicalIphone[]> {
-    return this.client.devices.physicalIphones();
+  async physicalIphones(): Promise<PhysicalIphone[]> {
+    try {
+      return await this.client.devices.physicalIphones();
+    } catch (err) {
+      throw unwrapDeviceFailure(err, this.hostId, 502);
+    }
   }
 
   simulators(): Promise<IosSimulator[] | null> {

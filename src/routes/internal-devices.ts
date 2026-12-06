@@ -75,7 +75,11 @@ export function registerDeviceRoutes(app: FastifyInstance, rateLimit: { config: 
   app.get("/internal/devices/iphones", rateLimit, async (_request, reply) => {
     const reason = await iosPhysicalUnavailableReason(app);
     if (reason) return reply.badRequest(reason);
-    return listConnectedPhysicalIphones();
+    try {
+      return await listConnectedPhysicalIphones();
+    } catch (err) {
+      return replyFailedDependency(reply, err instanceof Error ? err.message : String(err), 502);
+    }
   });
 
   app.get<{ Reply: SimulatorsResponse }>(

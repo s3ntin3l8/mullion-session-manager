@@ -102,6 +102,30 @@ export const IOS_PHYSICAL_VIDEO_UNAVAILABLE = "Live video is unavailable for phy
 const IOS_WDA_FILE_REASON = "DEVICE_IOS_WDA_XCTESTRUN must name an existing .xctestrun file.";
 const IOS_USBMUX_REASON = "Cannot reach usbmuxd on this host.";
 
+const USBMUX_PROBE_TTL_MS = 10_000;
+const usbmuxProbes = new WeakMap<object, { reachable: Promise<boolean>; expiresAt: number }>();
+
+/** Share one probe across concurrent requests. Discovery still reads the live USB list. */
+function usbmuxReachable(app: FastifyInstance): Promise<boolean> {
+  // Fastify's route plugins share the server even when their instances differ.
+  const key = app.server;
+  const cached = usbmuxProbes.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.reachable;
+  const probe = {
+    expiresAt: Infinity,
+    reachable: listUsbDevices()
+      .then(
+        () => true,
+        () => false,
+      )
+      .finally(() => {
+        probe.expiresAt = Date.now() + USBMUX_PROBE_TTL_MS;
+      }),
+  };
+  usbmuxProbes.set(key, probe);
+  return probe.reachable;
+}
+
 export async function iosPhysicalUnavailableReason(app: FastifyInstance): Promise<string | null> {
   if (app.config.MULLION_DEMO) return "Physical iPhones are unavailable in the demo.";
   if (!isDeviceKindSupported("ios-physical"))
@@ -114,12 +138,7 @@ export async function iosPhysicalUnavailableReason(app: FastifyInstance): Promis
   const xctestrun = app.config.DEVICE_IOS_WDA_XCTESTRUN.trim();
   if (!xctestrun) return IOS_WDA_UNSET_REASON;
   if (!(await stat(xctestrun).catch(() => undefined))?.isFile()) return IOS_WDA_FILE_REASON;
-  try {
-    await listUsbDevices();
-    return null;
-  } catch {
-    return IOS_USBMUX_REASON;
-  }
+  return (await usbmuxReachable(app)) ? null : IOS_USBMUX_REASON;
 }
 
 export async function iosPhysicalAvailable(app: FastifyInstance): Promise<boolean> {
