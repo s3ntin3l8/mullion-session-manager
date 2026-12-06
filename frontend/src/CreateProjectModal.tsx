@@ -234,6 +234,10 @@ export function CreateProjectModal({
   // they do, the Display name drives it (see `handleNameInput`). The autofill
   // itself never sets this: it is the NAME that moved the path, not the user.
   const [pathEdited, setPathEdited] = useState(false);
+  // True while the path in the field is one the Display name generated
+  // ("<base>/<slug>"): the user asked for that folder by naming the project, so
+  // adding the project creates it instead of failing with "does not exist".
+  const [pathFromName, setPathFromName] = useState(false);
   const [name, setName] = useState(initialName);
   const [namePlaceholder, setNamePlaceholder] = useState("my-project");
   const [hostId, setHostId] = useState(LOCAL_HOST_ID);
@@ -482,6 +486,7 @@ export function CreateProjectModal({
   // theirs, and the Display name never touches it again (issue #2901).
   const handlePathInput = (value: string) => {
     setPathEdited(true);
+    setPathFromName(false);
     applyPath(value);
   };
 
@@ -503,6 +508,7 @@ export function CreateProjectModal({
     if (!base) return;
     const slug = slugifyProjectName(value);
     applyPath(slug ? `${base}/${slug}` : base);
+    setPathFromName(Boolean(slug));
   };
 
   const browseHostId = isEdit ? projectHostId : hostId;
@@ -514,6 +520,9 @@ export function CreateProjectModal({
 
   const confirm = async (opts?: { createDir?: boolean; allowDuplicate?: boolean }) => {
     if (submitting) return;
+    // A name-generated path is created on add; a path the user typed or picked
+    // is never created without the explicit "Create folder" confirmation.
+    const createDir = Boolean(opts?.createDir) || (!isEdit && pathFromName);
     const trimmedPath = path.trim();
     if (!trimmedPath) {
       // Say why nothing was saved, rather than only moving focus (#2082).
@@ -681,7 +690,7 @@ export function CreateProjectModal({
             }
           : {}),
         ...(isEdit && preProvisionChanged ? { preProvision } : {}),
-        ...(opts?.createDir ? { createDir: true, gitInit } : {}),
+        ...(createDir ? { createDir: true, gitInit } : {}),
         ...(opts?.allowDuplicate ? { allowDuplicate: true } : {}),
       });
       // `gitInitialized: false` alone is ambiguous — it also means "never
@@ -691,7 +700,7 @@ export function CreateProjectModal({
       // ever runs when this request actually created the directory, so
       // `dirCreated && gitInitialized === false` is specifically "attempted
       // and failed".
-      if (opts?.createDir && gitInit && result?.dirCreated && result.gitInitialized === false) {
+      if (createDir && gitInit && result?.dirCreated && result.gitInitialized === false) {
         setSubmitting(false);
         setGitInitFailed(true);
         return;

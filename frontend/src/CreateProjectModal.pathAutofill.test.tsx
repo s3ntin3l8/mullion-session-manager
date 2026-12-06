@@ -109,6 +109,48 @@ describe("CreateProjectModal — the Display name fills the path (issue #2901)",
     expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/base/xxx" }));
   });
 
+  it("creates the folder a name-generated path points at, without a 'does not exist' round trip", async () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(
+      <CreateProjectModal
+        mode="create"
+        initialPath="/base"
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    );
+
+    await user.type(fieldInput("Display name"), "launcher");
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+
+    expect(onCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: "/base/launcher", createDir: true }),
+    );
+  });
+
+  it("never creates a folder for a path the user typed", async () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(
+      <CreateProjectModal
+        mode="create"
+        initialPath="/base"
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    );
+
+    await user.type(fieldInput("Display name"), "launcher");
+    await user.clear(pathField());
+    await user.type(pathField(), "/set/up/earlier");
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+
+    const arg = onCreate.mock.calls[0]![0];
+    expect(arg.cwd).toBe("/set/up/earlier");
+    expect(arg.createDir).toBeUndefined();
+  });
+
   it("slugs the name into the path, and restores the base folder when the name is cleared", async () => {
     const user = userEvent.setup();
     render(
