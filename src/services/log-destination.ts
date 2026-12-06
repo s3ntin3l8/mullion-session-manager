@@ -30,7 +30,9 @@ export async function openLogDestination(
       RotatingLog: new (file: string) => LogDestination;
     };
     return new mod.RotatingLog(path.resolve(target));
-  } catch {
+  } catch (err) {
+    // Say so once: falling back to stdout means launchd's unbounded file.
+    process.stderr.write(`mullion: logging to stdout, cannot open ${target}: ${String(err)}\n`);
     return undefined;
   }
 }

@@ -860,7 +860,7 @@ mullion.service -f`). The server rotates it itself at 10 MiB, keeping one
   20 MiB. launchd never rotates its `StandardOutPath`/`StandardErrorPath`
   files, and the job `exec`s node (so launchd keeps tracking node) leaving no
   parent to do it; that is why the server does. `com.mullion.<role>.{out,err}.log`
-  now only hold what is written before the server starts, and crashes. An
+  now hold what is written before the server starts, crashes, and the occasional runtime `console.*` warning. An
   `out.log` that grew large under an earlier release is left untouched: launchd
   holds it open, so renaming it would only redirect launchd's writes into the
   renamed file. It no longer grows from request logging; delete it by hand when
@@ -953,7 +953,7 @@ Homebrew tools or the Android SDK, or whether Homebrew is on a session's `PATH`.
 An incomplete setup does not fail fast: a build can hang or loop until the
 task's time budget runs out. If a Mac lacks `xcode`, the agent logs the failing
 step once per state change at `info` in
-`<install root>/logs/com.mullion.<role>.out.log`
+`<install root>/logs/com.mullion.<role>.log` (`tail -f` it)
 (`[host-capabilities] xcode unavailable: simctl missing` /
 `first launch incomplete` / `no simulator runtime`); **Settings → Hosts** shows
 the `Xcode` capability chip once present (and **Session environment** shows the
