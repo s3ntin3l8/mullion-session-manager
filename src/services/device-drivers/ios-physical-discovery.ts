@@ -39,30 +39,57 @@ interface DevicectlDevice {
   };
   deviceProperties?: { name?: unknown; osVersionNumber?: unknown };
   connectionProperties?: { tunnelState?: unknown; pairingState?: unknown };
+  // Newer devicectl builds fold the deprecated blocks above into this one.
+  properties?: {
+    hardware?: {
+      reality?: unknown;
+      platform?: unknown;
+      udid?: unknown;
+      marketingName?: unknown;
+      productType?: unknown;
+    };
+    device?: { name?: unknown };
+    software?: { osVersionNumber?: unknown };
+    connection?: { state?: unknown; tunnelState?: unknown };
+  };
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const REACHABLE = new Set(["connected", "available"]);
 
-/** Turns a devicectl JSON document into the physical iOS phones it lists. */
+/** Turns a devicectl JSON document into the physical iOS phones it lists, one
+ * entry per udid (a live entry wins over a stale one devicectl remembers). */
 export function parseDevicectlDevices(doc: unknown): PhysicalIphone[] {
   const devices = (doc as { result?: { devices?: unknown } } | null)?.result?.devices;
   if (!Array.isArray(devices)) return [];
-  const out: PhysicalIphone[] = [];
+  const byUdid = new Map<string, PhysicalIphone>();
   for (const d of devices as DevicectlDevice[]) {
-    const hw = d.hardwareProperties;
-    if (hw?.reality !== "physical" || hw.platform !== "iOS") continue;
+    const hw = d.hardwareProperties ?? d.properties?.hardware;
+    // Only "simulated"/"virtual" are excluded; a missing reality is a phone.
+    const reality = str(hw?.reality);
+    if (reality === "virtual" || reality === "simulated") continue;
+    if (hw?.reality !== undefined && reality !== "physical") continue;
+    if (hw?.platform !== "iOS") continue;
     const udid = str(hw.udid) || str(d.identifier);
     if (!udid) continue;
-    const tunnel = str(d.connectionProperties?.tunnelState);
-    out.push({
+    const tunnel =
+      str(d.connectionProperties?.tunnelState) ||
+      str(d.properties?.connection?.tunnelState) ||
+      str(d.properties?.connection?.state);
+    const phone: PhysicalIphone = {
       udid,
-      name: str(d.deviceProperties?.name),
+      name: str(d.deviceProperties?.name) || str(d.properties?.device?.name),
       model: str(hw.marketingName) || str(hw.productType),
-      osVersion: str(d.deviceProperties?.osVersionNumber),
+      osVersion:
+        str(d.deviceProperties?.osVersionNumber) || str(d.properties?.software?.osVersionNumber),
       state: tunnel || "unavailable",
-    });
+    };
+    const prev = byUdid.get(udid);
+    if (!prev || (!REACHABLE.has(prev.state) && REACHABLE.has(phone.state))) {
+      byUdid.set(udid, phone);
+    }
   }
-  return out;
+  return [...byUdid.values()];
 }
 
 export async function listPhysicalIphones(

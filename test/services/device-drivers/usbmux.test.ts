@@ -103,6 +103,16 @@ describe("usbmux client", () => {
     expect(lastConnect?.DeviceID).toBe(1);
   });
 
+  it("keeps early tunnel data for a listener attached a macrotask later", async () => {
+    const s = await connectToDevicePort("UDID-A", 8100, { socketPath: sock });
+    await new Promise((r) => setTimeout(r, 20));
+    const got: string[] = [];
+    s.on("data", (d) => got.push(d.toString()));
+    await new Promise((r) => setTimeout(r, 50));
+    s.destroy();
+    expect(got.join("")).toBe("hello");
+  });
+
   it("rejects a non-zero reply naming the code", async () => {
     connectCode = 3;
     await expect(connectToDevicePort("UDID-A", 8100, { socketPath: sock })).rejects.toThrow(

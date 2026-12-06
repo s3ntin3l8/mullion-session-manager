@@ -18,7 +18,7 @@ export interface UsbDevice {
 }
 
 export interface UsbmuxOptions {
-  /** Overrides the socket path (`DEVICE_USBMUXD_SOCKET`, then /var/run/usbmuxd). */
+  /** Overrides the socket path (default /var/run/usbmuxd); tests inject a temp one. */
   socketPath?: string;
 }
 
@@ -27,9 +27,8 @@ export interface ListUsbDevicesOptions extends UsbmuxOptions {
   includeNetwork?: boolean;
 }
 
-/** Test-only override: the socket path is a host fact, not app config. */
 export function usbmuxSocketPath(override?: string): string {
-  return override ?? (process.env.DEVICE_USBMUXD_SOCKET || DEFAULT_SOCKET);
+  return override ?? DEFAULT_SOCKET;
 }
 
 // ---- minimal XML plist ----------------------------------------------------
@@ -185,21 +184,23 @@ function request(
     );
     const cleanup = () => {
       clearTimeout(timer);
-      socket.off("data", onData);
+      socket.off("readable", onReadable);
       socket.off("error", onErr);
       socket.off("close", onClose);
     };
     const done = (err: Error | null, reply?: { [key: string]: PlistValue }, rest?: Buffer) => {
       cleanup();
       if (err) return reject(err);
-      socket.pause();
+      // The socket was never put in flowing mode, so the leftover stays in the
+      // stream's buffer until the consumer attaches a listener or reads.
       if (rest && rest.length > 0) socket.unshift(rest);
       resolve(reply as { [key: string]: PlistValue });
     };
     const onErr = (err: Error) => done(new Error(`usbmuxd socket error: ${err.message}`));
     const onClose = () => done(new Error("usbmuxd closed the connection before replying"));
-    const onData = (chunk: Buffer) => {
-      buf = Buffer.concat([buf, chunk]);
+    const onReadable = () => {
+      let chunk: Buffer | null;
+      while ((chunk = socket.read() as Buffer | null) !== null) buf = Buffer.concat([buf, chunk]);
       if (buf.length < HEADER_BYTES) return;
       const length = buf.readUInt32LE(0);
       if (length < HEADER_BYTES || length > MAX_REPLY_BYTES) {
@@ -216,7 +217,7 @@ function request(
         done(err instanceof Error ? err : new Error(String(err)));
       }
     };
-    socket.on("data", onData);
+    socket.on("readable", onReadable);
     socket.once("error", onErr);
     socket.once("close", onClose);
     socket.write(frame(message));
@@ -292,7 +293,6 @@ export async function connectToDevicePort(
       const hint = code === 3 ? " (the device refused the port)" : "";
       throw new Error(`usbmuxd Connect to port ${port} failed with code ${String(code)}${hint}`);
     }
-    socket.resume();
     return socket;
   } catch (err) {
     socket.destroy();

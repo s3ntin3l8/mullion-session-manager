@@ -1,6 +1,9 @@
 import { writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { listPhysicalIphones } from "../../../src/services/device-drivers/ios-physical-discovery.js";
+import {
+  listPhysicalIphones,
+  parseDevicectlDevices,
+} from "../../../src/services/device-drivers/ios-physical-discovery.js";
 
 const dev = (udid: string, reality: string, platform: string, tunnel: string) => ({
   identifier: `id-${udid}`,
@@ -36,6 +39,40 @@ describe("listPhysicalIphones", () => {
         osVersion: "26.1",
         state: "unavailable",
       },
+    ]);
+  });
+
+  it("collapses duplicate udids, preferring the reachable entry", () => {
+    const doc = {
+      result: {
+        devices: [
+          dev("A", "physical", "iOS", "unavailable"),
+          dev("A", "physical", "iOS", "connected"),
+        ],
+      },
+    };
+    expect(parseDevicectlDevices(doc).map((p) => [p.udid, p.state])).toEqual([["A", "connected"]]);
+  });
+
+  it("reads the newer properties-only layout", () => {
+    const doc = {
+      result: {
+        devices: [
+          {
+            identifier: "N1",
+            properties: {
+              hardware: { platform: "iOS", udid: "N1", marketingName: "iPhone 18" },
+              device: { name: "New" },
+              software: { osVersionNumber: "27.0" },
+              connection: { tunnelState: "connected" },
+            },
+          },
+          { identifier: "S", properties: { hardware: { reality: "simulated", platform: "iOS" } } },
+        ],
+      },
+    };
+    expect(parseDevicectlDevices(doc)).toEqual([
+      { udid: "N1", name: "New", model: "iPhone 18", osVersion: "27.0", state: "connected" },
     ]);
   });
 
