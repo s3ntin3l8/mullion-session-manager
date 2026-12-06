@@ -83,6 +83,18 @@ describe("agent dashboard link from the primary's public URL", () => {
     expect(hang).toHaveBeenCalledTimes(1);
   });
 
+  it("status stays within the budget when the primary hangs on a cold cache", async () => {
+    const hang = vi.fn<PublicUrlFetch>(() => new Promise(() => {}));
+    const started = Date.now();
+    const s = await collectStatus(agentHome(), {
+      probe: down,
+      checkLatest: noCheck,
+      fetchPublicUrl: hang,
+    });
+    expect(s.dashboardUrl).toBe("http://192.168.2.152:3100");
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
   it("serves a second call within the TTL from the cache, then refetches after it", async () => {
     const home = agentHome();
     const layout = loadLayout(home);
@@ -149,6 +161,10 @@ describe("agent dashboard link from the primary's public URL", () => {
     expect(validPublicOrigin("https://a.example.com/")).toBe("https://a.example.com");
     expect(validPublicOrigin("https://a.example.com/x")).toBeNull();
     expect(validPublicOrigin("javascript:alert(1)")).toBeNull();
+    expect(validPublicOrigin("https://Mullion.example.com")).toBe("https://mullion.example.com");
+    expect(validPublicOrigin("https://x.example.com:443")).toBe("https://x.example.com");
+    expect(validPublicOrigin("https://x.example.com/#")).toBe("https://x.example.com");
+    expect(validPublicOrigin("https://x.example.com/#frag")).toBeNull();
   });
 });
 

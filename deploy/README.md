@@ -393,7 +393,10 @@ primary (`GET /api/server-info`, `publicUrl`) and `mullion-host status` reports
 that origin as `dashboardUrl` (what the desktop tray's "Open dashboard" opens),
 so an agent can reach the primary on a direct `ip:port` while people use the
 public domain. The answer is cached for an hour (five minutes after a failure);
-an unreachable primary or an unset value keeps the primary's own origin.
+an unreachable primary or an unset value keeps the primary's own origin. The
+request carries no credential, so a primary with in-app auth
+(`MULLION_AUTH_TOKEN` or OIDC) answers 401 and the agent keeps the primary's
+own origin too.
 
 ## Optional: SSH-agent bridge behind a forwardAuth gateway (issues #820, #1072)
 

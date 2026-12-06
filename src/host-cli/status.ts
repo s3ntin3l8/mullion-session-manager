@@ -152,9 +152,17 @@ export const fetchPrimaryPublicUrl: PublicUrlFetch = async (primaryBase, signal)
 /** An http(s) origin with no credentials and no path, or null. */
 export function validPublicOrigin(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 2048) return null;
-  const origin = normalizePairingOrigin(value);
-  // normalizePairingOrigin drops a path; a reported value with one is ignored.
-  return origin !== null && origin === value.replace(/\/+$/, "") ? origin : null;
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  if (u.username || u.password || u.search || (u.hash && u.hash !== "#")) return null;
+  if (u.pathname !== "" && u.pathname !== "/") return null;
+  if (value.includes("?")) return null;
+  return normalizePairingOrigin(u.origin);
 }
 
 /**
