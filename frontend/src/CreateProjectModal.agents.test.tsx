@@ -206,6 +206,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
       defaultReviewAgent: null,
       mergeOnApprove: false,
       autoApprove: false,
+      pushTaskBranchOnFailure: false,
       allowCrossProjectSpawn: false,
       maxAutoReturnRounds: null,
       conventionalCommitTitles: false,
@@ -247,6 +248,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
       defaultReviewAgent: null,
       mergeOnApprove: false,
       autoApprove: false,
+      pushTaskBranchOnFailure: false,
       allowCrossProjectSpawn: false,
       maxAutoReturnRounds: null,
       conventionalCommitTitles: true,
@@ -288,6 +290,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
       defaultReviewAgent: null,
       mergeOnApprove: false,
       autoApprove: false,
+      pushTaskBranchOnFailure: false,
       allowCrossProjectSpawn: false,
       maxAutoReturnRounds: null,
       conventionalCommitTitles: false,
@@ -298,7 +301,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
     });
   });
 
-  it("passes mergeOnApprove/autoApprove through to onCreate on save, toggled on", async () => {
+  it("passes the Task Master toggles through to onCreate on save", async () => {
     vi.mocked(api.listProjectActions).mockResolvedValue([]);
     const onCreate = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -320,6 +323,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
     await user.click(
       screen.getByRole("checkbox", { name: /Approve a task automatically on a clean review/ }),
     );
+    await user.click(screen.getByRole("checkbox", { name: "Save work in progress to origin" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(onCreate).toHaveBeenCalledWith({
@@ -330,6 +334,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
       defaultReviewAgent: null,
       mergeOnApprove: true,
       autoApprove: true,
+      pushTaskBranchOnFailure: true,
       allowCrossProjectSpawn: false,
       maxAutoReturnRounds: null,
       conventionalCommitTitles: false,
@@ -592,7 +597,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
     });
   });
 
-  it("pre-fills mergeOnApprove/autoApprove from the project's current values", () => {
+  it("pre-fills Task Master toggles from the project's current values", () => {
     vi.mocked(api.listProjectActions).mockResolvedValue([]);
     render(
       <CreateProjectModal
@@ -602,6 +607,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
         projectId={1}
         initialMergeOnApprove={true}
         initialAutoApprove={true}
+        initialPushTaskBranchOnFailure={true}
         onClose={vi.fn()}
         onCreate={vi.fn().mockResolvedValue(undefined)}
       />,
@@ -613,5 +619,6 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
     expect(
       screen.getByRole("checkbox", { name: /Approve a task automatically on a clean review/ }),
     ).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Save work in progress to origin" })).toBeChecked();
   });
 });

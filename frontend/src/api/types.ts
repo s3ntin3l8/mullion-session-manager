@@ -231,6 +231,7 @@ export interface Project {
   // Needs a review agent configured (defaultReviewAgent above) to ever
   // produce a verdict at all. Mirrors projects.autoApprove.
   autoApprove: boolean | null;
+  pushTaskBranchOnFailure: boolean;
   // #2110 — a "coordinator" project: its sessions may spawn child sessions in
   // other projects. Null/false = off. Mirrors projects.allowCrossProjectSpawn.
   allowCrossProjectSpawn: boolean | null;

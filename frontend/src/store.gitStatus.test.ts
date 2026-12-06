@@ -23,6 +23,7 @@ const PROJECT_1: Project = {
   defaultAgent: null,
   defaultReviewAgent: null,
   mergeOnApprove: null,
+  pushTaskBranchOnFailure: false,
   autoApprove: null,
   allowCrossProjectSpawn: null,
   maxAutoReturnRounds: null,

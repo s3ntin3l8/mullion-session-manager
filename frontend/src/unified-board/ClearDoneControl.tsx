@@ -89,7 +89,7 @@ export function ClearDoneControl({
         <div className="tasks-panel-clear-done-confirm">
           <span className="task-detail-hint">
             Delete every done task{activeProjectIds.length > 0 ? " in the current filter" : ""}?
-            This can't be undone.
+            This can't be undone. Mullion also tries to delete remote task branches with no open PR.
             {awaitingMergeCount > 0 &&
               ` ${awaitingMergeCount} of them still ${awaitingMergeCount === 1 ? "has an open PR" : "have open PRs"} awaiting merge — clearing only deletes Mullion's record, the PR${awaitingMergeCount === 1 ? "" : "s"} would drop off the board.`}
           </span>

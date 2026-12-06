@@ -178,6 +178,7 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
     defaultAgent: null,
     defaultReviewAgent: null,
     mergeOnApprove: null,
+    pushTaskBranchOnFailure: false,
     autoApprove: null,
     allowCrossProjectSpawn: null,
     maxAutoReturnRounds: null,

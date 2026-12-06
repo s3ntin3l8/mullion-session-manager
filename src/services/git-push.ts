@@ -97,7 +97,7 @@ const GIT_FETCH_TIMEOUT_MS = 30_000;
 // Mullion only ever creates and pushes branches under this prefix (see
 // task-promote.ts/git-worktree.ts) — forcing a push on anything else would
 // mean overwriting a hand-made or promoted-session branch a human owns.
-const FORCEABLE_BRANCH_PREFIX = "mullion/task-";
+export const TASK_BRANCH_PREFIX = "mullion/task-";
 
 export interface ComparedPush {
   expectedRemoteSha: string;
@@ -137,7 +137,7 @@ export async function pushBranch(
 ): Promise<PushResult> {
   const encodedCredential = Buffer.from(`x-access-token:${token}`).toString("base64");
   const headerValue = `AUTHORIZATION: basic ${encodedCredential}`;
-  const forceable = branch.startsWith(FORCEABLE_BRANCH_PREFIX);
+  const forceable = branch.startsWith(TASK_BRANCH_PREFIX);
 
   if (compared && (!forceable || !isPlainBranchName(branch))) {
     return { ok: false, detail: "A compared push requires a Mullion task branch" };

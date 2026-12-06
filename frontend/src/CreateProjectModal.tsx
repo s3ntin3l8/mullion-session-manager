@@ -4,6 +4,7 @@ import {
   hermesReviewerAvailable,
   withCurrentReviewAgent,
 } from "./settings/agentOptions.js";
+import { ProjectTaskSettingsFields } from "./ProjectTaskSettingsFields.js";
 import { ProjectMultiSelect } from "./ui/ProjectMultiSelect.js";
 import { FolderIcon, HostsIcon, BotIcon } from "./ui/icons.js";
 import { api, ApiError, LOCAL_HOST_ID, MAX_HOST_CWDS, normalizeAgentId } from "./api/index.js";
@@ -87,6 +88,7 @@ interface CreateProjectModalProps {
     // `false` both mean off; the modal always sends a plain boolean.
     mergeOnApprove?: boolean | null;
     autoApprove?: boolean | null;
+    pushTaskBranchOnFailure?: boolean;
     // #2110 — a "coordinator" project: its sessions may start child sessions
     // in other projects. Per-project, edit-mode only, off by default.
     allowCrossProjectSpawn?: boolean | null;
@@ -161,6 +163,7 @@ interface CreateProjectModalProps {
   initialDefaultReviewAgent?: string | null;
   initialMergeOnApprove?: boolean | null;
   initialAutoApprove?: boolean | null;
+  initialPushTaskBranchOnFailure?: boolean;
   initialAllowCrossProjectSpawn?: boolean | null;
   initialCrossProjectTargets?: number[] | null;
   initialAcceptsChildrenFrom?: "any" | "listed" | "none" | null;
@@ -210,6 +213,7 @@ export function CreateProjectModal({
   initialDefaultReviewAgent = null,
   initialMergeOnApprove = null,
   initialAutoApprove = null,
+  initialPushTaskBranchOnFailure = false,
   initialAllowCrossProjectSpawn = null,
   initialCrossProjectTargets = null,
   initialAcceptsChildrenFrom = null,
@@ -267,6 +271,9 @@ export function CreateProjectModal({
   );
   const [mergeOnApprove, setMergeOnApprove] = useState(initialMergeOnApprove ?? false);
   const [autoApprove, setAutoApprove] = useState(initialAutoApprove ?? false);
+  const [pushTaskBranchOnFailure, setPushTaskBranchOnFailure] = useState(
+    initialPushTaskBranchOnFailure,
+  );
   const [allowCrossProjectSpawn, setAllowCrossProjectSpawn] = useState(
     initialAllowCrossProjectSpawn ?? false,
   );
@@ -633,6 +640,7 @@ export function CreateProjectModal({
           : undefined,
         mergeOnApprove: isEdit ? mergeOnApprove : undefined,
         autoApprove: isEdit ? autoApprove : undefined,
+        pushTaskBranchOnFailure: isEdit ? pushTaskBranchOnFailure : undefined,
         allowCrossProjectSpawn: isEdit ? allowCrossProjectSpawn : undefined,
         // Sent only when changed, so saving an unrelated field never rewrites them. An
         // empty target selection means "every project" (null on the wire).
@@ -1273,40 +1281,14 @@ export function CreateProjectModal({
       )}
 
       {isEdit && (
-        <label className="create-modal-field">
-          <span className="create-modal-field-label">Merge on approve</span>
-          <label className="create-modal-dir-confirm-checkbox">
-            <input
-              type="checkbox"
-              checked={mergeOnApprove}
-              onChange={(e) => setMergeOnApprove(e.target.checked)}
-            />
-            Merge a task's PR automatically once it's approved
-          </label>
-          <span className="create-modal-field-hint">
-            Approving a task requests a merge; it lands once GitHub's checks are green and the
-            branch is up to date. Off by default — approving still just opens the PR otherwise.
-          </span>
-        </label>
-      )}
-
-      {isEdit && (
-        <label className="create-modal-field">
-          <span className="create-modal-field-label">Auto-approve</span>
-          <label className="create-modal-dir-confirm-checkbox">
-            <input
-              type="checkbox"
-              checked={autoApprove}
-              onChange={(e) => setAutoApprove(e.target.checked)}
-            />
-            Approve a task automatically on a clean review and green CI
-          </label>
-          <span className="create-modal-field-hint">
-            Needs a review agent configured above — no review agent means no verdict, so a task
-            never auto-approves. Combined with merge on approve, a task can go from claimed to
-            merged with no human click.
-          </span>
-        </label>
+        <ProjectTaskSettingsFields
+          mergeOnApprove={mergeOnApprove}
+          onMergeOnApproveChange={setMergeOnApprove}
+          autoApprove={autoApprove}
+          onAutoApproveChange={setAutoApprove}
+          pushTaskBranchOnFailure={pushTaskBranchOnFailure}
+          onPushTaskBranchOnFailureChange={setPushTaskBranchOnFailure}
+        />
       )}
 
       {isEdit && (

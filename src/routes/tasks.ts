@@ -51,7 +51,11 @@ import { taskConfigEditRefusal } from "../services/task-config-edit.js";
 import { deliverRejectFeedback } from "../services/task-reject.js";
 import { resolveRoundStartHeadSha } from "../services/task-reconciler-auto-return.js";
 import { readLiveWorkerState } from "../services/task-reseed.js";
-import { deleteTaskBranch, type TaskBranchDelete } from "../services/task-branch-delete.js";
+import {
+  deleteTaskBranch,
+  deleteTaskBranchOnOrigin,
+  type TaskBranchDelete,
+} from "../services/task-branch-delete.js";
 import { removeCheckoutForced } from "../services/checkout-removal.js";
 import { resolveCleanupTarget } from "../services/task-cleanup.js";
 import { isOutcomeUnknown, unknownOutcomeText } from "../services/remote-host-errors.js";
@@ -862,9 +866,10 @@ export async function tasksRoute(app: FastifyInstance) {
         return reply.conflict("Task changed since this check — refresh and try again");
       }
 
-      if (force) {
+      if (force || existing.status === "done" || existing.status === "failed") {
         project ??= getProjectOr404(existing.projectId);
-        const torndown = project ? await teardownAbandonedTask(existing, project) : null;
+        const torndown = force && project ? await teardownAbandonedTask(existing, project) : null;
+        if (project) await deleteTaskBranchOnOrigin(app, project, existing.branchName);
         if (torndown && torndown.unknown.length > 0) {
           // The task is gone either way; a 204 here would hide that part of the
           // cleanup may have run (or not) and is not safe to repeat blindly.
@@ -1009,9 +1014,11 @@ export async function tasksRoute(app: FastifyInstance) {
         }
         deleted.push(task.id);
 
-        if (deleteBranches && task.branchName !== null) {
+        if (task.branchName !== null) {
           const project = getProjectOr404(task.projectId);
-          if (project) {
+          if (!project) continue;
+          if (!rateLimited) await deleteTaskBranchOnOrigin(app, project, task.branchName);
+          if (deleteBranches) {
             // Serial, not Promise.all — concurrent git operations across
             // this repo's own worktrees have twice corrupted shared
             // objects; a bulk branch-delete is that exact class of risk.

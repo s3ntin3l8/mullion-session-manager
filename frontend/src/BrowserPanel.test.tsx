@@ -8,38 +8,11 @@ import type { DockviewPanelApi } from "dockview-react";
 import { BrowserPanel } from "./BrowserPanel.js";
 import { useDashboardStore } from "./store/index.js";
 import { api } from "./api/index.js";
-import type { Project, ServerInfo } from "./api/index.js";
-import { makeServerInfo } from "./test/fixtures.js";
+import type { ServerInfo } from "./api/index.js";
+import { makeProject, makeServerInfo } from "./test/fixtures.js";
 import { jsonResponse } from "./test/jsonResponse.js";
 
-const PROJECT: Project = {
-  id: 1,
-  name: "mullion",
-  cwd: "/home/x/mullion",
-  hostId: "local",
-  placement: "pinned",
-  hostCwds: {},
-  devServerUrl: "5173",
-  detectedDevServerPort: null,
-  currentBranch: null,
-  autoFetch: null,
-  ruleFiles: [],
-  defaultAgent: null,
-  defaultReviewAgent: null,
-  mergeOnApprove: null,
-  autoApprove: null,
-  allowCrossProjectSpawn: null,
-  maxAutoReturnRounds: null,
-  conventionalCommitTitles: null,
-  autoTagRelease: null,
-  injectAgentGuide: null,
-  injectProjectBriefing: null,
-  injectWorkflowConventions: null,
-  suppressConventionsInjectionAfterScaffold: null,
-  conventionsHash: null,
-  conventionsDrifted: false,
-  createdAt: "2026-01-01T00:00:00.000Z",
-};
+const PROJECT = makeProject({ name: "mullion", cwd: "/home/x/mullion", devServerUrl: "5173" });
 
 const SERVER_INFO_BASE = makeServerInfo({
   features: { browser: true, devices: false, deviceDiscovery: true },

@@ -4,8 +4,9 @@ import { tasks, type projects, type sessions } from "../db/schema.js";
 import { killSession } from "./session-lifecycle.js";
 import type { SessionBackend } from "./session-backend.js";
 import { killDiags, removeFailedTaskWorktree } from "./task-gate-failure.js";
-import { syncTaskTransition } from "./task-github-sync.js";
+import { recordGithubSyncError, syncTaskTransition } from "./task-github-sync.js";
 import { recordTaskTransition } from "./task-state.js";
+import { preserveTaskBranchOnFailure } from "./task-failure-push.js";
 import { workerNotStartedFailure } from "./task-worker-start.js";
 
 /**
@@ -45,6 +46,12 @@ export async function failActiveTaskWithDiagnostics(
   );
   const failureReason = notStarted?.failureReason ?? params.failureReason;
   const diagnostics = notStarted?.failureDiagnostics ?? killDiagnostics;
+  // Keep the task out of Retry and Abandon until the preservation attempt
+  // has finished with the worker's checkout.
+  const pushError =
+    via === "budget-exceeded"
+      ? await preserveTaskBranchOnFailure(app, task, project, hostId)
+      : null;
   const updated = app.db
     .update(tasks)
     .set({
@@ -53,7 +60,13 @@ export async function failActiveTaskWithDiagnostics(
       failureDiagnostics: diagnostics,
       completedAt: now,
     })
-    .where(and(eq(tasks.id, task.id), inArray(tasks.status, ["claimed", "in_progress"])))
+    .where(
+      and(
+        eq(tasks.id, task.id),
+        eq(tasks.sessionId, session.id),
+        inArray(tasks.status, ["claimed", "in_progress"]),
+      ),
+    )
     .run();
   if (updated.changes === 0) return;
   recordTaskTransition(app, {
@@ -79,7 +92,9 @@ export async function failActiveTaskWithDiagnostics(
     { ...task, status: "failed", failureReason, failureDiagnostics: diagnostics, completedAt: now },
     project,
     "failed",
-  );
+  ).finally(() => {
+    if (pushError) recordGithubSyncError(app, task.id, pushError);
+  });
   // 6.8/#283 — best-effort; a dirty tree is left in place for inspection.
   await removeFailedTaskWorktree(app, task, project, hostId, `${label} failure`);
 }

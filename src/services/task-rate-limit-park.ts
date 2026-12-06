@@ -10,8 +10,9 @@ import { resolveSessionHostId } from "./session-host.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { isTaskInRateLimitGrace } from "./task-rate-limit-grace.js";
 import { recordTaskTransition } from "./task-state.js";
-import { syncTaskTransition } from "./task-github-sync.js";
+import { recordGithubSyncError, syncTaskTransition } from "./task-github-sync.js";
 import { getProjectById } from "./project-store.js";
+import { preserveTaskBranchOnFailure } from "./task-failure-push.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
 
 /** Statuses where the turn is already over, so a park cannot kill a live
@@ -75,9 +76,16 @@ export async function parkRateLimitedTask(
   const message = (resetFailure ?? failure)?.message ?? task.rateLimitMessage;
   if (reset === null) return false;
 
+  const maxParkMs = resolveTaskMasterConfig(app).rateLimitMaxParkHours * 3_600_000;
+  const beyondCap = reset.getTime() - Date.now() > maxParkMs;
+  const project = getProjectById(app, projectId);
+  const hostId = resolveSessionHostId(app, row);
+  const pushError =
+    project && !beyondCap ? await preserveTaskBranchOnFailure(app, task, project, hostId) : null;
+
   if (row.status === "active") {
     try {
-      await resolveBackend(app, resolveSessionHostId(app, row)).terminate(String(sessionId));
+      await resolveBackend(app, hostId).terminate(String(sessionId));
     } catch (err) {
       app.log.warn(
         { err, taskId: task.id, sessionId },
@@ -89,8 +97,7 @@ export async function parkRateLimitedTask(
 
   // #3234 — beyond the cap: the same terminate guard has already run, so a
   // live process is never left under a removed worktree.
-  const maxParkMs = resolveTaskMasterConfig(app).rateLimitMaxParkHours * 3_600_000;
-  if (reset.getTime() - Date.now() > maxParkMs) {
+  if (beyondCap) {
     return failBeyondCap(app, task, row, projectId, reset, message);
   }
 
@@ -133,7 +140,6 @@ export async function parkRateLimitedTask(
 
   // Tell the issue why the task went quiet. Best-effort and never throws
   // (syncTaskTransition swallows GitHub failures), so it cannot undo the park.
-  const project = getProjectById(app, projectId);
   if (project) {
     await syncTaskTransition(
       app,
@@ -147,7 +153,9 @@ export async function parkRateLimitedTask(
       project,
       "rate_limited",
       { resumeAt: reset, message: message ?? undefined },
-    );
+    ).finally(() => {
+      if (pushError) recordGithubSyncError(app, task.id, pushError);
+    });
   }
   return true;
 }

@@ -169,10 +169,10 @@ remaining }`) is modeled on `git-worktree.ts`'s own
   opening a call the transport layer already knows will fail; a local
   (no linked issue) candidate is entirely unaffected.
 
-  Branch deletion (`deleteBranches: true`, off by default) is a **local**
-  concern only — the merge sweep already deletes the remote branch on a
-  successful merge (`deleteRemoteBranch`, called from `attemptMerge`). This
-  repo squash-merges, so a merged task branch's commits are not literally in
+  Clearing a task also attempts to delete its `mullion/task-*` branch on
+  origin after confirming the branch has no open PR. Local branch deletion
+  remains opt-in via `deleteBranches: true`. This repo squash-merges, so a
+  merged task branch's commits are not literally in
   `main`'s history: a non-force `git branch -d` would return `"unmerged"`
   for practically every done task, but blind `force: true` is not
   acceptable either. Resolved explicitly, per row: only force-deletes once
@@ -970,7 +970,8 @@ non-Abandon-path task) are not gated either way.
   only a server-side warning records the skip. A
   leftover session/worktree/branch after a teardown failure is a cleanup
   gap, not a correctness problem, since the task row itself is already
-  gone. When the host's connection drops after the worktree removal or the
+  gone. Abandon also attempts to delete the `mullion/task-*` branch on
+  origin after confirming the branch has no open PR. When the host's connection drops after the worktree removal or the
   branch delete was sent, that step may or may not have run: the response is
   then a `200` with `{ outcomeUnknown, message }` (instead of the usual `204`)
   and the UI shows the message as a toast. Only offered for `failed`/`done` tasks — never one with a live

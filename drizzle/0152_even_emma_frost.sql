@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `push_task_branch_on_failure` integer DEFAULT false NOT NULL;

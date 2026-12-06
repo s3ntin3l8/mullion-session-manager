@@ -30,7 +30,7 @@ vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(i
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { tasks, sessions } = await import("../../src/db/schema.js");
+const { tasks, sessions, projects } = await import("../../src/db/schema.js");
 const { WORKER_STALL_MS, NUDGE_TURN_GRACE_MS } = await import("../../src/services/task-nudge.js");
 const { registerTaskTransitionListener } = await import("../../src/services/task-state.js");
 const reseedModule = await import("../../src/services/task-reseed.js");
@@ -398,6 +398,68 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       return { hostId, workerSession, taskRow: row, worktreePath: `/remote/project-${name}` };
     }
 
+    it.each(["reachable", "unreachable"])(
+      "preserves a budget failure on a %s worker host",
+      async (host) => {
+        const app = await openApp();
+        const { hostId, workerSession, taskRow, worktreePath } = await seedRemoteInProgressTask(
+          app,
+          host,
+        );
+        await setTask(app, taskRow.id, { claimedAt: new Date(Date.now() - 130 * 60_000) });
+        app.db
+          .update(projects)
+          .set({ pushTaskBranchOnFailure: true })
+          .where(eq(projects.id, taskRow.projectId))
+          .run();
+        const backend = buildFakeRemoteBackend(workerSession.id);
+        backend.liveStatus.mockResolvedValue({
+          [String(workerSession.id)]: fakeInfo({ agentTurnInFlight: true }),
+        });
+        vi.spyOn(
+          await import("../../src/services/session-backend.js"),
+          "resolveBackend",
+        ).mockReturnValue(backend);
+        mockResolveHostGitStatus.mockResolvedValue(
+          host === "reachable"
+            ? gitStatus("123abcd", true)
+            : {
+                ok: false,
+                reason: "unreachable",
+                detail: "Worker host disconnected",
+              },
+        );
+        reconcilerMocks.mockResolveRepoRef.mockResolvedValue({ owner: "acme", repo: "widgets" });
+        reconcilerMocks.mockResolveGitHubToken.mockResolvedValue("test-token");
+        vi.spyOn(
+          await import("../../src/services/task-workflow-gate.js"),
+          "evaluateWorkflowGate",
+        ).mockResolvedValue({ kind: "clear" });
+        const push = vi
+          .spyOn(await import("../../src/services/host-git.js"), "pushHostBranch")
+          .mockResolvedValue({ ok: true, value: { ok: true } });
+
+        await reconcileTasks(app);
+
+        const row = await getTask(app, taskRow.id);
+        expect(row.status).toBe("failed");
+        if (host === "reachable") {
+          expectWipSalvage(app, hostId, worktreePath);
+          expect(push.mock.calls[0].slice(1)).toEqual([
+            hostId,
+            worktreePath,
+            taskRow.branchName,
+            "test-token",
+          ]);
+          expect(push).toHaveBeenCalledBefore(backend.terminate);
+        } else {
+          expect(mockCommitHostWipChanges).not.toHaveBeenCalled();
+          expect(push).not.toHaveBeenCalled();
+          expect(row.githubSyncError).toContain("Worker host disconnected");
+        }
+      },
+    );
+
     // HEAD still at baseSha — would trigger the no-commits failure, same as
     // the local-host tests above, now that the gate isn't skipped. The second
     // case mirrors the local "still fails...when the WIP salvage commit
@@ -582,6 +644,72 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
     expect(sessionById(app, sessionId).status).toBe("killed");
     expect(transitions).toContainEqual({ taskId, to: "failed", via: "worker-stalled" });
   });
+
+  it.each([
+    { enabled: false, refusal: null },
+    { enabled: true, refusal: null },
+    { enabled: true, refusal: "remote rejected the push" },
+  ])(
+    "preserves budget-exceeded work with setting $enabled and refusal $refusal",
+    async ({ enabled, refusal }) => {
+      const app = await openApp();
+      const expired = new Date(Date.now() - 130 * 60_000);
+      const { taskId, sessionId } = await createSessionAndTaskWithBase(app, "in_progress", expired);
+      const { projectId } = await getTask(app, taskId);
+      expect(
+        app.db.select().from(projects).where(eq(projects.id, projectId)).get()
+          ?.pushTaskBranchOnFailure,
+      ).toBe(false);
+      if (enabled) {
+        const updated = await app.inject({
+          method: "PATCH",
+          url: `/api/projects/${projectId}`,
+          payload: { pushTaskBranchOnFailure: true },
+        });
+        expect(updated.statusCode).toBe(200);
+        expect(updated.json().pushTaskBranchOnFailure).toBe(true);
+      }
+      const terminate = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+      mockSessionInfo(app, () => ({ agentTurnInFlight: true }));
+      mockResolveHostGitStatus.mockResolvedValue(gitStatus("123abcd", false));
+      mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
+      reconcilerMocks.mockResolveRepoRef.mockResolvedValue({ owner: "acme", repo: "widgets" });
+      reconcilerMocks.mockResolveGitHubToken.mockResolvedValue("test-token");
+      vi.spyOn(
+        await import("../../src/services/task-workflow-gate.js"),
+        "evaluateWorkflowGate",
+      ).mockResolvedValue({ kind: "clear" });
+      const push = vi
+        .spyOn(await import("../../src/services/git-push.js"), "pushBranch")
+        .mockResolvedValue(refusal ? { ok: false, detail: refusal } : { ok: true });
+
+      await reconcileTasks(app);
+
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("failed");
+      expect(row.failureReason).toContain("budget exceeded");
+      expect(row.githubSyncError).toBe(
+        refusal && `Could not preserve the task branch on origin: ${refusal}`,
+      );
+      expect(terminate).toHaveBeenCalledWith(String(sessionId));
+      if (enabled) {
+        expect(mockCommitHostWipChanges.mock.calls[0].slice(1, 3)).toEqual([
+          "local",
+          "/tmp/mullion-task-worktree",
+        ]);
+        expect(push).toHaveBeenCalledWith(
+          "/tmp/mullion-task-worktree",
+          "mullion/task-999",
+          "test-token",
+        );
+        expect(mockCommitHostWipChanges).toHaveBeenCalledBefore(push);
+        expect(push).toHaveBeenCalledBefore(terminate);
+      } else {
+        expect(mockCommitHostWipChanges).not.toHaveBeenCalled();
+        expect(push).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("fires only budget-exceeded (not worker-stalled) when both budget and stall are past due", async () => {
     const { taskId, transitions, row } = await nudgedWorker(130, () => ({

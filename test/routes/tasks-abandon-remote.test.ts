@@ -161,6 +161,48 @@ describe("clear-done branch delete on the worker host (#3193)", () => {
     return cwd;
   }
 
+  it.each([
+    { branch: "mullion/task-3195", open: false, deletes: true },
+    { branch: "mullion/task-3195", open: true, deletes: false },
+    { branch: "feature/keep", open: false, deletes: false },
+  ])("Abandon checks origin for $branch with open PR $open", async ({ branch, open, deletes }) => {
+    const cwd = createGitRepoWithRemote("acme", "widgets");
+    onTestFinished(() => fs.rmSync(cwd, { recursive: true, force: true }));
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, cwd, "abandon-origin");
+    const row = await insertTaskRow(app, {
+      projectId,
+      title: "Discard",
+      status: "failed",
+      branchName: branch,
+    });
+    await connectPat(app, "test-token");
+    await stubResolveBackend({ deleteBranch: async () => ({ deleted: true }) });
+    const github = await import("../../src/services/github-write.js");
+    const find = vi
+      .spyOn(github, "findPullRequestByHead")
+      .mockResolvedValue(
+        open ? { number: 9, htmlUrl: "", nodeId: "", draft: true, title: "" } : null,
+      );
+    const remove = vi.spyOn(github, "deleteRemoteBranch").mockResolvedValue(undefined);
+    onTestFinished(() => {
+      find.mockRestore();
+      remove.mockRestore();
+    });
+
+    expect((await DELETE(app, `/api/tasks/${row.id}?force=true`)).statusCode).toBe(204);
+    if (branch.startsWith("mullion/task-")) {
+      expect(find).toHaveBeenCalledWith("test-token", "acme", "widgets", `acme:${branch}`);
+    } else {
+      expect(find).not.toHaveBeenCalled();
+    }
+    if (deletes) {
+      expect(remove).toHaveBeenCalledWith("test-token", "acme", "widgets", branch);
+    } else {
+      expect(remove).not.toHaveBeenCalled();
+    }
+  });
+
   // A merged done task placed on a remote host, in a GitHub-linked project,
   // and a deleteBranch mock for the caller to install.
   async function mergedPlacedTask(
@@ -187,8 +229,15 @@ describe("clear-done branch delete on the worker host (#3193)", () => {
       status: "done",
       ...task,
     });
+    const github = await import("../../src/services/github-write.js");
+    const find = vi.spyOn(github, "findPullRequestByHead").mockResolvedValue(null);
+    const remove = vi.spyOn(github, "deleteRemoteBranch").mockResolvedValue(undefined);
+    onTestFinished(() => {
+      find.mockRestore();
+      remove.mockRestore();
+    });
     const deleteBranchMock = vi.fn().mockResolvedValue({ deleted: true });
-    return { app, cwd, projectId, remoteHostId, row, deleteBranchMock };
+    return { app, cwd, projectId, remoteHostId, row, deleteBranchMock, remove };
   }
 
   const clearDone = (app: TestApp, projectId: number) =>
@@ -221,7 +270,7 @@ describe("clear-done branch delete on the worker host (#3193)", () => {
   });
 
   it("reports no-host-path and does not delete when the worker host has no mapped path", async () => {
-    const { app, projectId, row, deleteBranchMock } = await mergedPlacedTask(
+    const { app, projectId, row, deleteBranchMock, remove } = await mergedPlacedTask(
       "widgets-clear-done-unmapped",
       "ghp_clear_done_unmapped_host",
       "clear-done-unmapped-p",
@@ -247,5 +296,11 @@ describe("clear-done branch delete on the worker host (#3193)", () => {
       },
     ]);
     expect(deleteBranchMock).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledWith(
+      "ghp_clear_done_unmapped_host",
+      "acme",
+      "widgets-clear-done-unmapped",
+      row.branchName,
+    );
   });
 });
