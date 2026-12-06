@@ -6,14 +6,26 @@ import { fetchMock, textResponse, useGithubWriteFetch } from "../helpers/github-
 
 describe.each([
   {
-    name: "REST",
+    name: "REST GET",
+    status: 404,
     request: () => githubRequest("tok", "owner", "repo", "GET", "/issues/1"),
   },
   {
+    name: "REST POST",
+    status: 403,
+    request: () => githubRequest("tok", "owner", "repo", "POST", "/issues/1", {}),
+  },
+  {
     name: "GraphQL",
+    status: 404,
     request: () => githubGraphQL("tok", "query { viewer { login } }", {}),
   },
-])("$name GitHub request error body", ({ request }) => {
+  {
+    name: "GraphQL",
+    status: 500,
+    request: () => githubGraphQL("tok", "query { viewer { login } }", {}),
+  },
+])("$name GitHub request error body (HTTP $status)", ({ request, status }) => {
   useGithubWriteFetch();
 
   it("reports the status in the fallback when the body read fails", async () => {
@@ -22,16 +34,16 @@ describe.each([
         controller.error(new Error("Connection dropped while reading the body"));
       },
     });
-    fetchMock.mockResolvedValueOnce(new Response(body, { status: 404 }));
+    fetchMock.mockResolvedValueOnce(new Response(body, { status }));
 
     const result = request();
     await expect(result).rejects.toBeInstanceOf(GitHubApiError);
-    await expect(result).rejects.toThrow("(no response body — HTTP 404)");
+    await expect(result).rejects.toThrow(`(no response body — HTTP ${status})`);
   });
 
   it("preserves the API's error body verbatim when it can be read", async () => {
-    const body = '{\n  "message": "Resource not found"\n}';
-    fetchMock.mockResolvedValueOnce(textResponse(404, body));
+    const body = '{\n  "message": "Request failed"\n}';
+    fetchMock.mockResolvedValueOnce(textResponse(status, body));
 
     const result = request();
     await expect(result).rejects.toBeInstanceOf(GitHubApiError);
