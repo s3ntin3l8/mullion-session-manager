@@ -118,7 +118,7 @@ export async function githubRequest<T>(
   }
 
   if (!res.ok) {
-    const responseBody = await res.text().catch(() => "");
+    const responseBody = await res.text().catch(() => `(no response body — HTTP ${res.status})`);
     // #759 — classify BEFORE the write-scope branch below: a rate-limited
     // 403 must never be reported as "the token lacks write access" (the
     // exact misdiagnosis this feature exists to fix).
