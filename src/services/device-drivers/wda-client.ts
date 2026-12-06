@@ -136,6 +136,11 @@ export class WdaClient {
     });
   }
 
+  /** The side button (`/wda/lock`): locks the screen. */
+  async lock(): Promise<void> {
+    await this.inSession("lock", "POST", (s) => `/session/${s}/wda/lock`, {});
+  }
+
   async openUrl(url: string): Promise<void> {
     await this.inSession("open url", "POST", (s) => `/session/${s}/url`, { url });
   }
