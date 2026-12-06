@@ -21,6 +21,14 @@ import {
 
 describe("session-env", () => {
   describe("buildSessionEnv", () => {
+    it("asks Git-bash's login profile to inherit the Windows PATH on win32 only", () => {
+      const base = { PATH: "C:\\Windows\\System32;C:\\Users\\x\\.local\\bin" };
+      const win = buildSessionEnv(base, "win32");
+      expect(win.MSYS2_PATH_TYPE).toBe("inherit");
+      expect(win.PATH).toContain("C:\\Users\\x\\.local\\bin");
+      expect(buildSessionEnv({}, "linux")).not.toHaveProperty("MSYS2_PATH_TYPE");
+    });
+
     it("strips every key in SERVER_ENV_KEYS", () => {
       const base: NodeJS.ProcessEnv = {};
       for (const key of SERVER_ENV_KEYS) base[key] = "leaked";

@@ -268,7 +268,10 @@ export function buildGitConfigEnv(opts: {
  * instead of passing `process.env` directly whenever spawning a terminal
  * session's shell — see pty-manager.ts.
  */
-export function buildSessionEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function buildSessionEnv(
+  base: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
   const env = { ...base };
   for (const key of SERVER_ENV_KEYS) {
     delete env[key];
@@ -308,6 +311,15 @@ export function buildSessionEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.P
   // scrub above, which removed any ambient GIT_CONFIG_COUNT, so this is
   // the only pair git can see. See GIT_CONFIG_NO_AUTO_GC_ENV's comment.
   Object.assign(env, GIT_CONFIG_NO_AUTO_GC_ENV);
+  // Windows: the session shell is Git for Windows' `bash.exe -lc`, whose
+  // /etc/profile rebuilds PATH from Git-bash's own directories and drops the
+  // inherited Windows PATH — so `claude`, `node`, `powershell.exe` were "not
+  // found". MSYS2_PATH_TYPE=inherit makes the login profile keep it, appended
+  // AFTER the MSYS directories (Git-bash's `find`/`sort` still win). Set on the
+  // env, not spliced into the command, so `session.command` stays an opaque
+  // string and agent-detection probes (login-shell.ts) see the same PATH. The
+  // PATH value itself is never logged or rewritten here.
+  if (platform === "win32") env.MSYS2_PATH_TYPE = "inherit";
   // PATH entries the user's interactive rc adds (~/.zshrc, ~/.bashrc) — the
   // `-lc` shells Mullion spawns never read them. See user-shell-env.ts.
   const userPath = getUserShellPath();

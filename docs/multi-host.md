@@ -1429,6 +1429,15 @@ What is specific to them:
   that is a real Windows path, then the standard install locations, then
   next to the `git` on `PATH`. A host with none refuses to launch sessions
   and says so.
+- **Sessions inherit the Windows `PATH`.** Git for Windows' login profile
+  (`/etc/profile`) would otherwise rebuild `PATH` from Git Bash's own
+  directories only, so `claude`, `node` and `powershell.exe` would not be
+  found. Mullion sets `MSYS2_PATH_TYPE=inherit` in the environment of every
+  session shell and of the `command -v` agent-detection probes (both come from
+  `buildSessionEnv()`), so the agent's own Windows `PATH` is kept, appended
+  after Git Bash's directories (its `find`/`sort` still win). No
+  `~/.bash_profile` workaround is needed. A session's own `env` can still
+  override the variable.
 - **Session persistence** comes from a detached pty-host master per session
   — the Windows stand-in for `dtach`, added by
   [#2077](https://github.com/s3ntin3l8/mullion-session-manager/pull/2077)
