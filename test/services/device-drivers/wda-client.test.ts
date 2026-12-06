@@ -16,12 +16,14 @@ describe("WdaClient", () => {
   let calls: Call[];
   let sessionCounter: number;
   let invalidSessions: Set<string>;
+  let malformedSize = false;
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 
   beforeEach(async () => {
     calls = [];
     sessionCounter = 0;
     invalidSessions = new Set();
+    malformedSize = false;
     server = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
@@ -43,7 +45,9 @@ describe("WdaClient", () => {
           return send(404, { value: { error: "invalid session id", message: "gone" } });
         }
         if (req.url?.endsWith("/window/size"))
-          return send(200, { value: { width: 390, height: 844 } });
+          return send(200, {
+            value: malformedSize ? { width: "390" } : { width: 390, height: 844 },
+          });
         send(200, { value: null });
       });
     });
@@ -112,6 +116,11 @@ describe("WdaClient", () => {
     invalidSessions.add("s1").add("s2");
     await expect(client.tap(1, 1)).rejects.toBeInstanceOf(DeviceActionError);
     expect(sessionCounter).toBe(2);
+  });
+
+  it("describes a 2xx response with an unexpected body", async () => {
+    malformedSize = true;
+    await expect(client.windowSize()).rejects.toThrow(/unexpected response body \(http 200\)/);
   });
 
   it("maps an unreachable WDA to a DeviceActionError", async () => {

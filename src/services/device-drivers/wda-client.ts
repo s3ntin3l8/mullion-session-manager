@@ -60,10 +60,10 @@ export class WdaClient {
 
   private fail(what: string, res: WdaResponse): never {
     const e = WdaClient.errorOf(res);
-    throw new DeviceActionError(
-      502,
-      `WebDriverAgent ${what} failed: ${e?.error} ${e?.message}`.trim(),
-    );
+    const detail = e
+      ? `${e.error} ${e.message}`.trim()
+      : `unexpected response body (http ${res.status})`;
+    throw new DeviceActionError(502, `WebDriverAgent ${what} failed: ${detail}`);
   }
 
   async createSession(): Promise<string> {

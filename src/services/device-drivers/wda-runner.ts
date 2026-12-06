@@ -14,6 +14,7 @@ import { connectToDevicePort } from "./usbmux.js";
 const WDA_DEVICE_PORT = 8100;
 const DEFAULT_START_TIMEOUT_MS = 90_000;
 const DEFAULT_POLL_INTERVAL_MS = 500;
+const DEFAULT_STOP_GRACE_MS = 5_000;
 const OUTPUT_TAIL_BYTES = 8 * 1024;
 
 /** The slice of a child process the runner needs; tests inject a fake. */
@@ -36,6 +37,8 @@ export interface WdaRunnerOptions {
   connect?: (udid: string, port: number) => Promise<net.Socket>;
   startTimeoutMs?: number;
   pollIntervalMs?: number;
+  /** How long stop() waits for xcodebuild to exit before SIGKILL (and again after). */
+  stopGraceMs?: number;
 }
 
 const defaultSpawner: WdaSpawner = (command, args) => {
@@ -105,6 +108,10 @@ export class WdaRunner {
   private readonly connect: (udid: string, port: number) => Promise<net.Socket>;
   private readonly startTimeoutMs: number;
   private readonly pollIntervalMs: number;
+  private readonly stopGraceMs: number;
+  private generation = 0;
+  private lastTunnelError: Error | undefined;
+  private exitPromise: Promise<void> | undefined;
   private proc: WdaProcess | undefined;
   private server: net.Server | undefined;
   private readonly sockets = new Set<net.Socket>();
@@ -117,6 +124,7 @@ export class WdaRunner {
     this.connect = options.connect ?? ((udid, port) => connectToDevicePort(udid, port));
     this.startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    this.stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
   }
 
   /** Loopback base URL once started, e.g. http://127.0.0.1:51234. */
@@ -135,6 +143,8 @@ export class WdaRunner {
       throw new DeviceActionError(409, "DEVICE_IOS_WDA_XCTESTRUN is not set on this host");
     }
     this.stopping = false;
+    this.lastTunnelError = undefined;
+    const generation = ++this.generation;
     let output = "";
     let failure: DeviceActionError | undefined;
     let exited: string | undefined;
@@ -149,6 +159,10 @@ export class WdaRunner {
       `id=${udid}`,
     ]);
     this.proc = proc;
+    let markExited: () => void = () => {};
+    this.exitPromise = new Promise<void>((resolve) => {
+      markExited = resolve;
+    });
     const onData = (chunk: Buffer | string) => {
       output = (output + chunk.toString()).slice(-OUTPUT_TAIL_BYTES);
       const step = detectHumanStep(output);
@@ -160,10 +174,14 @@ export class WdaRunner {
     proc.stdout?.on("data", onData);
     proc.stderr?.on("data", onData);
     proc.once("error", (err) => {
+      markExited();
+      if (generation !== this.generation) return;
       exited ??= `could not run xcodebuild: ${err.message}`;
       poke();
     });
     proc.once("exit", (code, signal) => {
+      markExited();
+      if (generation !== this.generation) return;
       const reason = `xcodebuild exited (${signal ?? `code ${String(code)}`})`;
       exited ??= reason;
       poke();
@@ -194,7 +212,7 @@ export class WdaRunner {
         if (left <= 0) {
           throw new DeviceActionError(
             504,
-            `WebDriverAgent did not answer /status within ${Math.round(this.startTimeoutMs / 1000)} s`,
+            `WebDriverAgent did not answer /status within ${Math.round(this.startTimeoutMs / 1000)} s${this.tunnelErrorSuffix()}`,
           );
         }
         await new Promise<void>((resolve) => {
@@ -210,6 +228,11 @@ export class WdaRunner {
       await this.stop();
       throw err;
     }
+  }
+
+  private tunnelErrorSuffix(): string {
+    const err = this.lastTunnelError as Error | undefined;
+    return err ? ` (last tunnel error: ${err.message})` : "";
   }
 
   private listen(udid: string): Promise<void> {
@@ -233,7 +256,10 @@ export class WdaRunner {
             device.pipe(client);
             client.resume();
           },
-          () => client.destroy(),
+          (err: unknown) => {
+            this.lastTunnelError = err instanceof Error ? err : new Error(String(err));
+            client.destroy();
+          },
         );
       });
       server.once("error", reject);
@@ -252,9 +278,28 @@ export class WdaRunner {
     this.proc = undefined;
     this.server = undefined;
     this._port = undefined;
+    const exitPromise = this.exitPromise;
+    this.exitPromise = undefined;
     proc?.kill("SIGTERM");
     for (const s of this.sockets) s.destroy();
     this.sockets.clear();
     if (server) await new Promise<void>((r) => server.close(() => r()));
+    if (proc && exitPromise) {
+      // Wait for the process to actually go so a restart cannot race it for
+      // device port 8100; escalate to SIGKILL once, then stop waiting.
+      const waitFor = (ms: number) =>
+        new Promise<boolean>((resolve) => {
+          const t = setTimeout(() => resolve(false), ms);
+          t.unref();
+          void exitPromise.then(() => {
+            clearTimeout(t);
+            resolve(true);
+          });
+        });
+      if (!(await waitFor(this.stopGraceMs))) {
+        proc.kill("SIGKILL");
+        await waitFor(this.stopGraceMs);
+      }
+    }
   }
 }
