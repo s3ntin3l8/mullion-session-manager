@@ -69,7 +69,13 @@ describe("Windows session PATH", () => {
   it("the launch plan inherits the Windows PATH and keeps the command intact", () => {
     setPlatform("win32");
     setWindowsPath();
-    const plan = buildLaunchPlan(baseSession({ command: "claude", githubAuthMode: "manual" }));
+    const plan = buildLaunchPlan(
+      baseSession({
+        command: "claude",
+        githubAuthMode: "manual",
+        socketPath: String.raw`\\.\pipe\mullion-session-42`,
+      }),
+    );
     expect(plan.env.MSYS2_PATH_TYPE).toBe("inherit");
     // The PATH is passed through verbatim (spaces, parentheses), never rewritten.
     // Exactly one PATH variable, and it carries the Windows PATH.

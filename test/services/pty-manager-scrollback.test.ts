@@ -15,8 +15,14 @@ import {
   fakePtyChildren,
   nodePtyMock,
   resetPtyManagerMocks,
+  sessionOpts,
   spawnSession,
 } from "../helpers/pty-manager-harness.js";
+import { execFile, spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { chmodSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 
 vi.mock("node-pty", () => nodePtyMock());
 vi.mock("../../src/services/bundle-sync.js", () => bundleSyncMock());
@@ -46,6 +52,62 @@ describe("PtyManager", () => {
   // check rather than exact equality so these tests don't hard-code the
   // preamble's own byte content.
   const PRIMARY_PREAMBLE = "\x1b[?1049l";
+
+  it.skipIf(process.platform === "win32")(
+    "captures the command's first line on spawn",
+    async () => {
+      const bootstrap = new EventEmitter();
+      const launchArgv = new Promise<string[]>((resolve) => {
+        vi.mocked(spawn).mockImplementationOnce((file, args) => {
+          const argv = [file, ...(args as string[])];
+          resolve(argv.slice(argv.indexOf("dtach") + 3));
+          return bootstrap as ReturnType<typeof spawn>;
+        });
+      });
+      const command = "sh -c 'echo first; sleep 1; echo second'";
+      vi.stubEnv("SHELL", "/bin/sh");
+      const session = manager.getOrCreate(sessionOpts({ command }));
+      try {
+        const [file, ...args] = await launchArgv;
+        // Model dtach's executable socket bit and its output routing. The
+        // actual shell argv from Session's bootstrap runs before the attach.
+        writeFileSync(session.socketPath, "", { mode: 0o600 });
+        const child = execFile(file, args, { timeout: 4_000 });
+        const closed = once(child, "close");
+        child.stdout?.on("data", (chunk: Buffer) => {
+          fakePtyChildren[0]?.emitData(chunk.toString());
+        });
+        await delay(150);
+        bootstrap.emit("exit", 0);
+        await session.spawnOutcome();
+        chmodSync(session.socketPath, 0o700);
+        expect(await closed).toEqual([0, null]);
+        expect(session.getScrollback().toString()).toBe(`${PRIMARY_PREAMBLE}first\nsecond\n`);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")("replays live reattach output exactly once", async () => {
+    const socketPath = `${sessionsDir}/1.sock`;
+    const master = createServer((connection) => connection.end());
+    master.listen(socketPath);
+    await once(master, "listening");
+    try {
+      // A fresh manager found this still-live socket on disk at startup.
+      const session = await spawnSession(manager);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(session.getScrollback().toString()).toBe(PRIMARY_PREAMBLE);
+      fakePtyChildren[0].emitData("already-running program\r\n");
+      expect(session.getScrollback().toString()).toBe(
+        `${PRIMARY_PREAMBLE}already-running program\r\n`,
+      );
+    } finally {
+      master.close();
+      await once(master, "close");
+    }
+  });
 
   // Perf audit finding B8(1) — getScrollbackTail() backs the 10s
   // dev-server-detect sweep (dev-server-detect.ts's

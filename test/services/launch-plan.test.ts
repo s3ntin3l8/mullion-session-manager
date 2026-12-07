@@ -690,12 +690,23 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
   // scope on Linux) is the scope backend's business, so the `systemd-run`
   // wrapper is no longer part of the plan's argv — see
   // src/services/scope/types.ts.
-  it("argv is the bare program, with no supervisor wrapper", () => {
-    const plan = buildLaunchPlan(
-      baseSession({ id: "55", socketPath: "/tmp/sessions/55.sock", command: "bash" }),
-    );
+  it("wraps the login shell for dtach without changing the command argument", () => {
+    const socketPath = "/tmp/sessions with spaces/55.sock";
+    const command = "printf '%s\\n' \"$VAR\"\n# trailing spaces  ";
+    const plan = buildLaunchPlan(baseSession({ id: "55", socketPath, command }));
 
-    expect(plan.argv).toEqual(["dtach", "-n", "/tmp/sessions/55.sock", plan.shell, "-lc", "bash"]);
+    expect(plan.argv).toEqual([
+      "dtach",
+      "-n",
+      socketPath,
+      "/bin/sh",
+      "-c",
+      expect.any(String),
+      socketPath,
+      plan.shell,
+      "-lc",
+      command,
+    ]);
   });
 
   describe("task-push block (#2102)", () => {
