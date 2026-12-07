@@ -21,7 +21,7 @@ import os from "node:os";
 import { mkdirSync } from "node:fs";
 import type { HookMessageKind } from "./hook-protocol.js";
 import path from "node:path";
-import { buildGitConfigEnv, buildSessionEnv } from "./session-env.js";
+import { buildGitConfigEnv, buildSessionEnv, foldWindowsPathEnv } from "./session-env.js";
 import type { SessionGithubMode } from "./session-github-token.js";
 import { githubCredentialHelperCommand, githubWrapperBinDir } from "./session-github-helper.js";
 import type { GitIdentity } from "./git-env.js";
@@ -293,6 +293,9 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   // overridden by it. A dock control or direct caller's env is real, but
   // Mullion's own session plumbing always wins.
   Object.assign(sessionEnv, session.env);
+  // A caller's env may spell the variable `Path` (Windows); re-fold so the
+  // shell never inherits two PATH variables (session-env.ts).
+  if (process.platform === "win32") foldWindowsPathEnv(sessionEnv);
   // #2102 — a Task Master session's own `git push origin` must fail: its
   // branch is pushed by Mullion (gated, bot identity), not with the operator's
   // ambient credentials. After session.env, so the caller cannot override it
@@ -526,6 +529,7 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     taskId: session.taskId,
   });
   Object.assign(sessionEnv, envAdditions);
+  if (process.platform === "win32") foldWindowsPathEnv(sessionEnv);
 
   // Issue: skip-permissions flag — if the caller requested it, append the
   // agent-specific flag (e.g. `--dangerously-skip-permissions`, `--auto`)
