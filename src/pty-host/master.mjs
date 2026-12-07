@@ -29,6 +29,12 @@ const SERVE_READY_POLL_MS = 50;
 /** How long the master lingers after its program exits, so the EXIT frames flush. */
 const EXIT_FLUSH_MS = 200;
 
+/** How long an exited program's output is available if no client has attached. */
+const FIRST_ATTACH_EXIT_GRACE_MS = 5_000;
+
+/** Cap the startup prefix (including frame headers) even if no client ever attaches. */
+const MAX_STARTUP_BYTES = 256 * 1024;
+
 /**
  * How much unsent output the master holds for one client before it starts
  * DROPPING that client's output. A client that stops reading (a hung
@@ -183,6 +189,19 @@ export function serve(endpoint, program, args, opts) {
   /** Clients that have presented the token — the only ones that get output. */
   const clients = new Set();
   let term = null;
+  let startupFrames = [];
+  let startupBytes = 0;
+  let exitFrame = null;
+  let exitTimer;
+
+  const finishExit = () => {
+    clearTimeout(exitTimer);
+    exitTimer = undefined;
+    startupFrames = null;
+    // A clean close also removes a unix socket file; a pipe has none.
+    server.close();
+    setTimeout(() => finish(0), EXIT_FLUSH_MS);
+  };
 
   const server = net.createServer((socket) => {
     let authed = false;
@@ -200,12 +219,20 @@ export function serve(endpoint, program, args, opts) {
           clearTimeout(authTimer);
           clients.add(socket);
           socket.write(encodeVersion());
+          if (startupFrames) {
+            for (const frame of startupFrames) socket.write(frame);
+            startupFrames = null;
+          }
+          if (exitFrame) {
+            socket.end(exitFrame);
+            if (exitTimer) finishExit();
+          }
         } else {
           socket.destroy();
         }
         return;
       }
-      if (!term) return;
+      if (!term || exitFrame) return;
       if (type === FRAME_DATA) {
         term.write(payload.toString("utf8"));
       } else if (type === FRAME_RESIZE && payload.length >= 4) {
@@ -256,23 +283,34 @@ export function serve(endpoint, program, args, opts) {
     }
     term.onData((data) => {
       const frame = encodeFrame(FRAME_DATA, Buffer.from(data, "utf8"));
+      if (startupFrames && startupBytes < MAX_STARTUP_BYTES) {
+        // Keep a contiguous prefix of whole frames. After the first overflow,
+        // later smaller frames must not fill the gap with non-contiguous data.
+        if (startupBytes + frame.length <= MAX_STARTUP_BYTES) {
+          startupFrames.push(frame);
+          startupBytes += frame.length;
+        } else {
+          startupBytes = MAX_STARTUP_BYTES;
+        }
+      }
       for (const client of clients) {
         // Whole frames only, so a client that catches up is never mid-frame.
         if (client.writableLength < MAX_CLIENT_BACKLOG_BYTES) client.write(frame);
       }
     });
     term.onExit(({ exitCode }) => {
-      const frame = encodeExit(exitCode ?? -1);
-      for (const client of clients) client.end(frame);
-      // A clean close also removes a unix socket file; a pipe has none.
-      server.close();
-      setTimeout(() => finish(0), EXIT_FLUSH_MS);
+      exitFrame = encodeExit(exitCode ?? -1);
+      for (const client of clients) client.end(exitFrame);
+      if (startupFrames) exitTimer = setTimeout(finishExit, FIRST_ATTACH_EXIT_GRACE_MS);
+      else finishExit();
     });
   });
 
   return {
     stop: () => {
-      if (term) term.kill();
+      if (exitTimer) finishExit();
+      else if (exitFrame) return;
+      else if (term) term.kill();
       else server.close();
     },
   };

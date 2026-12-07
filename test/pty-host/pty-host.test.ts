@@ -98,11 +98,8 @@ async function waitServing(endpoint: string, ms = 10_000) {
  * Attaches once the master serves, collects output, and returns once the
  * program is answering input on this connection.
  *
- * Not by waiting for the program's "ready" line: the master keeps no
- * scrollback, so a line printed before this client connected is gone for
- * good — and under load the attach can easily land after it. Instead it
- * keeps sending "ping" until the echo comes back, which can only happen
- * once both the client and the program are live.
+ * The "ready" line only goes to the first client. Keep sending "ping"
+ * until the echo comes back, which proves this connection is live.
  */
 async function attachReady(endpoint: string) {
   await waitServing(endpoint);
