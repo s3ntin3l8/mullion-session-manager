@@ -60,7 +60,7 @@ async function currentRelease(currentLink: string): Promise<string | null> {
 }
 
 const isStringArray = (v: unknown): v is string[] =>
-  Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string" && x !== "");
+  Array.isArray(v) && v.length >= 2 && v.every((x) => typeof x === "string" && x.trim() !== "");
 const isNonEmptyString = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
 /**
@@ -77,9 +77,11 @@ async function repairInfo(
   if (!isStringArray(info.hostCli)) {
     const node =
       isNonEmptyString(info.node) && (await isFile(info.node)) ? info.node : process.execPath;
-    // Write paths in the form the file already uses (`C:\...` stays backslashed).
-    const base = isNonEmptyString(info.home) ? info.home : opts.home;
-    const p = /^[A-Za-z]:|\\/.test(base) ? path.win32 : path.posix;
+    // Base on the verified MULLION_HOME, and join in its own separator style:
+    // the installer writes `C:/Users/...` (cygpath -m), a backslashed home
+    // stays backslashed, a POSIX home stays POSIX.
+    const base = opts.home;
+    const p = base.includes("\\") ? path.win32 : path.posix;
     next.hostCli = [node, p.join(base, "current", "dist", "cli", "host.mjs")];
     changed = true;
   }
@@ -183,7 +185,11 @@ export async function ensureInstallJson(
   }
 }
 
-/** Unique temp name + rename: a concurrent reader never sees half a file. */
+/**
+ * Unique temp name + rename: a concurrent reader never sees half a file. A
+ * concurrent self-update.sh write can be overwritten by this one; the file then
+ * self-heals at the next start.
+ */
 async function writeAtomic(file: string, info: object, platform: NodeJS.Platform): Promise<void> {
   const tmp = `${file}.${process.pid}.repair.tmp`;
   try {

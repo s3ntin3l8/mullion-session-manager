@@ -85,7 +85,7 @@ describe("ensureInstallJson", () => {
   const windowsShaped = {
     role: "agent",
     version: "0.3.60",
-    home: "C:\\Users\\x\\AppData\\Local\\Mullion",
+    home: "C:/Users/x/AppData/Local/Mullion",
     taskName: "Mullion-agent",
     node: "C:\\nonexistent\\node.exe",
     envFile: "C:\\Users\\x\\AppData\\Local\\Mullion\\.env",
@@ -102,10 +102,29 @@ describe("ensureInstallJson", () => {
       ...windowsShaped,
       service: "Mullion-agent",
       version: "0.3.75",
-      hostCli: [process.execPath, `${windowsShaped.home}\\current\\dist\\cli\\host.mjs`],
+      hostCli: [process.execPath, path.posix.join(home, "current", "dist", "cli", "host.mjs")],
     });
     expect(Object.keys(info).slice(0, 7)).toEqual(Object.keys(windowsShaped));
     expect(fs.readdirSync(home).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("bases hostCli on MULLION_HOME, not a stale install.json home, and repairs a degenerate argv", async () => {
+    fs.writeFileSync(
+      file(),
+      JSON.stringify({
+        role: "agent",
+        home: "/old/root",
+        hostCli: ["node", " "],
+        version: "0.3.75",
+      }),
+    );
+    await ensureInstallJson({ home, role: "agent", log, platform: "linux" });
+    const info = JSON.parse(fs.readFileSync(file(), "utf8"));
+    expect(info.hostCli[1]).toBe(path.join(home, "current", "dist", "cli", "host.mjs"));
+    expect(info.home).toBe("/old/root");
+    fs.writeFileSync(file(), JSON.stringify({ ...info, hostCli: ["node"] }));
+    await ensureInstallJson({ home, role: "agent", log, platform: "linux" });
+    expect(JSON.parse(fs.readFileSync(file(), "utf8")).hostCli).toHaveLength(2);
   });
 
   it("uses info.node when it exists, and the platform service name without a taskName", async () => {
