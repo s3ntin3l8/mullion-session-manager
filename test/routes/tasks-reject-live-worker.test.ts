@@ -115,7 +115,10 @@ describe("POST /api/tasks/:id/reject on a task with a live worker", () => {
     expect(opts.text).toContain("mullion/task-reject-live");
     expect(opts.text).not.toContain("as a Mullion Task Master worker");
     expect(opts.text).not.toContain("the widget explodes");
-    expect((await readTaskRow(app, taskId)).resumeSeedPrompt).toBe(opts.text);
+    const seed = (await readTaskRow(app, taskId)).resumeSeedPrompt;
+    expect(seed).toContain("as a Mullion Task Master worker");
+    expect(seed).toContain("the widget explodes");
+    expect(seed).toContain("please fix the tests");
     expect(terminate).not.toHaveBeenCalled();
   });
 

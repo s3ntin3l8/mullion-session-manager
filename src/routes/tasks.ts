@@ -1489,7 +1489,7 @@ export async function tasksRoute(app: FastifyInstance) {
       }
       const project = getProjectOr404(existing.projectId);
       const feedback = request.body.feedback ?? null;
-      const { updated, promptOptions } = await beginRejectSpell(app, existing, project, feedback);
+      const { updated, prepared } = await beginRejectSpell(app, existing, project, feedback);
       if (!updated) return reply.conflict("Task was no longer in reviewing by the time this ran");
       recordTaskTransition(app, {
         taskId,
@@ -1513,7 +1513,7 @@ export async function tasksRoute(app: FastifyInstance) {
           project,
           feedback,
           worker,
-          promptOptions,
+          prepared,
         );
         if (!reseeded) {
           // Issue #987 — a re-seed was needed (the previous session had exited,
@@ -1535,6 +1535,7 @@ export async function tasksRoute(app: FastifyInstance) {
               status: "failed",
               failureReason: "re-seed spawn failed after reject",
               completedAt: failedAt,
+              resumeSeedPrompt: null,
             },
             { whenStatus: "in_progress" },
           );
@@ -1546,17 +1547,7 @@ export async function tasksRoute(app: FastifyInstance) {
               to: "failed",
               via: "reject",
             });
-            void syncTaskTransition(
-              app,
-              {
-                ...updated,
-                status: "failed",
-                failureReason: "re-seed spawn failed after reject",
-                completedAt: failedAt,
-              },
-              project,
-              "failed",
-            );
+            void syncTaskTransition(app, failed, project, "failed");
           }
         }
       }

@@ -1207,19 +1207,20 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   (an older peer build, a 5xx) is read as "no request" and the approval is
   carried; a host that is merely unreachable is retried next tick, without
   holding up the host's other tasks.
-- **Every auto-return round keeps its seed for a park resume** (`#3809`).
+- **Auto-return and Reject rounds keep their seeds for a park resume** (`#3809`, `#3841`).
   `autoReturnTask` writes the round's prompt to `resumeSeedPrompt` for every
   reason, not only suggestions (whose rapid-exit re-seed still reads
   `suggestionsSeedPrompt`; the two columns are separate so that path is
   unchanged), and its failed-re-seed rollback restores the previous value.
+  Reject replaces any previous seed with the full prompt for a fresh worker.
   The column is the one marker of "a round is running" that a rate-limit
   park and the next claim leave alone: `claimTask`'s reservation of a kept
   branch clears `failureReason` and `rateLimitUntil`, so by dispatch those
   can no longer tell a park resume from a failed-task Retry. It is cleared
   when the round ends (`handoffInProgressWorker`, the suggestions-budget
-  hand-off) and by every write that starts a spell of its own: `enqueueRetry`,
-  Reject, "Start fresh", and a claim that cuts a fresh branch. The resume
-  itself does not clear it, so a round parked twice resumes twice. See
+  hand-off), if Reject fails to re-seed, and by `enqueueRetry`, "Start fresh",
+  and a claim that cuts a fresh branch. The seed survives the resume, so a
+  round parked twice resumes twice. See
   [Rate-limit grace](#rate-limit-grace) for the consumer.
 - **The round budget** (`tasks.autoReturnRounds`, renamed from
   `reviewRounds` — the TS property only; the SQL column stays
@@ -1552,11 +1553,10 @@ live against both. agy uses `-i=<value>` rather than a space-separated
 either way — the equals form only matters for a print-mode invocation Task
 Master doesn't use today; kept anyway since it's strictly more robust.
 
-A park resume (`#3809`) delivers the interrupted round's stored prompt
-(`resumeSeedPrompt`) through this same argv channel, verbatim: it was built
-for the same worktree on the same host, so nothing in it is rebuilt. A resume
-re-placed onto another host does not replay it (its paths name the old host)
-and gets the retry prompt instead.
+A park resume (`#3809`, `#3841`) delivers the interrupted round's stored prompt
+(`resumeSeedPrompt`) verbatim through this same argv channel. A resume
+re-placed onto another host gets the retry prompt if the seed names the old
+worktree.
 
 Not every agent can receive an initial prompt this way (only adapters that
 declare an `initialPromptArgs` argv form — Claude Code, Codex, agy, and
@@ -3323,13 +3323,13 @@ auto-return round, the row still holds that round's `resumeSeedPrompt` (see
 [Review agent mechanics](#review-agent-mechanics)), and the dispatch spawns
 with it instead of the retry prompt and keeps `approvalCarriedAt`, so a
 suggestions round resumes with its carried approval (`#3809`, task 1833007).
-The Reject route stores its feedback prompt in the same column as it returns
-the task to `in_progress`, so a park can replay the human's feedback after
-`failureReason` is cleared (`#3841`). A Retry, "Start fresh", a fresh claim
-and a normal round end clear the stored prompt. With no marker, the dispatch
-builds the retry prompt and clears `approvalCarriedAt`. A resume re-placed
-onto another host takes that path if the stored prompt names the old
-worktree or the Reject follow-up's PR title file in the old sessions directory.
+The Reject route stores the fresh-worker prompt in the same column as it
+returns the task to `in_progress`. A park can replay the human's feedback,
+the task spec, and the worker preamble after `failureReason` is cleared
+(`#3841`). A Retry, "Start fresh", a fresh claim and a normal round end clear
+the stored prompt. With no marker, the dispatch builds the retry prompt and
+clears `approvalCarriedAt`. A resume re-placed onto another host takes that
+path if the stored prompt names the old worktree, as the Reject preamble does.
 
 Independent of `staleErrorSeconds` —
 the durable task-row anchor decouples the grace window from the session's

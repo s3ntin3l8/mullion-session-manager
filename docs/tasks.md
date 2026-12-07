@@ -311,12 +311,13 @@ waiting for a free concurrency slot. It never holds a session; see the
   suggestions, a merge conflict), that dispatch replays the round's own
   prompt, and a suggestions round keeps its carried approval, so the worker
   finishes the suggestions without a fresh review. A park during a Reject
-  spell replays the human's feedback. A move to another host uses the retry
-  prompt if the stored prompt names the previous host's paths, such as a
-  Reject prompt's PR title file. A park during the first spell (before any
-  round) still gets the retry prompt. A **Retry** of a `failed` task always
-  gets the retry prompt and drops the carried approval. A Retry, "Start
-  fresh", a fresh claim and a normal round end clear the stored prompt.
+  spell replays the human's feedback with the task spec and worker
+  instructions. A move to another host uses the retry prompt if the stored
+  prompt names the old worktree, as the Reject prompt does. A park during the
+  first spell (before any round) still gets the retry prompt. A **Retry** of
+  a `failed` task always gets the retry prompt and drops the carried approval.
+  A Retry, "Start fresh", a fresh claim and a normal round end clear the stored
+  prompt.
 
 - **`in_progress → reviewing`** fires once the worker's turn has genuinely
   ended and the branch has commits past its base — see

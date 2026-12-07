@@ -218,12 +218,9 @@ export function parkResumeSeed(
   roundResume: { approvalCarriedAt?: null; resumeSeedPrompt?: null };
 } {
   const { id, resumeSeedPrompt, worktreePath } = reservation;
-  // Auto-return seeds name the checkout. A Reject follow-up can also name
-  // the title file in the former host's sessions directory.
-  const namesOldHostPaths =
-    resumeSeedPrompt &&
-    ((worktreePath && resumeSeedPrompt.includes(worktreePath)) ||
-      resumeSeedPrompt.endsWith(`task-${id}.title only if its type should change.`));
+  // The full Reject seed names the checkout in its preamble, just like
+  // the host-bound auto-return seeds.
+  const namesOldHostPaths = worktreePath && resumeSeedPrompt?.includes(worktreePath);
   const resumeSeed =
     decision.kind === "replace" && namesOldHostPaths ? null : resumeSeedPrompt || null;
   if (resumeSeed !== null && !commandSupportsSeed(command)) {

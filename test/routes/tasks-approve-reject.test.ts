@@ -584,6 +584,7 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe("failed");
     expect(res.json().failureReason).toBe("re-seed spawn failed after reject");
+    expect((await readTaskRow(app, task.id)).resumeSeedPrompt).toBeNull();
     // Re-seed spawn failed — the OLD sessionId is left in place, not
     // silently nulled or 500ing the whole reject request.
     expect(res.json().sessionId).toBe(oldSessionId);

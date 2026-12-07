@@ -41,12 +41,14 @@ import {
   type LiveWorkerState,
 } from "./task-reseed.js";
 
+type RejectPromptOptions = Parameters<typeof buildRejectFollowUpPrompt>[0];
+
 async function resolveRejectPromptOptions(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect | null,
   feedback: string | null,
-): Promise<Parameters<typeof buildRejectFollowUpPrompt>[0]> {
+): Promise<RejectPromptOptions> {
   // #778 — resolve the title path against the project's own host.
   const commitTitlePath = project?.conventionalCommitTitles
     ? taskCommitTitlePath(
@@ -58,6 +60,25 @@ async function resolveRejectPromptOptions(
       )
     : undefined;
   return { branchName: task.branchName ?? deriveTaskBranchName(task), feedback, commitTitlePath };
+}
+
+async function resolveRejectSeed(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect | null,
+  worktreePath: string,
+  options: RejectPromptOptions,
+): Promise<string> {
+  // Extra issue context is fail-open. The title and body are always available.
+  const issueContext = project ? await resolveTaskIssueContextSafe(app, task, project) : null;
+  return buildRejectPrompt({
+    task: { ...task, ...issueContext },
+    ...options,
+    worktreePath,
+    budgetMinutes: resolveTaskMasterConfig(app).budgetMinutes,
+    agentCommand: task.agentCommand,
+    delegation: task.agentCommand ? resolveWorkerDelegation(app, task.agentCommand, task) : null,
+  });
 }
 
 export async function beginRejectSpell(
@@ -77,6 +98,9 @@ export async function beginRejectSpell(
   // be read.
   const roundStartHeadSha = await resolveRoundStartHeadSha(app, task);
   const promptOptions = await resolveRejectPromptOptions(app, task, project, feedback);
+  const seed = task.worktreePath
+    ? await resolveRejectSeed(app, task, project, task.worktreePath, promptOptions)
+    : null;
   const updated = updateTask(
     app,
     task.id,
@@ -116,13 +140,13 @@ export async function beginRejectSpell(
       // A human sent it back: whatever approval a suggestions round was
       // carrying no longer covers the work, so the next finish re-reviews.
       approvalCarriedAt: null,
-      // Persist the follow-up as part of the transition. A rate-limit
-      // park can replace the worker and overwrite failureReason.
-      resumeSeedPrompt: buildRejectFollowUpPrompt(promptOptions),
+      // A park resume starts a fresh worker, which needs the full task spec
+      // and preamble along with the feedback that failureReason held.
+      resumeSeedPrompt: seed,
     },
     { whenStatus: "reviewing" },
   );
-  return { updated, promptOptions };
+  return { updated, prepared: { options: promptOptions, seed } };
 }
 
 /**
@@ -151,7 +175,7 @@ export async function deliverRejectFeedback(
   feedback: string | null,
   // The caller's own fresh read of the worker, when it has one.
   worker?: LiveWorkerState,
-  promptOptions?: Parameters<typeof buildRejectFollowUpPrompt>[0],
+  prepared?: { options: RejectPromptOptions; seed: string | null },
 ): Promise<boolean> {
   if (!task.sessionId || !task.worktreePath || !task.agentCommand) return true;
   const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
@@ -160,7 +184,8 @@ export async function deliverRejectFeedback(
   const wantedModel = resolveWorkerSpawnModels(app, task.agentCommand, task).model ?? null;
   const modelMismatch =
     launchedModel !== null && wantedModel !== null && launchedModel !== wantedModel;
-  const opts = promptOptions ?? (await resolveRejectPromptOptions(app, task, project, feedback));
+  const opts =
+    prepared?.options ?? (await resolveRejectPromptOptions(app, task, project, feedback));
   if (wasActive) {
     const state = worker ?? (await readLiveWorkerState(app, task));
     if (state.kind === "unreachable") {
@@ -192,26 +217,8 @@ export async function deliverRejectFeedback(
       );
     }
   }
-  // Includes the task spec, not just the feedback: this reaches a FRESH
-  // agent that has no memory of the task — the previous feedback-only
-  // prompt told it "this was rejected, here's why" about work it had never
-  // seen and a spec it had never read.
-  // #939/#1016 — resolved once per spawn, fail-open — see
-  // task-issue-context.ts's own doc comment.
-  const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-  const prompt = buildRejectPrompt({
-    task: {
-      ...task,
-      comments: issueContext?.comments,
-      parent: issueContext?.parent,
-      siblings: issueContext?.siblings,
-    },
-    ...opts,
-    worktreePath: task.worktreePath,
-    budgetMinutes: resolveTaskMasterConfig(app).budgetMinutes,
-    agentCommand: task.agentCommand,
-    delegation: resolveWorkerDelegation(app, task.agentCommand, task),
-  });
+  const prompt =
+    prepared?.seed ?? (await resolveRejectSeed(app, task, project, task.worktreePath, opts));
   return reseedTaskIfSessionExited(app, task, project, prompt, "task reject", {
     force: wasActive,
   });

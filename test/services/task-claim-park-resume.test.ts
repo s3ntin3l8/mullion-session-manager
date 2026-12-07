@@ -114,7 +114,13 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     const projectId = res.json().id as number;
     const [row] = app.db
       .insert(tasks)
-      .values({ projectId, title: "t", status: "ready", agent: "claude" })
+      .values({
+        projectId,
+        title: "Update the parser",
+        body: "Preserve whitespace in quoted values.",
+        status: "ready",
+        agent: "claude",
+      })
       .returning()
       .all();
     const branchName = deriveTaskBranchName(row);
@@ -240,9 +246,14 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(replaceRetry.calls).toBeGreaterThan(calls);
   }
 
-  it("a park resume re-placed onto another host drops a seed that names the old worktree", async () => {
+  it.each([
+    { outcome: "drops a seed that names the old worktree", namesOldWorktree: true },
+    { outcome: "replays a seed without host paths", namesOldWorktree: false },
+  ])("a re-placed park resume $outcome", async ({ namesOldWorktree }) => {
     const ctx = await setup("park-replaced");
-    const seed = `SUGGESTIONS ROUND: work in ${ctx.load().worktreePath}`;
+    const seed = namesOldWorktree
+      ? `SUGGESTIONS ROUND: work in ${ctx.load().worktreePath}`
+      : "SUGGESTIONS ROUND: apply the two nits";
     await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
       reason: "suggestions",
       seedPrompt: seed,
@@ -251,9 +262,15 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
 
     await parkAndReplace(ctx);
 
-    expect(ctx.lastPrompt()).toContain("This is a retry");
-    expect(ctx.lastPrompt()).not.toContain(seed);
-    expect(ctx.load()).toMatchObject({ resumeSeedPrompt: null, approvalCarriedAt: null });
+    if (namesOldWorktree) {
+      expect(ctx.lastPrompt()).toContain("This is a retry");
+      expect(ctx.lastPrompt()).not.toContain(seed);
+      expect(ctx.load()).toMatchObject({ resumeSeedPrompt: null, approvalCarriedAt: null });
+    } else {
+      expect(ctx.lastPrompt()).toBe(seed);
+      expect(ctx.load().resumeSeedPrompt).toBe(seed);
+      expect(ctx.load().approvalCarriedAt).not.toBeNull();
+    }
   });
 
   it("a replayed seed on an agent with no initial-prompt channel is logged, not dropped silently", () => {
@@ -299,8 +316,11 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
 
   it.each([
     { scenario: "on the same host", replace: false, conventionalCommitTitles: true },
-    { scenario: "on a replacement host", replace: true, conventionalCommitTitles: false },
-    { scenario: "across hosts with a title path", replace: true, conventionalCommitTitles: true },
+    {
+      scenario: "across hosts without a title path",
+      replace: true,
+      conventionalCommitTitles: false,
+    },
   ])("a rate-limit park after Reject resumes $scenario", async (opts) => {
     const ctx = await setup("park-reject");
     ctx.app.db
@@ -324,17 +344,22 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(ctx.load().approvalCarriedAt).toBeNull();
     const seed = ctx.load().resumeSeedPrompt;
     expect(seed).toContain("A human reviewed this task and requested changes:\n\nplease redo");
-    expect(seed).toContain(`Keep working on ${ctx.load().branchName}`);
+    expect(seed).toContain("as a Mullion Task Master worker.");
+    expect(seed).toContain(`git worktree at ${ctx.load().worktreePath}`);
+    expect(seed).toContain(`on branch ${ctx.load().branchName}`);
+    expect(seed).toContain("Update the parser\n\nPreserve whitespace in quoted values.");
+    expect(ctx.lastPrompt()).toBe(seed);
 
     if (opts.replace) await parkAndReplace(ctx);
     else await parkAndResume(ctx);
 
-    if (opts.replace && opts.conventionalCommitTitles) {
-      expect(seed).toContain(`task-${ctx.id}.title`);
+    if (opts.replace) {
+      expect(seed).not.toContain(`task-${ctx.id}.title`);
       expect(ctx.lastPrompt()).toContain("This is a retry");
       expect(ctx.lastPrompt()).not.toContain("please redo");
       expect(ctx.load().resumeSeedPrompt).toBeNull();
     } else {
+      expect(seed).toContain(`task-${ctx.id}.title`);
       expect(ctx.lastPrompt()).toBe(seed);
       expect(ctx.lastPrompt()).not.toContain("This is a retry");
       expect(ctx.load().resumeSeedPrompt).toBe(seed);
