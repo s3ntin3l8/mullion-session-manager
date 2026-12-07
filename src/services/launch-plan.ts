@@ -47,6 +47,16 @@ import {
   getHostCpuQuota,
 } from "./host-resources.js";
 import { sessionShell } from "./session-shell.js";
+import { isPipePath } from "../cli/ipc-path.mjs";
+
+// dtach sets the socket's owner-execute bit when it has an attached client.
+// Wait before starting even the login shell, whose startup files can print.
+// Use a five-second deadline and cap the poll count in case the clock moves
+// backward. The subshell keeps the wait's variables out of the session env.
+const WAIT_FOR_DTACH_CLIENT =
+  "(deadline=$(($(/bin/date +%s) + 5)); i=0; " +
+  'while [ ! -x "$0" ] && [ "$i" -lt 100 ] && [ "$(/bin/date +%s)" -lt "$deadline" ]; do ' +
+  '/bin/sleep 0.05 || break; i=$((i + 1)); done); exec "$@"';
 
 // Per-agent skip-permissions flag lookup. Anchored at the start of the
 // trimmed command (optionally path-qualified), same conservative "no
@@ -223,8 +233,8 @@ export interface LaunchPlan {
    * launched agent process) should receive. */
   env: NodeJS.ProcessEnv;
   /**
-   * The PROGRAM to run, fully composed — the argv AFTER the supervisor:
-   * `["dtach", "-n", "<socketPath>", "<shell>", "-lc", "<finalCommand>"]`.
+   * The argv after the supervisor: `dtach -n <socketPath>`, then the
+   * first-attach wrapper and the login shell's argv (just the shell on Windows).
    *
    * Issue #1715 — this used to be the whole `systemd-run --user --scope ... --`
    * argv, because the supervisor was baked into the plan. It isn't any more:
@@ -609,10 +619,15 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     ...(quotaPercent !== undefined ? { cpuQuotaPercent: quotaPercent } : {}),
   };
 
+  const commandArgv = [shell, "-lc", finalCommand];
+  // Named pipes are served by pty-host, which does not use dtach's socket mode.
+  const masterArgv = isPipePath(session.socketPath)
+    ? commandArgv
+    : ["/bin/sh", "-c", WAIT_FOR_DTACH_CLIENT, session.socketPath, ...commandArgv];
   return {
     shell,
     env: sessionEnv,
-    argv: ["dtach", "-n", session.socketPath, shell, "-lc", finalCommand],
+    argv: ["dtach", "-n", session.socketPath, ...masterArgv],
     constraints,
     hooksActive: matched,
     hookEmits: emits,

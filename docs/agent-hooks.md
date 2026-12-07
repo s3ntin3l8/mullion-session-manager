@@ -843,9 +843,9 @@ managed hooks" below has no Codex-MCP entry: `-c` persists nothing to
 #930).** An earlier revision of this feature put the hook token's actual
 value inline in an `env={...}` TOML table — that stayed readable in this
 session's own long-lived `/proc/<dtach|shell>/cmdline` for the whole
-session (`dtach -n <sock> $SHELL -lc <finalCommand>`), not just the spawn
-instant, unlike Claude Code's/agy's own MCP config, which never puts a
-secret in argv at all. Fixed with `env_vars`, an array of env var **NAMES**
+session. The launch plan passes the first-attach wrapper and the login
+shell argv, including `finalCommand`, to dtach. Claude Code's and agy's
+MCP config keeps secrets out of argv. Fixed with `env_vars`, an array of env var **NAMES**
 (confirmed empirically to forward the current value of each named var from
 Codex's own process environment into the spawned MCP server — distinct from
 `env`, which sets literal inline values). Only three constant, non-secret

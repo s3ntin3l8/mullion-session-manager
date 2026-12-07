@@ -123,10 +123,9 @@ export interface WindowsScopeBackendOptions {
  * itself runs inside a kill-on-close job object (a Task Scheduler task, a
  * service wrapper) is a property of how it is installed, not of this backend.
  *
- * **The program is the same one the other backends run.** The launch plan
- * describes `dtach -n <endpoint> <shell> -lc <command>`; this backend runs
- * that very argv with the pty-host master standing in for dtach — it takes
- * dtach's arguments, so nothing upstream of the seam has to know.
+ * The launch plan uses dtach's argv shape, `dtach -n <endpoint> <shell> -lc
+ * <command>`, with the pty-host master standing in for dtach. The first-attach
+ * wrapper applies only to dtach sockets, so the plan skips it for named pipes.
  *
  * **Liveness** is the same socket probe the macOS backend uses, on the
  * session's named pipe: something accepts -> alive; no such pipe (ENOENT) ->

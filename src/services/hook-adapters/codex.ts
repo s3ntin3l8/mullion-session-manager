@@ -441,10 +441,10 @@ export function resolveCodexAgentsSkillsDir(): string {
 // 3. Hermes review, PR #930 — the first revision of this function put the
 //    hook token's VALUE inline in an `env={...}` table, which stayed
 //    readable in this session's own long-lived `/proc/<dtach|shell>/cmdline`
-//    for the session's entire lifetime (`finalCommand` is passed to
-//    `dtach -n <sock> $SHELL -lc <finalCommand>`, pty-manager.ts), not just
-//    at the spawn instant — a real regression versus claude-code.ts's/
-//    agy.ts's own MCP config, which never puts a secret in argv at all.
+//    for the session's entire lifetime. In launch-plan.ts, dtach receives
+//    the first-attach wrapper followed by the login shell argv, including
+//    `finalCommand`. Claude Code's and agy's MCP config keeps secrets out
+//    of argv.
 //    Fixed by using `env_vars` (an ARRAY OF ENV VAR **NAMES**, confirmed
 //    empirically to forward the CURRENT VALUE of each named var from
 //    Codex's own process environment into the spawned server — Codex's own

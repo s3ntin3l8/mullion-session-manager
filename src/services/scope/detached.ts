@@ -279,10 +279,10 @@ export class DetachedScopeBackend implements ScopeBackend {
   /**
    * Launches the program directly — there is no supervisor to wrap it in.
    *
-   * The program is the same `dtach -n <socket> <shell> -lc <command>` the
-   * Linux backend runs inside a systemd scope; only the supervisor around it
-   * differs. `dtach -n` exits as soon as the master it forked is ready, so
-   * this resolves while the session itself keeps running.
+   * Like the Linux backend, this runs `dtach -n <socket>` with the
+   * first-attach wrapper followed by the login shell argv. `dtach -n`
+   * exits as soon as the master it forked is ready, so this resolves while
+   * the session itself keeps running.
    */
   async start(spec: ScopeLaunchSpec): Promise<void> {
     const [command, ...args] = spec.argv;

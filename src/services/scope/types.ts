@@ -69,7 +69,9 @@ export interface ScopeLaunchSpec {
   id: string;
   /**
    * The program to run, fully composed — the argv AFTER the supervisor.
-   * e.g. `["dtach", "-n", "<socket>", "<shell>", "-lc", "<command>"]`.
+   * Session argv starts with `dtach -n <endpoint>`. On Unix sockets the
+   * first-attach wrapper precedes the login shell argv. Named pipes pass
+   * the login shell argv directly to pty-host.
    *
    * The supervisor is the backend's business: the systemd backend wraps this
    * in `systemd-run --user --scope ... --`, a backend with no supervisor runs
