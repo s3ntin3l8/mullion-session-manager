@@ -68,7 +68,8 @@ describe("session-env", () => {
         "PREVIEW_AUTH_REQUIRED",
       ];
       const base: NodeJS.ProcessEnv = Object.fromEntries(leaked.map((k) => [k, "leaked"]));
-      expect(buildSessionEnv(base)).toEqual({
+      // Platform pinned: the exact env differs on win32 (tested above).
+      expect(buildSessionEnv(base, "linux")).toEqual({
         COLORTERM: "truecolor",
         TERM: "xterm-256color",
         // Issue #1851 — the gc.auto override every session carries.
@@ -90,7 +91,7 @@ describe("session-env", () => {
         LOG_LEVEL: "debug",
       };
 
-      const result = buildSessionEnv(base);
+      const result = buildSessionEnv(base, "linux");
 
       // TERM is not in this list: unlike PATH/HOME/SHELL/LOG_LEVEL it is
       // always overwritten (see the TERM-forcing tests below), same
@@ -421,7 +422,7 @@ describe("session-env", () => {
         MULLION_HOME: "/home/bjoern/opt/mullion",
       };
 
-      const result = buildSessionEnv(inherited);
+      const result = buildSessionEnv(inherited, "linux");
 
       expect(result).toEqual({
         PATH: "/usr/bin:/bin",
