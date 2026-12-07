@@ -14,7 +14,14 @@ import {
   STALE_STATUS_SECONDS,
 } from "../services/update-apply.js";
 import type { UpdateCheckResult, UpdateStatus } from "../shared/types.js";
-import { isInstalled, loadLayout, readJsonFile, type InstallLayout } from "./layout.js";
+import {
+  isInstalled,
+  loadLayout,
+  normalizePrimaryBase,
+  readJsonFile,
+  type InstallLayout,
+} from "./layout.js";
+import { normalizePairingOrigin } from "../shared/pairing-link.js";
 import { checkWrapper, type MacosAppWrapperStatus, type ScriptRunner } from "./wrapper.js";
 
 // Issue #2194 — `mullion-host status`: what the desktop tray shows. State is
@@ -78,14 +85,137 @@ export function localBaseUrl(env: Record<string, string>): string {
   return `http://${literal}:${port}`;
 }
 
-export function dashboardUrlFor(layout: InstallLayout): string | null {
+/**
+ * Where a person opens the dashboard. An agent prefers the public URL its
+ * primary reports (`publicUrl`, cached by `agentPublicUrl`) and falls back to
+ * the primary's origin; a primary uses its own MULLION_PUBLIC_URL.
+ */
+export function dashboardUrlFor(
+  layout: InstallLayout,
+  agentPublic: string | null = null,
+): string | null {
   if (layout.role === "agent") {
-    return primaryOriginOf(layout.env.MULLION_PRIMARY_URL ?? "");
+    return agentPublic ?? primaryOriginOf(layout.env.MULLION_PRIMARY_URL ?? "");
   }
   const publicUrl = primaryOriginOf(layout.env.MULLION_PUBLIC_URL ?? "");
   if (publicUrl) return publicUrl;
   const port = Number(layout.env.PORT) || 3000;
   return `http://localhost:${port}`;
+}
+
+// The primary's public URL as an agent learned it, cached next to
+// update-check.json with the same TTLs and budget: `status` is polled by the
+// tray. A cached answer (including "none") never outlives the TTL.
+const PUBLIC_URL_CACHE_FILE = "public-url-check.json";
+const PUBLIC_URL_MAX_BYTES = 256 * 1024;
+
+interface PublicUrlCache {
+  checkedAt: number;
+  /** The validated origin the primary reported; null when it reported none. */
+  publicUrl?: string | null;
+  error?: string;
+  /** The primary this answer is about, so a re-pointed agent never reuses it. */
+  primary?: string;
+}
+
+/** Fetches the primary's `publicUrl` (unvalidated); throws when it cannot. */
+export type PublicUrlFetch = (primaryBase: string, signal: AbortSignal) => Promise<unknown>;
+
+/** GET <primary>/api/server-info, no credentials, no redirects, bounded body. */
+export const fetchPrimaryPublicUrl: PublicUrlFetch = async (primaryBase, signal) => {
+  const res = await fetch(`${primaryBase}/api/server-info`, {
+    signal,
+    redirect: "manual",
+    headers: { accept: "application/json" },
+  });
+  if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > PUBLIC_URL_MAX_BYTES) throw new Error("too large");
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error("no body");
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > PUBLIC_URL_MAX_BYTES) {
+      void reader.cancel().catch(() => {});
+      throw new Error("too large");
+    }
+    chunks.push(value);
+  }
+  const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { publicUrl?: unknown };
+  return parsed?.publicUrl ?? null;
+};
+
+/** An http(s) origin with no credentials and no path, or null. */
+export function validPublicOrigin(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > 2048) return null;
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  if (u.username || u.password || u.search || (u.hash && u.hash !== "#")) return null;
+  if (u.pathname !== "" && u.pathname !== "/") return null;
+  if (value.includes("?")) return null;
+  return normalizePairingOrigin(u.origin);
+}
+
+/**
+ * The primary's public URL for an agent: from the cache file while fresh,
+ * otherwise from the primary within `budgetMs`. Null means "use the primary
+ * origin". A failure or timeout is remembered for UPDATE_FAILURE_TTL_MS.
+ */
+export async function agentPublicUrl(
+  layout: InstallLayout,
+  fetchPublic: PublicUrlFetch = fetchPrimaryPublicUrl,
+  opts: { now?: number; budgetMs?: number } = {},
+): Promise<string | null> {
+  if (layout.role !== "agent") return null;
+  const base = normalizePrimaryBase(layout.env.MULLION_PRIMARY_URL ?? "");
+  if (!base) return null;
+  const now = opts.now ?? Date.now();
+  const file = path.join(layout.home, "data", PUBLIC_URL_CACHE_FILE);
+  const cached = readJsonFile<PublicUrlCache>(file);
+  if (cached && cached.primary === base && typeof cached.checkedAt === "number") {
+    const age = now - cached.checkedAt;
+    const ttl = cached.error ? UPDATE_FAILURE_TTL_MS : UPDATE_CACHE_TTL_MS;
+    if (age >= 0 && age < ttl) return validPublicOrigin(cached.publicUrl);
+  }
+  const budget = opts.budgetMs ?? UPDATE_CHECK_BUDGET_MS;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), budget);
+  timer.unref?.();
+  const save = (c: PublicUrlCache) => {
+    try {
+      writeFileAtomicSync(file, `${JSON.stringify(c, null, 2)}\n`, 0o644);
+    } catch {
+      // A cache that cannot be written only costs another fetch next time.
+    }
+  };
+  try {
+    const timedOut = new Promise<never>((_, reject) => {
+      ctrl.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true });
+    });
+    const raw = await Promise.race([fetchPublic(base, ctrl.signal), timedOut]);
+    const publicUrl = validPublicOrigin(raw);
+    save({ checkedAt: now, publicUrl, primary: base });
+    return publicUrl;
+  } catch (err) {
+    // A failure never keeps a previous answer: fall back to the primary origin.
+    save({
+      checkedAt: now,
+      error: err instanceof Error ? err.message : String(err),
+      primary: base,
+    });
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // The primary's own update check, cached in a file: `status` is polled by the
@@ -196,6 +326,8 @@ export function primaryUpdateFor(
 export interface StatusDeps {
   probe?: ReadyProbe;
   checkLatest: LatestReleaseCheck;
+  /** Asks an agent's primary for its public URL (tests stub it). */
+  fetchPublicUrl?: PublicUrlFetch;
   platform?: NodeJS.Platform;
   /** Runs scripts/macos-app-wrapper.sh (tests stub it). */
   runWrapperScript?: ScriptRunner;
@@ -227,12 +359,13 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
   // The /ready probe, a primary's GitHub check and (macOS) the wrapper check
   // run side by side, so the worst case is the longest budget, not their sum:
   // about 2 s, or WRAPPER_CHECK_TIMEOUT_MS (5 s) when the wrapper check hangs.
-  const [ready, latest, macosAppWrapper] = await Promise.all([
+  const [ready, latest, macosAppWrapper, agentPublic] = await Promise.all([
     (deps.probe ?? probeReady)(`${localBaseUrl(layout.env)}/ready`),
     layout.role === "primary"
       ? primaryUpdateCheck(layout, deps.checkLatest)
       : Promise.resolve(null),
     checkWrapper(layout, deps.platform ?? process.platform, deps.runWrapperScript),
+    layout.role === "agent" ? agentPublicUrl(layout, deps.fetchPublicUrl) : Promise.resolve(null),
   ]);
   const running = ready !== null;
   const body = ready?.body as { sessions?: { alive?: unknown; tracked?: unknown } } | null;
@@ -278,7 +411,7 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
     sessions,
     paired,
     channel,
-    dashboardUrl: dashboardUrlFor(layout),
+    dashboardUrl: dashboardUrlFor(layout, agentPublic),
     update,
     // One read for both fields: self-update.sh truncates and rewrites the file,
     // so two reads could straddle a write and disagree.

@@ -222,4 +222,23 @@ describe("server-info route", () => {
     delete process.env.MULLION_DEMO_VERSION;
     delete process.env.DATABASE_URL;
   });
+
+  it("reports the normalized MULLION_PUBLIC_URL as publicUrl, null when unset", async () => {
+    process.env.DATABASE_URL = `file:${tmpDb}`;
+    const unset = await buildApp();
+    expect(
+      (await unset.inject({ method: "GET", url: "/api/server-info" })).json().publicUrl,
+    ).toBeNull();
+    await unset.close();
+
+    process.env.MULLION_PUBLIC_URL = "https://mullion.example.com";
+    try {
+      const set = await buildApp();
+      const res = await set.inject({ method: "GET", url: "/api/server-info" });
+      expect(res.json().publicUrl).toBe("https://mullion.example.com");
+      await set.close();
+    } finally {
+      delete process.env.MULLION_PUBLIC_URL;
+    }
+  });
 });

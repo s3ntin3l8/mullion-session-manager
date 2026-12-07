@@ -9,6 +9,7 @@ import { resolveTaskMasterConfig } from "../services/task-config.js";
 // src/routes/updates.ts, src/routes/hosts.ts, src/routes/internal.ts and the
 // tests — keeps its import path unchanged.
 import { appVersion } from "../services/app-version.js";
+import { normalizePairingOrigin } from "../shared/pairing-link.js";
 export { appVersion };
 
 /**
@@ -48,6 +49,10 @@ export async function serverInfoRoute(app: FastifyInstance) {
       // it rather than the frontend hardcoding an assumption about which
       // role it's always talking to.
       role: app.config.MULLION_ROLE,
+      // The origin of MULLION_PUBLIC_URL, or null. Agent hosts read it to open
+      // the dashboard on the public address instead of their (possibly direct
+      // ip:port) channel address.
+      publicUrl: normalizePairingOrigin(app.config.MULLION_PUBLIC_URL.trim()),
       nodeEnv: app.config.NODE_ENV,
       port: app.config.PORT,
       encryptionEnabled: app.config.DB_ENCRYPTION_KEY.length > 0,
