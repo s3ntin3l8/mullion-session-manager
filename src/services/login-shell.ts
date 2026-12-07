@@ -34,7 +34,7 @@ import { runShellCapture } from "./shell-spawn.js";
 // and then a SIGKILL escalation. `shell-spawn.ts` owns that machinery and
 // explains why the escalation exists; these are only the two numbers this
 // caller picks.
-const PROBE_TIMEOUT_MS = 5_000;
+export const PROBE_TIMEOUT_MS = 5_000;
 const PROBE_KILL_ESCALATION_MS = 2_000;
 
 /** Why a login-shell run produced no output: the deadline fired, or the shell

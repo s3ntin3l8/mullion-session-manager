@@ -388,7 +388,7 @@ async function sweepHost(
   // never both fire for the same contact.
   const agentTracker = app.hostAgentTracker;
   if (agentTracker && !cameOnline && agentTracker.isStale(hostId, agentsTtlMs(app))) {
-    // Fire-and-forget: the probe runs a login shell per CLI on the host, and a
+    // Fire-and-forget: the remote path and version probes can be slow, and a
     // wedged remote must not delay this host's capacity read below.
     void refreshRemoteHostAgents(app, hostId).catch((err: unknown) => {
       app.log.debug({ err, hostId }, "[host-heartbeat] the agent list refresh failed");

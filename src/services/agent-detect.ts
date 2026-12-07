@@ -1,4 +1,5 @@
-import { runLoginShell, runLoginShellDetailed, type LoginShellFailure } from "./login-shell.js";
+import { runLoginShell, runLoginShellDetailed } from "./login-shell.js";
+import type { LoginShellFailure } from "./login-shell.js";
 import {
   getUserShellEnvStatus,
   invalidateUserShellEnv,
@@ -107,27 +108,28 @@ const HOOK_ADAPTER_EMITS_BY_BIN: Partial<Record<string, readonly HookMessageKind
   mcode: mcodeAdapter.emits,
 };
 
-// B7 — this was the one shell-out in this repo with no timeout at all
-// (every git helper has one, e.g. git-status.ts's GIT_TIMEOUT_MS). A login
-// shell that writes more than the OS pipe buffer (~64 KiB) to stderr
-// (nvm/direnv/rvm warnings on a `-l` profile are the realistic source)
-// blocks on the write syscall forever with nothing here ever reading
-// stderr — so the promise never settled, and with no in-flight dedup
-// around getCachedAgents' cache miss, ten concurrent uncached requests
-// leaked ten blocked shells. The timeout matches GIT_TIMEOUT_MS's
-// magnitude; the SIGKILL-escalation
-// grace period the git-*.ts helpers now use (a `command -v` probe ignoring
-// SIGTERM is exactly as plausible as a wedged git process).
+const KNOWN_BINS = [...KNOWN_SHELLS, ...KNOWN_AGENTS];
+// Each builtin writes its result in the current shell. Start on a fresh line
+// in case a login profile prints a message without a trailing newline.
+const PATH_PROBE_SCRIPT = [
+  "printf '\\n'",
+  ...KNOWN_BINS.map((bin) => `printf '%s=' ${bin}; command -v ${bin} || printf '\\n'`),
+].join("; ");
 
-/** Resolve one binary's path via `command -v`, run inside a login shell so
- * PATH matches exactly what a spawned session would see. Never rejects. A
- * `failure` means the probe could not answer (timeout / error) — distinct
- * from a clean run that printed nothing, i.e. "not installed". */
-function probe(bin: string): Promise<{ path: string | null; failure: LoginShellFailure | null }> {
-  return runLoginShellDetailed(`command -v ${bin}`).then((r) => ({
-    path: r.stdout,
-    failure: r.failure,
-  }));
+/** Read known bin=path records, skipping login-profile output. A later empty
+ * record clears an earlier match so the probe's own answer takes precedence. */
+export function parseAgentPaths(stdout: string): Map<string, string> {
+  const paths = new Map<string, string>();
+  for (const line of stdout.split(/\r?\n/)) {
+    const separator = line.indexOf("=");
+    if (separator === -1) continue;
+    const bin = line.slice(0, separator);
+    if (!KNOWN_BINS.includes(bin)) continue;
+    const resolved = line.slice(separator + 1);
+    if (resolved) paths.set(bin, resolved);
+    else paths.delete(bin);
+  }
+  return paths;
 }
 
 /** Ask one resolved CLI for its version, in the same login shell and under the
@@ -154,9 +156,9 @@ function interactivePathUnverified(): boolean {
   );
 }
 
-/** Probe every known shell + agent CLI in parallel. `previous` is the last
- * result: a binary whose probe failed (e.g. timed out on a loaded host) keeps
- * its earlier answer rather than flipping to "not found". */
+/** Resolve every known shell and agent CLI in one login shell, using the
+ * session's PATH. If that lookup fails, keep earlier positive or failed
+ * answers from `previous`. Version queries run two at a time. */
 export async function detectAgents(
   previous: readonly DetectedAgent[] = [],
 ): Promise<DetectedAgent[]> {
@@ -165,49 +167,54 @@ export async function detectAgents(
     ...KNOWN_AGENTS.map((bin) => ({ bin, kind: "agent" as const })),
   ];
 
-  return Promise.all(
-    candidates.map(async ({ bin, kind }) => {
-      const probed = await probe(bin);
-      const resolvedPath = probed.path;
-      // "Nothing found" cannot be trusted when the interactive-PATH resolve
-      // itself failed transiently: the probe then ran on the bare service PATH,
-      // which lacks nvm/bun/... entries. Refresh re-runs the resolve.
-      const failure =
-        probed.failure ?? (resolvedPath === null && interactivePathUnverified() ? "error" : null);
-      if (failure) {
-        const prior = previous.find((p) => p.id === `${kind}:${bin}`);
-        // Keep a prior positive (or prior probe-failed) answer — a transient
-        // failure says nothing about whether the CLI is installed.
-        if (prior && (prior.available || prior.probeError)) return prior;
-      }
-      // Record every available agent CLI's version (issue #3812) through its
-      // adapter's probe; opencode's is also checked against its v2 minimum
-      // (issue #1593), so the UI can say why a hosted session would fail.
-      // Agent-only: a shell row has no version consumer, and probing bash/zsh
-      // would double every detection batch's shell spawns for nothing.
-      const version = kind === "agent" && resolvedPath !== null ? await probeVersion(bin) : null;
-      const versionWarning = bin === "opencode" ? opencodeVersionWarning(version) : null;
-      return {
-        id: `${kind}:${bin}`,
-        title: bin,
-        command: bin,
-        kind,
-        available: resolvedPath !== null,
-        path: resolvedPath,
-        ...(failure ? { probeError: failure } : {}),
-        // Trust is a hooks.json/config.toml read, not a PATH probe — safe to
-        // compute even when Codex itself isn't installed (getCodexHookTrust
-        // just reports "not-installed" in that case too).
-        ...(bin === "codex" ? { hookTrust: getCodexHookTrust() } : {}),
-        ...(version ? { version } : {}),
-        ...(versionWarning ? { versionWarning } : {}),
-        emits: HOOK_ADAPTER_EMITS_BY_BIN[bin] ?? [],
-      };
-    }),
-  );
+  const probed = await runLoginShellDetailed(PATH_PROBE_SCRIPT);
+  const paths = parseAgentPaths(probed.stdout ?? "");
+  const versions = new Map<string, string | null>();
+  const resolvedAgents = KNOWN_AGENTS.filter((bin) => paths.has(bin));
+  let nextAgent = 0;
+  const probeVersions = async () => {
+    while (nextAgent < resolvedAgents.length) {
+      const bin = resolvedAgents[nextAgent++];
+      versions.set(bin, await probeVersion(bin));
+    }
+  };
+  await Promise.all([probeVersions(), probeVersions()]);
+
+  return candidates.map(({ bin, kind }) => {
+    const resolvedPath = paths.get(bin) ?? null;
+    // "Nothing found" cannot be trusted when the interactive-PATH resolve
+    // itself failed transiently: the probe then ran on the bare service PATH,
+    // which lacks nvm/bun/... entries. Refresh re-runs the resolve.
+    const failure =
+      probed.failure ?? (resolvedPath === null && interactivePathUnverified() ? "error" : null);
+    if (failure) {
+      const prior = previous.find((p) => p.id === `${kind}:${bin}`);
+      // Keep a prior positive (or prior probe-failed) answer — a transient
+      // failure says nothing about whether the CLI is installed.
+      if (prior && (prior.available || prior.probeError)) return prior;
+    }
+    const version = versions.get(bin) ?? null;
+    const versionWarning = bin === "opencode" ? opencodeVersionWarning(version) : null;
+    return {
+      id: `${kind}:${bin}`,
+      title: bin,
+      command: bin,
+      kind,
+      available: resolvedPath !== null,
+      path: resolvedPath,
+      ...(failure ? { probeError: failure } : {}),
+      // Trust is a hooks.json/config.toml read, not a PATH probe — safe to
+      // compute even when Codex itself isn't installed (getCodexHookTrust
+      // just reports "not-installed" in that case too).
+      ...(bin === "codex" ? { hookTrust: getCodexHookTrust() } : {}),
+      ...(version ? { version } : {}),
+      ...(versionWarning ? { versionWarning } : {}),
+      emits: HOOK_ADAPTER_EMITS_BY_BIN[bin] ?? [],
+    };
+  });
 }
 
-// Probing every known binary spawns a real shell each time, so results are
+// Path and version probes spawn real shells, so results are
 // cached briefly rather than re-probed on every request that needs them —
 // both GET /api/agents and WS-3's launcher-merging routes (GET
 // /api/actions, GET /api/projects/:id/actions) share this one cache rather

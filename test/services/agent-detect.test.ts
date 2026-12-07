@@ -1,9 +1,10 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import type { Mock } from "vitest";
 import { EventEmitter } from "node:events";
+import { spawn } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
 
-// detectAgents() shells out to `command -v <bin>` once per known binary —
+// detectAgents() batches the `command -v` lookups into one shell —
 // fake child_process the same way test/helpers/pty-manager-harness.ts fakes
 // the systemd-run/dtach bootstrap, so this doesn't depend on which shells/
 // agent CLIs happen to be installed on whatever machine runs the suite.
@@ -31,22 +32,14 @@ function makeFakeChild(): FakeChild {
   return child;
 }
 
-// Maps binary name -> resolved path (or undefined = "not found"); the mock
-// inspects the invoked `command -v <bin>` string to decide which to reply.
 let available: Record<string, string>;
-
-// B7 — bins in this set never emit exit/data/close at all, modeling a login
-// shell blocked forever on an unread stderr write; `hungChildren` captures
-// the fake child spawned for each so the timeout test below can assert on
-// it directly (kill escalation, listener detachment).
-let hangBins: Set<string> = new Set();
-// Bins whose shell fails to spawn at all ('error' event, no pid).
-let errorBins: Set<string> = new Set();
-// Bins whose `--version` probe hangs forever (issue #3812), while their
-// `command -v` probe still succeeds — the version probe must be bounded too.
+let hangPathProbe = false;
+let failPathProbe = false;
+let hungPathChild: FakeChild | undefined;
 let hangVersionBins: Set<string> = new Set();
 const hungVersionChildren = new Map<string, FakeChild>();
-const hungChildren = new Map<string, FakeChild>();
+let activeVersions = 0;
+let peakVersions = 0;
 let lastSpawnOpts: { stdio?: unknown } | undefined;
 // What `opencode --version` prints (issue #1593); null = the probe prints nothing.
 let opencodeVersionOutput: string | null = null;
@@ -98,33 +91,31 @@ vi.mock("node:child_process", async (importOriginal) => {
           hungVersionChildren.set(bin, child);
           return child;
         }
+        peakVersions = Math.max(peakVersions, ++activeVersions);
         const output = bin === "opencode" ? opencodeVersionOutput : (versionOutputs[bin] ?? null);
         setImmediate(() => {
+          activeVersions--;
           if (output) child.stdout.emit("data", Buffer.from(output));
           child.emit("close", 0);
         });
         return child;
       }
-      const match = /command -v (\S+)/.exec(script);
-      const bin = match?.[1];
-
-      if (bin && hangBins.has(bin)) {
-        // B7 — deliberately never emits exit/data/close, modeling a login
-        // shell blocked on a write() syscall to an unread stderr pipe.
-        hungChildren.set(bin, child);
+      if (hangPathProbe) {
+        hungPathChild = child;
         return child;
       }
-
-      if (bin && errorBins.has(bin)) {
+      if (failPathProbe) {
         setImmediate(() => child.emit("error", new Error("spawn EAGAIN")));
         return child;
       }
-
-      const resolvedPath = bin ? available[bin] : undefined;
+      const output = Array.from(
+        script.matchAll(/command -v (\w+)/g),
+        ([, bin]) => `${bin}=${available[bin] ?? ""}\n`,
+      ).join("");
 
       // Deliberately fires 'exit' BEFORE the stdout 'data' chunk and the
       // later 'close' — the exact real-world race a live E2E run against
-      // this repo's actual host caught: probe() must resolve off 'close'
+      // this repo's actual host caught: the probe must resolve off 'close'
       // (guaranteed to fire only once stdio streams are fully drained),
       // not 'exit' (which only guarantees the process itself has ended).
       // Getting this wrong intermittently reported a genuinely-installed
@@ -132,7 +123,7 @@ vi.mock("node:child_process", async (importOriginal) => {
       setImmediate(() => {
         child.emit("exit", 0);
         setImmediate(() => {
-          if (resolvedPath) child.stdout.emit("data", Buffer.from(`${resolvedPath}\n`));
+          if (output) child.stdout.emit("data", Buffer.from(output));
           child.emit("close", 0);
         });
       });
@@ -141,14 +132,24 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const { detectAgents, getCachedAgents, clearAgentsCacheForTests, KNOWN_AGENTS } =
+const { detectAgents, getCachedAgents, clearAgentsCacheForTests, KNOWN_AGENTS, parseAgentPaths } =
   await import("../../src/services/agent-detect.js");
 
 beforeEach(() => {
+  available = {};
   versionOutputs = {};
+  activeVersions = peakVersions = 0;
+  vi.mocked(spawn).mockClear();
 });
 
 describe("detectAgents", () => {
+  it("parses paths containing equals signs and ignores unrelated output, empty values and missing bins", () => {
+    const paths = parseAgentPaths(
+      "Welcome\r\nfoo=/bin/foo\r\nzsh=/stale/zsh\r\nbash=/a=b/bash\r\nzsh=\r\n",
+    );
+    expect([...paths]).toEqual([["bash", "/a=b/bash"]]);
+  });
+
   it("marks probed binaries available/unavailable based on command -v output", async () => {
     available = { bash: "/bin/bash", claude: "/usr/local/bin/claude" };
 
@@ -172,6 +173,7 @@ describe("detectAgents", () => {
     expect(byId["shell:zsh"].available).toBe(false);
     expect(byId["shell:zsh"].path).toBeNull();
     expect(byId["agent:codex"].available).toBe(false);
+    expect(byId["agent:codex"]).not.toHaveProperty("probeError");
   });
 
   it("reports each agent's hook capability list, empty for binaries with no adapter", async () => {
@@ -195,6 +197,11 @@ describe("detectAgents", () => {
     available = {};
     const results = await detectAgents();
     const kinds = new Set(results.map((r) => r.kind));
+    expect(spawn).toHaveBeenCalledTimes(1);
+    const script = vi.mocked(spawn).mock.calls[0][1]?.at(-1);
+    for (const bin of ["bash", "zsh", ...KNOWN_AGENTS]) {
+      expect(script).toContain(`printf '%s=' ${bin}; command -v ${bin} || printf '\\n'`);
+    }
     expect(kinds).toEqual(new Set(["shell", "agent"]));
     expect(results.every((r) => r.available === false)).toBe(true);
   });
@@ -284,6 +291,7 @@ describe("agent version detection (issue #3812)", () => {
       .map((call) => String(call[1]?.at(-1)))
       .filter((script) => script.endsWith(" --version"))
       .sort();
+    expect(peakVersions).toBe(2);
     expect(probes).toEqual(KNOWN_AGENTS.map((bin) => `${bin} --version`).sort());
   });
 
@@ -363,15 +371,14 @@ describe("agent version detection (issue #3812)", () => {
 describe("probe() timeout (B7)", () => {
   it("spawns with stdio: ['ignore','pipe','ignore'] so stderr is never left as an unread pipe", async () => {
     available = { bash: "/bin/bash" };
-    hangBins = new Set();
+    hangPathProbe = false;
     await detectAgents();
     expect(lastSpawnOpts?.stdio).toEqual(["ignore", "pipe", "ignore"]);
   });
 
   it("settles within the timeout instead of hanging forever when a shell blocks on an unread stderr write", async () => {
     available = {};
-    hangBins = new Set(["bash"]);
-    hungChildren.clear();
+    hangPathProbe = true;
     vi.useFakeTimers();
     try {
       const resultPromise = detectAgents();
@@ -381,11 +388,13 @@ describe("probe() timeout (B7)", () => {
       await vi.advanceTimersByTimeAsync(5_000);
       const results = await resultPromise;
 
-      const bash = results.find((r) => r.id === "shell:bash");
-      expect(bash?.available).toBe(false);
-      expect(bash?.path).toBeNull();
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(results).toHaveLength(KNOWN_AGENTS.length + 2);
+      for (const result of results) {
+        expect(result).toMatchObject({ available: false, path: null, probeError: "timeout" });
+      }
 
-      const hungChild = hungChildren.get("bash");
+      const hungChild = hungPathChild;
       expect(hungChild).toBeDefined();
       expect(hungChild!.killSpy).toHaveBeenCalledTimes(1);
       expect(hungChild!.killSpy).not.toHaveBeenCalledWith("SIGKILL");
@@ -398,15 +407,14 @@ describe("probe() timeout (B7)", () => {
       expect(hungChild!.killSpy).toHaveBeenLastCalledWith("SIGKILL");
     } finally {
       vi.useRealTimers();
-      hangBins = new Set();
-      hungChildren.clear();
+      hangPathProbe = false;
     }
   });
 });
 
 describe("probe failure vs. not installed", () => {
-  async function detectWithHungBin(bin: string, previous?: Parameters<typeof detectAgents>[0]) {
-    hangBins = new Set([bin]);
+  async function detectWithHungProbe(previous?: Parameters<typeof detectAgents>[0]) {
+    hangPathProbe = true;
     vi.useFakeTimers();
     try {
       const p = detectAgents(previous);
@@ -414,25 +422,14 @@ describe("probe failure vs. not installed", () => {
       return await p;
     } finally {
       vi.useRealTimers();
-      hangBins = new Set();
+      hangPathProbe = false;
     }
   }
-
-  it("flags a timed-out probe with probeError, but a clean empty result stays plain not-found", async () => {
-    available = { claude: "/usr/local/bin/claude" };
-    const results = await detectWithHungBin("codex");
-    const byId = Object.fromEntries(results.map((r) => [r.id, r]));
-    expect(byId["agent:codex"].available).toBe(false);
-    expect(byId["agent:codex"].probeError).toBe("timeout");
-    // Probed cleanly, printed nothing: not installed, and no probeError key.
-    expect(byId["agent:pi"].available).toBe(false);
-    expect("probeError" in byId["agent:pi"]).toBe(false);
-  });
 
   it("keeps a previous available result when the probe times out", async () => {
     available = { codex: "/usr/local/bin/codex" };
     const before = await detectAgents();
-    const results = await detectWithHungBin("codex", before);
+    const results = await detectWithHungProbe(before);
     const codex = results.find((r) => r.id === "agent:codex");
     expect(codex?.available).toBe(true);
     expect(codex?.path).toBe("/usr/local/bin/codex");
@@ -441,24 +438,24 @@ describe("probe failure vs. not installed", () => {
 
   it("flags a probe whose shell failed to spawn as probeError 'error', with path null and available false", async () => {
     available = { claude: "/usr/local/bin/claude" };
-    errorBins = new Set(["codex"]);
+    failPathProbe = true;
     vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const results = await detectAgents();
-      const codex = results.find((r) => r.id === "agent:codex");
-      expect(codex).toMatchObject({ available: false, path: null, probeError: "error" });
-      expect(results.find((r) => r.id === "agent:claude")?.available).toBe(true);
+      for (const result of results) {
+        expect(result).toMatchObject({ available: false, path: null, probeError: "error" });
+      }
     } finally {
-      errorBins = new Set();
+      failPathProbe = false;
       vi.restoreAllMocks();
     }
   });
 
   it("keeps a previous probeError entry when the probe fails again", async () => {
     available = {};
-    const prior = await detectWithHungBin("codex");
+    const prior = await detectWithHungProbe();
     expect(prior.find((r) => r.id === "agent:codex")?.probeError).toBe("timeout");
-    errorBins = new Set(["codex"]);
+    failPathProbe = true;
     vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const results = await detectAgents(prior);
@@ -468,7 +465,7 @@ describe("probe failure vs. not installed", () => {
         probeError: "timeout",
       });
     } finally {
-      errorBins = new Set();
+      failPathProbe = false;
       vi.restoreAllMocks();
     }
   });
@@ -572,14 +569,14 @@ describe("getCachedAgents", () => {
     available = {};
     clearAgentsCacheForTests();
     const spawnMock = vi.mocked((await import("node:child_process")).spawn);
-    hangBins = new Set(["codex"]);
+    hangPathProbe = true;
     vi.useFakeTimers();
     try {
       const pending = getCachedAgents();
       await vi.advanceTimersByTimeAsync(5_000);
       const first = await pending;
       expect(first.find((r) => r.id === "agent:codex")?.probeError).toBe("timeout");
-      hangBins = new Set();
+      hangPathProbe = false;
       spawnMock.mockClear();
 
       // Still inside the failed-probe window: served from cache.
@@ -593,7 +590,32 @@ describe("getCachedAgents", () => {
       await vi.waitFor(() => expect(spawnMock).toHaveBeenCalled());
     } finally {
       vi.useRealTimers();
-      hangBins = new Set();
+      hangPathProbe = false;
+    }
+  });
+
+  it("keeps the full TTL when only shell entries record a probe failure", async () => {
+    clearAgentsCacheForTests();
+    available = Object.fromEntries(KNOWN_AGENTS.map((bin) => [bin, `/bin/${bin}`]));
+    await getCachedAgents();
+    vi.useFakeTimers();
+    hangPathProbe = true;
+    try {
+      const pending = getCachedAgents(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const refreshed = await pending;
+      expect(refreshed.find((r) => r.id === "shell:zsh")?.probeError).toBe("timeout");
+      expect(
+        refreshed.filter((r) => r.kind === "agent" && r.available && !r.probeError),
+      ).toHaveLength(KNOWN_AGENTS.length);
+      vi.mocked(spawn).mockClear();
+
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(await getCachedAgents()).toBe(refreshed);
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      hangPathProbe = false;
     }
   });
 
@@ -601,7 +623,7 @@ describe("getCachedAgents", () => {
     available = {};
     clearAgentsCacheForTests();
     const spawnMock = vi.mocked((await import("node:child_process")).spawn);
-    hangBins = new Set(["codex"]);
+    hangPathProbe = true;
     vi.useFakeTimers();
     try {
       const first = getCachedAgents();
@@ -625,28 +647,7 @@ describe("getCachedAgents", () => {
       await vi.waitFor(() => expect(spawnMock).toHaveBeenCalled());
     } finally {
       vi.useRealTimers();
-      hangBins = new Set();
-    }
-  });
-
-  it("does not shorten the TTL for a failed shell probe alone", async () => {
-    available = {};
-    clearAgentsCacheForTests();
-    const spawnMock = vi.mocked((await import("node:child_process")).spawn);
-    hangBins = new Set(["bash"]);
-    vi.useFakeTimers();
-    try {
-      const first = getCachedAgents();
-      await vi.advanceTimersByTimeAsync(5_000);
-      await first;
-      hangBins = new Set();
-      spawnMock.mockClear();
-      await vi.advanceTimersByTimeAsync(20_000);
-      await getCachedAgents();
-      expect(spawnMock).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-      hangBins = new Set();
+      hangPathProbe = false;
     }
   });
 

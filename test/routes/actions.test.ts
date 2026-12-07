@@ -19,9 +19,9 @@ vi.mock("node:child_process", async (importOriginal) => {
       child.stdout = new EventEmitter();
       const script = args[args.length - 1] ?? "";
       const isClaude = /command -v claude\b/.test(script);
-      // probe() resolves off 'close', not 'exit' — see agent-detect.ts.
+      // The probe resolves on close, after stdout has drained.
       setImmediate(() => {
-        if (isClaude) child.stdout.emit("data", Buffer.from("/usr/bin/claude\n"));
+        if (isClaude) child.stdout.emit("data", Buffer.from("claude=/usr/bin/claude\n"));
         child.emit("exit", 0);
         child.emit("close", 0);
       });

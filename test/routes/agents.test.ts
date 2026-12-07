@@ -42,7 +42,7 @@ vi.mock("node:child_process", async (importOriginal) => {
       probeCount++;
       const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter };
       child.stdout = new EventEmitter();
-      // probe() resolves off 'close', not 'exit' — see agent-detect.ts.
+      // The probe resolves on close, after stdout has drained.
       setImmediate(() => {
         child.emit("exit", 0);
         child.emit("close", 0);
@@ -76,7 +76,7 @@ describe("agents route", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toHaveLength(KNOWN_BINARY_COUNT);
     expect(res.json().every((a: { available: boolean }) => a.available === false)).toBe(true);
-    expect(probeCount).toBe(KNOWN_BINARY_COUNT);
+    expect(probeCount).toBe(1);
 
     await app.close();
   });
@@ -100,7 +100,7 @@ describe("agents route", () => {
 
     await app.inject({ method: "GET", url: "/api/agents" });
     await app.inject({ method: "GET", url: "/api/agents" });
-    expect(probeCount).toBe(KNOWN_BINARY_COUNT);
+    expect(probeCount).toBe(1);
 
     await app.close();
   });
@@ -110,7 +110,7 @@ describe("agents route", () => {
 
     await app.inject({ method: "GET", url: "/api/agents" });
     await app.inject({ method: "GET", url: "/api/agents?refresh=1" });
-    expect(probeCount).toBe(KNOWN_BINARY_COUNT * 2);
+    expect(probeCount).toBe(2);
 
     await app.close();
   });
