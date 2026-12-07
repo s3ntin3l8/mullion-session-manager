@@ -175,8 +175,8 @@ describe("serve (the master)", () => {
     let bOutput = "";
     b.onData((d) => (bOutput += d));
     cleanups.push(() => b.kill());
-    // No sleep-and-hope: the master keeps no scrollback, so `b` only sees
-    // output produced after it connected. Keep typing until it does.
+    // Client `a` already received the startup prefix. Keep sending input
+    // until `b` receives the live echo, which proves it has attached.
     for (let attempt = 0; !bOutput.includes("got:both"); attempt++) {
       if (attempt > 60) throw new Error("the second client never saw the output");
       a.client.write("both\r");

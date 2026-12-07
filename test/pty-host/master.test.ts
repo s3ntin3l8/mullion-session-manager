@@ -1,6 +1,8 @@
-// The master and attach client use real node-pty and sockets on both platforms.
+// The master and attach client use real sockets on both platforms.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -62,8 +64,8 @@ describe("serve — startup output", () => {
       [
         "process.stdout.write('startup-first\\n');",
         "setTimeout(() => {",
-        // Move both lines off the visible screen so a ConPTY resize cannot
-        // supply them through repaint and mask a missing startup replay.
+        // Scroll both lines off-screen. A ConPTY resize can still repaint the
+        // visible screen, but these markers must come from startup replay.
         "  process.stdout.write('startup-second\\n' + '\\n'.repeat(30));",
         "  require('node:fs').writeFileSync(process.argv[1], '');",
         "}, 1000);",
@@ -148,6 +150,43 @@ describe("serve — startup output", () => {
     });
     expect(output.match(/printed-before-exit/g)).toEqual(["printed-before-exit"]);
     expect(await isServing(endpoint)).toBe(false);
+  }, 30_000);
+
+  it("keeps a contiguous startup prefix when the next frame would exceed the cap", async () => {
+    const { endpoint } = fixture();
+    const events = new EventEmitter();
+    const term = {
+      onData: (listener: (data: string) => void) => events.on("data", listener),
+      onExit: (listener: (exit: { exitCode: number }) => void) => events.on("exit", listener),
+      kill: () => events.emit("exit", { exitCode: 0 }),
+    };
+    // Control the read boundaries while exercising the real master and attach protocol.
+    const pty: { spawn: () => typeof term } = createRequire(import.meta.url)("node-pty");
+    const spawn = vi.spyOn(pty, "spawn").mockReturnValue(term);
+    cleanups.push(() => {
+      spawn.mockRestore();
+    });
+    const exitCodes = startMaster(endpoint, []);
+    await expect.poll(() => isServing(endpoint)).toBe(true);
+
+    const prefix = "a".repeat(256 * 1024 - 64);
+    events.emit("data", prefix);
+    // These payloads would fit exactly without frame headers. The final
+    // smaller frame would still fit on its own, but it comes after a gap.
+    events.emit("data", "b".repeat(64));
+    events.emit("data", "tail");
+    events.emit("exit", { exitCode: 7 });
+
+    const client = attachPtyHost(endpoint, { cols: 80, rows: 24 }, TOKEN);
+    cleanups.push(() => client.kill());
+    let output = "";
+    client.onData((data) => (output += data));
+    await expect(new Promise((resolve) => client.onExit(resolve))).resolves.toEqual({
+      exitCode: 7,
+    });
+    expect(output).toHaveLength(prefix.length);
+    expect(output).toBe(prefix);
+    await expect.poll(() => exitCodes).toEqual([0]);
   }, 30_000);
 
   it("runs the command and closes the master even if no client connects", async () => {
