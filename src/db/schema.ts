@@ -1660,20 +1660,19 @@ export const tasks = sqliteTable(
     // The seed prompt of the running suggestions round, kept so a rapid exit
     // can be re-seeded with the same text after the backoff.
     suggestionsSeedPrompt: text("suggestions_seed_prompt"),
-    // #3809 — the seed prompt of the running auto-return round, for EVERY
-    // reason (review, ci, pr-comment, suggestions, conflict): the marker a
-    // rate-limit park's resume reads to replay the round it interrupted.
-    // Producer: `autoReturnTask` (task-reconciler-auto-return.ts), restored
-    // by its own failed-re-seed rollback. Consumer: `dispatchQueuedRetry`
+    // #3809 / #3841 — the prompt of the running auto-return or Reject round:
+    // a rate-limit park's resume reads it to replay the interrupted round.
+    // Set by `autoReturnTask` (restored on its failed-re-seed rollback) and
+    // by the Reject route. Consumer: `dispatchQueuedRetry`
     // (task-claim.ts), which spawns with this text instead of the retry
     // prompt and keeps `approvalCarriedAt`. Deliberately NOT cleared by
     // `claimTask`'s reservation of a kept branch (which clears
     // `failureReason`/`rateLimitUntil`, the only other park signs), nor by
     // the resume itself — a resumed round can be parked again. Cleared when
     // the round ends (`handoffInProgressWorker`, the suggestions-budget
-    // hand-off) and by every write that starts a spell of its own: a
-    // failed-task Retry (`enqueueRetry`), a human Reject, "Start fresh", and
-    // a fresh claim (no kept branch). Null on rows from before the column.
+    // hand-off), if Reject fails to re-seed, and by a failed-task Retry
+    // (`enqueueRetry`), "Start fresh" and a fresh claim (no kept branch).
+    // Null on rows from before the column.
     resumeSeedPrompt: text("resume_seed_prompt"),
     // #744 — durable intent to cut a release covering this task, armed by
     // task-reconciler.ts's attemptMerge the moment this task's OWN PR

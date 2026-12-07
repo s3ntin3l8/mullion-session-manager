@@ -1,7 +1,5 @@
-// #3809 — a rate-limit park during an auto-return round resumes THAT round
-// (its seed prompt, its carried approval), not a generic retry prompt. Driven
-// through the real chain: autoReturnTask → parkRateLimitedTask → enqueueTask
-// → dispatchQueuedRetry.
+// #3809 / #3841 — auto-return and Reject rounds keep their own prompts
+// through parkRateLimitedTask → enqueueTask → dispatchQueuedRetry.
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -116,7 +114,13 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     const projectId = res.json().id as number;
     const [row] = app.db
       .insert(tasks)
-      .values({ projectId, title: "t", status: "ready", agent: "claude" })
+      .values({
+        projectId,
+        title: "Update the parser",
+        body: "Preserve whitespace in quoted values.",
+        status: "ready",
+        agent: "claude",
+      })
       .returning()
       .all();
     const branchName = deriveTaskBranchName(row);
@@ -220,14 +224,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(ctx.load().approvalCarriedAt).toBeNull();
   });
 
-  it("a park resume re-placed onto another host gets the retry prompt and drops the marker", async () => {
-    const ctx = await setup("park-replaced");
-    const seed = "SUGGESTIONS ROUND: names the old host's paths";
-    await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
-      reason: "suggestions",
-      seedPrompt: seed,
-    });
-    expect(ctx.load().approvalCarriedAt).not.toBeNull();
+  async function parkAndReplace(ctx: Awaited<ReturnType<typeof setup>>) {
     // A re-placed resume checks the branch out from origin on a host that has
     // no checkout of it: give the repo an origin holding the branch, and drop
     // this host's own checkout.
@@ -237,6 +234,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     git(ctx.cwd, ["remote", "add", "origin", bare]);
     git(ctx.cwd, ["push", "--no-verify", "origin", branchName!]);
     git(ctx.cwd, ["worktree", "remove", "--force", worktreePath!]);
+    const calls = replaceRetry.calls;
     replaceRetry.on = true;
     try {
       await parkAndResume(ctx);
@@ -245,23 +243,47 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       fs.rmSync(bare, { recursive: true, force: true });
     }
 
-    expect(replaceRetry.calls).toBeGreaterThan(0);
-    expect(ctx.lastPrompt()).toContain("This is a retry");
-    expect(ctx.lastPrompt()).not.toContain(seed);
-    expect(ctx.load()).toMatchObject({ resumeSeedPrompt: null, approvalCarriedAt: null });
+    expect(replaceRetry.calls).toBeGreaterThan(calls);
+  }
+
+  it.each([
+    { outcome: "drops a seed that names the old worktree", namesOldWorktree: true },
+    { outcome: "replays a seed without host paths", namesOldWorktree: false },
+  ])("a re-placed park resume $outcome", async ({ namesOldWorktree }) => {
+    const ctx = await setup("park-replaced");
+    const seed = namesOldWorktree
+      ? `SUGGESTIONS ROUND: work in ${ctx.load().worktreePath}`
+      : "SUGGESTIONS ROUND: apply the two nits";
+    await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
+      reason: "suggestions",
+      seedPrompt: seed,
+    });
+    expect(ctx.load().approvalCarriedAt).not.toBeNull();
+
+    await parkAndReplace(ctx);
+
+    if (namesOldWorktree) {
+      expect(ctx.lastPrompt()).toContain("This is a retry");
+      expect(ctx.lastPrompt()).not.toContain(seed);
+      expect(ctx.load()).toMatchObject({ resumeSeedPrompt: null, approvalCarriedAt: null });
+    } else {
+      expect(ctx.lastPrompt()).toBe(seed);
+      expect(ctx.load().resumeSeedPrompt).toBe(seed);
+      expect(ctx.load().approvalCarriedAt).not.toBeNull();
+    }
   });
 
   it("a replayed seed on an agent with no initial-prompt channel is logged, not dropped silently", () => {
     const warn = vi.fn();
     const app = { log: { warn } } as never;
-    const reservation = { resumeSeedPrompt: "ROUND" };
+    const reservation = { id: 1, resumeSeedPrompt: "ROUND", worktreePath: null };
 
-    expect(parkResumeSeed(app, 1, "bash", { kind: "original" }, reservation)).toEqual({
+    expect(parkResumeSeed(app, "bash", { kind: "original" }, reservation)).toEqual({
       resumeSeed: "ROUND",
       roundResume: {},
     });
     expect(warn).toHaveBeenCalledTimes(1);
-    parkResumeSeed(app, 1, "claude", { kind: "original" }, reservation);
+    parkResumeSeed(app, "claude", { kind: "original" }, reservation);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -292,8 +314,21 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(ctx.load()).toMatchObject({ resumeSeedPrompt: null, approvalCarriedAt: null });
   });
 
-  it("a human Reject starts its own spell: a stale marker is not carried into it", async () => {
-    const ctx = await setup("reject-clears");
+  it.each([
+    { scenario: "on the same host", replace: false, conventionalCommitTitles: true },
+    { scenario: "across hosts with a title path", replace: true, conventionalCommitTitles: true },
+    {
+      scenario: "across hosts without a title path",
+      replace: true,
+      conventionalCommitTitles: false,
+    },
+  ])("a rate-limit park after Reject resumes $scenario", async (opts) => {
+    const ctx = await setup("park-reject");
+    ctx.app.db
+      .update(projects)
+      .set({ conventionalCommitTitles: opts.conventionalCommitTitles })
+      .where(eq(projects.id, ctx.project.id))
+      .run();
     ctx.app.db
       .update(tasks)
       .set({ resumeSeedPrompt: "OLD ROUND", approvalCarriedAt: new Date() })
@@ -307,7 +342,30 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(ctx.load()).toMatchObject({ resumeSeedPrompt: null, approvalCarriedAt: null });
+    expect(ctx.load().approvalCarriedAt).toBeNull();
+    const seed = ctx.load().resumeSeedPrompt;
+    expect(seed).toContain("A human reviewed this task and requested changes:\n\nplease redo");
+    expect(seed).toContain("as a Mullion Task Master worker.");
+    expect(seed).toContain(`git worktree at ${ctx.load().worktreePath}`);
+    expect(seed).toContain(`on branch ${ctx.load().branchName}`);
+    expect(seed).toContain("Update the parser\n\nPreserve whitespace in quoted values.");
+    const titleFile = `task-${ctx.id}.title`;
+    if (opts.conventionalCommitTitles) expect(seed).toContain(titleFile);
+    else expect(seed).not.toContain(titleFile);
+    expect(ctx.lastPrompt()).toBe(seed);
+
+    if (opts.replace) await parkAndReplace(ctx);
+    else await parkAndResume(ctx);
+
+    if (opts.replace) {
+      expect(ctx.lastPrompt()).toContain("This is a retry");
+      expect(ctx.lastPrompt()).not.toContain("please redo");
+      expect(ctx.load().resumeSeedPrompt).toBeNull();
+    } else {
+      expect(ctx.lastPrompt()).toBe(seed);
+      expect(ctx.lastPrompt()).not.toContain("This is a retry");
+      expect(ctx.load().resumeSeedPrompt).toBe(seed);
+    }
   });
 
   it("a fresh claim (no kept branch) drops a marker left on the row", async () => {

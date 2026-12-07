@@ -303,22 +303,21 @@ waiting for a free concurrency slot. It never holds a session; see the
   resume the worktree or spawn a session ends `failed` with the reason (`via:
 "retry-release"`), never stuck at `claimed` with nothing behind it.
 
-  **A rate-limit park's resume is not a Retry** (`#3809`). A park
+  **A rate-limit park's resume is not a Retry** (`#3809`, `#3841`). A park
   (`in_progress → ready`; see the "Longest rate-limit park" setting) keeps
   the branch with `resumeQueued`, so its next claim also comes through
   `dispatchQueuedRetry`. When the park interrupted an automatic round
   (review feedback, a red CI check, PR comments, an approved review's
   suggestions, a merge conflict), that dispatch replays the round's own
-  prompt instead of the retry prompt, and a suggestions round keeps its
-  carried approval, so the worker finishes the suggestions without its
-  head being re-reviewed from scratch. A park during the first spell (no
-  round yet) still gets the retry prompt. A **Retry** of a `failed` task
-  always gets the retry prompt and drops the carried approval and the
-  round's prompt; so does a park resume that had to move to another host,
-  since the stored prompt names the old host's paths. A Reject, "Start
-  fresh" and a fresh claim drop the stored prompt too. A park during a
-  Reject's own spell does not yet replay the human's feedback: it resumes
-  with the retry prompt (`#3841`).
+  prompt, and a suggestions round keeps its carried approval, so the worker
+  finishes the suggestions without a fresh review. A park during a Reject
+  spell replays the human's feedback with the task spec and worker
+  instructions. A move to another host uses the retry prompt if the stored
+  prompt names the old worktree, as the Reject prompt does. A park during the
+  first spell (before any round) still gets the retry prompt. A **Retry** of
+  a `failed` task always gets the retry prompt and drops the carried approval.
+  A Retry, "Start fresh", a fresh claim and a normal round end clear the stored
+  prompt.
 
 - **`in_progress → reviewing`** fires once the worker's turn has genuinely
   ended and the branch has commits past its base — see

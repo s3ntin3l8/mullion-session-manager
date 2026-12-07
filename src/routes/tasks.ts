@@ -48,8 +48,7 @@ import {
 import { approveWorkflowChange } from "../services/task-workflow-gate.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
 import { taskConfigEditRefusal } from "../services/task-config-edit.js";
-import { deliverRejectFeedback } from "../services/task-reject.js";
-import { resolveRoundStartHeadSha } from "../services/task-reconciler-auto-return.js";
+import { beginRejectSpell, deliverRejectFeedback } from "../services/task-reject.js";
 import { readLiveWorkerState } from "../services/task-reseed.js";
 import {
   deleteTaskBranch,
@@ -1488,61 +1487,9 @@ export async function tasksRoute(app: FastifyInstance) {
           `The task's agent is waiting on a dialog (${waiting}) — answer it, then reject again`,
         );
       }
-      // #3807 — this is a new spell, same as claimedAt below, but
-      // lastAutoReturnReason is left as it is (a seeded round stays seeded).
-      // Without a fresh baseline the in_progress sweep compares the worktree
-      // to the previous spell's start and treats that spell's commit as
-      // progress, so a rate-limited reject turn with no new commit is handed
-      // to review and then labelled no-progress. The worktree HEAD is the
-      // commit this spell starts from; lastReviewedHeadSha (the head the
-      // rejected review covered) is the fallback when the worktree cannot
-      // be read.
-      const roundStartHeadSha = await resolveRoundStartHeadSha(app, existing);
-      const updated = updateTask(
-        app,
-        taskId,
-        {
-          status: "in_progress",
-          failureReason: request.body.feedback ?? null,
-          // Same reasoning as dispatchQueuedRetry's own reservation (task-claim.ts):
-          // this is a bounded continuation of already-approved scope, not a
-          // new claim, but it re-enters the reconciler's budget-enforced
-          // "claimed"/"in_progress" pool (task-reconciler.ts) all the same.
-          // Leaving the original claimedAt would let the reconciler measure
-          // the budget deadline from a timestamp that predates however long
-          // the task already sat in review — and the re-seeded agent below
-          // is told a budget window that assumes a fresh clock. Resetting
-          // it keeps both true.
-          //
-          // Unconditional, and it matters for the live-worker path too: the
-          // feedback is typed into the surviving agent (deliverRejectFeedback
-          // below), whose ORIGINAL prompt still cites the original claim
-          // time in its budget line, while enforcement now measures from this
-          // reject. Safe direction only — the agent may believe its budget
-          // is nearly spent when it isn't — not the reverse.
-          claimedAt: new Date(),
-          roundStartHeadSha,
-          // Issue #1038 — Reject is exactly the escape hatch a capped,
-          // announced task relies on (it doesn't spend a round, see
-          // task-reconciler.ts's autoReturnRounds doc comment), so this is
-          // the one clear site most likely to fire on an announced task.
-          // Clearing it here, same write, means the board stops claiming
-          // "needs a human" the instant a human has, in fact, acted.
-          autoReturnCapAnnouncedAt: null,
-          ...mergeHuman.CLEARED_NEEDS_HUMAN,
-          // A human sent it back to a worker that may well rebase this time:
-          // a spent auto-rebase budget must not outlive that, or the next
-          // conflict could never be auto-rebased again.
-          rebaseAttempts: 0,
-          // A human sent it back: whatever approval a suggestions round was
-          // carrying no longer covers the work, so the next finish re-reviews.
-          approvalCarriedAt: null,
-          // #3809 — the reject's own feedback drives this spell: a park
-          // during it must not resume with an earlier auto-return's seed.
-          resumeSeedPrompt: null,
-        },
-        { whenStatus: "reviewing" },
-      );
+      const project = getProjectOr404(existing.projectId);
+      const feedback = request.body.feedback ?? null;
+      const { updated, prepared } = await beginRejectSpell(app, existing, project, feedback);
       if (!updated) return reply.conflict("Task was no longer in reviewing by the time this ran");
       recordTaskTransition(app, {
         taskId,
@@ -1551,7 +1498,6 @@ export async function tasksRoute(app: FastifyInstance) {
         to: "in_progress",
         via: "reject",
       });
-      const project = getProjectOr404(updated.projectId);
       if (project) {
         // Deliberately NOT awaited — same request-path latency reasoning
         // as approve's own sync call above.
@@ -1565,8 +1511,9 @@ export async function tasksRoute(app: FastifyInstance) {
           app,
           updated,
           project,
-          request.body.feedback ?? null,
+          feedback,
           worker,
+          prepared,
         );
         if (!reseeded) {
           // Issue #987 — a re-seed was needed (the previous session had exited,
@@ -1588,6 +1535,7 @@ export async function tasksRoute(app: FastifyInstance) {
               status: "failed",
               failureReason: "re-seed spawn failed after reject",
               completedAt: failedAt,
+              resumeSeedPrompt: null,
             },
             { whenStatus: "in_progress" },
           );
@@ -1599,17 +1547,7 @@ export async function tasksRoute(app: FastifyInstance) {
               to: "failed",
               via: "reject",
             });
-            void syncTaskTransition(
-              app,
-              {
-                ...updated,
-                status: "failed",
-                failureReason: "re-seed spawn failed after reject",
-                completedAt: failedAt,
-              },
-              project,
-              "failed",
-            );
+            void syncTaskTransition(app, failed, project, "failed");
           }
         }
       }

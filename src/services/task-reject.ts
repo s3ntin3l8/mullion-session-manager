@@ -22,6 +22,9 @@ import { sessions } from "../db/schema.js";
 import type { projects, tasks } from "../db/schema.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
+import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
+import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
+import { updateTask } from "./task-store.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
@@ -37,6 +40,114 @@ import {
   reseedTaskIfSessionExited,
   type LiveWorkerState,
 } from "./task-reseed.js";
+
+type RejectPromptOptions = Parameters<typeof buildRejectFollowUpPrompt>[0];
+
+async function resolveRejectPromptOptions(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect | null,
+  feedback: string | null,
+): Promise<RejectPromptOptions> {
+  // #778 — resolve the title path against the project's own host.
+  const commitTitlePath = project?.conventionalCommitTitles
+    ? taskCommitTitlePath(
+        await resolveSessionsDirWithFallback(app, resolveBackend(app, project.hostId), {
+          taskId: task.id,
+          hostId: project.hostId,
+        }),
+        task.id,
+      )
+    : undefined;
+  return { branchName: task.branchName ?? deriveTaskBranchName(task), feedback, commitTitlePath };
+}
+
+async function resolveRejectSeed(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect | null,
+  worktreePath: string,
+  options: RejectPromptOptions,
+): Promise<string> {
+  // Extra issue context is fail-open. The title and body are always available.
+  const issueContext = project ? await resolveTaskIssueContextSafe(app, task, project) : null;
+  return buildRejectPrompt({
+    task: { ...task, ...issueContext },
+    ...options,
+    worktreePath,
+    budgetMinutes: resolveTaskMasterConfig(app).budgetMinutes,
+    agentCommand: task.agentCommand,
+    delegation: task.agentCommand ? resolveWorkerDelegation(app, task.agentCommand, task) : null,
+  });
+}
+
+export async function beginRejectSpell(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect | null,
+  feedback: string | null,
+) {
+  // #3807 — this is a new spell, same as claimedAt below, but
+  // lastAutoReturnReason is left as it is (a seeded round stays seeded).
+  // Without a fresh baseline the in_progress sweep compares the worktree
+  // to the previous spell's start and treats that spell's commit as
+  // progress, so a rate-limited reject turn with no new commit is handed
+  // to review and then labelled no-progress. The worktree HEAD is the
+  // commit this spell starts from; lastReviewedHeadSha (the head the
+  // rejected review covered) is the fallback when the worktree cannot
+  // be read.
+  const roundStartHeadSha = await resolveRoundStartHeadSha(app, task);
+  const promptOptions = await resolveRejectPromptOptions(app, task, project, feedback);
+  const seed = task.worktreePath
+    ? await resolveRejectSeed(app, task, project, task.worktreePath, promptOptions)
+    : null;
+  const updated = updateTask(
+    app,
+    task.id,
+    {
+      status: "in_progress",
+      failureReason: feedback,
+      // Same reasoning as dispatchQueuedRetry's own reservation (task-claim.ts):
+      // this is a bounded continuation of already-approved scope, not a
+      // new claim, but it re-enters the reconciler's budget-enforced
+      // "claimed"/"in_progress" pool (task-reconciler.ts) all the same.
+      // Leaving the original claimedAt would let the reconciler measure
+      // the budget deadline from a timestamp that predates however long
+      // the task already sat in review — and the re-seeded agent below
+      // is told a budget window that assumes a fresh clock. Resetting
+      // it keeps both true.
+      //
+      // Unconditional, and it matters for the live-worker path too: the
+      // feedback is typed into the surviving agent (deliverRejectFeedback
+      // below), whose ORIGINAL prompt still cites the original claim
+      // time in its budget line, while enforcement now measures from this
+      // reject. Safe direction only — the agent may believe its budget
+      // is nearly spent when it isn't — not the reverse.
+      claimedAt: new Date(),
+      roundStartHeadSha,
+      // Issue #1038 — Reject is exactly the escape hatch a capped,
+      // announced task relies on (it doesn't spend a round, see
+      // task-reconciler.ts's autoReturnRounds doc comment), so this is
+      // the one clear site most likely to fire on an announced task.
+      // Clearing it here, same write, means the board stops claiming
+      // "needs a human" the instant a human has, in fact, acted.
+      autoReturnCapAnnouncedAt: null,
+      ...CLEARED_NEEDS_HUMAN,
+      // A human sent it back to a worker that may well rebase this time:
+      // a spent auto-rebase budget must not outlive that, or the next
+      // conflict could never be auto-rebased again.
+      rebaseAttempts: 0,
+      // A human sent it back: whatever approval a suggestions round was
+      // carrying no longer covers the work, so the next finish re-reviews.
+      approvalCarriedAt: null,
+      // A park resume starts a fresh worker, which needs the full task spec
+      // and preamble along with the feedback that failureReason held.
+      resumeSeedPrompt: seed,
+    },
+    { whenStatus: "reviewing" },
+  );
+  return { updated, prepared: { options: promptOptions, seed } };
+}
 
 /**
  * Returns whether the task is left with a live agent holding the feedback:
@@ -64,6 +175,7 @@ export async function deliverRejectFeedback(
   feedback: string | null,
   // The caller's own fresh read of the worker, when it has one.
   worker?: LiveWorkerState,
+  prepared?: { options: RejectPromptOptions; seed: string | null },
 ): Promise<boolean> {
   if (!task.sessionId || !task.worktreePath || !task.agentCommand) return true;
   const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
@@ -72,18 +184,8 @@ export async function deliverRejectFeedback(
   const wantedModel = resolveWorkerSpawnModels(app, task.agentCommand, task).model ?? null;
   const modelMismatch =
     launchedModel !== null && wantedModel !== null && launchedModel !== wantedModel;
-  const branchName = task.branchName ?? deriveTaskBranchName(task);
-  // #778 — resolved against the OWNING host's own sessionsDir; see
-  // task-reconciler.ts's spawnReviewAgentNow for the full rationale.
-  const commitTitlePath = project.conventionalCommitTitles
-    ? taskCommitTitlePath(
-        await resolveSessionsDirWithFallback(app, resolveBackend(app, project.hostId), {
-          taskId: task.id,
-          hostId: project.hostId,
-        }),
-        task.id,
-      )
-    : undefined;
+  const opts =
+    prepared?.options ?? (await resolveRejectPromptOptions(app, task, project, feedback));
   if (wasActive) {
     const state = worker ?? (await readLiveWorkerState(app, task));
     if (state.kind === "unreachable") {
@@ -97,7 +199,7 @@ export async function deliverRejectFeedback(
       const delivery = await promptLiveTaskWorker(
         app,
         task,
-        buildRejectFollowUpPrompt({ branchName, feedback, commitTitlePath }),
+        buildRejectFollowUpPrompt(opts),
         "task reject",
         state,
       );
@@ -115,28 +217,8 @@ export async function deliverRejectFeedback(
       );
     }
   }
-  // Includes the task spec, not just the feedback: this reaches a FRESH
-  // agent that has no memory of the task — the previous feedback-only
-  // prompt told it "this was rejected, here's why" about work it had never
-  // seen and a spec it had never read.
-  // #939/#1016 — resolved once per spawn, fail-open — see
-  // task-issue-context.ts's own doc comment.
-  const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-  const prompt = buildRejectPrompt({
-    task: {
-      ...task,
-      comments: issueContext?.comments,
-      parent: issueContext?.parent,
-      siblings: issueContext?.siblings,
-    },
-    branchName,
-    worktreePath: task.worktreePath,
-    budgetMinutes: resolveTaskMasterConfig(app).budgetMinutes,
-    feedback,
-    agentCommand: task.agentCommand,
-    delegation: resolveWorkerDelegation(app, task.agentCommand, task),
-    commitTitlePath,
-  });
+  const prompt =
+    prepared?.seed ?? (await resolveRejectSeed(app, task, project, task.worktreePath, opts));
   return reseedTaskIfSessionExited(app, task, project, prompt, "task reject", {
     force: wasActive,
   });

@@ -1441,11 +1441,7 @@ export async function dispatchQueuedRetry(
       })
       .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
       .run();
-    return {
-      reserved: true as const,
-      branchName: current.branchName,
-      resumeSeedPrompt: current.resumeSeedPrompt,
-    };
+    return { reserved: true as const, branchName: current.branchName, task: current };
   });
 
   if (!reservation.reserved) {
@@ -1469,7 +1465,7 @@ export async function dispatchQueuedRetry(
   }
   const branchName = reservation.branchName;
   // #3809 — a park resume replays its interrupted round; see parkResumeSeed.
-  const { resumeSeed, roundResume } = parkResumeSeed(app, taskId, command, decision, reservation);
+  const { resumeSeed, roundResume } = parkResumeSeed(app, command, decision, reservation.task);
   recordTaskTransition(app, {
     taskId,
     projectId: project.id,
