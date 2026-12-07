@@ -316,6 +316,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
 
   it.each([
     { scenario: "on the same host", replace: false, conventionalCommitTitles: true },
+    { scenario: "across hosts with a title path", replace: true, conventionalCommitTitles: true },
     {
       scenario: "across hosts without a title path",
       replace: true,
@@ -348,18 +349,19 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(seed).toContain(`git worktree at ${ctx.load().worktreePath}`);
     expect(seed).toContain(`on branch ${ctx.load().branchName}`);
     expect(seed).toContain("Update the parser\n\nPreserve whitespace in quoted values.");
+    const titleFile = `task-${ctx.id}.title`;
+    if (opts.conventionalCommitTitles) expect(seed).toContain(titleFile);
+    else expect(seed).not.toContain(titleFile);
     expect(ctx.lastPrompt()).toBe(seed);
 
     if (opts.replace) await parkAndReplace(ctx);
     else await parkAndResume(ctx);
 
     if (opts.replace) {
-      expect(seed).not.toContain(`task-${ctx.id}.title`);
       expect(ctx.lastPrompt()).toContain("This is a retry");
       expect(ctx.lastPrompt()).not.toContain("please redo");
       expect(ctx.load().resumeSeedPrompt).toBeNull();
     } else {
-      expect(seed).toContain(`task-${ctx.id}.title`);
       expect(ctx.lastPrompt()).toBe(seed);
       expect(ctx.lastPrompt()).not.toContain("This is a retry");
       expect(ctx.load().resumeSeedPrompt).toBe(seed);
