@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { getHermesKey } from "./hermes-integration.js";
 import {
@@ -215,6 +215,13 @@ export class ReviewRunForbiddenError extends Error {
  */
 export type RelayTargetKind = "pull_request" | "issue";
 
+interface TaskReviewHandoff {
+  /** The ingested run this dispatch will replace. */
+  staleRunId: string;
+  /** The prompt that asks for findings JSON. */
+  input: string;
+}
+
 export interface RelayTarget {
   kind: RelayTargetKind;
   owner: string;
@@ -223,6 +230,7 @@ export interface RelayTarget {
   number: number;
   /** The PR's head commit — a pull_request target only. */
   headSha?: string;
+  taskReview?: TaskReviewHandoff;
   /**
    * Resolves the commit the previous review round covered — the base of this
    * round's delta. The workflow computes the same value (the bot's last
@@ -742,6 +750,7 @@ export interface HermesReviewRequest {
   prNumber: number;
   /** PR head commit; part of the Idempotency-Key, so a push is always a fresh review. */
   headSha: string;
+  taskReview?: TaskReviewHandoff;
   /**
    * Resolves the commit the previous review round covered — the base of this
    * round's delta, and part of the Idempotency-Key. The shared workflow
@@ -778,8 +787,8 @@ export function assertReviewerConfigured(app: FastifyInstance): string {
 
 /**
  * Asks hermes-01 to review a PR. Resolves once Hermes admits the run (202 + run
- * id); the agent then runs asynchronously and posts the review to GitHub
- * itself. Never waits for the review to finish — poll with
+ * id); the agent then runs asynchronously. It posts the review itself unless
+ * Task Master owns the retry and reads its findings. Poll for completion with
  * `getHermesReviewStatus`.
  */
 export async function requestHermesReview(
@@ -789,6 +798,7 @@ export async function requestHermesReview(
     repo,
     prNumber,
     headSha,
+    taskReview,
     resolveBase,
     beforeDispatch,
     sameContent,
@@ -804,6 +814,7 @@ export async function requestHermesReview(
     repo,
     number: prNumber,
     headSha,
+    taskReview,
     resolveBase,
     beforeDispatch,
     sameContent,
@@ -915,7 +926,11 @@ export async function requestRelay(
   const wireModel = override ? model : "";
   const provider = override ? settings.modelProvider : "";
   const key = assertReviewerConfigured(app);
-  const promptRepo = target.kind === "issue" ? settings.triagePromptRepo : settings.promptRepo;
+  const promptRepo = target.taskReview
+    ? ""
+    : target.kind === "issue"
+      ? settings.triagePromptRepo
+      : settings.promptRepo;
   const promptPath = target.kind === "issue" ? settings.triagePromptPath : settings.promptPath;
   if (promptRepo && !isValidPromptLocation(promptRepo, promptPath)) {
     throw new HermesNotConfiguredError(
@@ -995,12 +1010,19 @@ export async function requestRelay(
     // run that failed: the key is a function of what failed, not of the
     // clock, so a repeat of the retry computes the same key and replays it
     // rather than dispatching a second attempt.
-    let idempotencyKey = rangeKey;
+    // A task handoff has its own reply contract. Key it to the parked run so
+    // another inconclusive verdict can get a fresh retry at the same head.
+    const taskSuffix = target.taskReview
+      ? `-task-${createHash("sha256").update(target.taskReview.staleRunId).digest("hex").slice(0, 16)}`
+      : "";
+    let idempotencyKey = rangeKey + taskSuffix;
     // One Hermes session per pull request, so the review rounds of a PR
     // continue the same conversation (the reviewer remembers the earlier
     // rounds) while different PRs stay independent.
     const baseSessionId =
-      target.kind === "pull_request" ? reviewSessionId(owner, repo, number) : undefined;
+      target.kind === "pull_request"
+        ? reviewSessionId(owner, repo, number) + taskSuffix
+        : undefined;
     let sessionId = baseSessionId;
     // The attempt that owns the current session id: 1 is the pull request's
     // own session, 2 and 3 are the retries that follow a stuck one.
@@ -1060,6 +1082,7 @@ export async function requestRelay(
             headSha: target.headSha,
             baseSha,
             freshSession,
+            taskReviewInput: target.taskReview?.input,
           });
         } catch (err) {
           if (!(err instanceof ReviewSessionRefusedError) || !sessionId) throw err;
@@ -1279,13 +1302,23 @@ async function dispatchReview(
     baseSha?: string;
     /** This request already moved to a new session after a refusal. */
     freshSession?: boolean;
+    taskReviewInput?: string;
   },
 ): Promise<{ runId: string; status: string; replayed: boolean }> {
-  const prompt = r.promptRepo
-    ? await loadReviewPrompt(r.promptRepo, r.promptPath)
-    : r.kind === "issue"
-      ? BUILTIN_TRIAGE_PROMPT
-      : BUILTIN_REVIEW_PROMPT;
+  const input = r.taskReviewInput
+    ? `Honor a maximum of ${MAX_AGENT_TURNS} agent turns.\n\n${r.taskReviewInput}`
+    : buildRelayMessage(
+        r.kind,
+        r.owner,
+        r.repo,
+        r.number,
+        r.promptRepo
+          ? await loadReviewPrompt(r.promptRepo, r.promptPath)
+          : r.kind === "issue"
+            ? BUILTIN_TRIAGE_PROMPT
+            : BUILTIN_REVIEW_PROMPT,
+        { headSha: r.headSha, baseSha: r.baseSha, freshSession: r.freshSession },
+      );
   await checkHealth(root);
 
   return postRun(
@@ -1294,11 +1327,7 @@ async function dispatchReview(
       idempotencyKey: r.idempotencyKey,
       model: r.model,
       provider: r.provider,
-      input: buildRelayMessage(r.kind, r.owner, r.repo, r.number, prompt, {
-        headSha: r.headSha,
-        baseSha: r.baseSha,
-        freshSession: r.freshSession,
-      }),
+      input,
       sessionId: r.sessionId,
     },
   );

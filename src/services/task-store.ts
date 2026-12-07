@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { TASK_MODEL_COLUMNS } from "./task-model-patch.js";
 import { getProjectById, listProjects } from "./project-store.js";
+import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import type { MergeRecordedPatch } from "./task-merge-human.js";
 import { projects, sessions, tasks, TASK_STATUSES } from "../db/schema.js";
 
@@ -421,6 +422,35 @@ export function findReviewingTaskByPr(
       ),
     )
     .get();
+}
+
+/** Replace an ingested Hermes run only while its task is still parked on it. Returns rows changed. */
+export function adoptRelayReview(
+  app: FastifyInstance,
+  taskId: number,
+  staleRunId: string,
+  run: { id: string; headSha: string },
+): number {
+  return app.db
+    .update(tasks)
+    .set({
+      reviewRunId: run.id,
+      reviewRunDispatchedAt: new Date(),
+      reviewRunHeadSha: run.headSha,
+      reviewRunIngestedId: null,
+      ...CLEARED_NEEDS_HUMAN,
+      autoReturnCapAnnouncedAt: null,
+    })
+    .where(
+      and(
+        eq(tasks.id, taskId),
+        eq(tasks.status, "reviewing"),
+        eq(tasks.needsHumanReason, "review-inconclusive"),
+        eq(tasks.reviewRunId, staleRunId),
+        eq(tasks.reviewRunIngestedId, staleRunId),
+      ),
+    )
+    .run().changes;
 }
 
 /**

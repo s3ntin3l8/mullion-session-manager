@@ -1,11 +1,20 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
+  adoptRelayReview,
+  findReviewingTaskByPr,
   getProjectById,
   getSessionById,
   listProjects,
   sessionHasActiveTask,
   type ProjectRow,
 } from "../services/task-store.js";
+import {
+  buildTaskReviewMessage,
+  correctionFromStoredFindings,
+  stopHermesRunQuietly,
+} from "../services/hermes-task-review.js";
+import { buildReviewPrompt } from "../services/task-prompt.js";
+import { getIngestedCurrentRunId } from "../services/task-review-handle.js";
 import { ACTIVE_TASK_STATUSES } from "../services/task-state.js";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { projectRootOnHost, resolveSessionHostId } from "../services/session-host.js";
@@ -143,11 +152,7 @@ const reviewStopSchema = {
   },
 };
 
-interface ReviewTarget {
-  owner: string;
-  repo: string;
-  /** The PR is in a repo other than the session's project's. */
-  foreign: boolean;
+interface ReviewTarget extends RelayRepo {
   prNumber: number;
   headSha: string;
   token: string;
@@ -379,6 +384,7 @@ async function resolveOtherProjectRef(
 interface RelayRepo {
   owner: string;
   repo: string;
+  projectId: number;
   /** True when the caller named a repo other than the session's project's. */
   foreign: boolean;
 }
@@ -444,21 +450,22 @@ async function selectRelayRepo(
       reply.preconditionFailed("This project has no GitHub remote");
       return null;
     }
-    return { owner: own.owner, repo: own.repo, foreign: false };
+    return { ...own, projectId: project.id, foreign: false };
   }
 
   // GitHub treats owner/name case-insensitively.
   const wanted = requested.toLowerCase();
   const matches = (ref: { owner: string; repo: string }) =>
     `${ref.owner}/${ref.repo}`.toLowerCase() === wanted;
-  if (own && matches(own)) return { owner: own.owner, repo: own.repo, foreign: false };
+  if (own && matches(own)) return { ...own, projectId: project.id, foreign: false };
 
   const others = listProjects(app).filter((p) => p.id !== project.id);
   const results = await Promise.all(others.map((p) => resolveOtherProjectRef(app, p)));
-  const registered = results
-    .map((result) => (result.ok ? result.value : null))
-    .find((ref) => ref && matches(ref));
-  if (!registered) {
+  const registered = results.findIndex(
+    (result) => result.ok && result.value && matches(result.value),
+  );
+  const match = results[registered];
+  if (!match?.ok || !match.value) {
     // A registered project whose host is DOWN might be the very repo asked
     // for, so "not registered" would be a wrong answer — and the CLI treats a
     // 403 for a repo it merely inferred as "a fork checkout" and retries
@@ -484,7 +491,7 @@ async function selectRelayRepo(
     );
     return null;
   }
-  return { owner: registered.owner, repo: registered.repo, foreign: true };
+  return { ...match.value, projectId: others[registered].id, foreign: true };
 }
 
 /**
@@ -562,9 +569,7 @@ async function resolveReviewTarget(
     // head SHA the review's idempotency key is built from.
     const pr = await getPullRequestByNumber(token, owner, repo, prNumber);
     return {
-      owner,
-      repo,
-      foreign,
+      ...target,
       prNumber,
       headSha: pr.headSha,
       token,
@@ -703,6 +708,42 @@ async function resolveTriageTarget(
   return { owner, repo, issueNumber, token, issueState };
 }
 
+async function findParkedRelayTask(app: FastifyInstance, target: ReviewTarget) {
+  const { owner, repo, prNumber, projectId, headSha } = target;
+  try {
+    for (const project of listProjects(app)) {
+      const task = findReviewingTaskByPr(app, project.id, prNumber);
+      if (task?.needsHumanReason !== "review-inconclusive") continue;
+      const staleRunId = getIngestedCurrentRunId(task);
+      if (staleRunId === null) continue;
+      // Another checkout can share the target repo. Resolve its remote only
+      // when it has a parked candidate, since PR numbers alone repeat across repos.
+      if (project.id !== projectId) {
+        const result = await resolveOtherProjectRef(app, project);
+        const ref = result.ok ? result.value : null;
+        if (
+          ref?.owner.toLowerCase() !== owner.toLowerCase() ||
+          ref.repo.toLowerCase() !== repo.toLowerCase()
+        ) {
+          continue;
+        }
+      }
+      const remote = { owner, repo, prNumber, headSha };
+      return {
+        id: task.id,
+        staleRunId,
+        input: buildTaskReviewMessage(
+          remote,
+          buildReviewPrompt({ task, output: "reply", workspace: "clone", remote }),
+          correctionFromStoredFindings(task.reviewFindings) ?? undefined,
+        ),
+      };
+    }
+  } catch (err) {
+    app.log.warn({ err, owner, repo, prNumber }, "review-request: parked task lookup failed");
+  }
+}
+
 export async function reviewRequestRoute(app: FastifyInstance) {
   app.post<{ Params: { id: string }; Body: ReviewRequestBody }>(
     "/api/sessions/:id/review-request",
@@ -742,6 +783,9 @@ export async function reviewRequestRoute(app: FastifyInstance) {
             : { token: target.markerReadToken ?? target.token, name: ledgerName },
           (detail) => app.log.warn({ detail, owner, repo, prNumber }, "review-base: degraded"),
         );
+        // Snapshot the parked handle before dispatch: the prompt has to emit
+        // findings JSON, and a concurrent re-review can replace the handle.
+        const parkedTask = await findParkedRelayTask(app, target);
         const run = await requestHermesReview(app, {
           owner,
           repo,
@@ -763,7 +807,28 @@ export async function reviewRequestRoute(app: FastifyInstance) {
           githubToken: target.markerReadToken,
           markerWriteToken: target.markerToken ?? undefined,
           markerUnavailable: target.markerUnavailable,
+          taskReview: parkedTask,
         });
+        if (parkedTask) {
+          try {
+            const changes = adoptRelayReview(app, parkedTask.id, parkedTask.staleRunId, {
+              id: run.runId,
+              headSha,
+            });
+            if (changes === 0 && !run.replayed) {
+              app.log.info(
+                { taskId: parkedTask.id, runId: run.runId },
+                "review-request: parked task moved on, stopping unattached Hermes run",
+              );
+              stopHermesRunQuietly(app, run.runId);
+            }
+          } catch (err) {
+            app.log.warn(
+              { err, taskId: parkedTask.id, runId: run.runId },
+              "review-request: failed to attach Hermes run to parked task",
+            );
+          }
+        }
         // The PR's reviews are read once per request: the delta base and the
         // duplicate-review warning need the same list, and it is a walk of up
         // to ten pages.
