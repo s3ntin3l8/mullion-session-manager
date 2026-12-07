@@ -778,8 +778,9 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   Re-run the check on GitHub: the task approves itself once it passes. Pushing a
   new commit also re-arms the task.
 - `review-inconclusive` — both review attempts (the first and the automatic
-  re-run) ended without a verdict. Click **Retry review**, or review the PR by
-  hand.
+  re-run) ended without a verdict. Click **Retry review**, use `mullion review`
+  or `request_review` from another session to dispatch a Hermes review for the
+  task's PR, or review the PR by hand.
 - `rebase-exhausted` — the PR conflicts with main and the auto-rebase budget
   (two attempts) is spent. Rebase it by hand, or **Reject** it: Reject resets
   the budget, so a fresh conflict can be auto-rebased again.

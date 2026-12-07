@@ -424,14 +424,14 @@ export function findReviewingTaskByPr(
     .get();
 }
 
-/** Replace an ingested Hermes run only while its task is still parked on it. */
+/** Replace an ingested Hermes run only while its task is still parked on it. Returns rows changed. */
 export function adoptRelayReview(
   app: FastifyInstance,
   taskId: number,
   staleRunId: string,
   run: { id: string; headSha: string },
-): void {
-  app.db
+): number {
+  return app.db
     .update(tasks)
     .set({
       reviewRunId: run.id,
@@ -450,7 +450,7 @@ export function adoptRelayReview(
         eq(tasks.reviewRunIngestedId, staleRunId),
       ),
     )
-    .run();
+    .run().changes;
 }
 
 /**

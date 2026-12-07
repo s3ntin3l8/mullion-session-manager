@@ -45,6 +45,16 @@ export function hasReviewHandle(
   return row.reviewSessionId !== null || typeof row.reviewRunId === "string";
 }
 
+/** The current external review run's id, if its verdict was ingested. */
+export function getIngestedCurrentRunId(
+  row: Pick<ReviewHandleRow, "reviewRunId" | "reviewRunIngestedId">,
+): string | null {
+  const { reviewRunId, reviewRunIngestedId } = row;
+  return typeof reviewRunId === "string" && reviewRunIngestedId === reviewRunId
+    ? reviewRunId
+    : null;
+}
+
 /** Was the CURRENT review's verdict ingested? False for a task with no review,
  * a review still running, and one whose marker points at an older review. The
  * session pair and the run pair are checked separately, never mixed: a session
@@ -52,7 +62,5 @@ export function hasReviewHandle(
 export function hasIngestedCurrentReview(row: ReviewHandleRow): boolean {
   const sessionIngested =
     row.reviewSessionId !== null && row.reviewFindingsIngestedSessionId === row.reviewSessionId;
-  const runIngested =
-    typeof row.reviewRunId === "string" && row.reviewRunIngestedId === row.reviewRunId;
-  return sessionIngested || runIngested;
+  return sessionIngested || getIngestedCurrentRunId(row) !== null;
 }

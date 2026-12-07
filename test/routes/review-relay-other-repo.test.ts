@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, onTestFinished } from "vitest";
 import type * as HostGit from "../../src/services/host-git.js";
 import type * as GithubIntegration from "../../src/services/github-integration.js";
 import type * as GithubWrite from "../../src/services/github-write.js";
@@ -46,6 +46,8 @@ vi.mock("../../src/services/github-integration.js", async (orig) => ({
 }));
 vi.mock("../../src/services/github-write.js", async (orig) => ({
   ...(await orig<typeof GithubWrite>()),
+  closePullRequest: vi.fn().mockResolvedValue(undefined),
+  fetchPullRequestReviewThreads: vi.fn().mockResolvedValue({ threads: [], truncated: false }),
   findPullRequestByHead: mocks.findPullRequestByHead,
   getPullRequestByNumber: mocks.getPullRequestByNumber,
   listPullRequestReviews: mocks.listPullRequestReviews,
@@ -84,6 +86,7 @@ import { eq } from "drizzle-orm";
 import { projects, sessions, tasks } from "../../src/db/schema.js";
 import { repoRefMemoSize } from "../../src/routes/review-relay.js";
 import * as hermesClient from "../../src/services/hermes-client.js";
+import * as hermesTaskReview from "../../src/services/hermes-task-review.js";
 import { applySettingsPatch, getStoredSettings } from "../../src/services/settings.js";
 import { processHermesRuns } from "../../src/services/task-reconciler-hermes.js";
 import * as githubSync from "../../src/services/task-github-sync.js";
@@ -231,22 +234,48 @@ describe("review-request routes", () => {
       expect(readTask(task.id)?.reviewRunId).toBe("run_1");
     });
 
-    it("preserves a concurrent re-review and returns the dispatched run normally", async () => {
-      const task = taskForPr();
-      mocks.requestHermesReview.mockImplementationOnce(async () => {
-        const reply = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/re-review` });
+    it.each([
+      {
+        action: "re-review",
+        expected: {
+          status: "reviewing",
+          reviewRunId: null,
+          reviewRunIngestedId: null,
+          inconclusiveReviewRearmCount: 2,
+        },
+      },
+      {
+        action: "give-up",
+        expected: {
+          status: "failed",
+          reviewRunId: "run_old",
+          reviewRunIngestedId: "run_old",
+        },
+      },
+    ])(
+      "preserves a concurrent $action, stops the orphaned run and returns it normally",
+      async ({ action, expected }) => {
+        const stop = vi
+          .spyOn(hermesTaskReview, "stopHermesRunQuietly")
+          .mockImplementation(() => {});
+        onTestFinished(() => void stop.mockRestore());
+        const task = taskForPr();
+        mocks.requestHermesReview.mockImplementationOnce(async () => {
+          const reply = await app.inject({
+            method: "POST",
+            url: `/api/tasks/${task.id}/${action}`,
+            payload: {},
+          });
+          expect(reply.statusCode).toBe(200);
+          return { runId: "run_relay_loser", status: "queued", replayed: false };
+        });
+        const reply = await post(sessionId, { prNumber: task.prNumber });
         expect(reply.statusCode).toBe(200);
-        return { runId: "run_relay_loser", status: "queued", replayed: false };
-      });
-      const reply = await post(sessionId, { prNumber: task.prNumber });
-      expect(reply.statusCode).toBe(200);
-      expect(reply.json()).toMatchObject({ status: "dispatched", runId: "run_relay_loser" });
-      expect(readTask(task.id)).toMatchObject({
-        reviewRunId: null,
-        reviewRunIngestedId: null,
-        inconclusiveReviewRearmCount: 2,
-      });
-    });
+        expect(reply.json()).toMatchObject({ status: "dispatched", runId: "run_relay_loser" });
+        expect(readTask(task.id)).toMatchObject(expected);
+        expect(stop.mock.calls.map(([, runId]) => runId)).toContain("run_relay_loser");
+      },
+    );
 
     it("keeps the first adopted handle when two dispatches succeed", async () => {
       const task = taskForPr();

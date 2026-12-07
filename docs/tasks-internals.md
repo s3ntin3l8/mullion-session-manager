@@ -1277,10 +1277,13 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   baseline stays null and `reannounceCappedTasksAfterHumanPush` skips this
   reason rather than treating null as "unknown". It is cleared by Retry review
   (`POST /api/tasks/:id/re-review`), by a human push
-  (`reannounceCappedTasksAfterHumanPush`, baseline known), and by the next
-  ingested verdict. Retry review spends the re-arm count, so a retried round
-  that comes back inconclusive is flagged again on the next tick: the retry is
-  a single-shot escape. The banner renders without an auto-return round.
+  (`reannounceCappedTasksAfterHumanPush`, baseline known), by the next
+  ingested verdict, or when the review relay (`mullion review` or `request_review`)
+  dispatches a Hermes run for the parked task's PR. The task adopts that run
+  without spending another re-arm. Retry review spends the re-arm count, so a
+  retried round that comes back inconclusive is flagged again on the next tick:
+  the retry is a single-shot escape. The banner renders without an auto-return
+  round.
 - **Worker never started.** An alive `in_progress` worker with no hook-independent
   turn evidence after `taskMaster.workerStartTimeoutMinutes` (default 10 minutes;
   0 disables) gets `needsHumanReason: "worker-not-started"`. The reconciler

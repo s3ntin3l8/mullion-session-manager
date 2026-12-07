@@ -11,8 +11,10 @@ import {
 import {
   buildTaskReviewMessage,
   correctionFromStoredFindings,
+  stopHermesRunQuietly,
 } from "../services/hermes-task-review.js";
 import { buildReviewPrompt } from "../services/task-prompt.js";
+import { getIngestedCurrentRunId } from "../services/task-review-handle.js";
 import { ACTIVE_TASK_STATUSES } from "../services/task-state.js";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { projectRootOnHost, resolveSessionHostId } from "../services/session-host.js";
@@ -711,13 +713,9 @@ async function findParkedRelayTask(app: FastifyInstance, target: ReviewTarget) {
   try {
     for (const project of listProjects(app)) {
       const task = findReviewingTaskByPr(app, project.id, prNumber);
-      if (
-        task?.needsHumanReason !== "review-inconclusive" ||
-        task.reviewRunId === null ||
-        task.reviewRunIngestedId !== task.reviewRunId
-      ) {
-        continue;
-      }
+      if (task?.needsHumanReason !== "review-inconclusive") continue;
+      const staleRunId = getIngestedCurrentRunId(task);
+      if (staleRunId === null) continue;
       // Another checkout can share the target repo. Resolve its remote only
       // when it has a parked candidate, since PR numbers alone repeat across repos.
       if (project.id !== projectId) {
@@ -733,7 +731,7 @@ async function findParkedRelayTask(app: FastifyInstance, target: ReviewTarget) {
       const remote = { owner, repo, prNumber, headSha };
       return {
         id: task.id,
-        staleRunId: task.reviewRunId,
+        staleRunId,
         input: buildTaskReviewMessage(
           remote,
           buildReviewPrompt({ task, output: "reply", workspace: "clone", remote }),
@@ -813,10 +811,17 @@ export async function reviewRequestRoute(app: FastifyInstance) {
         });
         if (parkedTask) {
           try {
-            adoptRelayReview(app, parkedTask.id, parkedTask.staleRunId, {
+            const changes = adoptRelayReview(app, parkedTask.id, parkedTask.staleRunId, {
               id: run.runId,
               headSha,
             });
+            if (changes === 0 && !run.replayed) {
+              app.log.info(
+                { taskId: parkedTask.id, runId: run.runId },
+                "review-request: parked task moved on, stopping unattached Hermes run",
+              );
+              stopHermesRunQuietly(app, run.runId);
+            }
           } catch (err) {
             app.log.warn(
               { err, taskId: parkedTask.id, runId: run.runId },
