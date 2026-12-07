@@ -319,7 +319,21 @@ export function buildSessionEnv(
   // env, not spliced into the command, so `session.command` stays an opaque
   // string and agent-detection probes (login-shell.ts) see the same PATH. The
   // PATH value itself is never logged or rewritten here.
-  if (platform === "win32") env.MSYS2_PATH_TYPE = "inherit";
+  if (platform === "win32") {
+    // Windows spells the variable `Path`; everything downstream (the user-rc
+    // merge below, launch-plan's hooks-bin prepend) reads and writes `PATH`.
+    // Fold every spelling onto `PATH` so there is exactly one variable and it
+    // carries the Windows PATH — otherwise the login profile inherits nothing
+    // (or only Mullion's own bin, from a second `PATH` key).
+    let winPath: string | undefined;
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() !== "PATH") continue;
+      if (winPath === undefined || key === "PATH") winPath = env[key];
+      delete env[key];
+    }
+    if (winPath !== undefined) env.PATH = winPath;
+    env.MSYS2_PATH_TYPE = "inherit";
+  }
   // PATH entries the user's interactive rc adds (~/.zshrc, ~/.bashrc) — the
   // `-lc` shells Mullion spawns never read them. See user-shell-env.ts.
   const userPath = getUserShellPath();

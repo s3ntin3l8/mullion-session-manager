@@ -22,10 +22,12 @@ import {
 describe("session-env", () => {
   describe("buildSessionEnv", () => {
     it("asks Git-bash's login profile to inherit the Windows PATH on win32 only", () => {
-      const base = { PATH: "C:\\Windows\\System32;C:\\Users\\x\\.local\\bin" };
-      const win = buildSessionEnv(base, "win32");
+      // Windows spells the variable `Path`; it must end up under `PATH`.
+      const winPath = "C:\\Windows\\System32;C:\\Users\\x\\.local\\bin";
+      const win = buildSessionEnv({ Path: winPath }, "win32");
       expect(win.MSYS2_PATH_TYPE).toBe("inherit");
-      expect(win.PATH).toContain("C:\\Users\\x\\.local\\bin");
+      expect(win.PATH).toContain(winPath);
+      expect(win).not.toHaveProperty("Path");
       expect(buildSessionEnv({}, "linux")).not.toHaveProperty("MSYS2_PATH_TYPE");
     });
 

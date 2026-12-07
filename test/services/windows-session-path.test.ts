@@ -44,6 +44,13 @@ const { runLoginShell } = await import("../../src/services/login-shell.js");
 const WIN_PATH = "C:\\Windows\\System32;C:\\Users\\x\\.local\\bin;C:\\Program Files (x86)\\Foo";
 const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
 const savedPath = process.env.PATH;
+const savedWinPath = process.env.Path;
+
+/** A real Windows process spells the variable `Path`, never `PATH`. */
+function setWindowsPath(): void {
+  delete process.env.PATH;
+  process.env.Path = WIN_PATH;
+}
 
 function setPlatform(value: string): void {
   Object.defineProperty(process, "platform", { value, configurable: true });
@@ -53,17 +60,21 @@ afterEach(() => {
   Object.defineProperty(process, "platform", realPlatform);
   if (savedPath === undefined) delete process.env.PATH;
   else process.env.PATH = savedPath;
+  if (savedWinPath === undefined) delete process.env.Path;
+  else process.env.Path = savedWinPath;
   spawnMock.mockReset();
 });
 
 describe("Windows session PATH", () => {
   it("the launch plan inherits the Windows PATH and keeps the command intact", () => {
     setPlatform("win32");
-    process.env.PATH = WIN_PATH;
-    const plan = buildLaunchPlan(baseSession({ command: "claude" }));
+    setWindowsPath();
+    const plan = buildLaunchPlan(baseSession({ command: "claude", githubAuthMode: "manual" }));
     expect(plan.env.MSYS2_PATH_TYPE).toBe("inherit");
     // The PATH is passed through verbatim (spaces, parentheses), never rewritten.
-    expect(plan.env.PATH).toBe(WIN_PATH);
+    // Exactly one PATH variable, and it carries the Windows PATH.
+    expect(Object.keys(plan.env).filter((k) => k.toUpperCase() === "PATH")).toEqual(["PATH"]);
+    expect(plan.env.PATH).toContain(WIN_PATH);
     expect(plan.argv.slice(3, 5)).toEqual([GIT_BASH, "-lc"]);
     expect(plan.argv[5]).toBe("claude");
     expect(plan.argv).toHaveLength(6);
@@ -71,7 +82,7 @@ describe("Windows session PATH", () => {
 
   it("agent detection runs in the same environment", async () => {
     setPlatform("win32");
-    process.env.PATH = WIN_PATH;
+    setWindowsPath();
     const handlers: Record<string, () => void> = {};
     spawnMock.mockImplementation(() => ({
       stdout: { on: vi.fn(), off: vi.fn() },
@@ -93,6 +104,7 @@ describe("Windows session PATH", () => {
     expect(shell).toBe(GIT_BASH);
     expect(args).toEqual(["-lc", "command -v claude"]);
     expect(opts.env.MSYS2_PATH_TYPE).toBe("inherit");
-    expect(opts.env.PATH).toContain("C:\\Users\\x\\.local\\bin");
+    expect(opts.env.PATH).toContain(WIN_PATH);
+    expect(opts.env).not.toHaveProperty("Path");
   });
 });
