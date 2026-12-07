@@ -102,7 +102,7 @@ describe("POST /api/tasks/:id/reject on a task with a live worker", () => {
   }
 
   it("types the feedback into a still-active worker instead of re-seeding", async () => {
-    const { res, activeSessionId, prompt, terminate } = await rejectActiveWorker();
+    const { res, activeSessionId, taskId, app, prompt, terminate } = await rejectActiveWorker();
 
     expectKeptWorker(res, activeSessionId);
     expect(prompt).toHaveBeenCalledTimes(1);
@@ -115,6 +115,7 @@ describe("POST /api/tasks/:id/reject on a task with a live worker", () => {
     expect(opts.text).toContain("mullion/task-reject-live");
     expect(opts.text).not.toContain("as a Mullion Task Master worker");
     expect(opts.text).not.toContain("the widget explodes");
+    expect((await readTaskRow(app, taskId)).resumeSeedPrompt).toBe(opts.text);
     expect(terminate).not.toHaveBeenCalled();
   });
 

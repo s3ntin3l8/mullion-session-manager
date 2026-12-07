@@ -3322,12 +3322,14 @@ resumes it through `dispatchQueuedRetry`. When the park interrupted an
 auto-return round, the row still holds that round's `resumeSeedPrompt` (see
 [Review agent mechanics](#review-agent-mechanics)), and the dispatch spawns
 with it instead of the retry prompt and keeps `approvalCarriedAt`, so a
-suggestions round resumes as a suggestions round rather than as a retry whose
-head is then reviewed from scratch (`#3809`, task 1833007). With no marker (a
-park in the first spell, or after a failed-task Retry) the dispatch builds the
-retry prompt and clears `approvalCarriedAt`, as before. A resume re-placed onto
-another host also takes that path and drops the marker, since the stored
-prompt names the old host's worktree and sessions-dir paths.
+suggestions round resumes with its carried approval (`#3809`, task 1833007).
+The Reject route stores its feedback prompt in the same column as it returns
+the task to `in_progress`, so a park can replay the human's feedback after
+`failureReason` is cleared (`#3841`). A Retry, "Start fresh", a fresh claim
+and a normal round end clear the stored prompt. With no marker, the dispatch
+builds the retry prompt and clears `approvalCarriedAt`. A resume re-placed
+onto another host takes that path if the stored prompt names the old
+worktree or the Reject follow-up's PR title file in the old sessions directory.
 
 Independent of `staleErrorSeconds` —
 the durable task-row anchor decouples the grace window from the session's

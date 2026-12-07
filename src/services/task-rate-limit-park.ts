@@ -198,12 +198,10 @@ async function failBeyondCap(
 
 /**
  * #3809 — what a queued resume (`dispatchQueuedRetry`) spawns with, and what
- * it writes back. A rate-limit park that interrupted an auto-return round
- * resumes THAT round: its stored seed (`tasks.resumeSeedPrompt`, set by
- * `autoReturnTask`) and its carried approval, not a generic retry. Only on
- * the host the round ran on: the stored seed names that host's worktree and
- * sessions-dir paths, so a re-placed resume falls back to the retry prompt and
- * a fresh review.
+ * it writes back. A rate-limit park that interrupted an auto-return or Reject
+ * round replays its stored seed (`tasks.resumeSeedPrompt`) and keeps any
+ * carried approval. A move to another host can replay a portable seed, but
+ * a seed tied to the old host falls back to the retry prompt and a fresh review.
  *
  * `roundResume` is the patch the dispatch's writes spread: empty when the
  * seed is replayed (the marker stays, so a second park resumes the same
@@ -212,21 +210,28 @@ async function failBeyondCap(
  */
 export function parkResumeSeed(
   app: FastifyInstance,
-  taskId: number,
   command: string,
   decision: { kind: string },
-  reservation: { resumeSeedPrompt: string | null },
+  reservation: Pick<ParkTask, "id" | "resumeSeedPrompt" | "worktreePath">,
 ): {
   resumeSeed: string | null;
   roundResume: { approvalCarriedAt?: null; resumeSeedPrompt?: null };
 } {
-  const resumeSeed = decision.kind === "replace" ? null : reservation.resumeSeedPrompt || null;
+  const { id, resumeSeedPrompt, worktreePath } = reservation;
+  // Auto-return seeds name the checkout. A Reject follow-up can also name
+  // the title file in the former host's sessions directory.
+  const namesOldHostPaths =
+    resumeSeedPrompt &&
+    ((worktreePath && resumeSeedPrompt.includes(worktreePath)) ||
+      resumeSeedPrompt.endsWith(`task-${id}.title only if its type should change.`));
+  const resumeSeed =
+    decision.kind === "replace" && namesOldHostPaths ? null : resumeSeedPrompt || null;
   if (resumeSeed !== null && !commandSupportsSeed(command)) {
     // A manual claim is never refused for `no-seed-channel`, so a parked row
     // whose agent was switched to a CLI with no initial-prompt channel lands
     // here: the resumed worker starts without the round's instructions.
     app.log.warn(
-      { taskId, command },
+      { taskId: id, command },
       "task retry: this agent has no initial-prompt channel — the parked round's prompt is not delivered to the resumed worker",
     );
   }
