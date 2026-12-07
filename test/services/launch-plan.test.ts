@@ -3,8 +3,8 @@
 // the pty-manager suite's own integration-style coverage of the
 // master bootstrap (real Session, mocked node:child_process, assertions on
 // the eventual `systemd-run` call), these tests call buildLaunchPlan()
-// directly with a plain input object — no node-pty, no node:child_process,
-// no real Session instance — which is the whole point of this extraction:
+// directly with a plain input object — no node-pty or real Session instance —
+// which is the whole point of this extraction:
 // making this path unit-testable for the first time.
 //
 // ./session-env.js and ./shell-integration.js are left UNMOCKED — both are
@@ -18,9 +18,11 @@
 // wires them correctly — right args, right order, right propagation of their
 // results into the final plan — not re-derive their own internal behavior.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { HookAdapterContext } from "../../src/services/hook-adapters/types.js";
 import type { AppliedHooks } from "../../src/services/hook-adapters/index.js";
 import { baseSession } from "./launch-plan-fixture.js";
@@ -708,6 +710,28 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
       command,
     ]);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "runs the program after a bounded wait when no dtach client attaches",
+    async () => {
+      const socketPath = path.join(mkTmpDir("dtach-wait-"), "session.sock");
+      fs.writeFileSync(socketPath, "", { mode: 0o600 });
+      const { argv } = buildLaunchPlan(baseSession({ socketPath }));
+      // Run the planned wrapper with a test command and a stand-in for the
+      // unattached socket. This needs neither dtach nor a scope supervisor.
+      const [shell, ...wrapperArgs] = argv.slice(3, 7);
+      const started = performance.now();
+      const { stdout } = await promisify(execFile)(
+        shell,
+        [...wrapperArgs, "/bin/sh", "-c", "printf ready"],
+        { timeout: 8_000 },
+      );
+      expect(stdout).toBe("ready");
+      // The deadline rounds to whole seconds and may release after ~4s.
+      expect(performance.now() - started).toBeGreaterThanOrEqual(3_500);
+    },
+    10_000,
+  );
 
   describe("task-push block (#2102)", () => {
     it("a Task Master session's own git push is pointed at an unreachable sentinel", () => {
