@@ -21,10 +21,10 @@
 //
 // Clients speak the framed protocol in protocol.mjs. Any number may attach;
 // every one receives the program's output and may write input and resize.
-// The master keeps no scrollback (dtach keeps none either): Mullion keeps its
-// own, and a new client's first RESIZE makes the terminal repaint — ConPTY
-// re-renders its whole screen on a resize, which is this master's equivalent
-// of `dtach -r winch`.
+// The master buffers a bounded startup prefix for the first authenticated
+// client only. Mullion keeps the scrollback, and a new client's first RESIZE
+// makes the terminal repaint — ConPTY re-renders its whole screen on a resize,
+// which is this master's equivalent of `dtach -r winch`.
 //
 //   node pty-host.mjs --serve <endpoint> <program> [args...]
 //
