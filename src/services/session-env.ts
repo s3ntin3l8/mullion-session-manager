@@ -261,6 +261,26 @@ export function buildGitConfigEnv(opts: {
 }
 
 /**
+ * Windows spells the variable `Path`; everything downstream (the user-rc merge,
+ * launch-plan's hooks-bin prepend) reads and writes `PATH`. Fold every spelling
+ * onto `PATH` so there is exactly one variable — otherwise the login profile
+ * inherits nothing (or only Mullion's own bin, from a second `PATH` key) and
+ * bash.exe sees two PATH variables with undefined precedence. Called again by
+ * launch-plan after the writers that run later (a session's own `env`, hook
+ * adapters' envAdditions); a later spelling wins over an earlier one only when
+ * it is the canonical `PATH` key. Mutates `env`.
+ */
+export function foldWindowsPathEnv(env: NodeJS.ProcessEnv): void {
+  let winPath: string | undefined;
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() !== "PATH") continue;
+    if (winPath === undefined || key === "PATH") winPath = env[key];
+    delete env[key];
+  }
+  if (winPath !== undefined) env.PATH = winPath;
+}
+
+/**
  * Returns a copy of `base` (defaults to `process.env`) with every
  * Mullion-owned config key in {@link SERVER_ENV_KEYS} and every
  * {@link HOST_DISPLAY_ENV_KEYS} entry removed, `COLORTERM`
@@ -320,18 +340,7 @@ export function buildSessionEnv(
   // string and agent-detection probes (login-shell.ts) see the same PATH. The
   // PATH value itself is never logged or rewritten here.
   if (platform === "win32") {
-    // Windows spells the variable `Path`; everything downstream (the user-rc
-    // merge below, launch-plan's hooks-bin prepend) reads and writes `PATH`.
-    // Fold every spelling onto `PATH` so there is exactly one variable and it
-    // carries the Windows PATH — otherwise the login profile inherits nothing
-    // (or only Mullion's own bin, from a second `PATH` key).
-    let winPath: string | undefined;
-    for (const key of Object.keys(env)) {
-      if (key.toUpperCase() !== "PATH") continue;
-      if (winPath === undefined || key === "PATH") winPath = env[key];
-      delete env[key];
-    }
-    if (winPath !== undefined) env.PATH = winPath;
+    foldWindowsPathEnv(env);
     env.MSYS2_PATH_TYPE = "inherit";
   }
   // PATH entries the user's interactive rc adds (~/.zshrc, ~/.bashrc) — the

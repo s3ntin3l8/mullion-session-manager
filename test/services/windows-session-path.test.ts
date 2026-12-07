@@ -107,4 +107,14 @@ describe("Windows session PATH", () => {
     expect(opts.env.PATH).toContain(WIN_PATH);
     expect(opts.env).not.toHaveProperty("Path");
   });
+
+  it("a caller's `Path` env cannot re-create a second PATH variable", () => {
+    setPlatform("win32");
+    setWindowsPath();
+    const plan = buildLaunchPlan(
+      baseSession({ command: "claude", githubAuthMode: "manual", env: { Path: "C:\\extra" } }),
+    );
+    expect(Object.keys(plan.env).filter((k) => k.toUpperCase() === "PATH")).toEqual(["PATH"]);
+    expect(plan.env.PATH).toContain(WIN_PATH);
+  });
 });
