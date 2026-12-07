@@ -23,6 +23,9 @@ export interface MacosAppWrapperStatus {
   nodeSource: string | null;
   currentNode: string | null;
   stale: boolean;
+  /** Present only when the installer recorded why the state is "fallback"
+   * (e.g. the node cannot be copied into the bundle). Additive: no schema bump. */
+  reason?: string;
 }
 
 /** stdout and stderr apart: `build --json` prints its JSON on stdout and a
@@ -104,6 +107,9 @@ export async function checkWrapper(
   const o = lastJsonLine(result.stdout);
   if (!o || typeof o.state !== "string" || !STATES.has(o.state)) return null;
   if (o.state === "opt-out") return null;
+  const recordedReason = layout.installJson?.macosAppWrapper?.reason;
+  const reasonFromInstall =
+    typeof recordedReason === "string" && recordedReason ? recordedReason : null;
   const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
   return {
     path: wrapperBundlePath(layout),
@@ -114,6 +120,7 @@ export async function checkWrapper(
     nodeSource: str(o.nodeSource),
     currentNode: str(o.currentNode),
     stale: o.stale === true,
+    ...(o.state === "fallback" && reasonFromInstall ? { reason: reasonFromInstall } : {}),
   };
 }
 

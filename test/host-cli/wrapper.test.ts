@@ -7,7 +7,12 @@ import { ExitCode } from "../../src/host-cli/exit-codes.js";
 import { loadLayout } from "../../src/host-cli/layout.js";
 import { collectStatus, formatStatus } from "../../src/host-cli/status.js";
 import { checkWrapper, refreshWrapper, type ScriptRunner } from "../../src/host-cli/wrapper.js";
-import { WRAPPER_DIR, WRAPPER_EXE, writeCodesignShim } from "../helpers/macos-app-wrapper-shims.js";
+import {
+  WRAPPER_DIR,
+  WRAPPER_EXE,
+  brokenWhenBundledNode,
+  writeCodesignShim,
+} from "../helpers/macos-app-wrapper-shims.js";
 import { pinnedPath } from "../helpers/pinned-path.js";
 import { makeHome, rmAll } from "./fixtures.js";
 
@@ -180,5 +185,39 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
     const noKick = await refreshWrapper(loadLayout(home, "darwin"), "darwin", { run, restart });
     expect(noKick).toMatchObject({ exitCode: ExitCode.RestartFailed, rebuilt: true });
     expect(noKick.error).toMatch(/launchctl said no/);
+  });
+
+  it("refresh: a node that cannot run from the bundle fails the build, restarts nothing and keeps the bundle", async () => {
+    setup("active");
+    const restart = vi.fn(async () => ({ ok: true as const }));
+    await refreshWrapper(loadLayout(home, "darwin"), "darwin", { run, restart });
+    restart.mockClear();
+    const exe = path.join(home, WRAPPER_EXE);
+    const before = fs.readFileSync(exe, "utf8");
+
+    fs.writeFileSync(node, brokenWhenBundledNode("26.2.0"));
+    const out = await refreshWrapper(loadLayout(home, "darwin"), "darwin", { run, restart });
+    expect(out).toMatchObject({ exitCode: ExitCode.WrapperBuildFailed });
+    expect(out.error).toMatch(/does not start/);
+    expect(restart).not.toHaveBeenCalled();
+    expect(fs.readFileSync(exe, "utf8")).toBe(before);
+  });
+
+  it("status: shows the reason the installer recorded for a fallback", async () => {
+    setup("fallback");
+    const info = JSON.parse(fs.readFileSync(path.join(home, "install.json"), "utf8"));
+    info.macosAppWrapper.reason = "node links @rpath/libnode.147.dylib";
+    fs.writeFileSync(path.join(home, "install.json"), JSON.stringify(info, null, 2) + "\n");
+    const s = await collectStatus(home, {
+      probe: async () => null,
+      checkLatest: offline,
+      platform: "darwin",
+      runWrapperScript: run,
+    });
+    expect(s.macosAppWrapper).toMatchObject({
+      state: "fallback",
+      reason: "node links @rpath/libnode.147.dylib",
+    });
+    expect(formatStatus(s)).toContain("libnode.147.dylib");
   });
 });

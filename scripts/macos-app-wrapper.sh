@@ -35,7 +35,17 @@
 #          and only then moved into place; a rebuilt bundle needs its privacy
 #          permissions granted again. Exits non-zero, leaving any
 #          existing bundle as it was, when it cannot build or sign.
-#          --json prints {"path","state","rebuilt","nodeSource","nodeSha256"}.
+#          A bundle is only ever put in place if its own node STARTS:
+#          a node that links a non-system dylib (Homebrew's links
+#          @rpath/libnode.N.dylib, which a copy cannot find) is refused up
+#          front, and the signed copy is smoke-tested (`mullion-node
+#          --version`: exit 0, the source node's version) before it is moved
+#          into place. Either failure exits 3, prints the reason on stderr and
+#          reports state "fallback": the caller keeps running node directly
+#          and must not point launchd at the bundle.
+#          --json prints {"path","state","rebuilt","nodeSource","nodeSha256"};
+#          on exit 3 {"path","state":"fallback","reason","rebuilt":false,
+#          "nodeSource","nodeSha256"}.
 #   check  Reports the wrapper's state. --json prints exactly one object:
 #            exists                the bundle and its executable are there
 #            signatureValid        `codesign --verify --strict` passes
@@ -355,8 +365,48 @@ print_build_result() {
   fi
 }
 
+# The non-system libraries SRC links dynamically (one per line): anything
+# @rpath-relative or under /opt/homebrew or /usr/local. A copy of the binary
+# in the bundle cannot resolve them. Empty without otool (nothing to ask);
+# the smoke test is the backstop then.
+dynamic_deps() {
+  command -v otool >/dev/null 2>&1 || return 0
+  otool -L "$1" 2>/dev/null | tail -n +2 | awk '{print $1}' |
+    grep -E '^(@rpath|@loader_path|@executable_path|/opt/homebrew|/usr/local)/' || true
+}
+
+# smoke_test EXE SRC — EXE (the bundle's node) must start: `--version` exits 0
+# and prints what SRC prints. Prints the reason on failure (stdout), returns 1.
+smoke_test() {
+  local exe="$1" src="$2" want got
+  want="$("$src" --version 2>/dev/null || true)"
+  # stdout only for the comparison: a warning on stderr must not fail it.
+  if ! got="$("$exe" --version 2>/dev/null)"; then
+    got="$("$exe" --version 2>&1 || true)"
+    printf 'the bundled node does not start: %s' "$(printf '%s' "$got" | head -n 1)"
+    return 1
+  fi
+  if [ -n "$want" ] && [ "$got" != "$want" ]; then
+    printf 'the bundled node reports version %s, not %s' "$got" "$want"
+    return 1
+  fi
+  return 0
+}
+
+# The bundle cannot be used: say why, change nothing on disk but the staging
+# dir, and exit 3 so the caller keeps the job on plain node.
+fail_unusable() {
+  local reason="$1" src="$2" sha="$3"
+  echo "macos-app-wrapper: $reason" >&2
+  if [ "$JSON" = true ]; then
+    printf '{"path":%s,"state":"fallback","reason":%s,"rebuilt":false,"nodeSource":%s,"nodeSha256":%s}\n' \
+      "$(json_string "$BUNDLE")" "$(json_string "$reason")" "$(json_string "$src")" "$(json_string "$sha")"
+  fi
+  exit 3
+}
+
 cmd_build() {
-  local link src sha recorded version app reason=""
+  local link src sha recorded version app deps smoke reason=""
   [ -d "$HOME_DIR" ] || die "the install root $HOME_DIR does not exist"
   link="${NODE_ARG:-$(command -v node 2>/dev/null || true)}"
   [ -n "$link" ] || die "no node found on PATH — pass --node PATH"
@@ -379,10 +429,16 @@ cmd_build() {
         # Verifying is read-only; it is re-SIGNING that would drop the grant.
         # (Without codesign there is no telling, and nothing could be rebuilt
         # anyway: the bundle is left as it is.)
-        if ! command -v codesign >/dev/null 2>&1 ||
-          codesign --verify --strict "$BUNDLE" >/dev/null 2>&1; then
+        # A bundle that verifies but does not start (built by a version
+        # before the smoke test) is not up to date either.
+        if command -v codesign >/dev/null 2>&1 &&
+          ! codesign --verify --strict "$BUNDLE" >/dev/null 2>&1; then
+          :
+        elif smoke_test "$EXE" "$src" >/dev/null; then
           print_build_result false "$src" "$sha"
           return 0
+        else
+          reason="unusable"
         fi
       fi
     fi
@@ -391,6 +447,11 @@ cmd_build() {
   # Checked before anything is copied: without codesign there is nothing to
   # build, and the copy is the size of a node binary.
   command -v codesign >/dev/null 2>&1 || die "codesign not found — cannot sign $BUNDLE_NAME"
+
+  deps="$(dynamic_deps "$src")"
+  if [ -n "$deps" ]; then
+    fail_unusable "$src links non-system libraries ($(printf '%s' "$deps" | tr '\n' ' ' | sed 's/ *$//')), which a copy inside $BUNDLE_NAME cannot load; the job keeps running node directly. Use a self-contained node (e.g. an official nodejs.org build) to get the wrapper." "$src" "$sha"
+  fi
 
   version="$("$src" --version 2>/dev/null || true)"
   version="${version#v}"
@@ -410,6 +471,11 @@ cmd_build() {
   write_info_plist "$app/Contents/Info.plist" "$version" "$src" "$sha" || die "cannot write Info.plist"
   codesign --force --sign - "$app" >/dev/null 2>&1 || die "codesign could not sign $BUNDLE_NAME"
   codesign --verify --strict "$app" >/dev/null 2>&1 || die "codesign --verify rejected the freshly signed $BUNDLE_NAME"
+  # Signed, so it can run; not yet in place, so a failure here leaves the
+  # existing bundle (and whatever launchd runs) exactly as it was.
+  if ! smoke="$(smoke_test "$app/Contents/MacOS/$EXEC_NAME" "$src")"; then
+    fail_unusable "$smoke" "$src" "$sha"
+  fi
 
   if [ -e "$BUNDLE" ]; then
     mv "$BUNDLE" "$STAGE/previous.app" || die "cannot move the old $BUNDLE aside"
@@ -422,6 +488,8 @@ cmd_build() {
   update_install_json "$src" "$src" "$sha"
   if [ "$reason" = "node-changed" ]; then
     echo "Node changed, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
+  elif [ "$reason" = "unusable" ]; then
+    echo "The bundled node in $BUNDLE_NAME did not start, so it has been rebuilt; Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
   elif [ "$reason" = "damaged" ]; then
     echo "$BUNDLE_NAME failed codesign --verify and has been rebuilt, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
   else

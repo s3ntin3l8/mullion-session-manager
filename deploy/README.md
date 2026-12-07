@@ -936,7 +936,9 @@ small wrapper app around a **private copy** of node and runs that
   (`state`: `active`, `opt-out` or `fallback`).
 - **Fallback:** when the wrapper cannot be built or signed, the installer warns
   and the job runs node directly, as before; a host is never left without a
-  running server. Re-running the installer tries again.
+  running server. A node that links a non-system library (Homebrew's,
+  typically) is refused the same way: the job keeps the user's node and
+  `install.json` records why. Re-running the installer tries again.
 - **Opting out:** `MULLION_MACOS_APP_WRAPPER=0 ./deploy/install.sh …` keeps the
   job on node directly (and any permission is then granted to that node).
 
@@ -1670,7 +1672,8 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
 "signatureValid": true, "plistPointsAtWrapper": true, "state": "active",
 "nodeSource": "/opt/homebrew/Cellar/node/26.1.0/bin/node", "currentNode":
 "/opt/homebrew/Cellar/node/26.2.0/bin/node", "stale": true}`. `state` is
-  `active` or `fallback` (the job runs node directly). `stale: true` means node
+  `active` or `fallback` (the job runs node directly); a `fallback` the
+  installer recorded also carries a `reason` string saying why. `stale: true` means node
   changed since the wrapper was built: run `wrapper refresh`, then grant Full
   Disk Access again. So do `exists: false` or `signatureValid: false` on an
   `active` wrapper.

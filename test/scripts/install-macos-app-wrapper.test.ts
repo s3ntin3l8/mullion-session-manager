@@ -26,6 +26,7 @@ import {
   readCodesignLog,
   sha256File,
   writeCodesignShim,
+  writeOtoolShim,
 } from "../helpers/macos-app-wrapper-shims.js";
 
 const PLIST_TEMPLATE = fileURLToPath(
@@ -161,6 +162,23 @@ describeOnLinux("deploy/install.sh — the macOS app wrapper", () => {
       state: "fallback",
       nodeSource: null,
       nodeSha256: null,
+    });
+  });
+
+  it("keeps the job on node, and records why, when node cannot run from the bundle", async () => {
+    const home = freshMullionHome();
+    skipDownload(home);
+    writeOtoolShim(binDir, ["@rpath/libnode.147.dylib"]);
+    const { stderr } = await install(home);
+
+    expect(stderr).toContain("@rpath/libnode.147.dylib");
+    expect(stderr).toMatch(/WARNING: could not build or sign .*Mullion Server\.app/);
+    expect(plistValue(readPlist(), "MULLION_NODE_BIN")).toBe(path.join(binDir, "node"));
+    expect(fs.existsSync(path.join(home, WRAPPER_DIR))).toBe(false);
+    expect(readInstallJson(home).macosAppWrapper).toMatchObject({
+      state: "fallback",
+      nodeSource: null,
+      reason: expect.stringContaining("@rpath/libnode.147.dylib"),
     });
   });
 

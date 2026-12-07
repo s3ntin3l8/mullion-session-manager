@@ -339,7 +339,9 @@ export function formatStatus(s: HostStatus): string {
 }
 
 function formatWrapper(w: MacosAppWrapperStatus): string {
-  if (w.state !== "active") return `${w.state} (the job runs node directly)`;
+  if (w.state !== "active") {
+    return `${w.state} (the job runs node directly${w.reason ? `: ${w.reason}` : ""})`;
+  }
   if (!w.plistPointsAtWrapper) {
     return "the LaunchAgent no longer runs the wrapper — re-run the installer";
   }

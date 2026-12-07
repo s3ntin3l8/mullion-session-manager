@@ -16,9 +16,11 @@ import { fileURLToPath } from "node:url";
 import {
   WRAPPER_DIR,
   WRAPPER_EXE,
+  brokenWhenBundledNode,
   readCodesignLog,
   sha256File,
   writeCodesignShim,
+  writeOtoolShim,
 } from "../helpers/macos-app-wrapper-shims.js";
 import { pinnedPath } from "../helpers/pinned-path.js";
 
@@ -207,6 +209,72 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
         stderr: expect.stringContaining("codesign not found"),
       });
       expect(fs.existsSync(path.join(home, WRAPPER_DIR))).toBe(false);
+    });
+  });
+
+  describe("build with a node that cannot run from the bundle", () => {
+    const stagingDirs = () =>
+      fs.readdirSync(home).filter((name) => name.startsWith(".mullion-server-app."));
+
+    it("refuses a node that links a Homebrew dylib, before copying or signing anything", async () => {
+      writeOtoolShim(binDir, ["@rpath/libfoo.dylib", "/usr/lib/libSystem.B.dylib"]);
+      const err = await run(["build", "--json", "--home", home]).catch((e) => e);
+      expect(err).toMatchObject({ code: 3 });
+      expect(err.stderr).toContain("@rpath/libfoo.dylib");
+      const out = JSON.parse(err.stdout);
+      expect(out).toMatchObject({ state: "fallback", rebuilt: false, nodeSource: cellarNode });
+      expect(out.reason).toContain("@rpath/libfoo.dylib");
+      expect(fs.existsSync(path.join(home, WRAPPER_DIR))).toBe(false);
+      expect(readCodesignLog(binDir)).toEqual([]);
+      expect(stagingDirs()).toEqual([]);
+    });
+
+    it("still builds an active bundle for a node linking system libraries only", async () => {
+      writeOtoolShim(binDir, [
+        "/usr/lib/libc++.1.dylib",
+        "/System/Library/Frameworks/CoreFoundation",
+      ]);
+      const { stdout } = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(stdout)).toMatchObject({ state: "active", rebuilt: true });
+    });
+
+    it("smoke-tests the signed copy and refuses a bundle that does not start", async () => {
+      // No otool here (as on a host without the command-line tools): the
+      // smoke test is what catches it.
+      fs.writeFileSync(cellarNode, brokenWhenBundledNode("26.1.0"));
+      const err = await run(["build", "--json", "--home", home]).catch((e) => e);
+      expect(err).toMatchObject({ code: 3 });
+      const out = JSON.parse(err.stdout);
+      expect(out).toMatchObject({ state: "fallback", rebuilt: false });
+      expect(out.reason).toContain("does not start");
+      expect(out.reason).toContain("libnode.147.dylib");
+      expect(fs.existsSync(path.join(home, WRAPPER_DIR))).toBe(false);
+      expect(stagingDirs()).toEqual([]);
+    });
+
+    it("leaves a working bundle in place when the new node's copy does not start", async () => {
+      await run(["build", "--home", home]);
+      const before = sha256File(path.join(home, WRAPPER_EXE));
+      fs.writeFileSync(cellarNode, brokenWhenBundledNode("26.2.0"));
+      await expect(run(["build", "--home", home])).rejects.toMatchObject({ code: 3 });
+      expect(sha256File(path.join(home, WRAPPER_EXE))).toBe(before);
+      expect(stagingDirs()).toEqual([]);
+    });
+
+    it("does not call an existing bundle up to date when it no longer starts", async () => {
+      // The field state: built, signed and verifying, yet it cannot start.
+      await run(["build", "--home", home]);
+      const exe = path.join(home, WRAPPER_EXE);
+      fs.writeFileSync(exe, brokenWhenBundledNode("26.1.0"));
+      fs.writeFileSync(
+        path.join(home, WRAPPER_DIR, "Contents", "_CodeSignature", "CodeResources"),
+        `${sha256File(exe)}\n`,
+      );
+      expect(await check()).toMatchObject({ signatureValid: true });
+      const { stdout, stderr } = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(stdout)).toMatchObject({ state: "active", rebuilt: true });
+      expect(stderr).toContain("has been rebuilt");
+      expect(fs.readFileSync(exe, "utf8")).not.toContain("dyld");
     });
   });
 

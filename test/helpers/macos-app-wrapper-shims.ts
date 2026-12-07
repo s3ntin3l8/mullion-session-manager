@@ -40,6 +40,21 @@ exit 0
   fs.chmodSync(p, 0o755);
 }
 
+/** An `otool` shim whose `-L` lists the given install names, as the real one
+ * does: the binary's own path first, then one indented line per dependency. */
+export function writeOtoolShim(binDir: string, deps: string[]): void {
+  const p = path.join(binDir, "otool");
+  const lines = deps.map((d) => `\t${d} (compatibility version 1.0.0, current version 1.0.0)`);
+  fs.writeFileSync(p, `#!/bin/sh\necho "$2:"\ncat <<'EOF'\n${lines.join("\n")}\nEOF\n`);
+  fs.chmodSync(p, 0o755);
+}
+
+/** A "node" that answers --version but cannot start once it is copied into
+ * the app bundle, the way a dyld "Library not loaded" failure behaves. */
+export function brokenWhenBundledNode(version: string): string {
+  return `#!/bin/sh\ncase "$0" in\n  *"Mullion Server.app"*) echo "dyld: Library not loaded: @rpath/libnode.147.dylib" >&2; exit 134 ;;\nesac\necho v${version}\n`;
+}
+
 export function readCodesignLog(binDir: string): string[] {
   const p = path.join(binDir, "codesign.log");
   if (!fs.existsSync(p)) return [];
