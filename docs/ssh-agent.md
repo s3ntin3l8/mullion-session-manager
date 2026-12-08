@@ -90,7 +90,8 @@ in Settings → Hosts & SSH bridges → SSH agent bridges — drag a row to
 reorder the list and set which laptop should be preferred. Reordering takes
 effect immediately,
 including for a laptop that's already connected. A bridge that isn't
-currently reachable — or a connected bridge whose SSH agent fails to answer —
+currently reachable — or a connected bridge that cannot open the channel,
+closes it early, or fails to answer an identity list request —
 is skipped in favor of the next one, regardless of its position in the list,
 so a locked, sleeping, or agent-less top-priority laptop never stalls a
 session's SSH agent while a lower-priority laptop is available.

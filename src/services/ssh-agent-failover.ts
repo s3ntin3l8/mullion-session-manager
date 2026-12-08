@@ -181,6 +181,16 @@ class BridgeFailoverSession {
     this.totalWaitTimer = setTimeout(() => {
       this.totalWaitTimer = null;
       if (this.hasReplied || this.clientClosed) return;
+      // A live bridge holding a non-identities request (e.g. SIGN_REQUEST) may
+      // be waiting on a human approval prompt — never abort it on the failover
+      // wait timer.
+      if (
+        this.hasBufferedNonIdentities &&
+        this.currentBridgeChannel !== null &&
+        !this.currentBridgeChannel.closed
+      ) {
+        return;
+      }
       this.abortAll();
     }, TOTAL_FAILOVER_WAIT_MS);
     this.totalWaitTimer.unref?.();
@@ -512,7 +522,7 @@ class BridgeFailoverSession {
       .subarray(0, compareLen)
       .equals(SSH_AGENT_FAILURE_FRAME.subarray(0, compareLen));
 
-    if (!matchesPrefix || this.replyPeekBuf.length > failureLen) {
+    if (!matchesPrefix || this.replyPeekBuf.length > failureLen || this.hasBufferedNonIdentities) {
       const flushed = this.replyPeekBuf;
       this.replyPeekBuf = Buffer.alloc(0);
       this.markBridgeReplied(bridgeId, bridgeMux);

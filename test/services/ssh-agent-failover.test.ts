@@ -273,17 +273,24 @@ describe("ssh-agent-failover", () => {
     expect(b0Channels[0].closed).toBe(true); // abandoned channel was closed
     expect(b1Channels).toHaveLength(1);
 
-    // 2. SIGN_REQUEST times out on bridge 0 -> must NOT be sent to bridge 1
+    // 2. SIGN_REQUEST waits on bridge 0 -> must NOT be sent to bridge 1 or aborted on total wait timer
     const signCh = await agentPair.remote.openChannel({ stream: true });
     let signClosed = false;
+    const signReplies: Buffer[] = [];
+    signCh.onData((c) => signReplies.push(c));
     signCh.onClose(() => {
       signClosed = true;
     });
     signCh.send(SIGN_REQUEST);
 
     await vi.advanceTimersByTimeAsync(TOTAL_FAILOVER_WAIT_MS + 10);
-    expect(signClosed).toBe(true);
+    expect(signClosed).toBe(false);
     expect(b1Channels).toHaveLength(1); // bridge 1 never received a channel for SIGN_REQUEST
+
+    // Bridge 0 can still reply after human approval beyond TOTAL_FAILOVER_WAIT_MS
+    b0Channels[1].send(SIGN_ANSWER);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(Buffer.concat(signReplies).equals(SIGN_ANSWER)).toBe(true);
   });
 
   it("does not replay when bridge 0 replies and then closes", async () => {
@@ -541,9 +548,11 @@ describe("ssh-agent-failover", () => {
       () => agentPair.local.close(),
     );
 
+    const b0Channels: MuxChannel[] = [];
     const b1Channels: MuxChannel[] = [];
-    b0.remote.onChannel(() => {
-      // Never reply on bridge 0
+    b0.remote.onChannel((ch) => {
+      // Never reply on bridge 0 immediately (simulating a human approval prompt)
+      b0Channels.push(ch);
     });
     b1.remote.onChannel((ch) => {
       b1Channels.push(ch);
@@ -560,13 +569,61 @@ describe("ssh-agent-failover", () => {
 
     const ch = await agentPair.remote.openChannel({ stream: true });
     let closed = false;
+    const replies: Buffer[] = [];
+    ch.onData((c) => replies.push(c));
     ch.onClose(() => {
       closed = true;
     });
     ch.send(Buffer.concat([REQUEST_IDENTITIES, SIGN_REQUEST]));
 
     await vi.advanceTimersByTimeAsync(TOTAL_FAILOVER_WAIT_MS + 10);
-    expect(closed).toBe(true);
+    expect(closed).toBe(false);
+    expect(b1Channels).toHaveLength(0);
+
+    // Bridge 0 can still reply after TOTAL_FAILOVER_WAIT_MS (e.g. after human approval)
+    b0Channels[0].send(SIGN_ANSWER);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(Buffer.concat(replies).equals(SIGN_ANSWER)).toBe(true);
+  });
+
+  it("does not fail over a pipelined SIGN_REQUEST when bridge 0 answers REQUEST_IDENTITIES with SSH_AGENT_FAILURE", async () => {
+    const b0 = createMuxPair();
+    const b1 = createMuxPair();
+    const agentPair = createMuxPair("odd", "even");
+    cleanups.push(
+      () => b0.local.close(),
+      () => b1.local.close(),
+      () => agentPair.local.close(),
+    );
+
+    const b1Channels: MuxChannel[] = [];
+    let b0Replied = false;
+    b0.remote.onChannel((ch) => {
+      ch.onData(() => {
+        if (!b0Replied) {
+          b0Replied = true;
+          ch.send(SSH_AGENT_FAILURE_FRAME);
+        }
+      });
+    });
+    b1.remote.onChannel((ch) => {
+      b1Channels.push(ch);
+    });
+
+    const app = makeFakeApp([
+      ["bridge-0", makeBridgeEntry(b0.local, 0)],
+      ["bridge-1", makeBridgeEntry(b1.local, 1)],
+    ]);
+    agentPair.local.onChannel((agentChannel) => {
+      pipeFilteredChannelWithFailover(app, agentChannel);
+    });
+
+    const ch = await agentPair.remote.openChannel({ stream: true });
+    const replies: Buffer[] = [];
+    ch.onData((c) => replies.push(c));
+    ch.send(Buffer.concat([REQUEST_IDENTITIES, SIGN_REQUEST]));
+
+    await waitUntil(() => Buffer.concat(replies).equals(SSH_AGENT_FAILURE_FRAME));
     expect(b1Channels).toHaveLength(0);
   });
 
