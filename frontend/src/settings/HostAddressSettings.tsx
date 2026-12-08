@@ -23,7 +23,7 @@ const FIELDS: { key: AddressKey; label: string; desc: string }[] = [
   {
     key: "agentUrl",
     label: "Agent pairing address",
-    desc: "What new pairing links and SSH bridge codes tell a host to connect to. Already paired hosts keep theirs.",
+    desc: "Where new pairing links tell a host to connect; SSH bridge codes use it only when set here. Paired hosts keep theirs.",
   },
 ];
 
