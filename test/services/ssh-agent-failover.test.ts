@@ -461,4 +461,159 @@ describe("ssh-agent-failover", () => {
     const entryAfterOk = listAfterOk.json().find((b: { id: string }) => b.id === bridgeId);
     expect(entryAfterOk.agentFailed).toBe(false);
   });
+
+  it("acknowledges request bytes only when sent to bridge, and never double-acknowledges on replay", async () => {
+    const b0 = createMuxPair();
+    const b1 = createMuxPair();
+    cleanups.push(
+      () => b0.local.close(),
+      () => b1.local.close(),
+    );
+
+    let b0Ch: MuxChannel | null = null;
+    b0.remote.onChannel((ch) => {
+      b0Ch = ch;
+    });
+    b1.remote.onChannel((ch) => {
+      ch.onData(() => {
+        ch.send(IDENTITIES_ANSWER);
+      });
+    });
+
+    const app = makeFakeApp([
+      ["bridge-0", makeBridgeEntry(b0.local, 0)],
+      ["bridge-1", makeBridgeEntry(b1.local, 1)],
+    ]);
+
+    // Use a lightweight MuxChannel stub on the agent side so we can observe exact acknowledgeConsumed calls
+    let dataCb: ((chunk: Buffer) => void) | null = null;
+    let ackedBytes = 0;
+    let agentClosed = false;
+    const sentReplies: Buffer[] = [];
+    const agentChannel: MuxChannel = {
+      id: 1,
+      sendWindow: 65536,
+      get closed() {
+        return agentClosed;
+      },
+      send(chunk) {
+        sentReplies.push(chunk);
+      },
+      eof() {},
+      close() {
+        agentClosed = true;
+      },
+      onData(cb) {
+        dataCb = cb;
+      },
+      onEof() {},
+      onClose() {},
+      onDrain() {},
+      acknowledgeConsumed(n) {
+        ackedBytes += n;
+      },
+    };
+
+    pipeFilteredChannelWithFailover(app, agentChannel);
+
+    // Send before bridge 0's channel has finished opening: must NOT be acknowledged yet
+    dataCb!(REQUEST_IDENTITIES);
+    expect(ackedBytes).toBe(0);
+
+    // Once bridge 0 opens and flushes, it is acknowledged exactly once
+    await waitUntil(() => b0Ch !== null && ackedBytes === REQUEST_IDENTITIES.length);
+    expect(ackedBytes).toBe(REQUEST_IDENTITIES.length);
+
+    // Bridge 0 closes early -> fails over and replays to bridge 1: must NOT double-acknowledge
+    b0Ch!.close();
+    await waitUntil(() => Buffer.concat(sentReplies).equals(IDENTITIES_ANSWER));
+    expect(ackedBytes).toBe(REQUEST_IDENTITIES.length);
+  });
+
+  it("never replays a pipelined SIGN_REQUEST buffered behind an unanswered REQUEST_IDENTITIES on timeout", async () => {
+    vi.useFakeTimers();
+    const b0 = createMuxPair();
+    const b1 = createMuxPair();
+    const agentPair = createMuxPair("odd", "even");
+    cleanups.push(
+      () => b0.local.close(),
+      () => b1.local.close(),
+      () => agentPair.local.close(),
+    );
+
+    const b1Channels: MuxChannel[] = [];
+    b0.remote.onChannel(() => {
+      // Never reply on bridge 0
+    });
+    b1.remote.onChannel((ch) => {
+      b1Channels.push(ch);
+      ch.onData(() => ch.send(IDENTITIES_ANSWER));
+    });
+
+    const app = makeFakeApp([
+      ["bridge-0", makeBridgeEntry(b0.local, 0)],
+      ["bridge-1", makeBridgeEntry(b1.local, 1)],
+    ]);
+    agentPair.local.onChannel((agentChannel) => {
+      pipeFilteredChannelWithFailover(app, agentChannel);
+    });
+
+    const ch = await agentPair.remote.openChannel({ stream: true });
+    let closed = false;
+    ch.onClose(() => {
+      closed = true;
+    });
+    ch.send(Buffer.concat([REQUEST_IDENTITIES, SIGN_REQUEST]));
+
+    await vi.advanceTimersByTimeAsync(TOTAL_FAILOVER_WAIT_MS + 10);
+    expect(closed).toBe(true);
+    expect(b1Channels).toHaveLength(0);
+  });
+
+  it("fails over across three bridges within TOTAL_FAILOVER_WAIT_MS when the first two hang", async () => {
+    vi.useFakeTimers();
+    const b0 = createMuxPair();
+    const b1 = createMuxPair();
+    const b2 = createMuxPair();
+    const agentPair = createMuxPair("odd", "even");
+    cleanups.push(
+      () => b0.local.close(),
+      () => b1.local.close(),
+      () => b2.local.close(),
+      () => agentPair.local.close(),
+    );
+
+    const b0Channels: MuxChannel[] = [];
+    const b1Channels: MuxChannel[] = [];
+    b0.remote.onChannel((ch) => {
+      b0Channels.push(ch);
+    });
+    b1.remote.onChannel((ch) => {
+      b1Channels.push(ch);
+    });
+    b2.remote.onChannel((ch) => {
+      ch.onData(() => ch.send(IDENTITIES_ANSWER));
+    });
+
+    const app = makeFakeApp([
+      ["bridge-0", makeBridgeEntry(b0.local, 0)],
+      ["bridge-1", makeBridgeEntry(b1.local, 1)],
+      ["bridge-2", makeBridgeEntry(b2.local, 2)],
+    ]);
+    agentPair.local.onChannel((agentChannel) => {
+      pipeFilteredChannelWithFailover(app, agentChannel);
+    });
+
+    const ch = await agentPair.remote.openChannel({ stream: true });
+    const replies: Buffer[] = [];
+    ch.onData((c) => replies.push(c));
+    ch.send(REQUEST_IDENTITIES);
+
+    await vi.advanceTimersByTimeAsync(TOTAL_FAILOVER_WAIT_MS - 100);
+    expect(Buffer.concat(replies).equals(IDENTITIES_ANSWER)).toBe(true);
+    expect(b0Channels).toHaveLength(1);
+    expect(b0Channels[0].closed).toBe(true);
+    expect(b1Channels).toHaveLength(1);
+    expect(b1Channels[0].closed).toBe(true);
+  });
 });

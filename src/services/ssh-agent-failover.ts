@@ -121,6 +121,11 @@ function setBridgeAgentFailed(
 
 type PendingRequestKind = "unknown" | "identities" | "other";
 
+interface PendingOutgoingChunk {
+  data: Buffer;
+  ackPending: boolean;
+}
+
 interface ClientSink {
   sendReply(chunk: Buffer): void;
   sendEof(): void;
@@ -144,13 +149,16 @@ class BridgeFailoverSession {
   private clientEof = false;
 
   private pendingRequestKind: PendingRequestKind = "unknown";
-  private headerPeekBuf = Buffer.alloc(0);
+  private requestPeekBuf = Buffer.alloc(0);
+  private requestBytesToSkip = 0;
+  private firstRequestFrameSeen = false;
+  private hasBufferedNonIdentities = false;
 
-  private bufferedChunks: Buffer[] = [];
+  private bufferedChunks: PendingOutgoingChunk[] = [];
   private bufferedBytes = 0;
   private replayOverflowed = false;
 
-  private outgoingPending: Buffer[] = [];
+  private outgoingPending: PendingOutgoingChunk[] = [];
   private outgoingPendingBytes = 0;
 
   private replyPeekBuf = Buffer.alloc(0);
@@ -262,10 +270,11 @@ class BridgeFailoverSession {
 
   private acceptRequestChunk(chunk: Buffer, ackInputOnSend: boolean): void {
     if (chunk.length === 0) return;
-    this.inspectPendingRequestKind(chunk);
+    this.inspectPendingRequestFrames(chunk);
+    const entry: PendingOutgoingChunk = { data: chunk, ackPending: ackInputOnSend };
     if (!this.hasReplied && !this.replayOverflowed) {
       if (this.bufferedBytes + chunk.length <= MAX_REPLAY_BUFFER_BYTES) {
-        this.bufferedChunks.push(chunk);
+        this.bufferedChunks.push(entry);
         this.bufferedBytes += chunk.length;
       } else {
         this.replayOverflowed = true;
@@ -273,14 +282,12 @@ class BridgeFailoverSession {
         this.bufferedBytes = 0;
       }
     }
-    this.outgoingPending.push(chunk);
+    this.outgoingPending.push(entry);
     this.outgoingPendingBytes += chunk.length;
-    if (ackInputOnSend) {
-      this.sink.acknowledgeInput(chunk.length);
-    }
     this.flushOutgoing();
     if (
       this.pendingRequestKind === "identities" &&
+      !this.hasBufferedNonIdentities &&
       !this.hasReplied &&
       this.firstReplyTimer === null &&
       this.currentBridgeChannel !== null
@@ -289,24 +296,43 @@ class BridgeFailoverSession {
     }
   }
 
-  private inspectPendingRequestKind(chunk: Buffer): void {
-    if (this.pendingRequestKind !== "unknown") return;
-    const needed = LENGTH_PREFIX_BYTES + 1;
-    if (this.headerPeekBuf.length < needed) {
-      const take = Math.min(chunk.length, needed - this.headerPeekBuf.length);
-      this.headerPeekBuf = Buffer.concat([this.headerPeekBuf, chunk.subarray(0, take)]);
-    }
-    if (this.headerPeekBuf.length < needed) return;
-    const declaredLength = this.headerPeekBuf.readUInt32BE(0);
-    const messageType = this.headerPeekBuf.readUInt8(LENGTH_PREFIX_BYTES);
-    if (
-      declaredLength >= 1 &&
-      declaredLength <= MAX_FRAME_BYTES &&
-      messageType === SSH_AGENTC_REQUEST_IDENTITIES
-    ) {
-      this.pendingRequestKind = "identities";
-    } else {
-      this.pendingRequestKind = "other";
+  private inspectPendingRequestFrames(chunk: Buffer): void {
+    if (this.hasReplied || this.hasBufferedNonIdentities) return;
+    let pos = 0;
+    while (pos < chunk.length) {
+      if (this.requestBytesToSkip > 0) {
+        const skip = Math.min(this.requestBytesToSkip, chunk.length - pos);
+        pos += skip;
+        this.requestBytesToSkip -= skip;
+        continue;
+      }
+      const needed = LENGTH_PREFIX_BYTES + 1;
+      if (this.requestPeekBuf.length < needed) {
+        const take = Math.min(chunk.length - pos, needed - this.requestPeekBuf.length);
+        this.requestPeekBuf = Buffer.concat([this.requestPeekBuf, chunk.subarray(pos, pos + take)]);
+        pos += take;
+      }
+      if (this.requestPeekBuf.length < needed) return;
+
+      const declaredLength = this.requestPeekBuf.readUInt32BE(0);
+      const messageType = this.requestPeekBuf.readUInt8(LENGTH_PREFIX_BYTES);
+      this.requestPeekBuf = Buffer.alloc(0);
+
+      const isIdentities =
+        declaredLength >= 1 &&
+        declaredLength <= MAX_FRAME_BYTES &&
+        messageType === SSH_AGENTC_REQUEST_IDENTITIES;
+
+      if (!this.firstRequestFrameSeen) {
+        this.firstRequestFrameSeen = true;
+        this.pendingRequestKind = isIdentities ? "identities" : "other";
+      }
+      if (!isIdentities) {
+        this.hasBufferedNonIdentities = true;
+        this.clearFirstReplyTimer();
+        return;
+      }
+      this.requestBytesToSkip = declaredLength - 1;
     }
   }
 
@@ -325,16 +351,37 @@ class BridgeFailoverSession {
     }
   }
 
+  private countUntriedBridgesIncludingCurrent(): number {
+    let untried = 1;
+    for (const bridgeId of this.app.connectedBridges.keys()) {
+      if (!this.triedBridgeIds.has(bridgeId)) {
+        untried++;
+      }
+    }
+    return untried;
+  }
+
   private armFirstReplyTimer(attempt: number): void {
     this.clearFirstReplyTimer();
-    if (this.pendingRequestKind !== "identities" || this.hasReplied || this.clientClosed) return;
+    if (
+      this.pendingRequestKind !== "identities" ||
+      this.hasBufferedNonIdentities ||
+      this.hasReplied ||
+      this.clientClosed
+    ) {
+      return;
+    }
     const elapsed = Date.now() - this.startedAt;
     const remaining = Math.max(0, TOTAL_FAILOVER_WAIT_MS - elapsed);
-    const delay = Math.min(BRIDGE_FIRST_REPLY_TIMEOUT_MS, remaining);
+    const bridgesLeft = this.countUntriedBridgesIncludingCurrent();
+    const delay = Math.min(
+      BRIDGE_FIRST_REPLY_TIMEOUT_MS,
+      Math.max(Math.floor(remaining / bridgesLeft), Math.min(remaining, 500)),
+    );
     this.firstReplyTimer = setTimeout(() => {
       this.firstReplyTimer = null;
       if (attempt !== this.attemptId || this.hasReplied || this.clientClosed) return;
-      if (this.pendingRequestKind !== "identities") return;
+      if (this.pendingRequestKind !== "identities" || this.hasBufferedNonIdentities) return;
       this.failoverFromCurrentBridge("first-reply timeout");
     }, delay);
     this.firstReplyTimer.unref?.();
@@ -346,10 +393,14 @@ class BridgeFailoverSession {
     let sentAny = false;
     while (this.outgoingPending.length > 0) {
       const next = this.outgoingPending[0];
-      if (next.length > channel.sendWindow) break;
+      if (next.data.length > channel.sendWindow) break;
       this.outgoingPending.shift();
-      this.outgoingPendingBytes -= next.length;
-      channel.send(next);
+      this.outgoingPendingBytes -= next.data.length;
+      channel.send(next.data);
+      if (next.ackPending) {
+        next.ackPending = false;
+        this.sink.acknowledgeInput(next.data.length);
+      }
       sentAny = true;
     }
     if (sentAny) {
@@ -433,7 +484,11 @@ class BridgeFailoverSession {
     if (this.clientEof && !bridgeChannel.closed) {
       bridgeChannel.eof();
     }
-    if (this.pendingRequestKind === "identities" && !this.hasReplied) {
+    if (
+      this.pendingRequestKind === "identities" &&
+      !this.hasBufferedNonIdentities &&
+      !this.hasReplied
+    ) {
       this.armFirstReplyTimer(attempt);
     }
   }
