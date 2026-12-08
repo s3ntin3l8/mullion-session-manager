@@ -1683,9 +1683,11 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
 - `dashboardUrl` is, on an agent, the public URL its primary reports (the
   Dashboard URL setting, else `MULLION_PUBLIC_URL`), else the primary's origin.
   On a primary, `status` asks its own running server for the same value
-  (`GET /api/server-info` over loopback, with a one-minute session cookie when
-  in-app auth is on), falling back to `MULLION_PUBLIC_URL`, then
-  `http://localhost:<PORT>`.
+  (`GET /api/server-info` on the configured `HOST`/`PORT`, loopback for a
+  wildcard, with a one-minute session cookie when in-app auth is on and that
+  address is loopback), falling back to `MULLION_PUBLIC_URL`, then
+  `http://localhost:<PORT>`. So with in-app auth on and a non-loopback `HOST`,
+  `status` does not see the Dashboard URL setting.
 - `update` is null when no target is known. On an agent, the target is the
   primary's version from its handshake; a primary from before #2194 does not
   send one. On a primary, the latest release is cached in

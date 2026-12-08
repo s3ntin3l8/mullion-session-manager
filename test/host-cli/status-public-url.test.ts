@@ -7,6 +7,7 @@ import {
   dashboardUrlFor,
   fetchPrimaryPublicUrl,
   formatStatus,
+  ownPublicUrl,
   UPDATE_CACHE_TTL_MS,
   UPDATE_FAILURE_TTL_MS,
   validPublicOrigin,
@@ -165,6 +166,23 @@ describe("agent dashboard link from the primary's public URL", () => {
     expect(validPublicOrigin("https://x.example.com:443")).toBe("https://x.example.com");
     expect(validPublicOrigin("https://x.example.com/#")).toBe("https://x.example.com");
     expect(validPublicOrigin("https://x.example.com/#frag")).toBeNull();
+  });
+});
+
+describe("ownPublicUrl session cookie", () => {
+  it.each([
+    ["127.0.0.1", true],
+    ["0.0.0.0", true],
+    ["::", true],
+    ["192.168.2.6", false],
+    ["mullion.lan", false],
+  ])("with HOST=%s sends a cookie: %s", async (host, sends) => {
+    const env = { MULLION_ROLE: "primary", HOST: host, MULLION_SESSION_SECRET: "x".repeat(32) };
+    const f = vi.fn<PublicUrlFetch>(async () => "https://p.example.com");
+    expect(await ownPublicUrl(loadLayout(makeHome(dirs, { env })), f)).toBe(
+      "https://p.example.com",
+    );
+    expect(Boolean(f.mock.calls[0]?.[2]?.cookie)).toBe(sends);
   });
 });
 

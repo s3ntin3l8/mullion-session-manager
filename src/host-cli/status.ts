@@ -230,8 +230,11 @@ const OWN_COOKIE_TTL_MS = 60_000;
 /**
  * The `publicUrl` a primary's own server reports over loopback, so a value
  * saved in Settings is seen. Not cached. Null when it cannot be asked or has
- * none. With in-app auth on (a session secret in the env file) the request
- * carries a one-minute session cookie, never MULLION_AUTH_TOKEN itself.
+ * none. With in-app auth on (a session secret in the env file) a request to a
+ * loopback address carries a one-minute session cookie, never
+ * MULLION_AUTH_TOKEN itself. A HOST that is not loopback gets no cookie, since
+ * it would cross the network in cleartext: with auth on that request is
+ * refused, and the caller falls back to the env file.
  * Accepted risk: another local user who binds the port while the server is
  * stopped would receive that cookie.
  */
@@ -242,12 +245,14 @@ export async function ownPublicUrl(
   try {
     const secret = (layout.env.MULLION_SESSION_SECRET ?? "").trim();
     const headers: Record<string, string> = {};
-    if (secret) {
+    const base = localBaseUrl(layout.env);
+    const { isLoopbackHostname } = await import("../services/browser-handoff.js");
+    if (secret && isLoopbackHostname(new URL(base).hostname)) {
       const { createShortLivedSessionCookie } = await import("../services/auth.js");
       headers.cookie = createShortLivedSessionCookie(secret, OWN_COOKIE_TTL_MS);
     }
     const signal = AbortSignal.timeout(OWN_PUBLIC_URL_BUDGET_MS);
-    return validPublicOrigin(await fetchPublic(localBaseUrl(layout.env), signal, headers));
+    return validPublicOrigin(await fetchPublic(base, signal, headers));
   } catch {
     return null;
   }

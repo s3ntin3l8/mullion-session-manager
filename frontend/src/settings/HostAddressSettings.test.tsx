@@ -7,11 +7,13 @@ import { jsonResponse } from "../test/jsonResponse.js";
 
 describe("HostAddressSettings (issue #3938)", () => {
   let stored: string;
+  let storedAgent: string;
   let refusal: string | null;
   const patches: unknown[] = [];
 
   beforeEach(() => {
     stored = "";
+    storedAgent = "";
     refusal = null;
     patches.length = 0;
     vi.stubGlobal(
@@ -24,7 +26,9 @@ describe("HostAddressSettings (issue #3938)", () => {
               publicUrl: stored
                 ? { value: stored, source: "setting" }
                 : { value: "https://env.example.com", source: "environment" },
-              agentUrl: { value: "http://primary.test:4000", source: "request" },
+              agentUrl: storedAgent
+                ? { value: storedAgent, source: "setting" }
+                : { value: "http://primary.test:4000", source: "request" },
             }),
           );
         }
@@ -32,7 +36,8 @@ describe("HostAddressSettings (issue #3938)", () => {
           const body = JSON.parse(String(init.body));
           patches.push(body);
           if (refusal) return Promise.resolve(jsonResponse(400, { message: refusal }));
-          stored = body.hosts.publicUrl;
+          stored = body.hosts.publicUrl ?? stored;
+          storedAgent = body.hosts.agentUrl ?? storedAgent;
           return Promise.resolve(jsonResponse(200, {}));
         }
         return Promise.reject(new Error(`unhandled fetch in test: ${url}`));
@@ -68,6 +73,20 @@ describe("HostAddressSettings (issue #3938)", () => {
       { hosts: { publicUrl: "https://dash.example.com" } },
       { hosts: { publicUrl: "" } },
     ]);
+  });
+
+  it("saves the agent pairing address under its own key", async () => {
+    const user = userEvent.setup();
+    render(<HostAddressSettings />);
+    const agent = screen.getByRole("textbox", { name: "Agent pairing address" });
+    await vi.waitFor(() => expect(agent).not.toHaveAttribute("readonly"));
+
+    await user.type(agent, "http://10.0.0.5:3000{Enter}");
+    await vi.waitFor(() =>
+      expect(agent).toHaveAttribute("placeholder", "http://10.0.0.5:3000 (from this setting)"),
+    );
+    expect(agent).toHaveValue("http://10.0.0.5:3000");
+    expect(patches).toEqual([{ hosts: { agentUrl: "http://10.0.0.5:3000" } }]);
   });
 
   it("stays read-only and says so when the current values cannot be loaded", async () => {
