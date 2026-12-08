@@ -14,6 +14,7 @@ import {
   touchBridgeLastSeen,
 } from "../services/bridge-registry.js";
 import { createMuxConnection } from "../services/ssh-agent-mux.js";
+import { forgetBridgeFailoverWarning } from "../services/ssh-agent-failover.js";
 import { requestBaseUrl } from "../services/public-addresses.js";
 import { getStoredSettings } from "../services/settings.js";
 import type { BridgeSummary } from "../shared/types.js";
@@ -213,6 +214,7 @@ function trackBridge(
     connectedAt: Date.now(),
     lastPongAt: undefined,
     priority,
+    agentFailed: false,
   });
   // Issue #1051 — wire mux.onPong to stamp lastPongAt on the live entry
   // so ssh-agent-fanout.ts's pickBridge can prefer bridges with
@@ -232,6 +234,7 @@ function trackBridge(
   // which code/reason). This is the one place every such teardown for this
   // bridge funnels through.
   mux.onClose((reason) => {
+    forgetBridgeFailoverWarning(bridgeId);
     app.log.info({ bridgeId, reason }, "ssh-agent bridge connection closed");
   });
   // A bridge going from zero-connected to one-connected (or a genuinely
@@ -260,16 +263,20 @@ export async function agentBridgeRoute(app: FastifyInstance) {
 
   app.get("/api/bridges", async (): Promise<BridgeSummary[]> => {
     // listBridges() already orders by priority — nothing to re-sort here.
-    return listBridges(app).map((bridge) => ({
-      id: bridge.id,
-      name: bridge.name,
-      platform: bridge.platform,
-      lastSeenAt: bridge.lastSeenAt ? bridge.lastSeenAt.toISOString() : null,
-      createdAt: bridge.createdAt.toISOString(),
-      hasLiveSession: bridge.hasLiveSession,
-      connected: app.connectedBridges.has(bridge.id),
-      priority: bridge.priority,
-    }));
+    return listBridges(app).map((bridge) => {
+      const live = app.connectedBridges.get(bridge.id);
+      return {
+        id: bridge.id,
+        name: bridge.name,
+        platform: bridge.platform,
+        lastSeenAt: bridge.lastSeenAt ? bridge.lastSeenAt.toISOString() : null,
+        createdAt: bridge.createdAt.toISOString(),
+        hasLiveSession: bridge.hasLiveSession,
+        connected: live !== undefined,
+        agentFailed: live?.agentFailed ?? false,
+        priority: bridge.priority,
+      };
+    });
   });
 
   // Issue #1313 — Settings' own drag-to-reorder. Mirrors

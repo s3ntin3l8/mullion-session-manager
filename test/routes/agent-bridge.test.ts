@@ -904,6 +904,7 @@ describe("agent-bridge routes (POST/GET/DELETE /api/bridges, GET /ws/agent-bridg
       // these into the response.
       expect(Object.keys(entry!).sort()).toEqual(
         [
+          "agentFailed",
           "connected",
           "createdAt",
           "hasLiveSession",

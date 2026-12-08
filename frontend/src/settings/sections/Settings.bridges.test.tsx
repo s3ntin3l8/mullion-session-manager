@@ -572,4 +572,38 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("shows 'SSH agent not responding' for a connected bridge with agentFailed: true", async () => {
+    bridgesDb = [
+      {
+        id: "bridge-1",
+        name: "Windows PC",
+        platform: "win32",
+        lastSeenAt: "2026-01-01T00:00:00.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        hasLiveSession: true,
+        connected: true,
+        agentFailed: true,
+        priority: 0,
+      },
+      {
+        id: "bridge-2",
+        name: "MacBook",
+        platform: "darwin",
+        lastSeenAt: "2026-01-01T00:00:00.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        hasLiveSession: true,
+        connected: true,
+        agentFailed: false,
+        priority: 1,
+      },
+    ];
+
+    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+
+    const row1 = await screen.findByTestId("bridge-row-bridge-1");
+    const row2 = await screen.findByTestId("bridge-row-bridge-2");
+    expect(within(row1).getByText("SSH agent not responding")).toBeInTheDocument();
+    expect(within(row2).getByText("connected")).toBeInTheDocument();
+  });
 });

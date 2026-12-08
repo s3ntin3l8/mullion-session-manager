@@ -73,12 +73,13 @@ so recovery remains possible.
 The tray app reports the state of the bridge on the current laptop. Mullion's
 Settings screen remains the source of truth for the list of paired laptops:
 
-| Mullion status    | Meaning                                                      |
-| ----------------- | ------------------------------------------------------------ |
-| `connected`       | The desktop app is connected and sessions can use the agent. |
-| `pairing pending` | A payload exists but has not been redeemed, or expired.      |
-| `session expired` | The credential can no longer reconnect; pair again.          |
-| `last seen … ago` | Paired but currently disconnected.                           |
+| Mullion status             | Meaning                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| `connected`                | The desktop app is connected and sessions can use the agent.                                |
+| `SSH agent not responding` | The desktop app is connected, but its last SSH agent request failed; cleared on next reply. |
+| `pairing pending`          | A payload exists but has not been redeemed, or expired.                                     |
+| `session expired`          | The credential can no longer reconnect; pair again.                                         |
+| `last seen … ago`          | Paired but currently disconnected.                                                          |
 
 Choose **Revoke** beside a bridge in Mullion to delete its server-side
 credential and close its live connection immediately. Re-pairing afterward
@@ -89,9 +90,11 @@ in Settings → Hosts & SSH bridges → SSH agent bridges — drag a row to
 reorder the list and set which laptop should be preferred. Reordering takes
 effect immediately,
 including for a laptop that's already connected. A bridge that isn't
-currently reachable is skipped in favor of the next one, regardless of its
-position in the list, so a locked or sleeping top-priority laptop never
-stalls a session's SSH agent while a lower-priority laptop is available.
+currently reachable — or a connected bridge that cannot open the channel,
+closes it early, or fails to answer an identity list request —
+is skipped in favor of the next one, regardless of its position in the list,
+so a locked, sleeping, or agent-less top-priority laptop never stalls a
+session's SSH agent while a lower-priority laptop is available.
 
 ### Security model
 

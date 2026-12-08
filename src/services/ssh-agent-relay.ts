@@ -5,6 +5,12 @@ import {
 } from "./ssh-agent-filter.js";
 import { pipeChannelDirection, type MuxChannel } from "./ssh-agent-mux.js";
 
+// @deprecated Production callers now use `ssh-agent-failover.ts`
+// (`pipeFilteredChannelWithFailover` / `openPrimaryBridgeChannel`), which
+// adds bounded replay and bridge failover on top of `SignOnlyFilter`.
+// This module is kept for its standalone relay unit tests; do not wire new
+// production callers here.
+//
 // Issue #820 — composes ssh-agent-mux.ts's channel-piping primitives with
 // ssh-agent-filter.ts's sign-only classifier into the ONE relay this
 // repo's own (primary-side, defense-in-depth) leg of the bridge needs:

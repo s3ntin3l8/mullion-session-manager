@@ -193,6 +193,9 @@ export interface BridgeSummary {
    * and Settings needs to tell those apart, not collapse them into one
    * status. */
   connected: boolean;
+  /** True when the connected bridge's SSH agent failed on the last attempt
+   * and has not yet succeeded since. */
+  agentFailed?: boolean;
   /** User-set tiebreak order among multiple enrolled bridges (issue
    * #1313) — lower first. `GET /api/bridges` returns entries already
    * sorted by this field (`listBridges`'s own `orderBy`), so the frontend

@@ -7,8 +7,9 @@ import {
 import type { WebSocket as NodeWebSocket } from "ws";
 import { listHosts } from "./host-registry.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
-import { createMuxConnection, PONG_TIMEOUT_MS, type MuxConnection } from "./ssh-agent-mux.js";
-import { pipeFilteredChannelToChannel } from "./ssh-agent-relay.js";
+import { createMuxConnection, type MuxConnection } from "./ssh-agent-mux.js";
+import { pickBridge, pipeFilteredChannelWithFailover } from "./ssh-agent-failover.js";
+export { pickBridge } from "./ssh-agent-failover.js";
 import { noteHostReachable, warnHostThrottled } from "./host-warn-throttle.js";
 
 // Issue #820 — the primary-side subscriber that finally CONNECTS the two
@@ -137,84 +138,8 @@ export interface SshAgentFanoutHandle {
  * high-priority one, otherwise a locked laptop pinned at priority 0 would
  * reproduce the exact stall #1051 fixed.
  *
- * Deliberately pure/stateless — no logging here. The ambiguous-pick log
- * (onChannel below) is throttled per-fanout-instance, which needs state
- * this function has no natural place to hold without becoming a stateful
- * singleton every caller (including this module's own tests) would share.
+ * Selection logic lives in `ssh-agent-failover.ts` and is re-exported above.
  */
-export function pickBridge(app: FastifyInstance): { bridgeId: string; mux: MuxConnection } | null {
-  const healthCutoff = Date.now() - PONG_TIMEOUT_MS;
-  let bestHealthy: {
-    bridgeId: string;
-    connectedAt: number;
-    mux: MuxConnection;
-    lastPongAt: number;
-    priority: number;
-  } | null = null;
-  let bestAny: {
-    bridgeId: string;
-    connectedAt: number;
-    mux: MuxConnection;
-    priority: number;
-  } | null = null;
-  for (const [bridgeId, bridge] of app.connectedBridges) {
-    // `priority` defaults to 0 (undefined) for any entry a test's fake app
-    // doesn't set it on — same default as the `bridges.priority` DB
-    // column, so an unset priority behaves exactly like an explicit 0.
-    const priority = bridge.priority ?? 0;
-    // A PONG within the health window makes the bridge demonstrably live;
-    // an undefined lastPongAt (just tracked, first PING not yet due) or a
-    // PONG older than the window leaves it in the "stale" partition.
-    const lastPongAt = bridge.lastPongAt;
-    if (
-      bestAny === null ||
-      priority < bestAny.priority ||
-      (priority === bestAny.priority && bridge.connectedAt > bestAny.connectedAt)
-    ) {
-      // connectedAt is the only liveness signal we have for the all-stale
-      // fallback (lastPongAt is either undefined or older than the health
-      // window for every entry in that partition), so it's what we sort
-      // on here once priority ties.
-      bestAny = { bridgeId, connectedAt: bridge.connectedAt, mux: bridge.mux, priority };
-    }
-    if (lastPongAt !== undefined && lastPongAt >= healthCutoff) {
-      // Within the healthy set, priority wins first; a priority tie falls
-      // back to the most-recent PONG (the actual liveness signal — a
-      // bridge that just responded to our last PING is the best bet that
-      // the next channel open will round-trip), and a PONG tie falls back
-      // to connectedAt for a deterministic choice.
-      //
-      // Note the asymmetry with bestAny above: the healthy partition's
-      // tiebreak sorts on PONG freshness because we have one; the
-      // all-stale fallback's tiebreak sorts on connectedAt because it
-      // doesn't, and connectedAt is the best available signal there (more
-      // recent = more likely to recover than a long-idle bridge). This is
-      // intentional, not an oversight.
-      if (
-        bestHealthy === null ||
-        priority < bestHealthy.priority ||
-        (priority === bestHealthy.priority &&
-          (lastPongAt > bestHealthy.lastPongAt ||
-            (lastPongAt === bestHealthy.lastPongAt &&
-              bridge.connectedAt > bestHealthy.connectedAt)))
-      ) {
-        bestHealthy = {
-          bridgeId,
-          connectedAt: bridge.connectedAt,
-          mux: bridge.mux,
-          lastPongAt,
-          priority,
-        };
-      }
-    }
-  }
-  // Healthy wins; otherwise fall back to the most-recently-connected
-  // among ALL bridges (never return null when a bridge entry exists —
-  // ssh hangs on SSH_AUTH_SOCK until either this resolves or the
-  // connection drops, so a "no good options, give up" outcome is the
-  // exact stall we're trying to avoid).
-  return bestHealthy ?? bestAny;
-}
 
 export function startSshAgentFanout(app: FastifyInstance): SshAgentFanoutHandle {
   const fanouts = new Map<string, HostFanout>();
@@ -371,31 +296,9 @@ export function startSshAgentFanout(app: FastifyInstance): SshAgentFanoutHandle 
         } else {
           hasLoggedBridgeAmbiguity = false;
         }
-        bridge.mux
-          .openChannel({ stream: true })
-          .then((bridgeChannel) => {
-            // Re-checked after the await: stopped (or the agent channel
-            // itself closed) while this was pending is a real possibility
-            // for the same reason the guard above exists — piping a
-            // freshly-opened bridge channel into an already-dead pairing
-            // would just leak it.
-            if (f.stopped || stopped || agentChannel.closed) {
-              bridgeChannel.close();
-              agentChannel.close();
-              return;
-            }
-            pipeFilteredChannelToChannel(agentChannel, bridgeChannel, app.log);
-          })
-          .catch((err: unknown) => {
-            // The bridge's own connection cap, or it died mid-open — same
-            // "must not leave the agent channel dangling" reasoning as the
-            // no-bridge-connected case above.
-            app.log.warn(
-              { err, hostId: f.hostId, bridgeId: bridge.bridgeId },
-              "[ssh-agent-fanout] failed to open a matching bridge channel",
-            );
-            agentChannel.close();
-          });
+        pipeFilteredChannelWithFailover(app, agentChannel, {
+          isStopped: () => f.stopped || stopped,
+        });
       });
     });
 

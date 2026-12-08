@@ -59,6 +59,11 @@ export interface ConnectedBridge {
    * via `mux.onPong()` rather than read off `app.connectedBridges` here
    * so the wiring stays at the actual track-site. */
   lastPongAt: number | undefined;
+  /** True when the last SSH-agent attempt on this bridge failed before a
+   * usable reply (open error, early close, first-reply timeout, or
+   * SSH_AGENT_FAILURE on REQUEST_IDENTITIES). Cleared on the next
+   * successful reply or on reconnect. */
+  agentFailed?: boolean;
 }
 
 declare module "fastify" {

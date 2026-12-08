@@ -1,7 +1,7 @@
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { materializeSshAgentSocket, sshAgentSocketPath } from "../services/ssh-agent-socket.js";
-import { pickBridge } from "../services/ssh-agent-fanout.js";
+import { openPrimaryBridgeChannel } from "../services/ssh-agent-failover.js";
 import { SocketAlreadyListeningError } from "../services/unix-socket.js";
 import type { MuxConnection, MuxChannel } from "../services/ssh-agent-mux.js";
 
@@ -83,10 +83,7 @@ export const sshAgentPlugin = fp(async (app: FastifyInstance) => {
     // but for a raw accepted socket rather than two MuxChannels) is tracked
     // as a follow-up on #873 if defense-in-depth here is ever wanted, but
     // is deliberately not bundled into this PR.
-    openChannel = () => {
-      const bridge = pickBridge(app);
-      return bridge ? bridge.mux.openChannel({ stream: true }) : Promise.resolve(null);
-    };
+    openChannel = () => Promise.resolve(openPrimaryBridgeChannel(app));
   }
 
   // Same directory as hooks.sock (app.pty.hookSocketPath) — sessionsDir's
