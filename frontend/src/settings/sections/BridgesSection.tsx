@@ -69,7 +69,9 @@ export const BRIDGES_POLL_MS = 4000;
 // unrenewed). Revoke still works correctly on either — this is a label
 // fix only, not a new action.
 function describeBridge(bridge: BridgeSummary): string {
-  if (bridge.connected) return "connected";
+  if (bridge.connected) {
+    return bridge.agentFailed ? "SSH agent not responding" : "connected";
+  }
   if (!bridge.hasLiveSession)
     return bridge.lastSeenAt === null ? "pairing pending" : "session expired";
   if (bridge.lastSeenAt)
@@ -272,7 +274,7 @@ export function BridgesSection() {
                         <HostsIcon size={15} />
                       </span>
                     }
-                    dot={bridge.connected ? "on" : "off"}
+                    dot={bridge.connected ? (bridge.agentFailed ? "warn" : "on") : "off"}
                     title={bridge.name ?? "unnamed helper"}
                     subtitle={bridge.platform ?? undefined}
                     trailing={
