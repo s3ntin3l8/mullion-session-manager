@@ -65,6 +65,12 @@ describe("matchesQuickView", () => {
     expect(matchesQuickView(makeTask({ blockedState: "unresolved" }), "blocked")).toBe(false);
   });
 
+  it("not-blocked is the exact complement of blocked (includes clear and unresolved)", () => {
+    expect(matchesQuickView(makeTask({ blockedState: "clear" }), "not-blocked")).toBe(true);
+    expect(matchesQuickView(makeTask({ blockedState: "unresolved" }), "not-blocked")).toBe(true);
+    expect(matchesQuickView(makeTask({ blockedState: "blocked" }), "not-blocked")).toBe(false);
+  });
+
   it("awaiting-merge is a done task with an open PR", () => {
     expect(
       matchesQuickView(makeTask({ status: "done", prNumber: 4, mergedAt: null }), "awaiting-merge"),
@@ -138,7 +144,21 @@ describe("scopeTasks and quickViewCounts", () => {
     expect(counts.all).toBe(3);
     expect(counts.running).toBe(1);
     expect(counts.blocked).toBe(0);
+    expect(counts["not-blocked"]).toBe(3);
+    expect(counts.blocked + counts["not-blocked"]).toBe(counts.all);
     expect(counts["awaiting-merge"]).toBe(0);
+  });
+
+  it("blocked and not-blocked counts partition the scoped set", () => {
+    const mixed = [
+      makeTask({ id: 1, blockedState: "clear" }),
+      makeTask({ id: 2, blockedState: "unresolved" }),
+      makeTask({ id: 3, blockedState: "blocked" }),
+    ];
+    const counts = quickViewCounts(mixed);
+    expect(counts.blocked).toBe(1);
+    expect(counts["not-blocked"]).toBe(2);
+    expect(counts.blocked + counts["not-blocked"]).toBe(counts.all);
   });
 });
 
@@ -244,6 +264,7 @@ describe("facets setting", () => {
     expect(isFacetsSetting("auto")).toBe(true);
     expect(isFacetsSetting("sideways")).toBe(false);
     expect(isQuickView("blocked")).toBe(true);
+    expect(isQuickView("not-blocked")).toBe(true);
     expect(isQuickView("nope")).toBe(false);
   });
 

@@ -730,6 +730,7 @@ describe("quick views", () => {
     expect(within(views).getByRole("button", { name: /^Needs me/ })).toHaveTextContent("1");
     expect(within(views).getByRole("button", { name: /^Running/ })).toHaveTextContent("1");
     expect(within(views).getByRole("button", { name: /^Blocked/ })).toHaveTextContent("1");
+    expect(within(views).getByRole("button", { name: /^Not blocked/ })).toHaveTextContent("4");
     expect(within(views).getByRole("button", { name: /^Awaiting merge/ })).toHaveTextContent("1");
   });
 
