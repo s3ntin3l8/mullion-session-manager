@@ -112,6 +112,19 @@ export function createSessionCookieValue(secret: string, identity?: OidcIdentity
 }
 
 /**
+ * A `Cookie` header for a local operator tool (`mullion-host status`) that
+ * already holds the session secret and calls its own server. It expires after
+ * `ttlMs` (backdated issuedAt), and works with token and OIDC-only auth alike.
+ */
+export function createShortLivedSessionCookie(secret: string, ttlMs: number): string {
+  const payload: SessionPayload = {
+    authenticated: true,
+    issuedAt: Date.now() - SESSION_MAX_AGE_MS + ttlMs,
+  };
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(signPayload(secret, payload))}`;
+}
+
+/**
  * Decode + verify a request's session cookie against `secret` — a pure
  * function of (secret, raw Cookie header) rather than @fastify/cookie's
  * request decorators, which only exist on a real FastifyRequest. Returns

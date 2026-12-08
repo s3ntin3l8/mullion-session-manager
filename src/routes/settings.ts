@@ -1,6 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { readPrimaryGitIdentity } from "../services/git-identity.js";
+import { resolvePairingUrl, resolvePublicUrl } from "../services/public-addresses.js";
 import { applySettingsPatch, getStoredSettings } from "../services/settings.js";
+import type { HostAddresses } from "../shared/api-types/settings.js";
+import { isPlainObject } from "../shared/is-plain-object.js";
+import { parseBareOrigin } from "../shared/pairing-link.js";
 
 // The whole preferences blob is one JSON body — additionalProperties: true
 // (rather than a strict per-field schema) because `mergeSettings` already
@@ -17,6 +21,20 @@ const patchSettingsSchema = {
     additionalProperties: true,
   },
 };
+
+// The one exception to "never inspect it": these two are handed to agents and
+// put into pairing links, so a bad value is refused rather than silently
+// repaired. "" clears.
+function invalidAddressKey(patch: Record<string, unknown>): string | null {
+  const hosts = patch.hosts;
+  if (!isPlainObject(hosts)) return null;
+  for (const key of ["publicUrl", "agentUrl"]) {
+    if (!Object.prototype.hasOwnProperty.call(hosts, key)) continue;
+    const value = hosts[key];
+    if (typeof value !== "string" || (value.trim() !== "" && !parseBareOrigin(value))) return key;
+  }
+  return null;
+}
 
 // No *route-level* auth hook here, deliberately consistent with every other
 // route in this app (projects/sessions/workspaces/groups/agents/terminal) —
@@ -45,10 +63,25 @@ export async function settingsRoute(app: FastifyInstance) {
     return readPrimaryGitIdentity();
   });
 
+  // The addresses in effect, for the Settings -> Hosts placeholders. The
+  // request-derived fallback depends on how this caller reached the server.
+  app.get("/api/settings/addresses", async (request): Promise<HostAddresses> => {
+    return {
+      publicUrl: resolvePublicUrl(app),
+      agentUrl: resolvePairingUrl(app, request),
+    };
+  });
+
   app.patch<{ Body: Record<string, unknown> }>(
     "/api/settings",
     { schema: patchSettingsSchema },
     async (request, reply) => {
+      const invalid = invalidAddressKey(request.body);
+      if (invalid) {
+        return reply.badRequest(
+          `hosts.${invalid} must be an http(s) origin (scheme://host[:port]) without credentials or a path`,
+        );
+      }
       // Deep-merge + upsert + live-reconfigure — see applySettingsPatch's
       // own doc comment (services/settings.ts). Shared with
       // routes/bundle-sync.ts's POST /remove (issue #945), which flips

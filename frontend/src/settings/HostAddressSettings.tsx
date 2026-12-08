@@ -1,0 +1,124 @@
+import { useEffect, useState } from "react";
+import { api } from "../api/index.js";
+import { GroupHeading, Row, TextInput } from "../ui/primitives.js";
+import { ErrorText } from "../ui/ErrorText.js";
+import { parseBareOrigin } from "../../../src/shared/pairing-link.js";
+import type { HostAddresses } from "../../../src/shared/api-types/settings.js";
+
+type AddressKey = keyof HostAddresses;
+
+const SOURCE_LABEL = {
+  setting: "this setting",
+  environment: "MULLION_PUBLIC_URL",
+  request: "this request",
+} as const;
+
+const FIELDS: { key: AddressKey; label: string; desc: string }[] = [
+  {
+    key: "publicUrl",
+    label: "Dashboard URL",
+    desc: "Where people open the dashboard, including the link agents show. Agents cache it for up to an hour.",
+  },
+  {
+    key: "agentUrl",
+    label: "Agent pairing address",
+    desc: "What new pairing links and SSH bridge codes tell a host to connect to. Already paired hosts keep theirs.",
+  },
+];
+
+function AddressRow({
+  field,
+  current,
+  onSaved,
+}: {
+  field: (typeof FIELDS)[number];
+  current: HostAddresses[AddressKey] | undefined;
+  onSaved: () => Promise<void>;
+}) {
+  // null = untouched, so the input follows what the server has stored.
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const stored = current?.source === "setting" ? (current.value ?? "") : "";
+
+  const commit = async () => {
+    if (draft === null) return;
+    const value = draft.trim();
+    if (value === stored) {
+      setDraft(null);
+      setError(null);
+      return;
+    }
+    if (value !== "" && !parseBareOrigin(value)) {
+      setError("Enter an http(s) address like https://mullion.example.com, without a path.");
+      return;
+    }
+    setError(null);
+    try {
+      await api.patchSettings({ hosts: { [field.key]: value } });
+      await onSaved();
+      setDraft(null);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not save the address.");
+    }
+  };
+
+  let placeholder = "";
+  if (current) {
+    placeholder =
+      current.value && current.source
+        ? `${current.value} (from ${SOURCE_LABEL[current.source]})`
+        : "Not set";
+  }
+
+  return (
+    <Row label={field.label} desc={field.desc} align="start">
+      <div className="settings-form-field-stack">
+        <TextInput
+          type="url"
+          aria-label={field.label}
+          aria-invalid={error !== null}
+          value={draft ?? stored}
+          placeholder={placeholder}
+          spellCheck={false}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setError(null);
+          }}
+          onBlur={() => void commit()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void commit();
+          }}
+        />
+        {stored !== "" && (
+          <div className="settings-row-desc">Set here. Clear the field to remove it.</div>
+        )}
+        {error && <ErrorText>{error}</ErrorText>}
+      </div>
+    </Row>
+  );
+}
+
+// Settings -> Hosts: the two operator-set addresses. Saved straight through the
+// API (not the store's debounced updateSettings, which drops a failure) so a
+// refused value is shown next to its field.
+export function HostAddressSettings() {
+  const [addresses, setAddresses] = useState<HostAddresses | null>(null);
+  const load = () =>
+    api
+      .getHostAddresses()
+      .then(setAddresses)
+      // Only the placeholders depend on this; the fields still save.
+      .catch(() => {});
+  useEffect(() => {
+    void load();
+  }, []);
+
+  return (
+    <div className="settings-form-group">
+      <GroupHeading title="Addresses" />
+      {FIELDS.map((field) => (
+        <AddressRow key={field.key} field={field} current={addresses?.[field.key]} onSaved={load} />
+      ))}
+    </div>
+  );
+}

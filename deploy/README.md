@@ -388,7 +388,21 @@ It must be a bare http(s) origin (`scheme://host[:port]`): no path, query,
 fragment or credentials, or the primary refuses to boot. Unset keeps the
 request-derived behavior.
 
-It also controls the dashboard link agents open: an agent host asks its
+**The UI setting overrides `MULLION_PUBLIC_URL`.** Settings → Hosts → Addresses
+holds two optional values, saved without a restart (same origin rule; clearing a
+field removes it):
+
+- **Dashboard URL** replaces `MULLION_PUBLIC_URL` for the dashboard link
+  (`publicUrl` below).
+- **Agent pairing address** replaces it in new pairing links, and is also used
+  in SSH bridge pairing codes (which otherwise use the request's own address,
+  never `MULLION_PUBLIC_URL`).
+
+Set both when people use a public domain behind a forward-auth proxy but hosts
+should connect to a direct `ip:port`. Already paired hosts keep their address.
+
+`MULLION_PUBLIC_URL`, or the Dashboard URL setting, also controls the dashboard
+link agents open: an agent host asks its
 primary (`GET /api/server-info`, `publicUrl`) and `mullion-host status` reports
 that origin as `dashboardUrl` (what the desktop tray's "Open dashboard" opens),
 so an agent can reach the primary on a direct `ip:port` while people use the
@@ -1666,9 +1680,12 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   null when the service is not running, because a stopped daemon leaves its
   last state behind. `channel.state` is one of `idle`, `connecting`, `ready`,
   `backoff`, `rejected` or `superseded`.
-- `dashboardUrl` is the primary's `MULLION_PUBLIC_URL` on an agent when it
-  reports one, else the primary's origin. On a primary it is
-  `MULLION_PUBLIC_URL`, or `http://localhost:<PORT>`.
+- `dashboardUrl` is, on an agent, the public URL its primary reports (the
+  Dashboard URL setting, else `MULLION_PUBLIC_URL`), else the primary's origin.
+  On a primary, `status` asks its own running server for the same value
+  (`GET /api/server-info` over loopback, with a one-minute session cookie when
+  in-app auth is on), falling back to `MULLION_PUBLIC_URL`, then
+  `http://localhost:<PORT>`.
 - `update` is null when no target is known. On an agent, the target is the
   primary's version from its handshake; a primary from before #2194 does not
   send one. On a primary, the latest release is cached in

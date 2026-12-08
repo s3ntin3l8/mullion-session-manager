@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { HostAddressSettings } from "./HostAddressSettings.js";
+import { jsonResponse } from "../test/jsonResponse.js";
+
+describe("HostAddressSettings (issue #3938)", () => {
+  let stored: string;
+  let refusal: string | null;
+  const patches: unknown[] = [];
+
+  beforeEach(() => {
+    stored = "";
+    refusal = null;
+    patches.length = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/settings/addresses") {
+          return Promise.resolve(
+            jsonResponse(200, {
+              publicUrl: stored
+                ? { value: stored, source: "setting" }
+                : { value: "https://env.example.com", source: "environment" },
+              agentUrl: { value: "http://primary.test:4000", source: "request" },
+            }),
+          );
+        }
+        if (url === "/api/settings" && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          patches.push(body);
+          if (refusal) return Promise.resolve(jsonResponse(400, { message: refusal }));
+          stored = body.hosts.publicUrl;
+          return Promise.resolve(jsonResponse(200, {}));
+        }
+        return Promise.reject(new Error(`unhandled fetch in test: ${url}`));
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const field = () => screen.getByRole("textbox", { name: "Dashboard URL" });
+
+  it("shows the effective value and its source, then saves and clears", async () => {
+    const user = userEvent.setup();
+    render(<HostAddressSettings />);
+    await vi.waitFor(() =>
+      expect(field()).toHaveAttribute(
+        "placeholder",
+        "https://env.example.com (from MULLION_PUBLIC_URL)",
+      ),
+    );
+    expect(screen.getByRole("textbox", { name: "Agent pairing address" })).toHaveAttribute(
+      "placeholder",
+      "http://primary.test:4000 (from this request)",
+    );
+
+    await user.type(field(), "https://dash.example.com{Enter}");
+    expect(await screen.findByText(/Set here/)).toBeInTheDocument();
+    expect(field()).toHaveValue("https://dash.example.com");
+
+    await user.clear(field());
+    await user.tab();
+    await vi.waitFor(() => expect(screen.queryByText(/Set here/)).toBeNull());
+    expect(patches).toEqual([
+      { hosts: { publicUrl: "https://dash.example.com" } },
+      { hosts: { publicUrl: "" } },
+    ]);
+  });
+
+  it("validates inline and surfaces a server refusal", async () => {
+    const user = userEvent.setup();
+    render(<HostAddressSettings />);
+    await user.type(field(), "https://dash.example.com/app{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("without a path");
+    expect(patches).toEqual([]);
+
+    refusal = "hosts.publicUrl must be an http(s) origin";
+    await user.clear(field());
+    await user.type(field(), "https://dash.example.com{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
+    expect(field()).toHaveValue("https://dash.example.com");
+  });
+});

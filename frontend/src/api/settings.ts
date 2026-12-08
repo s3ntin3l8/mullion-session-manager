@@ -14,10 +14,14 @@ import type {
   WorkflowConventionQuestion,
 } from "./types.js";
 import type { SessionStatus } from "../../../src/shared/types.js";
+import type { HostAddresses } from "../../../src/shared/api-types/settings.js";
 import { parseChord, type KeyChord } from "../lib/keyChord.js";
 
 export const settingsApi = {
   getSettings: () => request<AppSettings>("/api/settings"),
+
+  // Settings -> Hosts: the dashboard and pairing addresses in effect.
+  getHostAddresses: () => request<HostAddresses>("/api/settings/addresses"),
 
   // Terminal palette the dashboard resolved for the current theme, so the
   // backend can answer a program's startup color query before any pane is
@@ -254,6 +258,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hosts: {
     heartbeatSeconds: -1,
     staleAfterDays: 30,
+    publicUrl: "",
+    agentUrl: "",
   },
   reviewRelay: {
     provider: "none",

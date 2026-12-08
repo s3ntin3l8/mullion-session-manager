@@ -116,7 +116,14 @@ describe("mullion-host status", () => {
   it("a primary: dashboard URL, and the update check cached in a file", async () => {
     const home = makeHome(dirs, { env: { MULLION_ROLE: "primary", PORT: "4000" } });
     const check = vi.fn(async () => latest("1.4.0"));
-    const s = await collectStatus(home, { probe: up, checkLatest: check, platform: "darwin" });
+    // Keeps the loopback server-info call away from any server really listening.
+    const fetchPublicUrl = async () => null;
+    const s = await collectStatus(home, {
+      probe: up,
+      checkLatest: check,
+      platform: "darwin",
+      fetchPublicUrl,
+    });
     expect(s).toMatchObject({
       role: "primary",
       service: "com.mullion.primary",
@@ -125,7 +132,7 @@ describe("mullion-host status", () => {
       update: { available: true, targetVersion: "1.4.0" },
     });
     expect(formatStatus(s)).toMatch(/1\.4\.0 available/);
-    await collectStatus(home, { probe: up, checkLatest: check });
+    await collectStatus(home, { probe: up, checkLatest: check, fetchPublicUrl });
     expect(check).toHaveBeenCalledTimes(1);
     expect(JSON.parse(fs.readFileSync(updateCachePath(home), "utf8")).result.latestVersion).toBe(
       "1.4.0",

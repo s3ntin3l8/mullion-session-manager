@@ -508,6 +508,11 @@ export interface AppSettings {
     heartbeatSeconds: number;
     // Days since last successful contact before offering cleanup; 0 disables it.
     staleAfterDays: number;
+    // Where people open the dashboard; "" = MULLION_PUBLIC_URL.
+    publicUrl: string;
+    // What pairing links tell hosts to connect to; "" = MULLION_PUBLIC_URL,
+    // else the request's own address.
+    agentUrl: string;
   };
   // Non-secret half of the Hermes review relay (services/hermes-review.ts):
   // an agent's `request_review` asks the Mullion server to POST a review
@@ -766,4 +771,10 @@ export interface AppSettings {
     // env counterpart, for the same reason as reviewCiWaitMinutes above.
     maxAutoReturnRounds: number;
   };
+}
+
+/** GET /api/settings/addresses — the addresses in effect and where each comes from. */
+export interface HostAddresses {
+  publicUrl: { value: string | null; source: "setting" | "environment" | null };
+  agentUrl: { value: string; source: "setting" | "environment" | "request" };
 }

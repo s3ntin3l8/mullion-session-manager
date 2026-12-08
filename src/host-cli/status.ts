@@ -88,16 +88,18 @@ export function localBaseUrl(env: Record<string, string>): string {
 /**
  * Where a person opens the dashboard. An agent prefers the public URL its
  * primary reports (`publicUrl`, cached by `agentPublicUrl`) and falls back to
- * the primary's origin; a primary uses its own MULLION_PUBLIC_URL.
+ * the primary's origin; a primary prefers what its own server reports
+ * (`ownPublicUrl`, which covers the value saved in Settings), then its
+ * MULLION_PUBLIC_URL.
  */
 export function dashboardUrlFor(
   layout: InstallLayout,
-  agentPublic: string | null = null,
+  reportedPublic: string | null = null,
 ): string | null {
   if (layout.role === "agent") {
-    return agentPublic ?? primaryOriginOf(layout.env.MULLION_PRIMARY_URL ?? "");
+    return reportedPublic ?? primaryOriginOf(layout.env.MULLION_PRIMARY_URL ?? "");
   }
-  const publicUrl = primaryOriginOf(layout.env.MULLION_PUBLIC_URL ?? "");
+  const publicUrl = reportedPublic ?? primaryOriginOf(layout.env.MULLION_PUBLIC_URL ?? "");
   if (publicUrl) return publicUrl;
   const port = Number(layout.env.PORT) || 3000;
   return `http://localhost:${port}`;
@@ -119,14 +121,18 @@ interface PublicUrlCache {
 }
 
 /** Fetches the primary's `publicUrl` (unvalidated); throws when it cannot. */
-export type PublicUrlFetch = (primaryBase: string, signal: AbortSignal) => Promise<unknown>;
+export type PublicUrlFetch = (
+  primaryBase: string,
+  signal: AbortSignal,
+  headers?: Record<string, string>,
+) => Promise<unknown>;
 
-/** GET <primary>/api/server-info, no credentials, no redirects, bounded body. */
-export const fetchPrimaryPublicUrl: PublicUrlFetch = async (primaryBase, signal) => {
+/** GET <primary>/api/server-info, no redirects, bounded body. */
+export const fetchPrimaryPublicUrl: PublicUrlFetch = async (primaryBase, signal, headers) => {
   const res = await fetch(`${primaryBase}/api/server-info`, {
     signal,
     redirect: "manual",
-    headers: { accept: "application/json" },
+    headers: { accept: "application/json", ...headers },
   });
   if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
   const declared = Number(res.headers.get("content-length"));
@@ -215,6 +221,33 @@ export async function agentPublicUrl(
     return null;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+const OWN_PUBLIC_URL_BUDGET_MS = 1500;
+const OWN_COOKIE_TTL_MS = 60_000;
+
+/**
+ * The `publicUrl` a primary's own server reports over loopback, so a value
+ * saved in Settings is seen. Not cached. Null when it cannot be asked or has
+ * none. With in-app auth on (a session secret in the env file) the request
+ * carries a one-minute session cookie, never MULLION_AUTH_TOKEN itself.
+ */
+export async function ownPublicUrl(
+  layout: InstallLayout,
+  fetchPublic: PublicUrlFetch = fetchPrimaryPublicUrl,
+): Promise<string | null> {
+  try {
+    const secret = (layout.env.MULLION_SESSION_SECRET ?? "").trim();
+    const headers: Record<string, string> = {};
+    if (secret) {
+      const { createShortLivedSessionCookie } = await import("../services/auth.js");
+      headers.cookie = createShortLivedSessionCookie(secret, OWN_COOKIE_TTL_MS);
+    }
+    const signal = AbortSignal.timeout(OWN_PUBLIC_URL_BUDGET_MS);
+    return validPublicOrigin(await fetchPublic(localBaseUrl(layout.env), signal, headers));
+  } catch {
+    return null;
   }
 }
 
@@ -326,7 +359,7 @@ export function primaryUpdateFor(
 export interface StatusDeps {
   probe?: ReadyProbe;
   checkLatest: LatestReleaseCheck;
-  /** Asks an agent's primary for its public URL (tests stub it). */
+  /** Asks a primary (an agent's, or this one) for its public URL (tests stub it). */
   fetchPublicUrl?: PublicUrlFetch;
   platform?: NodeJS.Platform;
   /** Runs scripts/macos-app-wrapper.sh (tests stub it). */
@@ -359,13 +392,17 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
   // The /ready probe, a primary's GitHub check and (macOS) the wrapper check
   // run side by side, so the worst case is the longest budget, not their sum:
   // about 2 s, or WRAPPER_CHECK_TIMEOUT_MS (5 s) when the wrapper check hangs.
-  const [ready, latest, macosAppWrapper, agentPublic] = await Promise.all([
-    (deps.probe ?? probeReady)(`${localBaseUrl(layout.env)}/ready`),
+  const probed = (deps.probe ?? probeReady)(`${localBaseUrl(layout.env)}/ready`);
+  const [ready, latest, macosAppWrapper, reportedPublic] = await Promise.all([
+    probed,
     layout.role === "primary"
       ? primaryUpdateCheck(layout, deps.checkLatest)
       : Promise.resolve(null),
     checkWrapper(layout, deps.platform ?? process.platform, deps.runWrapperScript),
-    layout.role === "agent" ? agentPublicUrl(layout, deps.fetchPublicUrl) : Promise.resolve(null),
+    layout.role === "agent"
+      ? agentPublicUrl(layout, deps.fetchPublicUrl)
+      : // Only a server that answered /ready is asked (and handed a cookie).
+        probed.then((answer) => (answer ? ownPublicUrl(layout, deps.fetchPublicUrl) : null)),
   ]);
   const running = ready !== null;
   const body = ready?.body as { sessions?: { alive?: unknown; tracked?: unknown } } | null;
@@ -411,7 +448,7 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
     sessions,
     paired,
     channel,
-    dashboardUrl: dashboardUrlFor(layout, agentPublic),
+    dashboardUrl: dashboardUrlFor(layout, reportedPublic),
     update,
     // One read for both fields: self-update.sh truncates and rewrites the file,
     // so two reads could straddle a write and disagree.

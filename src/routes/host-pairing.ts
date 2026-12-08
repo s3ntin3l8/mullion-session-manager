@@ -15,14 +15,10 @@ import {
 } from "../services/automation-tokens.js";
 import { isAuthEnabled, isRequestAuthenticated } from "../services/auth.js";
 import { isIpAllowed } from "../services/cidr.js";
-import { requestScheme } from "../services/request-scheme.js";
+import { resolvePairingUrl } from "../services/public-addresses.js";
 import { getRawRemoteAddress } from "../services/raw-remote-address.js";
 import { createFailureRateLimiter } from "../services/failure-rate-limiter.js";
-import {
-  buildPairingLink,
-  normalizePairingOrigin,
-  PAIRING_CODE_PATTERN,
-} from "../shared/pairing-link.js";
+import { buildPairingLink, PAIRING_CODE_PATTERN } from "../shared/pairing-link.js";
 import {
   getHostRow,
   LOCAL_HOST_ID,
@@ -186,11 +182,10 @@ export async function hostPairingRoute(app: FastifyInstance) {
           automationToken.label,
         );
       }
-      // MULLION_PUBLIC_URL (validated at boot) wins: behind a proxy the Host
-      // header and scheme may not be what a Helper can reach.
-      const url =
-        (app.config.MULLION_PUBLIC_URL && normalizePairingOrigin(app.config.MULLION_PUBLIC_URL)) ||
-        `${requestScheme(request)}://${request.headers.host}`;
+      // A configured address wins (the hosts.agentUrl setting, else
+      // MULLION_PUBLIC_URL): behind a proxy the Host header and scheme may
+      // not be what a Helper can reach.
+      const url = resolvePairingUrl(app, request).value;
       const created: HostPairingCreated = {
         id: pairing.id,
         // The link and code are shown to the operator once; they are never
