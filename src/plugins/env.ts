@@ -612,7 +612,8 @@ export const schema = {
     },
     // Issue #2597 — the primary's public origin (e.g. https://mullion.example.com),
     // used for the pairing link instead of the request's Host header, which a
-    // reverse proxy may rewrite. Empty = derive from the request.
+    // reverse proxy may rewrite. Empty = derive from the request. The stored
+    // hosts.publicUrl / hosts.agentUrl settings override it.
     MULLION_PUBLIC_URL: {
       type: "string",
       default: "",

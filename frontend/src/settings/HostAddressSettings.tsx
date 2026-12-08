@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/index.js";
 import { GroupHeading, Row, TextInput } from "../ui/primitives.js";
 import { ErrorText } from "../ui/ErrorText.js";
+import { SettingsForm } from "./SettingsForm.js";
 import { parseBareOrigin } from "../../../src/shared/pairing-link.js";
 import type { HostAddresses } from "../../../src/shared/api-types/settings.js";
 
@@ -38,10 +39,11 @@ function AddressRow({
   // null = untouched, so the input follows what the server has stored.
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const stored = current?.source === "setting" ? (current.value ?? "") : "";
 
   const commit = async () => {
-    if (draft === null) return;
+    if (draft === null || saving) return;
     const value = draft.trim();
     if (value === stored) {
       setDraft(null);
@@ -53,12 +55,15 @@ function AddressRow({
       return;
     }
     setError(null);
+    setSaving(true);
     try {
       await api.patchSettings({ hosts: { [field.key]: value } });
       await onSaved();
       setDraft(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not save the address.");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -80,6 +85,9 @@ function AddressRow({
           value={draft ?? stored}
           placeholder={placeholder}
           spellCheck={false}
+          // Read-only until the stored value is known (an empty field must
+          // mean "unset"), and while saving so newer typing is not discarded.
+          readOnly={!current || saving}
           onChange={(e) => {
             setDraft(e.target.value);
             setError(null);
@@ -103,22 +111,31 @@ function AddressRow({
 // refused value is shown next to its field.
 export function HostAddressSettings() {
   const [addresses, setAddresses] = useState<HostAddresses | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const load = () =>
-    api
-      .getHostAddresses()
-      .then(setAddresses)
-      // Only the placeholders depend on this; the fields still save.
-      .catch(() => {});
+    api.getHostAddresses().then(
+      (next) => {
+        setAddresses(next);
+        setLoadFailed(false);
+      },
+      () => {
+        setAddresses(null);
+        setLoadFailed(true);
+      },
+    );
   useEffect(() => {
     void load();
   }, []);
 
   return (
-    <div className="settings-form-group">
+    <SettingsForm>
       <GroupHeading title="Addresses" />
+      {loadFailed && (
+        <ErrorText>Could not load the current addresses. Reopen this page to retry.</ErrorText>
+      )}
       {FIELDS.map((field) => (
         <AddressRow key={field.key} field={field} current={addresses?.[field.key]} onSaved={load} />
       ))}
-    </div>
+    </SettingsForm>
   );
 }

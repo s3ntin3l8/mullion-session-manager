@@ -232,6 +232,8 @@ const OWN_COOKIE_TTL_MS = 60_000;
  * saved in Settings is seen. Not cached. Null when it cannot be asked or has
  * none. With in-app auth on (a session secret in the env file) the request
  * carries a one-minute session cookie, never MULLION_AUTH_TOKEN itself.
+ * Accepted risk: another local user who binds the port while the server is
+ * stopped would receive that cookie.
  */
 export async function ownPublicUrl(
   layout: InstallLayout,
@@ -391,7 +393,9 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
   const layout = loadLayout(home, deps.platform);
   // The /ready probe, a primary's GitHub check and (macOS) the wrapper check
   // run side by side, so the worst case is the longest budget, not their sum:
-  // about 2 s, or WRAPPER_CHECK_TIMEOUT_MS (5 s) when the wrapper check hangs.
+  // about 2 s (3 s for a primary whose /ready and server-info both hang, since
+  // the second waits for the first), or WRAPPER_CHECK_TIMEOUT_MS (5 s) when
+  // the wrapper check hangs.
   const probed = (deps.probe ?? probeReady)(`${localBaseUrl(layout.env)}/ready`);
   const [ready, latest, macosAppWrapper, reportedPublic] = await Promise.all([
     probed,

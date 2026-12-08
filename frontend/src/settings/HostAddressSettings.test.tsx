@@ -70,9 +70,20 @@ describe("HostAddressSettings (issue #3938)", () => {
     ]);
   });
 
+  it("stays read-only and says so when the current values cannot be loaded", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(jsonResponse(500, { message: "boom" }))),
+    );
+    render(<HostAddressSettings />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load");
+    expect(field()).toHaveAttribute("readonly");
+  });
+
   it("validates inline and surfaces a server refusal", async () => {
     const user = userEvent.setup();
     render(<HostAddressSettings />);
+    await vi.waitFor(() => expect(field()).not.toHaveAttribute("readonly"));
     await user.type(field(), "https://dash.example.com/app{Enter}");
     expect(screen.getByRole("alert")).toHaveTextContent("without a path");
     expect(patches).toEqual([]);
