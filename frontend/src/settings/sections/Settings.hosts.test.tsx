@@ -91,6 +91,7 @@ describe("Settings -> Hosts", () => {
       "GET /api/host-pairings": () => jsonResponse(200, []),
       // Issue #3440 — the Automation tokens panel lists tokens on mount.
       "GET /api/automation-tokens": () => jsonResponse(200, []),
+      "GET /api/settings/addresses": () => jsonResponse(200, null),
       "DELETE /api/hosts/:id": ({ params, query }) => {
         const host = hostsDb.find((h) => h.id === params.id);
         if (!host) return jsonResponse(404, { message: "not found" });

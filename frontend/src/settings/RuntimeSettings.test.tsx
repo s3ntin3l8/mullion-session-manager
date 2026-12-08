@@ -94,7 +94,9 @@ describe("runtime settings controls", () => {
 
   it("reverts instead of saving 0 when the field is cleared and left", async () => {
     const user = userEvent.setup();
-    setSettings({ hosts: { heartbeatSeconds: 90, staleAfterDays: 30 } });
+    setSettings({
+      hosts: { heartbeatSeconds: 90, staleAfterDays: 30, publicUrl: "", agentUrl: "" },
+    });
     render(<HostHeartbeatSetting />);
     const input = within(rowFor("Health check interval")).getByRole("spinbutton");
     await user.clear(input);
@@ -105,7 +107,9 @@ describe("runtime settings controls", () => {
 
   it("returns an overridden value to the server default", async () => {
     const user = userEvent.setup();
-    setSettings({ hosts: { heartbeatSeconds: 90, staleAfterDays: 30 } });
+    setSettings({
+      hosts: { heartbeatSeconds: 90, staleAfterDays: 30, publicUrl: "", agentUrl: "" },
+    });
     render(<HostHeartbeatSetting />);
     const row = rowFor("Health check interval");
     expect(within(row).getByRole("spinbutton")).toHaveValue(90);

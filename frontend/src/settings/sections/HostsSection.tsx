@@ -28,6 +28,7 @@ import { BridgesSection } from "./BridgesSection.js";
 import { HostPairingDialog, HostPairings } from "./HostPairings.js";
 import { AutomationTokensSection } from "./AutomationTokensSection.js";
 import { HostHeartbeatSetting, HostStaleAfterSetting } from "../RuntimeSettings.js";
+import { HostAddressSettings } from "../HostAddressSettings.js";
 import { Presence } from "../../ui/Presence.js";
 
 // Mirrors the backend's IN_FLIGHT_PHASES (src/services/update-apply.ts) —
@@ -1121,6 +1122,10 @@ export function HostsSection() {
       )}
 
       <HostPairings />
+
+      <div style={{ marginTop: 28 }}>
+        <HostAddressSettings />
+      </div>
 
       <Presence when={pairing !== null}>
         {pairing && <HostPairingDialog host={pairing.host} onClose={() => setPairing(null)} />}

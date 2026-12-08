@@ -42,6 +42,14 @@ function stubFetch(opts: {
       if (url === "/api/host-pairings" && method === "GET") {
         return Promise.resolve(jsonResponse(200, []));
       }
+      if (url === "/api/settings/addresses" && method === "GET") {
+        return Promise.resolve(
+          jsonResponse(200, {
+            publicUrl: { value: null, source: null },
+            agentUrl: { value: "http://primary.test:4000", source: "request" },
+          }),
+        );
+      }
       if (url === "/api/automation-tokens" && method === "GET") {
         return Promise.resolve(jsonResponse(200, []));
       }

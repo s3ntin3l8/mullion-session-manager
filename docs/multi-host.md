@@ -284,8 +284,9 @@ origin with a prefix, redeems against that prefixed base URL and leaves the
 `MULLION_AGENT_PRIMARY_URL`. `parsePairingLink`
 (`src/shared/pairing-link.ts`) is the reference for the desktop app's own parser
 (the dashboard only builds, displays and copies the link). The `url` is the
-primary's `MULLION_PUBLIC_URL` when set (see `deploy/README.md`), otherwise
-derived from the request's `Host` and scheme. The dashboard also shows the server
+Agent pairing address from Settings → Hosts when set, else the primary's
+`MULLION_PUBLIC_URL` (see `deploy/README.md`), otherwise derived from the
+request's `Host` and scheme. The dashboard also shows the server
 address and code separately, so a desktop app that cannot receive the deep link
 (the OS did not route it) can be given them by hand. The panel offers
 **Download Mullion for macOS (Apple silicon)** (or **Download Mullion for Windows** / **Download the Mullion desktop app**, depending on the viewer's OS) and **Open in Mullion**.

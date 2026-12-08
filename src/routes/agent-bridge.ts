@@ -14,7 +14,8 @@ import {
   touchBridgeLastSeen,
 } from "../services/bridge-registry.js";
 import { createMuxConnection } from "../services/ssh-agent-mux.js";
-import { requestScheme } from "../services/request-scheme.js";
+import { requestBaseUrl } from "../services/public-addresses.js";
+import { getStoredSettings } from "../services/settings.js";
 import type { BridgeSummary } from "../shared/types.js";
 export type { BridgeSummary } from "../shared/types.js";
 
@@ -77,26 +78,23 @@ interface PairResponse {
   bridge_id: string;
   /** The full one-paste payload — base64url of `{baseUrl, code}` (see
    * bridge-registry.ts's encodePairingPayload). The helper needs nothing
-   * else: no separate URL to type in, no separate config. `baseUrl` is
-   * derived from THIS request's own Host header, which — for a Settings
-   * page reached through whatever reverse proxy fronts this deployment —
-   * already reflects the externally-reachable address better than any
-   * server-side guess could (there's no MULLION_PUBLIC_URL-style config;
-   * the browser calling this endpoint is standing at the correct vantage
-   * point already). Respects `trustProxy` (src/plugins/env.ts) the same
-   * way every other proxy-aware request field in this app does.
+   * else: no separate URL to type in, no separate config. `baseUrl` is the
+   * operator's `hosts.agentUrl` setting (Settings -> Hosts) when set.
+   * Otherwise it is derived from THIS request's own Host header, which —
+   * for a Settings page reached through whatever reverse proxy fronts this
+   * deployment — normally reflects an externally-reachable address (the
+   * browser calling this endpoint is standing at that vantage point).
+   * MULLION_PUBLIC_URL is deliberately not consulted. Respects `trustProxy`
+   * (src/plugins/env.ts) the same way every other proxy-aware request field
+   * in this app does.
    *
-   * Accepted risk (Hermes review, PR #860): a caller who can influence
-   * this request's Host header could in principle point the generated
-   * payload at a server they control. Not validated against an
-   * allowlist here — there is no expected-host config value anywhere
-   * else in this app to validate against, and the practical exposure is
-   * low: the admin who called this endpoint sees the resulting payload
-   * themselves before ever pasting it into a helper, so a spoofed host
-   * would need to survive that visual check too. Revisit only if this
-   * app ever grows an actual expected-host / allowed-origins config
-   * surface for other reasons — bolting one on for this endpoint alone
-   * wouldn't be worth the new config knob. */
+   * Accepted risk (Hermes review, PR #860): with no setting stored, a caller
+   * who can influence this request's Host header could in principle point
+   * the generated payload at a server they control. Not validated against
+   * an allowlist; the practical exposure is low: the admin who called this
+   * endpoint sees the resulting payload themselves before ever pasting it
+   * into a helper, so a spoofed host would need to survive that visual
+   * check too. */
   pairing_payload: string;
   expires_at: string;
 }
@@ -249,7 +247,9 @@ export async function agentBridgeRoute(app: FastifyInstance) {
     { config: { rateLimit: PAIR_RATE_LIMIT } },
     async (request): Promise<PairResponse> => {
       const pairing = issuePairingCode(app);
-      const baseUrl = `${requestScheme(request)}://${request.headers.host}`;
+      // No MULLION_PUBLIC_URL fallback here: only the explicit setting
+      // overrides the address the admin's own browser used.
+      const baseUrl = getStoredSettings(app.db).hosts.agentUrl || requestBaseUrl(request);
       return {
         bridge_id: pairing.bridgeId,
         pairing_payload: encodePairingPayload({ baseUrl, code: pairing.code }),

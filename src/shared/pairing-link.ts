@@ -35,6 +35,21 @@ export function normalizePairingOrigin(value: string): string | null {
 }
 
 /**
+ * The strict form, for an address an operator configures (the stored
+ * `hosts.publicUrl` / `hosts.agentUrl`): a bare http(s) origin and nothing
+ * else, the same rule MULLION_PUBLIC_URL must pass at boot. Returns the
+ * normalized origin, or null for a path, query, fragment, credentials,
+ * another scheme or a malformed value.
+ */
+export function parseBareOrigin(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed.length > 2048) return null;
+  const origin = normalizePairingOrigin(trimmed);
+  if (origin === null || new URL(trimmed).href !== `${origin}/`) return null;
+  return origin;
+}
+
+/**
  * Parses a pairing link. Returns null for anything malformed: wrong scheme or
  * action, a missing or non-http(s) url, a url carrying userinfo, a code that
  * is not 64 lowercase hex characters, or unexpected extra parameters (a link

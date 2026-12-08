@@ -45,6 +45,7 @@ export type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode };
 
 import { LOG_LEVELS, type AppSettings, type LogLevel } from "./settings-types.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
+import { parseBareOrigin } from "../shared/pairing-link.js";
 export { LOG_LEVELS, type AppSettings, type LogLevel };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -106,6 +107,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hosts: {
     heartbeatSeconds: -1,
     staleAfterDays: 30,
+    publicUrl: "",
+    agentUrl: "",
   },
   reviewRelay: {
     provider: "none",
@@ -662,6 +665,9 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         min: 0,
         max: 3600,
       }),
+      // Repaired to "unset" on every read: these end up in pairing links.
+      publicUrl: parseBareOrigin(settings.hosts.publicUrl) ?? "",
+      agentUrl: parseBareOrigin(settings.hosts.agentUrl) ?? "",
     },
     browser: {
       enabled:
