@@ -115,6 +115,8 @@ function emptyBoardMessage(f: TaskFilters): string {
       return `No running tasks${where}.`;
     case "blocked":
       return `No blocked tasks${where}.`;
+    case "not-blocked":
+      return `No unblocked tasks${where}.`;
     case "awaiting-merge":
       return `No tasks awaiting merge${where}.`;
     default:

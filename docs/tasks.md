@@ -559,14 +559,16 @@ The strip is on every layout, phone included.
   while there is none. On phone, which has no visible sidebar, it reads "Follow
   the active project" (`#2864`) and follows the project of the focused panel, the
   same one the shell resolves for the right sidebar on every layout, and is absent
-  until a panel has had focus; **quick views** — All, Needs me, Running, Blocked, Awaiting
-  merge — each with a count taken over every other filter; a **Filter** menu
+  until a panel has had focus; **quick views** — All, Needs me, Running, Blocked,
+  Not blocked, Awaiting merge — each with a count taken over every other filter; a **Filter** menu
   (epic, agent, and a text search over title, issue number and PR number) whose
   active choices show as removable tokens under the row; and a **Display** menu
   (Hide Done & Failed, Show archived, the facets panel setting, Clear done).
   "Needs me", "Running" and "Awaiting merge" use the same definitions as the
   Tasks sidebar (`needsYouReason` / `taskBucket` in `github/taskMasterSummary.ts`,
-  `isAwaitingMerge`), so the board and the sidebar agree. The **epic** filter
+  `isAwaitingMerge`), so the board and the sidebar agree; "Not blocked" is the
+  exact complement of "Blocked" (every task whose `blockedState` is not
+  `"blocked"`, i.e. `"clear"` and `"unresolved"`). The **epic** filter
   was the "Phase" select (`#701`): the parent issue, shown as `#N title` with the
   epic's own sub-issue progress (`closed/total`, read from the epic issue itself —
   Task Master refreshes each distinct parent's state and `sub_issues_summary`

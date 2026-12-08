@@ -15,13 +15,15 @@ import { isAwaitingMerge } from "./awaitingMerge.js";
 // filter dimension therefore needs no reorder handling of its own, as long as
 // it only ever narrows `visibleTasks` and never rewrites `tasks`.
 
-export type QuickView = "all" | "needs-me" | "running" | "blocked" | "awaiting-merge";
+export type QuickView =
+  "all" | "needs-me" | "running" | "blocked" | "not-blocked" | "awaiting-merge";
 
 export const QUICK_VIEWS: ReadonlyArray<{ id: QuickView; label: string }> = [
   { id: "all", label: "All" },
   { id: "needs-me", label: "Needs me" },
   { id: "running", label: "Running" },
   { id: "blocked", label: "Blocked" },
+  { id: "not-blocked", label: "Not blocked" },
   { id: "awaiting-merge", label: "Awaiting merge" },
 ];
 
@@ -116,6 +118,8 @@ export function matchesQuickView(task: Task, view: QuickView): boolean {
       return taskBucket(task) === "running";
     case "blocked":
       return task.blockedState === "blocked";
+    case "not-blocked":
+      return task.blockedState !== "blocked";
     case "awaiting-merge":
       return isAwaitingMerge(task);
   }
@@ -162,6 +166,7 @@ export function quickViewCounts(scoped: Task[]): Record<QuickView, number> {
     "needs-me": 0,
     running: 0,
     blocked: 0,
+    "not-blocked": 0,
     "awaiting-merge": 0,
   };
   for (const t of scoped) {
