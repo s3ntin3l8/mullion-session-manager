@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { diskBytes, dirSize } from "./temp-storage.js";
+import { DEV_WORKTREE_DIRS } from "./dev-worktrees.js";
 import type { CacheDirId, CacheDirStatus, CacheStorageStatus } from "../shared/types.js";
 export type { CacheDirId, CacheDirStatus, CacheStorageStatus } from "../shared/types.js";
 
@@ -99,9 +100,6 @@ const CACHE_DIRS = [
 const PROJECT_CACHE_DIRS = [
   { id: "turbo", label: "Turborepo cache", dir: path.join(".turbo", "cache") },
 ] as const satisfies ReadonlyArray<{ id: CacheDirId; label: string; dir: string }>;
-
-// Where a project keeps its developer worktrees (see dev-worktrees.ts's ROOTS).
-const PROJECT_WORKTREES_DIR = ".wt";
 
 const _everyCacheDirIdHasAnEntry: Exclude<
   CacheDirId,
@@ -349,15 +347,16 @@ async function projectCacheRoots(
   const seen = new Set<string>();
   for (const project of options.projects ?? []) {
     const checkouts = [project.cwd];
-    try {
-      const wt = path.join(project.cwd, PROJECT_WORKTREES_DIR);
-      if (await realDirectory(wt)) {
+    for (const dir of DEV_WORKTREE_DIRS) {
+      const wt = path.join(project.cwd, dir);
+      try {
+        if (!(await realDirectory(wt))) continue;
         for (const d of await fs.readdir(wt, { withFileTypes: true })) {
           if (d.isDirectory()) checkouts.push(path.join(wt, d.name));
         }
+      } catch {
+        // unreadable worktree root: the other checkouts still count
       }
-    } catch {
-      // unreadable `.wt`: the project's own checkout still counts
     }
     for (const checkout of checkouts) {
       const full = path.join(checkout, entry.dir);
@@ -369,19 +368,6 @@ async function projectCacheRoots(
     }
   }
   return roots;
-}
-
-/** The project-local cache directories of the given projects (existing or not), for callers that recognise paths. */
-export function projectCachePaths(
-  projects: ReadonlyArray<{ name: string; cwd: string }>,
-): Array<{ id: CacheDirId; label: string; path: string }> {
-  return projects.flatMap((project) =>
-    PROJECT_CACHE_DIRS.map((entry) => ({
-      id: entry.id,
-      label: entry.label,
-      path: path.join(project.cwd, entry.dir),
-    })),
-  );
 }
 
 /** Where each allowlisted cache lives, for callers that need to recognise the paths. */

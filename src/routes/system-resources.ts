@@ -20,7 +20,6 @@ import { inspectTempStorage, npmCachePath, pruneTempStorage } from "../services/
 import {
   cacheDirPaths,
   inspectCacheStorage,
-  projectCachePaths,
   type CacheStorageOptions,
   pruneCacheStorage,
 } from "../services/cache-storage.js";
@@ -246,10 +245,6 @@ export async function systemResourcesRoute(app: FastifyInstance) {
   // What the "where the space is" report marks as something cleanup can handle.
   const spaceCovered = () => [
     ...cacheDirPaths().map(({ path: dir, label }) => ({ path: dir, label })),
-    ...projectCachePaths(listLocalProjects(app)).map(({ path: dir, label }) => ({
-      path: dir,
-      label,
-    })),
     // The directory the temp tier actually empties, not all of ~/.npm.
     { path: npmCachePath(), label: "npm cache" },
     { path: path.dirname(defaultOpencodeDbPath()), label: "opencode database" },

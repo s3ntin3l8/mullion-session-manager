@@ -681,7 +681,10 @@ export function StorageSection() {
                       })
                     }
                   >
-                    {TURBO_AGE_CHOICES.map((days) => (
+                    {(TURBO_AGE_CHOICES.includes(settings.diskCleanup.turboMaxAgeDays)
+                      ? TURBO_AGE_CHOICES
+                      : [...TURBO_AGE_CHOICES, settings.diskCleanup.turboMaxAgeDays]
+                    ).map((days) => (
                       <option key={days} value={days}>
                         {days === 0 ? "Clear all" : `${String(days)} days`}
                       </option>

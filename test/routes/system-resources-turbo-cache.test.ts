@@ -21,7 +21,7 @@ vi.mock("../../src/services/opencode-storage.js", async (importOriginal) => ({
   pruneOpencodeStorage: async () => ({ output: "", reclaimedBytes: 0 }),
 }));
 vi.mock("../../src/services/dev-worktrees.js", () => ({
-  DEV_WORKTREE_DIRS: [".wt"],
+  DEV_WORKTREE_DIRS: [".wt", ".worktrees", ".claude/worktrees"],
   inspectDevWorktrees: async () => ({ available: true, candidates: [], totalBytes: 0 }),
   pruneDevWorktrees: async () => ({ output: "", reclaimedBytes: 0 }),
 }));
@@ -95,14 +95,19 @@ describe("the Turborepo cache as a project-local build cache", () => {
     const wt = path.join(root, ".wt", "feat", ".turbo", "cache");
     await entry(main, "a.tar.zst", 4096, 0);
     await entry(wt, "b.tar.zst", 8192, 0);
+    const other = path.join(root, ".worktrees", "alt", ".turbo", "cache");
+    await entry(other, "c.tar.zst", 2048, 0);
 
     const res = await app.inject({ method: "GET", url: "/api/storage/caches?refresh=1" });
     const turbo = res.json<CacheStorageStatus>().caches.find((c) => c.id === "turbo");
     expect(turbo).toMatchObject({ label: "Turborepo cache", exists: true, permanent: false });
-    expect(turbo?.breakdown?.map((b) => [b.project, b.path])).toEqual([
-      ["proj", wt],
-      ["proj", main],
-    ]);
+    expect(turbo?.breakdown?.map((b) => [b.project, b.path]).sort()).toEqual(
+      [
+        ["proj", wt],
+        ["proj", main],
+        ["proj", other],
+      ].sort(),
+    );
     expect(turbo?.bytes).toBe(turbo?.breakdown?.reduce((n, b) => n + b.bytes, 0));
     expect(turbo?.bytes).toBeGreaterThanOrEqual(4096 + 8192);
   });
