@@ -178,7 +178,7 @@ function holdWorkflowChange(
 }
 
 /** Prefix of the sync error a rebase-needed outcome records. */
-export const REBASE_NEEDED_PREFIX = "Rebase needed: default branch changed workflows";
+const REBASE_NEEDED_PREFIX = "Rebase needed: default branch changed workflows";
 
 /**
  * A behind branch whose default branch changed `.github/workflows/` since the
@@ -217,7 +217,9 @@ async function rebaseBehindWorkflows(
       result.reason === "conflicts"
         ? `rebasing onto ${behind.base} conflicts${result.conflicts?.length ? ` in ${result.conflicts.slice(0, 5).join(", ")}` : ""}`
         : `the rebase onto ${behind.base} could not run (${result.reason})`;
-    if (project.autoApprove) {
+    // attemptAutoRebase only accepts a task that is not in a worker round; the
+    // worker's own in_progress push keeps the plain rebase-needed detail.
+    if (project.autoApprove && (task.status === "done" || task.status === "reviewing")) {
       try {
         await attemptAutoRebase(app, task, project, behind.base.replace(/^origin\//, ""));
       } catch (err) {
@@ -459,7 +461,12 @@ async function preparePromotion(
   // after the dirty-tree gate (a half-committed tree has no meaningful head)
   // and before any token is resolved, so a held task never reaches the remote.
   let gate = await evaluateWorkflowGate(app, task, worktreeHostId);
-  if (gate.kind === "behind-workflows") {
+  // Only a branch not yet on origin is rebased: GitHub's refusal is the
+  // new-branch check, and a rewrite of an existing PR head would also leave a
+  // caller's ComparedPush (the pre-rebase tip) out of step with what is pushed.
+  if (gate.kind === "behind-workflows" && task.prNumber !== null) {
+    gate = { kind: "clear" };
+  } else if (gate.kind === "behind-workflows") {
     const rebased = await rebaseBehindWorkflows(app, task, project, worktreeHostId, gate);
     if (!rebased.ok) return { ok: false, outcome: rebased.outcome };
     gate = rebased.gate;

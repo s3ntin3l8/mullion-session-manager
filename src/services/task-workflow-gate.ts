@@ -95,7 +95,8 @@ async function listWorkflowFiles(
   hostId: string,
 ): Promise<WorkflowListing | WorkflowFilesUnknown> {
   if (hostId === LOCAL_HOST_ID) {
-    if (!(await fetchOriginForGate(cwd))) {
+    const fetched = await fetchOriginForGate(cwd);
+    if (!fetched) {
       app.log.warn({ cwd }, "workflow gate: fetching origin failed, gating on the cached ref");
     }
     // No base ref -> no branch diff to inspect (`git diff HEAD` of a clean
@@ -104,8 +105,12 @@ async function listWorkflowFiles(
     if (base === null) return "no-base";
     const stats = await getDiffStats(cwd, base, { fresh: true });
     if (!stats?.workflowFiles) return "host";
+    // A failed fetch leaves today's behaviour: the cached ref is not trusted
+    // to say the default branch changed workflows, so no rebase is proposed.
     const upstream =
-      stats.workflowFiles.length === 0 ? await getUpstreamWorkflowFiles(cwd, base) : null;
+      fetched && stats.workflowFiles.length === 0
+        ? await getUpstreamWorkflowFiles(cwd, base)
+        : null;
     return {
       files: stats.workflowFiles,
       upstream: upstream === null ? null : { base, files: upstream },
@@ -142,7 +147,9 @@ async function listWorkflowFiles(
     }
     if (!stats?.workflowFiles) return "host";
     const upstream =
-      typeof res.baseRef === "string" && Array.isArray(res.upstreamWorkflowFiles)
+      res.fetched !== false &&
+      typeof res.baseRef === "string" &&
+      Array.isArray(res.upstreamWorkflowFiles)
         ? {
             base: res.baseRef,
             files: res.upstreamWorkflowFiles.filter((f): f is string => typeof f === "string"),

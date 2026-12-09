@@ -186,6 +186,44 @@ describe("openDraftPRForTask: a branch behind the default branch's workflow chan
     expect(mockRecordWorkflowHold).toHaveBeenCalledTimes(1);
   });
 
+  it("does not hand an in-flight worker's own push to the auto-rebase", async () => {
+    commit(cwd, "a.txt", "task side\n");
+    git(other, ["pull", "origin", "main"]);
+    commit(other, "a.txt", "main side\n");
+    commit(other, ".github/workflows/ci.yml", "name: ci\n");
+    git(other, ["push", "origin", "main"]);
+
+    const result = await openDraftPRForTask(
+      app,
+      baseTask({ worktreePath: cwd, branchName: BRANCH, status: "in_progress" }),
+      baseProject({ cwd, autoApprove: true }),
+    );
+
+    expect(result).toMatchObject({ ok: false, reason: "rebase-needed" });
+    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
+  });
+
+  it("does not rebase a branch that already has a PR (an update, not a new branch)", async () => {
+    commit(cwd, "work.txt", "work\n");
+    landOnMain(".github/workflows/ci.yml", "name: ci\n");
+    const before = git(cwd, ["rev-parse", "HEAD"]).trim();
+
+    const result = await openDraftPRForTask(
+      app,
+      baseTask({
+        worktreePath: cwd,
+        branchName: BRANCH,
+        prNumber: 9,
+        prUrl: "https://github.com/test-owner/test-repo/pull/9",
+      }),
+      baseProject({ cwd }),
+    ).catch((err) => err);
+
+    expect(git(cwd, ["rev-parse", "HEAD"]).trim()).toBe(before);
+    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
+    expect(result).not.toMatchObject({ reason: "rebase-needed" });
+  });
+
   it("gates on the cached ref and still pushes when the fetch fails", async () => {
     commit(cwd, "work.txt", "work\n");
     landOnMain(".github/workflows/ci.yml", "name: ci\n");
