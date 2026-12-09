@@ -221,12 +221,32 @@ describe("openDraftPRForTask: a branch behind the default branch's workflow chan
 
     expect(git(cwd, ["rev-parse", "HEAD"]).trim()).toBe(before);
     expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
-    expect(result).not.toMatchObject({ reason: "rebase-needed" });
+    expect(result).toMatchObject({ ok: true, prNumber: 9 });
+    expect(git(remote, ["rev-parse", BRANCH]).trim()).toBe(before);
+  });
+
+  it("does not rebase a branch already on origin whose PR was never created", async () => {
+    commit(cwd, "a.txt", "task side\n");
+    git(cwd, ["push", "origin", BRANCH]);
+    git(other, ["pull", "origin", "main"]);
+    commit(other, "a.txt", "main side\n");
+    commit(other, ".github/workflows/ci.yml", "name: ci\n");
+    git(other, ["push", "origin", "main"]);
+    const before = git(cwd, ["rev-parse", "HEAD"]).trim();
+
+    const result = await open();
+
+    expect(result).toMatchObject({ ok: true, prNumber: 9 });
+    expect(git(cwd, ["rev-parse", "HEAD"]).trim()).toBe(before);
+    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
   it("gates on the cached ref and still pushes when the fetch fails", async () => {
     commit(cwd, "work.txt", "work\n");
     landOnMain(".github/workflows/ci.yml", "name: ci\n");
+    // Let the clone see the workflow commit once, so the cached origin/main
+    // carries it: only the failed-fetch guard keeps the gate from rebasing.
+    git(cwd, ["fetch", "origin"]);
     // Break only the fetch: the push (to the push URL) still works.
     git(cwd, ["config", "remote.origin.url", "/nonexistent/remote.git"]);
     git(cwd, ["config", "remote.origin.pushurl", remote]);
@@ -234,7 +254,8 @@ describe("openDraftPRForTask: a branch behind the default branch's workflow chan
 
     const result = await open();
 
-    // The stale ref shows no upstream workflow change, so nothing is rebased
+    // The cached ref does show the upstream workflow change, but a failed fetch
+    // must not be trusted to propose a rebase, so nothing is rebased
     // and the promotion is not failed by the fetch alone.
     expect(result).toMatchObject({ ok: true });
     expect(git(remote, ["rev-parse", BRANCH]).trim()).toBe(before);

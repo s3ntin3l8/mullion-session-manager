@@ -407,7 +407,7 @@ export function createGitClient({ request }: GitClientDeps) {
     diffStats(
       cwd: string,
       baseRef?: string,
-      opts: { fresh?: boolean; fetch?: boolean } = {},
+      opts: { fresh?: boolean; fetch?: boolean; branch?: string } = {},
     ): Promise<{
       isRepo: boolean;
       stats: GitDiffStats | null;
@@ -421,12 +421,16 @@ export function createGitClient({ request }: GitClientDeps) {
       /** Only with `opts.fetch`, and only when the branch's own workflow
        * listing is empty: workflow paths the base changed since the merge-base. */
       upstreamWorkflowFiles?: string[];
+      /** Only with `opts.branch` (and a successful fetch), from an agent that
+       * supports it: whether that branch already exists on origin. */
+      branchOnOrigin?: boolean;
     }> {
       return sharedGitRead(`diff\0${cwd}\0${baseRef ?? ""}`, opts.fresh === true, () => {
         let url = `/internal/git-diff${q(cwd)}`;
         if (baseRef) url += `&base=${encodeURIComponent(baseRef)}`;
         if (opts.fresh) url += "&fresh=1";
         if (opts.fetch) url += "&fetch=1";
+        if (opts.fetch && opts.branch) url += `&branch=${encodeURIComponent(opts.branch)}`;
         return request(url, undefined, opts.fetch ? GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS : undefined);
       });
     },

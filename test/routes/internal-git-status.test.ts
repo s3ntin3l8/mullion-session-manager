@@ -398,6 +398,17 @@ describe("internal routes: git status, diff, branch, and repo", () => {
       baseRef: "origin/main",
       upstreamWorkflowFiles: [".github/workflows/ci.yml"],
     });
+    // A `branch` not on origin keeps the delta; one that is on origin reports
+    // it and drops the delta (GitHub's refusal is the new-branch check).
+    const notPushed = (await get("&base=AUTO&fresh=1&fetch=1&branch=mullion%2Ftask-1")).json();
+    expect(notPushed).toMatchObject({
+      branchOnOrigin: false,
+      upstreamWorkflowFiles: [".github/workflows/ci.yml"],
+    });
+    run(cwd, "push", "origin", "HEAD:refs/heads/mullion/task-1");
+    const pushed = (await get("&base=AUTO&fresh=1&fetch=1&branch=mullion%2Ftask-1")).json();
+    expect(pushed).toMatchObject({ branchOnOrigin: true });
+    expect(pushed).not.toHaveProperty("upstreamWorkflowFiles");
     // `fetch` needs a fresh AUTO read; anything else ignores it.
     expect((await get("&base=AUTO&fetch=1")).json()).not.toHaveProperty("fetched");
 

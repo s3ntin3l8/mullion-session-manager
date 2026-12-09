@@ -190,6 +190,45 @@ describe("evaluateWorkflowGate on a remote host", () => {
       });
     });
 
+    const branchTask = { ...(task as object), branchName: "mullion/task-1" } as never;
+    const behind = {
+      ...strictEmpty,
+      fetched: true,
+      baseRef: "origin/main",
+      upstreamWorkflowFiles: [".github/workflows/ci.yml"],
+    };
+
+    it("asks the agent whether the branch is on origin, and rebases only when it is not", async () => {
+      mockResolveGitDiffStats.mockResolvedValue({ ...behind, branchOnOrigin: false });
+      expect(
+        (await evaluateWorkflowGate({ log: { warn: vi.fn() } } as never, branchTask, "remote-1"))
+          .kind,
+      ).toBe("behind-workflows");
+      expect(mockResolveGitDiffStats).toHaveBeenCalledWith("/remote/wt", "AUTO", {
+        fresh: true,
+        fetch: true,
+        branch: "mullion/task-1",
+      });
+    });
+
+    it("is clear for a branch already on origin, or from an agent that cannot say", async () => {
+      mockResolveGitDiffStats.mockResolvedValue({ ...behind, branchOnOrigin: true });
+      expect(await evaluateWorkflowGate({} as never, branchTask, "remote-1")).toEqual({
+        kind: "clear",
+      });
+      mockResolveGitDiffStats.mockResolvedValue(behind);
+      expect(await evaluateWorkflowGate({} as never, branchTask, "remote-1")).toEqual({
+        kind: "clear",
+      });
+    });
+
+    it("is clear when the agent's fetch failed, whatever upstream files it reports", async () => {
+      mockResolveGitDiffStats.mockResolvedValue({ ...behind, fetched: false });
+      expect(
+        await evaluateWorkflowGate({ log: { warn: vi.fn() } } as never, task, "remote-1"),
+      ).toEqual({ kind: "clear" });
+    });
+
     it("is clear when the base changed no workflow", async () => {
       mockResolveGitDiffStats.mockResolvedValue({
         ...strictEmpty,

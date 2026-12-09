@@ -2379,7 +2379,10 @@ the task's branch to fix the conflict instead of just backing off:
   which changed `.github/workflows/` since their merge-base would be refused by
   GitHub (it compares a new branch's tip with the default branch), so the gate
   answers `behind-workflows` and `preparePromotion` rebases it mechanically
-  (`rebaseBranch`) and re-reads the gate. A conflicting rebase is the
+  (`rebaseBranch`) and re-reads the gate, but only a branch with no PR yet and
+  not yet on `origin` (the gate fetches that one branch, `branch=` on the
+  agent route; an agent that cannot say proposes nothing). A failed fetch
+  proposes nothing either: the gate reads the cached ref as before. A conflicting rebase is the
   `rebase-needed` outcome (nothing pushed, no approval hold; a project with
   `autoApprove` also hands off to `attemptAutoRebase`). A branch behind only by
   other files is never rebased.

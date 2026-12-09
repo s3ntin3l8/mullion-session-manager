@@ -1,7 +1,7 @@
 import { spawn as spawnChild, spawnSync } from "node:child_process";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
-import { isAncestorOf, resolveCommitSha, resolveTreeSha } from "./git-refs.js";
+import { isAncestorOf, isPlainBranchName, resolveCommitSha, resolveTreeSha } from "./git-refs.js";
 import { isGitRepo } from "./git-status.js";
 import { GIT_KILL_ESCALATION_MS, runGitStdout } from "./git-run.js";
 // GitDiffStats now physically lives in src/shared/types.ts (hand-mirrored
@@ -115,6 +115,22 @@ export async function fetchOriginForGate(cwd: string): Promise<boolean> {
     capture: "stdout",
   });
   return originUrl === null;
+}
+
+/** Whether `branch` already exists on `origin`, confirmed by fetching exactly
+ * that branch (a single-branch clone's plain `git fetch origin` would not carry
+ * it, and a stale `refs/remotes/origin/<branch>` must not count once the branch
+ * is gone). False on any failure, including a branch that was never pushed.
+ * Never throws. */
+export async function branchExistsOnOrigin(cwd: string, branch: string): Promise<boolean> {
+  if (!isPlainBranchName(branch) || !isGitRepo(cwd)) return false;
+  const fetched = await runGitStdout({
+    cwd,
+    args: ["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+    timeoutMs: FETCH_ORIGIN_TIMEOUT_MS,
+    capture: "stdout",
+  });
+  return fetched !== null;
 }
 
 /** Paths under `.github/workflows/` that `baseRef` changed since its

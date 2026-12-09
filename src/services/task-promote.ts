@@ -462,8 +462,10 @@ async function preparePromotion(
   // and before any token is resolved, so a held task never reaches the remote.
   let gate = await evaluateWorkflowGate(app, task, worktreeHostId);
   // Only a branch not yet on origin is rebased: GitHub's refusal is the
-  // new-branch check, and a rewrite of an existing PR head would also leave a
-  // caller's ComparedPush (the pre-rebase tip) out of step with what is pushed.
+  // new-branch check. The gate drops the delta for a branch it finds on origin
+  // (even one whose PR was never created); an open PR (`prNumber`) is the cheap
+  // first check here, and a rewrite of its head would also leave a caller's
+  // ComparedPush (the pre-rebase tip) out of step with what is pushed.
   if (gate.kind === "behind-workflows" && task.prNumber !== null) {
     gate = { kind: "clear" };
   } else if (gate.kind === "behind-workflows") {

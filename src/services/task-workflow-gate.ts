@@ -21,6 +21,7 @@ import {
   getDiffStats,
   getDefaultBaseRef,
   fetchOriginForGate,
+  branchExistsOnOrigin,
   getUpstreamWorkflowFiles,
 } from "./git-diff.js";
 import { workflowChangeStillMatches } from "./git-workflow-approval.js";
@@ -93,6 +94,7 @@ async function listWorkflowFiles(
   app: FastifyInstance,
   cwd: string,
   hostId: string,
+  branch: string | null,
 ): Promise<WorkflowListing | WorkflowFilesUnknown> {
   if (hostId === LOCAL_HOST_ID) {
     const fetched = await fetchOriginForGate(cwd);
@@ -107,8 +109,12 @@ async function listWorkflowFiles(
     if (!stats?.workflowFiles) return "host";
     // A failed fetch leaves today's behaviour: the cached ref is not trusted
     // to say the default branch changed workflows, so no rebase is proposed.
+    // GitHub's refusal is the new-branch check: a branch already on origin is
+    // never rebased, so its upstream delta is not looked at.
     const upstream =
-      fetched && stats.workflowFiles.length === 0
+      fetched &&
+      stats.workflowFiles.length === 0 &&
+      !(branch && (await branchExistsOnOrigin(cwd, branch)))
         ? await getUpstreamWorkflowFiles(cwd, base)
         : null;
     return {
@@ -120,6 +126,7 @@ async function listWorkflowFiles(
     const res = await getRemoteHostClient(app, hostId).git.diffStats(cwd, "AUTO", {
       fresh: true,
       fetch: true,
+      ...(branch ? { branch } : {}),
     });
     const { stats, baseResolved, strictHistory } = res;
     if (res.fetched === false) {
@@ -146,8 +153,11 @@ async function listWorkflowFiles(
       return baseResolved === false ? "no-base" : "host";
     }
     if (!stats?.workflowFiles) return "host";
+    // An agent that predates `branch` never answers `branchOnOrigin`: with a
+    // branch to check, only an explicit `false` lets its delta count.
     const upstream =
       res.fetched !== false &&
+      (!branch || res.branchOnOrigin === false) &&
       typeof res.baseRef === "string" &&
       Array.isArray(res.upstreamWorkflowFiles)
         ? {
@@ -213,7 +223,7 @@ export async function evaluateWorkflowGate(
   hostId: string,
 ): Promise<WorkflowGate> {
   if (!task.worktreePath) return { kind: "clear" };
-  const listing = await listWorkflowFiles(app, task.worktreePath, hostId);
+  const listing = await listWorkflowFiles(app, task.worktreePath, hostId, task.branchName);
   if (listing === "no-base") {
     return {
       kind: "unverified",
@@ -303,7 +313,7 @@ export async function approveWorkflowChange(
   const gate = await evaluateWorkflowGate(app, task, hostId);
   if (gate.kind === "unverified") return { ok: false, reason: "unreadable" };
   if (gate.kind === "clear" || gate.kind === "behind-workflows") {
-    // Nothing of the branch's own is held; a behind branch is rebased on push.
+    // Nothing of the branch's own is held; a behind branch is rebased before its first push.
     clearWorkflowHold(app, task);
     return { ok: false, reason: "nothing-held" };
   }
