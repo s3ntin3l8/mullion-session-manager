@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.3.76](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.75...v0.3.76) (2026-12-09)
+
+
+### Features
+
+* **devices:** enable physical iPhones in the device manager, kinds report and routes ([4f715c1](https://github.com/s3ntin3l8/mullion-session-manager/commit/4f715c149a2d7489874e3cb9cf9700e90859990e))
+* **devices:** physical iPhone driver actions (screenshot, tap, swipe, text, buttons, openurl, logs) ([0386c31](https://github.com/s3ntin3l8/mullion-session-manager/commit/0386c31c493931ce40a6fd9f22afb9746537b16d))
+* **devices:** syslog stream for a physical iPhone's logs action ([2d6c777](https://github.com/s3ntin3l8/mullion-session-manager/commit/2d6c77785b03aa48535eb1ea9afc69b33f99dcae))
+* **devices:** usbmuxd client and physical iPhone discovery ([e35f444](https://github.com/s3ntin3l8/mullion-session-manager/commit/e35f4441d2f59b1f1bb8da1faee86cbac88e103d))
+* **devices:** WebDriverAgent runner and forwarded HTTP client for a physical iPhone ([5e96be8](https://github.com/s3ntin3l8/mullion-session-manager/commit/5e96be8c8ea6bdb1cff50ae575345cca5d7358f2))
+* **hosts:** agents report the server's public URL as the dashboard link ([36a487f](https://github.com/s3ntin3l8/mullion-session-manager/commit/36a487f7fc452a66bbb1d21d65092e89dbb1a049))
+* **hosts:** configure the public dashboard URL and the agent pairing address in the UI ([f8ef83d](https://github.com/s3ntin3l8/mullion-session-manager/commit/f8ef83dcb641dbd0fde993f68364d7df0101394f))
+* **hosts:** expose and flag stale agent CLI versions on remote hosts ([df104e8](https://github.com/s3ntin3l8/mullion-session-manager/commit/df104e8c6099745ba367ad4efac7f32a1b35d03f))
+* **hosts:** recognise a re-paired machine by a stable fingerprint and offer to adopt its old host ([9bf603d](https://github.com/s3ntin3l8/mullion-session-manager/commit/9bf603df13ca6ab558fe82beadb62b6179db78ed))
+* **storage:** add the turbo cache as a pruneable build cache ([c6a461f](https://github.com/s3ntin3l8/mullion-session-manager/commit/c6a461f8c33dd19b59bfbfcc27cf7ec9039c796c))
+* **storage:** prune build output inside kept worktrees ([9f7f19e](https://github.com/s3ntin3l8/mullion-session-manager/commit/9f7f19e27c08b47d9e39b5e01a1d8f9eff0ce4c5))
+* **tasks:** a configurable quota headroom for the Runway claim gate ([02c0fbb](https://github.com/s3ntin3l8/mullion-session-manager/commit/02c0fbb7c65fe3cac3e304e28c0bd8bad4447e7a))
+* **tasks:** add a Not blocked view to the Task Master board filter ([6fdec47](https://github.com/s3ntin3l8/mullion-session-manager/commit/6fdec47b583764af72a7b004fbd5005839a4cb82))
+* **tasks:** push a finished auto-rebase for a worker that did not call mullion task push ([ed3d74f](https://github.com/s3ntin3l8/mullion-session-manager/commit/ed3d74fd3d13eed4acd3166cde85d8b3aae4db2d))
+* **tasks:** push the task branch when a remote task fails or is parked ([cc20cef](https://github.com/s3ntin3l8/mullion-session-manager/commit/cc20cef901e921eaa9be1c93ba5c0800e3b1a16a))
+
+
+### Bug Fixes
+
+* **github:** the GitHub API error body is empty when the response body read fails ([6c401d8](https://github.com/s3ntin3l8/mullion-session-manager/commit/6c401d83997c98f16bc5fc50ba9a3d20d5a19820))
+* **hosts:** a timed-out agent-CLI probe no longer makes placement refuse the host ([#3912](https://github.com/s3ntin3l8/mullion-session-manager/issues/3912)) ([f62971d](https://github.com/s3ntin3l8/mullion-session-manager/commit/f62971d8e1d71a29396960a372add709923beb52))
+* **hosts:** fail over to the next SSH agent bridge when the selected one's agent is dead ([60b8cfe](https://github.com/s3ntin3l8/mullion-session-manager/commit/60b8cfe46470e21a606f4d6d771d4613ccd78ff1))
+* **hosts:** heal a remote task whose Stop was lost instead of failing it at the budget ([7d9221d](https://github.com/s3ntin3l8/mullion-session-manager/commit/7d9221d33c8f68b6feb8b579bd383e9c38ff56f3))
+* **hosts:** recreate a missing install.json at agent startup ([cb3b954](https://github.com/s3ntin3l8/mullion-session-manager/commit/cb3b9540649f5e59f9d929dafa8d90c3d3dcc408))
+* **hosts:** repair an incomplete or stale install.json at startup ([99b0c19](https://github.com/s3ntin3l8/mullion-session-manager/commit/99b0c19253f4453009bce70bc8e1797b0a113fa6))
+* **hosts:** resolve agent CLIs in one login shell instead of 9–16 concurrent ones ([54acd31](https://github.com/s3ntin3l8/mullion-session-manager/commit/54acd31a48edbb8d011cb1cee52f8a694313c40b))
+* **macos:** Mullion Server.app built from Homebrew node cannot start (missing libnode) ([c0e4bba](https://github.com/s3ntin3l8/mullion-session-manager/commit/c0e4bba687ae8e3f83bc3774f2bb16642d21118c))
+* **macos:** rotate the launchd job's out/err logs so they cannot grow without bound ([e1e3d50](https://github.com/s3ntin3l8/mullion-session-manager/commit/e1e3d50168aa268d1c8a85fec53b0d979376ac23))
+* **projects:** a superseded duplicates check no longer clears the checking state early ([5987ff2](https://github.com/s3ntin3l8/mullion-session-manager/commit/5987ff27fac64b6a50b105fa2d42645c62624285))
+* **projects:** create the folder a name-generated path points at ([#3903](https://github.com/s3ntin3l8/mullion-session-manager/issues/3903)) ([5f1f942](https://github.com/s3ntin3l8/mullion-session-manager/commit/5f1f942d60c93aa06d39ebd667fd7a24fcf9f7bd))
+* **sessions:** an interactive session that survives a restart loses its hook token until reattached ([e37d5d5](https://github.com/s3ntin3l8/mullion-session-manager/commit/e37d5d5dddea2dec7dfb0243144715fc9cfff37e))
+* **sessions:** output a program prints before the first dtach attach is lost from scrollback ([cd92b3f](https://github.com/s3ntin3l8/mullion-session-manager/commit/cd92b3f3bb0e40961958def49b46d90cee14ea35))
+* **sessions:** Windows sessions lose the Windows PATH, so claude and node are not found ([84c05b6](https://github.com/s3ntin3l8/mullion-session-manager/commit/84c05b656e9dda6032793b706427832df374992b))
+* **tasks:** a rate-limit park during a Reject spell must resume with the human's feedback ([73df955](https://github.com/s3ntin3l8/mullion-session-manager/commit/73df955de31edbf30670511ed4c657b43ed99f80))
+* **tasks:** a task with no PR and a GitHub error no longer shows "Waiting for the review to start" ([d343d2e](https://github.com/s3ntin3l8/mullion-session-manager/commit/d343d2ef5029eb9928077d1a38fb4f868d8d706b))
+* **tasks:** adopt a relay-dispatched review for a task parked as review-inconclusive ([fa70f7f](https://github.com/s3ntin3l8/mullion-session-manager/commit/fa70f7f45aa225c3bcafe0639cdb0f5e297e0dae))
+* **tasks:** give a re-review its own Hermes dispatch window and hold on a GitHub rate limit ([0bc1cd7](https://github.com/s3ntin3l8/mullion-session-manager/commit/0bc1cd7d42576170f18beb0c87d46e614340bc78))
+* **tasks:** rebase a task branch before push when the default branch changed workflows ([3a72729](https://github.com/s3ntin3l8/mullion-session-manager/commit/3a72729e502ef144f7014ed8a136bc25c94c6959))
+* **terminal:** repaint reattached four-row terminals ([50b51e3](https://github.com/s3ntin3l8/mullion-session-manager/commit/50b51e3820811f766239751ccc6149587827cd6c))
+* **windows:** preserve PTY-host output before the first attach ([5ca854e](https://github.com/s3ntin3l8/mullion-session-manager/commit/5ca854ec0381a17977ccd71c6fea7ad3161f330e))
+
 ## [0.3.75](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.74...v0.3.75) (2026-12-05)
 
 
