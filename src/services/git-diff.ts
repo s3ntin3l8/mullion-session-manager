@@ -92,6 +92,53 @@ function parseWorkflowFiles(output: string): string[] {
   return output.split("\0").filter((p) => p.startsWith(WORKFLOW_DIR));
 }
 
+const FETCH_ORIGIN_TIMEOUT_MS = 60_000;
+
+/** Best-effort `git fetch origin` so the workflow gate compares against the
+ * remote's current default branch, not whatever the clone last saw. Resolves
+ * false on any failure (offline, no remote, timeout); callers keep gating on
+ * the cached ref. A clone with no `origin` has nothing to be stale against and
+ * reads as fetched. Never throws. */
+export async function fetchOriginForGate(cwd: string): Promise<boolean> {
+  if (!isGitRepo(cwd)) return true;
+  const fetched = await runGitStdout({
+    cwd,
+    args: ["fetch", "origin", "--quiet"],
+    timeoutMs: FETCH_ORIGIN_TIMEOUT_MS,
+    capture: "stdout",
+  });
+  if (fetched !== null) return true;
+  const originUrl = await runGitStdout({
+    cwd,
+    args: ["config", "--get", "remote.origin.url"],
+    timeoutMs: GIT_TIMEOUT_MS,
+    capture: "stdout",
+  });
+  return originUrl === null;
+}
+
+/** Paths under `.github/workflows/` that `baseRef` changed since its
+ * merge-base with HEAD (`git diff HEAD...<baseRef>`), or `null` when the diff
+ * could not be read. Non-empty means the branch is behind the default branch
+ * AND the default branch changed workflows since: GitHub reads such a push of
+ * a new branch as "this push changes workflows". Strict history, like the
+ * branch's own listing, since the merge-base decides the answer. */
+export async function getUpstreamWorkflowFiles(
+  cwd: string,
+  baseRef: string,
+): Promise<string[] | null> {
+  if (!isGitRepo(cwd)) return null;
+  const output = await runGitStdout({
+    cwd,
+    args: ["diff", `HEAD...${baseRef}`, "--name-only", "-z", "--no-renames", "--", WORKFLOW_DIR],
+    globalArgs: GIT_STRICT_HISTORY,
+    timeoutMs: GIT_TIMEOUT_MS,
+    capture: "stdout",
+    extraEnv: GIT_STRICT_HISTORY_ENV,
+  });
+  return output === null ? null : parseWorkflowFiles(output);
+}
+
 /** Resolve the default base ref for a git working tree: the remote's HEAD
  * branch (`origin/main`, `origin/master`, etc), or `null` when no remote
  * tracking refs exist yet (unfetched repo, no origin remote). Never throws.

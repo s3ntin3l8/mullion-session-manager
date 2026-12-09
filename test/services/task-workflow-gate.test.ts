@@ -108,6 +108,47 @@ describe("task-workflow-gate", () => {
       expect(await evaluateWorkflowGate(app, task, "local")).toEqual({ kind: "clear" });
     });
 
+    describe("behind a default branch that changed workflows", () => {
+      let upstream: string;
+      beforeEach(() => {
+        // A bare origin whose main is ahead of the worktree's: a workflow file landed.
+        const remote = fs.mkdtempSync(path.join(os.tmpdir(), "task-workflow-gate-remote-"));
+        git(remote, ["init", "--bare", "-b", "main"]);
+        git(worktree, ["remote", "add", "origin", remote]);
+        git(worktree, ["push", "origin", "main"]);
+        upstream = fs.mkdtempSync(path.join(os.tmpdir(), "task-workflow-gate-up-"));
+        git(upstream, ["clone", remote, "."]);
+        fs.mkdirSync(path.join(upstream, ".github", "workflows"), { recursive: true });
+        fs.writeFileSync(path.join(upstream, ".github", "workflows", "ci.yml"), "name: ci\n");
+        git(upstream, ["add", "-A"]);
+        git(upstream, ["commit", "-m", "ci", "--no-verify"]);
+        git(upstream, ["push", "origin", "main"]);
+      });
+
+      it("fetches the default branch and reports the delta instead of clear", async () => {
+        commitFile("src/x.ts", "x\n");
+        const gate = await evaluateWorkflowGate(app, insertTask(), "local");
+        expect(gate).toEqual({
+          kind: "behind-workflows",
+          base: "origin/main",
+          files: [".github/workflows/ci.yml"],
+        });
+      });
+
+      it("is not a hold: approving has nothing to approve", async () => {
+        commitFile("src/x.ts", "x\n");
+        const task = insertTask();
+        app.db
+          .update(tasks)
+          .set({ workflowChange: JSON.stringify({ sha: "a".repeat(40), files: ["x.yml"] }) })
+          .where(eq(tasks.id, task.id))
+          .run();
+        const res = await approveWorkflowChange(app, reload(task.id), "local", "a".repeat(40));
+        expect(res).toEqual({ ok: false, reason: "nothing-held" });
+        expect(reload(task.id).workflowChange).toBeNull();
+      });
+    });
+
     it("is clear for a task with no worktree", async () => {
       const task = { ...insertTask(), worktreePath: null };
       expect(await evaluateWorkflowGate(app, task, "local")).toEqual({ kind: "clear" });

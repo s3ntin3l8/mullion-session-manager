@@ -51,6 +51,9 @@ export interface GitClientDeps {
 const GIT_CLONE_REQUEST_TIMEOUT_MS = GIT_CLONE_TIMEOUT_MS + 60_000;
 /** git-status.ts's GIT_TIMEOUT_MS is 5s (one `git status`). */
 const GIT_STATUS_FRESH_REQUEST_TIMEOUT_MS = 10_000;
+// A `fetch=1` diff-stats read runs `git fetch origin` on the agent first
+// (60 s there), so it needs more room than an ordinary read.
+const GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS = 90_000;
 // Issue #1851 — the health check runs `git fsck --connectivity-only`; the
 // doctor's per-call budget is 30s, so 2x plus round-trip headroom.
 const GIT_HEALTH_REQUEST_TIMEOUT_MS = 75_000;
@@ -404,18 +407,27 @@ export function createGitClient({ request }: GitClientDeps) {
     diffStats(
       cwd: string,
       baseRef?: string,
-      opts: { fresh?: boolean } = {},
+      opts: { fresh?: boolean; fetch?: boolean } = {},
     ): Promise<{
       isRepo: boolean;
       stats: GitDiffStats | null;
       baseResolved?: boolean;
       strictHistory?: boolean;
+      /** Only with `opts.fetch`, from an agent that supports it: whether the
+       * agent's `git fetch origin` succeeded. Absent from an older agent. */
+      fetched?: boolean;
+      /** Only with `opts.fetch`: the base ref `AUTO` resolved to on the agent. */
+      baseRef?: string | null;
+      /** Only with `opts.fetch`, and only when the branch's own workflow
+       * listing is empty: workflow paths the base changed since the merge-base. */
+      upstreamWorkflowFiles?: string[];
     }> {
       return sharedGitRead(`diff\0${cwd}\0${baseRef ?? ""}`, opts.fresh === true, () => {
         let url = `/internal/git-diff${q(cwd)}`;
         if (baseRef) url += `&base=${encodeURIComponent(baseRef)}`;
         if (opts.fresh) url += "&fresh=1";
-        return request(url);
+        if (opts.fetch) url += "&fetch=1";
+        return request(url, undefined, opts.fetch ? GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS : undefined);
       });
     },
 

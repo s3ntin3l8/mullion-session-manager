@@ -1408,6 +1408,13 @@ export async function tasksRoute(app: FastifyInstance) {
           return reply.badGateway(outcome.detail ?? "Failed to create the pull request");
         case "remote-not-supported":
           return reply.code(501).send({ error: "remote-not-supported", message: outcome.detail });
+        case "rebase-needed":
+          return reply.code(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: outcome.detail,
+            code: "rebase-needed",
+          });
         case "workflow-approval-required":
           return reply.code(409).send({
             statusCode: 409,

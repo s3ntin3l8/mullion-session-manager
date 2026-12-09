@@ -161,4 +161,68 @@ describe("evaluateWorkflowGate on a remote host", () => {
     arrange();
     expect((await evaluateWorkflowGate({} as never, approvedTask, "remote-1")).kind).toBe("held");
   });
+
+  describe("the default branch's workflow changes", () => {
+    const strictEmpty = {
+      isRepo: true,
+      strictHistory: true,
+      stats: { workflowFiles: [] },
+      baseResolved: true,
+    };
+
+    it("asks the agent to fetch, and reports a behind branch whose base changed workflows", async () => {
+      mockResolveGitDiffStats.mockResolvedValue({
+        ...strictEmpty,
+        fetched: true,
+        baseRef: "origin/main",
+        upstreamWorkflowFiles: [".github/workflows/ci.yml"],
+      });
+      expect(
+        await evaluateWorkflowGate({ log: { warn: vi.fn() } } as never, task, "remote-1"),
+      ).toEqual({
+        kind: "behind-workflows",
+        base: "origin/main",
+        files: [".github/workflows/ci.yml"],
+      });
+      expect(mockResolveGitDiffStats).toHaveBeenCalledWith("/remote/wt", "AUTO", {
+        fresh: true,
+        fetch: true,
+      });
+    });
+
+    it("is clear when the base changed no workflow", async () => {
+      mockResolveGitDiffStats.mockResolvedValue({
+        ...strictEmpty,
+        fetched: true,
+        baseRef: "origin/main",
+        upstreamWorkflowFiles: [],
+      });
+      expect(await evaluateWorkflowGate({} as never, task, "remote-1")).toEqual({ kind: "clear" });
+    });
+
+    it("keeps today's behaviour against an agent that does not report the upstream side", async () => {
+      mockResolveGitDiffStats.mockResolvedValue(strictEmpty);
+      expect(await evaluateWorkflowGate({} as never, task, "remote-1")).toEqual({ kind: "clear" });
+    });
+
+    it("logs a failed fetch on the agent and still gates on the cached ref", async () => {
+      const warn = vi.fn();
+      mockResolveGitDiffStats.mockResolvedValue({ ...strictEmpty, fetched: false });
+      expect(await evaluateWorkflowGate({ log: { warn } } as never, task, "remote-1")).toEqual({
+        kind: "clear",
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("a branch's own workflow edit is still held, whatever the upstream side says", async () => {
+      mockResolveGitDiffStats.mockResolvedValue({
+        isRepo: true,
+        strictHistory: true,
+        stats: { workflowFiles: [".github/workflows/own.yml"] },
+        baseResolved: true,
+        baseRef: "origin/main",
+      });
+      expect((await evaluateWorkflowGate({} as never, task, "remote-1")).kind).toBe("held");
+    });
+  });
 });

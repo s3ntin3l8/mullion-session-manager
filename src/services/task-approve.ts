@@ -41,6 +41,7 @@ export type ApproveOutcome =
         | "pr-create-failed"
         | "remote-not-supported"
         | "workflow-approval-required"
+        | "rebase-needed"
         | "push-forbidden";
       detail?: string;
     }

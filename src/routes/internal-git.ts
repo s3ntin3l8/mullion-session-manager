@@ -8,6 +8,8 @@ import {
   getDiffStats,
   getDefaultBaseRef,
   getFileDiff,
+  fetchOriginForGate,
+  getUpstreamWorkflowFiles,
 } from "../services/git-diff.js";
 import { workflowChangeStillMatches } from "../services/git-workflow-approval.js";
 import {
@@ -163,17 +165,23 @@ export function registerGitRoutes(app: FastifyInstance): void {
   // has to run on *this* agent's own filesystem, and this route's own
   // transient git failures need to stay distinguishable from "host
   // unreachable" the same way).
-  app.get<{ Querystring: { cwd?: string; base?: string; fresh?: string } }>(
+  app.get<{ Querystring: { cwd?: string; base?: string; fresh?: string; fetch?: string } }>(
     "/internal/git-diff",
     INTERNAL_RATE_LIMIT,
     async (request, reply) => {
-      const { cwd, base, fresh } = request.query;
+      const { cwd, base, fresh, fetch } = request.query;
       if (!cwd) return reply.badRequest("cwd query param is required");
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       if (!isGitRepo(resolvedCwd)) {
         return { isRepo: false, stats: null };
       }
+      // The workflow gate (task-workflow-gate.ts) asks for `fetch=1` so the
+      // comparison is against the remote's current default branch. An older
+      // agent ignores it and answers without `fetched`, which the primary reads
+      // as "gate on the cached ref".
+      const wantsFetch = base === "AUTO" && fresh === "1" && fetch === "1";
+      const fetched = wantsFetch ? await fetchOriginForGate(resolvedCwd) : undefined;
       const autoBase =
         base === "AUTO" ? getDefaultBaseRef(resolvedCwd, { fresh: fresh === "1" }) : null;
       const effectiveBase = base === "AUTO" ? (autoBase ?? undefined) : base;
@@ -186,9 +194,23 @@ export function registerGitRoutes(app: FastifyInstance): void {
       // gate may trust its file list. Derived from the same condition as that
       // mode, never sent for a cached read; an older agent omits it.
       const strict = fresh === "1" ? { strictHistory: true as const } : {};
-      return base === "AUTO"
-        ? { isRepo: true, stats, baseResolved: autoBase !== null, ...strict }
-        : { isRepo: true, stats, ...strict };
+      if (base !== "AUTO") return { isRepo: true, stats, ...strict };
+      // A branch with no workflow edits of its own may still be refused by
+      // GitHub when it is behind a default branch that changed workflows;
+      // report that delta so the primary can rebase it. Only asked for (and
+      // only computed) with `fetch=1`, on a verified-empty own listing.
+      const upstream =
+        wantsFetch && autoBase !== null && stats?.workflowFiles?.length === 0
+          ? await getUpstreamWorkflowFiles(resolvedCwd, autoBase)
+          : null;
+      return {
+        isRepo: true,
+        stats,
+        baseResolved: autoBase !== null,
+        ...strict,
+        ...(wantsFetch ? { fetched, baseRef: autoBase } : {}),
+        ...(upstream !== null ? { upstreamWorkflowFiles: upstream } : {}),
+      };
     },
   );
 

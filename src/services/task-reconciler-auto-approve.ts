@@ -897,6 +897,15 @@ async function attemptAutoApprove(
         "task reconcile: auto-approve held — workflow change needs operator approval",
       );
       return;
+    case "rebase-needed":
+      // Waiting on a rebase (a human's, or the auto-rebase worker the push
+      // already handed off to), not failing: nothing was pushed. The
+      // ordinary backoff retry picks the push up once the branch is rebased.
+      app.log.info(
+        { taskId: task.id, detail: outcome.detail },
+        "task reconcile: auto-approve held — the branch needs a rebase onto the default branch's workflow changes",
+      );
+      return;
     case "push-forbidden":
       // Permanent until the operator fixes the App installation (the task
       // already carries the actionable githubSyncError): warn, and go

@@ -353,6 +353,59 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     await app.close();
   });
 
+  it("base=AUTO&fetch=1 fetches origin and reports the workflow files the base changed since the merge-base", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-diff-fetch-root-"));
+    const run = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() }).toString().trim();
+    const remote = path.join(repoRoot, "remote.git");
+    const seed = path.join(repoRoot, "seed");
+    const cwd = path.join(repoRoot, "real-repo");
+    fs.mkdirSync(remote);
+    run(remote, "init", "--bare", "-b", "main");
+    fs.mkdirSync(seed);
+    run(seed, "init", "-b", "main");
+    fs.writeFileSync(path.join(seed, "a.txt"), "one\n");
+    run(seed, "add", "-A");
+    run(seed, "commit", "-m", "initial", "--no-verify");
+    run(seed, "remote", "add", "origin", remote);
+    run(seed, "push", "origin", "main");
+    run(repoRoot, "clone", remote, cwd);
+    // Main moves on after the worktree's clone: a workflow edit lands.
+    fs.mkdirSync(path.join(seed, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(path.join(seed, ".github", "workflows", "ci.yml"), "name: ci\n");
+    run(seed, "add", "-A");
+    run(seed, "commit", "-m", "ci", "--no-verify");
+    run(seed, "push", "origin", "main");
+
+    const previousRoots = process.env.PROJECTS_ROOTS;
+    process.env.PROJECTS_ROOTS = repoRoot;
+    const app = await buildApp();
+    const get = (qs: string) =>
+      app.inject({
+        method: "GET",
+        url: `/internal/git-diff?cwd=${encodeURIComponent(cwd)}${qs}`,
+        headers: agentAuth(app),
+      });
+
+    // Without `fetch` the agent answers as it always did: nothing about upstream.
+    const plain = (await get("&base=AUTO&fresh=1")).json();
+    expect(plain).not.toHaveProperty("fetched");
+    expect(plain).not.toHaveProperty("upstreamWorkflowFiles");
+    const fetched = (await get("&base=AUTO&fresh=1&fetch=1")).json();
+    expect(fetched).toMatchObject({
+      fetched: true,
+      baseRef: "origin/main",
+      upstreamWorkflowFiles: [".github/workflows/ci.yml"],
+    });
+    // `fetch` needs a fresh AUTO read; anything else ignores it.
+    expect((await get("&base=AUTO&fetch=1")).json()).not.toHaveProperty("fetched");
+
+    process.env.PROJECTS_ROOTS = previousRoots;
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    await app.close();
+  });
+
   it("git-workflow-covers answers whether an approval still covers a later head (#3717)", async () => {
     const { execFileSync } = await import("node:child_process");
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-covers-root-"));

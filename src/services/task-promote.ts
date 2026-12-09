@@ -84,6 +84,8 @@ import {
   collectDeclaredDecisions,
   renderWorkerDecisionsSection,
 } from "./task-decisions.js";
+import { resolveBackend } from "./session-backend.js";
+import { attemptAutoRebase } from "./task-auto-rebase.js";
 import {
   evaluateWorkflowGate,
   recordWorkflowHold,
@@ -111,6 +113,11 @@ export type PromoteOutcome =
         // The branch edits `.github/workflows/` and the operator has not
         // approved its current head (task-workflow-gate.ts). Nothing was pushed.
         | "workflow-approval-required"
+        // The default branch changed `.github/workflows/` since this branch
+        // diverged and the mechanical rebase onto it conflicted (or could not
+        // run): GitHub would refuse the push, so nothing was pushed. Not an
+        // approval hold and not a push failure; the branch needs a rebase.
+        | "rebase-needed"
         // GitHub answered the push with a 403 (`Permission to o/r denied to
         // <app>[bot]`): the App installation lacks access or Contents: write.
         // Permanent until the operator changes the installation, so callers
@@ -168,6 +175,65 @@ function holdWorkflowChange(
   }
   const detail = `This branch changes ${change.files.join(", ")} — approve the workflow change to push it`;
   return { ok: false, reason: "workflow-approval-required", detail };
+}
+
+/** Prefix of the sync error a rebase-needed outcome records. */
+export const REBASE_NEEDED_PREFIX = "Rebase needed: default branch changed workflows";
+
+/**
+ * A behind branch whose default branch changed `.github/workflows/` since the
+ * merge-base (task-workflow-gate.ts's `behind-workflows`): GitHub would refuse
+ * its first push as a workflow change it never made. Rebases it mechanically
+ * onto the default branch on the host that owns the worktree and re-reads the
+ * gate; the push then delivers the rewritten branch (a `mullion/task-*` push is
+ * force-with-lease). A rebase that cannot complete (a conflict, a stopped
+ * operation) is `rebase-needed`: nothing is pushed, and where the project
+ * auto-approves, the agent-driven auto-rebase takes over.
+ */
+async function rebaseBehindWorkflows(
+  app: FastifyInstance,
+  task: TaskRow,
+  project: ProjectRow,
+  hostId: string,
+  behind: Extract<WorkflowGate, { kind: "behind-workflows" }>,
+): Promise<{ ok: true; gate: WorkflowGate } | { ok: false; outcome: PromoteFailure }> {
+  const needed = (why: string): { ok: false; outcome: PromoteFailure } => {
+    const detail = `${REBASE_NEEDED_PREFIX} (${behind.files.join(", ")}) — ${why}`;
+    recordGithubSyncError(app, task.id, detail);
+    return { ok: false, outcome: { ok: false, reason: "rebase-needed", detail } };
+  };
+  let result;
+  try {
+    result = await resolveBackend(app, hostId).rebaseBranch(task.worktreePath!, behind.base);
+  } catch (err) {
+    // The host could not be reached: a retryable push failure, not a verdict
+    // on the branch.
+    const detail = `Could not rebase the task's branch on its host: ${err instanceof Error ? err.message : String(err)}`;
+    recordGithubSyncError(app, task.id, detail);
+    return { ok: false, outcome: { ok: false, reason: "push-failed", detail } };
+  }
+  if (!result.ok) {
+    const why =
+      result.reason === "conflicts"
+        ? `rebasing onto ${behind.base} conflicts${result.conflicts?.length ? ` in ${result.conflicts.slice(0, 5).join(", ")}` : ""}`
+        : `the rebase onto ${behind.base} could not run (${result.reason})`;
+    if (project.autoApprove) {
+      try {
+        await attemptAutoRebase(app, task, project, behind.base.replace(/^origin\//, ""));
+      } catch (err) {
+        app.log.warn({ err, taskId: task.id }, "task promote: auto-rebase hand-off failed");
+      }
+    }
+    return needed(why);
+  }
+  app.log.info(
+    { taskId: task.id, onto: behind.base, files: behind.files },
+    "task promote: rebased a branch behind the default branch's workflow changes",
+  );
+  const again = await evaluateWorkflowGate(app, task, hostId);
+  if (again.kind === "behind-workflows")
+    return needed(`still behind ${behind.base} after the rebase`);
+  return { ok: true, gate: again };
 }
 
 /** The failure a non-pushable gate result maps to, or null when the push may
@@ -392,7 +458,12 @@ async function preparePromotion(
   // than pushed under the ordinary token — see task-workflow-gate.ts. Checked
   // after the dirty-tree gate (a half-committed tree has no meaningful head)
   // and before any token is resolved, so a held task never reaches the remote.
-  const gate = await evaluateWorkflowGate(app, task, worktreeHostId);
+  let gate = await evaluateWorkflowGate(app, task, worktreeHostId);
+  if (gate.kind === "behind-workflows") {
+    const rebased = await rebaseBehindWorkflows(app, task, project, worktreeHostId, gate);
+    if (!rebased.ok) return { ok: false, outcome: rebased.outcome };
+    gate = rebased.gate;
+  }
   const blocked = workflowGateBlock(app, task, gate);
   if (blocked) return { ok: false, outcome: blocked };
   let pushToken: string | undefined;
