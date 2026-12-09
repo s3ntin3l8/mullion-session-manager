@@ -387,7 +387,10 @@ never enables another. Everything is rebuilt by the next build or install.
 
 The `.turbo` type overlaps the project-local `turbo` cache source for `.wt/`
 worktrees (both resolve `.turbo/cache` there): the same bytes show in both
-lists, and whichever opt-in runs second finds nothing left to remove.
+lists and are reclaimed once, but the second opt-in to run only reclaims what the
+first left: after `worktree-turbo` the age-based `turbo` cache source finds
+nothing, while after the `turbo` cache prune `worktree-turbo` still removes the
+`.turbo` directory with whatever entries (fresh ones included) remain.
 
 **Which worktrees.** Only the linked worktrees `git worktree list` reports
 under a local project's `.mullion-worktrees/` or `.wt/` (real paths, so a

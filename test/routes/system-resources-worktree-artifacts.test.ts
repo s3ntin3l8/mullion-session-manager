@@ -253,8 +253,15 @@ describe("worktree build output cleanup", () => {
     sized.hook = () => fs.writeFileSync(stamp, "x");
     const result = await pruneWorktreeArtifacts(["src-tauri-target"], {
       projects: [{ id: 1, name: "repo", cwd: repo }],
+      // The grace walk must trip before the cheap in-use ask, so that no slow walk
+      // sits between the ask and the removal.
+      inUse: () => {
+        if (fs.existsSync(stamp)) throw new Error("in-use ask came after the grace walk");
+        return false;
+      },
     });
     sized.hook = undefined;
+    expect(result.error).toBeUndefined();
     expect(fs.existsSync(stamp)).toBe(true);
     expect(result.reclaimedBytes).toBe(0);
     expect(exists(wt, "src-tauri", "target")).toBe(true);
