@@ -4,6 +4,7 @@ import {
   NUDGE_REPAINT_GRACE_MS,
   type RedrawNudgeHost,
 } from "../../src/services/redraw-nudge.js";
+import { MAX_TERMINAL_COLS, MIN_TERMINAL_COLS } from "../../src/services/terminal-size.js";
 
 // This module owns only the generic dip/restore/grace-reset timing and
 // cancellation mechanics of the redraw-nudge state machine (Milestone 1's
@@ -236,5 +237,150 @@ describe("RedrawNudge", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("at the row floor (#3846): width dip", () => {
+    // Like Node's tty: a resize event fires only when the size changes.
+    function makeTtyHost(initial: { cols: number; rows: number }) {
+      const size = { ...initial };
+      const pty = { ...initial };
+      const calls: Array<[number, number]> = [];
+      const events: Array<[number, number]> = [];
+      const host: RedrawNudgeHost = {
+        resize(cols, rows) {
+          calls.push([cols, rows]);
+          if (pty.cols !== cols || pty.rows !== rows) {
+            pty.cols = cols;
+            pty.rows = rows;
+            events.push([cols, rows]);
+          }
+        },
+        getSize: () => ({ ...size }),
+      };
+      return { host, size, calls, events };
+    }
+
+    async function withTimers(fn: () => Promise<void>) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await fn();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    it("40x4 dips to 48x4 and restores, producing two resize events", () =>
+      withTimers(async () => {
+        const { host, calls, events } = makeTtyHost({ cols: 40, rows: 4 });
+        new RedrawNudge(host).trigger();
+        await vi.advanceTimersByTimeAsync(300);
+        expect(calls).toEqual([[48, 4]]);
+        await vi.advanceTimersByTimeAsync(400);
+        expect(calls).toEqual([
+          [48, 4],
+          [40, 4],
+        ]);
+        expect(events).toEqual([
+          [48, 4],
+          [40, 4],
+        ]);
+      }));
+
+    it("80x4 dips to 88x4", () =>
+      withTimers(async () => {
+        const { host, calls } = makeTtyHost({ cols: 80, rows: 4 });
+        new RedrawNudge(host).trigger();
+        await vi.advanceTimersByTimeAsync(300);
+        expect(calls).toEqual([[88, 4]]);
+      }));
+
+    it("clamps to the maximum width and dips narrower instead, never below the minimum", () =>
+      withTimers(async () => {
+        const wide = makeTtyHost({ cols: MAX_TERMINAL_COLS - 3, rows: 4 });
+        new RedrawNudge(wide.host).trigger();
+        await vi.advanceTimersByTimeAsync(300);
+        expect(wide.calls).toEqual([[MAX_TERMINAL_COLS, 4]]);
+
+        const max = makeTtyHost({ cols: MAX_TERMINAL_COLS, rows: 4 });
+        new RedrawNudge(max.host).trigger();
+        await vi.advanceTimersByTimeAsync(300);
+        expect(max.calls).toEqual([[MAX_TERMINAL_COLS - 8, 4]]);
+
+        const min = makeTtyHost({ cols: MIN_TERMINAL_COLS, rows: 4 });
+        new RedrawNudge(min.host).trigger();
+        await vi.advanceTimersByTimeAsync(300);
+        expect(min.calls[0][0]).toBeGreaterThanOrEqual(MIN_TERMINAL_COLS);
+        expect(min.calls[0][0]).not.toBe(MIN_TERMINAL_COLS);
+      }));
+
+    it("40x5 keeps the row dip", () =>
+      withTimers(async () => {
+        const { host, calls, events } = makeTtyHost({ cols: 40, rows: 5 });
+        new RedrawNudge(host).trigger();
+        await vi.advanceTimersByTimeAsync(300 + 400);
+        expect(calls).toEqual([
+          [40, 4],
+          [40, 5],
+        ]);
+        expect(events).toHaveLength(2);
+      }));
+
+    it("a real resize mid-cycle is respected by the restore", () =>
+      withTimers(async () => {
+        const { host, size, calls } = makeTtyHost({ cols: 40, rows: 4 });
+        new RedrawNudge(host).trigger();
+        await vi.advanceTimersByTimeAsync(300);
+        size.cols = 100;
+        size.rows = 4;
+        await vi.advanceTimersByTimeAsync(400);
+        expect(calls).toEqual([
+          [48, 4],
+          [100, 4],
+        ]);
+      }));
+
+    it("a second trigger() before the dip supersedes the first: one dip, one restore", () =>
+      withTimers(async () => {
+        const { host, calls } = makeTtyHost({ cols: 40, rows: 4 });
+        const nudge = new RedrawNudge(host);
+        nudge.trigger();
+        await vi.advanceTimersByTimeAsync(100);
+        nudge.trigger();
+        await vi.advanceTimersByTimeAsync(300 + 400 + 1000);
+        expect(calls).toEqual([
+          [48, 4],
+          [40, 4],
+        ]);
+      }));
+
+    it("with suppressCapture the policy runs store -> drop -> dedupe -> store", () =>
+      withTimers(async () => {
+        const { host } = makeTtyHost({ cols: 40, rows: 4 });
+        const nudge = new RedrawNudge(host);
+        const ring = { contains: () => false };
+        nudge.trigger(true);
+        expect(nudge.capturePolicy).toBe("store");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(nudge.capturePolicy).toBe("drop");
+        expect(nudge.shouldCapture(Buffer.from("width-dip repaint"), ring)).toBe(false);
+        await vi.advanceTimersByTimeAsync(400);
+        expect(nudge.capturePolicy).toBe("dedupe");
+        await vi.advanceTimersByTimeAsync(NUDGE_REPAINT_GRACE_MS);
+        expect(nudge.capturePolicy).toBe("store");
+        expect(nudge.suppressingOutput).toBe(false);
+      }));
+
+    it("cancel() leaves no timer or suppression behind", () =>
+      withTimers(async () => {
+        const { host, calls } = makeTtyHost({ cols: 40, rows: 4 });
+        const nudge = new RedrawNudge(host);
+        nudge.trigger(true);
+        await vi.advanceTimersByTimeAsync(300);
+        nudge.cancel();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(calls).toEqual([[48, 4]]);
+        expect(nudge.suppressingOutput).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+      }));
   });
 });

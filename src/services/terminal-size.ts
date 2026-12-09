@@ -28,10 +28,10 @@ export const MIN_TERMINAL_COLS = 40;
 
 // Rows are not load-bearing at the column floor. The #676 rows-only sweep
 // at 80 columns stayed safe down to 4 rows, and RedrawNudge already uses 4
-// as a transient PTY height. At a steady 4 rows, its dip leaves the size
-// unchanged and cannot trigger a repaint (#3846). A 4-row floor lets a
-// landscape phone pane fit its prompt at the configured font size with the
-// keyboard open.
+// as a transient PTY height. At a steady 4 rows a row dip leaves the size
+// unchanged and cannot trigger a repaint, so RedrawNudge dips by width
+// there instead (#3846). A 4-row floor lets a landscape phone pane fit its
+// prompt at the configured font size with the keyboard open.
 export const MIN_TERMINAL_ROWS = 4;
 
 // MAX_TERMINAL_COLS/ROWS now physically live in src/shared/constants.ts —

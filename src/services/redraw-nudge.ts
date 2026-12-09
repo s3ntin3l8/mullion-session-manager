@@ -17,6 +17,10 @@
 // size actually changed — so a real resize from the client still lands
 // correctly on top of it.
 //
+// At the row floor (MIN_TERMINAL_ROWS) a row dip cannot change the size, so
+// nothing would repaint (#3846). There the dip is by WIDTH instead: cols + 8,
+// or cols - 8 when already at the column maximum, rows unchanged.
+//
 // This module owns the generic dip/restore/grace-reset timing and
 // cancellation mechanics; it does NOT own pty process control (resizing
 // requires the dtach attach-client handle, which only Session has) or the
@@ -29,7 +33,7 @@
 // `getSize()` — rather than this class reaching into Session's ptyProcess/
 // cols/rows fields directly. `getSize()` is read fresh at each stage
 // (trigger-time for the dip-row math, live at dip/restore time for cols and
-// at restore time for rows) rather than captured once — Session.resize()'s
+// rows) rather than captured once — Session.resize()'s
 // own comment documents why a real resize landing mid-cycle must still be
 // respected by the eventual restore.
 //
@@ -38,12 +42,17 @@
 // Session's own single-threaded call sites — no concurrent access to guard
 // against.
 
+import { MAX_TERMINAL_COLS, MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS } from "./terminal-size.js";
+
 // How long after the final resize to keep suppressing the synthesized
 // repaint (see `suppressingOutput`'s docstring below). The repaint a resize
 // provokes arrives asynchronously — SIGWINCH, then whatever the TUI takes to
 // re-render — not synchronously with the resize() call, so the window has to
 // extend past it rather than closing the instant the last resize() returns.
 export const NUDGE_REPAINT_GRACE_MS = 500;
+
+// How far the width dip moves the columns at the row floor (#3846).
+const WIDTH_DIP_COLS = 8;
 
 /**
  * What Session's onData should do with a chunk of output, for scrollback
@@ -141,7 +150,10 @@ export class RedrawNudge {
   /**
    * Force a real repaint by dipping to roughly half the current rows, then
    * restoring — see this file's header comment for why a plain `-r winch`
-   * redraw request isn't enough on its own.
+   * redraw request isn't enough on its own. At the row floor
+   * (`rows <= MIN_TERMINAL_ROWS`) a row dip would be a no-op, so the dip is
+   * by width instead (cols + 8, or cols - 8 at the column maximum) and rows
+   * stay unchanged (#3846).
    *
    * @param suppressCapture Skip buffering the repaint this nudge provokes
    * into scrollback, and don't let it clear attention either (see
@@ -168,8 +180,9 @@ export class RedrawNudge {
       this.policy = "store";
     }
     const { rows } = this.host.getSize();
+    const widthDip = rows <= MIN_TERMINAL_ROWS;
     const dipRows = Math.max(4, Math.floor(rows / 2));
-    this.timer = setTimeout(() => this.dip(dipRows, suppressCapture), 300);
+    this.timer = setTimeout(() => this.dip(dipRows, widthDip, suppressCapture), 300);
   }
 
   // The dip/restore/grace-reset stages below are split into named methods
@@ -180,9 +193,17 @@ export class RedrawNudge {
   // single handle (rather than a list of timers) enough to track and cancel
   // the whole in-flight cycle from cancel().
 
-  private dip(dipRows: number, suppressCapture: boolean): void {
-    const { cols } = this.host.getSize();
-    this.host.resize(cols, dipRows);
+  private dip(dipRows: number, widthDip: boolean, suppressCapture: boolean): void {
+    const { cols, rows } = this.host.getSize();
+    if (widthDip) {
+      // Rows stay as they are; the temporary width is always inside
+      // [MIN_TERMINAL_COLS, MAX_TERMINAL_COLS] and differs from `cols`.
+      const wider = Math.min(cols + WIDTH_DIP_COLS, MAX_TERMINAL_COLS);
+      const dipCols = wider !== cols ? wider : Math.max(MIN_TERMINAL_COLS, cols - WIDTH_DIP_COLS);
+      this.host.resize(dipCols, rows);
+    } else {
+      this.host.resize(cols, dipRows);
+    }
     if (suppressCapture) this.policy = "drop";
     this.timer = setTimeout(() => this.restore(suppressCapture), 400);
   }
