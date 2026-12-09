@@ -16,10 +16,12 @@
 #     Contents/Info.plist          CFBundleName "Mullion Server", com.mullion.server,
 #                                  MullionNodeSource (the source path + SHA-256)
 #                                  and MullionNodeLibraries (the SHA-256 of each
-#                                  copied dylib, by its path from the node's dir)
+#                                  SOURCE dylib that was copied, not of the
+#                                  signed copy, by its path from the node's dir)
 #     Contents/MacOS/mullion-node  a copy of the resolved node binary
 #     Contents/lib/...             a copy of each dylib the node links relative
-#                                  to itself (Homebrew's libnode.N.dylib)
+#                                  to itself (Homebrew's libnode.N.dylib); under
+#                                  Contents/MacOS/ when its rpath leads there
 #
 # Only the node's own direct dependencies are looked at. One named
 # @rpath/@loader_path/@executable_path is copied to where the bundled node
@@ -611,6 +613,9 @@ cmd_build() {
         mkdir -p "$(dirname "$app/Contents/$dest")" || die "cannot create $app/Contents/$dest"
         cp "$(dirname "$src")/$from" "$app/Contents/$dest" || die "cannot copy $from"
         chmod 755 "$app/Contents/$dest" # Homebrew's are read-only; signing writes.
+        # Hashed BEFORE signing, which rewrites the copy: this must be the
+        # source dylib's hash, which is what libs_changed compares it with.
+        # Hashed after, every build would rebuild and drop the grant.
         lib_sha="$(sha256_file "$app/Contents/$dest")" || die "cannot hash $from"
         libs="$libs
     <string>$lib_sha $(xml_escape "$from")</string>"

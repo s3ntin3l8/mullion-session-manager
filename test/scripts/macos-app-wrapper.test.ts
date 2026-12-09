@@ -311,13 +311,25 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
       await run(["build", "--home", home]);
       const again = await run(["build", "--json", "--home", home]);
       expect(JSON.parse(again.stdout)).toMatchObject({ rebuilt: false });
+      // Verified (read-only), never re-signed: a new signature drops the grant.
+      // The first build logged three calls (dylib, bundle, deep verify).
+      expect(readCodesignLog(binDir).slice(3)).toEqual([
+        `--verify --strict ${path.join(home, WRAPPER_DIR)}`,
+      ]);
       expect(await check()).toMatchObject({ stale: false });
 
       fs.rmSync(dylib);
       fs.writeFileSync(dylib, "libnode two\n");
       expect(await check()).toMatchObject({ stale: true });
+      const logged = readCodesignLog(binDir).length;
       const rebuilt = await run(["build", "--json", "--home", home]);
       expect(JSON.parse(rebuilt.stdout)).toMatchObject({ rebuilt: true });
+      // Nested code is re-signed before the bundle that seals it.
+      expect(readCodesignLog(binDir).slice(logged)).toEqual([
+        expect.stringMatching(/^--force --sign - .*\/Contents\/lib\/libnode\.147\.dylib$/),
+        expect.stringMatching(/^--force --sign - .*\/Mullion Server\.app$/),
+        expect.stringMatching(/^--verify --deep --strict /),
+      ]);
       expect(rebuilt.stderr).toContain("must be granted again");
       expect(sha256File(bundled("lib", "libnode.147.dylib"))).toBe(sha256File(dylib));
       expect(await check()).toMatchObject({ stale: false });
