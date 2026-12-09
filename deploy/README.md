@@ -930,6 +930,12 @@ small wrapper app around a **private copy** of node and runs that
   update leaves it, and its grant, alone. The job's `MULLION_NODE_BIN` points
   at `Mullion Server.app/Contents/MacOS/mullion-node`; its `PATH` still holds
   the real node's directory, so sessions find your `node` and `npm` as before.
+- **Libraries:** a node that links dylibs relative to itself (Homebrew's
+  `@rpath/libnode.N.dylib`) gets a copy of each inside the bundle
+  (`Contents/lib`), where the node's own rpath leads. Libraries named by an
+  absolute path (`/opt/homebrew/…`, `/usr/local/…`) stay where they are. This
+  needs `otool` (and, for an rpath that would leave the bundle,
+  `install_name_tool`) from the Command Line Tools.
 - **Signing:** ad hoc (`codesign --sign -`), identifier `com.mullion.server`.
   There is no Developer ID signature, so a grant is tied to this exact copy of
   node.
@@ -941,8 +947,8 @@ small wrapper app around a **private copy** of node and runs that
 - **What the grant reaches:** every session Mullion spawns inherits it. That is
   how macOS attributes permissions, not something Mullion can narrow; grant it
   only if your sessions need it.
-- **After a node upgrade:** the wrapper keeps running the node it copied until
-  it is refreshed. Refresh it with `mullion-host wrapper refresh` (the
+- **After a node upgrade:** the wrapper keeps running the node (and libraries)
+  it copied until it is refreshed. Refresh it with `mullion-host wrapper refresh` (the
   wrapper `build`, then `launchctl kickstart -k gui/$(id -u)/com.mullion.<role>`;
   see "Machine-level commands (`mullion-host`)") — or simply re-run
   the installer, which does the same. A refreshed wrapper is a new binary, so
@@ -951,18 +957,19 @@ small wrapper app around a **private copy** of node and runs that
   stale (`npm ci` would build the new release's native modules for a different
   node than the one the job runs), or missing, or no longer passes
   `codesign --verify` (the restart would leave no running server), and says so.
-  A re-install with an unchanged node leaves an intact wrapper untouched, and
+  A re-install with an unchanged node and libraries leaves an intact wrapper untouched, and
   the grant with it; a damaged one is rebuilt by the same `build`.
 - **Checking it:** `scripts/macos-app-wrapper.sh check` (the tray reads the
   same object from `mullion-host status --json`'s `macosAppWrapper`) reports whether the bundle exists, its
-  signature verifies, the job runs it, and whether node changed since it was
-  built. `install.json` records the install's choice under `macosAppWrapper`
+  signature verifies, the job runs it, and whether node or a copied library
+  changed since it was built. `install.json` records the install's choice under `macosAppWrapper`
   (`state`: `active`, `opt-out` or `fallback`).
 - **Fallback:** when the wrapper cannot be built or signed, the installer warns
   and the job runs node directly, as before; a host is never left without a
-  running server. A node that links a non-system library (Homebrew's,
-  typically) is refused the same way: the job keeps the user's node and
-  `install.json` records why. Re-running the installer tries again.
+  running server. A node whose bundled copy does not start, or that links a
+  library which cannot be found or placed inside the bundle, is refused the same
+  way: the job keeps the user's node and `install.json` records why. Re-running
+  the installer tries again.
 - **Opting out:** `MULLION_MACOS_APP_WRAPPER=0 ./deploy/install.sh …` keeps the
   job on node directly (and any permission is then granted to that node).
 

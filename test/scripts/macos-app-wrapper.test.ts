@@ -20,6 +20,7 @@ import {
   readCodesignLog,
   sha256File,
   writeCodesignShim,
+  writeInstallNameToolShim,
   writeOtoolShim,
 } from "../helpers/macos-app-wrapper-shims.js";
 import { pinnedPath } from "../helpers/pinned-path.js";
@@ -116,7 +117,7 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
         expect.stringMatching(
           /^--force --sign - .*\.mullion-server-app\.\w+\/Mullion Server\.app$/,
         ),
-        expect.stringMatching(/^--verify --strict /),
+        expect.stringMatching(/^--verify --deep --strict /),
       ]);
       expect(JSON.parse(stdout)).toEqual({
         path: path.join(home, WRAPPER_DIR),
@@ -216,8 +217,8 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
     const stagingDirs = () =>
       fs.readdirSync(home).filter((name) => name.startsWith(".mullion-server-app."));
 
-    it("refuses a node that links a Homebrew dylib, before copying or signing anything", async () => {
-      writeOtoolShim(binDir, ["@rpath/libfoo.dylib", "/usr/lib/libSystem.B.dylib"]);
+    it("refuses a node whose dylib is missing, before copying or signing anything", async () => {
+      writeOtoolShim(binDir, ["@rpath/libfoo.dylib"], ["@loader_path/../lib"]);
       const err = await run(["build", "--json", "--home", home]).catch((e) => e);
       expect(err).toMatchObject({ code: 3 });
       expect(err.stderr).toContain("@rpath/libfoo.dylib");
@@ -276,6 +277,96 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
       expect(stderr).toContain("has been rebuilt");
       expect(fs.readFileSync(exe, "utf8")).not.toContain("dyld");
     });
+  });
+
+  describe("build with a node that links dylibs beside itself (Homebrew)", () => {
+    const DEP = "@rpath/libnode.147.dylib";
+    let dylib: string;
+    const bundled = (...parts: string[]) => path.join(home, WRAPPER_DIR, "Contents", ...parts);
+
+    beforeEach(() => {
+      dylib = path.join(tmp, "lib", "libnode.147.dylib");
+      fs.mkdirSync(path.dirname(dylib));
+      fs.writeFileSync(dylib, "libnode one\n", { mode: 0o444 });
+      writeOtoolShim(
+        binDir,
+        [DEP, "/opt/homebrew/opt/llhttp/lib/libllhttp.dylib", "/usr/lib/libz.1.dylib"],
+        ["@loader_path/../lib"],
+      );
+    });
+
+    it("copies the dylib to where the rpath leads and signs it before the bundle", async () => {
+      const { stdout } = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(stdout)).toMatchObject({ state: "active", rebuilt: true });
+      expect(sha256File(bundled("lib", "libnode.147.dylib"))).toBe(sha256File(dylib));
+      expect(fs.readdirSync(bundled("lib"))).toEqual(["libnode.147.dylib"]);
+      expect(readCodesignLog(binDir)).toEqual([
+        expect.stringMatching(/^--force --sign - .*\/Contents\/lib\/libnode\.147\.dylib$/),
+        expect.stringMatching(/^--force --sign - .*\/Mullion Server\.app$/),
+        expect.stringMatching(/^--verify --deep --strict /),
+      ]);
+    });
+
+    it("keeps an unchanged bundle, and rebuilds it once only the dylib changes", async () => {
+      await run(["build", "--home", home]);
+      const again = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(again.stdout)).toMatchObject({ rebuilt: false });
+      expect(await check()).toMatchObject({ stale: false });
+
+      fs.rmSync(dylib);
+      fs.writeFileSync(dylib, "libnode two\n");
+      expect(await check()).toMatchObject({ stale: true });
+      const rebuilt = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(rebuilt.stdout)).toMatchObject({ rebuilt: true });
+      expect(rebuilt.stderr).toContain("must be granted again");
+      expect(sha256File(bundled("lib", "libnode.147.dylib"))).toBe(sha256File(dylib));
+      expect(await check()).toMatchObject({ stale: false });
+    });
+
+    it("falls back, leaving nothing behind, when the bundle still does not start", async () => {
+      fs.writeFileSync(cellarNode, brokenWhenBundledNode("26.1.0"));
+      writeJobPlist(cellarNode);
+      const plist = path.join(fakeHome, "Library", "LaunchAgents", "com.mullion.primary.plist");
+      const before = fs.readFileSync(plist, "utf8");
+      const err = await run(["build", "--json", "--home", home]).catch((e) => e);
+      expect(err).toMatchObject({ code: 3 });
+      expect(JSON.parse(err.stdout)).toMatchObject({ state: "fallback" });
+      expect(fs.readdirSync(home)).toEqual([]);
+      expect(fs.readFileSync(plist, "utf8")).toBe(before);
+    });
+
+    // A node one level further down, so that "../.." from it is still in tmp.
+    function nestedNode(): string {
+      const nested = path.join(tmp, "Cellar", "bin", "node");
+      fs.mkdirSync(path.dirname(nested));
+      fs.copyFileSync(cellarNode, nested);
+      return nested;
+    }
+
+    it("adds an rpath when the node's own one would leave the bundle", async () => {
+      writeInstallNameToolShim(binDir);
+      writeOtoolShim(binDir, [DEP], ["@loader_path/../../lib"]);
+      await run(["build", "--home", home, "--node", nestedNode()]);
+      expect(fs.existsSync(bundled("lib", "libnode.147.dylib"))).toBe(true);
+      expect(fs.readFileSync(path.join(binDir, "install_name_tool.log"), "utf8")).toMatch(
+        /^-add_rpath @loader_path\/\.\.\/lib .*mullion-node\n$/,
+      );
+    });
+
+    it.each(["@rpath/../../escape.dylib", "@loader_path/../../escape.dylib"])(
+      "refuses %s, which would not stay inside the bundle",
+      async (dep) => {
+        // Present where the node would find it, so only containment refuses it.
+        fs.writeFileSync(path.join(tmp, "escape.dylib"), "x");
+        writeOtoolShim(binDir, [dep], ["@loader_path"]);
+        const err = await run(["build", "--json", "--home", home, "--node", nestedNode()]).catch(
+          (e) => e,
+        );
+        expect(err).toMatchObject({ code: 3 });
+        expect(JSON.parse(err.stdout).reason).toContain("would not stay inside");
+        expect(fs.readdirSync(home)).toEqual([]);
+      },
+    );
   });
 
   describe("check --json", () => {
