@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -6,6 +6,23 @@ import { execFileSync } from "node:child_process";
 import { eq } from "drizzle-orm";
 import { gitEnv } from "../../src/services/git-env.js";
 import { clearGitDiffStatsCacheForTests } from "../../src/services/git-diff.js";
+import type * as GitDiffNs from "../../src/services/git-diff.js";
+type GitDiffModule = typeof GitDiffNs;
+
+// Lets one test make the branch-on-origin check unanswerable (`null`); a real
+// unreachable origin would fail the default-branch fetch first and never get
+// that far. Everything else passes through to the real helper.
+const branchCheck = vi.hoisted(() => ({ override: undefined as boolean | null | undefined }));
+vi.mock("../../src/services/git-diff.js", async (importOriginal) => {
+  const actual = await importOriginal<GitDiffModule>();
+  return {
+    ...actual,
+    branchExistsOnOrigin: (cwd: string, branch: string) =>
+      branchCheck.override === undefined
+        ? actual.branchExistsOnOrigin(cwd, branch)
+        : Promise.resolve(branchCheck.override),
+  };
+});
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
@@ -75,6 +92,7 @@ describe("task-workflow-gate", () => {
   });
 
   beforeEach(() => {
+    branchCheck.override = undefined;
     worktree = fs.mkdtempSync(path.join(os.tmpdir(), "task-workflow-gate-wt-"));
     git(worktree, ["init", "-b", "main"]);
     fs.writeFileSync(path.join(worktree, "a.txt"), "a\n");
@@ -123,6 +141,12 @@ describe("task-workflow-gate", () => {
         git(upstream, ["add", "-A"]);
         git(upstream, ["commit", "-m", "ci", "--no-verify"]);
         git(upstream, ["push", "origin", "main"]);
+      });
+
+      it("proposes no rebase when the branch-on-origin check cannot be answered", async () => {
+        commitFile("src/x.ts", "x\n");
+        branchCheck.override = null;
+        expect(await evaluateWorkflowGate(app, insertTask(), "local")).toEqual({ kind: "clear" });
       });
 
       it("fetches the default branch and reports the delta instead of clear", async () => {
