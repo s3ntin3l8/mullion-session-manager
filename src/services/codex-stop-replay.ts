@@ -53,7 +53,19 @@ export async function replayDroppedCodexStop(
   if (!task) return;
   const since = task.sessionId === sessionNumericId ? task.claimedAt : task.reviewingAt;
   if (since === null) return;
+  await replayCodexStopSince(app, sessionId, since.getTime());
+}
 
+/**
+ * The DB-free half: replays the rollout's clean last-turn completion when it is
+ * at or after `sinceMs`. A DB-less agent host reaches it through a reattach
+ * (#3175), where the primary supplies the claim time.
+ */
+export async function replayCodexStopSince(
+  app: FastifyInstance,
+  sessionId: string,
+  sinceMs: number,
+): Promise<void> {
   const found = app.pty.codexTranscriptPathSessions().find((row) => row.id === sessionId);
   if (!found) return;
 
@@ -65,13 +77,13 @@ export async function replayDroppedCodexStop(
   }
   if (signal === null || !signal.clean || signal.followed) return;
   if (signal.turnId === null || signal.completedAt === null) return;
-  if (completedAtMs(signal.completedAt) < since.getTime()) return;
+  if (completedAtMs(signal.completedAt) < sinceMs) return;
   if (replayedTurns.get(sessionId) === signal.turnId) return;
 
   const live = app.pty.get(sessionId);
   if (live && typeof live.toInfo === "function") {
     const ended = live.toInfo().lastTurnEndedAt;
-    if (ended !== null && ended >= since.getTime()) {
+    if (ended !== null && ended >= sinceMs) {
       rememberReplay(sessionId, signal.turnId);
       return;
     }

@@ -10,7 +10,8 @@ import type { SessionInfo } from "./pty-manager.js";
 import { killSession } from "./session-lifecycle.js";
 import { resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
 import { detectReviewStall, type ReviewStallReason } from "./task-review-stall.js";
-import { healUntrackedLocalSession, TASK_REVIEW_STATUS } from "./session-adopt.js";
+import { TASK_REVIEW_STATUS } from "./session-adopt.js";
+import { healUntrackedTaskSession } from "./session-adopt-remote.js";
 import {
   resolveBackend,
   resolveSessionsDirWithFallback,
@@ -214,17 +215,16 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
         // Unverifiable retries until the findings grace has elapsed, then
         // the inconclusive path below runs (same bound main already had).
         if (
-          await healUntrackedLocalSession(
-            app,
+          await healUntrackedTaskSession(app, {
             hostId,
-            String(session.id),
+            session,
+            project,
             liveMap,
             idleThresholdMs,
             backend,
-            {
-              pastDeadline: now - session.createdAt.getTime() >= REVIEW_FINDINGS_GRACE_MS,
-            },
-          )
+            pastDeadline: now - session.createdAt.getTime() >= REVIEW_FINDINGS_GRACE_MS,
+            since: task.reviewingAt,
+          })
         ) {
           continue;
         }

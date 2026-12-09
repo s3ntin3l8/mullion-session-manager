@@ -11,6 +11,7 @@ import type {
   RemoteWaitOutputResult,
   SpawnResult,
   SpawnSessionOptions,
+  ReattachSessionOptions,
 } from "./remote-host-client-types.js";
 
 // RemoteHostClient sessions facet (issue #3289 / #3623; convention in
@@ -286,6 +287,23 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(opts),
+        },
+        SPAWN_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /**
+     * #3175 — attach to a session whose dtach master survived an agent
+     * restart, never launching a program: an agent that finds no master
+     * answers 409 (HostRequestError), one that cannot tell answers 5xx.
+     */
+    async reattach(opts: ReattachSessionOptions): Promise<void> {
+      await request(
+        "/internal/sessions",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...opts, reattachOnly: true }),
         },
         SPAWN_REQUEST_TIMEOUT_MS,
       );

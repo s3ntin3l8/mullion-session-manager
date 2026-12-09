@@ -11,7 +11,8 @@ import { repairExited, resolveTaskWorkerHost } from "./session-live-info.js";
 import { retryUnpushedExistingPrs } from "./task-unpushed-pr.js";
 import { returnSuggestionsRoundOnBudget } from "./task-suggestions-budget.js";
 import { decideDirtyWorktree } from "./task-dirty-worktree.js";
-import { healUntrackedLocalSession, TASK_WORKER_STATUSES } from "./session-adopt.js";
+import { TASK_WORKER_STATUSES } from "./session-adopt.js";
+import { healUntrackedTaskSession } from "./session-adopt-remote.js";
 import { resolveBackend } from "./session-backend.js";
 import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
 import { isShellTailHandoff, turnFinishedSinceClaim } from "./task-turn-signals.js";
@@ -354,19 +355,18 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
           // so a finished worker is salvaged. An unverifiable scope retries
           // next tick unless the budget has already expired.
           if (
-            await healUntrackedLocalSession(
-              app,
+            await healUntrackedTaskSession(app, {
               hostId,
-              String(session.id),
+              session,
+              project,
               liveMap,
               idleThresholdMs,
               backend,
-              {
-                pastDeadline:
-                  budgetMinutes > 0 &&
-                  now > new Date(task.claimedAt!.getTime() + budgetMinutes * 60_000),
-              },
-            )
+              pastDeadline:
+                budgetMinutes > 0 &&
+                now > new Date(task.claimedAt!.getTime() + budgetMinutes * 60_000),
+              since: task.claimedAt,
+            })
           ) {
             continue;
           }
