@@ -402,6 +402,8 @@ export async function pruneWorktreeArtifacts(
             const rel = path.relative(located.worktree.path, full);
             if (options.inUse?.(located.project, located.worktree.path)) break;
             if (await processUsing(located.worktree.path, options.procDir)) break;
+            const graceCutoff = (options.now ?? Date.now()) - IN_USE_GRACE_MS;
+            if ((await newestMtime(located.worktree.path, graceCutoff)) >= graceCutoff) break;
             if ((await eligibleDir(located.worktree.path, rel)) !== full) continue;
             await fs.rm(full, { recursive: true, force: true });
             reclaimedBytes += before;

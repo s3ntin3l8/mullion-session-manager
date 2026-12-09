@@ -15,8 +15,13 @@ vi.mock("../../src/services/docker-storage.js", () => ({
   inspectDockerStorage: async () => ({ available: false, error: "mocked" }),
   pruneDockerStorage: async () => ({ output: "", reclaimedBytes: 0 }),
 }));
+const sized = vi.hoisted(() => ({ n: 0 }));
 vi.mock("../../src/services/temp-storage.js", async (importOriginal) => ({
   ...(await importOriginal<typeof TempStorage>()),
+  dirSize: async (dir: string) => {
+    sized.n += 1;
+    return (await importOriginal<typeof TempStorage>()).dirSize(dir);
+  },
   inspectTempStorage: async () => ({ available: false, error: "mocked" }),
   pruneTempStorage: async () => ({ output: "", reclaimedBytes: 0 }),
 }));
@@ -226,11 +231,12 @@ describe("worktree build output cleanup", () => {
     const wt = worktree("late");
     const { pruneWorktreeArtifacts } = await import("../../src/services/worktree-artifacts.js");
     // Free while the scan decides, taken by the time the directory is about to go.
-    let calls = 0;
-    const result = await pruneWorktreeArtifacts(["worktree-src-tauri-target"], {
+    sized.n = 0;
+    const result = await pruneWorktreeArtifacts(["src-tauri-target"], {
       projects: [{ id: 1, name: "repo", cwd: repo }],
-      inUse: () => ++calls > 1,
+      inUse: () => sized.n > 0,
     });
+    expect(sized.n).toBeGreaterThan(0);
     expect(result.reclaimedBytes).toBe(0);
     expect(exists(wt, "src-tauri", "target")).toBe(true);
   });
