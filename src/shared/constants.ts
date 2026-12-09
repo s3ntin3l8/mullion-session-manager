@@ -286,8 +286,50 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 // an id only runs when the request AND the stored settings
 // (AppSettings.diskCleanup.optIns) both carry it. Adding a source means adding
 // its id here and nothing else widens the set.
-export const OPT_IN_IDS = ["docker-volumes", "android-system-images"] as const;
+export const OPT_IN_IDS = [
+  "docker-volumes",
+  "android-system-images",
+  // One per rebuildable directory type inside a kept worktree (#3949); ticking
+  // one never enables another. `WORKTREE_ARTIFACT_OPT_INS` maps type -> id.
+  "worktree-target",
+  "worktree-src-tauri-target",
+  "worktree-node-modules",
+  "worktree-next",
+  "worktree-turbo",
+  "worktree-dist",
+  "worktree-build",
+] as const;
 export type OptInId = (typeof OPT_IN_IDS)[number];
+
+// ---------------------------------------------------------------------------
+// worktree-artifacts.ts — the rebuildable directory types inside a worktree (#3949)
+// ---------------------------------------------------------------------------
+//
+// The ids a client may name; the directory each stands for lives only in the
+// backend's table, so no path ever comes from outside.
+export const WORKTREE_ARTIFACT_IDS = [
+  "target",
+  "src-tauri-target",
+  "node-modules",
+  "next",
+  "turbo",
+  "dist",
+  "build",
+] as const;
+export type WorktreeArtifactId = (typeof WORKTREE_ARTIFACT_IDS)[number];
+
+export const WORKTREE_ARTIFACT_OPT_INS = {
+  target: "worktree-target",
+  "src-tauri-target": "worktree-src-tauri-target",
+  "node-modules": "worktree-node-modules",
+  next: "worktree-next",
+  turbo: "worktree-turbo",
+  dist: "worktree-dist",
+  build: "worktree-build",
+} as const satisfies Record<WorktreeArtifactId, OptInId>;
+
+/** A worktree idle this many days (no commit, no file touched) is prunable. */
+export const DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS = 7;
 
 // ---------------------------------------------------------------------------
 // task-rate-limit-park.ts — RATE_LIMIT_PARK_REASON (#2940, #3810)

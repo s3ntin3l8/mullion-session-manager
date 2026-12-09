@@ -38,6 +38,10 @@ still be read. Only one job runs at a time (`409` otherwise).
 - Aggressive only: uninstall unused Android SDK system images when
   `android-system-images` is in **both** the request's `optIns` and the saved
   `diskCleanup.optIns` (see "Android system images" below).
+- Aggressive only: the build output inside kept worktrees, per directory type,
+  when that type's `worktree-<type>` id is in **both** the request's `optIns`
+  and the saved `diskCleanup.optIns` (see "Build output in kept worktrees"
+  below). Ticking one type never enables another.
 - A source nobody has measured yet still runs: each prune re-checks its own
   safety. The measurements are never started just to make this decision.
 
@@ -362,6 +366,58 @@ directories are never deleted directly. The estimate and the list in Settings ar
 each image's disk usage. Using a removed image again means downloading it. The
 "Where the space is" report marks `system-images` as cleanable ("Android system
 images"), though only the unused images are removed.
+
+## Build output in kept worktrees
+
+`services/worktree-artifacts.ts`. Whole-worktree removal (Developer worktrees,
+Isolated session worktrees) rightly skips a worktree with a live session, an
+open task, or a merged branch still open in a session, yet most of its bytes
+can be rebuildable output (a Rust `src-tauri/target` is several GiB). This
+source empties just that output and leaves the checkout alone.
+
+**What it can touch.** A fixed allowlist of directory names relative to a
+worktree root, one opt-in id each: `target` (`worktree-target`),
+`src-tauri/target` (`worktree-src-tauri-target`), `node_modules`
+(`worktree-node-modules`), `.next` (`worktree-next`), `.turbo`
+(`worktree-turbo`), `dist` (`worktree-dist`) and `build` (`worktree-build`).
+The ids are all a client supplies (the request's `optIns`, which must also be
+in the saved `diskCleanup.optIns`, as for Docker volumes); the paths are built
+on the server. Aggressive tier only, never in safe mode, and an id for one type
+never enables another. Everything is rebuilt by the next build or install.
+
+**Which worktrees.** Only the linked worktrees `git worktree list` reports
+under a local project's `.mullion-worktrees/` or `.wt/` (real paths, so a
+symlinked root pointing elsewhere matches nothing). Nothing outside those two
+roots is discovered, and no path comes from the request.
+
+**What is skipped**, per worktree, each time (inspection and again right before
+the prune, and a last time just before each removal, so a session that starts
+in between wins):
+
+- a session row that is active in it, or a task that is not `done` and names it;
+- any process whose cwd, executable or open file (or command line) is under it,
+  by scanning `/proc`; an unreadable `/proc` counts as in use;
+- any file under it modified within the last 10 minutes (the same grace window
+  `skipInUse` caches use; directories' own mtimes don't count, so removing a
+  build directory doesn't make its parent look busy);
+- a worktree that is neither **idle** (no commit, and no file touched, for
+  `diskCleanup.worktreeArtifactIdleDays` days; default 7, Settings → Storage)
+  **nor** finished (its branch is merged or gone upstream, found as for the
+  Developer worktrees tier). A finished branch ignores the idle window.
+
+**What is skipped per directory.** It must be a real directory (not a
+symlink, and no symlinked parent such as `src-tauri`), `git check-ignore -q`
+must succeed for it, `git ls-files` must list nothing under it (an ignore
+pattern can match a directory holding force-added files), and no mount may lie
+inside it. A tracked or non-ignored directory of the same name is never
+touched, and the checkout itself is never removed. Removal never follows a
+symlink out of the directory.
+
+**Reporting.** `GET /api/storage/worktree-artifacts` (a measured probe like the
+others) lists, per eligible worktree, the bytes by directory type, plus the
+bytes by type across all of them and one total. Settings → Storage shows it as
+its own list beside "Kept session worktrees", with one toggle per type and the
+idle-days field. Worktrees a skip applies to are not listed.
 
 ## Developer worktrees
 

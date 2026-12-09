@@ -143,6 +143,9 @@ export function setup(
   vi.spyOn(api, "getCacheStorage").mockResolvedValue(ready(overrides.caches ?? noCaches));
   vi.spyOn(api, "getOpencodeStorage").mockResolvedValue(ready(overrides.opencode ?? noOpencode));
   vi.spyOn(api, "getDevWorktrees").mockResolvedValue(ready(overrides.worktrees ?? noWorktrees));
+  vi.spyOn(api, "getWorktreeArtifacts").mockResolvedValue(
+    ready({ available: true, worktrees: [], byType: [], totalBytes: 0, idleDays: 7 }),
+  );
   vi.spyOn(api, "getSpaceReport").mockResolvedValue(ready(overrides.space ?? noSpace));
   vi.spyOn(api, "getCleanupStatus").mockResolvedValue({ state: "idle" });
   vi.spyOn(api, "getOrphanRemoval").mockResolvedValue({ job: { state: "idle" }, recoveries: [] });
@@ -182,3 +185,9 @@ export function mockOrphanRemoval(result: RemoveOrphanResult) {
     return running;
   });
 }
+
+/** Settings with these caches ticked for aggressive cleanup. */
+export const withCaches = (cacheDirs: CacheStorageStatus["caches"][number]["id"][]) => ({
+  ...DEFAULT_SETTINGS,
+  diskCleanup: { ...DEFAULT_SETTINGS.diskCleanup, cacheDirs },
+});

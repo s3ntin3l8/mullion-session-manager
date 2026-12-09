@@ -15,7 +15,6 @@ import {
 } from "../../api/index.js";
 import { StorageSection } from "./StorageSection.js";
 import { useDashboardStore } from "../../store/index.js";
-import { DEFAULT_SETTINGS } from "../../api/settings.js";
 import {
   GIB,
   stats,
@@ -27,6 +26,7 @@ import {
   mockCleanup,
   confirm,
   setup,
+  withCaches,
 } from "../../test/storageSectionFixtures.js";
 
 // The stale developer worktrees suite (#1605) is in

@@ -21,6 +21,7 @@ import type {
   SpaceReportStatus,
   Measured,
   DevWorktreeStatus,
+  WorktreeArtifactStatus,
   OrphanRemovalStatus,
   OrphanRemovalSnapshot,
   CleanupJob,
@@ -112,6 +113,11 @@ export const systemApi = {
 
   getDevWorktrees: (refresh?: boolean) =>
     request<Measured<DevWorktreeStatus>>(`/api/storage/worktrees${refresh ? "?refresh=1" : ""}`),
+
+  getWorktreeArtifacts: (refresh?: boolean) =>
+    request<Measured<WorktreeArtifactStatus>>(
+      `/api/storage/worktree-artifacts${refresh ? "?refresh=1" : ""}`,
+    ),
 
   removeOrphanWorktree: (projectId: number, path: string) =>
     request<OrphanRemovalStatus>("/api/storage/worktrees/remove-orphan", {

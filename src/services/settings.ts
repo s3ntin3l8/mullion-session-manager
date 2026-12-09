@@ -43,6 +43,7 @@ export type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode };
 // missing-keys) blob over these defaults so a fresh key introduced by a
 // later release always resolves instead of coming back `undefined`.
 
+import { DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS } from "../shared/constants.js";
 import { LOG_LEVELS, type AppSettings, type LogLevel } from "./settings-types.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
@@ -92,7 +93,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectRoots: [],
   autoDetectHostCheckouts: false,
   externalReadRoots: ["~/.claude/plans", "~/.minimax/v2/sessions"],
-  diskCleanup: { cacheDirs: [], optIns: [], turboMaxAgeDays: 7 },
+  diskCleanup: {
+    cacheDirs: [],
+    optIns: [],
+    turboMaxAgeDays: 7,
+    worktreeArtifactIdleDays: DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS,
+  },
   launchers: {
     defaultShell: "zsh",
     defaultAgent: "claude",
@@ -525,13 +531,12 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     diskCleanup: {
       cacheDirs: sanitizeCacheDirIds(settings.diskCleanup.cacheDirs),
       optIns: sanitizeOptInIds(settings.diskCleanup.optIns),
-      turboMaxAgeDays: Math.floor(
-        safeNumber(settings.diskCleanup.turboMaxAgeDays, {
-          min: 0,
-          max: 365,
-          fallback: DEFAULT_SETTINGS.diskCleanup.turboMaxAgeDays,
-        }),
-      ),
+      diskCleanup: {
+        cacheDirs: [],
+        optIns: [],
+        turboMaxAgeDays: 7,
+        worktreeArtifactIdleDays: DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS,
+      },
     },
     terminal: {
       ...settings.terminal,

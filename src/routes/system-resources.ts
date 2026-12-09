@@ -37,6 +37,12 @@ import {
   removeOrphanedDevWorktree,
   type DevWorktreeOptions,
 } from "../services/dev-worktrees.js";
+import {
+  artifactIdsFromOptIns,
+  inspectWorktreeArtifacts,
+  pruneWorktreeArtifacts,
+  type WorktreeArtifactOptions,
+} from "../services/worktree-artifacts.js";
 import { findMergedPullRequestByHead } from "../services/github-write.js";
 import {
   getLocalProject,
@@ -49,6 +55,7 @@ import {
   canonicalWorktreePath,
   sessionsUsingWorktree,
   worktreeInUse,
+  worktreeBusy,
   listResumableTaskWorktrees,
 } from "../services/worktree-usage.js";
 import { sampleSystemStats, type MonitoredPath } from "../services/system-stats.js";
@@ -175,6 +182,17 @@ export async function systemResourcesRoute(app: FastifyInstance) {
     };
   }
 
+  // Rebuildable build output inside kept worktrees (#3949). The two roots are
+  // fixed in the service; what comes from here is who counts as using one.
+  function worktreeArtifactOptions(): WorktreeArtifactOptions {
+    return {
+      projects: listLocalProjects(app),
+      inUse: (_project, worktreePath) => worktreeBusy(app, worktreePath),
+      mergedPr: mergedPullRequest,
+      idleDays: getStoredSettings(app.db).diskCleanup.worktreeArtifactIdleDays,
+    };
+  }
+
   let cached: { expiresAt: number; value: Awaited<ReturnType<typeof sampleSystemStats>> } | null =
     null;
 
@@ -222,6 +240,10 @@ export async function systemResourcesRoute(app: FastifyInstance) {
     ttlMs: SLOW_INSPECT_CACHE_MS,
     onRun: logRun("worktrees"),
   });
+  const worktreeArtifacts = createMeasuredProbe(
+    () => inspectWorktreeArtifacts(worktreeArtifactOptions()),
+    { ttlMs: SLOW_INSPECT_CACHE_MS, onRun: logRun("worktree-artifacts") },
+  );
   // The project-local caches (`turbo`) need the local project rows and the
   // saved age limit; the rest of the allowlist needs nothing from the app.
   const cacheOptions = (): CacheStorageOptions => ({
@@ -285,6 +307,7 @@ export async function systemResourcesRoute(app: FastifyInstance) {
     ["opencode", opencode],
     ["worktrees", worktrees],
     ["caches", caches],
+    ["worktree-artifacts", worktreeArtifacts],
     ["android-images", androidImages],
     ["space", space],
   ] as const;
@@ -392,6 +415,7 @@ export async function systemResourcesRoute(app: FastifyInstance) {
     CACHE_PRUNE_IN_PROGRESS: "Cache cleanup is already running",
     OPENCODE_PRUNE_IN_PROGRESS: "opencode database cleanup is already running",
     DEV_WORKTREE_PRUNE_IN_PROGRESS: "Developer worktree cleanup is already running",
+    WORKTREE_ARTIFACT_PRUNE_IN_PROGRESS: "Worktree build output cleanup is already running",
     [ANDROID_PRUNE_IN_PROGRESS]: "Android system image cleanup is already running",
   };
 
@@ -490,6 +514,23 @@ export async function systemResourcesRoute(app: FastifyInstance) {
             ? `Android system images unavailable: ${androidSeen.error}`
             : null,
         run: step(androidImages, () => pruneAndroidImages(androidOptions())),
+      });
+    }
+    // Same two-sided rule as volumes, per directory type: a type only runs when
+    // the request AND the saved settings both carry its id, and ticking one
+    // never enables another. No request list at all runs nothing.
+    const storedOptIns = getStoredSettings(app.db).diskCleanup.optIns;
+    const artifactIds = artifactIdsFromOptIns(
+      (requestedOptIns ?? []).filter((id) => storedOptIns.includes(id as never)),
+    );
+    if (artifactIds.length > 0) {
+      plans.push({
+        source: "worktree-artifacts",
+        label: "Worktree build output",
+        skip: null,
+        run: step(worktreeArtifacts, () =>
+          pruneWorktreeArtifacts(artifactIds, worktreeArtifactOptions()),
+        ),
       });
     }
     // The VACUUM is skipped whenever opencode has the database open; the prune

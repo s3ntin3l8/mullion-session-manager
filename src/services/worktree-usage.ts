@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import path from "node:path";
 import { canonicalWorktreePath } from "./worktree-paths.js";
 export { canonicalWorktreePath } from "./worktree-paths.js";
@@ -93,6 +93,23 @@ export function worktreeInUse(app: FastifyInstance, worktreePath: string): boole
   return resumable.some(
     (task) => task.worktreePath !== null && path.resolve(task.worktreePath) === resolvedTarget,
   );
+}
+
+/**
+ * `worktreeInUse`, and also any task that is not finished (`done`) and owns the
+ * path, whatever its state: a backlog or ready task that already names a
+ * worktree is about to use it. For the build-output prune (#3949), which keeps
+ * its hands off anything a task may still touch.
+ */
+export function worktreeBusy(app: FastifyInstance, worktreePath: string): boolean {
+  if (worktreeInUse(app, worktreePath)) return true;
+  const resolvedTarget = path.resolve(worktreePath);
+  return app.db
+    .select({ worktreePath: tasks.worktreePath })
+    .from(tasks)
+    .where(ne(tasks.status, "done"))
+    .all()
+    .some((task) => task.worktreePath !== null && isWithin(task.worktreePath, resolvedTarget));
 }
 
 export type DeadHistoryHint = { ids: Set<number>; initialized: boolean };

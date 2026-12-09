@@ -9,6 +9,7 @@ const SENTENCE_LABEL: Record<CleanupSource, string> = {
   opencode: "opencode database",
   worktrees: "developer worktrees",
   "android-images": "Android system images",
+  "worktree-artifacts": "worktree build output",
 };
 
 /**

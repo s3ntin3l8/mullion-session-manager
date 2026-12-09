@@ -17,7 +17,7 @@
     "frontend/src/github/PrDetailView.test.tsx": 494,
     "frontend/src/BrowserPanel.test.tsx": 763,
     "frontend/src/settings/sections/Settings.devices.test.tsx": 579,
-    "frontend/src/settings/sections/StorageSection.test.tsx": 825,
+    "frontend/src/settings/sections/StorageSection.test.tsx": 821,
     "test/plugins/control-socket.test.ts": 627,
     "test/routes/hosts.test.ts": 719,
     "test/routes/internal.test.ts": 616,
