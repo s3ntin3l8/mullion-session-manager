@@ -31,11 +31,6 @@ import {
 
 // The stale developer worktrees suite (#1605) is in
 // StorageSection.worktrees.test.tsx (#3699).
-const withCaches = (cacheDirs: typeof DEFAULT_SETTINGS.diskCleanup.cacheDirs) => ({
-  ...DEFAULT_SETTINGS,
-  diskCleanup: { ...DEFAULT_SETTINGS.diskCleanup, cacheDirs },
-});
-
 describe("Settings -> Storage", () => {
   afterEach(() => vi.restoreAllMocks());
 

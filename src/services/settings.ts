@@ -531,12 +531,18 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     diskCleanup: {
       cacheDirs: sanitizeCacheDirIds(settings.diskCleanup.cacheDirs),
       optIns: sanitizeOptInIds(settings.diskCleanup.optIns),
-      diskCleanup: {
-        cacheDirs: [],
-        optIns: [],
-        turboMaxAgeDays: 7,
-        worktreeArtifactIdleDays: DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS,
-      },
+      turboMaxAgeDays: Math.floor(
+        safeNumber(settings.diskCleanup.turboMaxAgeDays, {
+          min: 0,
+          max: 365,
+          fallback: DEFAULT_SETTINGS.diskCleanup.turboMaxAgeDays,
+        }),
+      ),
+      worktreeArtifactIdleDays: safeNumber(settings.diskCleanup.worktreeArtifactIdleDays, {
+        min: 1,
+        max: 365,
+        fallback: DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS,
+      }),
     },
     terminal: {
       ...settings.terminal,
