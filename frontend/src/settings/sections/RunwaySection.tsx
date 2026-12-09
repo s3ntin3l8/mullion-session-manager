@@ -78,6 +78,20 @@ function PollField({ value, onCommit }: { value: number; onCommit: (v: number) =
   );
 }
 
+function HeadroomField({ value, onCommit }: { value: number; onCommit: (v: number) => void }) {
+  const [draft, setDraft] = useState(value);
+  return (
+    <NumberField
+      value={draft}
+      onChange={setDraft}
+      onCommit={onCommit}
+      min={0}
+      max={50}
+      suffix="%"
+    />
+  );
+}
+
 // A provider map is a JSON object of "runway provider id" -> "Mullion agent
 // name" ("anthropic" -> "claude"). It is edited as TEXT because the
 // mapping is small, hand-written and rarely touched — a key/value editor
@@ -289,6 +303,16 @@ export function RunwaySection() {
             key={`runway-poll:${runway.pollSeconds}`}
             value={runway.pollSeconds}
             onCommit={(v) => updateSettings({ runway: { pollSeconds: v } })}
+          />
+        </Row>
+        <Row
+          label="Quota headroom (%)"
+          desc="Skip claiming when less than N% of the quota is left."
+        >
+          <HeadroomField
+            key={`runway-headroom:${runway.headroomPercent}`}
+            value={runway.headroomPercent}
+            onCommit={(v) => updateSettings({ runway: { headroomPercent: v } })}
           />
         </Row>
       </SettingsGroup>

@@ -220,12 +220,18 @@ export async function fetchRunwayLimits(
  * real but old. Quarantining on stale data would stop work for a provider
  * that may well have quota again.
  */
-export function isCardExhausted(card: RunwayLimitCard): boolean {
+export function isCardExhausted(card: RunwayLimitCard, headroomPercent = 0): boolean {
   if (card.stale) return false;
   if (card.isUnlimited) return false;
-  if (card.pctUsed !== null) return card.pctUsed >= 100;
+  // `headroomPercent` (settings.runway.headroomPercent) is a margin: the card
+  // counts as exhausted once less than that share of the quota is left. It is
+  // clamped here too, so a caller passing a junk value cannot widen the gate.
+  const headroom = Number.isFinite(headroomPercent)
+    ? Math.min(50, Math.max(0, headroomPercent))
+    : 0;
+  if (card.pctUsed !== null) return card.pctUsed >= 100 - headroom;
   if (card.limitValue !== null && card.limitValue > 0 && card.usedValue !== null) {
-    return card.usedValue >= card.limitValue;
+    return card.usedValue >= card.limitValue * (1 - headroom / 100);
   }
   // No usable numbers: the card cannot say anything, so it says nothing.
   return false;

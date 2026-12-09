@@ -104,7 +104,11 @@ describe("the Runway quota quarantine (issue #29)", () => {
       // The settings live in the database and outlive a single test, so
       // the poll interval is restored here — a test that turns polling off
       // must not make the next one inherit "never poll".
-      runway: { providerMap: { anthropic: "claude", opencode: "opencode" }, pollSeconds: 60 },
+      runway: {
+        providerMap: { anthropic: "claude", opencode: "opencode" },
+        pollSeconds: 60,
+        headroomPercent: 0,
+      },
     });
   });
 
@@ -119,6 +123,14 @@ describe("the Runway quota quarantine (issue #29)", () => {
     applyRunwaySnapshot(app, snapshot([{ providerId: "anthropic", pctUsed: 100 }]));
     expect(isAgentQuarantined(app, "claude")).toBe(true);
     expect(isAgentQuarantined(app, "opencode")).toBe(false);
+  });
+
+  it("quarantines inside the configured headroom and not outside it", () => {
+    applySettingsPatch(app, { runway: { headroomPercent: 10 } });
+    applyRunwaySnapshot(app, snapshot([{ providerId: "anthropic", pctUsed: 89 }]));
+    expect(isAgentQuarantined(app, "claude")).toBe(false);
+    applyRunwaySnapshot(app, snapshot([{ providerId: "anthropic", pctUsed: 90 }]));
+    expect(isAgentQuarantined(app, "claude")).toBe(true);
   });
 
   it("NEVER quarantines an agent that is not in the provider map", () => {

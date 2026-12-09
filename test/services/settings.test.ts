@@ -897,3 +897,19 @@ describe("sanitizeSettings: runtime env overrides", () => {
     expect(mergeSettings({ server: { logLevel: "verbose" } }).server.logLevel).toBe("inherit");
   });
 });
+
+describe("sanitizeSettings runway.headroomPercent", () => {
+  const withHeadroom = (v: unknown) =>
+    sanitizeSettings({
+      ...DEFAULT_SETTINGS,
+      runway: { ...DEFAULT_SETTINGS.runway, headroomPercent: v as number },
+    }).runway.headroomPercent;
+
+  it("clamps an out-of-range number and falls back to 0 for a non-number", () => {
+    expect(withHeadroom(60)).toBe(50);
+    expect(withHeadroom(-5)).toBe(0);
+    expect(withHeadroom(12.5)).toBe(12.5);
+    expect(withHeadroom("10")).toBe(0);
+    expect(withHeadroom(Number.NaN)).toBe(0);
+  });
+});

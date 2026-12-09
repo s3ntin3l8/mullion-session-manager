@@ -645,6 +645,13 @@ export interface AppSettings {
     providerMap: Record<string, string | string[]>;
     /** How often to poll Runway for the quota. 0 = never poll (the feature is configured but idle). */
     pollSeconds: number;
+    /**
+     * Quota margin, in percent (0-50), kept back from the Runway claim gate.
+     * A card counts as exhausted once `100 - headroomPercent` percent of its
+     * quota is used, so a task is skipped rather than claimed onto a provider
+     * that is nearly out. 0 = act only at exhaustion.
+     */
+    headroomPercent: number;
   };
   browser: {
     // BROWSER_ENABLED. Read once at boot: a change needs a restart.

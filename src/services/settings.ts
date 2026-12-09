@@ -177,6 +177,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       minimax: "mcode",
     },
     pollSeconds: 60,
+    headroomPercent: 0,
   },
   browser: {
     enabled: "inherit",
@@ -851,6 +852,15 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         max: 3600,
         fallback: DEFAULT_SETTINGS.runway.pollSeconds,
       }),
+      // A non-number falls back to 0 (no headroom: the gate acts only at
+      // exhaustion, exactly as before); a number outside 0-50 is clamped to
+      // the nearest bound, so typing 60 stores 50 rather than silently
+      // disabling the margin.
+      headroomPercent:
+        typeof settings.runway.headroomPercent === "number" &&
+        Number.isFinite(settings.runway.headroomPercent)
+          ? Math.min(50, Math.max(0, settings.runway.headroomPercent))
+          : DEFAULT_SETTINGS.runway.headroomPercent,
     },
   };
 }
