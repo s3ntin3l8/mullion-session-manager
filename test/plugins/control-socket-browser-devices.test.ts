@@ -29,6 +29,7 @@ vi.mock("node:child_process", async (importOriginal) =>
 vi.mock("playwright", () => createControlSocketPlaywrightMock());
 
 const { buildApp } = await import("../../src/app.js");
+const { devices } = await import("../../src/db/schema.js");
 
 describe("browser and device ops (Phase 4, #189)", () => {
   let app: Awaited<ReturnType<typeof buildApp>> | null = null;
@@ -249,6 +250,7 @@ describe("browser and device ops (Phase 4, #189)", () => {
       process.env.DEVICE_ENABLED = "true";
     });
     afterEach(() => {
+      if (app) app.db.delete(devices).run();
       Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
       delete process.env.DEVICE_ENABLED;
     });
