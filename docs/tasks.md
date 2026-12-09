@@ -1366,7 +1366,9 @@ quota. `settings.runway.headroomPercent` (Settings → Runway quota → Quota
 headroom, 0-50, default `0`) keeps a margin: a card counts as exhausted at
 `pctUsed >= 100 - headroom` (or `usedValue >= limitValue × (1 - headroom/100)`),
 so with 10 an agent at 90% is no longer claimed onto. The quarantine and the
-quota badge share one helper, so they cannot disagree. A stale or unlimited
+quota badge share one helper, so they apply the same rule; the quarantine is
+only refreshed when a poll lands, so after changing the headroom the claim gate
+follows within one poll interval. A stale or unlimited
 card, or one with no usable numbers, still means "no quota information", never
 "exhausted". `0` acts only at exhaustion. What lifts a quarantine (the window
 reset) is unchanged.

@@ -852,13 +852,15 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         max: 3600,
         fallback: DEFAULT_SETTINGS.runway.pollSeconds,
       }),
-      // A non-number (or one outside 0-50) falls back to 0: no headroom,
-      // i.e. the gate acts only at exhaustion, exactly as before.
-      headroomPercent: safeNumber(settings.runway.headroomPercent, {
-        min: 0,
-        max: 50,
-        fallback: DEFAULT_SETTINGS.runway.headroomPercent,
-      }),
+      // A non-number falls back to 0 (no headroom: the gate acts only at
+      // exhaustion, exactly as before); a number outside 0-50 is clamped to
+      // the nearest bound, so typing 60 stores 50 rather than silently
+      // disabling the margin.
+      headroomPercent:
+        typeof settings.runway.headroomPercent === "number" &&
+        Number.isFinite(settings.runway.headroomPercent)
+          ? Math.min(50, Math.max(0, settings.runway.headroomPercent))
+          : DEFAULT_SETTINGS.runway.headroomPercent,
     },
   };
 }
