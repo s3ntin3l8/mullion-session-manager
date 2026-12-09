@@ -22,6 +22,7 @@ import { useCleanupJob } from "../useCleanupJob.js";
 import { useOrphanRemoval } from "../useOrphanRemoval.js";
 import { summarizeCleanup } from "../cleanupSummary.js";
 import { KeptSessionWorktrees } from "./KeptSessionWorktrees.js";
+import { WorktreeArtifacts } from "./WorktreeArtifacts.js";
 import { AndroidImagesOptIn } from "./AndroidImagesOptIn.js";
 import { SpaceReport } from "./SpaceReport.js";
 
@@ -381,6 +382,9 @@ export function StorageSection() {
   const opencode = hasMeasuredData(probes.opencode) ? probes.opencode : null;
   const worktrees = hasMeasuredData(probes.worktrees) ? probes.worktrees : null;
   const androidImages = hasMeasuredData(probes.androidImages) ? probes.androidImages : null;
+  const worktreeArtifacts = hasMeasuredData(probes.worktreeArtifacts)
+    ? probes.worktreeArtifacts
+    : null;
   // Orphans are excluded from automatic cleanup, but can be removed individually.
   const removableWorktrees = (worktrees?.candidates ?? []).filter((c) => c.reason !== "orphaned");
   const orphanedWorktrees = (worktrees?.candidates ?? []).filter((c) => c.reason === "orphaned");
@@ -474,6 +478,7 @@ export function StorageSection() {
     probes.caches,
     probes.opencode,
     probes.worktrees,
+    probes.worktreeArtifacts,
     probes.space,
   ]
     .map((probe) => (hasMeasuredData(probe) ? probe.measuredAt : null))
@@ -487,6 +492,7 @@ export function StorageSection() {
     probes.caches,
     probes.opencode,
     probes.worktrees,
+    probes.worktreeArtifacts,
     probes.space,
   ];
   const runningSince = allProbes
@@ -829,6 +835,8 @@ export function StorageSection() {
           {orphanResult}
         </div>
       )}
+
+      <WorktreeArtifacts status={worktreeArtifacts} />
 
       <KeptSessionWorktrees />
 

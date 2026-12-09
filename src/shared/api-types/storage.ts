@@ -7,8 +7,10 @@
 // Type-only: no runtime code, and no import from outside src/shared/ (an
 // import back from types.ts would be a cycle).
 
+import type { WorktreeArtifactId } from "../constants.js";
+
 export type CleanupSource =
-  "docker" | "temp" | "caches" | "opencode" | "worktrees" | "android-images";
+  "docker" | "temp" | "caches" | "opencode" | "worktrees" | "android-images" | "worktree-artifacts";
 
 export interface CleanupStepState {
   source: CleanupSource;
@@ -309,4 +311,37 @@ export interface OrphanRemovalSnapshot {
   job: OrphanRemovalStatus;
   recoveries: OrphanRecovery[];
   warnings?: string[];
+}
+
+// Rebuildable build output inside worktrees that are legitimately kept (#3949).
+export type { WorktreeArtifactId };
+
+export interface WorktreeArtifactDir {
+  id: WorktreeArtifactId;
+  bytes: number;
+}
+
+/** Why a kept worktree's build output may go: its branch is merged/gone, or it sat idle. */
+export type WorktreeArtifactReason = "merged" | "idle";
+
+export interface WorktreeArtifactEntry {
+  projectId: number;
+  projectName: string;
+  path: string;
+  /** Path under the worktree root, e.g. `fix-thing`. */
+  slug: string;
+  branch: string | null;
+  reason: WorktreeArtifactReason;
+  dirs: WorktreeArtifactDir[];
+  bytes: number;
+}
+
+export interface WorktreeArtifactStatus {
+  /** Only worktrees whose build output cleanup may remove (no skip applies). */
+  worktrees: WorktreeArtifactEntry[];
+  /** Reclaimable bytes by directory type, across worktrees. */
+  byType: WorktreeArtifactDir[];
+  totalBytes: number;
+  /** The idle window in force, in days. */
+  idleDays: number;
 }

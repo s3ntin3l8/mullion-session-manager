@@ -179,6 +179,9 @@ export interface AppSettings {
     // Non-directory sources the aggressive cleanup may act on (e.g.
     // "docker-volumes"); allowlisted by OPT_IN_IDS. Empty = none.
     optIns: OptInId[];
+    // Days a kept worktree must have been still (no commit, no file touched)
+    // before its build output may be pruned; a merged branch ignores it.
+    worktreeArtifactIdleDays: number;
   };
   launchers: {
     defaultShell: string;

@@ -25,6 +25,7 @@ import type {
   GitWorktreeInfo,
   RemoveOrphanResult,
   DevWorktreeKind,
+  DevWorktreeReason,
   DevWorktreeCandidate,
   DevWorktreeStatus,
   OrphanRecovery,
@@ -164,14 +165,14 @@ async function lastActivityMs(worktreePath: string): Promise<number | null> {
   }
 }
 
-interface RepoContext {
+export interface RepoContext {
   project: DevWorktreeProject;
   branches: Map<string, GitBranchInfo>;
   /** The default branch, or "HEAD" when none is known (then nothing is "merged"). */
   base: string;
 }
 
-async function repoContext(project: DevWorktreeProject): Promise<RepoContext | null> {
+export async function repoContext(project: DevWorktreeProject): Promise<RepoContext | null> {
   const branches = await listBranches(project.cwd);
   if (!branches) return null;
   return {
@@ -211,25 +212,40 @@ async function evaluate(
     reason: "gone",
     headSha,
   };
+  const elsewhere = await elsewhereReason(ctx, worktree, headSha, options.mergedPr);
+  return elsewhere ? { ...base, ...elsewhere } : null;
+}
+
+/**
+ * Whether the worktree's commits are provably elsewhere (its upstream is gone,
+ * a PR merged exactly this commit, ...), and which of those it is. `null`
+ * unless provable. Shared with the worktree-artifact prune (#3949), which
+ * treats the same worktrees as finished.
+ */
+export async function elsewhereReason(
+  ctx: RepoContext,
+  worktree: Pick<GitWorktreeInfo, "path" | "branch">,
+  headSha: string,
+  mergedPr?: DevWorktreeOptions["mergedPr"],
+): Promise<{ reason: Exclude<DevWorktreeReason, "orphaned">; detail?: string } | null> {
+  const { project } = ctx;
   if (worktree.branch === null) {
     // Detached: nothing names these commits, so only a commit already in the
     // default branch is safe to forget.
     return ctx.base !== "HEAD" && (await isAncestorOf(worktree.path, headSha, ctx.base))
-      ? { ...base, reason: "detached-merged" }
+      ? { reason: "detached-merged" }
       : null;
   }
   const info = ctx.branches.get(worktree.branch);
   if (!info) return null;
-  if (info.upstreamGone) return base;
+  if (info.upstreamGone) return { reason: "gone" };
   // A branch pushed without tracking set up is as merged as any other: the
   // branch name and commit are all the lookup needs. Only a merge into the
   // default branch counts as "elsewhere"; one into a feature branch does not.
   const defaultBranch = ctx.base.startsWith("origin/") ? ctx.base.slice("origin/".length) : null;
-  if (defaultBranch && options.mergedPr) {
-    const pr = await options
-      .mergedPr(project, worktree.branch, headSha, defaultBranch)
-      .catch(() => null);
-    if (pr !== null) return { ...base, reason: "merged", detail: `#${String(pr)}` };
+  if (defaultBranch && mergedPr) {
+    const pr = await mergedPr(project, worktree.branch, headSha, defaultBranch).catch(() => null);
+    if (pr !== null) return { reason: "merged", detail: `#${String(pr)}` };
   }
   // Only for the branches worktree-hook.mjs names itself: an ordinary local
   // branch with no commits yet may be work someone is about to start.
@@ -238,7 +254,7 @@ async function evaluate(
     ctx.base !== "HEAD" &&
     (await isAncestorOf(worktree.path, headSha, ctx.base))
   ) {
-    return { ...base, reason: "in-default" };
+    return { reason: "in-default" };
   }
   return null;
 }
