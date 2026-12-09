@@ -111,10 +111,11 @@ async function listWorkflowFiles(
     // to say the default branch changed workflows, so no rebase is proposed.
     // GitHub's refusal is the new-branch check: a branch already on origin is
     // never rebased, so its upstream delta is not looked at.
+    // An unanswerable branch check (`null`) proposes nothing, like a failed fetch.
     const upstream =
       fetched &&
       stats.workflowFiles.length === 0 &&
-      !(branch && (await branchExistsOnOrigin(cwd, branch)))
+      (!branch || (await branchExistsOnOrigin(cwd, branch)) === false)
         ? await getUpstreamWorkflowFiles(cwd, base)
         : null;
     return {

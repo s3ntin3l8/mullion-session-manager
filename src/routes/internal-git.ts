@@ -202,11 +202,15 @@ export function registerGitRoutes(app: FastifyInstance): void {
     // GitHub's refusal is the new-branch check, so a `branch` already on
     // origin is never rebased: it is reported, and its delta not computed.
     const branchOnOrigin =
-      wantsFetch && fetched === true && branch
+      wantsFetch && fetched === true && branch && stats?.workflowFiles?.length === 0
         ? await branchExistsOnOrigin(resolvedCwd, branch)
         : undefined;
     const upstream =
-      wantsFetch && autoBase !== null && stats?.workflowFiles?.length === 0 && !branchOnOrigin
+      wantsFetch &&
+      autoBase !== null &&
+      stats?.workflowFiles?.length === 0 &&
+      // `null`: the branch check failed, so propose nothing (omitted from the wire).
+      (!branch || branchOnOrigin === false)
         ? await getUpstreamWorkflowFiles(resolvedCwd, autoBase)
         : null;
     return {
@@ -215,7 +219,7 @@ export function registerGitRoutes(app: FastifyInstance): void {
       baseResolved: autoBase !== null,
       ...strict,
       ...(wantsFetch ? { fetched, baseRef: autoBase } : {}),
-      ...(branchOnOrigin !== undefined ? { branchOnOrigin } : {}),
+      ...(typeof branchOnOrigin === "boolean" ? { branchOnOrigin } : {}),
       ...(upstream !== null ? { upstreamWorkflowFiles: upstream } : {}),
     };
   });

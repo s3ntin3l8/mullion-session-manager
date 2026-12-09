@@ -117,20 +117,23 @@ export async function fetchOriginForGate(cwd: string): Promise<boolean> {
   return originUrl === null;
 }
 
-/** Whether `branch` already exists on `origin`, confirmed by fetching exactly
- * that branch (a single-branch clone's plain `git fetch origin` would not carry
- * it, and a stale `refs/remotes/origin/<branch>` must not count once the branch
- * is gone). False on any failure, including a branch that was never pushed.
+/** Whether `branch` already exists on `origin`, asked of the remote itself
+ * (`git ls-remote`, so a stale `refs/remotes/origin/<branch>` never counts and
+ * a single-branch clone's refspec does not matter, and no local ref is written
+ * that a concurrent fetch could hold locked). Tri-state: `true`/`false` is an
+ * answer, `null` means it could not be asked (not a repo, an unusable branch
+ * name, or the git call failed) and the caller must propose nothing on it.
  * Never throws. */
-export async function branchExistsOnOrigin(cwd: string, branch: string): Promise<boolean> {
-  if (!isPlainBranchName(branch) || !isGitRepo(cwd)) return false;
-  const fetched = await runGitStdout({
+export async function branchExistsOnOrigin(cwd: string, branch: string): Promise<boolean | null> {
+  if (!isPlainBranchName(branch) || !isGitRepo(cwd)) return null;
+  const out = await runGitStdout({
     cwd,
-    args: ["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+    args: ["ls-remote", "--heads", "origin", `refs/heads/${branch}`],
     timeoutMs: FETCH_ORIGIN_TIMEOUT_MS,
     capture: "stdout",
   });
-  return fetched !== null;
+  if (out === null) return null;
+  return out.split("\n").some((line) => line.split("\t")[1]?.trim() === `refs/heads/${branch}`);
 }
 
 /** Paths under `.github/workflows/` that `baseRef` changed since its

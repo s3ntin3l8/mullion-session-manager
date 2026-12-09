@@ -422,7 +422,8 @@ export function createGitClient({ request }: GitClientDeps) {
        * listing is empty: workflow paths the base changed since the merge-base. */
       upstreamWorkflowFiles?: string[];
       /** Only with `opts.branch` (and a successful fetch), from an agent that
-       * supports it: whether that branch already exists on origin. */
+       * supports it: whether that branch already exists on origin. Omitted when the
+       * agent could not tell. */
       branchOnOrigin?: boolean;
     }> {
       return sharedGitRead(`diff\0${cwd}\0${baseRef ?? ""}`, opts.fresh === true, () => {

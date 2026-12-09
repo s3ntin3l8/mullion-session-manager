@@ -222,6 +222,14 @@ describe("evaluateWorkflowGate on a remote host", () => {
       });
     });
 
+    it("is clear when the agent could not tell (omitted branchOnOrigin) for a branch with a delta", async () => {
+      const { branchOnOrigin: _omit, ...unknown } = { ...behind, branchOnOrigin: undefined };
+      mockResolveGitDiffStats.mockResolvedValue(unknown);
+      expect(await evaluateWorkflowGate({} as never, branchTask, "remote-1")).toEqual({
+        kind: "clear",
+      });
+    });
+
     it("is clear when the agent's fetch failed, whatever upstream files it reports", async () => {
       mockResolveGitDiffStats.mockResolvedValue({ ...behind, fetched: false });
       expect(
