@@ -117,6 +117,29 @@ describe("isCardExhausted", () => {
     ...overrides,
   });
 
+  it("applies the headroom to the percentage and the used/limit path", () => {
+    expect(isCardExhausted(card({ pctUsed: 90 }), 10)).toBe(true);
+    expect(isCardExhausted(card({ pctUsed: 89 }), 10)).toBe(false);
+    expect(isCardExhausted(card({ usedValue: 900, limitValue: 1000 }), 10)).toBe(true);
+    expect(isCardExhausted(card({ usedValue: 899, limitValue: 1000 }), 10)).toBe(false);
+    // headroom 0 (and the default) behaves as before
+    expect(isCardExhausted(card({ pctUsed: 99 }), 0)).toBe(false);
+    expect(isCardExhausted(card({ pctUsed: 99 }))).toBe(false);
+    expect(isCardExhausted(card({ pctUsed: 100 }), 0)).toBe(true);
+    // a junk or out-of-range headroom is clamped, never widened past 50
+    expect(isCardExhausted(card({ pctUsed: 49 }), 99)).toBe(false);
+    expect(isCardExhausted(card({ pctUsed: 50 }), 99)).toBe(true);
+    expect(isCardExhausted(card({ pctUsed: 99 }), Number.NaN)).toBe(false);
+    expect(isCardExhausted(card({ pctUsed: 99.5 }), -5)).toBe(false);
+  });
+
+  it("never reports a stale, unlimited or number-less card exhausted, whatever the headroom", () => {
+    expect(isCardExhausted(card({ pctUsed: 99, stale: true }), 50)).toBe(false);
+    expect(isCardExhausted(card({ pctUsed: 99, isUnlimited: true }), 50)).toBe(false);
+    expect(isCardExhausted(card({}), 50)).toBe(false);
+    expect(isCardExhausted(card({ usedValue: 5, limitValue: 0 }), 50)).toBe(false);
+  });
+
   it("is exhausted at 100% used", () => {
     expect(isCardExhausted(card({ pctUsed: 100 }))).toBe(true);
     expect(isCardExhausted(card({ pctUsed: 100.1 }))).toBe(true);

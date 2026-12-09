@@ -46,7 +46,7 @@ describe("Runway quota integration routes", () => {
     clearRunwayKey(app);
     // The settings persist in the database across tests, so a test that
     // turns polling off has to turn it back on for the next one.
-    applySettingsPatch(app, { runway: { apiUrl: "", pollSeconds: 60 } });
+    applySettingsPatch(app, { runway: { apiUrl: "", pollSeconds: 60, headroomPercent: 0 } });
     resetRunwayCache();
     resetRunwayQuarantine();
   });
@@ -153,6 +153,21 @@ describe("Runway quota integration routes", () => {
         exhausted: false,
       });
       expect(body.agents[0].resetAt).toBe("2026-10-24T12:00:00.000Z");
+    });
+
+    it("reports exhausted:true for a card inside the configured headroom", async () => {
+      applySettingsPatch(app, {
+        runway: { apiUrl: "https://runway.example", headroomPercent: 10 },
+      });
+      await call("PUT", "/api/integrations/runway/key", { key: "runway-admin" }); // pragma: allowlist secret
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          limits: [{ provider_id: "anthropic", window_type: "weekly", pct_used: 91 }],
+        }),
+      });
+      const body = (await call("GET", "/api/runway/quota")).json();
+      expect(body.agents[0]).toMatchObject({ agent: "claude", pctUsed: 91, exhausted: true });
     });
 
     it("reports a provider mapped to a name no claim can resolve as uncovered (#1841)", async () => {

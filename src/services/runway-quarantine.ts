@@ -297,7 +297,8 @@ export function applyRunwaySnapshot(app: FastifyInstance, limits: RunwayLimits):
   const exhaustedFor = new Map<string, { reason: string; resetAt: Date | null }>();
 
   for (const card of limits.cards) {
-    const exhausted = isCardExhausted(card) && !isCardWindowReset(card, now);
+    const exhausted =
+      isCardExhausted(card, settings.runway.headroomPercent) && !isCardWindowReset(card, now);
     if (!exhausted) continue;
     for (const agent of targetsForProvider(app, card.providerId)) {
       const existing = exhaustedFor.get(agent);

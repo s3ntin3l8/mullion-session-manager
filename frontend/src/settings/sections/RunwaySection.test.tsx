@@ -121,12 +121,24 @@ describe("Settings -> Runway quota", () => {
   it("commits the poll interval", async () => {
     const user = userEvent.setup();
     await renderSection();
-    // The poll interval is the section's only number field.
-    const field = screen.getByRole("spinbutton");
+    const field = screen.getByRole("spinbutton", { name: "Poll interval (seconds)" });
     await user.clear(field);
     await user.type(field, "120");
     await user.tab();
     await waitFor(() => expect(settingsPatches).toContainEqual({ runway: { pollSeconds: 120 } }));
+  });
+
+  it("commits the quota headroom and shows its hint", async () => {
+    const user = userEvent.setup();
+    await renderSection();
+    expect(screen.getByText("Skip claiming when less than N% of the quota is left.")).toBeVisible();
+    const field = screen.getByRole("spinbutton", { name: "Quota headroom (%)" });
+    await user.clear(field);
+    await user.type(field, "10");
+    await user.tab();
+    await waitFor(() =>
+      expect(settingsPatches).toContainEqual({ runway: { headroomPercent: 10 } }),
+    );
   });
 
   it("saves the admin key write-only: clears the input and never shows it back", async () => {

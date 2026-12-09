@@ -286,6 +286,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       minimax: "mcode",
     },
     pollSeconds: 60,
+    headroomPercent: 0,
   },
   browser: {
     enabled: "inherit",

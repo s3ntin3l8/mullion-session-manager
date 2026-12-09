@@ -531,7 +531,8 @@ export async function integrationsRoute(app: FastifyInstance) {
           // exhaustion here would ignore the `used_value >= limit_value` path
           // and the reset lift, and the badge would then claim "Mullion will
           // not claim a task onto <agent>" about a claim the gate allows.
-          exhausted: isCardExhausted(card) && !isCardWindowReset(card),
+          exhausted:
+            isCardExhausted(card, settings.runway.headroomPercent) && !isCardWindowReset(card),
           quarantined: agentQuarantineInfo(app, agent).quarantined,
           // Whether the gate can ever match this target. When false the
           // badge keeps the percentage but must not promise a refusal.
