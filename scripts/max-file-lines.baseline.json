@@ -39,7 +39,7 @@
     "test/plugins/preview-proxy.test.ts": 535,
     "test/services/device-manager.test.ts": 781,
     "test/services/git-worktree.test.ts": 501,
-    "test/services/hermes-review.test.ts": 447,
+    "test/services/hermes-review.test.ts": 446,
     "test/services/scaffold-generate.test.ts": 501,
     "test/routes/project-setup.test.ts": 386,
     "test/scripts/install.test.ts": 296,
