@@ -20,6 +20,7 @@ import { inspectTempStorage, npmCachePath, pruneTempStorage } from "../services/
 import {
   cacheDirPaths,
   inspectCacheStorage,
+  type CacheStorageOptions,
   pruneCacheStorage,
 } from "../services/cache-storage.js";
 import {
@@ -221,7 +222,13 @@ export async function systemResourcesRoute(app: FastifyInstance) {
     ttlMs: SLOW_INSPECT_CACHE_MS,
     onRun: logRun("worktrees"),
   });
-  const caches = createMeasuredProbe(() => inspectCacheStorage(), {
+  // The project-local caches (`turbo`) need the local project rows and the
+  // saved age limit; the rest of the allowlist needs nothing from the app.
+  const cacheOptions = (): CacheStorageOptions => ({
+    projects: listLocalProjects(app),
+    maxAgeDays: getStoredSettings(app.db).diskCleanup.turboMaxAgeDays,
+  });
+  const caches = createMeasuredProbe(() => inspectCacheStorage(cacheOptions()), {
     ttlMs: SLOW_INSPECT_CACHE_MS,
     onRun: logRun("caches"),
   });
@@ -465,7 +472,7 @@ export async function systemResourcesRoute(app: FastifyInstance) {
         source: "caches",
         label: "Caches",
         skip: null,
-        run: step(caches, () => pruneCacheStorage(cacheIds)),
+        run: step(caches, () => pruneCacheStorage(cacheIds, cacheOptions())),
       });
     }
     // Same two-sided rule as volumes: nothing without a request list, and

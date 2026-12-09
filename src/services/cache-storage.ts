@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { diskBytes, dirSize } from "./temp-storage.js";
+import { DEV_WORKTREE_DIRS } from "./dev-worktrees.js";
 import type { CacheDirId, CacheDirStatus, CacheStorageStatus } from "../shared/types.js";
 export type { CacheDirId, CacheDirStatus, CacheStorageStatus } from "../shared/types.js";
 
@@ -89,16 +90,28 @@ const CACHE_DIRS = [
 }>;
 
 // The other direction from the `satisfies` above: every shared CacheDirId has
-// an entry here, so the union (src/shared/api-types/storage.ts) cannot grow an
-// id no table produces.
+// an entry in one of the two tables, so the union (src/shared/api-types/storage.ts)
+// cannot grow an id no table produces.
+// Caches that live inside a project checkout rather than under ~/.cache or the
+// home directory. Same rule: the id is all a client supplies; the path is built
+// from a known project's cwd (and its `.wt/*` worktrees), never from input. The
+// source is age-based (see `pruneProjectCache`), so adding another project-local
+// cache (`.next/cache`, ...) is one more entry here.
+const PROJECT_CACHE_DIRS = [
+  { id: "turbo", label: "Turborepo cache", dir: path.join(".turbo", "cache") },
+] as const satisfies ReadonlyArray<{ id: CacheDirId; label: string; dir: string }>;
+
 const _everyCacheDirIdHasAnEntry: Exclude<
   CacheDirId,
-  (typeof CACHE_DIRS)[number]["id"]
+  (typeof CACHE_DIRS)[number]["id"] | (typeof PROJECT_CACHE_DIRS)[number]["id"]
 > extends never
   ? true
   : never = true;
 
-export const CACHE_DIR_IDS: readonly CacheDirId[] = CACHE_DIRS.map((c) => c.id);
+export const CACHE_DIR_IDS: readonly CacheDirId[] = [
+  ...CACHE_DIRS.map((c) => c.id),
+  ...PROJECT_CACHE_DIRS.map((c) => c.id),
+];
 
 export interface CacheStorageOptions {
   /** Defaults to `~/.cache`. */
@@ -109,6 +122,13 @@ export interface CacheStorageOptions {
   procDir?: string;
   /** Test seam for the `skipInUse` grace window; defaults to the real clock. */
   now?: number;
+  /**
+   * The local projects whose project-local caches (`turbo`) are in scope. Rows
+   * from the `projects` table only: a directory that is not one is never touched.
+   */
+  projects?: ReadonlyArray<{ name: string; cwd: string }>;
+  /** Age past which a project-local cache entry goes; 0 = everything not in use. Default 7. */
+  maxAgeDays?: number;
 }
 
 // An entry created or touched this recently is kept: `npx` makes `<hash>/`
@@ -307,6 +327,49 @@ async function entrySize(target: string): Promise<number> {
   }
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_PROJECT_CACHE_MAX_AGE_DAYS = 7;
+
+interface ProjectCacheRoot {
+  project: string;
+  /** The `<cwd>/.turbo/cache`-style directory. */
+  full: string;
+}
+
+// A project's own checkout plus each real directory directly under its `.wt`,
+// for every project-local cache that is a real directory (neither it nor its
+// parent may be a symlink: emptying "its contents" would reach through the link).
+async function projectCacheRoots(
+  entry: (typeof PROJECT_CACHE_DIRS)[number],
+  options: CacheStorageOptions,
+): Promise<ProjectCacheRoot[]> {
+  const roots: ProjectCacheRoot[] = [];
+  const seen = new Set<string>();
+  for (const project of options.projects ?? []) {
+    const checkouts = [project.cwd];
+    for (const dir of DEV_WORKTREE_DIRS) {
+      const wt = path.join(project.cwd, dir);
+      try {
+        if (!(await realDirectory(wt))) continue;
+        for (const d of await fs.readdir(wt, { withFileTypes: true })) {
+          if (d.isDirectory()) checkouts.push(path.join(wt, d.name));
+        }
+      } catch {
+        // unreadable worktree root: the other checkouts still count
+      }
+    }
+    for (const checkout of checkouts) {
+      const full = path.join(checkout, entry.dir);
+      if (seen.has(full)) continue;
+      seen.add(full);
+      if ((await realDirectory(path.dirname(full))) && (await realDirectory(full))) {
+        roots.push({ project: project.name, full });
+      }
+    }
+  }
+  return roots;
+}
+
 /** Where each allowlisted cache lives, for callers that need to recognise the paths. */
 export function cacheDirPaths(
   options: CacheStorageOptions = {},
@@ -362,7 +425,62 @@ export async function inspectCacheStorage(
       permanent: "permanent" in entry && entry.permanent === true,
     });
   }
+  for (const entry of PROJECT_CACHE_DIRS) {
+    const breakdown: NonNullable<CacheDirStatus["breakdown"]> = [];
+    for (const { project, full } of await projectCacheRoots(entry, options)) {
+      breakdown.push({ project, path: full, bytes: await dirSize(full) });
+    }
+    breakdown.sort((a, b) => b.bytes - a.bytes);
+    caches.push({
+      id: entry.id,
+      label: entry.label,
+      exists: breakdown.length > 0,
+      bytes: breakdown.reduce((sum, b) => sum + b.bytes, 0),
+      permanent: false,
+      breakdown,
+    });
+  }
   return { available: true, root, caches };
+}
+
+// Removes the entries of each project's cache that are older than the age limit
+// and were not touched within the in-use grace window (a running `turbo` build
+// writes there). Only the cache directory's children go, never `.turbo/` itself.
+async function pruneProjectCache(
+  entry: (typeof PROJECT_CACHE_DIRS)[number],
+  options: CacheStorageOptions,
+): Promise<{ reclaimedBytes: number; errors: string[]; cleaned: boolean }> {
+  const now = options.now ?? Date.now();
+  const maxAgeMs = Math.max(0, options.maxAgeDays ?? DEFAULT_PROJECT_CACHE_MAX_AGE_DAYS) * DAY_MS;
+  const roots = await projectCacheRoots(entry, options);
+  let reclaimedBytes = 0;
+  const errors: string[] = [];
+  for (const { full } of roots) {
+    const before = await dirSize(full);
+    let names: string[];
+    try {
+      names = await fs.readdir(full);
+    } catch (error) {
+      errors.push(
+        `${entry.id}: ${error instanceof Error ? error.message : "cannot read directory"}`,
+      );
+      continue;
+    }
+    for (const name of names) {
+      const target = path.join(full, name);
+      try {
+        const age = now - (await fs.lstat(target)).mtimeMs;
+        if (age < IN_USE_GRACE_MS || age < maxAgeMs) continue;
+        await removeEntry(target, false);
+      } catch (error) {
+        errors.push(
+          `${entry.id}/${name}: ${error instanceof Error ? error.message : "remove failed"}`,
+        );
+      }
+    }
+    reclaimedBytes += Math.max(0, before - (await dirSize(full)));
+  }
+  return { reclaimedBytes, errors, cleaned: roots.length > 0 };
 }
 
 let pruneRunning = false;
@@ -418,6 +536,12 @@ export async function pruneCacheStorage(
       }
       reclaimedBytes += Math.max(0, before - (await dirSize(full)));
       cleaned.push(id);
+    }
+    for (const entry of PROJECT_CACHE_DIRS.filter((c) => selected.includes(c.id))) {
+      const result = await pruneProjectCache(entry, options);
+      reclaimedBytes += result.reclaimedBytes;
+      for (const message of result.errors) if (errors.length < 3) errors.push(message);
+      if (result.cleaned) cleaned.push(entry.id);
     }
     return {
       output: `Cleaned ${String(cleaned.length)} cache${cleaned.length === 1 ? "" : "s"}${

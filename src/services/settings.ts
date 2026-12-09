@@ -92,7 +92,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectRoots: [],
   autoDetectHostCheckouts: false,
   externalReadRoots: ["~/.claude/plans", "~/.minimax/v2/sessions"],
-  diskCleanup: { cacheDirs: [], optIns: [] },
+  diskCleanup: { cacheDirs: [], optIns: [], turboMaxAgeDays: 7 },
   launchers: {
     defaultShell: "zsh",
     defaultAgent: "claude",
@@ -525,6 +525,13 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     diskCleanup: {
       cacheDirs: sanitizeCacheDirIds(settings.diskCleanup.cacheDirs),
       optIns: sanitizeOptInIds(settings.diskCleanup.optIns),
+      turboMaxAgeDays: Math.floor(
+        safeNumber(settings.diskCleanup.turboMaxAgeDays, {
+          min: 0,
+          max: 365,
+          fallback: DEFAULT_SETTINGS.diskCleanup.turboMaxAgeDays,
+        }),
+      ),
     },
     terminal: {
       ...settings.terminal,

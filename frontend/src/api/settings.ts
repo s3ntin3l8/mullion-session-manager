@@ -164,7 +164,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectRoots: [],
   autoDetectHostCheckouts: false,
   externalReadRoots: ["~/.claude/plans", "~/.minimax/v2/sessions"],
-  diskCleanup: { cacheDirs: [], optIns: [] },
+  diskCleanup: { cacheDirs: [], optIns: [], turboMaxAgeDays: 7 },
   launchers: {
     defaultShell: "zsh",
     defaultAgent: "claude",

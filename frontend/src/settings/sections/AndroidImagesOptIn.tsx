@@ -34,7 +34,7 @@ export function AndroidImagesOptIn({
             onChange={(next) =>
               updateSettings({
                 diskCleanup: {
-                  cacheDirs: settings.diskCleanup.cacheDirs,
+                  ...settings.diskCleanup,
                   optIns: next
                     ? [...optIns.filter((id) => id !== ID), ID]
                     : optIns.filter((id) => id !== ID),
