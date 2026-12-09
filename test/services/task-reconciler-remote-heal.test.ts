@@ -203,6 +203,42 @@ describe("reconcileTasks — healing an untracked remote session (#3175)", () =>
     expect(read().status).toBe("in_progress");
   });
 
+  it("an agent too old to reattach leaves the task untouched before the budget", async () => {
+    const spies = agent({ reattach: "refused" });
+    const { app, read } = await remoteWorker(spies, { claimedAgoMin: 30 });
+
+    await reconcileTasks(app);
+
+    expect(spies.reattachSurviving).toHaveBeenCalledTimes(1);
+    expect(read().status).toBe("in_progress");
+    expect(read().failureReason).toBeNull();
+  });
+
+  it("an agent too old to reattach still fails at the budget", async () => {
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", true));
+    const spies = agent({ reattach: "refused" });
+    const { app, read } = await remoteWorker(spies);
+    vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+
+    await reconcileTasks(app);
+
+    expect(read().status).toBe("failed");
+    expect(read().failureReason).toContain("budget exceeded");
+  });
+
+  it("a master the agent finds dead on reattach takes the failure path without a retry", async () => {
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus("0000000", true));
+    const spies = agent({ reattach: "not-running" });
+    const { app, read } = await remoteWorker(spies);
+    vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
+
+    await reconcileTasks(app);
+
+    expect(spies.reattachSurviving).toHaveBeenCalledTimes(1);
+    expect(read().status).toBe("failed");
+    expect(read().failureReason).toContain("budget exceeded");
+  });
+
   it("a worker still mid-turn after the reattach is left alone", async () => {
     const spies = agent({ afterInfo: workingInfo() });
     const { app, read } = await remoteWorker(spies, { claimedAgoMin: 30 });

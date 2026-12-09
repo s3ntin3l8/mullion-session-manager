@@ -137,6 +137,8 @@ export interface CreateSessionOptions {
    * fall back to, because a wrongly-on unattended session would stall on a
    * dialog nobody answers, while wrongly-off is simply the old behaviour. */
   mcpConfirm?: boolean;
+  /** #3175 — never launch: a dead dtach master makes spawn throw ReattachOnlyDeadError. */
+  reattachOnly?: boolean;
   /** Issue #937 — the install-wide workflow-conventions text, already fully
    * resolved (gated on both the global text being non-empty AND this
    * project's own injectWorkflowConventions column) by

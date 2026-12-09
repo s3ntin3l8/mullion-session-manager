@@ -210,3 +210,21 @@ export async function secureIpcEndpoint(
   }
   return restrictPipeToCurrentUser(endpoint, opts);
 }
+
+/** #3175 — a reattach-only spawn found no live master and refused to launch one. */
+export class ReattachOnlyDeadError extends Error {
+  constructor(id: string) {
+    super(`session ${id}: the process is not running; refusing to launch a new one`);
+    this.name = "ReattachOnlyDeadError";
+  }
+}
+
+/** Remove a dead master's stale socket file so a fresh one can bind. */
+export function removeStaleSocket(socketPath: string): void {
+  try {
+    // A dead named pipe leaves no file behind (Windows) — nothing to remove.
+    if (!isPipePath(socketPath)) unlinkSync(socketPath);
+  } catch {
+    // ENOENT is the expected case (no prior session at all).
+  }
+}

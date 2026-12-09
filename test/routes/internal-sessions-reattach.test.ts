@@ -13,6 +13,11 @@ vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
 vi.mock("node:child_process", async (importOriginal) =>
   mockChildProcessSpawn(await importOriginal<typeof ChildProcess>(), { passthrough: ["git"] }),
 );
+// What dtach's socket answers when the session's own spawn probes it.
+vi.mock("../../src/services/unix-socket.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  probeSocket: async (p: string) => (p.includes("7104") ? "dead" : "live"),
+}));
 const { replaySpy } = vi.hoisted(() => ({ replaySpy: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../src/services/codex-stop-replay.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -88,6 +93,12 @@ describe("POST /internal/sessions with reattachOnly (agent role)", () => {
     expect(res.statusCode).toBe(201);
     expect(app.pty.get("7103")).toBeDefined();
     expect(replaySpy).toHaveBeenCalledWith(expect.anything(), "7103", 1234);
+    await app.close();
+  });
+
+  it("refuses with 409 and launches nothing when the master dies after the liveness check", async () => {
+    const { app, res, launched } = await reattach("7104", "alive");
+    expect([res.statusCode, launched, app.pty.get("7104")]).toEqual([409, false, undefined]);
     await app.close();
   });
 });

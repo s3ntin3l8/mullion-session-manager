@@ -21,6 +21,7 @@ import {
   touchSessionBrowserTarget,
 } from "../services/session-browser-targets.js";
 import type { SessionInfo } from "../services/pty-manager.js";
+import { ReattachOnlyDeadError } from "../services/unix-socket.js";
 import { replayCodexStopSince } from "../services/codex-stop-replay.js";
 import { adapterHasInitialPromptArgs } from "../services/hook-adapters/index.js";
 import { explicitModelError } from "../services/task-model-resolve.js";
@@ -185,7 +186,8 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       }
       // #3175 — reattach only: getOrCreate re-bootstraps a fresh program when
       // the dtach socket probes dead, so the master is checked FIRST and only
-      // an "alive" answer (or an already-tracked live session) goes on. A
+      // an "alive" answer (or an already-tracked live session) goes on, and
+      // getOrCreate's own dead probe throws instead of launching (the race). A
       // dead master is a 409, an unverifiable one a 503 (the primary reads a
       // 5xx as "try again", never as dead).
       let size = { cols, rows };
@@ -234,6 +236,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         githubAuth,
         model,
         smallModel,
+        reattachOnly,
       });
       // #3557 — wait for the launch itself, as LocalBackend.spawn does (B6).
       // Without this a launch that failed on this host (a cwd that does not
@@ -244,6 +247,15 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       try {
         await session.spawnOutcome();
       } catch (err) {
+        // #3175 — the master died after the pre-check above: same 409.
+        if (err instanceof ReattachOnlyDeadError) {
+          if (app.pty.get(id) === session) app.pty.kill(id);
+          return reply.code(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: "the session's process is not running; refusing to launch a new one",
+          });
+        }
         // Only the Session this request made: never one a later call replaced.
         if (app.pty.get(id) === session) app.pty.kill(id);
         // 422, not 5xx: the primary reads a 5xx as "host unreachable" and

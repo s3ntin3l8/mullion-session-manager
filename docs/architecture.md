@@ -124,7 +124,9 @@ capped).
 _Reattach never launches._ `getOrCreate` re-bootstraps a program when a dtach
 socket probes dead, so the spawn body gained `reattachOnly`: the agent checks
 the master first and answers 409 for a dead one (503 when it cannot tell) and
-keeps the stored terminal size. An agent too old to know the field would strip
+keeps the stored terminal size. The option also reaches the session's own spawn,
+whose dead-socket probe throws (also a 409) instead of bootstrapping, so a
+master that dies between the check and the launch is not relaunched. An agent too old to know the field would strip
 it and spawn, so the primary sends it only to a host that advertises the
 `reattachOnly` launch option. With the claim time (`replayStopSince`) the agent
 also replays a codex turn end its restart dropped, from the rollout file
