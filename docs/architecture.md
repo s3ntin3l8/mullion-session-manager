@@ -96,6 +96,53 @@ the sweep, the re-check is strictly read-only — it never stops, terminates,
 respawns or reattaches anything, and ownership stays resolved by the scope's
 socket path, never by unit name.
 
+**Healing an untracked remote session (#3175).** An agent that restarts
+mid-turn re-registers a surviving session's hook token
+(`adoptSurvivingHookTokens`) but its `PtyManager` does not track the session
+again, so `liveStatus` answers `null` for it. If the worker's `Stop` was lost
+too (the forwarder retries for about 97 s, `STOP_RETRY_DELAYS_MS`), the primary
+would never see "finished" and fail a finished task at the budget (task
+1060562: a 120-minute failure for minutes of work). `healUntrackedLocalSession`
+already covers the local host; `healUntrackedRemoteSession`
+(`src/services/session-adopt-remote.ts`) is its counterpart, called from the
+same two reconciler sites (workers, review sessions) when a remote session's
+`liveStatus` is `null`.
+
+_Decision (2026-12-04): the primary polls and heals through the RPCs it
+already has._ The agent stays database-less and the agent channel stays
+request/response. The heal asks `liveness` whether the dtach master is alive;
+if so it sends a reattach-only `POST /internal/sessions`, then re-reads
+`liveStatus` (fresh, past the 1.5 s cache). A dead master keeps today's
+failure path; an agent that cannot be reached, or a master that cannot be
+verified, skips the tick (the agent being down must not by itself fail a task),
+though an unverifiable or refused answer stops holding the task once its budget
+is gone. A reattached worker that is still mid-turn reads as working and is
+left alone. Attempts back off in memory (`REMOTE_HEAL_BACKOFF_MS`, one per
+session per three ticks; entries are dropped when the task ends and the map is
+capped).
+
+_Reattach never launches._ `getOrCreate` re-bootstraps a program when a dtach
+socket probes dead, so the spawn body gained `reattachOnly`: the agent checks
+the master first and answers 409 for a dead one (503 when it cannot tell) and
+keeps the stored terminal size. An agent too old to know the field would strip
+it and spawn, so the primary sends it only to a host that advertises the
+`reattachOnly` launch option. With the claim time (`replayStopSince`) the agent
+also replays a codex turn end its restart dropped, from the rollout file
+(`replayCodexStopSince`, the DB-free half of the local `replayDroppedCodexStop`).
+
+_Rejected:_ (1) the agent pushing the turn end — it needs a new agent-to-primary
+message direction plus boot-time re-evaluation of every session on a database-less
+agent, a lot of machinery for one recovery path; (2) accepting the residual
+window — it is not small: any agent restart during a turn leaves the session
+untracked until the budget runs out, up to 120 minutes of a finished task
+reported as failed.
+
+_Residual window._ An agent that stays unreachable for the whole period up to
+the budget still fails the task at the budget, and so does a master that stays
+unverifiable. A Claude Code `Stop` lost across a restart is not replayed: the
+agent only learns that session's transcript path from its first hook, so a
+reattached Claude session reports its turn end when it next ends a turn.
+
 The scope's unit name (`crs-session-<instanceId>-<id>`,
 `session-process.ts`'s `scopeUnitName`) is namespaced per Mullion instance
 (issue #1140) since the underlying systemd `--user` namespace is
