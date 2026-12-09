@@ -25,6 +25,9 @@ import { KeptSessionWorktrees } from "./KeptSessionWorktrees.js";
 import { AndroidImagesOptIn } from "./AndroidImagesOptIn.js";
 import { SpaceReport } from "./SpaceReport.js";
 
+// Age limits for the project-local Turborepo cache; 0 clears everything.
+const TURBO_AGE_CHOICES = [0, 1, 3, 7, 14, 30, 90];
+
 function describeWorktree(candidate: DevWorktreeCandidate): string {
   const kind = candidate.kind === "claude-agent" ? "Claude agent" : "worktree";
   const why =
@@ -393,6 +396,7 @@ export function StorageSection() {
   const visibleCaches = (caches?.caches ?? []).filter(
     (c) => c.exists || selectedCaches.includes(c.id),
   );
+  const turbo = visibleCaches.find((c) => c.id === "turbo");
   // The server runs the cleanup (it can take minutes) and decides which sources
   // take part; this only starts it and follows its progress. When it finishes
   // the server has dropped its measurements, so ask for fresh ones.
@@ -557,6 +561,7 @@ export function StorageSection() {
                 onChange={(on) =>
                   updateSettings({
                     diskCleanup: {
+                      ...settings.diskCleanup,
                       cacheDirs: selectedCaches,
                       optIns: on
                         ? [
@@ -644,6 +649,7 @@ export function StorageSection() {
                     onChange={(on) =>
                       updateSettings({
                         diskCleanup: {
+                          ...settings.diskCleanup,
                           optIns: selectedOptIns,
                           cacheDirs: on
                             ? [...selectedCaches, cache.id]
@@ -656,6 +662,43 @@ export function StorageSection() {
               </div>
             ))}
           </div>
+          {turbo?.exists && (
+            <div className="settings-info-table" data-testid="turbo-cache-details">
+              <div className="settings-info-row">
+                <span className="settings-info-key">
+                  Turborepo cache: remove entries older than
+                </span>
+                <span className="settings-info-value">
+                  <select
+                    aria-label="Turborepo cache age limit"
+                    value={String(settings.diskCleanup.turboMaxAgeDays)}
+                    onChange={(e) =>
+                      updateSettings({
+                        diskCleanup: {
+                          ...settings.diskCleanup,
+                          turboMaxAgeDays: Number(e.target.value),
+                        },
+                      })
+                    }
+                  >
+                    {TURBO_AGE_CHOICES.map((days) => (
+                      <option key={days} value={days}>
+                        {days === 0 ? "Clear all" : `${String(days)} days`}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              </div>
+              {(turbo.breakdown ?? []).map((row) => (
+                <div key={row.path} className="settings-info-row">
+                  <span className="settings-info-key" title={row.path}>
+                    {row.project} · {row.path}
+                  </span>
+                  <span className="settings-info-value">{formatBytes(row.bytes)}</span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="settings-footer-note">
             Ticked caches (from <code>{caches.root}</code> and elsewhere in your home directory) are
             emptied by aggressive cleanup only (

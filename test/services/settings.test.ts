@@ -254,6 +254,18 @@ describe("sanitizeSettings", () => {
     expect(sanitizeSettings(mergeSettings({})).diskCleanup.cacheDirs).toEqual([]);
   });
 
+  it("keeps diskCleanup.turboMaxAgeDays a whole number of days from 0 to 365", () => {
+    const age = (v: unknown) =>
+      sanitizeSettings(mergeSettings({ diskCleanup: { turboMaxAgeDays: v } })).diskCleanup
+        .turboMaxAgeDays;
+    expect(age(undefined)).toBe(7);
+    expect(age(0)).toBe(0);
+    expect(age(3.9)).toBe(3);
+    expect(age(-1)).toBe(7);
+    expect(age(9999)).toBe(7);
+    expect(age("2")).toBe(7);
+  });
+
   it("keeps only allowlisted ids in diskCleanup.optIns", () => {
     const dirty = mergeSettings({
       diskCleanup: { optIns: ["docker-volumes", "rm -rf", "docker-volumes", 7] },

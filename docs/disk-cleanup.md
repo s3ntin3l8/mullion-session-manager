@@ -201,6 +201,19 @@ fails with `EACCES`; symlinks are never followed or changed. The server only emp
 are both ticked in the stored settings and requested, so neither side can
 widen the other.
 
+**`turbo`** ("Turborepo cache") is the one project-local entry (`PROJECT_CACHE_DIRS`
+in `cache-storage.ts`; every other id is relative to `~/.cache` or the home
+directory). It resolves to `<cwd>/.turbo/cache` for each project on the local
+host (`projects` rows only) and for each real directory directly under that
+project's `.wt/`; paths come from those rows, never from the request. Other
+hosts' checkouts are not reached. The inventory sums the bytes and lists them per
+checkout (`breakdown`). Pruning is age-based: entries last modified more than
+`diskCleanup.turboMaxAgeDays` ago (default 7; `0` = clear all) go, except any
+modified within the last 10 minutes (`IN_USE_GRACE_MS`), so a running `turbo`
+build is not broken. Only the children of `.turbo/cache` are removed, never
+`.turbo/` itself or anything else in the project. Opt-in and aggressive-only like
+the rest.
+
 Four more were added because they grow unnoticed (#2188):
 
 - **`gh`** (`~/.cache/gh`) and **`claude-cli-nodejs`** (`~/.cache/claude-cli-nodejs`):

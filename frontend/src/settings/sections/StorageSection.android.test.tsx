@@ -16,7 +16,10 @@ function ready<T>(data: T) {
 
 function setup(android: AndroidImagesStatus, optIns: OptInId[] = []) {
   useDashboardStore.setState({
-    settings: { ...DEFAULT_SETTINGS, diskCleanup: { cacheDirs: [], optIns } },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      diskCleanup: { ...DEFAULT_SETTINGS.diskCleanup, cacheDirs: [], optIns },
+    },
     settingsLoaded: true,
   });
   const empty = ready({ available: false });
@@ -64,7 +67,11 @@ describe("StorageSection Android system images opt-in", () => {
     ).toBeTruthy();
     fireEvent.click(toggle);
     expect(update).toHaveBeenLastCalledWith({
-      diskCleanup: { cacheDirs: [], optIns: ["android-system-images"] },
+      diskCleanup: {
+        ...DEFAULT_SETTINGS.diskCleanup,
+        cacheDirs: [],
+        optIns: ["android-system-images"],
+      },
     });
   });
 

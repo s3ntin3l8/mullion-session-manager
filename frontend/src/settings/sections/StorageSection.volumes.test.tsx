@@ -28,7 +28,10 @@ function ready<T>(data: T) {
 
 function setup(optIns: OptInId[] = []) {
   useDashboardStore.setState({
-    settings: { ...DEFAULT_SETTINGS, diskCleanup: { cacheDirs: [], optIns } },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      diskCleanup: { ...DEFAULT_SETTINGS.diskCleanup, cacheDirs: [], optIns },
+    },
     settingsLoaded: true,
   });
   const empty = ready({ available: false });
@@ -63,7 +66,7 @@ describe("StorageSection anonymous volumes opt-in", () => {
     expect(screen.getByText(/Named volumes are never removed/)).toBeTruthy();
     fireEvent.click(toggle);
     expect(update).toHaveBeenLastCalledWith({
-      diskCleanup: { cacheDirs: [], optIns: ["docker-volumes"] },
+      diskCleanup: { ...DEFAULT_SETTINGS.diskCleanup, cacheDirs: [], optIns: ["docker-volumes"] },
     });
   });
 

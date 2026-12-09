@@ -20,6 +20,8 @@ import { inspectTempStorage, npmCachePath, pruneTempStorage } from "../services/
 import {
   cacheDirPaths,
   inspectCacheStorage,
+  projectCachePaths,
+  type CacheStorageOptions,
   pruneCacheStorage,
 } from "../services/cache-storage.js";
 import {
@@ -221,7 +223,13 @@ export async function systemResourcesRoute(app: FastifyInstance) {
     ttlMs: SLOW_INSPECT_CACHE_MS,
     onRun: logRun("worktrees"),
   });
-  const caches = createMeasuredProbe(() => inspectCacheStorage(), {
+  // The project-local caches (`turbo`) need the local project rows and the
+  // saved age limit; the rest of the allowlist needs nothing from the app.
+  const cacheOptions = (): CacheStorageOptions => ({
+    projects: listLocalProjects(app),
+    maxAgeDays: getStoredSettings(app.db).diskCleanup.turboMaxAgeDays,
+  });
+  const caches = createMeasuredProbe(() => inspectCacheStorage(cacheOptions()), {
     ttlMs: SLOW_INSPECT_CACHE_MS,
     onRun: logRun("caches"),
   });
@@ -238,6 +246,10 @@ export async function systemResourcesRoute(app: FastifyInstance) {
   // What the "where the space is" report marks as something cleanup can handle.
   const spaceCovered = () => [
     ...cacheDirPaths().map(({ path: dir, label }) => ({ path: dir, label })),
+    ...projectCachePaths(listLocalProjects(app)).map(({ path: dir, label }) => ({
+      path: dir,
+      label,
+    })),
     // The directory the temp tier actually empties, not all of ~/.npm.
     { path: npmCachePath(), label: "npm cache" },
     { path: path.dirname(defaultOpencodeDbPath()), label: "opencode database" },
@@ -465,7 +477,7 @@ export async function systemResourcesRoute(app: FastifyInstance) {
         source: "caches",
         label: "Caches",
         skip: null,
-        run: step(caches, () => pruneCacheStorage(cacheIds)),
+        run: step(caches, () => pruneCacheStorage(cacheIds, cacheOptions())),
       });
     }
     // Same two-sided rule as volumes: nothing without a request list, and

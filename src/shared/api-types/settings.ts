@@ -172,6 +172,10 @@ export interface AppSettings {
   // because they're slow to re-download (Playwright browsers, HF models).
   diskCleanup: {
     cacheDirs: CacheDirId[];
+    // The project-local Turborepo cache is pruned by age: entries untouched
+    // for this many days go; 0 clears everything (bar what a running build
+    // just wrote). Whole days, 0-365.
+    turboMaxAgeDays: number;
     // Non-directory sources the aggressive cleanup may act on (e.g.
     // "docker-volumes"); allowlisted by OPT_IN_IDS. Empty = none.
     optIns: OptInId[];

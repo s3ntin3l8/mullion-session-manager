@@ -223,7 +223,8 @@ export type CacheDirId =
   | "trash"
   | "claude-versions"
   | "claude-remote-cli"
-  | "minimax-releases";
+  | "minimax-releases"
+  | "turbo";
 
 export interface CacheDirStatus {
   id: CacheDirId;
@@ -232,6 +233,11 @@ export interface CacheDirStatus {
   exists: boolean;
   /** Emptying is irreversible: the contents are not rebuilt or re-downloaded. */
   permanent: boolean;
+  /**
+   * For a project-local cache (`turbo`): where the bytes are, one row per
+   * project checkout or `.wt/*` worktree that holds some, largest first.
+   */
+  breakdown?: Array<{ project: string; path: string; bytes: number }>;
 }
 
 export interface CacheStorageStatus {

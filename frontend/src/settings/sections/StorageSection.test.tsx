@@ -31,6 +31,11 @@ import {
 
 // The stale developer worktrees suite (#1605) is in
 // StorageSection.worktrees.test.tsx (#3699).
+const withCaches = (cacheDirs: typeof DEFAULT_SETTINGS.diskCleanup.cacheDirs) => ({
+  ...DEFAULT_SETTINGS,
+  diskCleanup: { ...DEFAULT_SETTINGS.diskCleanup, cacheDirs },
+});
+
 describe("Settings -> Storage", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -339,9 +344,7 @@ describe("Settings -> Storage", () => {
           caches: [{ id: "pip", label: "pip", bytes: GIB, exists: true, permanent: false }],
         },
       });
-      useDashboardStore.setState({
-        settings: { ...DEFAULT_SETTINGS, diskCleanup: { cacheDirs: ["pip"], optIns: [] } },
-      });
+      useDashboardStore.setState({ settings: withCaches(["pip"]) });
       mockCleanup(jobOf({ mode: "aggressive" }));
       render(<StorageSection />);
       await confirm("Aggressive cleanup…");
@@ -730,9 +733,7 @@ describe("Settings -> Storage", () => {
 
     it("keeps an opted-in cache that vanished from disk listed so the stale opt-in can be cleared", async () => {
       setup({ caches });
-      useDashboardStore.setState({
-        settings: { ...DEFAULT_SETTINGS, diskCleanup: { cacheDirs: ["go-build"], optIns: [] } },
-      });
+      useDashboardStore.setState({ settings: withCaches(["go-build"]) });
       render(<StorageSection />);
       const toggle = await screen.findByRole("button", {
         name: "Clean Go build cache in aggressive cleanup",
