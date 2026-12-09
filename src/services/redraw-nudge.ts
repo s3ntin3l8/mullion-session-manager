@@ -33,7 +33,7 @@
 // `getSize()` — rather than this class reaching into Session's ptyProcess/
 // cols/rows fields directly. `getSize()` is read fresh at each stage
 // (trigger-time for the dip-row math, live at dip/restore time for cols and
-// at restore time for rows) rather than captured once — Session.resize()'s
+// rows) rather than captured once — Session.resize()'s
 // own comment documents why a real resize landing mid-cycle must still be
 // respected by the eventual restore.
 //
