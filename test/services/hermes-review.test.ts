@@ -76,6 +76,7 @@ describe("hermes review relay", () => {
         modelProvider: "",
         promptRepo: "acme/.github",
         promptPath: "review.md",
+        ...{ triagePromptRepo: "", triagePromptPath: "hermes-triage-prompt.md" },
         cooldownMinutes: 10,
       },
     });
@@ -241,8 +242,7 @@ describe("hermes review relay", () => {
 
     it("uses its own idempotency key namespace", async () => {
       await requestRelay(app, ISSUE);
-      const [post] = calls("/v1/runs");
-      const init = post[1] as RequestInit;
+      const init = calls("/v1/runs")[0][1] as RequestInit;
       const headers = init.headers as Record<string, string>;
       expect(headers["Idempotency-Key"]).toContain("mullion-triage:acme/widgets#7");
     });
