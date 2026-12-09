@@ -7,6 +7,7 @@ const reject = vi.hoisted(() => () => Promise.reject(lost.err));
 const clientMock = vi.hoisted(() => ({
   sessions: {
     spawn: reject,
+    reattach: reject,
     terminate: reject,
     uploadImage: reject,
     uploadFile: reject,
@@ -57,6 +58,10 @@ const backend = () => resolveBackend({ db: {} } as unknown as FastifyInstance, "
 type Call = [string, (b: Record<string, (...a: never[]) => Promise<unknown>>) => Promise<unknown>];
 const CALLS: Call[] = [
   ["spawn", (b) => b.spawn({ id: "1", cwd: "/x", command: "c", cols: 1, rows: 1 } as never)],
+  [
+    "reattachSurviving",
+    (b) => b.reattachSurviving({ id: "1", cwd: "/x", command: "c", cols: 1, rows: 1 } as never),
+  ],
   ["terminate", (b) => b.terminate("1" as never)],
   [
     "uploadImage",

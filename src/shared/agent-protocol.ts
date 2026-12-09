@@ -103,6 +103,7 @@ export const AGENT_LAUNCH_OPTIONS = [
   // An agent without it strips the field and would spawn, so the primary
   // gates on it before sending either.
   "reattachOnly",
+  "replayStopSince",
 ] as const;
 export type AgentLaunchOption = (typeof AGENT_LAUNCH_OPTIONS)[number];
 
