@@ -14,8 +14,21 @@
 #
 #   $MULLION_HOME/Mullion Server.app/
 #     Contents/Info.plist          CFBundleName "Mullion Server", com.mullion.server,
-#                                  and MullionNodeSource (the source path + SHA-256)
+#                                  MullionNodeSource (the source path + SHA-256)
+#                                  and MullionNodeLibraries (the SHA-256 of each
+#                                  SOURCE dylib that was copied, not of the
+#                                  signed copy, by its path from the node's dir)
 #     Contents/MacOS/mullion-node  a copy of the resolved node binary
+#     Contents/lib/...             a copy of each dylib the node links relative
+#                                  to itself (Homebrew's libnode.N.dylib); under
+#                                  Contents/MacOS/ when its rpath leads there
+#
+# Only the node's own direct dependencies are looked at. One named
+# @rpath/@loader_path/@executable_path is copied to where the bundled node
+# will look for it: the node's own LC_RPATH entry, read from Contents/MacOS
+# (an rpath is added if that would leave the bundle). One named by an
+# absolute path (/opt/homebrew/..., /usr/local/...), or found through an
+# absolute rpath, stays where it is: the copy resolves it as the original does.
 #
 # It lives outside releases/ and current/, so a self-update (which repoints
 # `current`) leaves it, and its grant, alone. Whatever is granted to it still
@@ -27,21 +40,21 @@
 #   macos-app-wrapper.sh check [--json] [--home DIR] [--node PATH] [--plist FILE]
 #
 #   build  (Re)builds the bundle from PATH (default: `command -v node`). When
-#          the bundle exists, was built from a binary with the same SHA-256,
-#          and still passes `codesign --verify --strict`, it is left untouched
-#          (verified, never re-signed), so an existing grant survives a
-#          reinstall. Any other bundle (none yet, a changed node, or one that
-#          fails the verify) is rebuilt in a temp dir, signed and verified,
+#          the bundle exists, was built from a binary and dylibs with the same
+#          SHA-256s, and still passes `codesign --verify --strict`, it is left
+#          untouched (verified, never re-signed), so an existing grant survives
+#          a reinstall. Any other bundle (none yet, a changed node or dylib, or
+#          one that fails the verify) is rebuilt in a temp dir, signed and verified,
 #          and only then moved into place; a rebuilt bundle needs its privacy
 #          permissions granted again. Exits non-zero, leaving any
 #          existing bundle as it was, when it cannot build or sign.
 #          A bundle is only ever put in place if its own node STARTS:
-#          a node that links a non-system dylib (Homebrew's links
-#          @rpath/libnode.N.dylib, which a copy cannot find) is refused up
-#          front, and the signed copy is smoke-tested (`mullion-node
-#          --version`: exit 0, the source node's version) before it is moved
-#          into place. Either failure exits 3, prints the reason on stderr and
-#          reports state "fallback": the caller keeps running node directly
+#          a node linking a dylib that cannot be found or placed inside the
+#          bundle is refused up front, and the signed copy (dylibs first, then
+#          the bundle) is smoke-tested (`mullion-node --version`: exit 0, the
+#          source node's version) before it is moved into place. Either
+#          failure exits 3, prints the reason on stderr and reports state
+#          "fallback": the caller keeps running node directly
 #          and must not point launchd at the bundle.
 #          --json prints {"path","state","rebuilt","nodeSource","nodeSha256"};
 #          on exit 3 {"path","state":"fallback","reason","rebuilt":false,
@@ -55,8 +68,8 @@
 #                                  installer recorded it in install.json
 #            nodeSource            the binary the bundle was built from
 #            currentNode           the resolved `command -v node` (or --node)
-#            stale                 the bundle's recorded hash is not the
-#                                  current node's
+#            stale                 a recorded hash is not the current node's
+#                                  (or its copied dylibs')
 #          This object is the contract `mullion-host status --json` and the
 #          tray consume (#2194, mullion-helper#105): change it only together
 #          with them.
@@ -250,7 +263,8 @@ cmd_check() {
   current="$(current_node)"
   if [ "$exists" = true ] && [ -n "$recorded" ] && [ -n "$current" ] && [ -f "$current" ]; then
     current_sha="$(sha256_file "$current" 2>/dev/null || true)"
-    if [ -n "$current_sha" ] && [ "$current_sha" != "$recorded" ]; then
+    if [ -n "$current_sha" ] &&
+      { [ "$current_sha" != "$recorded" ] || libs_changed "$current"; }; then
       stale=true
     fi
   fi
@@ -297,7 +311,7 @@ cleanup_stage() {
 }
 
 write_info_plist() {
-  local file="$1" version="$2" src="$3" sha="$4"
+  local file="$1" version="$2" src="$3" sha="$4" libs="$5"
   cat >"$file" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -327,7 +341,7 @@ write_info_plist() {
     <string>$(xml_escape "$src")</string>
     <key>sha256</key>
     <string>$sha</string>
-  </dict>
+  </dict>$libs
 </dict>
 </plist>
 EOF
@@ -365,14 +379,137 @@ print_build_result() {
   fi
 }
 
-# The non-system libraries SRC links dynamically (one per line): anything
-# @rpath-relative or under /opt/homebrew or /usr/local. A copy of the binary
-# in the bundle cannot resolve them. Empty without otool (nothing to ask);
-# the smoke test is the backstop then.
-dynamic_deps() {
+# The libraries SRC links relative to itself (one per line): the ones a copy
+# inside the bundle cannot find by itself. Empty without otool (nothing to
+# ask); the smoke test is the backstop then.
+relative_deps() {
   command -v otool >/dev/null 2>&1 || return 0
-  otool -L "$1" 2>/dev/null | tail -n +2 | awk '{print $1}' |
-    grep -E '^(@rpath|@loader_path|@executable_path|/opt/homebrew|/usr/local)/' || true
+  otool -L "$1" 2>/dev/null | tail -n +2 |
+    sed -e 's/^[[:space:]]*//' -e 's/ (compatibility version.*$//' |
+    grep -E '^@(rpath|loader_path|executable_path)/' || true
+}
+
+# SRC's LC_RPATH entries, in the order dyld searches them.
+node_rpaths() {
+  otool -l "$1" 2>/dev/null | awk '
+    $1 == "cmd" { rpath = ($2 == "LC_RPATH") }
+    rpath && $1 == "path" {
+      sub(/^[ \t]*path /, "")
+      sub(/ \(offset [0-9]+\)$/, "")
+      print
+      rpath = 0
+    }
+  '
+}
+
+# contents_path REL — REL, a path from the bundle's Contents/, with "." and
+# ".." resolved textually. Fails when it leaves Contents/, or names the
+# bundle's own executable or Info.plist.
+contents_path() (
+  set -f
+  IFS=/
+  out=()
+  for part in $1; do
+    case "$part" in
+      "" | .) ;;
+      ..)
+        [ "${#out[@]}" -gt 0 ] || return 1
+        unset "out[$((${#out[@]} - 1))]"
+        ;;
+      *) out+=("$part") ;;
+    esac
+  done
+  [ "${#out[@]}" -gt 0 ] || return 1
+  case "${out[*]}" in
+    Info.plist | "MacOS/$EXEC_NAME") return 1 ;;
+  esac
+  printf '%s\n' "${out[*]}"
+)
+
+# What has to go into the bundle for SRC, one tab-separated line each:
+#   lib <path from SRC's directory> <path from Contents/>
+#   rpath <rpath to add to the bundled node>
+# Prints the reason instead and returns 1 when a library cannot be provided.
+plan_libs() {
+  local src="$1" dir rpaths dep rpath tail name from dest found add=false
+  dir="$(dirname "$src")"
+  rpaths="$(node_rpaths "$src")"
+  while IFS= read -r dep; do
+    [ -n "$dep" ] || continue
+    name="${dep#*/}"
+    from=""
+    dest=""
+    found=false
+    case "$dep" in
+      @rpath/*)
+        case "/$name/" in
+          */../*)
+            printf '%s links %s, which would not stay inside %s' "$src" "$dep" "$BUNDLE_NAME"
+            return 1
+            ;;
+        esac
+        while IFS= read -r rpath; do
+          case "$rpath" in
+            @loader_path | @loader_path/* | @executable_path | @executable_path/*)
+              tail="${rpath#@*_path}"
+              [ -f "$dir$tail/$name" ] || continue
+              from="${tail#/}${tail:+/}$name"
+              dest="$(contents_path "MacOS$tail/$name")" || dest=""
+              found=true
+              ;;
+            /*)
+              [ -f "$rpath/$name" ] || continue
+              found=true
+              ;;
+            *) continue ;;
+          esac
+          break
+        done <<<"$rpaths"
+        # Found beside the node, but the same rpath leads out of the bundle.
+        if [ -n "$from" ] && [ -z "$dest" ]; then
+          dest="$(contents_path "lib/$name")" || dest=""
+          grep -qxF "@loader_path/../lib" <<<"$rpaths" || add=true
+        fi
+        ;;
+      *)
+        if [ -f "$dir/$name" ]; then
+          found=true
+          from="$name"
+          dest="$(contents_path "MacOS/$name")" || dest=""
+        fi
+        ;;
+    esac
+    if [ "$found" != true ]; then
+      printf '%s links %s, which was not found where its rpaths lead' "$src" "$dep"
+      return 1
+    fi
+    [ -n "$from" ] || continue
+    if [ -z "$dest" ]; then
+      printf '%s links %s, which would not stay inside %s' "$src" "$dep" "$BUNDLE_NAME"
+      return 1
+    fi
+    printf 'lib\t%s\t%s\n' "$from" "$dest"
+  done <<<"$(relative_deps "$src")"
+  [ "$add" = false ] || printf 'rpath\t@loader_path/../lib\n'
+}
+
+# True when a dylib the bundle holds a copy of is not what SRC (the current
+# node) has now. Recorded by path from the node's directory, so a node that
+# moved (a new Cellar directory) is compared against its own libraries.
+libs_changed() {
+  local dir sha rel now
+  dir="$(dirname "$1")"
+  while read -r sha rel; do
+    rel="$(xml_unescape "$rel")"
+    [ -f "$dir/$rel" ] || return 0
+    now="$(sha256_file "$dir/$rel" 2>/dev/null || true)"
+    [ -z "$now" ] || [ "$now" = "$sha" ] || return 0
+  done < <(awk '
+    index($0, "<key>MullionNodeLibraries</key>") { armed = 1; next }
+    armed && /<\/array>/ { exit }
+    armed && match($0, /<string>[^<]*<\/string>/) { print substr($0, RSTART + 8, RLENGTH - 17) }
+  ' "$INFO")
+  return 1
 }
 
 # smoke_test EXE SRC — EXE (the bundle's node) must start: `--version` exits 0
@@ -406,7 +543,8 @@ fail_unusable() {
 }
 
 cmd_build() {
-  local link src sha recorded version app deps smoke reason=""
+  local link src sha recorded version app plan smoke reason=""
+  local kind from dest exe lib_sha libs="" add_rpath=""
   [ -d "$HOME_DIR" ] || die "the install root $HOME_DIR does not exist"
   link="${NODE_ARG:-$(command -v node 2>/dev/null || true)}"
   [ -n "$link" ] || die "no node found on PATH — pass --node PATH"
@@ -420,11 +558,11 @@ cmd_build() {
     reason="damaged"
     if [ -f "$EXE" ] && [ -f "$INFO" ]; then
       recorded="$(plist_string "$INFO" sha256 MullionNodeSource)"
-      if [ "$recorded" != "$sha" ]; then
+      if [ "$recorded" != "$sha" ] || libs_changed "$src"; then
         reason="node-changed"
       else
-        # Built from this node: up to date only while its seal still
-        # verifies — the same test `check`, the update gate and the launchd
+        # Built from this node and its dylibs: up to date only while its seal
+        # still verifies — the same test `check`, the update gate and the launchd
         # check apply, so `build` repairs whatever they report as broken.
         # Verifying is read-only; it is re-SIGNING that would drop the grant.
         # (Without codesign there is no telling, and nothing could be rebuilt
@@ -448,9 +586,8 @@ cmd_build() {
   # build, and the copy is the size of a node binary.
   command -v codesign >/dev/null 2>&1 || die "codesign not found — cannot sign $BUNDLE_NAME"
 
-  deps="$(dynamic_deps "$src")"
-  if [ -n "$deps" ]; then
-    fail_unusable "$src links non-system libraries ($(printf '%s' "$deps" | tr '\n' ' ' | sed 's/ *$//')), which a copy inside $BUNDLE_NAME cannot load; the job keeps running node directly. Use a self-contained node (e.g. an official nodejs.org build) to get the wrapper." "$src" "$sha"
+  if ! plan="$(plan_libs "$src")"; then
+    fail_unusable "$plan; the job keeps running node directly. Repair that node (e.g. \`brew reinstall node\`) or use an official nodejs.org build to get the wrapper." "$src" "$sha"
   fi
 
   version="$("$src" --version 2>/dev/null || true)"
@@ -465,15 +602,46 @@ cmd_build() {
   STAGE="$(mktemp -d "$HOME_DIR/.mullion-server-app.XXXXXX")" || die "cannot create a temp dir in $HOME_DIR"
   trap cleanup_stage EXIT
   app="$STAGE/$BUNDLE_NAME"
+  exe="$app/Contents/MacOS/$EXEC_NAME"
   mkdir -p "$app/Contents/MacOS" || die "cannot create $app"
-  cp "$src" "$app/Contents/MacOS/$EXEC_NAME" || die "cannot copy $src"
-  chmod 755 "$app/Contents/MacOS/$EXEC_NAME"
-  write_info_plist "$app/Contents/Info.plist" "$version" "$src" "$sha" || die "cannot write Info.plist"
+  cp "$src" "$exe" || die "cannot copy $src"
+  chmod 755 "$exe"
+  while IFS=$'\t' read -r kind from dest; do
+    case "$kind" in
+      rpath) add_rpath="$from" ;;
+      lib)
+        mkdir -p "$(dirname "$app/Contents/$dest")" || die "cannot create $app/Contents/$dest"
+        cp "$(dirname "$src")/$from" "$app/Contents/$dest" || die "cannot copy $from"
+        chmod 755 "$app/Contents/$dest" # Homebrew's are read-only; signing writes.
+        # Hashed BEFORE signing, which rewrites the copy: this must be the
+        # source dylib's hash, which is what libs_changed compares it with.
+        # Hashed after, every build would rebuild and drop the grant.
+        lib_sha="$(sha256_file "$app/Contents/$dest")" || die "cannot hash $from"
+        libs="$libs
+    <string>$lib_sha $(xml_escape "$from")</string>"
+        # Nested code is signed before the bundle that seals it.
+        codesign --force --sign - "$app/Contents/$dest" >/dev/null 2>&1 ||
+          die "codesign could not sign $dest in $BUNDLE_NAME"
+        ;;
+    esac
+  done <<<"$plan"
+  if [ -n "$add_rpath" ]; then
+    # Before signing: rewriting a load command breaks any signature.
+    install_name_tool -add_rpath "$add_rpath" "$exe" >/dev/null 2>&1 ||
+      fail_unusable "install_name_tool could not add the rpath $add_rpath to the bundled node" "$src" "$sha"
+  fi
+  if [ -n "$libs" ]; then
+    libs="
+  <key>MullionNodeLibraries</key>
+  <array>$libs
+  </array>"
+  fi
+  write_info_plist "$app/Contents/Info.plist" "$version" "$src" "$sha" "$libs" || die "cannot write Info.plist"
   codesign --force --sign - "$app" >/dev/null 2>&1 || die "codesign could not sign $BUNDLE_NAME"
-  codesign --verify --strict "$app" >/dev/null 2>&1 || die "codesign --verify rejected the freshly signed $BUNDLE_NAME"
+  codesign --verify --deep --strict "$app" >/dev/null 2>&1 || die "codesign --verify rejected the freshly signed $BUNDLE_NAME"
   # Signed, so it can run; not yet in place, so a failure here leaves the
   # existing bundle (and whatever launchd runs) exactly as it was.
-  if ! smoke="$(smoke_test "$app/Contents/MacOS/$EXEC_NAME" "$src")"; then
+  if ! smoke="$(smoke_test "$exe" "$src")"; then
     fail_unusable "$smoke" "$src" "$sha"
   fi
 

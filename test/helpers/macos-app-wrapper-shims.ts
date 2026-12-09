@@ -23,6 +23,8 @@ echo "$*" >> "$DIR/codesign.log"
 for last in "$@"; do BUNDLE="$last"; done
 EXE="$BUNDLE/Contents/MacOS/mullion-node"
 SIG="$BUNDLE/Contents/_CodeSignature/CodeResources"
+# A nested dylib is signed on its own, before the bundle.
+[ ! -f "$BUNDLE" ] || exit 0
 case "$1" in
   --force)
     [ -f "$EXE" ] || exit 1
@@ -40,12 +42,37 @@ exit 0
   fs.chmodSync(p, 0o755);
 }
 
-/** An `otool` shim whose `-L` lists the given install names, as the real one
- * does: the binary's own path first, then one indented line per dependency. */
-export function writeOtoolShim(binDir: string, deps: string[]): void {
+/** An `otool` shim: `-L` lists the given install names, as the real one does
+ * (the binary's own path first, then one indented line per dependency), and
+ * `-l` the LC_RPATH load commands. */
+export function writeOtoolShim(binDir: string, deps: string[], rpaths: string[] = []): void {
   const p = path.join(binDir, "otool");
   const lines = deps.map((d) => `\t${d} (compatibility version 1.0.0, current version 1.0.0)`);
-  fs.writeFileSync(p, `#!/bin/sh\necho "$2:"\ncat <<'EOF'\n${lines.join("\n")}\nEOF\n`);
+  const loads = rpaths.map(
+    (r) => `          cmd LC_RPATH\n      cmdsize 32\n         path ${r} (offset 12)`,
+  );
+  fs.writeFileSync(
+    p,
+    `#!/bin/sh
+echo "$2:"
+if [ "$1" = -L ]; then
+cat <<'EOF'
+${lines.join("\n")}
+EOF
+else
+cat <<'EOF'
+${loads.join("\n")}
+EOF
+fi
+`,
+  );
+  fs.chmodSync(p, 0o755);
+}
+
+/** An `install_name_tool` shim that only records how it was called. */
+export function writeInstallNameToolShim(binDir: string): void {
+  const p = path.join(binDir, "install_name_tool");
+  fs.writeFileSync(p, `#!/bin/sh\necho "$*" >> "$(dirname "$0")/install_name_tool.log"\n`);
   fs.chmodSync(p, 0o755);
 }
 
