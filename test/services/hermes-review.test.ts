@@ -4,7 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
-import { applySettingsPatch } from "../../src/services/settings.js";
+import { applySettingsPatch, DEFAULT_SETTINGS } from "../../src/services/settings.js";
 import {
   clearHermesKey,
   getHermesIntegration,
@@ -69,14 +69,14 @@ describe("hermes review relay", () => {
   beforeEach(() => {
     resetHermesReviewState();
     applySettingsPatch(app, {
+      // Start from the schema defaults so a field a test patches can't leak into the next one.
       reviewRelay: {
+        ...DEFAULT_SETTINGS.reviewRelay,
         provider: "hermes",
         apiUrl: API,
         model: "hermes-agent",
-        modelProvider: "",
         promptRepo: "acme/.github",
         promptPath: "review.md",
-        ...{ triagePromptRepo: "", triagePromptPath: "hermes-triage-prompt.md" },
         cooldownMinutes: 10,
       },
     });
