@@ -1,3 +1,4 @@
+import { pruneRemoteHealBackoff } from "./session-adopt-remote.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNull, notInArray } from "drizzle-orm";
 import type { sessions } from "../db/schema.js";
@@ -35,6 +36,9 @@ registerTaskTransitionListener((app, { taskId, to }) => {
 
 /** Also cleans old/raw status writes, including tasks with no surviving session. */
 export function clearStoppedWorkerWarnings(app: FastifyInstance): void {
+  // #3175 — the per-tick sweep of state keyed by a task's session: the remote
+  // heal's backoff goes when its task has ended.
+  pruneRemoteHealBackoff(app);
   app.db
     .update(tasks)
     .set(CLEARED_NEEDS_HUMAN)

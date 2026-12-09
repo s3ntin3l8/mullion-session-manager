@@ -1,10 +1,10 @@
 import * as pty from "node-pty";
 import { attachPtyHost, type AttachClient } from "./pty-host-client.js";
 import { readPtyHostToken } from "./pty-host-token.js";
-import { mkdirSync, existsSync, unlinkSync } from "node:fs";
+import { mkdirSync, existsSync } from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { probeSocket } from "./unix-socket.js";
+import { probeSocket, ReattachOnlyDeadError, removeStaleSocket } from "./unix-socket.js";
 import { ipcPath, isPipePath } from "../cli/ipc-path.mjs";
 
 // The running build's version (stamped as launchedAtVersion), shared with
@@ -1337,7 +1337,7 @@ export class Session {
    * "reports success" behavior rather than growing new failure-propagation
    * plumbing for a race outside this fix's stated scope.
    */
-  spawn(): Promise<void> {
+  spawn(opts: { reattachOnly?: boolean } = {}): Promise<void> {
     if (this.ptyProcess || this.spawning) return this.spawning ?? Promise.resolve();
     // Issue #323: save restored state so it survives the reset below.
     // When a session is reattached after a restart (stateRestored === true),
@@ -1408,7 +1408,7 @@ export class Session {
         restoreTermModes: false,
       });
     }
-    const attempt = this.spawnInternal();
+    const attempt = this.spawnInternal(opts.reattachOnly === true);
     this.lastSpawnAttempt = attempt;
     // Chained synchronously, in the same tick `attempt` is created — this is
     // what makes returning the raw `attempt` below safe: Node only reports
@@ -1446,7 +1446,7 @@ export class Session {
     return this.lastSpawnAttempt ?? Promise.resolve();
   }
 
-  private async spawnInternal(): Promise<void> {
+  private async spawnInternal(reattachOnly = false): Promise<void> {
     // A10 — probeSocket() (not isSocketLive()) here on purpose. probeSocket's
     // own doc comment is explicit: "unknown" (the 2s probe timeout, or any
     // non-ECONNREFUSED error — EACCES, ENOTSOCK, a plain file at the path)
@@ -1470,15 +1470,16 @@ export class Session {
     const probeResult = await probeSocket(this.socketPath);
     if (this.retired) return;
     if (probeResult === "dead") {
+      // #3175 — a reattach must never launch: the master died between the
+      // caller's liveness check and this probe. Throw before the unlink and
+      // bootstrapMaster() below (the route maps it to a 409).
+      if (reattachOnly) {
+        throw new ReattachOnlyDeadError(this.id);
+      }
       // Either this session has never run, or its master died and left a
       // stale socket file behind (dtach doesn't clean these up itself) —
       // either way, `-a` alone would fail, so bootstrap a fresh master.
-      try {
-        // A dead named pipe leaves no file behind (Windows) — nothing to remove.
-        if (!isPipePath(this.socketPath)) unlinkSync(this.socketPath);
-      } catch {
-        // ENOENT is the expected case (no prior session at all).
-      }
+      removeStaleSocket(this.socketPath);
       await this.bootstrapMaster();
       // The scope bootstrapMaster just created is reaped by terminate()'s
       // stopScope (which awaits this attempt); a plain kill() leaves it
@@ -3616,7 +3617,7 @@ export class PtyManager {
       // A caller that specifically needs the awaited outcome uses
       // session.spawnOutcome() after this returns, not this call's own
       // (intentionally discarded) return value.
-      void session.spawn();
+      void session.spawn({ reattachOnly: opts.reattachOnly });
     }
     return session;
   }

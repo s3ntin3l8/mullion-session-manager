@@ -96,6 +96,18 @@ export interface SessionTarget {
 
 export type SpawnSessionOptions = SessionTarget;
 
+/** #3175 — what a reattach-only request carries: just enough to re-track the session. */
+export interface ReattachSessionOptions {
+  id: string;
+  cwd: string;
+  command: string;
+  cols: number;
+  rows: number;
+  env?: Record<string, string>;
+  /** Replay a turn end the restart dropped, if it happened at/after this ms epoch. */
+  replayStopSince?: number;
+}
+
 // Hermes review, PR #538 — spawn()'s result reports whether an
 // `initialPrompt` (if one was sent) was actually understood and applied,
 // echoed back from the agent's own POST /internal/sessions response rather

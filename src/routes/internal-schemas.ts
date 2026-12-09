@@ -159,6 +159,10 @@ import {
 export { MAX_SESSION_ENV_ENTRIES, MAX_SESSION_ENV_VALUE_LENGTH };
 
 export interface SpawnSessionBody {
+  /** #3175 — attach to a surviving session only; 409 instead of launching. */
+  reattachOnly?: boolean;
+  /** #3175 — with `reattachOnly`: replay a dropped turn end at/after this ms epoch. */
+  replayStopSince?: number;
   palette?: TerminalPalette;
   id: string;
   cwd: string;
@@ -270,6 +274,9 @@ export const spawnSessionSchema = {
       cols: { type: "integer", minimum: 1 },
       rows: { type: "integer", minimum: 1 },
       skipPermissions: { type: "boolean" },
+      // #3175 — see SpawnSessionBody.reattachOnly. An older agent strips both.
+      reattachOnly: { type: "boolean" },
+      replayStopSince: { type: "integer", minimum: 0 },
       // Task Master's initial-turn prompt — no maxLength, same posture as
       // the existing `seed` field's own schema comment a few hundred lines
       // down (worktree create's promote flow): an issue body/task spec can

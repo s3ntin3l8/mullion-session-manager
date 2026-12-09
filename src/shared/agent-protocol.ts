@@ -98,6 +98,12 @@ export const AGENT_LAUNCH_OPTIONS = [
   // deliberately NOT a required launch option (launch-requirements.ts), so an
   // agent without it still spawns and answers from its own global palette.
   "palette",
+  // #3175: `reattachOnly` (and its `replayStopSince`) on the spawn body — attach
+  // to a session whose dtach master survived and never launch a new program.
+  // An agent without it strips the field and would spawn, so the primary
+  // gates on it before sending either.
+  "reattachOnly",
+  "replayStopSince",
 ] as const;
 export type AgentLaunchOption = (typeof AGENT_LAUNCH_OPTIONS)[number];
 

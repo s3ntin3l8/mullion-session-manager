@@ -21,6 +21,8 @@ import {
   touchSessionBrowserTarget,
 } from "../services/session-browser-targets.js";
 import type { SessionInfo } from "../services/pty-manager.js";
+import { ReattachOnlyDeadError } from "../services/unix-socket.js";
+import { replayCodexStopSince } from "../services/codex-stop-replay.js";
 import { adapterHasInitialPromptArgs } from "../services/hook-adapters/index.js";
 import { explicitModelError } from "../services/task-model-resolve.js";
 import { setSessionGithubAuth, type SessionGithubAuth } from "../services/session-github-token.js";
@@ -113,6 +115,8 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         command,
         cols,
         rows,
+        reattachOnly,
+        replayStopSince,
         skipPermissions,
         initialPrompt,
         seedPrompt,
@@ -180,13 +184,40 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         const err = explicitModelError(command, "smallModel", smallModel);
         if (err) return reply.badRequest(err);
       }
+      // #3175 — reattach only: getOrCreate re-bootstraps a fresh program when
+      // the dtach socket probes dead, so the master is checked FIRST and only
+      // an "alive" answer (or an already-tracked live session) goes on, and
+      // getOrCreate's own dead probe throws instead of launching (the race). A
+      // dead master is a 409, an unverifiable one a 503 (the primary reads a
+      // 5xx as "try again", never as dead).
+      let size = { cols, rows };
+      if (reattachOnly === true && !app.pty.get(id)?.isAlive) {
+        const liveness = await app.pty.isMasterAliveState(id);
+        if (liveness === "dead") {
+          return reply.code(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: "the session's process is not running; refusing to launch a new one",
+          });
+        }
+        if (liveness !== "alive") {
+          return reply.code(503).send({
+            statusCode: 503,
+            error: "Service Unavailable",
+            message: "could not verify that the session's process is running",
+          });
+        }
+        // dtach hands the attaching client's size to the master: keep the one
+        // it has rather than reflowing the program with the request's.
+        size = app.pty.storedPtySize(id) ?? size;
+      }
       if (palette) setSessionPalette(id, palette);
       const session = app.pty.getOrCreate({
         id,
         cwd: expandHome(cwd),
         command,
-        cols,
-        rows,
+        cols: size.cols,
+        rows: size.rows,
         skipPermissions,
         initialPrompt,
         seedPrompt,
@@ -205,6 +236,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         githubAuth,
         model,
         smallModel,
+        reattachOnly,
       });
       // #3557 — wait for the launch itself, as LocalBackend.spawn does (B6).
       // Without this a launch that failed on this host (a cwd that does not
@@ -215,6 +247,15 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       try {
         await session.spawnOutcome();
       } catch (err) {
+        // #3175 — the master died after the pre-check above: same 409.
+        if (err instanceof ReattachOnlyDeadError) {
+          if (app.pty.get(id) === session) app.pty.kill(id);
+          return reply.code(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: "the session's process is not running; refusing to launch a new one",
+          });
+        }
         // Only the Session this request made: never one a later call replaced.
         if (app.pty.get(id) === session) app.pty.kill(id);
         // 422, not 5xx: the primary reads a 5xx as "host unreachable" and
@@ -226,6 +267,13 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         });
       }
       rememberSessionBrowserTarget(app.pty, id, browserTarget, app.config.SESSIONS_DIR);
+      // #3175 — a Stop the restart dropped is still in the rollout file; the
+      // primary supplies the claim time because this host has no database.
+      if (reattachOnly === true && replayStopSince !== undefined) {
+        await replayCodexStopSince(app, id, replayStopSince).catch((err) => {
+          app.log.warn({ err, sessionId: id }, "codex stop replay after reattach failed");
+        });
+      }
       reply.code(201);
       // Hermes review, PR #538 — an agent build too old to have this route's
       // `initialPrompt`/`skipPermissions` schema properties silently strips

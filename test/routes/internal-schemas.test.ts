@@ -74,6 +74,8 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           cols: { type: "integer", minimum: 1 },
           rows: { type: "integer", minimum: 1 },
           skipPermissions: { type: "boolean" },
+          reattachOnly: { type: "boolean" },
+          replayStopSince: { type: "integer", minimum: 0 },
           initialPrompt: { type: "string" },
           seedPrompt: { type: "string" },
           projectId: { type: "integer" },

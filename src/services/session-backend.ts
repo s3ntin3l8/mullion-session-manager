@@ -17,6 +17,7 @@ import type { SessionLiveness } from "./session-process.js";
 import type { CgroupProcess } from "./cgroup-inventory.js";
 import { LOCAL_HOST_ID, UnknownHostError } from "./host-registry.js";
 import { getRemoteHostClient, HostRequestError, type SpawnResult } from "./remote-host-client.js";
+import type { ReattachSessionOptions } from "./remote-host-client-types.js";
 import {
   HostOutcomeUnknownError,
   isHostBusyError,
@@ -64,7 +65,7 @@ import type { PromoteDecision } from "../shared/promote-decision.js";
 import { adapterHasInitialPromptArgs } from "./hook-adapters/index.js";
 import { compileOutputMatcher, waitForOutput } from "./output-wait.js";
 import { warnHostThrottled } from "./host-warn-throttle.js";
-import { gateOperation, unsupportedOperation } from "./host-agents.js";
+import { gateLaunchOptions, gateOperation, unsupportedOperation } from "./host-agents.js";
 import {
   deliverPrompt,
   REMOTE_WAIT_CHUNK_MS,
@@ -228,7 +229,23 @@ export interface SpawnOpts {
 // interface: piping bytes needs the raw upstream socket
 // (remote-host-client.ts's `streams.attach()`), not a request/response call, so
 // routes/terminal.ts branches on local-vs-remote directly instead.
+/** #3175 — how a reattach-only request to a remote agent ended. A transport
+ * failure or an unverifiable master throws instead: retry, never "dead". */
+export type ReattachOutcome =
+  /** The agent tracks the session again. */
+  | "reattached"
+  /** The agent has no running master for it: nothing was launched. */
+  | "not-running"
+  /** The agent cannot do a reattach-only request (too old) or refused it. */
+  | "refused";
+
 export interface SessionBackend {
+  /**
+   * #3175 — remote hosts only: re-track a session whose dtach master survived
+   * an agent restart, without ever launching a program. Absent on the local
+   * backend, which has `adoptSurvivingSession`.
+   */
+  reattachSurviving?(opts: ReattachSessionOptions): Promise<ReattachOutcome>;
   spawn(opts: SpawnOpts): Promise<SpawnResult>;
   // `opts.fresh` (issue #1962): the answer must not come from a cache that
   // predates the call. Only a remote host has such a cache (1.5 s); a local
@@ -930,6 +947,24 @@ export class RemoteBackend implements SessionBackend {
       return await result;
     } catch (err) {
       if (isOutcomeUnknown(err)) throw new MutationOutcomeUnknownError(this.hostId, op, err);
+      throw err;
+    }
+  }
+
+  async reattachSurviving(opts: ReattachSessionOptions): Promise<ReattachOutcome> {
+    // An agent without the option strips `reattachOnly` and would LAUNCH a
+    // new program for a dead session, so the host must advertise it first.
+    const gate = await gateLaunchOptions(this.app, this.hostId, ["reattachOnly"]);
+    if (!gate.ok) {
+      if (gate.code === "unreachable") throw new Error(gate.message);
+      return "refused";
+    }
+    try {
+      await this.mutating("reattach", this.client.sessions.reattach(opts));
+      return "reattached";
+    } catch (err) {
+      if (err instanceof HostRequestError)
+        return err.statusCode === 409 ? "not-running" : "refused";
       throw err;
     }
   }
