@@ -362,7 +362,6 @@ export async function inspectWorktreeArtifacts(
     totals.has(id) ? [{ id, bytes: totals.get(id)! }] : [],
   );
   return {
-    available: true,
     worktrees,
     byType,
     totalBytes: byType.reduce((sum, d) => sum + d.bytes, 0),
@@ -394,10 +393,16 @@ export async function pruneWorktreeArtifacts(
         const verdict = await evaluate(located, options, types, contexts);
         if (!verdict) continue;
         for (const { id, full } of verdict.dirs) {
-          // A session may have started since the checks above: ask again, last.
-          if (options.inUse?.(located.project, located.worktree.path)) break;
           try {
+            // The slow walk first: whatever starts while it runs must still win.
             const before = await dirSize(full);
+            // Then, adjacent to the unlink, everything that can change under it:
+            // a session or task claim, a process or a fresh write, and the
+            // symlink / ignored / untracked proof for this very directory.
+            const rel = path.relative(located.worktree.path, full);
+            if (options.inUse?.(located.project, located.worktree.path)) break;
+            if (await processUsing(located.worktree.path, options.procDir)) break;
+            if ((await eligibleDir(located.worktree.path, rel)) !== full) continue;
             await fs.rm(full, { recursive: true, force: true });
             reclaimedBytes += before;
             removed += 1;

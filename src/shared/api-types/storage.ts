@@ -337,7 +337,6 @@ export interface WorktreeArtifactEntry {
 }
 
 export interface WorktreeArtifactStatus {
-  available: boolean;
   /** Only worktrees whose build output cleanup may remove (no skip applies). */
   worktrees: WorktreeArtifactEntry[];
   /** Reclaimable bytes by directory type, across worktrees. */
@@ -345,5 +344,4 @@ export interface WorktreeArtifactStatus {
   totalBytes: number;
   /** The idle window in force, in days. */
   idleDays: number;
-  error?: string;
 }

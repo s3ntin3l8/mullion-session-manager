@@ -222,6 +222,19 @@ describe("worktree build output cleanup", () => {
     expect(body.worktrees).toEqual([]);
   });
 
+  it("keeps a worktree whose session starts after the scan, just before the removal", async () => {
+    const wt = worktree("late");
+    const { pruneWorktreeArtifacts } = await import("../../src/services/worktree-artifacts.js");
+    // Free while the scan decides, taken by the time the directory is about to go.
+    let calls = 0;
+    const result = await pruneWorktreeArtifacts(["worktree-src-tauri-target"], {
+      projects: [{ id: 1, name: "repo", cwd: repo }],
+      inUse: () => ++calls > 1,
+    });
+    expect(result.reclaimedBytes).toBe(0);
+    expect(exists(wt, "src-tauri", "target")).toBe(true);
+  });
+
   it("skips a worktree an unfinished task owns, but not a done one's", async () => {
     const owned = worktree("owned");
     const finished = worktree("finished");

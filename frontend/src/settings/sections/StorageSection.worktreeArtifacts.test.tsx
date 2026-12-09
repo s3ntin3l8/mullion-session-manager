@@ -8,7 +8,6 @@ import { DEFAULT_SETTINGS } from "../../api/settings.js";
 import { GIB, ready, setup } from "../../test/storageSectionFixtures.js";
 
 const status: WorktreeArtifactStatus = {
-  available: true,
   idleDays: 7,
   totalBytes: 9 * GIB,
   byType: [

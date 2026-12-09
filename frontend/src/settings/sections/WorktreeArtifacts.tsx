@@ -36,19 +36,19 @@ export function WorktreeArtifacts({
     optIns.includes(WORKTREE_ARTIFACT_OPT_INS[id]),
   );
   // Nothing to offer, and nothing opted in that a stale setting could be cleared from.
-  if (!status?.available && !anyOptedIn) return null;
+  if (!status && !anyOptedIn) return null;
   const bytesOf = (id: WorktreeArtifactId) =>
-    status?.available ? (status.byType.find((t) => t.id === id)?.bytes ?? 0) : 0;
+    status ? (status.byType.find((t) => t.id === id)?.bytes ?? 0) : 0;
   const shown = WORKTREE_ARTIFACT_IDS.filter(
     (id) => bytesOf(id) > 0 || optIns.includes(WORKTREE_ARTIFACT_OPT_INS[id]),
   );
-  const worktrees = status?.available ? status.worktrees : [];
+  const worktrees = status ? status.worktrees : [];
   if (shown.length === 0 && worktrees.length === 0) return null;
   return (
     <div data-testid="worktree-artifacts">
       <div className="storage-subhead">
         Build output in kept worktrees
-        {status?.available && status.totalBytes > 0 && ` · ${formatBytes(status.totalBytes)}`}
+        {status && status.totalBytes > 0 && ` · ${formatBytes(status.totalBytes)}`}
       </div>
       <div className="settings-info-table">
         {shown.map((id) => {

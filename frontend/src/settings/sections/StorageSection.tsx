@@ -478,6 +478,7 @@ export function StorageSection() {
     probes.caches,
     probes.opencode,
     probes.worktrees,
+    probes.worktreeArtifacts,
     probes.space,
   ]
     .map((probe) => (hasMeasuredData(probe) ? probe.measuredAt : null))
@@ -491,6 +492,7 @@ export function StorageSection() {
     probes.caches,
     probes.opencode,
     probes.worktrees,
+    probes.worktreeArtifacts,
     probes.space,
   ];
   const runningSince = allProbes
