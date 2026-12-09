@@ -82,4 +82,20 @@ describe("Session scrollback during a redraw-nudge window (#3154)", () => {
     expect(live).toEqual(["half-height frame"]);
     expect(session.getScrollback().toString()).toBe(before);
   });
+
+  // #3846 — at the four-row floor a row dip is a no-op, so the PTY must see a
+  // genuinely different (wider) size and then the original one again.
+  it("requestRedraw at four rows resizes the PTY wider and back", async () => {
+    const { session, pty } = await setup();
+    session.resize(40, 4);
+    pty.resize.mockClear();
+
+    session.requestRedraw();
+    await vi.advanceTimersByTimeAsync(300 + 400);
+
+    expect(pty.resize.mock.calls).toEqual([
+      [48, 4],
+      [40, 4],
+    ]);
+  });
 });
