@@ -272,6 +272,18 @@ describe("browser destinations (#3003)", () => {
   });
 
   it("never lists a port preview as a branch preview", async () => {
+    const dockRes = await app.inject({
+      method: "POST",
+      url: `/api/projects/${projectId}/browser-destinations/preview`,
+      payload: { key: `dock:${storybookId}` },
+    });
+    expect(dockRes.statusCode).toBe(200);
+    const composeRes = await app.inject({
+      method: "POST",
+      url: `/api/projects/${projectId}/browser-destinations/preview`,
+      payload: { key: "compose:shop:web:8080" },
+    });
+    expect(composeRes.statusCode).toBe(200);
     const listed = await app.inject({ url: "/api/previews" });
     const ports = listed.json().filter((p: { portPreview?: boolean }) => p.portPreview === true);
     expect(ports.length).toBeGreaterThanOrEqual(2);
@@ -339,6 +351,12 @@ describe("browser destinations (#3003)", () => {
       .values({ projectId, command: "npm run dev", hostId: "box-b" })
       .returning()
       .get();
+    // Ensure the project's checkout preview exists regardless of test order.
+    await app.inject({
+      method: "POST",
+      url: `/api/projects/${projectId}/browser-destinations/preview`,
+      payload: { key: `dock:${devId}` },
+    });
     const checkout = app.db
       .select()
       .from(previews)
@@ -386,26 +404,38 @@ describe("browser destinations (#3003)", () => {
       "answers 503, then 404 once pruned, for a Dock port preview whose session was killed",
       { timeout: 30_000 },
       async () => {
-        const slug = await open(`dock:${storybookId}`);
-        const checkout = app.db
-          .select()
-          .from(previews)
-          .where(eq(previews.projectId, projectId))
-          .all()
-          .filter((p) => p.branch === "" || p.branch === "feat/cart")
-          .map((p) => p.slug);
-        expect(
-          (await app.inject({ method: "DELETE", url: `/api/sessions/${storybookId}` })).statusCode,
-        ).toBeLessThan(300);
-        // Before the sweep the slug must not dial the port.
-        expect(await resolvePreviewTarget(app, slug)).toEqual({ ok: false, status: 503 });
-        expect(await prunePortPreviews(app)).toContain(slug);
-        expect(exists(slug)).toBe(false);
-        expect(await resolvePreviewTarget(app, slug)).toEqual({ ok: false, status: 404 });
-        // Checkout and branch previews, and the still-running Dock session's
-        // port preview, are untouched.
-        for (const kept of checkout) expect(exists(kept)).toBe(true);
-        expect(exists(branchSlug)).toBe(true);
+        const tempId = await startDockSession(
+          app,
+          projectId,
+          "temp",
+          "  ➜  Local:   http://localhost:6008/\n",
+        );
+        let slug: string | undefined;
+        try {
+          slug = await open(`dock:${tempId}`);
+          const checkout = app.db
+            .select()
+            .from(previews)
+            .where(eq(previews.projectId, projectId))
+            .all()
+            .filter((p) => p.branch === "" || p.branch === "feat/cart")
+            .map((p) => p.slug);
+          expect(
+            (await app.inject({ method: "DELETE", url: `/api/sessions/${tempId}` })).statusCode,
+          ).toBeLessThan(300);
+          // Before the sweep the slug must not dial the port.
+          expect(await resolvePreviewTarget(app, slug)).toEqual({ ok: false, status: 503 });
+          expect(await prunePortPreviews(app)).toContain(slug);
+          expect(exists(slug)).toBe(false);
+          expect(await resolvePreviewTarget(app, slug)).toEqual({ ok: false, status: 404 });
+          // Checkout and branch previews, and the still-running Dock session's
+          // port preview, are untouched.
+          for (const kept of checkout) expect(exists(kept)).toBe(true);
+          expect(exists(branchSlug)).toBe(true);
+        } finally {
+          await app.inject({ method: "DELETE", url: `/api/sessions/${tempId}` });
+          if (slug) app.db.delete(previews).where(eq(previews.slug, slug)).run();
+        }
       },
     );
 
@@ -419,13 +449,18 @@ describe("browser destinations (#3003)", () => {
         "  ➜  Local:   http://localhost:6007/\n",
       );
       const dockSlug = await open(`dock:${liveId}`);
-      expect(app.db.select().from(previews).where(eq(previews.slug, dockSlug)).get()).toMatchObject(
-        { branch: "port:6007", sessionId: liveId },
-      );
-      const composeSlug = await open("compose:shop:web:8080");
-      expect(await prunePortPreviews(app)).toEqual([]);
-      expect(exists(composeSlug)).toBe(true);
-      expect(exists(dockSlug)).toBe(true);
+      try {
+        expect(
+          app.db.select().from(previews).where(eq(previews.slug, dockSlug)).get(),
+        ).toMatchObject({ branch: "port:6007", sessionId: liveId });
+        const composeSlug = await open("compose:shop:web:8080");
+        expect(await prunePortPreviews(app)).toEqual([]);
+        expect(exists(composeSlug)).toBe(true);
+        expect(exists(dockSlug)).toBe(true);
+      } finally {
+        await app.inject({ method: "DELETE", url: `/api/sessions/${liveId}` });
+        app.db.delete(previews).where(eq(previews.slug, dockSlug)).run();
+      }
     });
 
     it("keeps Compose port previews while Docker discovery is off", async () => {
