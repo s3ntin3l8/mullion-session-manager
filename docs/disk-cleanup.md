@@ -385,6 +385,10 @@ in the saved `diskCleanup.optIns`, as for Docker volumes); the paths are built
 on the server. Aggressive tier only, never in safe mode, and an id for one type
 never enables another. Everything is rebuilt by the next build or install.
 
+The `.turbo` type overlaps the project-local `turbo` cache source for `.wt/`
+worktrees (both resolve `.turbo/cache` there): the same bytes show in both
+lists, and whichever opt-in runs second finds nothing left to remove.
+
 **Which worktrees.** Only the linked worktrees `git worktree list` reports
 under a local project's `.mullion-worktrees/` or `.wt/` (real paths, so a
 symlinked root pointing elsewhere matches nothing). Nothing outside those two

@@ -394,16 +394,16 @@ export async function pruneWorktreeArtifacts(
         if (!verdict) continue;
         for (const { id, full } of verdict.dirs) {
           try {
-            // The slow walk first: whatever starts while it runs must still win.
+            // The slow walks first: whatever starts while they run must still win.
             const before = await dirSize(full);
-            // Then, adjacent to the unlink, everything that can change under it:
-            // a session or task claim, a process or a fresh write, and the
-            // symlink / ignored / untracked proof for this very directory.
+            const graceCutoff = (options.now ?? Date.now()) - IN_USE_GRACE_MS;
+            if ((await newestMtime(located.worktree.path, graceCutoff)) >= graceCutoff) break;
+            // Then, adjacent to the unlink, the cheap checks: a session or task
+            // claim, a process, and the symlink / ignored / untracked proof for
+            // this very directory.
             const rel = path.relative(located.worktree.path, full);
             if (options.inUse?.(located.project, located.worktree.path)) break;
             if (await processUsing(located.worktree.path, options.procDir)) break;
-            const graceCutoff = (options.now ?? Date.now()) - IN_USE_GRACE_MS;
-            if ((await newestMtime(located.worktree.path, graceCutoff)) >= graceCutoff) break;
             if ((await eligibleDir(located.worktree.path, rel)) !== full) continue;
             await fs.rm(full, { recursive: true, force: true });
             reclaimedBytes += before;

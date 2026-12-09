@@ -15,12 +15,14 @@ vi.mock("../../src/services/docker-storage.js", () => ({
   inspectDockerStorage: async () => ({ available: false, error: "mocked" }),
   pruneDockerStorage: async () => ({ output: "", reclaimedBytes: 0 }),
 }));
-const sized = vi.hoisted(() => ({ n: 0 }));
+const sized = vi.hoisted(() => ({ n: 0, hook: undefined as (() => void) | undefined }));
 vi.mock("../../src/services/temp-storage.js", async (importOriginal) => ({
   ...(await importOriginal<typeof TempStorage>()),
   dirSize: async (dir: string) => {
     sized.n += 1;
-    return (await importOriginal<typeof TempStorage>()).dirSize(dir);
+    const size = await (await importOriginal<typeof TempStorage>()).dirSize(dir);
+    sized.hook?.();
+    return size;
   },
   inspectTempStorage: async () => ({ available: false, error: "mocked" }),
   pruneTempStorage: async () => ({ output: "", reclaimedBytes: 0 }),
@@ -239,6 +241,21 @@ describe("worktree build output cleanup", () => {
       inUse: () => sized.n > 0,
     });
     expect(sized.n).toBeGreaterThan(0);
+    expect(result.reclaimedBytes).toBe(0);
+    expect(exists(wt, "src-tauri", "target")).toBe(true);
+  });
+
+  it("keeps a worktree where a file is written after the scan, just before the removal", async () => {
+    const wt = worktree("touched");
+    const { pruneWorktreeArtifacts } = await import("../../src/services/worktree-artifacts.js");
+    // The build writes into the output while the size walk runs.
+    const stamp = path.join(wt, "src-tauri", "target", "late.bin");
+    sized.hook = () => fs.writeFileSync(stamp, "x");
+    const result = await pruneWorktreeArtifacts(["src-tauri-target"], {
+      projects: [{ id: 1, name: "repo", cwd: repo }],
+    });
+    sized.hook = undefined;
+    expect(fs.existsSync(stamp)).toBe(true);
     expect(result.reclaimedBytes).toBe(0);
     expect(exists(wt, "src-tauri", "target")).toBe(true);
   });
