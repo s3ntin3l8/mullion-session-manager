@@ -50,6 +50,7 @@ import { projects, sessions, tasks } from "../../src/db/schema.js";
 import type { CleanupJob, CleanupStatus } from "../../src/services/disk-cleanup-job.js";
 import type { WorktreeArtifactStatus } from "../../src/shared/types.js";
 import { buildTestApp } from "../helpers/app.js";
+import { gitEnv } from "../../src/services/git-env.js";
 
 type App = Awaited<ReturnType<typeof buildTestApp>>;
 
@@ -61,8 +62,9 @@ const children: ChildProcess[] = [];
 const WAIT = { timeout: 15_000 };
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+  execFileSync("git", args, {
     cwd,
+    env: gitEnv(),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
