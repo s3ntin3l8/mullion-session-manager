@@ -49,6 +49,9 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
     });
 
     it("gate off (default): a garbage token param is ignored and passed straight through unstripped — byte-identical to before this feature existed", async () => {
+      // Don't depend on run order: start from the gate's real default.
+      delete process.env.PREVIEW_AUTH_REQUIRED;
+      delete process.env.MULLION_AUTH_TOKEN;
       const app = await buildApp();
       const projectId = await createProjectWithDevServer(app, String(stubPort));
       const slug = await createProjectPreview(app, projectId);
@@ -85,6 +88,8 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
       });
 
       afterAll(() => {
+        delete process.env.PREVIEW_AUTH_REQUIRED;
+        delete process.env.MULLION_SESSION_SECRET;
         delete process.env.MULLION_AUTH_TOKEN;
       });
 
