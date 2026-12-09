@@ -17,7 +17,13 @@
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
-import { getDiffStats, getDefaultBaseRef } from "./git-diff.js";
+import {
+  getDiffStats,
+  getDefaultBaseRef,
+  fetchOriginForGate,
+  branchExistsOnOrigin,
+  getUpstreamWorkflowFiles,
+} from "./git-diff.js";
 import { workflowChangeStillMatches } from "./git-workflow-approval.js";
 import { resolveCommitSha } from "./git-refs.js";
 import { resolveHostGitLog } from "./host-git.js";
@@ -39,7 +45,13 @@ export type WorkflowGate =
    * workflow change against base is identical. */
   | { kind: "approved"; sha: string }
   /** Workflow files changed and no approval covers the current head. */
-  | { kind: "held"; change: WorkflowChange };
+  | { kind: "held"; change: WorkflowChange }
+  /** The branch changes no workflow file itself, but it is behind a default
+   * branch that did since their merge-base. GitHub compares the pushed tip of a
+   * NEW branch with the default branch, so it reads the missing upstream
+   * workflow changes as this push changing workflows and refuses it. The
+   * branch is rebased onto `base` (`origin/<default>`) before the push. */
+  | { kind: "behind-workflows"; base: string; files: string[] };
 
 export function parseWorkflowChange(raw: string | null): WorkflowChange | null {
   if (!raw) return null;
@@ -62,27 +74,68 @@ export const WORKFLOW_UNVERIFIED_PREFIX =
 /** Why the changed files could not be read. */
 type WorkflowFilesUnknown = "no-base" | "host";
 
+/** What the gate read from the host that owns the worktree. */
+interface WorkflowListing {
+  /** Workflow files the branch changes against the default base. */
+  files: string[];
+  /** The default base ref, and the workflow files it changed since the merge
+   * with HEAD. Null when the host could not report them (an agent build
+   * without the fetch option, a failed diff): the gate then behaves as it did
+   * before it looked at the upstream side. */
+  upstream: { base: string; files: string[] } | null;
+}
+
 /** Workflow files the task's branch changes against the repo's default
- * base, read fresh (never the 5 s diff-stat cache), or why they could not be
- * read. "Unknown" is deliberately distinct from `[]` (verified none). */
+ * base, read fresh (never the 5 s diff-stat cache) after fetching the default
+ * branch, or why they could not be read. "Unknown" is deliberately distinct
+ * from `[]` (verified none). A failed fetch is logged and the gate reads the
+ * ref the clone already had: it must not fail a promotion by itself. */
 async function listWorkflowFiles(
   app: FastifyInstance,
   cwd: string,
   hostId: string,
-): Promise<string[] | WorkflowFilesUnknown> {
+  branch: string | null,
+): Promise<WorkflowListing | WorkflowFilesUnknown> {
   if (hostId === LOCAL_HOST_ID) {
+    const fetched = await fetchOriginForGate(cwd);
+    if (!fetched) {
+      app.log.warn({ cwd }, "workflow gate: fetching origin failed, gating on the cached ref");
+    }
     // No base ref -> no branch diff to inspect (`git diff HEAD` of a clean
     // tree is empty whatever the branch holds), so that is "unknown", not "none".
     const base = getDefaultBaseRef(cwd, { fresh: true });
     if (base === null) return "no-base";
     const stats = await getDiffStats(cwd, base, { fresh: true });
-    return stats?.workflowFiles ?? "host";
+    if (!stats?.workflowFiles) return "host";
+    // A failed fetch leaves today's behaviour: the cached ref is not trusted
+    // to say the default branch changed workflows, so no rebase is proposed.
+    // GitHub's refusal is the new-branch check: a branch already on origin is
+    // never rebased, so its upstream delta is not looked at.
+    // An unanswerable branch check (`null`) proposes nothing, like a failed fetch.
+    const upstream =
+      fetched &&
+      stats.workflowFiles.length === 0 &&
+      (!branch || (await branchExistsOnOrigin(cwd, branch)) === false)
+        ? await getUpstreamWorkflowFiles(cwd, base)
+        : null;
+    return {
+      files: stats.workflowFiles,
+      upstream: upstream === null ? null : { base, files: upstream },
+    };
   }
   try {
-    const { stats, baseResolved, strictHistory } = await getRemoteHostClient(
-      app,
-      hostId,
-    ).git.diffStats(cwd, "AUTO", { fresh: true });
+    const res = await getRemoteHostClient(app, hostId).git.diffStats(cwd, "AUTO", {
+      fresh: true,
+      fetch: true,
+      ...(branch ? { branch } : {}),
+    });
+    const { stats, baseResolved, strictHistory } = res;
+    if (res.fetched === false) {
+      app.log.warn(
+        { cwd, hostId },
+        "workflow gate: fetching origin failed, gating on the cached ref",
+      );
+    }
     // `strictHistory` is the agent's capability advertisement (#3717), not a
     // change in enforcement: a build from before #3718 honors replace refs,
     // grafts and the commit-graph, so a forged `.git` there can hide or
@@ -100,7 +153,20 @@ async function listWorkflowFiles(
     if (baseResolved !== true && !stats?.workflowFiles?.length) {
       return baseResolved === false ? "no-base" : "host";
     }
-    return stats?.workflowFiles ?? "host";
+    if (!stats?.workflowFiles) return "host";
+    // An agent that predates `branch` never answers `branchOnOrigin`: with a
+    // branch to check, only an explicit `false` lets its delta count.
+    const upstream =
+      res.fetched !== false &&
+      (!branch || res.branchOnOrigin === false) &&
+      typeof res.baseRef === "string" &&
+      Array.isArray(res.upstreamWorkflowFiles)
+        ? {
+            base: res.baseRef,
+            files: res.upstreamWorkflowFiles.filter((f): f is string => typeof f === "string"),
+          }
+        : null;
+    return { files: stats.workflowFiles, upstream };
   } catch {
     return "host";
   }
@@ -158,20 +224,26 @@ export async function evaluateWorkflowGate(
   hostId: string,
 ): Promise<WorkflowGate> {
   if (!task.worktreePath) return { kind: "clear" };
-  const files = await listWorkflowFiles(app, task.worktreePath, hostId);
-  if (files === "no-base") {
+  const listing = await listWorkflowFiles(app, task.worktreePath, hostId, task.branchName);
+  if (listing === "no-base") {
     return {
       kind: "unverified",
       detail: `${WORKFLOW_UNVERIFIED_PREFIX} — the repository has no origin/main or origin/master ref to diff against (fetch the remote; retrying)`,
     };
   }
-  if (files === "host") {
+  if (listing === "host") {
     return {
       kind: "unverified",
       detail: `${WORKFLOW_UNVERIFIED_PREFIX} — the diff could not be read on its host (retrying; update the host agent if this persists)`,
     };
   }
-  if (files.length === 0) return { kind: "clear" };
+  const { files, upstream } = listing;
+  if (files.length === 0) {
+    if (upstream && upstream.files.length > 0) {
+      return { kind: "behind-workflows", base: upstream.base, files: upstream.files };
+    }
+    return { kind: "clear" };
+  }
   const sha = (await resolveHeadSha(app, task.worktreePath, hostId)) ?? "";
   const approved = task.workflowApprovedSha;
   if (sha !== "" && approved) {
@@ -241,7 +313,8 @@ export async function approveWorkflowChange(
   if (!held) return { ok: false, reason: "nothing-held" };
   const gate = await evaluateWorkflowGate(app, task, hostId);
   if (gate.kind === "unverified") return { ok: false, reason: "unreadable" };
-  if (gate.kind === "clear") {
+  if (gate.kind === "clear" || gate.kind === "behind-workflows") {
+    // Nothing of the branch's own is held; a behind branch is rebased before its first push.
     clearWorkflowHold(app, task);
     return { ok: false, reason: "nothing-held" };
   }

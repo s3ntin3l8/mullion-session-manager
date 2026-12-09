@@ -1,7 +1,7 @@
 import { spawn as spawnChild, spawnSync } from "node:child_process";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
-import { isAncestorOf, resolveCommitSha, resolveTreeSha } from "./git-refs.js";
+import { isAncestorOf, isPlainBranchName, resolveCommitSha, resolveTreeSha } from "./git-refs.js";
 import { isGitRepo } from "./git-status.js";
 import { GIT_KILL_ESCALATION_MS, runGitStdout } from "./git-run.js";
 // GitDiffStats now physically lives in src/shared/types.ts (hand-mirrored
@@ -90,6 +90,72 @@ const WORKFLOW_DIR = ".github/workflows/";
  * as a delete plus an add with both full paths, and `-z` avoids C-quoting. */
 function parseWorkflowFiles(output: string): string[] {
   return output.split("\0").filter((p) => p.startsWith(WORKFLOW_DIR));
+}
+
+const FETCH_ORIGIN_TIMEOUT_MS = 60_000;
+
+/** Best-effort `git fetch origin` so the workflow gate compares against the
+ * remote's current default branch, not whatever the clone last saw. Resolves
+ * false on any failure (offline, no remote, timeout); callers keep gating on
+ * the cached ref. A clone with no `origin` has nothing to be stale against and
+ * reads as fetched. Never throws. */
+export async function fetchOriginForGate(cwd: string): Promise<boolean> {
+  if (!isGitRepo(cwd)) return true;
+  const fetched = await runGitStdout({
+    cwd,
+    args: ["fetch", "origin", "--quiet"],
+    timeoutMs: FETCH_ORIGIN_TIMEOUT_MS,
+    capture: "stdout",
+  });
+  if (fetched !== null) return true;
+  const originUrl = await runGitStdout({
+    cwd,
+    args: ["config", "--get", "remote.origin.url"],
+    timeoutMs: GIT_TIMEOUT_MS,
+    capture: "stdout",
+  });
+  return originUrl === null;
+}
+
+/** Whether `branch` already exists on `origin`, asked of the remote itself
+ * (`git ls-remote`, so a stale `refs/remotes/origin/<branch>` never counts and
+ * a single-branch clone's refspec does not matter, and no local ref is written
+ * that a concurrent fetch could hold locked). Tri-state: `true`/`false` is an
+ * answer, `null` means it could not be asked (not a repo, an unusable branch
+ * name, or the git call failed) and the caller must propose nothing on it.
+ * Never throws. */
+export async function branchExistsOnOrigin(cwd: string, branch: string): Promise<boolean | null> {
+  if (!isPlainBranchName(branch) || !isGitRepo(cwd)) return null;
+  const out = await runGitStdout({
+    cwd,
+    args: ["ls-remote", "--heads", "origin", `refs/heads/${branch}`],
+    timeoutMs: FETCH_ORIGIN_TIMEOUT_MS,
+    capture: "stdout",
+  });
+  if (out === null) return null;
+  return out.split("\n").some((line) => line.split("\t")[1]?.trim() === `refs/heads/${branch}`);
+}
+
+/** Paths under `.github/workflows/` that `baseRef` changed since its
+ * merge-base with HEAD (`git diff HEAD...<baseRef>`), or `null` when the diff
+ * could not be read. Non-empty means the branch is behind the default branch
+ * AND the default branch changed workflows since: GitHub reads such a push of
+ * a new branch as "this push changes workflows". Strict history, like the
+ * branch's own listing, since the merge-base decides the answer. */
+export async function getUpstreamWorkflowFiles(
+  cwd: string,
+  baseRef: string,
+): Promise<string[] | null> {
+  if (!isGitRepo(cwd)) return null;
+  const output = await runGitStdout({
+    cwd,
+    args: ["diff", `HEAD...${baseRef}`, "--name-only", "-z", "--no-renames", "--", WORKFLOW_DIR],
+    globalArgs: GIT_STRICT_HISTORY,
+    timeoutMs: GIT_TIMEOUT_MS,
+    capture: "stdout",
+    extraEnv: GIT_STRICT_HISTORY_ENV,
+  });
+  return output === null ? null : parseWorkflowFiles(output);
 }
 
 /** Resolve the default base ref for a git working tree: the remote's HEAD

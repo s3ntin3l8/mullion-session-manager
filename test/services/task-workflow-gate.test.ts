@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -6,6 +6,23 @@ import { execFileSync } from "node:child_process";
 import { eq } from "drizzle-orm";
 import { gitEnv } from "../../src/services/git-env.js";
 import { clearGitDiffStatsCacheForTests } from "../../src/services/git-diff.js";
+import type * as GitDiffNs from "../../src/services/git-diff.js";
+type GitDiffModule = typeof GitDiffNs;
+
+// Lets one test make the branch-on-origin check unanswerable (`null`); a real
+// unreachable origin would fail the default-branch fetch first and never get
+// that far. Everything else passes through to the real helper.
+const branchCheck = vi.hoisted(() => ({ override: undefined as boolean | null | undefined }));
+vi.mock("../../src/services/git-diff.js", async (importOriginal) => {
+  const actual = await importOriginal<GitDiffModule>();
+  return {
+    ...actual,
+    branchExistsOnOrigin: (cwd: string, branch: string) =>
+      branchCheck.override === undefined
+        ? actual.branchExistsOnOrigin(cwd, branch)
+        : Promise.resolve(branchCheck.override),
+  };
+});
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
@@ -75,6 +92,7 @@ describe("task-workflow-gate", () => {
   });
 
   beforeEach(() => {
+    branchCheck.override = undefined;
     worktree = fs.mkdtempSync(path.join(os.tmpdir(), "task-workflow-gate-wt-"));
     git(worktree, ["init", "-b", "main"]);
     fs.writeFileSync(path.join(worktree, "a.txt"), "a\n");
@@ -106,6 +124,53 @@ describe("task-workflow-gate", () => {
       commitFile("src/x.ts", "x\n");
       const task = insertTask();
       expect(await evaluateWorkflowGate(app, task, "local")).toEqual({ kind: "clear" });
+    });
+
+    describe("behind a default branch that changed workflows", () => {
+      let upstream: string;
+      beforeEach(() => {
+        // A bare origin whose main is ahead of the worktree's: a workflow file landed.
+        const remote = fs.mkdtempSync(path.join(os.tmpdir(), "task-workflow-gate-remote-"));
+        git(remote, ["init", "--bare", "-b", "main"]);
+        git(worktree, ["remote", "add", "origin", remote]);
+        git(worktree, ["push", "origin", "main"]);
+        upstream = fs.mkdtempSync(path.join(os.tmpdir(), "task-workflow-gate-up-"));
+        git(upstream, ["clone", remote, "."]);
+        fs.mkdirSync(path.join(upstream, ".github", "workflows"), { recursive: true });
+        fs.writeFileSync(path.join(upstream, ".github", "workflows", "ci.yml"), "name: ci\n");
+        git(upstream, ["add", "-A"]);
+        git(upstream, ["commit", "-m", "ci", "--no-verify"]);
+        git(upstream, ["push", "origin", "main"]);
+      });
+
+      it("proposes no rebase when the branch-on-origin check cannot be answered", async () => {
+        commitFile("src/x.ts", "x\n");
+        branchCheck.override = null;
+        expect(await evaluateWorkflowGate(app, insertTask(), "local")).toEqual({ kind: "clear" });
+      });
+
+      it("fetches the default branch and reports the delta instead of clear", async () => {
+        commitFile("src/x.ts", "x\n");
+        const gate = await evaluateWorkflowGate(app, insertTask(), "local");
+        expect(gate).toEqual({
+          kind: "behind-workflows",
+          base: "origin/main",
+          files: [".github/workflows/ci.yml"],
+        });
+      });
+
+      it("is not a hold: approving has nothing to approve", async () => {
+        commitFile("src/x.ts", "x\n");
+        const task = insertTask();
+        app.db
+          .update(tasks)
+          .set({ workflowChange: JSON.stringify({ sha: "a".repeat(40), files: ["x.yml"] }) })
+          .where(eq(tasks.id, task.id))
+          .run();
+        const res = await approveWorkflowChange(app, reload(task.id), "local", "a".repeat(40));
+        expect(res).toEqual({ ok: false, reason: "nothing-held" });
+        expect(reload(task.id).workflowChange).toBeNull();
+      });
     });
 
     it("is clear for a task with no worktree", async () => {

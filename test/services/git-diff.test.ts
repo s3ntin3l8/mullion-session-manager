@@ -9,6 +9,7 @@ import {
   getFileDiff,
   clearGitDiffStatsCacheForTests,
   baseRefCacheSizeForTests,
+  branchExistsOnOrigin,
 } from "../../src/services/git-diff.js";
 import { gitEnv } from "../../src/services/git-env.js";
 
@@ -468,5 +469,38 @@ describe("getFileDiff", () => {
     const umlautPatch = await getFileDiff(tmpDir, "ä.txt");
     expect(umlautPatch).toBeTruthy();
     expect(umlautPatch!).toContain("+umlaut content");
+  });
+});
+
+describe("branchExistsOnOrigin", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-branch-origin-test-"));
+  });
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("answers true/false from the remote and null when the remote cannot be asked", async () => {
+    const remote = path.join(tmpDir, "remote.git");
+    fs.mkdirSync(remote);
+    git(remote, ["init", "--bare", "-b", "main"]);
+    const cwd = path.join(tmpDir, "clone");
+    initRepo(cwd);
+    fs.writeFileSync(path.join(cwd, "a.txt"), "a");
+    commitAll(cwd, "initial");
+    git(cwd, ["remote", "add", "origin", remote]);
+    git(cwd, ["push", "origin", "HEAD:refs/heads/mullion/task-1"]);
+
+    expect(await branchExistsOnOrigin(cwd, "mullion/task-1")).toBe(true);
+    // A prefix of an existing branch is not that branch.
+    expect(await branchExistsOnOrigin(cwd, "mullion/task")).toBe(false);
+    expect(await branchExistsOnOrigin(cwd, "mullion/task-2")).toBe(false);
+    // Unusable branch name: cannot say.
+    expect(await branchExistsOnOrigin(cwd, "--upload-pack=x")).toBeNull();
+
+    // The remote is unreachable: "cannot say", never "not on origin".
+    git(cwd, ["config", "remote.origin.url", path.join(tmpDir, "gone.git")]);
+    expect(await branchExistsOnOrigin(cwd, "mullion/task-1")).toBeNull();
   });
 });

@@ -2373,6 +2373,19 @@ the task's branch to fix the conflict instead of just backing off:
   host's workflow listing only when `/internal/git-diff` reports
   `strictHistory: true`; an agent build without it leaves every workflow
   check `unverified` ("update the host agent") — never clear, never approved.
+  The gate first fetches `origin` (on a remote host, `/internal/git-diff`
+  with `fetch=1`; a failed fetch is logged and the cached ref is used). A
+  branch with no workflow edit of its own that is behind a default branch
+  which changed `.github/workflows/` since their merge-base would be refused by
+  GitHub (it compares a new branch's tip with the default branch), so the gate
+  answers `behind-workflows` and `preparePromotion` rebases it mechanically
+  (`rebaseBranch`) and re-reads the gate, but only a branch with no PR yet and
+  not yet on `origin` (the gate asks the remote for that one branch, `branch=` on
+  the agent route; an agent that cannot say proposes nothing). A failed fetch or a
+  failed branch lookup proposes nothing either: the gate reads the cached ref as before. A conflicting rebase is the
+  `rebase-needed` outcome (nothing pushed, no approval hold; a project with
+  `autoApprove` also hands off to `attemptAutoRebase`). A branch behind only by
+  other files is never rebased.
 - The task's status never changes as a _direct_ result of this function —
   a `done` task stays `done` throughout its own call site; a `reviewing`
   task stays `reviewing` throughout its own (the rebase worker's eventual

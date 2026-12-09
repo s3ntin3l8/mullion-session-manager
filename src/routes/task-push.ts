@@ -36,6 +36,8 @@ const GUIDANCE: Record<string, string> = {
     "Mullion cannot find this task's worktree. If it was removed or reclaimed, only the operator can restore it: end your turn and say so.",
   "workflow-approval-required":
     "This branch changes .github/workflows/. Only the operator can approve that, in the Mullion UI. End your turn; do not try to push another way.",
+  "rebase-needed":
+    "The default branch changed .github/workflows/ and rebasing this branch onto it conflicted. Fetch, rebase onto the base branch, resolve the conflicts, re-run the gate, then call this again.",
   "push-forbidden":
     "GitHub refused the push for the credential Mullion uses. Only the operator can fix that. End your turn.",
   "no-token": "No GitHub credential is connected. Only the operator can fix that. End your turn.",
