@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.77](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.76...v0.3.77) (2026-12-09)
+
+
+### Bug Fixes
+
+* **macos:** build Mullion Server.app from a Homebrew node instead of refusing it ([27d0e3b](https://github.com/s3ntin3l8/mullion-session-manager/commit/27d0e3bba92f7b9bd7eb73117492fc0e4e8246ed))
+
 ## [0.3.76](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.75...v0.3.76) (2026-12-09)
 
 
