@@ -944,6 +944,13 @@ small wrapper app around a **private copy** of node and runs that
   pick `Mullion Server.app`. It is listed as **Mullion Server**. Then restart the
   job so the server runs under the grant:
   `launchctl kickstart -k gui/$(id -u)/com.mullion.<role>`.
+- **The icon:** the installer gives the bundle the Mullion logo (made with
+  `sips` and `iconutil` from `scripts/assets/mullion-server.png`), so its entry
+  can be told apart in that list and in Login Items. A wrapper built before it
+  had an icon is rebuilt **once** by the next `build` (a re-install, or
+  `mullion-host wrapper refresh`) to add it, even with an unchanged node, so
+  **grant Full Disk Access again** after that update. When the icon cannot be
+  made, the bundle is built without one, or the existing one is left as it is.
 - **What the grant reaches:** every session Mullion spawns inherits it. That is
   how macOS attributes permissions, not something Mullion can narrow; grant it
   only if your sessions need it.
@@ -958,7 +965,7 @@ small wrapper app around a **private copy** of node and runs that
   node than the one the job runs), or missing, or no longer passes
   `codesign --verify` (the restart would leave no running server), and says so.
   A re-install with an unchanged node and libraries leaves an intact wrapper untouched, and
-  the grant with it; a damaged one is rebuilt by the same `build`.
+  the grant with it (apart from the one-time icon rebuild above); a damaged one is rebuilt by the same `build`.
 - **Checking it:** `scripts/macos-app-wrapper.sh check` (the tray reads the
   same object from `mullion-host status --json`'s `macosAppWrapper`) reports whether the bundle exists, its
   signature verifies, the job runs it, and whether node or a copied library
@@ -1630,7 +1637,7 @@ install's own node, then `<home>/current/dist/cli/host.mjs`.
 | `mullion-host pair <primary-url> [--name N] [--advertise-url URL] [--force] [--no-restart] [--json]`                    | Pairs this agent with the primary at `<primary-url>`: an http(s) base URL with no credentials, query or fragment (a path prefix is kept, as `install.sh`'s `MULLION_AGENT_PRIMARY_URL` allows). It reads the code from the **first line of stdin** only, and refuses a code given as an argument without echoing it. It redeems the code (reusing `pairing-request.json`, so a retry converges on the same host), points `MULLION_PRIMARY_URL` in the `.env` at the primary if it named another one, then restarts the service. An already-paired agent is refused unless `--force` is given.                                                           |
 | `mullion-host update [--json]`                                                                                          | Starts updating to `status`'s `update.targetVersion`. It uses the same self-update path, lock and phases as the dashboard's **Update**. An agent follows its primary's version; a primary follows GitHub's latest release. It refuses when there is no target, or the target is the installed version.                                                                                                                                                                                                                                                                                                                                                  |
 | `mullion-host agent configure [--primary-url URL] [--name N] [--projects-roots DIRS] [--force] [--no-restart] [--json]` | Agent only. The one writer of the agent's connection settings (`MULLION_PRIMARY_URL`, `MULLION_AGENT_NAME`, `PROJECTS_ROOTS`): it validates every value first, writes only what changed in one atomic replace of the `.env` (every other line kept), then restarts the service the way `pair` does. With no option, or nothing changed, it only prints the effective values. `--projects-roots` takes the `.env`'s comma-separated list (repeatable; `""` clears it, as `--name ""` does). Changing the primary URL of a paired agent is refused (exit 15) unless `--force`: the identity belongs to the old primary, so pair with the new one instead. |
-| `mullion-host wrapper refresh [--json]`                                                                                 | macOS only (exit 2 elsewhere). Runs `scripts/macos-app-wrapper.sh build` for the install's own node (a no-op for an intact bundle built from that node), then restarts the job (`launchctl kickstart -k`), even when nothing was rebuilt, so a bundle rebuilt out of band is picked up too. `rebuilt: true` means a new binary: grant "Mullion Server" Full Disk Access again. Refused (exit 16) unless the job runs the wrapper (`state` `active`); re-run the installer for that.                                                                                                                                                                     |
+| `mullion-host wrapper refresh [--json]`                                                                                 | macOS only (exit 2 elsewhere). Runs `scripts/macos-app-wrapper.sh build` for the install's own node (a no-op for an intact bundle built from that node, except the one-time rebuild that adds a missing icon), then restarts the job (`launchctl kickstart -k`), even when nothing was rebuilt, so a bundle rebuilt out of band is picked up too. `rebuilt: true` means a new binary: grant "Mullion Server" Full Disk Access again. Refused (exit 16) unless the job runs the wrapper (`state` `active`); re-run the installer for that.                                                                                                               |
 
 `deploy/install.sh`'s pairing step runs `mullion-host pair … --force
 --no-restart`. It decides "already paired" itself, with

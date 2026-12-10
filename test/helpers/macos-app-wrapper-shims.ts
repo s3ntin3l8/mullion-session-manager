@@ -69,6 +69,24 @@ fi
   fs.chmodSync(p, 0o755);
 }
 
+/** `sips` and `iconutil` shims for the bundle's icon: `sips` copies its input
+ * to `--out`, `iconutil` writes the iconset's file names into the `.icns`.
+ * Both append their calls to icon.log; SIPS_TEST_FAIL / ICONUTIL_TEST_FAIL
+ * make one of them fail. */
+export function writeIconShims(binDir: string): void {
+  const tools = {
+    sips: `[ -z "\${SIPS_TEST_FAIL:-}" ] || exit 1
+cp "$4" "$6"`,
+    iconutil: `[ -z "\${ICONUTIL_TEST_FAIL:-}" ] || exit 1
+ls "$3" > "$5"`,
+  };
+  for (const [name, body] of Object.entries(tools)) {
+    const p = path.join(binDir, name);
+    fs.writeFileSync(p, `#!/bin/sh\necho "${name} $*" >> "$(dirname "$0")/icon.log"\n${body}\n`);
+    fs.chmodSync(p, 0o755);
+  }
+}
+
 /** An `install_name_tool` shim that only records how it was called. */
 export function writeInstallNameToolShim(binDir: string): void {
   const p = path.join(binDir, "install_name_tool");

@@ -22,6 +22,12 @@
 #     Contents/lib/...             a copy of each dylib the node links relative
 #                                  to itself (Homebrew's libnode.N.dylib); under
 #                                  Contents/MacOS/ when its rpath leads there
+#     Contents/Resources/mullion-server.icns
+#                                  the icon System Settings and Finder show,
+#                                  made with sips and iconutil from
+#                                  assets/mullion-server.png (beside this
+#                                  script). Optional: without it the bundle is
+#                                  built all the same.
 #
 # Only the node's own direct dependencies are looked at. One named
 # @rpath/@loader_path/@executable_path is copied to where the bundled node
@@ -41,13 +47,19 @@
 #
 #   build  (Re)builds the bundle from PATH (default: `command -v node`). When
 #          the bundle exists, was built from a binary and dylibs with the same
-#          SHA-256s, and still passes `codesign --verify --strict`, it is left
-#          untouched (verified, never re-signed), so an existing grant survives
-#          a reinstall. Any other bundle (none yet, a changed node or dylib, or
-#          one that fails the verify) is rebuilt in a temp dir, signed and verified,
-#          and only then moved into place; a rebuilt bundle needs its privacy
-#          permissions granted again. Exits non-zero, leaving any
-#          existing bundle as it was, when it cannot build or sign.
+#          SHA-256s, has its icon, and still passes `codesign --verify
+#          --strict`, it is left untouched (verified, never re-signed), so an
+#          existing grant survives a reinstall. Any other bundle (none yet, a
+#          changed node or dylib, or one that fails the verify) is rebuilt in a
+#          temp dir, signed and verified, and only then moved into place; a
+#          rebuilt bundle needs its privacy permissions granted again. Exits
+#          non-zero, leaving any existing bundle as it was, when it cannot
+#          build or sign.
+#          An otherwise intact bundle without the icon (one built before it
+#          had one) is rebuilt ONCE to add it, which also means granting the
+#          permissions again. Only when the icon can actually be made: if not,
+#          or if that rebuild fails, the bundle is left as it is and `build`
+#          succeeds, so a missing icon never fails a build or drops a grant.
 #          A bundle is only ever put in place if its own node STARTS:
 #          a node linking a dylib that cannot be found or placed inside the
 #          bundle is refused up front, and the signed copy (dylibs first, then
@@ -95,8 +107,23 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUNDLE_NAME="Mullion Server.app"
 BUNDLE_ID="com.mullion.server"
 EXEC_NAME="mullion-node"
+ICON_NAME="mullion-server"
+ICON_SOURCE="$SCRIPT_DIR/assets/$ICON_NAME.png"
+
+# Set while an intact bundle is being rebuilt only to give it the icon. That
+# bundle works, so from then on no failure may fail the build.
+KEEP_SRC=""
+KEEP_SHA=""
+
+keep_intact_bundle() {
+  [ -n "$KEEP_SHA" ] || return 0
+  echo "macos-app-wrapper: note: could not rebuild $BUNDLE_NAME with its icon ($1); the existing bundle is left as it is" >&2
+  print_build_result false "$KEEP_SRC" "$KEEP_SHA"
+  exit 0
+}
 
 die() {
+  keep_intact_bundle "$*"
   echo "macos-app-wrapper: $*" >&2
   exit 1
 }
@@ -310,8 +337,33 @@ cleanup_stage() {
   return 0
 }
 
+# The temp dir a build is staged in, removed on exit.
+ensure_stage() {
+  [ -z "$STAGE" ] || return 0
+  STAGE="$(mktemp -d "$HOME_DIR/.mullion-server-app.XXXXXX")" || die "cannot create a temp dir in $HOME_DIR"
+  trap cleanup_stage EXIT
+}
+
+# make_icon OUT — writes the bundle's .icns to OUT from ICON_SOURCE. Returns 1,
+# leaving no OUT, when it cannot (no sips or iconutil, or either one fails):
+# the icon is optional, so no failure here may end the script.
+make_icon() {
+  local out="$1" iconset="$STAGE/$ICON_NAME.iconset" size
+  [ -f "$ICON_SOURCE" ] || return 1
+  command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1 || return 1
+  mkdir -p "$iconset" || return 1
+  for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$ICON_SOURCE" --out "$iconset/icon_${size}x${size}.png" >/dev/null 2>&1 || return 1
+    sips -z "$((size * 2))" "$((size * 2))" "$ICON_SOURCE" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null 2>&1 || return 1
+  done
+  if ! iconutil -c icns "$iconset" -o "$out" >/dev/null 2>&1 || [ ! -s "$out" ]; then
+    rm -f "$out"
+    return 1
+  fi
+}
+
 write_info_plist() {
-  local file="$1" version="$2" src="$3" sha="$4" libs="$5"
+  local file="$1" version="$2" src="$3" sha="$4" libs="$5" icon="$6"
   cat >"$file" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -334,7 +386,7 @@ write_info_plist() {
   <key>CFBundleVersion</key>
   <string>$(xml_escape "$version")</string>
   <key>LSUIElement</key>
-  <true/>
+  <true/>$icon
   <key>MullionNodeSource</key>
   <dict>
     <key>path</key>
@@ -534,6 +586,7 @@ smoke_test() {
 # dir, and exit 3 so the caller keeps the job on plain node.
 fail_unusable() {
   local reason="$1" src="$2" sha="$3"
+  keep_intact_bundle "$reason"
   echo "macos-app-wrapper: $reason" >&2
   if [ "$JSON" = true ]; then
     printf '{"path":%s,"state":"fallback","reason":%s,"rebuilt":false,"nodeSource":%s,"nodeSha256":%s}\n' \
@@ -544,7 +597,7 @@ fail_unusable() {
 
 cmd_build() {
   local link src sha recorded version app plan smoke reason=""
-  local kind from dest exe lib_sha libs="" add_rpath=""
+  local kind from dest exe lib_sha libs="" add_rpath="" icns icon=""
   [ -d "$HOME_DIR" ] || die "the install root $HOME_DIR does not exist"
   link="${NODE_ARG:-$(command -v node 2>/dev/null || true)}"
   [ -n "$link" ] || die "no node found on PATH — pass --node PATH"
@@ -573,8 +626,23 @@ cmd_build() {
           ! codesign --verify --strict "$BUNDLE" >/dev/null 2>&1; then
           :
         elif smoke_test "$EXE" "$src" >/dev/null; then
-          print_build_result false "$src" "$sha"
-          return 0
+          if [ -f "$BUNDLE/Contents/Resources/$ICON_NAME.icns" ] ||
+            ! command -v codesign >/dev/null 2>&1; then
+            print_build_result false "$src" "$sha"
+            return 0
+          fi
+          # Intact but without the icon. Rebuilding drops the grant, so it is
+          # only worth it once the icon is known to be makeable: otherwise
+          # every run on such a host would rebuild.
+          KEEP_SRC="$src"
+          KEEP_SHA="$sha"
+          ensure_stage
+          if ! make_icon "$STAGE/$ICON_NAME.icns"; then
+            echo "macos-app-wrapper: note: could not make the icon (sips/iconutil); $BUNDLE is left without one" >&2
+            print_build_result false "$src" "$sha"
+            return 0
+          fi
+          reason="icon"
         else
           reason="unusable"
         fi
@@ -599,8 +667,7 @@ cmd_build() {
   # recorded hash would make the next run treat it as up to date. And the
   # live mullion-node is never overwritten in place — the running server's
   # binary keeps its inode until the old bundle is removed.
-  STAGE="$(mktemp -d "$HOME_DIR/.mullion-server-app.XXXXXX")" || die "cannot create a temp dir in $HOME_DIR"
-  trap cleanup_stage EXIT
+  ensure_stage
   app="$STAGE/$BUNDLE_NAME"
   exe="$app/Contents/MacOS/$EXEC_NAME"
   mkdir -p "$app/Contents/MacOS" || die "cannot create $app"
@@ -636,7 +703,25 @@ cmd_build() {
   <array>$libs
   </array>"
   fi
-  write_info_plist "$app/Contents/Info.plist" "$version" "$src" "$sha" "$libs" || die "cannot write Info.plist"
+  # Made before signing, so the seal covers Resources. Already there when the
+  # icon is why this bundle is being rebuilt.
+  icns="$STAGE/$ICON_NAME.icns"
+  if [ -s "$icns" ] || make_icon "$icns"; then
+    if mkdir -p "$app/Contents/Resources" && cp "$icns" "$app/Contents/Resources/$ICON_NAME.icns"; then
+      icon="
+  <key>CFBundleIconFile</key>
+  <string>$ICON_NAME</string>"
+    else
+      rm -rf "$app/Contents/Resources"
+    fi
+  fi
+  if [ -z "$icon" ]; then
+    keep_intact_bundle "the icon could not be added"
+    local why="sips/iconutil"
+    [ -f "$ICON_SOURCE" ] || why="$ICON_SOURCE is missing"
+    echo "macos-app-wrapper: note: could not make the icon ($why); building $BUNDLE_NAME without one" >&2
+  fi
+  write_info_plist "$app/Contents/Info.plist" "$version" "$src" "$sha" "$libs" "$icon" || die "cannot write Info.plist"
   codesign --force --sign - "$app" >/dev/null 2>&1 || die "codesign could not sign $BUNDLE_NAME"
   codesign --verify --deep --strict "$app" >/dev/null 2>&1 || die "codesign --verify rejected the freshly signed $BUNDLE_NAME"
   # Signed, so it can run; not yet in place, so a failure here leaves the
@@ -656,6 +741,8 @@ cmd_build() {
   update_install_json "$src" "$src" "$sha"
   if [ "$reason" = "node-changed" ]; then
     echo "Node changed, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
+  elif [ "$reason" = "icon" ]; then
+    echo "$BUNDLE_NAME has been rebuilt to give it an icon, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
   elif [ "$reason" = "unusable" ]; then
     echo "The bundled node in $BUNDLE_NAME did not start, so it has been rebuilt; Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
   elif [ "$reason" = "damaged" ]; then
