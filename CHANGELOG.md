@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.78](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.77...v0.3.78) (2026-12-10)
+
+
+### Features
+
+* **macos:** give Mullion Server.app an icon ([22fc4bd](https://github.com/s3ntin3l8/mullion-session-manager/commit/22fc4bd473b84cf5daad854d3ca77a66e1d8bdff))
+* **macos:** report whether Mullion Server has Full Disk Access ([d9b1e72](https://github.com/s3ntin3l8/mullion-session-manager/commit/d9b1e72840bc9a55739252d9c7522dffe9b01b27))
+
 ## [0.3.77](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.76...v0.3.77) (2026-12-09)
 
 
