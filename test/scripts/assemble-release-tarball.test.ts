@@ -64,6 +64,11 @@ function buildFixture() {
   fs.writeFileSync(path.join(fixture, "package.json"), '{"name":"mullion"}\n');
   fs.writeFileSync(path.join(fixture, "package-lock.json"), '{"lockfileVersion":3}\n');
 
+  // The real icon source, which the macOS wrapper reads from the release.
+  fs.cpSync(path.join(REPO_ROOT, "scripts", "assets"), path.join(fixture, "scripts", "assets"), {
+    recursive: true,
+  });
+
   fs.cpSync(path.join(REPO_ROOT, "deploy"), path.join(fixture, "deploy"), { recursive: true });
 
   // macOS's Finder metadata: gitignored, so it never reaches the repository,
@@ -140,6 +145,7 @@ describe("scripts/assemble-release-tarball.sh", () => {
       "./frontend/dist/index.html",
       "./drizzle/0000_init.sql",
       "./scripts/portable.sh",
+      "./scripts/assets/mullion-server.png",
       "./package.json",
       "./package-lock.json",
     ]) {

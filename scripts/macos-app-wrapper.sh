@@ -349,8 +349,9 @@ ensure_stage() {
 # the icon is optional, so no failure here may end the script.
 make_icon() {
   local out="$1" iconset="$STAGE/$ICON_NAME.iconset" size
+  [ -f "$ICON_SOURCE" ] || return 1
   command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1 || return 1
-  [ -f "$ICON_SOURCE" ] && mkdir -p "$iconset" || return 1
+  mkdir -p "$iconset" || return 1
   for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$ICON_SOURCE" --out "$iconset/icon_${size}x${size}.png" >/dev/null 2>&1 || return 1
     sips -z "$((size * 2))" "$((size * 2))" "$ICON_SOURCE" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null 2>&1 || return 1
@@ -716,7 +717,9 @@ cmd_build() {
   fi
   if [ -z "$icon" ]; then
     keep_intact_bundle "the icon could not be added"
-    echo "macos-app-wrapper: note: could not make the icon (sips/iconutil); building $BUNDLE_NAME without one" >&2
+    local why="sips/iconutil"
+    [ -f "$ICON_SOURCE" ] || why="$ICON_SOURCE is missing"
+    echo "macos-app-wrapper: note: could not make the icon ($why); building $BUNDLE_NAME without one" >&2
   fi
   write_info_plist "$app/Contents/Info.plist" "$version" "$src" "$sha" "$libs" "$icon" || die "cannot write Info.plist"
   codesign --force --sign - "$app" >/dev/null 2>&1 || die "codesign could not sign $BUNDLE_NAME"

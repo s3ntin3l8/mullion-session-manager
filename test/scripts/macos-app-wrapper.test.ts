@@ -284,6 +284,21 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
       expect(readCodesignLog(binDir).filter((line) => line.startsWith("--force"))).toHaveLength(2);
     });
 
+    it("says the icon source is missing, not that sips failed", async () => {
+      const scripts = path.join(tmp, "scripts");
+      fs.mkdirSync(scripts);
+      for (const file of ["macos-app-wrapper.sh", "portable.sh"]) {
+        fs.copyFileSync(path.join(path.dirname(SCRIPT), file), path.join(scripts, file));
+      }
+      const { stderr } = await execFileAsync(
+        "bash",
+        [path.join(scripts, "macos-app-wrapper.sh"), "build", "--home", home],
+        { env: { PATH: pinnedPath(binDir), HOME: fakeHome } },
+      );
+      expect(stderr).toContain("assets/mullion-server.png is missing");
+      expect(fs.existsSync(icns())).toBe(false);
+    });
+
     it("keeps the intact bundle when the rebuild for its icon fails", async () => {
       removeIconTools();
       await run(["build", "--home", home]);
@@ -456,6 +471,34 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
       expect(fs.readFileSync(path.join(binDir, "install_name_tool.log"), "utf8")).toMatch(
         /^-add_rpath @loader_path\/\.\.\/lib .*mullion-node\n$/,
       );
+    });
+
+    it("keeps the intact bundle when install_name_tool fails during its icon rebuild", async () => {
+      // An rpath out of the bundle, so every build has to add one.
+      writeOtoolShim(binDir, [DEP], ["@loader_path/../../lib"]);
+      const node = nestedNode();
+      const build = ["build", "--json", "--home", home, "--node", node];
+      writeInstallNameToolShim(binDir);
+      for (const tool of ["sips", "iconutil"]) fs.rmSync(path.join(binDir, tool));
+      await run(build);
+      writeIconShims(binDir);
+      fs.writeFileSync(path.join(binDir, "install_name_tool"), "#!/bin/sh\nexit 1\n");
+      const snapshot = () =>
+        fs
+          .readdirSync(bundled(), { recursive: true, encoding: "utf8" })
+          .sort()
+          .map((rel) => {
+            const file = bundled(rel);
+            return [rel, fs.statSync(file).isFile() ? sha256File(file) : "dir"];
+          });
+      const before = snapshot();
+
+      const { stdout, stderr } = await run(build);
+      expect(JSON.parse(stdout)).toMatchObject({ state: "active", rebuilt: false });
+      expect(stderr).toContain("install_name_tool could not add the rpath");
+      expect(stderr).toContain("existing bundle is left as it is");
+      expect(snapshot()).toEqual(before);
+      expect(fs.readdirSync(home)).toEqual([WRAPPER_DIR]);
     });
 
     it.each(["@rpath/../../escape.dylib", "@loader_path/../../escape.dylib"])(
