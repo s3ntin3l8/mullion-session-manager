@@ -20,6 +20,7 @@ import {
   readCodesignLog,
   sha256File,
   writeCodesignShim,
+  writeIconShims,
   writeInstallNameToolShim,
   writeOtoolShim,
 } from "../helpers/macos-app-wrapper-shims.js";
@@ -82,6 +83,7 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
       fs.mkdirSync(dir, { recursive: true });
     }
     writeCodesignShim(binDir);
+    writeIconShims(binDir);
     // PATH's node is a symlink into a "Cellar", the way Homebrew's is.
     cellarNode = path.join(tmp, "Cellar", "node");
     writeNode("26.1.0");
@@ -210,6 +212,97 @@ describeOnLinux("scripts/macos-app-wrapper.sh", () => {
         stderr: expect.stringContaining("codesign not found"),
       });
       expect(fs.existsSync(path.join(home, WRAPPER_DIR))).toBe(false);
+    });
+  });
+
+  describe("build and the bundle's icon", () => {
+    const bundled = (...parts: string[]) => path.join(home, WRAPPER_DIR, "Contents", ...parts);
+    const icns = () => bundled("Resources", "mullion-server.icns");
+    const infoPlist = () => fs.readFileSync(bundled("Info.plist"), "utf8");
+    const removeIconTools = () => {
+      for (const tool of ["sips", "iconutil"]) fs.rmSync(path.join(binDir, tool));
+    };
+
+    it("makes the .icns from every iconset size and names it in Info.plist", async () => {
+      const { stderr } = await run(["build", "--home", home]);
+      const sizes = [16, 32, 128, 256, 512].flatMap((n) => [
+        `icon_${n}x${n}.png`,
+        `icon_${n}x${n}@2x.png`,
+      ]);
+      // The shim's iconutil writes the iconset's listing into the .icns.
+      expect(fs.readFileSync(icns(), "utf8").trim().split("\n").sort()).toEqual(sizes.sort());
+      expect(infoPlist()).toMatch(
+        /<key>CFBundleIconFile<\/key>\s*<string>mullion-server<\/string>/,
+      );
+      const log = fs.readFileSync(path.join(binDir, "icon.log"), "utf8");
+      expect(log).toMatch(/^sips -z 1024 1024 \S+\/assets\/mullion-server\.png --out /m);
+      expect(stderr).not.toContain("note:");
+    });
+
+    it("ships a square source PNG of at least 1024px", () => {
+      const png = fs.readFileSync(path.join(path.dirname(SCRIPT), "assets", "mullion-server.png"));
+      expect(png.toString("latin1", 12, 16)).toBe("IHDR");
+      expect(png.readUInt32BE(16)).toBeGreaterThanOrEqual(1024);
+      expect(png.readUInt32BE(20)).toBe(png.readUInt32BE(16));
+    });
+
+    it.each([
+      ["sips fails", { SIPS_TEST_FAIL: "1" }],
+      ["iconutil fails", { ICONUTIL_TEST_FAIL: "1" }],
+      ["there is no sips or iconutil", null],
+    ])("builds without an icon, once, when %s", async (_label, env) => {
+      if (!env) removeIconTools();
+      const first = await run(["build", "--json", "--home", home], env ?? {});
+      expect(JSON.parse(first.stdout)).toMatchObject({ state: "active", rebuilt: true });
+      expect(first.stderr).toContain("note: could not make the icon");
+      expect(fs.existsSync(bundled("Resources"))).toBe(false);
+      expect(infoPlist()).not.toContain("CFBundleIconFile");
+      expect(await check()).toMatchObject({ signatureValid: true });
+
+      // No rebuild, so no lost grant, for as long as the icon cannot be made.
+      const again = await run(["build", "--json", "--home", home], env ?? {});
+      expect(JSON.parse(again.stdout)).toMatchObject({ state: "active", rebuilt: false });
+      expect(again.stderr).not.toContain("granted again");
+      expect(readCodesignLog(binDir).filter((line) => line.startsWith("--force"))).toHaveLength(1);
+      expect(fs.readdirSync(home)).toEqual([WRAPPER_DIR]);
+    });
+
+    it("rebuilds an intact bundle that has no icon once, then leaves it alone", async () => {
+      removeIconTools();
+      await run(["build", "--home", home]);
+      writeIconShims(binDir);
+
+      const rebuilt = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(rebuilt.stdout)).toMatchObject({ state: "active", rebuilt: true });
+      expect(rebuilt.stderr).toContain("rebuilt to give it an icon");
+      expect(rebuilt.stderr).toContain("must be granted again");
+      expect(fs.existsSync(icns())).toBe(true);
+      expect(infoPlist()).toContain("CFBundleIconFile");
+
+      const again = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(again.stdout)).toMatchObject({ rebuilt: false });
+      expect(readCodesignLog(binDir).filter((line) => line.startsWith("--force"))).toHaveLength(2);
+    });
+
+    it("keeps the intact bundle when the rebuild for its icon fails", async () => {
+      removeIconTools();
+      await run(["build", "--home", home]);
+      writeIconShims(binDir);
+      // Verifies the existing bundle, but cannot sign a new one.
+      const codesign = path.join(binDir, "codesign");
+      fs.writeFileSync(
+        codesign,
+        fs
+          .readFileSync(codesign, "utf8")
+          .replace('case "$1" in', '[ "$1" != --force ] || exit 1\n$&'),
+      );
+      const before = infoPlist();
+
+      const { stdout, stderr } = await run(["build", "--json", "--home", home]);
+      expect(JSON.parse(stdout)).toMatchObject({ state: "active", rebuilt: false });
+      expect(stderr).toContain("existing bundle is left as it is");
+      expect(infoPlist()).toBe(before);
+      expect(fs.readdirSync(home)).toEqual([WRAPPER_DIR]);
     });
   });
 
