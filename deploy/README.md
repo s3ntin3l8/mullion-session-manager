@@ -944,6 +944,9 @@ small wrapper app around a **private copy** of node and runs that
   pick `Mullion Server.app`. It is listed as **Mullion Server**. Then restart the
   job so the server runs under the grant:
   `launchctl kickstart -k gui/$(id -u)/com.mullion.<role>`.
+  `mullion-host status` then says whether it took effect
+  (`Full Disk Access: granted`); a grant added while the server runs usually
+  needs that restart to show.
 - **The icon:** the installer gives the bundle the Mullion logo (made with
   `sips` and `iconutil` from `scripts/assets/mullion-server.png`), so its entry
   can be told apart in that list and in Login Items. A wrapper built before it
@@ -1681,7 +1684,8 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   "update": { "available": true, "targetVersion": "1.3.0" },
   "updatePhase": "done",
   "macosAppWrapper": null,
-  "updateStatus": { "phase": "done", "updatedAt": 1767225600, "stale": false }
+  "updateStatus": { "phase": "done", "updatedAt": 1767225600, "stale": false },
+  "macosFullDiskAccess": null
 }
 ```
 
@@ -1731,6 +1735,18 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   or a kill), and `mullion-host update` will start a new one. A finished or
   failed phase is never stale. The human-readable output says the update looks
   interrupted. The field is additive, so `schemaVersion` stays 1.
+- `macosFullDiskAccess` is `"granted"`, `"denied"`, `"unknown"` or null:
+  whether the **running server** has macOS Full Disk Access. The server checks
+  by opening (never reading) the system privacy database, and keeps the answer
+  for 30 seconds. `status` copies it from `GET /ready`, which includes it only
+  for a request made directly from the same machine (a loopback socket and
+  `Host`, no proxy headers, and not forwarded by Mullion's preview proxy). It
+  is null off macOS, when the server is not
+  running or predates the field, and when `HOST` is a non-loopback address.
+  A grant added while the server runs usually needs a restart of the job to
+  show as `granted`. Additive, so `schemaVersion` stays 1. The human-readable
+  output prints it as `Full Disk Access: granted | not granted | unknown`, and
+  omits the line when it is null.
 
 **`pair --json` and `update --json`.** Every line carries `schemaVersion`.
 `pair` prints one object per step, in the installers' shape
