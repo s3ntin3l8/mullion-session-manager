@@ -190,6 +190,29 @@ describe("mullion-host status", () => {
     expect(primaryUpdateFor(latest("1.4.0", "1.2.3"), "1.2.3").available).toBe(true);
   });
 
+  it.each([
+    ["darwin", "denied", "denied", /Full Disk Access: not granted/],
+    ["darwin", "granted", "granted", /Full Disk Access: granted/],
+    ["darwin", "unknown", "unknown", /Full Disk Access: unknown/],
+    ["darwin", undefined, null, null],
+    ["darwin", "yes", null, null],
+    ["linux", "granted", null, null],
+  ] as const)(
+    "Full Disk Access on %s with %s from /ready",
+    async (platform, reported, expected, line) => {
+      const home = makeHome(dirs, { env: AGENT_ENV });
+      const s = await collectStatus(home, {
+        probe: async () => ({ status: 200, body: { macosFullDiskAccess: reported } }),
+        checkLatest: noCheck,
+        platform,
+        fetchPublicUrl: async () => null,
+      });
+      expect(s.macosFullDiskAccess).toBe(expected);
+      if (line) expect(formatStatus(s)).toMatch(line);
+      else expect(formatStatus(s)).not.toContain("Full Disk Access");
+    },
+  );
+
   describe("updateStatus (#3865)", () => {
     const writeUpdateStatus = (home: string, status: object) =>
       fs.writeFileSync(path.join(home, ".update-status.json"), JSON.stringify(status));

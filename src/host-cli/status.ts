@@ -13,6 +13,7 @@ import {
   readStatusFile,
   STALE_STATUS_SECONDS,
 } from "../services/update-apply.js";
+import type { FullDiskAccess } from "../services/macos-full-disk-access.js";
 import type { UpdateCheckResult, UpdateStatus } from "../shared/types.js";
 import {
   isInstalled,
@@ -55,6 +56,11 @@ export interface HostStatus {
   macosAppWrapper: MacosAppWrapperStatus | null;
   /** Issue #3865: the status file with its age; null when there is none. */
   updateStatus: { phase: string; updatedAt: number | null; stale: boolean } | null;
+  /**
+   * macOS: whether the running server has Full Disk Access, as its /ready
+   * reports it (issue #3959); null when it did not, or elsewhere.
+   */
+  macosFullDiskAccess: FullDiskAccess | null;
 }
 
 export type ReadyProbe = (url: string) => Promise<{ status: number; body: unknown } | null>;
@@ -390,6 +396,7 @@ export function notInstalledStatus(home: string | null): HostStatus {
     updatePhase: null,
     macosAppWrapper: null,
     updateStatus: null,
+    macosFullDiskAccess: null,
   };
 }
 
@@ -414,7 +421,10 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
         probed.then((answer) => (answer ? ownPublicUrl(layout, deps.fetchPublicUrl) : null)),
   ]);
   const running = ready !== null;
-  const body = ready?.body as { sessions?: { alive?: unknown; tracked?: unknown } } | null;
+  const body = ready?.body as {
+    sessions?: { alive?: unknown; tracked?: unknown };
+    macosFullDiskAccess?: unknown;
+  } | null;
   const sessions =
     ready?.status === 200 &&
     typeof body?.sessions?.alive === "number" &&
@@ -464,7 +474,15 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
     updatePhase: updateFile?.phase ?? "idle",
     macosAppWrapper,
     updateStatus: updateStatusOf(updateFile),
+    macosFullDiskAccess:
+      (deps.platform ?? process.platform) === "darwin"
+        ? fullDiskAccessOf(body?.macosFullDiskAccess)
+        : null,
   };
+}
+
+function fullDiskAccessOf(value: unknown): FullDiskAccess | null {
+  return value === "granted" || value === "denied" || value === "unknown" ? value : null;
 }
 
 /**
@@ -514,6 +532,10 @@ export function formatStatus(s: HostStatus): string {
     lines.push(`Updating:  ${s.updatePhase}`);
   }
   if (s.macosAppWrapper) lines.push(`Wrapper:   ${formatWrapper(s.macosAppWrapper)}`);
+  if (s.macosFullDiskAccess) {
+    const access = s.macosFullDiskAccess === "denied" ? "not granted" : s.macosFullDiskAccess;
+    lines.push(`Full Disk Access: ${access}`);
+  }
   return `${lines.join("\n")}\n`;
 }
 
