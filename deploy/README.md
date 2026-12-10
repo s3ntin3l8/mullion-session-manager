@@ -1740,7 +1740,8 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   by opening (never reading) the system privacy database, and keeps the answer
   for 30 seconds. `status` copies it from `GET /ready`, which includes it only
   for a request made directly from the same machine (a loopback socket and
-  `Host`, no proxy headers). It is null off macOS, when the server is not
+  `Host`, no proxy headers, and not forwarded by Mullion's preview proxy). It
+  is null off macOS, when the server is not
   running or predates the field, and when `HOST` is a non-loopback address.
   A grant added while the server runs usually needs a restart of the job to
   show as `granted`. Additive, so `schemaVersion` stays 1. The human-readable

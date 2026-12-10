@@ -29,6 +29,13 @@ const HOP_BY_HOP_REQUEST_HEADERS = new Set([
   "expect",
 ]);
 
+/**
+ * Set on every proxied preview hop. A hop that lands on this server (a preview
+ * of its own port) would otherwise look like a direct loopback caller, since
+ * the Host is rewritten and the forwarding headers are stripped below.
+ */
+export const PREVIEW_HOP_HEADER = "x-mullion-preview-hop";
+
 // Headers a reverse proxy in front of us (Traefik) sets to tell an upstream
 // what the original request looked like — e.g. "x-forwarded-host:
 // preview-<slug>.<baseHost>". Forwarding these defeats the "host" rewrite
@@ -55,7 +62,7 @@ function isForwardedRequestHeader(name: string): boolean {
  * except the hop-by-hop set above, any forwarded-address header (x-real-ip,
  * "forwarded", or anything prefixed "x-forwarded-"), and `extraExcluded`
  * (case-insensitive) — then forces "host" to
- * `upstreamHost`. `extraExcluded` exists for a hop whose target this process
+ * `upstreamHost` and stamps PREVIEW_HOP_HEADER. `extraExcluded` exists for a hop whose target this process
  * doesn't control and mustn't see a credential the caller attached to reach
  * *this* hop: the agent's own onward hop to its loopback dev server strips
  * the `authorization` bearer token it was just authenticated with (see
@@ -90,6 +97,7 @@ export function buildUpstreamRequestHeaders(
     }
   }
   headers.set("host", upstreamHost);
+  headers.set(PREVIEW_HOP_HEADER, "1");
   return headers;
 }
 

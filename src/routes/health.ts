@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { sql } from "drizzle-orm";
+import { PREVIEW_HOP_HEADER } from "../services/http-proxy.js";
 import { macosFullDiskAccess } from "../services/macos-full-disk-access.js";
 import { getRawRemoteAddress } from "../services/raw-remote-address.js";
 
@@ -11,13 +12,16 @@ const PROXY_HEADER = /^(?:forwarded|via|x-real-ip|x-forwarded-.+)$/;
  * Whether the caller is on this machine. The socket address alone is not
  * enough: a reverse proxy on the same host connects from loopback for every
  * remote caller, so a request that carries a proxy header, or names a
- * non-loopback Host, does not count.
+ * non-loopback Host, does not count. Neither does one that came through
+ * Mullion's own preview proxy, which marks its hops.
  */
 function isDirectLoopbackRequest(request: FastifyRequest): boolean {
   return (
     LOOPBACK_ADDRESS.test(getRawRemoteAddress(request)) &&
     LOOPBACK_HOST.test(request.headers.host ?? "") &&
-    !Object.keys(request.headers).some((name) => PROXY_HEADER.test(name))
+    !Object.keys(request.headers).some(
+      (name) => name === PREVIEW_HOP_HEADER || PROXY_HEADER.test(name),
+    )
   );
 }
 
@@ -32,11 +36,11 @@ export async function healthRoute(app: FastifyInstance) {
   // 503 every agent unconditionally, so the DB check only runs when app.db
   // exists at all; app.pty is the one dependency every role has.
   app.get("/ready", async (request, reply) => {
-    // macOS only (issue #3959). /ready is unauthenticated, so only a caller on
-    // this machine learns it.
-    const fullDiskAccess = isDirectLoopbackRequest(request) ? macosFullDiskAccess() : undefined;
     try {
       if (app.db) app.db.run(sql`SELECT 1`);
+      // macOS only (issue #3959). /ready is unauthenticated, so only a caller
+      // on this machine learns it.
+      const fullDiskAccess = isDirectLoopbackRequest(request) ? macosFullDiskAccess() : undefined;
       const sessions = app.pty.list();
       return {
         status: "ready",

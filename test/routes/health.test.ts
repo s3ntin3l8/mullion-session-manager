@@ -1,7 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { probeReady } from "../../src/host-cli/status.js";
-import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
+import { agentAuth, seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
+import {
+  PREVIEW_BASE_HOST,
+  createProjectPreview,
+  createProjectWithDevServer,
+} from "../helpers/preview-proxy-harness.js";
 
 // No value by default (as off macOS), so these cases pass on a Mac too.
 const probe = vi.hoisted(() => vi.fn<() => string | undefined>());
@@ -93,6 +98,54 @@ describe("GET /ready macosFullDiskAccess", () => {
         ...(included ? { macosFullDiskAccess: "denied" } : {}),
       });
     } finally {
+      probe.mockReset();
+      await app.close();
+    }
+  });
+
+  // A preview of the server's own port reaches /ready from loopback, with a
+  // loopback Host and no forwarding header: only the hop's own mark tells.
+  it("omits it for a visitor coming through a preview of the server's own port", async () => {
+    probe.mockReturnValue("granted");
+    process.env.PREVIEW_BASE_HOST = PREVIEW_BASE_HOST;
+    const app = await buildApp();
+    try {
+      const { port } = new URL(await app.listen({ port: 0, host: "127.0.0.1" }));
+      const slug = await createProjectPreview(app, await createProjectWithDevServer(app, port));
+      const response = await app.inject({
+        method: "GET",
+        url: "/ready",
+        remoteAddress: "203.0.113.9",
+        headers: { host: `preview-${slug}.${PREVIEW_BASE_HOST}` },
+      });
+      expect(response.json()).toMatchObject({ status: "ready" });
+      expect(response.json()).not.toHaveProperty("macosFullDiskAccess");
+    } finally {
+      delete process.env.PREVIEW_BASE_HOST;
+      probe.mockReset();
+      await app.close();
+    }
+  });
+
+  it("omits it for the agent-side preview hop to its own port", async () => {
+    probe.mockReturnValue("granted");
+    process.env.MULLION_ROLE = "agent";
+    seedAgentIdentity();
+    process.env.PROJECTS_ROOTS = "/tmp";
+    const app = await buildApp();
+    try {
+      const { port } = new URL(await app.listen({ port: 0, host: "127.0.0.1" }));
+      const response = await app.inject({
+        method: "GET",
+        url: `/internal/preview/${port}/ready`,
+        headers: agentAuth(app),
+      });
+      expect(response.json()).toMatchObject({ status: "ready" });
+      expect(response.json()).not.toHaveProperty("macosFullDiskAccess");
+    } finally {
+      delete process.env.MULLION_ROLE;
+      clearAgentIdentity();
+      delete process.env.PROJECTS_ROOTS;
       probe.mockReset();
       await app.close();
     }
