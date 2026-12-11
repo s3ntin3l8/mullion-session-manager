@@ -9,10 +9,10 @@
 //
 // Local host only: a remote agent's own boot is not observed, and
 // SessionBackend.spawn never forwards a resume id to one.
-import { existsSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
+import { isUsableCwd } from "../services/scope/spawn.js";
 import { getSessionRow, handOverRestoredSession } from "../services/session-store.js";
-import { createSessionRecord, killSession } from "../services/session-lifecycle.js";
+import { createSessionRecord } from "../services/session-lifecycle.js";
 import { adapterCanRestoreConversation } from "../services/hook-adapters/index.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { getStoredSettings } from "../services/settings.js";
@@ -61,12 +61,16 @@ export async function sessionsRestoreRoute(app: FastifyInstance) {
         // The reconciler already tried to reclaim an isolated session's
         // worktree when it exited; if that succeeded the directory is gone, and
         // a relaunch there would fail in a way that reads as a Mullion fault.
-        if (row.cwd && !existsSync(row.cwd)) {
+        if (row.cwd && !isUsableCwd(row.cwd)) {
           return reply.conflict(`The session's working directory is gone: ${row.cwd}`);
         }
 
         const resumeAgentSessionId =
-          row.restoreAgentSessionId && adapterCanRestoreConversation(row.command)
+          // A leading `-` would be read by the CLI as an option, not an id (the
+          // promote path rejects the same; shellQuote only stops the shell).
+          row.restoreAgentSessionId &&
+          !row.restoreAgentSessionId.startsWith("-") &&
+          adapterCanRestoreConversation(row.command)
             ? row.restoreAgentSessionId
             : undefined;
 
@@ -93,12 +97,10 @@ export async function sessionsRestoreRoute(app: FastifyInstance) {
           );
         }
 
-        // The replacement now owns the old row's worktree and the offer is
-        // spent; then dismiss the old row (killSession on an "exited" row flips
-        // it to "killed", which is what makes the UI drop it) so it is not
-        // listed beside its own replacement.
+        // One transaction: the replacement takes the old row's worktree, and
+        // the old row is dismissed and its offer spent. Partial state (a live
+        // replacement while the old row still offers a restore) cannot exist.
         handOverRestoredSession(app.db, sessionId, created.row.id);
-        await killSession(app, sessionId, "detach");
 
         reply.code(201);
         const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;

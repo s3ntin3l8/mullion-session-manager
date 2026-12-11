@@ -91,28 +91,32 @@ export function setProjectDevServerUrlIfUnset(db: Db, projectId: number, url: st
 }
 
 /**
- * A restore replaced an interrupted session: hand its owned worktree to the
- * replacement (so the reclaim sweep, which keys on the old row, cannot remove
- * it from under the restored session) and clear the old row's restore offer.
- * Done as plain column writes rather than through createSessionRecord's
- * `ownedWorktree`, which would also re-run the dependency-install recipe on a
- * tree that is already set up. The caller dismisses the old row afterwards.
+ * A restore replaced an interrupted session: in ONE transaction, hand its owned
+ * worktree to the replacement (so the reclaim sweep, which keys on the old row,
+ * cannot remove it from under the restored session), spend the old row's
+ * restore offer, and dismiss it ("exited" -> "killed", which is what
+ * killSession does for an exited row and what makes the UI drop it). Plain
+ * column writes rather than createSessionRecord's `ownedWorktree`, which would
+ * re-run the dependency-install recipe on a tree that is already set up.
  */
 export function handOverRestoredSession(db: Db, fromId: number, toId: number): void {
-  const from = getSessionRow(db, fromId);
-  if (from?.worktreeBranch && from.worktreeRepoCwd) {
-    db.update(sessions)
-      .set({ worktreeBranch: from.worktreeBranch, worktreeRepoCwd: from.worktreeRepoCwd })
-      .where(eq(sessions.id, toId))
+  db.transaction((tx) => {
+    const from = getSessionRow(tx as unknown as Db, fromId);
+    if (from?.worktreeBranch && from.worktreeRepoCwd) {
+      tx.update(sessions)
+        .set({ worktreeBranch: from.worktreeBranch, worktreeRepoCwd: from.worktreeRepoCwd })
+        .where(eq(sessions.id, toId))
+        .run();
+    }
+    tx.update(sessions)
+      .set({
+        status: "killed",
+        interruptedAt: null,
+        restoreAgentSessionId: null,
+        worktreeBranch: null,
+        worktreeRepoCwd: null,
+      })
+      .where(and(eq(sessions.id, fromId), eq(sessions.status, "exited")))
       .run();
-  }
-  db.update(sessions)
-    .set({
-      interruptedAt: null,
-      restoreAgentSessionId: null,
-      worktreeBranch: null,
-      worktreeRepoCwd: null,
-    })
-    .where(eq(sessions.id, fromId))
-    .run();
+  });
 }

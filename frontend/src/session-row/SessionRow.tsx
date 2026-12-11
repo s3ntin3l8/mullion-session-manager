@@ -299,6 +299,13 @@ export function SessionRow({
     useDashboardStore
       .getState()
       .restoreSession(session.id)
+      .then((restored) =>
+        useDashboardStore.getState().pushToast({
+          message: restored.resumed
+            ? "Session restored — the agent reopened its conversation."
+            : "Session relaunched fresh — this CLI cannot reopen its conversation.",
+        }),
+      )
       .catch((err: unknown) => {
         useDashboardStore
           .getState()

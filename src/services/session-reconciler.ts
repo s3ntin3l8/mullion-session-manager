@@ -414,7 +414,14 @@ async function reconcileRow(
     }
   }
   app.log.info(
-    { sessionId: row.session.id, hostId, worktreeCleaned: cleaned },
-    "session reconciled: program exited on its own",
+    {
+      sessionId: row.session.id,
+      hostId,
+      worktreeCleaned: cleaned,
+      interruptedByReboot: !!interrupted,
+    },
+    interrupted
+      ? "session reconciled: the host rebooted under it (restorable)"
+      : "session reconciled: program exited on its own",
   );
 }

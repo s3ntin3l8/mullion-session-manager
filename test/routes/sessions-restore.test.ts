@@ -159,6 +159,17 @@ describe("session restore after a host reboot", () => {
       expect(sessionRow(app, id)?.interruptedAt).toBeNull();
     });
 
+    it("is a plain exit for a dock control, which has its own start control", async () => {
+      const app = await openTestApp();
+      const id = await createSession(app, { state: { hostBootId: OLD_BOOT } });
+      app.db.update(sessions).set({ kind: "dock" }).where(eq(sessions.id, id)).run();
+      allDead(app);
+
+      await reconcileExitedSessions(app);
+
+      expect(sessionRow(app, id)?.interruptedAt).toBeNull();
+    });
+
     it("is a plain exit for a Task Master session, whose lifecycle the task reconciler owns", async () => {
       const app = await openTestApp();
       const id = await createSession(app, { state: { hostBootId: OLD_BOOT } });
@@ -258,6 +269,54 @@ describe("session restore after a host reboot", () => {
       expect(res.statusCode).toBe(409);
       expect(res.json().message).toContain(gone);
       expect(sessionRow(app, id)?.interruptedAt).not.toBeNull();
+    });
+
+    it("refuses when the working directory is a file, not a directory", async () => {
+      const app = await openTestApp();
+      const id = await interrupted(app);
+      const file = path.join(os.tmpdir(), `restore-file-${process.pid}`);
+      fs.writeFileSync(file, "x");
+      try {
+        app.db.update(sessions).set({ cwd: file }).where(eq(sessions.id, id)).run();
+        const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
+        expect(res.statusCode).toBe(409);
+      } finally {
+        fs.rmSync(file, { force: true });
+      }
+    });
+
+    it("refuses a session that lives on another host", async () => {
+      const app = await openTestApp();
+      const id = await interrupted(app);
+      app.db.update(sessions).set({ hostId: "some-remote-host" }).where(eq(sessions.id, id)).run();
+
+      const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json().message).toContain("local host");
+    });
+
+    it("does not resume with an id that a CLI would read as an option", async () => {
+      const app = await openTestApp();
+      const id = await interrupted(app, "claude", "--evil");
+
+      const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
+
+      expect(res.statusCode).toBe(201);
+      expect(res.json().resumed).toBe(false);
+    });
+
+    it("clears the dismissed row's restore offer along with the dismissal", async () => {
+      const app = await openTestApp();
+      const id = await interrupted(app, "claude", "conv-9");
+
+      await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
+
+      expect(sessionRow(app, id)).toMatchObject({
+        status: "killed",
+        interruptedAt: null,
+        restoreAgentSessionId: null,
+      });
     });
 
     it("hands the old row's owned worktree to the replacement", async () => {

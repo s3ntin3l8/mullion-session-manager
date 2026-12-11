@@ -145,6 +145,11 @@ describe("the cwd_changed handler — the agent's conversation id", () => {
     expect(ctx.agentSessionId).toBe("conv-1");
   });
 
+  it("ignores an id that would reach a CLI's argv as an option", () => {
+    const ctx = runCwdChanged({ kind: "cwd_changed", cwd: "/w", sessionId: "--dangerous" }, "ok");
+    expect(ctx.agentSessionId).toBe("ok");
+  });
+
   it("keeps the id it already has when the message carries none", () => {
     const ctx = runCwdChanged({ kind: "cwd_changed", cwd: "/w" }, "conv-0");
     expect(ctx.agentSessionId).toBe("conv-0");

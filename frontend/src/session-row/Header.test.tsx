@@ -36,7 +36,8 @@ let sessions: Session[];
 const promoteSessionMock = vi.fn().mockResolvedValue(undefined);
 const declinePromoteMock = vi.fn().mockResolvedValue(undefined);
 const renameSessionMock = vi.fn().mockResolvedValue(undefined);
-const restoreSessionMock = vi.fn().mockResolvedValue(undefined);
+const restoreSessionMock = vi.fn().mockResolvedValue({ resumed: true });
+const pushToastMock = vi.fn();
 const reportErrorMock = vi.fn();
 // #719 — stable per-session mute toggle mock, defined at module scope (NOT
 // inside the hoisted vi.mock factory) so both the reactive selector and
@@ -73,6 +74,7 @@ vi.mock("../store/index.js", () => {
     toggleSessionMute: toggleSessionMuteMock,
     restoreSession: restoreSessionMock,
     reportError: reportErrorMock,
+    pushToast: pushToastMock,
     openRightSidebarBranch: openBranchMock,
     openRightSidebarView: openViewMock,
   });
@@ -145,6 +147,23 @@ describe("SessionRow row 1 — header: restore after a host reboot", () => {
     await userEvent.click(screen.getByTitle("More…"));
     await userEvent.click(screen.getByText("Restore session"));
     expect(restoreSessionMock).toHaveBeenCalledWith(session.id);
+  });
+
+  it("tells the human whether the conversation was reopened or relaunched fresh", async () => {
+    for (const [resumed, text] of [
+      [true, /reopened its conversation/],
+      [false, /relaunched fresh/],
+    ] as const) {
+      pushToastMock.mockClear();
+      restoreSessionMock.mockResolvedValueOnce({ resumed });
+      const { unmount } = renderRow(interrupted());
+      await userEvent.click(screen.getByTitle("More…"));
+      await userEvent.click(screen.getByText("Restore session"));
+      await vi.waitFor(() =>
+        expect(pushToastMock).toHaveBeenCalledWith({ message: expect.stringMatching(text) }),
+      );
+      unmount();
+    }
   });
 
   it("reports a failed restore instead of dropping it", async () => {

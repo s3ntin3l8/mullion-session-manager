@@ -905,7 +905,12 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       ) {
         ctx.agentTranscriptPath = cwdMsg.transcriptPath;
       }
-      if (cwdMsg.sessionId !== undefined && cwdMsg.sessionId !== ctx.agentSessionId) {
+      // Not an id that starts with `-`: it would reach a CLI's argv as an option.
+      if (
+        cwdMsg.sessionId !== undefined &&
+        !cwdMsg.sessionId.startsWith("-") &&
+        cwdMsg.sessionId !== ctx.agentSessionId
+      ) {
         ctx.agentSessionId = cwdMsg.sessionId;
         // A /clear or /resume changes the id without changing the cwd, so no
         // event follows to flush it; a restore must not resume the old one.
