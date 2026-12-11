@@ -134,6 +134,7 @@ describe("the cwd_changed handler — the agent's conversation id", () => {
       agentTranscriptPath: null as string | null,
       agentSessionId,
       emitEvent: vi.fn(),
+      markStateDirty: vi.fn(),
     };
     HOOK_HANDLERS.get("cwd_changed")!(ctx as unknown as SessionHookContext, message);
     return ctx;
@@ -147,5 +148,24 @@ describe("the cwd_changed handler — the agent's conversation id", () => {
   it("keeps the id it already has when the message carries none", () => {
     const ctx = runCwdChanged({ kind: "cwd_changed", cwd: "/w" }, "conv-0");
     expect(ctx.agentSessionId).toBe("conv-0");
+  });
+});
+
+describe("the cwd_changed handler — flushing a changed conversation id", () => {
+  it("marks state dirty when the id changes at an unchanged cwd (/clear, /resume)", () => {
+    const ctx = {
+      liveCwd: "/w",
+      agentTranscriptPath: null,
+      agentSessionId: "old",
+      emitEvent: vi.fn(),
+      markStateDirty: vi.fn(),
+    };
+    HOOK_HANDLERS.get("cwd_changed")!(ctx as unknown as SessionHookContext, {
+      kind: "cwd_changed",
+      cwd: "/w",
+      sessionId: "new",
+    });
+    expect(ctx.agentSessionId).toBe("new");
+    expect(ctx.markStateDirty).toHaveBeenCalledOnce();
   });
 });

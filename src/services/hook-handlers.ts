@@ -907,6 +907,9 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       }
       if (cwdMsg.sessionId !== undefined && cwdMsg.sessionId !== ctx.agentSessionId) {
         ctx.agentSessionId = cwdMsg.sessionId;
+        // A /clear or /resume changes the id without changing the cwd, so no
+        // event follows to flush it; a restore must not resume the old one.
+        ctx.markStateDirty();
       }
       if (cwdMsg.cwd !== ctx.liveCwd) {
         ctx.liveCwd = cwdMsg.cwd;

@@ -287,10 +287,16 @@ export function applyStoredState(
   if (typeof s.turnPromptSource === "string") {
     host.setTurnPromptSource?.(s.turnPromptSource);
   }
-  // The agent's own conversation id, restored on BOTH paths: the process is
-  // the same one on a reattach, and on a fresh Session object after a Mullion
-  // restart the next hook may be a while away.
-  if (typeof s.agentSessionId === "string" && s.agentSessionId.length > 0) {
+  // The agent's own conversation id, restored from the state file only (a fresh
+  // Session object after a Mullion restart, reattaching to the SAME live
+  // process). NOT on spawn()'s respawn (`lapseWaitingGate`): that starts a NEW
+  // process, whose conversation is not the previous one's, so it must wait for
+  // its own first hook rather than carry a stale id into a promote or a restore.
+  if (
+    !opts.lapseWaitingGate &&
+    typeof s.agentSessionId === "string" &&
+    s.agentSessionId.length > 0
+  ) {
     host.setAgentSessionId?.(s.agentSessionId);
   }
   // `turnEndPingSent` isn't persisted either, so it would otherwise restore to

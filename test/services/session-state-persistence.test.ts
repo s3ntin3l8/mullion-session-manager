@@ -407,12 +407,13 @@ describe("applyStoredState", () => {
       return extended;
     }
 
-    it("restores the id on both the file and the reattach path", () => {
-      for (const opts of [FILE, RESPAWN]) {
-        const r = makeIdRig();
-        applyStoredState(r.host, fullState({ agentSessionId: "conv-1" }), opts);
-        expect(r.id).toBe("conv-1");
-      }
+    it("restores the id from the state file, but not on a respawn's new process", () => {
+      const fromFile = makeIdRig();
+      applyStoredState(fromFile.host, fullState({ agentSessionId: "conv-1" }), FILE);
+      expect(fromFile.id).toBe("conv-1");
+      const respawn = makeIdRig();
+      applyStoredState(respawn.host, fullState({ agentSessionId: "conv-1" }), RESPAWN);
+      expect(respawn.id).toBeNull();
     });
 
     it("leaves it alone when the file has none, or an empty or null one", () => {
