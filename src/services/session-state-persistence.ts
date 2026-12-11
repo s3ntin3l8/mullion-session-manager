@@ -27,6 +27,9 @@ import type { GateRegistry } from "./gate-registry.js";
 import type { TerminalModeTracker, StoredTermModes } from "./terminal-mode-tracker.js";
 import { advanceAttention } from "./attention-detect.js";
 import { filterOutstandingBackgroundTasks } from "./background-tasks.js";
+import { SessionStateFile, stateFilePath } from "./session-state-file.js";
+import { readHostBootId } from "./host-boot-id.js";
+import { clampTerminalSize } from "./terminal-size.js";
 
 // Terminal-transport mode state (issue #93 one layer deeper). Deliberately NOT
 // part of the `Pick<SessionInfo, ...>` below: these bytes are scrollback-replay
@@ -102,6 +105,17 @@ export type StoredStateFields = Pick<
   // client's window size to the master and a guessed one would reflow the
   // program. Optional: a file written before this field existed lacks it.
   ptySize?: { cols: number; rows: number };
+  // The agent CLI's own conversation id (`SessionInfo.agentSessionId`), kept so
+  // a session that dies with its host can be resumed where it left off. Written
+  // on every flush, restored through `setAgentSessionId` so a Mullion restart
+  // does not overwrite the persisted id with an in-memory null before the next
+  // hook re-reports it. Optional: older files lack it.
+  agentSessionId?: string | null;
+  // The host boot this file was last written under (host-boot-id.ts). A
+  // session whose process is gone, with a stored value that differs from the
+  // host's current one, was killed by a reboot rather than exiting on its own.
+  // `null` where the host cannot report one. Optional: older files lack it.
+  hostBootId?: string | null;
 };
 
 /** The plain Session fields applyStoredState assigns through `host.set`. */
@@ -154,6 +168,8 @@ export interface StoredStateHost {
    * session's next `progress: done` is judged against the right source.
    */
   setTurnPromptSource?(source: string | null): void;
+  /** Restore the agent CLI's own conversation id (StoredStateFields.agentSessionId). */
+  setAgentSessionId?(id: string): void;
 }
 
 export interface ApplyStoredStateOptions {
@@ -271,6 +287,12 @@ export function applyStoredState(
   if (typeof s.turnPromptSource === "string") {
     host.setTurnPromptSource?.(s.turnPromptSource);
   }
+  // The agent's own conversation id, restored on BOTH paths: the process is
+  // the same one on a reattach, and on a fresh Session object after a Mullion
+  // restart the next hook may be a while away.
+  if (typeof s.agentSessionId === "string" && s.agentSessionId.length > 0) {
+    host.setAgentSessionId?.(s.agentSessionId);
+  }
   // `turnEndPingSent` isn't persisted either, so it would otherwise restore to
   // its class default `false` — wrong when the restored state is an ended,
   // fully-drained turn (the ORIGINAL process already sent that ping; "not yet
@@ -281,4 +303,59 @@ export function applyStoredState(
     attention.turnEndPingSent =
       filterOutstandingBackgroundTasks(attention.backgroundTasks).length === 0;
   }
+}
+
+/**
+ * A session's persisted state straight off disk, for a session nothing is
+ * tracking (PtyManager.storedPtySize; the reconciler's reboot check). Null for
+ * no file, a corrupt one, or an id that is not a plain `[A-Za-z0-9_-]+` token —
+ * a path is never built from anything else.
+ */
+export function readStoredState(sessionsDir: string, id: string): StoredStateFields | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) return null;
+  return (
+    SessionStateFile.readStored<StoredStateFields>(stateFilePath(sessionsDir, id))?.state ?? null
+  );
+}
+
+/**
+ * Issue #2271 — the pty size `id` last had, from its state file, or null when
+ * none was recorded (no file, or one written before sizes were persisted).
+ */
+export function readStoredPtySize(
+  sessionsDir: string,
+  id: string,
+): { cols: number; rows: number } | null {
+  const size = readStoredState(sessionsDir, id)?.ptySize;
+  return size && Number.isInteger(size.cols) && Number.isInteger(size.rows)
+    ? clampTerminalSize(size.cols, size.rows)
+    : null;
+}
+
+/**
+ * The two fields a restore after a host reboot needs, as `collectState()`
+ * writes them: the agent's own conversation id and the host boot this write
+ * happened under (host-boot-id.ts).
+ */
+export function restoreStateFields(agentSessionId: string | null) {
+  return { agentSessionId, hostBootId: readHostBootId() };
+}
+
+/**
+ * What a restore after a host reboot needs from `id`'s state file. `hostBootId`
+ * is null for a file written before the field existed, or on a host that cannot
+ * report one — the caller must then NOT claim a reboot.
+ */
+export function readStoredRestoreInfo(
+  sessionsDir: string,
+  id: string,
+): { hostBootId: string | null; agentSessionId: string | null } {
+  const state = readStoredState(sessionsDir, id);
+  return {
+    hostBootId: typeof state?.hostBootId === "string" ? state.hostBootId : null,
+    agentSessionId:
+      typeof state?.agentSessionId === "string" && state.agentSessionId.length > 0
+        ? state.agentSessionId
+        : null,
+  };
 }

@@ -10,6 +10,7 @@ import type {
   Preview,
   PreparingCheckoutResponse,
   PromoteSessionResponse,
+  RestoreSessionResponse,
 } from "./types.js";
 
 // The image types the backend magic-byte-verifies (shared, so the two sides
@@ -144,6 +145,11 @@ export const sessionsApi = {
       method: "POST",
       body: JSON.stringify({ palette: getReportedPalette(), ...opts }),
     }),
+
+  // Relaunch a session the host's reboot killed, as a replacement that resumes
+  // the agent's conversation where the CLI can.
+  restoreSession: (id: number) =>
+    request<RestoreSessionResponse>(`/api/sessions/${id}/restore`, { method: "POST" }),
 
   declinePromote: (id: number, reason?: string) =>
     request<void>(`/api/sessions/${id}/promote/decline`, {

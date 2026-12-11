@@ -205,3 +205,42 @@ open for the workspace you picked, and the phone switches to that workspace to
 show it. The workspace you were in is left as it was. The choice holds for
 that one launch: closing the launcher without starting a session changes
 nothing, and the next open starts on the active workspace again.
+
+## Surviving a restart, and a reboot
+
+A session is a `dtach` master inside a transient `systemd --user` scope, so it
+outlives Mullion itself: a redeploy, a restart or a crash of the server re-attaches
+to the running program and nothing is lost.
+
+A **host reboot** kills the scope and the program with it. Mullion cannot bring a
+running process back, but it can bring the _work_ back:
+
+- Each session's state file (`<sessions dir>/<id>.state.json`) records the host's
+  boot id (`/proc/sys/kernel/random/boot_id`) and the agent CLI's own conversation
+  id. When the reconciler finds a session's scope gone and the stored boot id
+  differs from the current one, it marks the row `exited` **and** sets
+  `interruptedAt` (and keeps the conversation id as `restoreAgentSessionId`)
+  before the state file is cleaned up.
+- A session so marked reads **interrupted by reboot** in the sidebar and offers
+  **Restore session** in its `⋯` menu (`POST /api/sessions/:id/restore`).
+- Restore starts a **replacement** session (a new id, like Promote: the old one's
+  token, state file and scope are gone) with the same project, command, cwd, name,
+  model and environment, then dismisses the old row. If the CLI can reopen its own
+  conversation, it does, so the agent resumes where it left off; otherwise the
+  command is relaunched fresh and the response says so (`resumed: false`).
+  An isolated session's worktree is handed to the replacement. If the working
+  directory no longer exists, restore refuses with the path rather than starting
+  something that fails.
+
+| CLI         | Restore                                                  |
+| ----------- | -------------------------------------------------------- |
+| Claude Code | `claude --resume <id>` (the hook payload's `session_id`) |
+| opencode    | `--session <id>`                                         |
+| mcode       | its own `resumeSessionArgs`                              |
+| Codex, agy  | relaunched fresh                                         |
+
+Restore is never automatic, and it is deliberately narrow: only an interactive
+terminal session on the **local** host qualifies. A dock control has its own start
+control, a Task Master session belongs to the task reconciler, and a remote agent's
+reboot is not observed yet. Anything the reconciler cannot positively attribute to
+a reboot (no stored boot id, an unreadable one, a non-Linux host) is a plain exit.

@@ -124,3 +124,28 @@ describe("the stop_failure handler — the session's error detail (issue #2505)"
     ).toBe(true);
   });
 });
+
+// The cwd_changed handler also learns Claude's own conversation id, which a
+// restore after a host reboot resumes (`claude --resume <id>`).
+describe("the cwd_changed handler — the agent's conversation id", () => {
+  function runCwdChanged(message: HookMessage, agentSessionId: string | null = null) {
+    const ctx = {
+      liveCwd: null as string | null,
+      agentTranscriptPath: null as string | null,
+      agentSessionId,
+      emitEvent: vi.fn(),
+    };
+    HOOK_HANDLERS.get("cwd_changed")!(ctx as unknown as SessionHookContext, message);
+    return ctx;
+  }
+
+  it("records the id the message carries", () => {
+    const ctx = runCwdChanged({ kind: "cwd_changed", cwd: "/w", sessionId: "conv-1" });
+    expect(ctx.agentSessionId).toBe("conv-1");
+  });
+
+  it("keeps the id it already has when the message carries none", () => {
+    const ctx = runCwdChanged({ kind: "cwd_changed", cwd: "/w" }, "conv-0");
+    expect(ctx.agentSessionId).toBe("conv-0");
+  });
+});

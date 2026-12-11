@@ -850,6 +850,18 @@ export const sessions = sqliteTable(
     // deleted, and the sweep reads a missing task as "no task links this
     // session". NULL for every manual session and for rows predating the column.
     taskId: integer("task_id"),
+    // Set by the reconciler (and only there) when it flips a row to "exited"
+    // because the HOST REBOOTED under the session — its persisted host boot id
+    // differs from the current one — rather than the program ending on its own.
+    // `status` stays "exited": this is a second fact about the same row, not a
+    // new status every consumer would have to learn. It makes the row offer
+    // POST /api/sessions/:id/restore, which relaunches it as a replacement
+    // session. NULL for every other exit and for rows predating the column.
+    interruptedAt: integer("interrupted_at", { mode: "timestamp" }),
+    // The agent CLI's own conversation id, captured with `interruptedAt`
+    // BEFORE terminate() deletes the session's state file (the only place it
+    // lives). What the restore resumes; NULL when the CLI never reported one.
+    restoreAgentSessionId: text("restore_agent_session_id"),
   },
   (table) => [
     index("sessions_task_id_idx").on(table.taskId),

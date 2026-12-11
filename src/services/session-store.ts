@@ -89,3 +89,30 @@ export function setProjectDevServerUrlIfUnset(db: Db, projectId: number, url: st
     .run();
   return updated.changes > 0;
 }
+
+/**
+ * A restore replaced an interrupted session: hand its owned worktree to the
+ * replacement (so the reclaim sweep, which keys on the old row, cannot remove
+ * it from under the restored session) and clear the old row's restore offer.
+ * Done as plain column writes rather than through createSessionRecord's
+ * `ownedWorktree`, which would also re-run the dependency-install recipe on a
+ * tree that is already set up. The caller dismisses the old row afterwards.
+ */
+export function handOverRestoredSession(db: Db, fromId: number, toId: number): void {
+  const from = getSessionRow(db, fromId);
+  if (from?.worktreeBranch && from.worktreeRepoCwd) {
+    db.update(sessions)
+      .set({ worktreeBranch: from.worktreeBranch, worktreeRepoCwd: from.worktreeRepoCwd })
+      .where(eq(sessions.id, toId))
+      .run();
+  }
+  db.update(sessions)
+    .set({
+      interruptedAt: null,
+      restoreAgentSessionId: null,
+      worktreeBranch: null,
+      worktreeRepoCwd: null,
+    })
+    .where(eq(sessions.id, fromId))
+    .run();
+}

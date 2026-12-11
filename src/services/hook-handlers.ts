@@ -90,10 +90,10 @@ export interface SessionHookContext {
   readonly cwd: string;
   liveCwd: string | null;
   liveBranch: string | null;
-  /** Issue #271 follow-up — opencode's own internal session id, kept live by
-   * the "agent_session" hook (see hook-protocol.ts's own doc comment). Only
-   * opencode currently reports this; `null` for every other agent, and for
-   * an opencode session before its first session.idle has fired. */
+  /** The agent CLI's own conversation id. opencode reports it through the
+   * "agent_session" hook (issue #271 follow-up; see hook-protocol.ts), Claude
+   * Code on every `cwd_changed` (its `session_id`). `null` for every other
+   * agent, and before the first report. */
   agentSessionId: string | null;
   /** Issue #2268 — Claude Code's conversation file, kept live by the
    * `cwd_changed` hook (which carries `transcriptPath`). `null` for every
@@ -904,6 +904,9 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         cwdMsg.transcriptPath !== ctx.agentTranscriptPath
       ) {
         ctx.agentTranscriptPath = cwdMsg.transcriptPath;
+      }
+      if (cwdMsg.sessionId !== undefined && cwdMsg.sessionId !== ctx.agentSessionId) {
+        ctx.agentSessionId = cwdMsg.sessionId;
       }
       if (cwdMsg.cwd !== ctx.liveCwd) {
         ctx.liveCwd = cwdMsg.cwd;

@@ -376,6 +376,17 @@ export const createSessionsSlice: StateCreator<DashboardState, [], [], SessionsS
     return session;
   },
 
+  restoreSession: async (id) => {
+    const restored = await api.restoreSession(id);
+    // Same reason as promoteSession above: the old row was dismissed and a new
+    // one created, so the list has to be re-read — and a rejected re-sync must
+    // not turn a successful restore into a reported failure.
+    await get()
+      .refreshSessions()
+      .catch(() => {});
+    return restored;
+  },
+
   declinePromote: async (id, reason) => {
     await api.declinePromote(id, reason);
     // Same reason as promoteSession above: PromoteDialog closes the

@@ -933,6 +933,12 @@ export function mapClaudeCodeEvent(kind, payload) {
   if (typeof payload.transcript_path === "string" && payload.transcript_path.length > 0) {
     cwdMessage.transcriptPath = payload.transcript_path;
   }
+  // Claude's own conversation id, riding the same message for the same reason:
+  // it is what `claude --resume <id>` takes, so a session the host's reboot
+  // killed can be picked up where it left off.
+  if (typeof payload.session_id === "string" && payload.session_id.length > 0) {
+    cwdMessage.sessionId = payload.session_id;
+  }
   if (mapped === null || mapped === undefined) return [cwdMessage];
   return Array.isArray(mapped) ? [cwdMessage, ...mapped] : [cwdMessage, mapped];
 }

@@ -20,6 +20,8 @@ import { AttentionTracker } from "./attention-tracker.js";
 import { GateRegistry } from "./gate-registry.js";
 import {
   applyStoredState,
+  readStoredPtySize,
+  restoreStateFields,
   type StoredStateFields,
   type StoredStateHost,
 } from "./session-state-persistence.js";
@@ -1154,6 +1156,9 @@ export class Session {
       setTurnPromptSource: (source) => {
         this.attention.turnPromptSource = source;
       },
+      setAgentSessionId: (id) => {
+        this._agentSessionId = id;
+      },
     };
   }
 
@@ -1240,6 +1245,8 @@ export class Session {
       // a Mullion restart keeps being watched for provider rate limits.
       codexTranscriptPath: this.codexTranscriptPath,
       codexTranscriptHome: this.codexTranscriptHome,
+      // What a restore after a host reboot needs — see StoredStateFields.
+      ...restoreStateFields(this._agentSessionId),
     };
   }
 
@@ -3465,13 +3472,7 @@ export class PtyManager {
    */
   storedPtySize(id: string): { cols: number; rows: number } | null {
     assertValidSessionId(id);
-    const parsed = SessionStateFile.readStored<StoredStateFields>(
-      stateFilePath(this.sessionsDir, id),
-    );
-    const size = parsed?.state.ptySize;
-    return size && Number.isInteger(size.cols) && Number.isInteger(size.rows)
-      ? clampTerminalSize(size.cols, size.rows)
-      : null;
+    return readStoredPtySize(this.sessionsDir, id);
   }
 
   private socketPathFor(id: string): string {

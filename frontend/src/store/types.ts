@@ -34,6 +34,7 @@ import type {
   Project,
   ProjectUrl,
   PromoteSessionResponse,
+  RestoreSessionResponse,
   ServerInfo,
   Session,
   SettingsPatch,
@@ -270,6 +271,7 @@ export interface SessionsSlice {
     opts: { baseRef: string; branchName?: string; seedPrompt?: string },
   ) => Promise<PromoteSessionResponse>;
   declinePromote: (id: number, reason?: string) => Promise<void>;
+  restoreSession: (id: number) => Promise<RestoreSessionResponse>;
   // Starts the ~4s session-status poll (paused while the tab is hidden) and
   // returns a cleanup function — called once from App.tsx's mount effect.
   // Kept as a store action (rather than plain App.tsx setInterval) so any

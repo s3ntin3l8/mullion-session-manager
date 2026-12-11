@@ -3,6 +3,8 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { projects, sessions, tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
+import { readHostBootId } from "./host-boot-id.js";
+import { readStoredRestoreInfo } from "./session-state-persistence.js";
 import { noteHostReachable } from "./host-warn-throttle.js";
 import { resolveBackend, warnHostError } from "./session-backend.js";
 import { removeCheckoutIfClean } from "./checkout-removal.js";
@@ -132,6 +134,37 @@ export async function reconcileExitedSessions(app: FastifyInstance): Promise<voi
 
 type ActiveRow = { session: typeof sessions.$inferSelect; hostId: string };
 
+/**
+ * Was this dead session killed by the HOST REBOOTING, rather than exiting on its
+ * own? Answered from the session's persisted state: it records the host boot it
+ * was last written under (host-boot-id.ts), and a different one now means the
+ * machine went down in between. Must run BEFORE `terminate()` below, which
+ * deletes that file.
+ *
+ * Deliberately narrow, and `null` (a plain exit) whenever any part is unknown:
+ *  - local host only — a remote agent's state file and boot are its own, and
+ *    SessionBackend.spawn never forwards a resume id to one;
+ *  - an interactive terminal session only — a dock control has its own start
+ *    control, and a Task Master session's lifecycle belongs to the task
+ *    reconciler (it fails the task, and a restored copy would not be it);
+ *  - both boot ids must be known and differ — no value on either side is "do
+ *    not claim a reboot", never "a reboot".
+ */
+function readRebootInterruption(
+  app: FastifyInstance,
+  hostId: string,
+  session: typeof sessions.$inferSelect,
+): { agentSessionId: string | null } | null {
+  if (hostId !== LOCAL_HOST_ID || session.kind !== "terminal" || session.taskId !== null) {
+    return null;
+  }
+  const currentBootId = readHostBootId();
+  if (currentBootId === null) return null;
+  const stored = readStoredRestoreInfo(app.pty.sessionsDir, String(session.id));
+  if (stored.hostBootId === null || stored.hostBootId === currentBootId) return null;
+  return { agentSessionId: stored.agentSessionId };
+}
+
 async function reconcileRow(
   app: FastifyInstance,
   hostId: string,
@@ -244,9 +277,18 @@ async function reconcileRow(
   // via DELETE /api/sessions/:id today never gets caught here either)
   // — losing this CAS just makes the in-flight tick consistent with
   // how every subsequent tick would already treat the row.
+  const interrupted = readRebootInterruption(app, hostId, row.session);
   const flipped = app.db
     .update(sessions)
-    .set({ status: "exited" })
+    .set({
+      status: "exited",
+      ...(interrupted
+        ? {
+            interruptedAt: new Date(),
+            restoreAgentSessionId: interrupted.agentSessionId,
+          }
+        : {}),
+    })
     .where(and(eq(sessions.id, row.session.id), eq(sessions.status, "active")))
     .run();
 

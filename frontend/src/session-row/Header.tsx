@@ -73,6 +73,9 @@ export interface HeaderProps {
   isTerminal: boolean;
   onOpenAsFloat?: () => void;
   onPromote: () => void;
+  // Relaunch a session the host's reboot killed (SessionRow passes it only
+  // for one that carries `interruptedAt`). Absent → no menu item.
+  onRestore?: () => void;
   onRename: (value: string) => void;
   childCount: number;
   confirmBeforeKill: boolean;
@@ -110,6 +113,7 @@ export function Header({
   isTerminal,
   onOpenAsFloat,
   onPromote,
+  onRestore,
   onRename,
   childCount,
   confirmBeforeKill,
@@ -224,6 +228,15 @@ export function Header({
               menuPlacement="auto"
               title="More…"
               items={[
+                ...(onRestore
+                  ? [
+                      {
+                        key: "restore",
+                        label: "Restore session",
+                        onClick: onRestore,
+                      } as const,
+                    ]
+                  : []),
                 ...(onOpenAsFloat
                   ? [
                       {

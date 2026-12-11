@@ -155,7 +155,22 @@ export function getAdapterResumeSessionArgs(
   agentSessionId: string,
 ): string | null {
   const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
-  return adapter?.resumeSessionArgs?.(agentSessionId) ?? null;
+  return (
+    adapter?.resumeSessionArgs?.(agentSessionId) ??
+    adapter?.restoreSessionArgs?.(agentSessionId) ??
+    null
+  );
+}
+
+/**
+ * Whether a session on `command` can reopen its own agent conversation after a
+ * host reboot — the capability the restore flow reports to the UI ("resumes" vs
+ * "relaunches fresh"). Deliberately NOT `adapterHasResumeSessionArgs`, which is
+ * the promote handler's opencode-only history-transfer gate.
+ */
+export function adapterCanRestoreConversation(command: string): boolean {
+  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  return adapter?.resumeSessionArgs !== undefined || adapter?.restoreSessionArgs !== undefined;
 }
 
 /**

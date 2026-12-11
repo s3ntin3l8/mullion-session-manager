@@ -691,6 +691,17 @@ describe("parseHookMessage", () => {
       });
     });
 
+    it("carries sessionId through the wire and drops a non-string or empty one", () => {
+      expect(
+        parseHookMessage(JSON.stringify({ kind: "cwd_changed", cwd: "/w", sessionId: "conv-1" })),
+      ).toEqual({ ok: true, message: { kind: "cwd_changed", cwd: "/w", sessionId: "conv-1" } });
+      for (const bad of [5, ""]) {
+        expect(
+          parseHookMessage(JSON.stringify({ kind: "cwd_changed", cwd: "/w", sessionId: bad })),
+        ).toEqual({ ok: true, message: { kind: "cwd_changed", cwd: "/w" } });
+      }
+    });
+
     it("rejects a non-string transcriptPath and drops an empty one", () => {
       expect(
         parseHookMessage(JSON.stringify({ kind: "cwd_changed", cwd: "/w", transcriptPath: 5 })).ok,
