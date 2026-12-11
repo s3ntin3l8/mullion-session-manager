@@ -52,6 +52,7 @@ import { projectsRoute } from "./routes/projects.js";
 import { fsRoute } from "./routes/fs.js";
 import { projectGitHubWritesRoute } from "./routes/project-github-writes.js";
 import { sessionsRoute } from "./routes/sessions.js";
+import { sessionsRestoreRoute } from "./routes/sessions-restore.js";
 import { workspacesRoute } from "./routes/workspaces.js";
 import { groupsRoute } from "./routes/groups.js";
 import { agentsRoute } from "./routes/agents.js";
@@ -619,6 +620,7 @@ export async function buildApp() {
   await app.register(fsRoute);
   await app.register(projectGitHubWritesRoute);
   await app.register(sessionsRoute);
+  await app.register(sessionsRestoreRoute);
   await app.register(workspacesRoute);
   await app.register(groupsRoute);
   await app.register(agentsRoute);

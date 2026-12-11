@@ -755,6 +755,19 @@ describe("mapClaudeCodeEvent cwd piggyback (issue: worktree/branch detection)", 
     ).toEqual([{ kind: "cwd_changed", cwd: "/workspace/project" }]);
   });
 
+  it("carries Claude's session_id on the piggybacked cwd_changed, for a restore after a reboot", () => {
+    expect(
+      mapClaudeCodeEvent("PostToolUse", { cwd: "/workspace/project", session_id: "conv-1" }),
+    ).toEqual([{ kind: "cwd_changed", cwd: "/workspace/project", sessionId: "conv-1" }]);
+    // An empty or non-string value is dropped rather than forwarded.
+    expect(
+      mapClaudeCodeEvent("PostToolUse", { cwd: "/workspace/project", session_id: "" }),
+    ).toEqual([{ kind: "cwd_changed", cwd: "/workspace/project" }]);
+    expect(mapClaudeCodeEvent("PostToolUse", { cwd: "/workspace/project", session_id: 7 })).toEqual(
+      [{ kind: "cwd_changed", cwd: "/workspace/project" }],
+    );
+  });
+
   it("appends cwd_changed BEFORE a single-object mapped result (Notification)", () => {
     expect(
       mapClaudeCodeEvent("Notification", { message: "hi", cwd: "/workspace/project" }),

@@ -36,6 +36,9 @@ let sessions: Session[];
 const promoteSessionMock = vi.fn().mockResolvedValue(undefined);
 const declinePromoteMock = vi.fn().mockResolvedValue(undefined);
 const renameSessionMock = vi.fn().mockResolvedValue(undefined);
+const restoreSessionMock = vi.fn().mockResolvedValue({ resumed: true });
+const pushToastMock = vi.fn();
+const reportErrorMock = vi.fn();
 // #719 — stable per-session mute toggle mock, defined at module scope (NOT
 // inside the hoisted vi.mock factory) so both the reactive selector and
 // getState() return the SAME instance — the kebab test asserts on
@@ -69,6 +72,9 @@ vi.mock("../store/index.js", () => {
     sessions,
     mutedSessionIds: [],
     toggleSessionMute: toggleSessionMuteMock,
+    restoreSession: restoreSessionMock,
+    reportError: reportErrorMock,
+    pushToast: pushToastMock,
     openRightSidebarBranch: openBranchMock,
     openRightSidebarView: openViewMock,
   });
@@ -117,6 +123,72 @@ describe("SessionRow row 1 — header: kebab menu", () => {
     await user.click(muteItem);
 
     expect(useDashboardStore.getState().toggleSessionMute).toHaveBeenCalledWith(expect.any(Number));
+  });
+});
+
+describe("SessionRow row 1 — header: restore after a host reboot", () => {
+  const interrupted = () =>
+    makeSession({
+      status: "exited",
+      sessionStatus: "exited",
+      interruptedAt: "2026-12-11T10:00:00.000Z",
+    });
+  const renderRow = (session: Session) =>
+    render(<SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />);
+
+  it("says the session was interrupted by the reboot, not that it exited", () => {
+    renderRow(interrupted());
+    expect(screen.getAllByText(/interrupted by reboot/).length).toBeGreaterThan(0);
+  });
+
+  it("offers Restore for an interrupted session and calls the store with its id", async () => {
+    const session = interrupted();
+    renderRow(session);
+    await userEvent.click(screen.getByTitle("More…"));
+    await userEvent.click(screen.getByText("Restore session"));
+    expect(restoreSessionMock).toHaveBeenCalledWith(session.id);
+  });
+
+  it("tells the human whether the conversation was reopened or relaunched fresh", async () => {
+    for (const [resumed, text] of [
+      [true, /reopened its conversation/],
+      [false, /relaunched fresh/],
+    ] as const) {
+      pushToastMock.mockClear();
+      restoreSessionMock.mockResolvedValueOnce({ resumed });
+      const { unmount } = renderRow(interrupted());
+      await userEvent.click(screen.getByTitle("More…"));
+      await userEvent.click(screen.getByText("Restore session"));
+      await vi.waitFor(() =>
+        expect(pushToastMock).toHaveBeenCalledWith({ message: expect.stringMatching(text) }),
+      );
+      unmount();
+    }
+  });
+
+  it("reports a failed restore instead of dropping it", async () => {
+    restoreSessionMock.mockRejectedValueOnce(new Error("working directory is gone"));
+    renderRow(interrupted());
+    await userEvent.click(screen.getByTitle("More…"));
+    await userEvent.click(screen.getByText("Restore session"));
+    await vi.waitFor(() =>
+      expect(reportErrorMock).toHaveBeenCalledWith(
+        "Could not restore the session.",
+        expect.stringContaining("working directory is gone"),
+      ),
+    );
+  });
+
+  it("does not offer Restore for a session that simply exited, or a live one", async () => {
+    for (const session of [
+      makeSession({ status: "exited", sessionStatus: "exited", interruptedAt: null }),
+      makeSession({ status: "active", interruptedAt: null }),
+    ]) {
+      const { unmount } = renderRow(session);
+      await userEvent.click(screen.getByTitle("More…"));
+      expect(screen.queryByText("Restore session")).not.toBeInTheDocument();
+      unmount();
+    }
   });
 });
 

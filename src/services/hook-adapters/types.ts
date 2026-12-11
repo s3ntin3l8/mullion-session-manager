@@ -386,6 +386,14 @@ export interface HookAgentAdapter {
    * `--prompt <text>` is unambiguously the resumed session's next turn, not
    * a fresh one. */
   resumeSessionArgs?(agentSessionId: string): string;
+  /** The argv suffix that reopens this CLI's own earlier conversation after the
+   * host rebooted under it (POST /api/sessions/:id/restore). Kept apart from
+   * `resumeSessionArgs` on purpose: that one is the promote handler's
+   * history-transfer gate (`adapterHasResumeSessionArgs`) and is opencode-only
+   * by design, while this one only needs the CLI to find its OWN conversation
+   * again in the same cwd. Absent for a CLI that cannot — the restore then
+   * relaunches it fresh. Same "pure, no I/O, appended last" posture. */
+  restoreSessionArgs?(agentSessionId: string): string;
   /** Issue #2268 — the transcript file format this CLI writes, when its hooks
    * report where (Claude Code's `transcript_path`, Codex's rollout). Absent for
    * a CLI whose conversation Mullion cannot read: `sessions.transcript` then

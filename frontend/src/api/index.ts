@@ -163,6 +163,7 @@ export type {
   Session,
   SetupStatus,
   PromoteSessionResponse,
+  RestoreSessionResponse,
   StoredEventRow,
   EventHistoryPage,
   Workspace,

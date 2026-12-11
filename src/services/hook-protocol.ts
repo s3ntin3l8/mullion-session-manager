@@ -258,6 +258,10 @@ export interface CwdChangedHookMessage {
    * other CLI. Untrusted like the rest of the hook channel: the reader only
    * opens it when it resolves inside the CLI's own config directory. */
   transcriptPath?: string;
+  /** Claude Code's own `session_id` — the conversation id `claude --resume`
+   * takes. Rides on this message exactly like `transcriptPath` above. Absent
+   * for every other CLI (opencode reports its own through `agent_session`). */
+  sessionId?: string;
 }
 
 /** Promote-flow full-context carryover (issue #271 follow-up) — opencode's
@@ -923,6 +927,9 @@ function validateCwdChanged(payload: Record<string, unknown>): ParseHookMessageR
   const message: CwdChangedHookMessage = { kind: "cwd_changed", cwd: payload.cwd };
   if (isString(payload.transcriptPath) && payload.transcriptPath.length > 0) {
     message.transcriptPath = payload.transcriptPath;
+  }
+  if (isString(payload.sessionId) && payload.sessionId.length > 0) {
+    message.sessionId = payload.sessionId;
   }
   return { ok: true, message };
 }

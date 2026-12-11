@@ -89,3 +89,38 @@ export function setProjectDevServerUrlIfUnset(db: Db, projectId: number, url: st
     .run();
   return updated.changes > 0;
 }
+
+/**
+ * A restore replaced an interrupted session: in ONE transaction, hand its owned
+ * worktree to the replacement (so the reclaim sweep, which keys on the old row,
+ * cannot remove it from under the restored session), spend the old row's
+ * restore offer, and dismiss it ("exited" -> "killed", which is what
+ * killSession does for an exited row and what makes the UI drop it). Plain
+ * column writes rather than createSessionRecord's `ownedWorktree`, which would
+ * re-run the dependency-install recipe on a tree that is already set up.
+ */
+export function handOverRestoredSession(db: Db, fromId: number, toId: number): void {
+  const from = getSessionRow(db, fromId);
+  db.transaction((tx) => {
+    // Dismiss first, and hand the worktree over only if THIS call won the
+    // dismissal: a concurrent DELETE that already dismissed the old row owns
+    // its columns, and a second claim on the worktree must not be made.
+    const dismissed = tx
+      .update(sessions)
+      .set({
+        status: "killed",
+        interruptedAt: null,
+        restoreAgentSessionId: null,
+        worktreeBranch: null,
+        worktreeRepoCwd: null,
+      })
+      .where(and(eq(sessions.id, fromId), eq(sessions.status, "exited")))
+      .run();
+    if (dismissed.changes === 1 && from?.worktreeBranch && from.worktreeRepoCwd) {
+      tx.update(sessions)
+        .set({ worktreeBranch: from.worktreeBranch, worktreeRepoCwd: from.worktreeRepoCwd })
+        .where(eq(sessions.id, toId))
+        .run();
+    }
+  });
+}

@@ -641,6 +641,11 @@ export const claudeCodeAdapter: HookAgentAdapter = {
   // prompt work (`claude -p -- '-x hello'` succeeds where `claude -p '-x
   // hello'` doesn't).
   initialPromptArgs: (prompt) => `-- ${shellQuote(prompt)}`,
+  // `claude --resume <id>` reopens that conversation from the transcript Claude
+  // keeps under its own config dir, keyed by the cwd it runs in — so a restore
+  // must relaunch in the session's original cwd. The id is the hook payload's
+  // `session_id` (forwarder-core.mjs, riding on cwd_changed).
+  restoreSessionArgs: (agentSessionId) => `--resume ${shellQuote(agentSessionId)}`,
   // sessions.prompt: paste-then-Enter into the running TUI (see standardPromptFraming).
   submitPrompt: standardPromptFraming,
   transcriptFormat: "claude-code",

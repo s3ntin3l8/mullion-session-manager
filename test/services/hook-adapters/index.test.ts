@@ -2,7 +2,12 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdtempSync, rmSync, readFileSync, existsSync, chmodSync, statSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { applyHookAdapters } from "../../../src/services/hook-adapters/index.js";
+import {
+  adapterCanRestoreConversation,
+  adapterHasResumeSessionArgs,
+  applyHookAdapters,
+  getAdapterResumeSessionArgs,
+} from "../../../src/services/hook-adapters/index.js";
 import { buildOpenCodeMcpConfig } from "../../../src/services/hook-adapters/opencode.js";
 import { resolveMcpServerPath } from "../../../src/services/hook-adapters/shared.js";
 
@@ -151,5 +156,29 @@ describe("applyHookAdapters (issue #174)", () => {
       expect(result.emits.length).toBeGreaterThan(0);
       expect(result.emits).toContain("permission_request");
     });
+  });
+});
+
+describe("restoring a conversation after a host reboot", () => {
+  it("resumes a Claude Code conversation with --resume, quoted", () => {
+    expect(getAdapterResumeSessionArgs("claude", "conv-1")).toBe("--resume 'conv-1'");
+    expect(getAdapterResumeSessionArgs("claude", "a'b")).toContain("--resume ");
+  });
+
+  it("keeps opencode on its own --session resume", () => {
+    expect(getAdapterResumeSessionArgs("opencode", "ses_1")).toBe("--session 'ses_1'");
+  });
+
+  it("reports which CLIs can reopen their conversation", () => {
+    expect(adapterCanRestoreConversation("claude")).toBe(true);
+    expect(adapterCanRestoreConversation("opencode")).toBe(true);
+    // A plain shell has no conversation.
+    expect(adapterCanRestoreConversation("bash")).toBe(false);
+    expect(getAdapterResumeSessionArgs("bash", "x")).toBeNull();
+  });
+
+  it("does NOT widen the promote handler's opencode-only history-transfer gate", () => {
+    expect(adapterHasResumeSessionArgs("claude")).toBe(false);
+    expect(adapterHasResumeSessionArgs("opencode")).toBe(true);
   });
 });

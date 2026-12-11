@@ -90,10 +90,10 @@ export interface SessionHookContext {
   readonly cwd: string;
   liveCwd: string | null;
   liveBranch: string | null;
-  /** Issue #271 follow-up — opencode's own internal session id, kept live by
-   * the "agent_session" hook (see hook-protocol.ts's own doc comment). Only
-   * opencode currently reports this; `null` for every other agent, and for
-   * an opencode session before its first session.idle has fired. */
+  /** The agent CLI's own conversation id. opencode reports it through the
+   * "agent_session" hook (issue #271 follow-up; see hook-protocol.ts), Claude
+   * Code on every `cwd_changed` (its `session_id`). `null` for every other
+   * agent, and before the first report. */
   agentSessionId: string | null;
   /** Issue #2268 — Claude Code's conversation file, kept live by the
    * `cwd_changed` hook (which carries `transcriptPath`). `null` for every
@@ -885,7 +885,8 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // this is backend-internal plumbing for a later promote's transfer
       // decision, never surfaced to the frontend directly.
       const agentSession = message as AgentSessionHookMessage;
-      ctx.agentSessionId = agentSession.sessionId;
+      // Not an id that starts with `-`: it would reach a CLI's argv as an option.
+      if (!agentSession.sessionId.startsWith("-")) ctx.agentSessionId = agentSession.sessionId;
     },
   ],
   [
@@ -904,6 +905,17 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         cwdMsg.transcriptPath !== ctx.agentTranscriptPath
       ) {
         ctx.agentTranscriptPath = cwdMsg.transcriptPath;
+      }
+      // Not an id that starts with `-`: it would reach a CLI's argv as an option.
+      if (
+        cwdMsg.sessionId !== undefined &&
+        !cwdMsg.sessionId.startsWith("-") &&
+        cwdMsg.sessionId !== ctx.agentSessionId
+      ) {
+        ctx.agentSessionId = cwdMsg.sessionId;
+        // A /clear or /resume changes the id without changing the cwd, so no
+        // event follows to flush it; a restore must not resume the old one.
+        ctx.markStateDirty();
       }
       if (cwdMsg.cwd !== ctx.liveCwd) {
         ctx.liveCwd = cwdMsg.cwd;

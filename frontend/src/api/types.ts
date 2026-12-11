@@ -567,6 +567,15 @@ export interface Session {
   // the project's host mac-mini") — the pinned path short-circuits the
   // policy but does not skip the record.
   placementReason: string | null;
+  // Set (with status "exited") when the HOST'S REBOOT killed this session
+  // rather than the program exiting on its own — raw DB columns, through
+  // withLiveInfo's `...row` spread. A row carrying it offers "Restore"
+  // (POST /api/sessions/:id/restore). `restoreAgentSessionId` is the agent
+  // CLI's own conversation id the restore resumes; null when it never
+  // reported one (the session is then relaunched fresh). Optional because
+  // they are absent on a payload from a server older than the feature.
+  interruptedAt?: string | null;
+  restoreAgentSessionId?: string | null;
   createdAt: string;
   lastAttachedAt: string | null;
   // Issue #1964 — the git worktree this session OWNS (raw DB columns, through
@@ -768,6 +777,11 @@ export interface Session {
 // Session) => void` call sites compile unchanged; only PromoteDialog.tsx
 // itself needs to know about the extra field.
 export type PromoteSessionResponse = Session & { warnings?: string[] };
+
+// POST /api/sessions/:id/restore — the REPLACEMENT session, plus whether the
+// agent's own conversation was reopened (`resumed`) or the command merely
+// relaunched fresh.
+export type RestoreSessionResponse = Session & { restoredFrom: number; resumed: boolean };
 
 export interface EventHistoryPage {
   // false when sessions.eventPersistence is off — a deliberate success

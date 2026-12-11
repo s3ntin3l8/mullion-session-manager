@@ -393,6 +393,38 @@ describe("applyStoredState", () => {
     });
   });
 
+  // The agent's own conversation id — what a restore after a host reboot resumes.
+  describe("agentSessionId", () => {
+    function makeIdRig(): Rig & { id: string | null } {
+      const r = makeRig();
+      const extended: Rig & { id: string | null } = { ...r, id: null };
+      extended.host = {
+        ...r.host,
+        setAgentSessionId: (id: string) => {
+          extended.id = id;
+        },
+      };
+      return extended;
+    }
+
+    it("restores the id from the state file, but not on a respawn's new process", () => {
+      const fromFile = makeIdRig();
+      applyStoredState(fromFile.host, fullState({ agentSessionId: "conv-1" }), FILE);
+      expect(fromFile.id).toBe("conv-1");
+      const respawn = makeIdRig();
+      applyStoredState(respawn.host, fullState({ agentSessionId: "conv-1" }), RESPAWN);
+      expect(respawn.id).toBeNull();
+    });
+
+    it("leaves it alone when the file has none, or an empty or null one", () => {
+      for (const value of [undefined, null, ""]) {
+        const r = makeIdRig();
+        applyStoredState(r.host, fullState({ agentSessionId: value }), FILE);
+        expect(r.id).toBeNull();
+      }
+    });
+  });
+
   it("stamps latches after every field/background-task restore, in both modes", () => {
     for (const opts of [FILE, RESPAWN]) {
       const r = makeRig();
