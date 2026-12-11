@@ -274,14 +274,15 @@ describe("session restore after a host reboot", () => {
     it("refuses when the working directory is a file, not a directory", async () => {
       const app = await openTestApp();
       const id = await interrupted(app);
-      const file = path.join(os.tmpdir(), `restore-file-${process.pid}`);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "restore-file-"));
+      const file = path.join(dir, "not-a-dir");
       fs.writeFileSync(file, "x");
       try {
         app.db.update(sessions).set({ cwd: file }).where(eq(sessions.id, id)).run();
         const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
         expect(res.statusCode).toBe(409);
       } finally {
-        fs.rmSync(file, { force: true });
+        fs.rmSync(dir, { recursive: true, force: true });
       }
     });
 
