@@ -303,7 +303,7 @@ export function SessionRow({
         useDashboardStore.getState().pushToast({
           message: restored.resumed
             ? "Session restored — the agent reopened its conversation."
-            : "Session relaunched fresh — this CLI cannot reopen its conversation.",
+            : "Session relaunched fresh — there was no conversation to reopen.",
         }),
       )
       .catch((err: unknown) => {

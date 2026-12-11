@@ -885,7 +885,8 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // this is backend-internal plumbing for a later promote's transfer
       // decision, never surfaced to the frontend directly.
       const agentSession = message as AgentSessionHookMessage;
-      ctx.agentSessionId = agentSession.sessionId;
+      // Not an id that starts with `-`: it would reach a CLI's argv as an option.
+      if (!agentSession.sessionId.startsWith("-")) ctx.agentSessionId = agentSession.sessionId;
     },
   ],
   [

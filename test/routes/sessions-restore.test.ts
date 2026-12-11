@@ -319,6 +319,27 @@ describe("session restore after a host reboot", () => {
       });
     });
 
+    it("makes no second claim on the worktree when the old row was already dismissed", async () => {
+      const app = await openTestApp();
+      const id = await interrupted(app);
+      app.db
+        .update(sessions)
+        .set({ worktreeBranch: "mullion/x", worktreeRepoCwd: "/tmp" })
+        .where(eq(sessions.id, id))
+        .run();
+      const replacement = await createSession(app);
+      // A concurrent DELETE dismissed the old row before the handover ran.
+      app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, id)).run();
+
+      const { handOverRestoredSession } = await import("../../src/services/session-store.js");
+      handOverRestoredSession(app.db, id, replacement);
+
+      expect(sessionRow(app, replacement)).toMatchObject({
+        worktreeBranch: null,
+        worktreeRepoCwd: null,
+      });
+    });
+
     it("hands the old row's owned worktree to the replacement", async () => {
       const app = await openTestApp();
       const id = await interrupted(app);

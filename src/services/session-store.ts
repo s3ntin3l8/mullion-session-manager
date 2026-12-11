@@ -100,15 +100,13 @@ export function setProjectDevServerUrlIfUnset(db: Db, projectId: number, url: st
  * re-run the dependency-install recipe on a tree that is already set up.
  */
 export function handOverRestoredSession(db: Db, fromId: number, toId: number): void {
+  const from = getSessionRow(db, fromId);
   db.transaction((tx) => {
-    const from = getSessionRow(tx as unknown as Db, fromId);
-    if (from?.worktreeBranch && from.worktreeRepoCwd) {
-      tx.update(sessions)
-        .set({ worktreeBranch: from.worktreeBranch, worktreeRepoCwd: from.worktreeRepoCwd })
-        .where(eq(sessions.id, toId))
-        .run();
-    }
-    tx.update(sessions)
+    // Dismiss first, and hand the worktree over only if THIS call won the
+    // dismissal: a concurrent DELETE that already dismissed the old row owns
+    // its columns, and a second claim on the worktree must not be made.
+    const dismissed = tx
+      .update(sessions)
       .set({
         status: "killed",
         interruptedAt: null,
@@ -118,5 +116,11 @@ export function handOverRestoredSession(db: Db, fromId: number, toId: number): v
       })
       .where(and(eq(sessions.id, fromId), eq(sessions.status, "exited")))
       .run();
+    if (dismissed.changes === 1 && from?.worktreeBranch && from.worktreeRepoCwd) {
+      tx.update(sessions)
+        .set({ worktreeBranch: from.worktreeBranch, worktreeRepoCwd: from.worktreeRepoCwd })
+        .where(eq(sessions.id, toId))
+        .run();
+    }
   });
 }
