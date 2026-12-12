@@ -425,7 +425,7 @@ export async function getPrDetail(
       ? await fetchBehindBy(token, owner, repo, pr.baseRefName, pr.headRefOid)
       : null;
 
-  const toAuthor = (c: { author: GqlAuthor | null; authorAssociation?: string }) => ({
+  const byline = (c: { author: GqlAuthor | null; authorAssociation?: string }) => ({
     author: c.author?.login ?? null,
     authorType: c.author?.__typename,
     authorAssociation: c.authorAssociation,
@@ -436,7 +436,7 @@ export async function getPrDetail(
     bodyHTML: string;
     createdAt: string;
   }) => ({
-    ...toAuthor(c),
+    ...byline(c),
     bodyHtml: c.bodyHTML,
     createdAt: c.createdAt,
   });
@@ -456,7 +456,7 @@ export async function getPrDetail(
     htmlUrl: pr.url,
     state: pr.state,
     isDraft: pr.isDraft,
-    ...toAuthor(pr),
+    ...byline(pr),
     bodyHtml: pr.bodyHTML,
     baseBranch: pr.baseRefName,
     headBranch: pr.headRefName,
@@ -504,7 +504,7 @@ export async function getPrDetail(
           ((r.comments?.totalCount ?? 0) > 0 && !threadsShownInFull),
       )
       .map((r) => ({
-        ...toAuthor(r),
+        ...byline(r),
         state: r.state,
         bodyHtml: r.bodyHTML,
         createdAt: r.submittedAt ?? pr.createdAt,
