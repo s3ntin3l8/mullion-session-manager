@@ -35,6 +35,10 @@ const MAX_FILE_PAGES = 3;
 
 export interface PrDetailComment {
   author: string | null;
+  /** The author's GraphQL `__typename` and `authorAssociation`, for the
+   * handoff prompt's trust filter (task-trust.ts). */
+  authorType?: string;
+  authorAssociation?: string;
   bodyHtml: string;
   createdAt: string;
 }
@@ -74,6 +78,8 @@ export interface PrDetail {
   state: "OPEN" | "CLOSED" | "MERGED";
   isDraft: boolean;
   author: string | null;
+  authorType?: string;
+  authorAssociation?: string;
   bodyHtml: string;
   baseBranch: string;
   headBranch: string;
@@ -124,6 +130,7 @@ export interface PrDetail {
 
 interface GqlAuthor {
   login: string;
+  __typename?: string;
 }
 
 interface GqlPr {
@@ -143,6 +150,7 @@ interface GqlPr {
   createdAt: string;
   updatedAt: string;
   author: GqlAuthor | null;
+  authorAssociation?: string;
   mergeable: string | null;
   mergeStateStatus: string | null;
   reviewDecision: string | null;
@@ -180,6 +188,7 @@ interface GqlPr {
   reviews: {
     nodes: Array<{
       author: GqlAuthor | null;
+      authorAssociation?: string;
       state: string;
       bodyHTML: string;
       submittedAt: string | null;
@@ -198,6 +207,7 @@ interface GqlPr {
       comments: {
         nodes: Array<{
           author: GqlAuthor | null;
+          authorAssociation?: string;
           bodyHTML: string;
           createdAt: string;
         } | null> | null;
@@ -205,7 +215,12 @@ interface GqlPr {
     } | null> | null;
   } | null;
   comments: {
-    nodes: Array<{ author: GqlAuthor | null; bodyHTML: string; createdAt: string } | null> | null;
+    nodes: Array<{
+      author: GqlAuthor | null;
+      authorAssociation?: string;
+      bodyHTML: string;
+      createdAt: string;
+    } | null> | null;
   } | null;
 }
 
@@ -215,15 +230,15 @@ const QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
       number title url bodyHTML state isDraft baseRefName headRefName headRefOid
       isCrossRepository
       additions deletions changedFiles createdAt updatedAt
-      author { login }
+      author { login __typename } authorAssociation
       mergeable mergeStateStatus reviewDecision
       commits(last: 20) { totalCount nodes { commit { oid messageHeadline committedDate author { name } } } }
       headCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 50) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl checkSuite { app { slug } } } ... on StatusContext { context state targetUrl } } } } } } }
       reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
       ${OPINIONATED_REVIEWS_SELECTION}
       ${latestReviewsSelection()}
-      reviews(last: 50) { nodes { author { login } state bodyHTML submittedAt comments { totalCount } } }
-      reviewThreads(last: 50) { totalCount nodes { id isResolved isOutdated path line comments(first: 30) { nodes { author { login } bodyHTML createdAt } } } }
+      reviews(last: 50) { nodes { author { login __typename } authorAssociation state bodyHTML submittedAt comments { totalCount } } }
+      reviewThreads(last: 50) { totalCount nodes { id isResolved isOutdated path line comments(first: 30) { nodes { author { login __typename } authorAssociation bodyHTML createdAt } } } }
       comments(last: 50) { nodes { author { login } bodyHTML createdAt } }
     }
   }
@@ -410,8 +425,18 @@ export async function getPrDetail(
       ? await fetchBehindBy(token, owner, repo, pr.baseRefName, pr.headRefOid)
       : null;
 
-  const toComment = (c: { author: GqlAuthor | null; bodyHTML: string; createdAt: string }) => ({
+  const toAuthor = (c: { author: GqlAuthor | null; authorAssociation?: string }) => ({
     author: c.author?.login ?? null,
+    authorType: c.author?.__typename,
+    authorAssociation: c.authorAssociation,
+  });
+  const toComment = (c: {
+    author: GqlAuthor | null;
+    authorAssociation?: string;
+    bodyHTML: string;
+    createdAt: string;
+  }) => ({
+    ...toAuthor(c),
     bodyHtml: c.bodyHTML,
     createdAt: c.createdAt,
   });
@@ -431,7 +456,7 @@ export async function getPrDetail(
     htmlUrl: pr.url,
     state: pr.state,
     isDraft: pr.isDraft,
-    author: pr.author?.login ?? null,
+    ...toAuthor(pr),
     bodyHtml: pr.bodyHTML,
     baseBranch: pr.baseRefName,
     headBranch: pr.headRefName,
@@ -479,7 +504,7 @@ export async function getPrDetail(
           ((r.comments?.totalCount ?? 0) > 0 && !threadsShownInFull),
       )
       .map((r) => ({
-        author: r.author?.login ?? null,
+        ...toAuthor(r),
         state: r.state,
         bodyHtml: r.bodyHTML,
         createdAt: r.submittedAt ?? pr.createdAt,

@@ -1296,6 +1296,10 @@ export type PrReviewState =
 export interface PrReviewThreadComment {
   /** Null for a deleted/ghost account — GitHub itself allows this. */
   author: string | null;
+  /** The author's GraphQL `__typename` (`User`, `Bot`, ...). */
+  authorType?: string;
+  /** GitHub's `authorAssociation`. Absent reads as untrusted (task-trust.ts). */
+  authorAssociation?: string;
   createdAt: string;
   /** Null on rare malformed data only — a real inline review comment always
    * has one; not worth a runtime guard for a case the schema doesn't
@@ -1387,7 +1391,8 @@ export async function fetchPullRequestReviewThreads(
             comments: {
               totalCount: number;
               nodes: Array<{
-                author: { login: string } | null;
+                author: { login: string; __typename?: string } | null;
+                authorAssociation?: string;
                 createdAt: string;
                 path: string | null;
                 line: number | null;
@@ -1414,7 +1419,8 @@ export async function fetchPullRequestReviewThreads(
               comments(first: $commentsFirst) {
                 totalCount
                 nodes {
-                  author { login }
+                  author { login __typename }
+                  authorAssociation
                   createdAt
                   path
                   line
@@ -1456,6 +1462,8 @@ export async function fetchPullRequestReviewThreads(
       isResolved: t.isResolved,
       comments: t.comments.nodes.map((c) => ({
         author: c.author?.login ?? null,
+        ...(c.author?.__typename ? { authorType: c.author.__typename } : {}),
+        ...(c.authorAssociation ? { authorAssociation: c.authorAssociation } : {}),
         createdAt: c.createdAt,
         path: c.path,
         line: c.line,

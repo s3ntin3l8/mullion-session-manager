@@ -687,7 +687,8 @@ describe("github-write service", () => {
                       totalCount: 1,
                       nodes: [
                         {
-                          author: { login: "octocat" },
+                          author: { login: "octocat", __typename: "User" },
+                          authorAssociation: "OWNER",
                           createdAt: "2026-08-20T10:00:00Z",
                           path: "src/foo.ts",
                           line: 42,
@@ -707,6 +708,12 @@ describe("github-write service", () => {
 
     const result = await fetchPullRequestReviewThreads("tok", "owner", "repo", 9);
 
+    expect(String(fetchMock.mock.calls[0][1]?.body)).toContain("authorAssociation");
+    expect(String(fetchMock.mock.calls[0][1]?.body)).toContain("__typename");
+    expect(result.threads[0].comments[0]).toMatchObject({
+      authorType: "User",
+      authorAssociation: "OWNER",
+    });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("https://api.github.com/graphql");
@@ -729,6 +736,8 @@ describe("github-write service", () => {
           comments: [
             {
               author: "octocat",
+              authorType: "User",
+              authorAssociation: "OWNER",
               createdAt: "2026-08-20T10:00:00Z",
               path: "src/foo.ts",
               line: 42,

@@ -478,7 +478,18 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     ) {
       return {
         isResolved,
-        comments: [{ author, createdAt, path: "src/foo.ts", line: 42, body, reviewState }],
+        comments: [
+          {
+            author,
+            authorType: "User",
+            authorAssociation: "COLLABORATOR",
+            createdAt,
+            path: "src/foo.ts",
+            line: 42,
+            body,
+            reviewState,
+          },
+        ],
       };
     }
 

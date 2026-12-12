@@ -146,43 +146,42 @@ function getGitHubAppCredentials(
   };
 }
 
-// The primary App's own bot login (`<slug>[bot]`, lowercased), for the task
-// watcher's "is this issue from our own agents?" check. Slug is persisted at
+// An App's own bot login (`<slug>[bot]`, lowercased; the primary App unless
+// `provider` says otherwise), for "is this from our own agents?" checks. Slug is persisted at
 // configure time; rows configured before that are resolved once via `GET /app`
 // and saved. A failed lookup is remembered briefly so a GitHub outage does not
 // cost one request per sweep.
 const OWN_BOT_NEGATIVE_TTL_MS = 5 * 60 * 1000;
-let ownBotMiss: { appId: string; at: number } | null = null;
+// Keyed by App id: the primary and reviewer Apps fail independently.
+const ownBotMisses = new Map<string, number>();
 
-export async function resolveOwnBotLogin(app: FastifyInstance): Promise<string | null> {
-  const row = getRow(app, GITHUB_PROVIDER);
+export async function resolveOwnBotLogin(
+  app: FastifyInstance,
+  provider: string = GITHUB_PROVIDER,
+): Promise<string | null> {
+  const row = getRow(app, provider);
   if (!row?.githubAppId || !row.githubAppPrivateKeyEnc) return null;
   if (row.githubAppSlug) return `${row.githubAppSlug}[bot]`.toLowerCase();
-  if (
-    ownBotMiss &&
-    ownBotMiss.appId === row.githubAppId &&
-    Date.now() - ownBotMiss.at < OWN_BOT_NEGATIVE_TTL_MS
-  ) {
-    return null;
-  }
+  const missedAt = ownBotMisses.get(row.githubAppId);
+  if (missedAt !== undefined && Date.now() - missedAt < OWN_BOT_NEGATIVE_TTL_MS) return null;
   try {
-    const creds = getGitHubAppCredentials(app, GITHUB_PROVIDER);
+    const creds = getGitHubAppCredentials(app, provider);
     if (!creds) return null;
     const authenticated = await getAuthenticatedApp(signAppJwt(creds.appId, creds.privateKeyPem));
     if (String(authenticated.id) !== creds.appId || !authenticated.slug) {
-      ownBotMiss = { appId: creds.appId, at: Date.now() };
+      ownBotMisses.set(creds.appId, Date.now());
       return null;
     }
     app.db
       .update(integrations)
       .set({ githubAppSlug: authenticated.slug })
-      .where(eq(integrations.provider, GITHUB_PROVIDER))
+      .where(eq(integrations.provider, provider))
       .run();
-    ownBotMiss = null;
+    ownBotMisses.delete(creds.appId);
     return `${authenticated.slug}[bot]`.toLowerCase();
   } catch (err) {
     app.log.warn({ err }, "[github-integration] could not resolve the App's own bot login");
-    ownBotMiss = { appId: row.githubAppId, at: Date.now() };
+    ownBotMisses.set(row.githubAppId, Date.now());
     return null;
   }
 }

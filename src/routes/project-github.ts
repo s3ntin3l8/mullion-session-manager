@@ -77,6 +77,7 @@ import {
 import { withRelay } from "../services/review-summary.js";
 import { derivePrPhase } from "../services/github-pr-phase.js";
 import { buildHandoffPrompt } from "../services/pr-handoff.js";
+import { resolveTrustedPrLogins } from "../services/task-trust.js";
 import {
   assertReviewerConfigured,
   getHermesReviewStatus,
@@ -949,7 +950,11 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
             ...(detail.otherChecks ?? []).filter((c) => c.state === "failure").map((c) => c.name),
           ]),
         ];
-        return { prompt: buildHandoffPrompt(detail, failing), branch: detail.headBranch };
+        const trustedLogins = await resolveTrustedPrLogins(app);
+        return {
+          prompt: buildHandoffPrompt(detail, failing, trustedLogins),
+          branch: detail.headBranch,
+        };
       } catch (err) {
         if (!(err instanceof GitHubApiError)) throw err;
         if (err.statusCode === 404) return reply.notFound("Pull request not found");

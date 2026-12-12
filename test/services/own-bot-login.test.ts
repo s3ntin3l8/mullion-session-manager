@@ -93,4 +93,20 @@ describe("resolveOwnBotLogin", () => {
     expect(slugInDb()).toBeNull();
     expect(await resolveOwnBotLogin(app)).toBeNull();
   });
+
+  it("resolves the reviewer App separately, and one App's failure does not retry the other's", async () => {
+    clearGitHubApp(app, "github-reviewer");
+    setGitHubApp(app, "66", KEY);
+    setGitHubApp(app, "77", KEY, "github-reviewer");
+    mockGetAuthenticatedApp.mockRejectedValue(new Error("down"));
+    for (let i = 0; i < 2; i++) {
+      expect(await resolveOwnBotLogin(app)).toBeNull();
+      expect(await resolveOwnBotLogin(app, "github-reviewer")).toBeNull();
+    }
+    expect(mockGetAuthenticatedApp).toHaveBeenCalledTimes(2);
+
+    setGitHubApp(app, "88", KEY, "github-reviewer", "The-Reviewer");
+    expect(await resolveOwnBotLogin(app, "github-reviewer")).toBe("the-reviewer[bot]");
+    clearGitHubApp(app, "github-reviewer");
+  });
 });
