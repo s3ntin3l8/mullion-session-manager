@@ -22,6 +22,7 @@ import {
   resolveOwnBotLogin,
   setGitHubApp,
 } from "../../src/services/github-integration.js";
+import { resolveTrustedPrLogins } from "../../src/services/task-trust.js";
 
 const tmpDb = path.join(os.tmpdir(), `own-bot-login-test-${process.pid}.db`);
 const { privateKey: KEY } = crypto.generateKeyPairSync("rsa", {
@@ -107,6 +108,21 @@ describe("resolveOwnBotLogin", () => {
 
     setGitHubApp(app, "88", KEY, "github-reviewer", "The-Reviewer");
     expect(await resolveOwnBotLogin(app, "github-reviewer")).toBe("the-reviewer[bot]");
+    clearGitHubApp(app, "github-reviewer");
+  });
+
+  it("has both Apps' bots trusted for review comments, with the other known bots", async () => {
+    setGitHubApp(app, "91", KEY, "github", "Worker-App");
+    setGitHubApp(app, "92", KEY, "github-reviewer", "Reviewer-App");
+    const logins = await resolveTrustedPrLogins(app);
+    expect([...logins]).toEqual(
+      expect.arrayContaining([
+        "worker-app[bot]",
+        "reviewer-app[bot]",
+        "s3ntin3l8-hermes[bot]",
+        "github-advanced-security[bot]",
+      ]),
+    );
     clearGitHubApp(app, "github-reviewer");
   });
 });

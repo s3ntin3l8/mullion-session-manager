@@ -30,6 +30,8 @@ vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 setupReconcilerTestLifecycle("task-reconciler-pr-comment-trust");
 
+const { DEFAULT_SETTINGS } = await import("../../src/services/settings.js");
+
 const UNTRUSTED_TEXT = "UNTRUSTED-TEXT-MARKER";
 const TRUSTED_TEXT = "TRUSTED-TEXT-MARKER";
 
@@ -78,13 +80,13 @@ async function tick(
     threads,
   });
   const app = await openApp();
-  if (reviewerBotLogin !== undefined) {
-    await app.inject({
+  const nameReviewBot = (login: string) =>
+    app.inject({
       method: "PATCH",
       url: "/api/settings",
-      payload: { reviewRelay: { reviewerBotLogin } },
+      payload: { reviewRelay: { reviewerBotLogin: login } },
     });
-  }
+  if (reviewerBotLogin !== undefined) await nameReviewBot(reviewerBotLogin);
   const c = await createAutoApproveCandidate(app, { worktreePath: "/tmp", agentCommand: "claude" });
   const worker = await app.inject({
     method: "POST",
@@ -93,7 +95,14 @@ async function tick(
   });
   await setTask(app, c.taskId, { sessionId: worker.json().id, ...task });
   m.mockReseedTaskIfSessionExited.mockReset().mockResolvedValue(true);
-  await reconcileTasks(app);
+  try {
+    await reconcileTasks(app);
+  } finally {
+    // The settings row outlives a test.
+    if (reviewerBotLogin !== undefined) {
+      await nameReviewBot(DEFAULT_SETTINGS.reviewRelay.reviewerBotLogin);
+    }
+  }
   const row = await getTask(app, c.taskId);
   const calls = m.mockReseedTaskIfSessionExited.mock.calls;
   return { row, returned: calls.length > 0, prompt: String(calls.at(-1)?.[3] ?? "") };
@@ -160,7 +169,6 @@ describe("PR review comment trust", () => {
     expect(prompt).toContain("which are withheld");
   });
 
-  // Last: the settings row outlives a test.
   it.each([
     [undefined, false],
     ["other-reviewer", true],
@@ -168,5 +176,25 @@ describe("PR review comment trust", () => {
     const bot: Kind = ["other-reviewer", "Bot", "NONE"];
     const { returned } = await tick([comment(bot, TRUSTED_TEXT)], {}, reviewerBotLogin);
     expect(returned).toBe(expected);
+  });
+
+  it("says so too when the withheld comment is older than the cursor", async () => {
+    const thread = comment(outsider, UNTRUSTED_TEXT);
+    thread.comments.push(
+      ...comment(maintainer, TRUSTED_TEXT, "COMMENTED", "2026-08-22T10:00:00Z").comments,
+    );
+    const { prompt } = await tick([thread], {
+      lastPrReviewCommentAt: new Date("2026-08-21T00:00:00Z"),
+    });
+    expect(prompt).toContain("which are withheld");
+    expect(prompt).not.toContain(UNTRUSTED_TEXT);
+  });
+
+  it("does not count Mullion's own post in a thread as withheld", async () => {
+    const thread = comment(["mullion-bot", "Bot", "NONE"], "own finding");
+    thread.comments.push(...comment(maintainer, TRUSTED_TEXT).comments);
+    const { prompt } = await tick([thread]);
+    expect(prompt).toContain(TRUSTED_TEXT);
+    expect(prompt).not.toContain("which are withheld");
   });
 });

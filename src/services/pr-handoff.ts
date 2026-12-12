@@ -7,7 +7,7 @@
 
 import type { PrDetail } from "./github-pr-detail.js";
 import { hasMergeConflict } from "./github-pr-phase.js";
-import { isTrustedPrAuthor } from "./task-trust.js";
+import { isTrustedPrAuthor } from "./trusted-author.js";
 
 const MAX_COMMENT_CHARS = 600;
 

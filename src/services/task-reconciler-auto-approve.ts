@@ -622,7 +622,9 @@ async function attemptReturnPrCommentsToWorker(
   const withheld = result.threads.some(
     (t) =>
       t.comments.some((c) => newComments.includes(c)) &&
-      t.comments.some((c) => !isTrustedPrAuthor(c, trustedLogins)),
+      t.comments.some(
+        (c) => !mullionLogins.has(c.author ?? "") && !isTrustedPrAuthor(c, trustedLogins),
+      ),
   );
   const prompt = buildPrReviewCommentsPrompt({
     task: {
