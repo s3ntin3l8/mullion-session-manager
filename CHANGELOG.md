@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.79](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.78...v0.3.79) (2026-12-11)
+
+
+### Features
+
+* **sessions:** restore a session after the host reboots ([#3966](https://github.com/s3ntin3l8/mullion-session-manager/issues/3966)) ([45eb0fb](https://github.com/s3ntin3l8/mullion-session-manager/commit/45eb0fb2a1964ecdc0661729bb9ae06b5ffa6877))
+
 ## [0.3.78](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.77...v0.3.78) (2026-12-10)
 
 
