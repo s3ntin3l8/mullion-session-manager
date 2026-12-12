@@ -1407,9 +1407,8 @@ review bot**, put its login with the `[bot]` suffix (for example
 user account only the bare one. An organization member whose membership is
 private can read as unverified to a GitHub App; add their login the same way.
 
-Two limits. Review threads are read as one page (100 threads, 50 comments
-each), with no paging past unverified ones as for issue comments. And adding a
-login does not replay comments older than one a task has already been sent.
+Adding a login does not replay comments older than one a task has already
+been sent. Unlike issue comments, review threads are read as one bounded page.
 
 No separate control for dependency-aware claiming (`#667`) — a
 zero-dependency issue costs nothing extra to begin with, so there's
