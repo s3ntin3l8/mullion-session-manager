@@ -2,6 +2,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
 import type { PrReviewThreadsResult } from "./github-write.js";
+import { CODE_SCANNING_AUTHOR } from "./trusted-author.js";
 
 // Reasons a task needs a human that are tied to a merge that cannot proceed
 // (as opposed to the review-loop reasons `cap` / `no-progress` /
@@ -163,7 +164,6 @@ export interface MergeBlockedThreads {
 }
 
 const MAX_BLOCKED_THREADS = 3;
-const CODE_SCANNING_AUTHOR = "github-advanced-security";
 export const ALERT_URL_RE =
   /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/security\/code-scanning\/(\d+)/;
 

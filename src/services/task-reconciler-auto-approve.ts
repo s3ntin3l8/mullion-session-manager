@@ -51,6 +51,7 @@ import { resolveRepoRef } from "./host-git.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import { resolveGitHubToken, resolveMullionReviewLogins } from "./github-integration.js";
 import { getPullRequestByNumber, fetchPullRequestReviewThreads } from "./github-write.js";
+import { isTrustedPrAuthor, logIgnoredPrComments, resolveTrustedPrLogins } from "./task-trust.js";
 import { isRedCheckConclusion, actionsRunIdFromCheckUrl } from "./github.js";
 import { isGitHubRateLimited } from "./github-fetch.js";
 import { holdRedCiWithoutProgress, releaseGreenRedCiPark } from "./task-ci-return-hold.js";
@@ -403,8 +404,8 @@ const MAX_PR_COMMENT_CAP_COMMENTED_ENTRIES = 500;
 const prCommentCapCommentedRounds = new Map<number, number>();
 
 /**
- * #757 — new GitHub PR review comments (unresolved threads, excluding
- * Mullion's own review posts) send a "reviewing" task back to its worker
+ * #757 — new GitHub PR review comments (unresolved threads, from trusted
+ * authors, excluding Mullion's own review posts) send a "reviewing" task back to its worker
  * for one automatic round, same mechanism as a "changes-requested" review
  * (`autoReturnTask`, `reason: "pr-comment"`). Hoisted the same way
  * `attemptReturnRedCiToWorker` is — above `attemptAutoApprove`'s
@@ -486,6 +487,19 @@ async function attemptReturnPrCommentsToWorker(
     .filter((c) => cursor === null || new Date(c.createdAt).getTime() > cursor.getTime());
   if (candidateComments.length === 0) return false;
 
+  // Only trusted authors' text may reach a worker (task-trust.ts). Everything
+  // below, the cursor included, sees trusted comments alone, so an ignored one
+  // neither starts a round nor hides a trusted one. A PR it blocks from
+  // merging is surfaced by the merge sweep ("blocked-threads").
+  const trustedLogins = await resolveTrustedPrLogins(app);
+  const trusted = candidateComments.filter((c) => isTrustedPrAuthor(c, trustedLogins));
+  logIgnoredPrComments(
+    app,
+    task.id,
+    candidateComments.filter((c) => !trusted.includes(c)),
+  );
+  if (trusted.length === 0) return false;
+
   // Fresh review: a gating review round (#737/#827) posts its findings from
   // the REVIEWER App, a distinct identity from the primary token above —
   // `result.viewerLogin` alone no longer covers "Mullion's own comments."
@@ -498,9 +512,7 @@ async function attemptReturnPrCommentsToWorker(
   // see resolveMullionReviewLogins). `c.author` is non-null by construction
   // of `candidateComments` above (TypeScript can't see that through the
   // closure, hence the redundant-looking check).
-  const newComments = candidateComments.filter(
-    (c) => c.author !== null && !mullionLogins.has(c.author),
-  );
+  const newComments = trusted.filter((c) => c.author !== null && !mullionLogins.has(c.author));
   if (newComments.length === 0) return false;
 
   const resolvedTaskMaster = resolveTaskMasterConfig(app);
@@ -607,6 +619,13 @@ async function attemptReturnPrCommentsToWorker(
     }
     return true;
   }
+  const withheld = result.threads.some(
+    (t) =>
+      t.comments.some((c) => newComments.includes(c)) &&
+      t.comments.some(
+        (c) => !mullionLogins.has(c.author ?? "") && !isTrustedPrAuthor(c, trustedLogins),
+      ),
+  );
   const prompt = buildPrReviewCommentsPrompt({
     task: {
       ...task,
@@ -626,6 +645,7 @@ async function attemptReturnPrCommentsToWorker(
       line: c.line,
       body: c.body,
     })),
+    withheld,
   });
   const returned = await autoReturnTask(app, task, project, {
     reason: "pr-comment",

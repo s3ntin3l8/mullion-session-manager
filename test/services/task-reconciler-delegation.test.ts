@@ -180,6 +180,8 @@ describe("follow-up worker delegation", () => {
                     comments: [
                       {
                         author: "reviewer",
+                        authorType: "User",
+                        authorAssociation: "COLLABORATOR",
                         body: "Rename this value",
                         path: "a.ts",
                         line: 3,

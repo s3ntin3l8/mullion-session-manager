@@ -1388,6 +1388,28 @@ authors omitted" marker. The comment fetch pages back (at most 5 requests
 per thread) past untrusted comments, so an outsider flood can't crowd out an
 earlier maintainer comment. A missing association is treated as untrusted.
 
+The same rule covers **pull request review comments**. Only trusted authors'
+unresolved comments return a task to its worker, or count toward the
+"approved, with suggestions" round. A comment from anyone else starts no round,
+spends none, and is logged by author. If the repository requires conversations
+to be resolved, its thread still blocks the merge, and the task then shows as
+needing a human ("blocked on unresolved review conversations"). The PR view's
+hand-off prompt follows the same rule: it leaves such threads and reviews out
+and says how many, omits the title of an unverified author's PR, and for a
+fork also the failing check names.
+
+Bots never carry a trusted association. For review comments Mullion trusts
+these without any configuration: the review bot
+(`settings.reviewRelay.reviewerBotLogin`), GitHub code scanning
+(`github-advanced-security[bot]`), and its own GitHub Apps. **To add another
+review bot**, put its login with the `[bot]` suffix (for example
+`claude[bot]`) in the trusted list. A bot matches only the `[bot]` form, and a
+user account only the bare one. An organization member whose membership is
+private can read as unverified to a GitHub App; add their login the same way.
+
+Adding a login does not replay comments older than one a task has already
+been sent. Unlike issue comments, review threads are read as one bounded page.
+
 No separate control for dependency-aware claiming (`#667`) — a
 zero-dependency issue costs nothing extra to begin with, so there's
 nothing to opt out of. Its own cost is bounded by the mechanisms in
