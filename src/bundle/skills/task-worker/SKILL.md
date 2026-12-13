@@ -108,7 +108,9 @@ your scene's shots under `docs/audit/assets/<that AUDIT value>/`.
   expectations: a scene that changed but wasn't expected is a regression
   until you can say why it's right (fix it, or a `Decision:` line with the
   reason); an expected scene that didn't change means your change doesn't
-  show where the issue says it should.
+  show where the issue says it should. You can't edit the issue's marker, so
+  when a scene outside its list changes, name it on a `Decision:` line even if
+  the change is right.
 - Record the routes, what changed and the axe delta on a `Decision:` line.
 
 ## When you're sent suggestions after an approval
