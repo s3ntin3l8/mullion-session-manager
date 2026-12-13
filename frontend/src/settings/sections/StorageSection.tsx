@@ -25,9 +25,28 @@ import { KeptSessionWorktrees } from "./KeptSessionWorktrees.js";
 import { WorktreeArtifacts } from "./WorktreeArtifacts.js";
 import { AndroidImagesOptIn } from "./AndroidImagesOptIn.js";
 import { SpaceReport } from "./SpaceReport.js";
+import { CleanupOptionGroup, CleanupOptionRow, OptInToggle } from "./CleanupOptionRow.js";
+import { keptSessionWorktrees } from "./keptSessionWorktreesFilter.js";
+import {
+  TURBO_AGE_CHOICES_DAYS,
+  WORKTREE_ARTIFACT_IDS,
+  WORKTREE_ARTIFACT_OPT_INS,
+} from "../../../../src/shared/constants.js";
 
-// Age limits for the project-local Turborepo cache; 0 clears everything.
-const TURBO_AGE_CHOICES = [0, 1, 3, 7, 14, 30, 90];
+/** What an age-limited cache frees at `maxAgeDays`, else its measured figure. */
+function agedBytes(
+  byAge: Array<{ maxAgeDays: number; bytes: number }> | undefined,
+  maxAgeDays: number,
+  fallback: number,
+): number {
+  return byAge?.find((a) => a.maxAgeDays === maxAgeDays)?.bytes ?? fallback;
+}
+
+/** `.wt/feat` for a worktree's cache, `checkout` for the project's own. */
+function shortCachePath(full: string): string {
+  const match = /(\.wt|\.worktrees|\.claude\/worktrees)\/([^/\\]+)[/\\]/.exec(full);
+  return match ? `${match[1]}/${match[2]}` : "checkout";
+}
 
 function describeWorktree(candidate: DevWorktreeCandidate): string {
   const kind = candidate.kind === "claude-agent" ? "Claude agent" : "worktree";
@@ -394,13 +413,21 @@ export function StorageSection() {
   const selectedCaches = settings.diskCleanup.cacheDirs;
   const selectedOptIns = settings.diskCleanup.optIns;
   const androidOptedIn = selectedOptIns.includes("android-system-images");
-  const volumesOptedIn = selectedOptIns.includes("docker-volumes");
   // A cache that was opted in but has since disappeared from disk stays listed
   // (as "not found") so the stale opt-in can still be cleared.
   const visibleCaches = (caches?.caches ?? []).filter(
     (c) => c.exists || selectedCaches.includes(c.id),
   );
-  const turbo = visibleCaches.find((c) => c.id === "turbo");
+  // The Turborepo figure depends on the age limit; the probe reports each one.
+  const turboAge = settings.diskCleanup.turboMaxAgeDays;
+  const turboAgeChoices: number[] = (TURBO_AGE_CHOICES_DAYS as readonly number[]).includes(turboAge)
+    ? [...TURBO_AGE_CHOICES_DAYS]
+    : [...TURBO_AGE_CHOICES_DAYS, turboAge].sort((a, b) => a - b);
+  const cacheBytes = (cache: {
+    byAge?: Array<{ maxAgeDays: number; bytes: number }>;
+    bytes: number;
+  }) => agedBytes(cache.byAge, turboAge, cache.bytes);
+  const sessions = useDashboardStore((s) => s.sessions);
   // The server runs the cleanup (it can take minutes) and decides which sources
   // take part; this only starts it and follows its progress. When it finishes
   // the server has dropped its measurements, so ask for fresh ones.
@@ -436,7 +463,7 @@ export function StorageSection() {
     return {
       bytes: data.caches
         .filter((c) => selectedCaches.includes(c.id))
-        .reduce((sum, c) => sum + c.bytes, 0),
+        .reduce((sum, c) => sum + cacheBytes(c), 0),
       note: selectedCaches.length === 0 ? "none ticked" : undefined,
     };
   });
@@ -468,10 +495,34 @@ export function StorageSection() {
           : failed(data),
       )
     : null;
+  const artifactsRow = tierRow(
+    "Build output in kept worktrees",
+    probes.worktreeArtifacts,
+    (data) => {
+      const ticked = data.byType.filter((t) =>
+        selectedOptIns.includes(WORKTREE_ARTIFACT_OPT_INS[t.id]),
+      );
+      return ticked.length > 0 ? { bytes: ticked.reduce((sum, t) => sum + t.bytes, 0) } : null;
+    },
+  );
   const present = (rows: Array<TierRow | null>) =>
     rows.filter((row): row is TierRow => row !== null);
 
   const dockerUnavailable = docker && !docker.available;
+  // Which blocks have anything to show, so an empty heading never does.
+  const hasOptions =
+    Boolean(docker?.available) ||
+    Boolean(androidImages?.available) ||
+    androidOptedIn ||
+    Boolean(caches?.available && visibleCaches.length > 0) ||
+    Boolean(
+      worktreeArtifacts &&
+      (worktreeArtifacts.worktrees.length > 0 || worktreeArtifacts.byType.some((t) => t.bytes > 0)),
+    ) ||
+    WORKTREE_ARTIFACT_IDS.some((id) => selectedOptIns.includes(WORKTREE_ARTIFACT_OPT_INS[id]));
+  const hasManual =
+    Boolean(worktrees?.available && orphanedWorktrees.length > 0) ||
+    keptSessionWorktrees(sessions).length > 0;
   const measuredTimes = [
     probes.docker,
     probes.temp,
@@ -548,49 +599,6 @@ export function StorageSection() {
         </div>
       )}
 
-      {docker?.available && (
-        <div className="settings-footer-note" data-testid="docker-volumes">
-          {docker.volumes
-            ? `Volumes: ${docker.volumes.anonymousUnused.count} unused anonymous (${formatBytes(docker.volumes.anonymousUnused.bytes)}) · ${docker.volumes.named.count} named (${formatBytes(docker.volumes.named.bytes)}), never removed by cleanup`
-            : "Volumes: unknown (Docker's detailed usage could not be read)"}
-        </div>
-      )}
-      {docker?.available && (
-        <div data-testid="docker-volumes-optin">
-          <div className="settings-info-row">
-            <span className="settings-info-key">Also remove unused anonymous volumes</span>
-            <span className="settings-info-value">
-              <Toggle
-                size="small"
-                on={volumesOptedIn}
-                ariaLabel="Also remove unused anonymous volumes"
-                onChange={(on) =>
-                  updateSettings({
-                    diskCleanup: {
-                      ...settings.diskCleanup,
-                      cacheDirs: selectedCaches,
-                      optIns: on
-                        ? [
-                            ...selectedOptIns.filter((id) => id !== "docker-volumes"),
-                            "docker-volumes",
-                          ]
-                        : selectedOptIns.filter((id) => id !== "docker-volumes"),
-                    },
-                  })
-                }
-              />
-            </span>
-          </div>
-          <div className="settings-footer-note">
-            Deleted permanently. Anything an unused, unnamed volume still holds, such as a stopped
-            dev database, is lost. Named volumes are never removed. Aggressive cleanup only, and
-            only on Docker Engine 23 or newer.
-          </div>
-        </div>
-      )}
-
-      <AndroidImagesOptIn status={androidImages} />
-
       <div className="storage-tiers">
         <TierCard
           title="Safe"
@@ -622,13 +630,14 @@ export function StorageSection() {
             cacheRow,
             opencodeRow,
             worktreeRow,
+            artifactsRow,
             androidRow,
           ])}
           action={
             <ConfirmButton
               variant="danger"
               armedLabel="Confirm aggressive cleanup"
-              title="Remove ALL unused images (including tagged), ALL unused build cache, recent temp files, the npm cache, free space inside opencode's database, and developer worktrees whose branch is merged or gone"
+              title="Remove ALL unused images (including tagged), ALL unused build cache, recent temp files, the npm cache, free space inside opencode's database, developer worktrees whose branch is merged or gone, and everything ticked under Aggressive cleanup options"
               disabled={cleanup.running}
               onConfirm={() => void cleanup.start("aggressive", selectedCaches, selectedOptIns)}
             >
@@ -639,121 +648,260 @@ export function StorageSection() {
       </div>
       <CleanupProgress job={cleanup.job} error={cleanup.error} />
 
-      {caches?.available && visibleCaches.length > 0 && (
-        <>
-          <div className="storage-subhead">Also empty in aggressive cleanup</div>
-          <div className="settings-info-table">
-            {visibleCaches.map((cache, i) => (
-              <div key={cache.id} className={`settings-info-row${i % 2 === 0 ? " zebra" : ""}`}>
-                <span className="settings-info-key">{cache.label}</span>
-                <span className="settings-info-value">
-                  {cache.exists ? formatBytes(cache.bytes) : "not found"}{" "}
-                  <Toggle
-                    size="small"
-                    on={selectedCaches.includes(cache.id)}
-                    ariaLabel={`Clean ${cache.label} in aggressive cleanup`}
-                    onChange={(on) =>
-                      updateSettings({
-                        diskCleanup: {
-                          ...settings.diskCleanup,
-                          optIns: selectedOptIns,
-                          cacheDirs: on
-                            ? [...selectedCaches, cache.id]
-                            : selectedCaches.filter((id) => id !== cache.id),
-                        },
-                      })
-                    }
-                  />
-                </span>
-              </div>
+      {temp?.available && temp.claudeScratch.skipped && (
+        <div className="settings-footer-note">
+          Claude scratch under <code>claude-*</code> is being left alone:{" "}
+          {temp.claudeScratch.skipped}.
+        </div>
+      )}
+      {temp?.available && temp.claudeScratch.warnings.length > 0 && (
+        <div className="settings-footer-note">
+          Skipped session registry files:
+          <ul>
+            {temp.claudeScratch.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
             ))}
-          </div>
-          {turbo?.exists && (
-            <div className="settings-info-table" data-testid="turbo-cache-details">
-              <div className="settings-info-row">
-                <span className="settings-info-key">
-                  Turborepo cache: remove entries older than
+          </ul>
+        </div>
+      )}
+
+      {worktrees?.available && removableWorktrees.length > 0 && (
+        <details className="storage-details" data-testid="dev-worktrees-preview">
+          <summary>
+            Developer worktrees aggressive cleanup would remove ({removableWorktrees.length})
+          </summary>
+          <ul className="storage-option-list">
+            {removableWorktrees.map((candidate) => (
+              <li key={candidate.path}>
+                <span title={candidate.path}>
+                  {candidate.projectName} / {candidate.slug}
                 </span>
-                <span className="settings-info-value">
-                  <select
-                    aria-label="Turborepo cache age limit"
-                    value={String(settings.diskCleanup.turboMaxAgeDays)}
-                    onChange={(e) =>
-                      updateSettings({
-                        diskCleanup: {
-                          ...settings.diskCleanup,
-                          turboMaxAgeDays: Number(e.target.value),
-                        },
-                      })
-                    }
-                  >
-                    {(TURBO_AGE_CHOICES.includes(settings.diskCleanup.turboMaxAgeDays)
-                      ? TURBO_AGE_CHOICES
-                      : [...TURBO_AGE_CHOICES, settings.diskCleanup.turboMaxAgeDays]
-                    ).map((days) => (
-                      <option key={days} value={days}>
-                        {days === 0 ? "Clear all" : `${String(days)} days`}
-                      </option>
-                    ))}
-                  </select>
+                <span>
+                  {describeWorktree(candidate)} · {formatBytes(candidate.bytes)}
                 </span>
-              </div>
-              {(turbo.breakdown ?? []).map((row) => (
-                <div key={row.path} className="settings-info-row">
-                  <span className="settings-info-key" title={row.path}>
-                    {row.project} · {row.path}
-                  </span>
-                  <span className="settings-info-value">{formatBytes(row.bytes)}</span>
-                </div>
-              ))}
-            </div>
-          )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      <details className="storage-details">
+        <summary>What does each tier remove?</summary>
+        <div className="settings-footer-note">
+          <strong>Docker.</strong> Safe cleanup removes dangling images (any age), plus stopped
+          containers and unused networks older than 7 days, and build cache older than 24 hours.
+          Aggressive cleanup also removes <strong>all unused images, including tagged ones</strong>{" "}
+          (they must be pulled or rebuilt again) and all unused build cache, and it drops the 7-day
+          window for stopped containers and unused networks too. Neither uses <code>--volumes</code>
+          , so volumes are preserved unless you opt in to removing unused anonymous volumes
+          (aggressive only, Docker Engine 23+, never named volumes). Figures are estimates.
+        </div>
+        {temp?.available && (
           <div className="settings-footer-note">
-            Ticked caches (from <code>{caches.root}</code> and elsewhere in your home directory) are
-            emptied by aggressive cleanup only (
-            {formatBytes(
-              caches.caches
-                .filter((c) => selectedCaches.includes(c.id))
-                .reduce((sum, c) => sum + c.bytes, 0),
-            )}
-            ). Most are rebuilt or re-downloaded on next use, e.g. Playwright browsers and Hugging
-            Face models. Close anything using them first, such as a running Playwright browser.
-            {visibleCaches.some((c) => c.permanent) && (
+            <strong>Temp files.</strong> Temp cleanup only touches entries in{" "}
+            <code>{temp.root}</code> owned by this server's user, and skips sockets and live tool
+            caches. Safe removes entries untouched for 7+ days; aggressive uses a 24-hour window and
+            also clears the npm cache (an <code>npm ci</code> running in a session at that moment
+            may fail). Claude scratch under <code>claude-*</code> is cleaned per session, and only
+            for sessions that are no longer running: safe after 24 hours, aggressive after 10
+            minutes. The same windows cover bundled skills of Claude Code versions nobody is running
+            and empty project folders; other stray files and folders there follow the general 7-day
+            / 24-hour windows.
+          </div>
+        )}
+        {opencode?.available && (
+          <div className="settings-footer-note">
+            <strong>opencode database.</strong> <code>{opencode.path}</code> (
+            {formatBytes(opencode.fileBytes)}) keeps the space of every session it has deleted.
+            Aggressive cleanup compacts it (<code>VACUUM</code>), which loses no session data and
+            returns the exact figure shown.{" "}
+            {opencode.compacting
+              ? "It is being compacted right now, which can take several minutes; the figures are from before it started."
+              : opencode.inUse
+                ? `opencode is running right now${holderText(opencode.holders)}, so this is skipped until it is closed.`
+                : opencode.holdersUnknown
+                  ? `Mullion couldn't tell whether opencode is running${
+                      opencode.holdersUnknownReason ? ` (${opencode.holdersUnknownReason})` : ""
+                    }, so this is skipped.`
+                  : "It is skipped whenever opencode is running, and takes a minute or so on a large database."}
+            {!opencode.compacting && opencode.lastPrune && (
               <>
                 {" "}
-                <strong>
-                  {visibleCaches
-                    .filter((c) => c.permanent)
-                    .map((c) => c.label)
-                    .join(", ")}{" "}
-                  {visibleCaches.filter((c) => c.permanent).length === 1 ? "is" : "are"} the
-                  exception: emptied for good, with no way to get it back.
-                </strong>
+                Last compaction ({formatRelativeAge(
+                  Date.parse(opencode.lastPrune.finishedAt),
+                )}):{" "}
+                {opencode.lastPrune.error
+                  ? `failed: ${opencode.lastPrune.error}`
+                  : opencode.lastPrune.reclaimedBytes > 0
+                    ? `${opencode.lastPrune.output} Freed ${formatBytes(opencode.lastPrune.reclaimedBytes)}.`
+                    : opencode.lastPrune.output}
               </>
             )}
+          </div>
+        )}
+        {worktrees?.available && removableWorktrees.length > 0 && (
+          <div className="settings-footer-note">
+            <strong>Developer worktrees.</strong> Developer worktrees (<code>.wt/</code> and Claude
+            agents' <code>.claude/worktrees/</code>) whose work is already elsewhere free{" "}
+            {formatBytes(worktrees.totalBytes)}. Aggressive cleanup removes them; one with
+            uncommitted changes, a session in it, or activity in the last day is never touched, and
+            the branch is always kept. Files git ignores go with the directory (
+            <code>node_modules</code>, but also a local <code>.env</code>). Based on the last fetch,
+            so a branch deleted since may only show up after the cleanup fetches.
+          </div>
+        )}
+      </details>
+
+      {hasOptions && (
+        <>
+          <Eyebrow
+            title="Aggressive cleanup options"
+            desc="Off by default. Aggressive cleanup also removes what is ticked here; safe cleanup never does."
+          />
+          <div className="storage-options">
+            {docker?.available && (
+              <CleanupOptionGroup title="Docker">
+                <CleanupOptionRow
+                  testId="docker-volumes-optin"
+                  label="Unused anonymous volumes"
+                  note={
+                    <span>
+                      <span data-testid="docker-volumes">
+                        {docker.volumes
+                          ? `${docker.volumes.anonymousUnused.count} unused anonymous · ${docker.volumes.named.count} named (${formatBytes(docker.volumes.named.bytes)}).`
+                          : "Volumes unknown: Docker's detailed usage could not be read."}
+                      </span>{" "}
+                      Deleted for good: a stopped dev database in one is lost. Named volumes are
+                      never removed. Docker Engine 23 or newer.
+                    </span>
+                  }
+                  size={docker.volumes ? formatBytes(docker.volumes.anonymousUnused.bytes) : "—"}
+                  control={
+                    <OptInToggle
+                      id="docker-volumes"
+                      ariaLabel="Also remove unused anonymous volumes"
+                    />
+                  }
+                />
+              </CleanupOptionGroup>
+            )}
+
+            <AndroidImagesOptIn status={androidImages} />
+
+            {caches?.available && visibleCaches.length > 0 && (
+              <CleanupOptionGroup title="Caches">
+                {visibleCaches.map((cache) => (
+                  <CleanupOptionRow
+                    key={cache.id}
+                    testId={cache.id === "turbo" ? "turbo-cache-details" : undefined}
+                    label={cache.label}
+                    note={
+                      cache.permanent ? (
+                        <strong>Emptied for good: there is no way to get it back.</strong>
+                      ) : cache.id === "turbo" && cache.exists && cache.totalBytes !== undefined ? (
+                        `Entries past the age limit, of ${formatBytes(cache.totalBytes)} in all`
+                      ) : undefined
+                    }
+                    setting={
+                      cache.id === "turbo" && cache.exists ? (
+                        <select
+                          className="ui-input small"
+                          aria-label="Turborepo cache age limit"
+                          value={String(turboAge)}
+                          onChange={(e) =>
+                            updateSettings({
+                              diskCleanup: {
+                                ...settings.diskCleanup,
+                                turboMaxAgeDays: Number(e.target.value),
+                              },
+                            })
+                          }
+                        >
+                          {turboAgeChoices.map((days) => (
+                            <option key={days} value={days}>
+                              {days === 0 ? "Clear all" : `Older than ${String(days)} days`}
+                            </option>
+                          ))}
+                        </select>
+                      ) : undefined
+                    }
+                    size={cache.exists ? formatBytes(cacheBytes(cache)) : "not found"}
+                    control={
+                      <Toggle
+                        size="small"
+                        on={selectedCaches.includes(cache.id)}
+                        ariaLabel={`Clean ${cache.label} in aggressive cleanup`}
+                        onChange={(on) =>
+                          updateSettings({
+                            diskCleanup: {
+                              ...settings.diskCleanup,
+                              optIns: selectedOptIns,
+                              cacheDirs: on
+                                ? [...selectedCaches, cache.id]
+                                : selectedCaches.filter((id) => id !== cache.id),
+                            },
+                          })
+                        }
+                      />
+                    }
+                    detailsLabel="Per project"
+                    details={
+                      (cache.breakdown ?? []).length > 0 && (
+                        <ul className="storage-option-list">
+                          {(cache.breakdown ?? []).map((row) => (
+                            <li key={row.path}>
+                              <span title={row.path}>
+                                {row.project} · <code>{shortCachePath(row.path)}</code>
+                              </span>
+                              <span>
+                                {formatBytes(agedBytes(row.byAge, turboAge, row.bytes))} of{" "}
+                                {formatBytes(row.totalBytes)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )
+                    }
+                  />
+                ))}
+                <div className="settings-footer-note storage-options-note">
+                  Ticked caches (from <code>{caches.root}</code> and elsewhere in your home
+                  directory) come to{" "}
+                  {formatBytes(
+                    visibleCaches
+                      .filter((c) => selectedCaches.includes(c.id))
+                      .reduce((sum, c) => sum + cacheBytes(c), 0),
+                  )}
+                  . Most are rebuilt or re-downloaded on next use, e.g. Playwright browsers and
+                  Hugging Face models. Close anything using them first, such as a running Playwright
+                  browser.
+                  {visibleCaches.some((c) => c.permanent) && (
+                    <>
+                      {" "}
+                      <strong>
+                        {visibleCaches
+                          .filter((c) => c.permanent)
+                          .map((c) => c.label)
+                          .join(", ")}{" "}
+                        {visibleCaches.filter((c) => c.permanent).length === 1 ? "is" : "are"} the
+                        exception: emptied for good, with no way to get it back.
+                      </strong>
+                    </>
+                  )}
+                </div>
+              </CleanupOptionGroup>
+            )}
+
+            <WorktreeArtifacts status={worktreeArtifacts} />
           </div>
         </>
       )}
 
-      {worktrees?.available && removableWorktrees.length > 0 && (
-        <>
-          <div className="storage-subhead">Developer worktrees aggressive cleanup would remove</div>
-          <div className="settings-info-table">
-            {removableWorktrees.map((candidate, i) => (
-              <div
-                key={candidate.path}
-                className={`settings-info-row${i % 2 === 0 ? " zebra" : ""}`}
-              >
-                <span className="settings-info-key">
-                  {candidate.projectName} / {candidate.slug}
-                </span>
-                <span className="settings-info-value">
-                  {describeWorktree(candidate)} · {formatBytes(candidate.bytes)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </>
+      {hasManual && (
+        <Eyebrow
+          title="Left for you to decide"
+          desc="Neither cleanup touches these: check each one, then remove it yourself."
+        />
       )}
 
       {worktrees?.available && orphanedWorktrees.length > 0 && (
@@ -836,93 +984,7 @@ export function StorageSection() {
         </div>
       )}
 
-      <WorktreeArtifacts status={worktreeArtifacts} />
-
       <KeptSessionWorktrees />
-
-      {temp?.available && temp.claudeScratch.skipped && (
-        <div className="settings-footer-note">
-          Claude scratch under <code>claude-*</code> is being left alone:{" "}
-          {temp.claudeScratch.skipped}.
-        </div>
-      )}
-      {temp?.available && temp.claudeScratch.warnings.length > 0 && (
-        <div className="settings-footer-note">
-          Skipped session registry files:
-          <ul>
-            {temp.claudeScratch.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <details className="storage-details">
-        <summary>What does each tier remove?</summary>
-        <div className="settings-footer-note">
-          <strong>Docker.</strong> Safe cleanup removes dangling images (any age), plus stopped
-          containers and unused networks older than 7 days, and build cache older than 24 hours.
-          Aggressive cleanup also removes <strong>all unused images, including tagged ones</strong>{" "}
-          (they must be pulled or rebuilt again) and all unused build cache, and it drops the 7-day
-          window for stopped containers and unused networks too. Neither uses <code>--volumes</code>
-          , so volumes are preserved unless you opt in to removing unused anonymous volumes
-          (aggressive only, Docker Engine 23+, never named volumes). Figures are estimates.
-        </div>
-        {temp?.available && (
-          <div className="settings-footer-note">
-            <strong>Temp files.</strong> Temp cleanup only touches entries in{" "}
-            <code>{temp.root}</code> owned by this server's user, and skips sockets and live tool
-            caches. Safe removes entries untouched for 7+ days; aggressive uses a 24-hour window and
-            also clears the npm cache (an <code>npm ci</code> running in a session at that moment
-            may fail). Claude scratch under <code>claude-*</code> is cleaned per session, and only
-            for sessions that are no longer running: safe after 24 hours, aggressive after 10
-            minutes. The same windows cover bundled skills of Claude Code versions nobody is running
-            and empty project folders; other stray files and folders there follow the general 7-day
-            / 24-hour windows.
-          </div>
-        )}
-        {opencode?.available && (
-          <div className="settings-footer-note">
-            <strong>opencode database.</strong> <code>{opencode.path}</code> (
-            {formatBytes(opencode.fileBytes)}) keeps the space of every session it has deleted.
-            Aggressive cleanup compacts it (<code>VACUUM</code>), which loses no session data and
-            returns the exact figure shown.{" "}
-            {opencode.compacting
-              ? "It is being compacted right now, which can take several minutes; the figures are from before it started."
-              : opencode.inUse
-                ? `opencode is running right now${holderText(opencode.holders)}, so this is skipped until it is closed.`
-                : opencode.holdersUnknown
-                  ? `Mullion couldn't tell whether opencode is running${
-                      opencode.holdersUnknownReason ? ` (${opencode.holdersUnknownReason})` : ""
-                    }, so this is skipped.`
-                  : "It is skipped whenever opencode is running, and takes a minute or so on a large database."}
-            {!opencode.compacting && opencode.lastPrune && (
-              <>
-                {" "}
-                Last compaction ({formatRelativeAge(
-                  Date.parse(opencode.lastPrune.finishedAt),
-                )}):{" "}
-                {opencode.lastPrune.error
-                  ? `failed: ${opencode.lastPrune.error}`
-                  : opencode.lastPrune.reclaimedBytes > 0
-                    ? `${opencode.lastPrune.output} Freed ${formatBytes(opencode.lastPrune.reclaimedBytes)}.`
-                    : opencode.lastPrune.output}
-              </>
-            )}
-          </div>
-        )}
-        {worktrees?.available && removableWorktrees.length > 0 && (
-          <div className="settings-footer-note">
-            <strong>Developer worktrees.</strong> Developer worktrees (<code>.wt/</code> and Claude
-            agents' <code>.claude/worktrees/</code>) whose work is already elsewhere free{" "}
-            {formatBytes(worktrees.totalBytes)}. Aggressive cleanup removes them; one with
-            uncommitted changes, a session in it, or activity in the last day is never touched, and
-            the branch is always kept. Files git ignores go with the directory (
-            <code>node_modules</code>, but also a local <code>.env</code>). Based on the last fetch,
-            so a branch deleted since may only show up after the cleanup fetches.
-          </div>
-        )}
-      </details>
 
       <Eyebrow
         title="Where the space is"

@@ -3,7 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { diskBytes, dirSize } from "./temp-storage.js";
 import { DEV_WORKTREE_DIRS } from "./dev-worktrees.js";
-import type { CacheDirId, CacheDirStatus, CacheStorageStatus } from "../shared/types.js";
+import { TURBO_AGE_CHOICES_DAYS } from "../shared/constants.js";
+import type {
+  CacheAgeBytes,
+  CacheDirId,
+  CacheDirStatus,
+  CacheStorageStatus,
+} from "../shared/types.js";
 export type { CacheDirId, CacheDirStatus, CacheStorageStatus } from "../shared/types.js";
 
 // A fixed allowlist of re-creatable cache directories (issue #1606): mostly
@@ -425,22 +431,73 @@ export async function inspectCacheStorage(
       permanent: "permanent" in entry && entry.permanent === true,
     });
   }
+  const saved = projectCacheMaxAgeDays(options);
+  // Every offered limit plus the saved one, so the figure for whatever is
+  // picked is already here.
+  const limits = [...new Set<number>([...TURBO_AGE_CHOICES_DAYS, saved])].sort((a, b) => a - b);
   for (const entry of PROJECT_CACHE_DIRS) {
     const breakdown: NonNullable<CacheDirStatus["breakdown"]> = [];
     for (const { project, full } of await projectCacheRoots(entry, options)) {
-      breakdown.push({ project, path: full, bytes: await dirSize(full) });
+      const byAge = await bytesByAge(full, limits, options);
+      breakdown.push({
+        project,
+        path: full,
+        bytes: byAge.find((a) => a.maxAgeDays === saved)?.bytes ?? 0,
+        totalBytes: await dirSize(full),
+        byAge,
+      });
     }
-    breakdown.sort((a, b) => b.bytes - a.bytes);
+    breakdown.sort((a, b) => b.totalBytes - a.totalBytes);
+    const sum = (pick: (row: (typeof breakdown)[number]) => number) =>
+      breakdown.reduce((total, row) => total + pick(row), 0);
     caches.push({
       id: entry.id,
       label: entry.label,
       exists: breakdown.length > 0,
-      bytes: breakdown.reduce((sum, b) => sum + b.bytes, 0),
+      // What ticking it frees at the saved age limit, like the keepNewest caches.
+      bytes: sum((row) => row.bytes),
+      totalBytes: sum((row) => row.totalBytes),
+      byAge: limits.map((maxAgeDays) => ({
+        maxAgeDays,
+        bytes: sum((row) => row.byAge.find((a) => a.maxAgeDays === maxAgeDays)?.bytes ?? 0),
+      })),
       permanent: false,
       breakdown,
     });
   }
   return { available: true, root, caches };
+}
+
+function projectCacheMaxAgeDays(options: CacheStorageOptions): number {
+  return Math.max(0, options.maxAgeDays ?? DEFAULT_PROJECT_CACHE_MAX_AGE_DAYS);
+}
+
+/**
+ * What `pruneProjectCache` would free in one cache directory at each age
+ * limit: the entries past the limit and outside the in-use grace window.
+ */
+async function bytesByAge(
+  full: string,
+  limits: readonly number[],
+  options: CacheStorageOptions,
+): Promise<CacheAgeBytes[]> {
+  const now = options.now ?? Date.now();
+  const entries: Array<{ ageMs: number; bytes: number }> = [];
+  for (const name of await fs.readdir(full).catch(() => [] as string[])) {
+    const target = path.join(full, name);
+    try {
+      const ageMs = now - (await fs.lstat(target)).mtimeMs;
+      if (ageMs >= IN_USE_GRACE_MS) entries.push({ ageMs, bytes: await entrySize(target) });
+    } catch {
+      // gone since the listing: frees nothing
+    }
+  }
+  return limits.map((maxAgeDays) => ({
+    maxAgeDays,
+    bytes: entries
+      .filter((e) => e.ageMs >= maxAgeDays * DAY_MS)
+      .reduce((sum, e) => sum + e.bytes, 0),
+  }));
 }
 
 // Removes the entries of each project's cache that are older than the age limit
@@ -451,7 +508,7 @@ async function pruneProjectCache(
   options: CacheStorageOptions,
 ): Promise<{ reclaimedBytes: number; errors: string[]; cleaned: boolean }> {
   const now = options.now ?? Date.now();
-  const maxAgeMs = Math.max(0, options.maxAgeDays ?? DEFAULT_PROJECT_CACHE_MAX_AGE_DAYS) * DAY_MS;
+  const maxAgeMs = projectCacheMaxAgeDays(options) * DAY_MS;
   const roots = await projectCacheRoots(entry, options);
   let reclaimedBytes = 0;
   const errors: string[] = [];

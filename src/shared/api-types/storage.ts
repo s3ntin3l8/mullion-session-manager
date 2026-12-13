@@ -238,8 +238,29 @@ export interface CacheDirStatus {
   /**
    * For a project-local cache (`turbo`): where the bytes are, one row per
    * project checkout or `.wt/*` worktree that holds some, largest first.
+   * `bytes` is what the saved age limit would free there, `totalBytes` the
+   * whole directory.
    */
-  breakdown?: Array<{ project: string; path: string; bytes: number }>;
+  breakdown?: Array<{
+    project: string;
+    path: string;
+    bytes: number;
+    totalBytes: number;
+    byAge: CacheAgeBytes[];
+  }>;
+  /**
+   * For a project-local cache: the whole size, where `bytes` is only what the
+   * saved age limit would free.
+   */
+  totalBytes?: number;
+  /** For a project-local cache: what each offered age limit would free. */
+  byAge?: CacheAgeBytes[];
+}
+
+/** What removing entries older than `maxAgeDays` would free. */
+export interface CacheAgeBytes {
+  maxAgeDays: number;
+  bytes: number;
 }
 
 export interface CacheStorageStatus {

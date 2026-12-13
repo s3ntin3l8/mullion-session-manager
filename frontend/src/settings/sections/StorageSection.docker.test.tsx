@@ -54,15 +54,13 @@ describe("StorageSection Docker volumes line", () => {
     });
     render(<StorageSection />);
     const line = await screen.findByTestId("docker-volumes");
-    expect(line.textContent).toBe(
-      "Volumes: 115 unused anonymous (100 MiB) · 10 named (2.0 GiB), never removed by cleanup",
-    );
+    expect(line.textContent).toBe("115 unused anonymous · 10 named (2.0 GiB).");
   });
 
   it("says unknown when the volumes could not be read", async () => {
     setup(docker);
     render(<StorageSection />);
     const line = await screen.findByTestId("docker-volumes");
-    expect(line.textContent).toMatch(/^Volumes: unknown/);
+    expect(line.textContent).toMatch(/^Volumes unknown/);
   });
 });

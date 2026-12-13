@@ -38,11 +38,34 @@ describe("StorageSection Turborepo cache", () => {
             id: "turbo",
             label: "Turborepo cache",
             bytes: 3 * GIB,
+            totalBytes: 5 * GIB,
+            byAge: [
+              { maxAgeDays: 0, bytes: 4 * GIB },
+              { maxAgeDays: 7, bytes: 3 * GIB },
+            ],
             exists: true,
             permanent: false,
             breakdown: [
-              { project: "web", path: "/p/web/.wt/feat/.turbo/cache", bytes: 2 * GIB },
-              { project: "web", path: "/p/web/.turbo/cache", bytes: GIB },
+              {
+                project: "web",
+                path: "/p/web/.wt/feat/.turbo/cache",
+                bytes: 2 * GIB,
+                totalBytes: 3 * GIB,
+                byAge: [
+                  { maxAgeDays: 0, bytes: 3 * GIB },
+                  { maxAgeDays: 7, bytes: 2 * GIB },
+                ],
+              },
+              {
+                project: "web",
+                path: "/p/web/.turbo/cache",
+                bytes: GIB,
+                totalBytes: 2 * GIB,
+                byAge: [
+                  { maxAgeDays: 0, bytes: GIB },
+                  { maxAgeDays: 7, bytes: GIB },
+                ],
+              },
             ],
           },
         ],
@@ -58,10 +81,21 @@ describe("StorageSection Turborepo cache", () => {
     });
     render(<StorageSection />);
     expect(await screen.findByText("Turborepo cache")).toBeInTheDocument();
-    expect(screen.getByText(/\/p\/web\/\.wt\/feat\/\.turbo\/cache/)).toBeInTheDocument();
+    // Short names per checkout, the full path on hover.
+    expect(screen.getByText(".wt/feat")).toBeInTheDocument();
+    expect(screen.getByTitle("/p/web/.wt/feat/.turbo/cache")).toBeInTheDocument();
+    expect(screen.getByText("checkout")).toBeInTheDocument();
+    // The figure is what the age limit frees, not the whole directory.
+    const row = screen.getByTestId("turbo-cache-details");
+    expect(row.textContent).toContain("3.0 GiB");
+    expect(row.textContent).toContain("of 5.0 GiB in all");
+    expect(row.textContent).toContain("2.0 GiB of 3.0 GiB");
     const select = screen.getByLabelText("Turborepo cache age limit") as HTMLSelectElement;
     expect(select.value).toBe("7");
     await userEvent.selectOptions(select, "0");
     expect(useDashboardStore.getState().settings.diskCleanup.turboMaxAgeDays).toBe(0);
+    // Picking a limit re-reads the probe's figure for it, without re-measuring.
+    expect(row.textContent).toContain("4.0 GiB");
+    expect(row.textContent).toContain("3.0 GiB of 3.0 GiB");
   });
 });

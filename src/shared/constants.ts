@@ -331,6 +331,11 @@ export const WORKTREE_ARTIFACT_OPT_INS = {
 /** A worktree idle this many days (no commit, no file touched) is prunable. */
 export const DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS = 7;
 
+// The age limits Settings → Storage offers for the project-local Turborepo
+// cache (0 clears everything not in use). The cache probe reports what each
+// would free, so picking one updates the estimate without re-measuring.
+export const TURBO_AGE_CHOICES_DAYS = [0, 1, 3, 7, 14, 30, 90] as const;
+
 // ---------------------------------------------------------------------------
 // task-rate-limit-park.ts — RATE_LIMIT_PARK_REASON (#2940, #3810)
 // ---------------------------------------------------------------------------
