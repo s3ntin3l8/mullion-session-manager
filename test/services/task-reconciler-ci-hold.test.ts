@@ -1126,6 +1126,16 @@ describe("a red non-Actions check beside green Actions runs", () => {
     },
   );
 
+  it("prefixes each alert title with its check when two code-scanning checks are red", async () => {
+    const snyk = { ...codeScanning("failure"), name: "Snyk", detail: "2 new alerts" };
+    const { app, taskId } = await redHead([codeScanning("failure"), snyk]);
+    const row = await tick(app, taskId);
+    expect(row.needsHumanReason).toBe("code-scanning-alerts");
+    expect(row.ciHoldNote).toBe(
+      `CodeQL, Snyk — CodeQL: ${codeScanning("failure").detail}; Snyk: 2 new alerts`,
+    );
+  });
+
   it("takes over an approved task's round-cap stamp, so a reason is shown", async () => {
     const { app, taskId } = await redHead([codeScanning("failure")]);
     await setTask(app, taskId, {

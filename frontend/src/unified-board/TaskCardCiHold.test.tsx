@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The board card for a task parked on a red CI check (`ci-unfixable` /
-// `ci-still-red`). Split from TaskCard.test.tsx, which is at its size ceiling;
+// `ci-still-red` / `code-scanning-alerts`). Split from TaskCard.test.tsx, which is at its size ceiling;
 // it mounts the full `<UnifiedBoard>` the same way.
 import type * as layoutTierModule from "../lib/layoutTier.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -87,6 +87,19 @@ describe("a parked red CI check", () => {
       "a CI check can't be fixed from this PR (dependency-audit), needs a human",
     );
     expect(line).toHaveAttribute("title", "dependency-audit — no patched release");
+  });
+
+  it("names the check of a code-scanning park, with the alert title in the tooltip", () => {
+    const note = "CodeQL — 26 new alerts including 13 high severity security vulnerabilities";
+    tasks = [
+      makeTask({ id: 1, ...parked, needsHumanReason: "code-scanning-alerts", ciHoldNote: note }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    const line = screen.getByTestId("ci-hold-needs-human");
+    expect(line).toHaveTextContent(
+      "code scanning reported new alerts on this PR (CodeQL), needs a human",
+    );
+    expect(line).toHaveAttribute("title", note);
   });
 
   it("shows once, not also as a Round line, when rounds were spent and nothing is approved", () => {
