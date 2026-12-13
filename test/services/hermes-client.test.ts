@@ -358,6 +358,27 @@ describe("hermes client", () => {
       expect(polled.output).toHaveLength(9_000);
     });
 
+    it("inlines the review history on a follow-up round", async () => {
+      route = async (url) =>
+        url === `${API}/health`
+          ? new Response("ok")
+          : json({ run_id: "run_h", status: "queued" }, { status: 202 });
+      await dispatchTaskReview(app, {
+        taskId: 6,
+        round: 2,
+        rearms: 0,
+        enteredAt: 51,
+        target: { ...target, baseSha: "b0" },
+        prompt: "P",
+      });
+      const post = fetchMock.mock.calls.find(([u]) => u === `${API}/v1/runs`)!;
+      const { input } = JSON.parse(post[1].body);
+      expect(input).toContain("do not fetch comments yourself");
+      // No GitHub account is connected here.
+      expect(input).toContain("could not be read");
+      expect(input).not.toContain("(gh)");
+    });
+
     it("reports a gone run", async () => {
       expect(await pollTaskReview(app, "run_x")).toMatchObject({
         status: "not_found",

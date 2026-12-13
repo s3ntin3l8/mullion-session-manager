@@ -83,6 +83,7 @@ const taskFixtureProps = {
       "review-post-failed",
       "pr-closed",
       "ci-status-stalled",
+      "review-comments-incomplete",
       "ci-unfixable",
       "ci-still-red",
       "ci-cancelled",

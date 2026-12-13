@@ -58,6 +58,7 @@ import { holdRedCiWithoutProgress, releaseGreenRedCiPark } from "./task-ci-retur
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { ciAllowsAutoApprovalOrRecover, LOST_RUN_WORKFLOWS } from "./task-ci-approval-gate.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
+import { allReviewCommentsRead, holdForUnreadComments } from "./task-review-comments-gate.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { PERMANENT_FAILURE_ATTEMPTS, permanentFailureTaskIds } from "./task-reconciler-draft-pr.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
@@ -466,11 +467,12 @@ async function attemptReturnPrCommentsToWorker(
     );
     return false;
   }
+  // No round and no cursor advance on a partial read: an unread older comment
+  // would be skipped for good. The approve gate below holds the task too, so
+  // an earlier hold (a parked conflict) keeps its place on the card here.
   if (result.truncated) {
-    app.log.warn(
-      { taskId: task.id, prNumber: task.prNumber },
-      "task reconcile: PR review threads/comments exceeded the fetch page size — some may be missed this round",
-    );
+    if (task.mergeError === null) holdForUnreadComments(app, task);
+    return false;
   }
 
   const cursor = task.lastPrReviewCommentAt;
@@ -853,6 +855,8 @@ async function attemptAutoApprove(
     );
     return;
   }
+
+  if (!(await allReviewCommentsRead(app, task, project))) return;
 
   const outcome = await approveTask(app, task, project, "auto-approve");
   if (outcome.ok) {

@@ -14,6 +14,8 @@ import {
 } from "./github-integration.js";
 import type { MarkerUnavailableReason } from "./github-integration.js";
 import { getStoredSettings } from "./settings.js";
+import { loadReviewHistory } from "./review-history.js";
+import { buildRelayTargetLines, type RelayTargetKind } from "./hermes-target-lines.js";
 import {
   HERMES_URL_POLICY,
   HermesAuthError,
@@ -36,6 +38,8 @@ import {
 import type { HermesRun } from "./hermes-client.js";
 import type { HermesModelProvider, ReviewMarkerResult } from "../shared/types.js";
 export type { HermesModelProvider, ReviewMarkerResult } from "../shared/types.js";
+export { buildRelayTargetLines };
+export type { RelayTargetKind };
 
 // The error classes and the URL policy live in the client; re-exported so the
 // relay's importers keep their import site.
@@ -213,7 +217,6 @@ export class ReviewRunForbiddenError extends Error {
  * PR"; an issue triage is the same shape of job — one GitHub number in one
  * repository — so it is a *kind* of target rather than a second service.
  */
-export type RelayTargetKind = "pull_request" | "issue";
 
 interface TaskReviewHandoff {
   /** The ingested run this dispatch will replace. */
@@ -324,54 +327,6 @@ export function reviewIdempotencyKey(
 // is WHO posts the review — a GitHub App bot identity that can give an
 // official verdict — so that is stated as a requirement.
 /**
- * The Target line and, for a pull request with a head commit, the exact
- * commit to review and — on a follow-up round — the range since the previous
- * one. Shared by the relay's message and the Task Master reviewer's.
- */
-export function buildRelayTargetLines(
-  kind: RelayTargetKind,
-  owner: string,
-  repo: string,
-  number: number,
-  range: {
-    /** The head commit to review. */
-    headSha?: string;
-    /** The commit the previous round reviewed up to; set on a follow-up round. */
-    baseSha?: string;
-    /** This dispatch moved to a new session, so earlier rounds are not in its history. */
-    freshSession?: boolean;
-  } = {},
-): string {
-  const target = kind === "issue" ? `issue #${number}` : `pr #${number}`;
-  // Same wording as the shared workflow's build_msg(), so both entry points
-  // instruct the reviewer identically. An issue triage has no commit or range.
-  let commit = "";
-  const { headSha, baseSha, freshSession } = range;
-  if (kind !== "issue" && headSha) {
-    commit =
-      `Review the pull request at commit ${headSha} — that exact commit. If the PR head has moved ` +
-      "since this request, say so in the review instead of reviewing a newer head.\n";
-    if (baseSha) {
-      const history = freshSession
-        ? "This is a NEW session: earlier rounds are NOT in your history. Read the pull request's " +
-          "existing reviews and comments (gh) for what was found before. Do not re-review them, but " +
-          "DO flag anything in the new range that interacts with those findings, and state whether " +
-          "they are addressed."
-        : "Earlier rounds are in the history of this session: do not re-review them, but DO flag " +
-          "anything in the new range that interacts with what was found before, and state whether " +
-          "the previous round findings are addressed.";
-      commit +=
-        `This is a FOLLOW-UP round. The previous round reviewed up to ${baseSha}. Review ONLY what ` +
-        `the PR itself changed since then: the range ${baseSha}..${headSha}, EXCLUDING the commits ` +
-        'already on the base branch (an "Update branch" merge brings those into the range; they ' +
-        `are not part of this PR). The review procedure gives the exact git command. ${history} ` +
-        `If ${baseSha} is not an ancestor of ${headSha} (the PR was rebased), review the whole PR instead.\n`;
-    }
-  }
-  return `Target: ${target} in repo ${owner}/${repo}\n${commit}`;
-}
-
-/**
  * The dispatch message for a relay run (issue #1629). The target line names
  * the kind, so a triage run is never mistaken for a review of a pull request
  * that happens to share the number.
@@ -389,6 +344,7 @@ export function buildRelayMessage(
     baseSha?: string;
     /** This dispatch moved to a new session, so earlier rounds are not in its history. */
     freshSession?: boolean;
+    history?: string;
   } = {},
 ): string {
   // A triage posts a comment, not a review — telling it to "post the review"
@@ -1082,6 +1038,10 @@ export async function requestRelay(
             headSha: target.headSha,
             baseSha,
             freshSession,
+            history:
+              freshSession && baseSha && !target.taskReview && target.kind === "pull_request"
+                ? await loadReviewHistory(app, owner, repo, number, idempotencyKey)
+                : undefined,
             taskReviewInput: target.taskReview?.input,
           });
         } catch (err) {
@@ -1302,6 +1262,7 @@ async function dispatchReview(
     baseSha?: string;
     /** This request already moved to a new session after a refusal. */
     freshSession?: boolean;
+    history?: string;
     taskReviewInput?: string;
   },
 ): Promise<{ runId: string; status: string; replayed: boolean }> {
@@ -1317,7 +1278,12 @@ async function dispatchReview(
           : r.kind === "issue"
             ? BUILTIN_TRIAGE_PROMPT
             : BUILTIN_REVIEW_PROMPT,
-        { headSha: r.headSha, baseSha: r.baseSha, freshSession: r.freshSession },
+        {
+          headSha: r.headSha,
+          baseSha: r.baseSha,
+          freshSession: r.freshSession,
+          history: r.history,
+        },
       );
   await checkHealth(root);
 

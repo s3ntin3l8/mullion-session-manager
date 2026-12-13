@@ -1355,6 +1355,9 @@ export const tasks = sqliteTable(
         "review-post-failed",
         "pr-closed",
         "ci-status-stalled",
+        // The PR has more review comments than could all be read, so the task
+        // is not approved or merged automatically. Merge-tied, like the above.
+        "review-comments-incomplete",
         "ci-unfixable",
         "ci-still-red",
         // #3604 — a required check was CANCELLED on the head (not red), and

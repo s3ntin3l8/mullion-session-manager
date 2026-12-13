@@ -51,6 +51,11 @@ describe("needsHumanText", () => {
     expect(isMergeNeedsHumanReason("ci-status-stalled")).toBe(true);
   });
 
+  it("names unread review comments as a merge-tied reason", () => {
+    expect(needsHumanText("review-comments-incomplete")).toContain("too many review comments");
+    expect(isMergeNeedsHumanReason("review-comments-incomplete")).toBe(true);
+  });
+
   it("reads a missing reason as the round cap — the original, still most common, case", () => {
     expect(needsHumanText(null)).toBe("round cap reached");
     expect(needsHumanText(undefined)).toBe("round cap reached");

@@ -9,7 +9,8 @@ import {
   stopRun,
 } from "./hermes-client.js";
 import type { HermesRun, PostRunResult } from "./hermes-client.js";
-import { buildRelayTargetLines } from "./hermes-review.js";
+import { buildRelayTargetLines } from "./hermes-target-lines.js";
+import { loadReviewHistory } from "./review-history.js";
 import { parseReviewFindings, type ParsedReviewFindings } from "./task-prompt.js";
 
 /**
@@ -55,12 +56,14 @@ export function buildTaskReviewMessage(
   target: TaskReviewTarget,
   prompt: string,
   correction?: string,
+  history?: string,
 ): string {
   const lines = buildRelayTargetLines("pull_request", target.owner, target.repo, target.prNumber, {
     headSha: target.headSha,
     baseSha: target.baseSha,
     // Each round runs in its own session (taskReviewSessionId).
     freshSession: true,
+    history,
   });
   return (
     lines +
@@ -158,11 +161,16 @@ export async function dispatchTaskReview(
   await checkHealth(config.root);
   const idempotencyKey = taskReviewIdempotencyKey(r.target, r);
   const sessionId = taskReviewSessionId(r);
+  const { owner, repo, prNumber, baseSha } = r.target;
+  const history = baseSha
+    ? await loadReviewHistory(app, owner, repo, prNumber, idempotencyKey)
+    : undefined;
   const run = await postRun(config, {
     input: buildTaskReviewMessage(
       r.target,
       r.prompt,
       correctionFromStoredFindings(r.previousFindings) ?? undefined,
+      history,
     ),
     sessionId,
     idempotencyKey,

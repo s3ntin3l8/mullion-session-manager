@@ -15,7 +15,8 @@
 // working unchanged.
 
 import { GitHubApiError, validateGitHubRepoRef } from "./github.js";
-import { githubApiFetch, classifyRateLimit } from "./github-fetch.js";
+import { githubGraphQL } from "./github-graphql.js";
+import { stripBotSuffix } from "./github-review-threads.js";
 import { GitHubWriteScopeError, githubRequest } from "./github-request.js";
 import { fetchAllPages } from "./github-pagination.js";
 
@@ -24,7 +25,14 @@ import { fetchAllPages } from "./github-pagination.js";
 // importing it back from here would make the two modules import each
 // other; re-exporting keeps `github-write.js` the single import site its
 // existing callers already use.
-export { GitHubWriteScopeError, githubRequest };
+export { GitHubWriteScopeError, githubRequest, githubGraphQL };
+export { fetchPullRequestReviewThreads } from "./github-review-threads.js";
+export type {
+  PrReviewState,
+  PrReviewThread,
+  PrReviewThreadComment,
+  PrReviewThreadsResult,
+} from "./github-review-threads.js";
 export { getPullRequestByNumber } from "./github-request.js";
 export {
   RELEASE_PLEASE_BRANCH_PREFIX,
@@ -831,7 +839,7 @@ interface ForcePushedHeadsData {
  * relay's base differ from the shared workflow's for that dispatch (a lost
  * dedup, never a wrong review).
  *
- * Goes through `githubGraphQL()` (this file's shared POST on `githubApiFetch`), so
+ * Goes through `githubGraphQL()` (the shared POST on `githubApiFetch`), so
  * a GraphQL throttle is recorded into the shared rate-limit budget like every
  * other read here. Deliberately NOT the poller's `graphql()` helper
  * (github-pr-reviews.ts): that one arms an app-wide backoff on a 403/429 and
@@ -1207,68 +1215,6 @@ export async function rerunFailedJobs(
 }
 
 /**
- * Minimal GraphQL POST — this repo's first GraphQL call (every other write
- * in this file is REST). Needed because REST's `PATCH /pulls/:number` has
- * no `draft` field: converting a draft PR to ready-for-review is
- * GraphQL-only (`markPullRequestReadyForReview`). Also used by
- * `fetchPullRequestReviewThreads` below (#757) — resolved/unresolved thread
- * state has no REST equivalent either. Deliberately not a general-purpose
- * client library, just a shared low-level POST both callers build their own
- * query/variables against, with the same error-shape posture
- * (`GitHubWriteScopeError` on 403/404, `GitHubApiError` otherwise) as every
- * REST helper in this file so a caller can handle both uniformly.
- */
-export async function githubGraphQL<T>(
-  token: string,
-  query: string,
-  variables: Record<string, unknown>,
-): Promise<T> {
-  const res = await githubApiFetch("/graphql", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ query, variables }),
-  });
-
-  if (!res.ok) {
-    const responseBody = await res.text().catch(() => `(no response body — HTTP ${res.status})`);
-    // #759 — same classify-before-scope-error ordering as githubRequest
-    // above. githubApiFetch already recorded this into the shared budget;
-    // this call site still needs to throw its own typed error rather than
-    // falling into the write-scope branch below.
-    const rateLimit = classifyRateLimit(res);
-    if (rateLimit) throw rateLimit;
-    if (res.status === 403 || res.status === 404) {
-      throw new GitHubWriteScopeError(
-        `GitHub rejected this write (HTTP ${res.status}) — the connected token likely lacks write access. ${responseBody}`.trim(),
-        res.status,
-      );
-    }
-    throw new GitHubApiError(
-      `GitHub GraphQL API error (HTTP ${res.status}): ${responseBody}`,
-      res.status,
-    );
-  }
-
-  // GraphQL's own error-signaling convention: a 200 response can still
-  // carry an `errors` array (e.g. a permission error scoped to one field) —
-  // unlike REST, a non-2xx status isn't the only failure signal.
-  const json = (await res.json()) as { data?: T; errors?: Array<{ message: string }> };
-  if (json.errors && json.errors.length > 0) {
-    throw new GitHubApiError(
-      `GitHub GraphQL error: ${json.errors.map((e) => e.message).join("; ")}`,
-      res.status,
-    );
-  }
-  if (json.data === undefined) {
-    throw new GitHubApiError("GitHub GraphQL response had no data", res.status);
-  }
-  return json.data;
-}
-
-/**
  * Converts a draft PR to ready-for-review — GraphQL-only, see
  * githubGraphQL's own doc comment. Takes the PR's GraphQL node id (from
  * createPullRequest/getPullRequestByNumber's own `nodeId`), not its REST
@@ -1287,193 +1233,6 @@ export async function markPullRequestReadyForReview(
     }`,
     { id: pullRequestNodeId },
   );
-}
-
-/** GitHub's `PullRequestReviewState`. */
-export type PrReviewState =
-  "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED" | "PENDING";
-
-export interface PrReviewThreadComment {
-  /** Null for a deleted/ghost account — GitHub itself allows this. */
-  author: string | null;
-  /** The author's GraphQL `__typename` (`User`, `Bot`, ...). */
-  authorType?: string;
-  /** GitHub's `authorAssociation`. Absent reads as untrusted (task-trust.ts). */
-  authorAssociation?: string;
-  createdAt: string;
-  /** Null on rare malformed data only — a real inline review comment always
-   * has one; not worth a runtime guard for a case the schema doesn't
-   * actually produce. */
-  path: string | null;
-  line: number | null;
-  body: string;
-  /** The comment's permalink on GitHub, when the fetch returned it. */
-  url?: string;
-  /** State of the review this comment was posted as part of (APPROVED,
-   * CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING), or null when GitHub
-   * reports none — a reply in a thread belongs to its own review, so a human
-   * answering under an approval reads COMMENTED, not APPROVED. */
-  reviewState: PrReviewState | null;
-}
-
-export interface PrReviewThread {
-  /** GraphQL node id — the argument `resolveReviewThread` below needs. Not
-   * a REST comment id and not interchangeable with one. */
-  id: string;
-  isResolved: boolean;
-  comments: PrReviewThreadComment[];
-}
-
-export interface PrReviewThreadsResult {
-  /** The login of whichever identity `token` authenticates as, normalized
-   * (see `stripBotSuffix`) to match `author.login` on that same account's
-   * own posted content — a human login for a PAT fallback. NOT the same as
-   * "Mullion's own comments": since #737/#827 a gating review round posts
-   * from a SECOND, distinct identity (the reviewer App), which this token's
-   * own login does not cover. Callers filtering out Mullion's own posts must
-   * check against `resolveMullionReviewLogins` (github-integration.ts), not
-   * this field alone. */
-  viewerLogin: string | null;
-  threads: PrReviewThread[];
-  /** True when either page's `first` bound didn't cover every thread/comment
-   * GitHub actually has — this function has no logger of its own (matching
-   * every other helper in this file), so the caller decides whether/how to
-   * surface it rather than this silently dropping the overflow. */
-  truncated: boolean;
-}
-
-const REVIEW_THREADS_PAGE_SIZE = 100;
-const REVIEW_THREAD_COMMENTS_PAGE_SIZE = 50;
-
-/**
- * GitHub's `viewer { login }` field appends a `[bot]` suffix for a GitHub
- * App installation token's synthetic viewer identity, but the SAME account's
- * `author { login }` on content it actually posts (a review, a comment) does
- * not carry that suffix — confirmed live, 2026-08-27: an installed reviewer
- * App's `viewer.login` read `"mullion-reviewer[bot]"` while that exact App's
- * own posted review's `author.login` on the same PR read `"mullion-reviewer"`.
- * Every comparison in this file (and `resolveMullionReviewLogins`,
- * github-integration.ts) between a viewer-derived login and an
- * author-derived login needs this normalization, or the two never match
- * despite being the same account — which is exactly what let a reviewer
- * App's own unresolved review threads get re-ingested as human feedback and
- * never auto-resolved (D0/D1, #833/#834) even after those fixes landed.
- */
-const BOT_SUFFIX = "[bot]";
-function stripBotSuffix(login: string): string {
-  return login.endsWith(BOT_SUFFIX) ? login.slice(0, -BOT_SUFFIX.length) : login;
-}
-
-/**
- * #757 — resolved-vs-unresolved review thread state, REST has no equivalent
- * for. `first`-bounded on both connections (a task PR is small and
- * short-lived; full cursor pagination would be a lot of machinery for a
- * case this workflow doesn't produce) — logs a warning rather than silently
- * truncating if either count is ever actually hit, so a future PR with more
- * comments than fit here has a signal something was dropped instead of a
- * silently incomplete auto-return.
- */
-export async function fetchPullRequestReviewThreads(
-  token: string,
-  owner: string,
-  repo: string,
-  number: number,
-): Promise<PrReviewThreadsResult> {
-  const data = await githubGraphQL<{
-    viewer: { login: string } | null;
-    repository: {
-      pullRequest: {
-        reviewThreads: {
-          totalCount: number;
-          nodes: Array<{
-            id: string;
-            isResolved: boolean;
-            comments: {
-              totalCount: number;
-              nodes: Array<{
-                author: { login: string; __typename?: string } | null;
-                authorAssociation?: string;
-                createdAt: string;
-                path: string | null;
-                line: number | null;
-                body: string;
-                url: string | null;
-                pullRequestReview: { state: PrReviewState } | null;
-              }>;
-            };
-          }>;
-        } | null;
-      } | null;
-    } | null;
-  }>(
-    token,
-    `query($owner: String!, $repo: String!, $number: Int!, $threadsFirst: Int!, $commentsFirst: Int!) {
-      viewer { login }
-      repository(owner: $owner, name: $repo) {
-        pullRequest(number: $number) {
-          reviewThreads(first: $threadsFirst) {
-            totalCount
-            nodes {
-              id
-              isResolved
-              comments(first: $commentsFirst) {
-                totalCount
-                nodes {
-                  author { login __typename }
-                  authorAssociation
-                  createdAt
-                  path
-                  line
-                  body
-                  url
-                  pullRequestReview { state }
-                }
-              }
-            }
-          }
-        }
-      }
-    }`,
-    {
-      owner,
-      repo,
-      number,
-      threadsFirst: REVIEW_THREADS_PAGE_SIZE,
-      commentsFirst: REVIEW_THREAD_COMMENTS_PAGE_SIZE,
-    },
-  );
-
-  const reviewThreads = data.repository?.pullRequest?.reviewThreads;
-  if (!reviewThreads)
-    return {
-      viewerLogin: data.viewer?.login ? stripBotSuffix(data.viewer.login) : null,
-      threads: [],
-      truncated: false,
-    };
-
-  const truncated =
-    reviewThreads.totalCount > reviewThreads.nodes.length ||
-    reviewThreads.nodes.some((t) => t.comments.totalCount > t.comments.nodes.length);
-
-  return {
-    viewerLogin: data.viewer?.login ? stripBotSuffix(data.viewer.login) : null,
-    threads: reviewThreads.nodes.map((t) => ({
-      id: t.id,
-      isResolved: t.isResolved,
-      comments: t.comments.nodes.map((c) => ({
-        author: c.author?.login ?? null,
-        ...(c.author?.__typename ? { authorType: c.author.__typename } : {}),
-        ...(c.authorAssociation ? { authorAssociation: c.authorAssociation } : {}),
-        createdAt: c.createdAt,
-        path: c.path,
-        line: c.line,
-        body: c.body,
-        ...(c.url ? { url: c.url } : {}),
-        reviewState: c.pullRequestReview?.state ?? null,
-      })),
-    })),
-    truncated,
-  };
 }
 
 /**
@@ -1555,7 +1314,7 @@ export async function replyToReviewThread(
 
 /**
  * The login `token` authenticates as, normalized to match `author.login` on
- * that same account's own posted content (see `stripBotSuffix` above) — a
+ * that same account's own posted content (see `stripBotSuffix`, github-review-threads.ts) — a
  * PAT/OAuth token resolves to the human account it belongs to; a GitHub App
  * installation token's raw `viewer.login` carries a `[bot]` suffix its
  * authored comments/reviews don't. Used to build the set of logins Mullion's
