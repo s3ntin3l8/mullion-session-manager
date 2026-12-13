@@ -94,12 +94,23 @@ fi
 # How long `npm rebuild` may run before it is signalled. Tests shrink it via
 # MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS. Past the budget the process group is
 # SIGTERMed and, if it ignores that, SIGKILLed — so the cap bounds startup
-# even when npm leaves node-gyp running.
-if [ -n "${MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS:-}" ]; then
-  NATIVE_REBUILD_TIMEOUT_SECONDS=$MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS
-else
-  NATIVE_REBUILD_TIMEOUT_SECONDS=300
-fi
+# even when npm leaves node-gyp running. A non-numeric value (or zero) makes
+# the watchdog's `[ -lt ]` fail with "Illegal number", which skips the wait
+# and kills the rebuild immediately; a stray `.env` line must not do that.
+NATIVE_REBUILD_TIMEOUT_SECONDS=300
+case "${MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS:-}" in
+  "") ;;
+  *[!0-9]*)
+    echo "mullion: MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS is not a positive integer; using ${NATIVE_REBUILD_TIMEOUT_SECONDS}s" >&2
+    ;;
+  *)
+    if [ "$MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS" -gt 0 ] 2>/dev/null; then
+      NATIVE_REBUILD_TIMEOUT_SECONDS=$MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS
+    else
+      echo "mullion: MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS is not a positive integer; using ${NATIVE_REBUILD_TIMEOUT_SECONDS}s" >&2
+    fi
+    ;;
+esac
 NATIVE_REBUILD_KILL_GRACE_SECONDS=2
 
 # Package name for one `.node` path relative to its innermost node_modules,
@@ -262,6 +273,25 @@ forget_rebuild_marker() {
   mv "$_rebuild_tmp" "$_rebuild_marker"
 }
 
+# Canonical path, following symlinks. macOS has no `readlink -f`. Used to
+# check that the `node` npm will invoke is `$MULLION_NODE_BIN` even when that
+# binary is named `mullion-node` and the PATH entry is a symlink to it.
+canonical_path() {
+  _cp=$1
+  _cp_n=0
+  while [ -L "$_cp" ]; do
+    _cp_n=$((_cp_n + 1))
+    [ "$_cp_n" -le 16 ] || return 1
+    _cp_target=$(readlink "$_cp") || return 1
+    case "$_cp_target" in
+      /*) _cp=$_cp_target ;;
+      *) _cp=$(dirname "$_cp")/$_cp_target ;;
+    esac
+  done
+  _cp_dir=$(cd "$(dirname "$_cp")" && pwd -P) || return 1
+  printf '%s/%s\n' "$_cp_dir" "$(basename "$_cp")"
+}
+
 # Rebuild the discovered packages once for this release directory and this
 # Node ABI. The marker line is written BEFORE `npm rebuild`, so a rebuild
 # that is killed is not repeated on the next KeepAlive restart. Returns 0
@@ -300,15 +330,49 @@ rebuild_native_modules() {
     return 0
   fi
   printf 'mullion: native modules failed to load for this Node; rebuilding: %s\n' "$*" >&2
-  # npm's shebang is `#!/usr/bin/env node`. The job's PATH can put a different
-  # node first than `$MULLION_NODE_BIN` (install.sh and self-update.sh prepend
-  # the same way). Save and restore so the server does not inherit the prefix.
+  # npm's shebang is `#!/usr/bin/env node`, and node-gyp's scripts are too, so
+  # the node that compiles is whatever `node` is first on PATH — not
+  # `$MULLION_NODE_BIN` unless that file is itself named `node`. The default
+  # install's binary is `Mullion Server.app/Contents/MacOS/mullion-node`
+  # (install.sh); that directory has no `node` and no `npm`, and prepending it
+  # leaves the rebuild on the Homebrew node while the marker recorded the
+  # bundle copy's ABI. A directory containing `node` as a symlink to
+  # `$MULLION_NODE_BIN` is what actually selects it. When `npm` sits beside
+  # that binary (the non-wrapper install), it is linked in too, so an npm
+  # earlier on PATH is not the one that builds. The prefix is removed before
+  # the server starts, and the directory with it.
   _rebuild_saved_path=$PATH
-  PATH="$(dirname "$MULLION_NODE_BIN"):$PATH"
+  _rebuild_node_dir=$(mktemp -d "${TMPDIR:-/tmp}/mullion-node-path.XXXXXX") || {
+    echo "mullion: could not prepare a node for npm; not rebuilding (delete $_rebuild_marker to retry)" >&2
+    return 1
+  }
+  if ! ln -s "$MULLION_NODE_BIN" "$_rebuild_node_dir/node"; then
+    rm -rf "$_rebuild_node_dir"
+    echo "mullion: could not put $MULLION_NODE_BIN on PATH for npm; not rebuilding. Run scripts/macos-app-wrapper.sh build, then delete $_rebuild_marker to retry." >&2
+    return 1
+  fi
+  if [ -x "$(dirname "$MULLION_NODE_BIN")/npm" ]; then
+    ln -s "$(dirname "$MULLION_NODE_BIN")/npm" "$_rebuild_node_dir/npm" || true
+  fi
+  PATH="$_rebuild_node_dir:$PATH"
   export PATH
+  _rebuild_want=$(canonical_path "$MULLION_NODE_BIN") || _rebuild_want=""
+  _rebuild_seen=$(command -v node) || _rebuild_seen=""
+  _rebuild_seen_c=""
+  if [ -n "$_rebuild_seen" ]; then
+    _rebuild_seen_c=$(canonical_path "$_rebuild_seen") || _rebuild_seen_c=""
+  fi
+  if [ -z "$_rebuild_want" ] || [ "$_rebuild_seen_c" != "$_rebuild_want" ]; then
+    PATH=$_rebuild_saved_path
+    export PATH
+    rm -rf "$_rebuild_node_dir"
+    echo "mullion: npm would not run under $MULLION_NODE_BIN; not rebuilding. Run scripts/macos-app-wrapper.sh build, then delete $_rebuild_marker to retry." >&2
+    return 1
+  fi
   run_with_timeout "$NATIVE_REBUILD_TIMEOUT_SECONDS" npm rebuild "$@" || true
   PATH=$_rebuild_saved_path
   export PATH
+  rm -rf "$_rebuild_node_dir"
   return 0
 }
 

@@ -114,8 +114,11 @@ esac
 exit 0
 `,
   );
-  // The npm that belongs next to MULLION_NODE_BIN. PATH is arranged so a
-  // different npm comes first; the rebuild must not pick that one.
+  // The npm that belongs next to a binary named `node`. PATH is arranged so
+  // a different npm comes first; the rebuild links this one in ahead of it.
+  // The wrapper install has no npm beside `mullion-node`; that layout is its
+  // own test. This shim also records `command -v node`, which has to be
+  // `$MULLION_NODE_BIN` and not whatever `node` was already on PATH.
   writeShim(
     bin,
     "npm",
@@ -127,12 +130,25 @@ if [ ! -s "$MULLION_HOME/native-module-rebuild" ]; then
   exit 3
 fi
 printf 'PATH=%s\\n' "$PATH" >> "$NPM_LOG"
+_node=$(command -v node)
+printf 'NODE=%s\\n' "$_node" >> "$NPM_LOG"
+# Captured while the rebuild's directory still exists. "none" means the
+# node on PATH is not a symlink to $MULLION_NODE_BIN.
+printf 'NODE_TARGET=%s\\n' "$(readlink "$_node" 2>/dev/null || echo none)" >> "$NPM_LOG"
+if [ -e "$(dirname "$_node")/npm" ]; then
+  echo NODE_DIR_HAS_NPM >> "$NPM_LOG"
+fi
 printf '%s\\n' "$*" >> "$NPM_LOG"
+if [ -n "\${NPM_SLEEP_PLAIN:-}" ]; then
+  sleep "$NPM_SLEEP_PLAIN"
+  echo slept >> "$NPM_LOG"
+fi
 if [ -n "\${NPM_SLEEP:-}" ]; then
   trap '' TERM
-  # A grandchild that also ignores TERM. Only a process-group SIGKILL stops it.
-  sh -c 'printf "%s\\n" "$$" > "$NPM_CHILD_PID"; trap "" TERM; exec sleep "$NPM_SLEEP"' &
-  sleep "$NPM_SLEEP"
+  # A shell that itself ignores TERM, not an exec'd sleep. The group SIGTERM
+  # leaves this pid alive; only the process-group SIGKILL makes it die.
+  sh -c 'printf "%s\\n" "$$" > "$NPM_CHILD_PID"; trap "" TERM; while :; do sleep 1; done' &
+  while :; do sleep 1; done
 fi
 code=$(cat "$NPM_EXIT" 2>/dev/null || echo 0)
 exit "$code"
@@ -169,6 +185,9 @@ async function runLauncher(
     abi?: string;
     sleepSeconds?: string;
     timeoutSeconds?: string;
+    plainSleepSeconds?: string;
+    nodeBin?: string;
+    path?: string;
   } = {},
 ): Promise<RunResult> {
   const nodeLog = path.join(fixture.bin, "node.log");
@@ -179,12 +198,12 @@ async function runLauncher(
   const { stdout, stderr } = await execFileAsync("sh", [LAUNCHER], {
     cwd: options.cwd ?? fixture.release,
     env: {
-      // `other` is first, and its npm is the wrong one. The rebuild has to
-      // prepend dirname($MULLION_NODE_BIN) or it compiles with that npm.
-      PATH: `${fixture.other}:${fixture.bin}:${process.env.PATH ?? ""}`,
+      // `other` is first, and its npm is the wrong one. When `npm` sits
+      // beside `$MULLION_NODE_BIN`, the rebuild links that npm in front.
+      PATH: options.path ?? `${fixture.other}:${fixture.bin}:${process.env.PATH ?? ""}`,
       HOME: fixture.home,
       MULLION_HOME: fixture.home,
-      MULLION_NODE_BIN: path.join(fixture.bin, "node"),
+      MULLION_NODE_BIN: options.nodeBin ?? path.join(fixture.bin, "node"),
       NODE_LOG: nodeLog,
       NODE_MODE: path.join(fixture.bin, "node.mode"),
       NODE_COUNT: path.join(fixture.bin, "node.count"),
@@ -192,6 +211,7 @@ async function runLauncher(
       NPM_EXIT: path.join(fixture.bin, "npm.exit"),
       NPM_CHILD_PID: childPid,
       ...(options.sleepSeconds ? { NPM_SLEEP: options.sleepSeconds } : {}),
+      ...(options.plainSleepSeconds ? { NPM_SLEEP_PLAIN: options.plainSleepSeconds } : {}),
       ...(options.timeoutSeconds
         ? { MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS: options.timeoutSeconds }
         : {}),
@@ -212,6 +232,11 @@ function preflightLines(nodeLog: string): string[] {
 
 function rebuildCommands(npmLog: string): string[] {
   return npmLog.split("\n").filter((line) => line.startsWith("rebuild "));
+}
+
+function nodeTarget(npmLog: string): string {
+  const line = npmLog.split("\n").find((entry) => entry.startsWith("NODE_TARGET="));
+  return line ? line.slice("NODE_TARGET=".length) : "";
 }
 
 function markerLines(home: string): string[] {
@@ -259,7 +284,15 @@ describeWhereShRuns("scripts/run-with-env.sh native-module preflight", () => {
     expect(npmLog).not.toContain("WRONG");
     expect(npmLog).not.toContain("marker missing");
     const pathLine = npmLog.split("\n").find((line) => line.startsWith("PATH="));
-    expect(pathLine?.slice("PATH=".length).split(":")[0]).toBe(fixture.bin);
+    const first = pathLine?.slice("PATH=".length).split(":")[0];
+    expect(first).toBeTruthy();
+    expect(first).not.toBe(fixture.bin);
+    expect(first).not.toBe(fixture.other);
+    // The directory is removed when npm returns, so the symlink is recorded
+    // from inside npm: it points at the binary the preflight used, and the
+    // npm beside that binary is linked in ahead of the decoy.
+    expect(nodeTarget(npmLog)).toBe(path.join(fixture.bin, "node"));
+    expect(npmLog).toContain("NODE_DIR_HAS_NPM");
     expect(stderr).toContain(
       `mullion: native modules failed to load for this Node; rebuilding: ${REBUILD.slice("rebuild ".length)}`,
     );
@@ -271,6 +304,45 @@ describeWhereShRuns("scripts/run-with-env.sh native-module preflight", () => {
     expect(stderr).not.toContain("mullion: native module rebuild succeeded");
     expect(nodeLog).toContain("EXEC agent=Studio Mac token=a$b`c`d");
     expect(markerLines(fixture.home)).toEqual([`${fs.realpathSync(fixture.release)}\t127`]);
+  });
+
+  it("rebuilds under the app wrapper's mullion-node, whose directory has no node and no npm", async () => {
+    const fixture = makeFixture();
+    const macOs = path.join(fixture.root, "Mullion Server.app", "Contents", "MacOS");
+    fs.mkdirSync(macOs, { recursive: true });
+    const wrapper = path.join(macOs, "mullion-node");
+    fs.copyFileSync(path.join(fixture.bin, "node"), wrapper);
+    fs.chmodSync(wrapper, 0o755);
+    const decoy = path.join(fixture.root, "decoy-node");
+    fs.mkdirSync(decoy, { recursive: true });
+    writeShim(
+      decoy,
+      "node",
+      `#!/bin/sh
+echo WRONG-NODE >> "$NODE_LOG"
+exit 1
+`,
+    );
+    const { stderr, nodeLog, npmLog } = await runLauncher(fixture, {
+      mode: "abi",
+      nodeBin: wrapper,
+      // A wrong `node` is first. The good npm is the one already on PATH,
+      // not a sibling of mullion-node — that directory has neither.
+      path: `${decoy}:${fixture.bin}:${process.env.PATH ?? ""}`,
+    });
+
+    expect(rebuildCommands(npmLog)).toEqual([REBUILD]);
+    expect(npmLog).not.toContain("WRONG");
+    expect(nodeLog).not.toContain("WRONG-NODE");
+    expect(nodeTarget(npmLog)).toBe(wrapper);
+    expect(npmLog).not.toContain("NODE_DIR_HAS_NPM");
+    expect(stderr).toContain("rebuilding:");
+    expect(stderr).not.toContain("npm would not run under");
+    expect(nodeLog).toContain("EXEC agent=Studio Mac token=a$b`c`d");
+    const pathLine = npmLog.split("\n").find((line) => line.startsWith("PATH="));
+    const first = pathLine?.slice("PATH=".length).split(":")[0] ?? "";
+    expect(first).not.toBe(macOs);
+    expect(first).not.toBe(decoy);
   });
 
   it("forgets the marker when the rebuild makes the addons load, so a later regression retries", async () => {
@@ -362,5 +434,29 @@ describeWhereShRuns("scripts/run-with-env.sh native-module preflight", () => {
     });
     expect(rebuildCommands(second.npmLog)).toEqual([REBUILD]);
     expect(second.stderr).toContain("not retrying");
+  });
+
+  it("keeps the default timeout when the override is not a positive integer", async () => {
+    for (const timeoutSeconds of ["nope", "0"]) {
+      const fixture = makeFixture();
+      const started = Date.now();
+      const result = await runLauncher(fixture, {
+        mode: "abi",
+        timeoutSeconds,
+        plainSleepSeconds: "2",
+      });
+      const elapsed = Date.now() - started;
+      // An unvalidated "nope" or "0" makes the watchdog's numeric test fail
+      // and SIGTERM npm at once, so the plain sleep never finishes. The
+      // default is 300s, which lets the 2s sleep complete.
+      expect(result.npmLog).toContain("slept");
+      expect(rebuildCommands(result.npmLog)).toEqual([REBUILD]);
+      expect(result.stderr).toContain(
+        "MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS is not a positive integer",
+      );
+      expect(elapsed).toBeGreaterThan(1_500);
+      expect(elapsed).toBeLessThan(12_000);
+      expect(result.nodeLog).toContain("EXEC agent=Studio Mac token=a$b`c`d");
+    }
   });
 });

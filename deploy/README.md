@@ -876,15 +876,26 @@ gui/$UID <plist>` + `launchctl enable`. The job is booted out first (that is
   Your `.env` stays live-editable: edit it and restart the job.
 - **Native modules.** Before `exec`, `scripts/run-with-env.sh` loads every native
   addon the release ships, the same way the server does (`require` of the
-  package). The list is discovered, not hard-coded: a `.node` file in
-  `<package>/build/Release` or `<package>/prebuilds` (including
-  `@scope/<package>`). `better-sqlite3` and `node-pty` ship N-API prebuilds,
+  package). The list is discovered, not hard-coded: a `.node` file directly in
+  `<package>/build/Release`, or one or two levels under `<package>/prebuilds`
+  (including `@scope/<package>`). A file nested further (node-pty's
+  `prebuilds/win32-x64/conpty/conpty.node`) or kept elsewhere (`lib/*.node`, a
+  `lightningcss.*.node` beside the package) is not rebuilt. `better-sqlite3`
+  and `node-pty` ship N-API prebuilds,
   which stay valid across Node majors — `brew upgrade node` does not by
   itself make them fail to load. A source build left under `build/Release`, a
   binary for another architecture, or a future addon that is not N-API can
   still fail with `ERR_DLOPEN_FAILED`. On that error (or `NODE_MODULE_VERSION`
-  in the message) the launcher runs `npm rebuild` for those packages, with the
-  `npm` next to `$MULLION_NODE_BIN` and a 5 minute timeout. A rebuild that
+  in the message) the launcher runs `npm rebuild` for those packages under
+  `$MULLION_NODE_BIN`, with a 5 minute timeout (a non-numeric or zero timeout
+  is ignored and the 5 minutes apply). The default install's binary is
+  `Mullion Server.app/Contents/MacOS/mullion-node`, and that directory has
+  neither `node` nor `npm`, so the rebuild puts a `node` symlink to
+  `$MULLION_NODE_BIN` first on PATH; `npm` itself stays the one the job
+  already finds, unless one sits beside the binary. If the node `npm` would
+  run is still not `$MULLION_NODE_BIN`, the rebuild is skipped rather than
+  compiling for a different ABI — run `scripts/macos-app-wrapper.sh build`,
+  then delete the marker below to retry. A rebuild that
   does not make the addons load is recorded in
   `<install root>/native-module-rebuild` and not repeated for that release
   directory and Node ABI; delete that file to retry. A rebuild that fixes the
