@@ -2367,7 +2367,11 @@ the task's branch to fix the conflict instead of just backing off:
   back to the agent in the same turn. A task session's plain `git push` is
   refused (its `remote.origin.pushurl` is overridden in its environment).
   The gate holds a push whose branch changes `.github/workflows/` until an
-  operator approves its head. A later head keeps the approval while the
+  operator approves its head. The task panel shows that commit's
+  `.github/workflows/` patch first (`GET /api/tasks/:id/workflow-diff`, strict
+  reads, no external or textconv diff drivers; `/internal/git-workflow-diff` on
+  a remote host, where an agent build without it shows an error and approving
+  still works). A later head keeps the approval while the
   branch's workflow change against base is verifiably the approved one
   (`git-workflow-approval.ts`, strict history reads: no replace refs, grafts,
   commit-graph or shallow history). On a remote host the agent runs that

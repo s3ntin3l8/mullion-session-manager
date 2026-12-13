@@ -707,6 +707,18 @@
   padding-left: 18px;
   overflow-wrap: anywhere;
 }
+/* The session row's diff box, without its indent and with room to read. */
+.task-detail-workflow-change .task-detail-workflow-diff {
+  margin: 0;
+  max-height: 50vh;
+  overflow: auto;
+}
+/* Wrapped, never scrolled sideways: the end of a long command must not sit
+   out of sight on a screen someone approves from. */
+.task-detail-workflow-diff .session-diff-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .task-detail-actions {
   display: flex;
   align-items: center;

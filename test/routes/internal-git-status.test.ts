@@ -532,6 +532,45 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     await app.close();
   });
 
+  it("git-workflow-diff returns the workflow patch at the asked commit", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-wfdiff-root-"));
+    const cwd = path.join(repoRoot, "real-repo");
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-wfdiff-outside-"));
+    fs.mkdirSync(path.join(cwd, ".github", "workflows"), { recursive: true });
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() }).toString().trim();
+    git("init", "-b", "main");
+    git("commit", "--allow-empty", "-m", "initial", "--no-verify");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    fs.writeFileSync(path.join(cwd, ".github", "workflows", "ci.yml"), "name: ci\n");
+    git("add", "-A");
+    git("commit", "-m", "ci", "--no-verify");
+    const head = git("rev-parse", "HEAD");
+
+    const previousRoots = process.env.PROJECTS_ROOTS;
+    process.env.PROJECTS_ROOTS = repoRoot;
+    const app = await buildApp();
+    const get = (qs: string) =>
+      app.inject({
+        method: "GET",
+        url: `/internal/git-workflow-diff${qs}`,
+        headers: agentAuth(app),
+      });
+    const at = (dir: string) => `?cwd=${encodeURIComponent(dir)}&head=`;
+
+    expect((await get(`${at(cwd)}${head}`)).json().patch).toContain("+name: ci");
+    expect((await get(`${at(repoRoot)}${head}`)).json()).toEqual({ patch: null });
+    expect((await get(`${at(cwd)}--all`)).statusCode).toBe(400);
+    expect((await get(`?head=${head}`)).statusCode).toBe(400);
+    expect((await get(`${at(outside)}${head}`)).statusCode).toBe(400);
+
+    process.env.PROJECTS_ROOTS = previousRoots;
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+    await app.close();
+  });
+
   it("git-workflow-covers needs a cwd, and answers false outside a git repo (#3717)", async () => {
     const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-covers-not-a-repo-"));
     const previousRoots = process.env.PROJECTS_ROOTS;

@@ -1,17 +1,26 @@
-// Strict, read-only comparison behind the workflow-change gate's
-// carry-forward (task-workflow-gate.ts's approvalStillCovers). It lives here,
-// not in the gate, because it has to run on whichever host owns the worktree:
-// the primary calls it directly for a local task, and a host agent runs it
-// for its own worktrees behind /internal/git-workflow-covers (#3717).
+// Strict, read-only reads behind the workflow-change gate: the carry-forward
+// comparison (task-workflow-gate.ts's approvalStillCovers) and the patch the
+// operator reads before approving. They live here, not in the gate, because
+// they have to run on whichever host owns the worktree: the primary calls them
+// directly for a local task, and a host agent runs them for its own worktrees
+// behind /internal/git-workflow-covers (#3717) and /internal/git-workflow-diff.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { getDefaultBaseRef } from "./git-diff.js";
+import { fetchOriginForGate, getDefaultBaseRef } from "./git-diff.js";
 import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
+import { runGit } from "./git-run.js";
 
 const execFileAsync = promisify(execFile);
 
 const WORKFLOW_DIR = ".github/workflows";
 const STRICT_GIT_TIMEOUT_MS = 10_000;
+const WORKFLOW_DIFF_MAX_BYTES = 1024 * 1024;
+
+export interface WorkflowDiff {
+  patch: string;
+  /** The patch passed the size cap: the rest is not in `patch`. */
+  truncated: boolean;
+}
 
 /** A read-only git call, or null on any failure. Replace refs, grafts and the
  * commit-graph file are switched off: each lets a local `.git` change which
@@ -98,4 +107,54 @@ export async function workflowChangeStillMatches(
     workflowTreeAt(cwd, headBase),
   ]);
   return approvedBaseTree !== null && approvedBaseTree === headBaseTree;
+}
+
+/**
+ * The branch's `.github/workflows` patch against the default base at `headSha`
+ * (the commit an approval is bound to, never whatever HEAD is by now). `""`
+ * when that commit differs from its merge-base in no workflow file; null when
+ * it could not be read. Fetches first, like the gate, so a stale or locally
+ * moved tracking ref does not decide what the operator sees.
+ *
+ * The worktree belongs to the agent whose change is being reviewed, so nothing
+ * in its `.git` or `.gitattributes` may run a program or hide content: no
+ * external or textconv drivers, and every file is shown as text.
+ */
+export async function workflowDiffAt(cwd: string, headSha: string): Promise<WorkflowDiff | null> {
+  await fetchOriginForGate(cwd);
+  const base = getDefaultBaseRef(cwd, { fresh: true });
+  if (base === null) return null;
+  const out = await runGit({
+    cwd,
+    args: [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--text",
+      "--no-color",
+      "--no-renames",
+      "--no-relative",
+      // Cancels a configured diff.orderFile, which would let the worktree pick
+      // the file that falls past the size cap.
+      "-O/dev/null",
+      "--unified=3",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      `${base}...${headSha}`,
+      "--",
+      WORKFLOW_DIR,
+    ],
+    globalArgs: GIT_STRICT_HISTORY,
+    extraEnv: GIT_STRICT_HISTORY_ENV,
+    capture: "stdout",
+    timeoutMs: STRICT_GIT_TIMEOUT_MS,
+    maxStdoutBytes: WORKFLOW_DIFF_MAX_BYTES,
+  });
+  // Cut at the last whole line: half a line can read as a different command.
+  if (out.overflowed) {
+    return { patch: out.stdout.slice(0, out.stdout.lastIndexOf("\n") + 1), truncated: true };
+  }
+  return out.code === 0 && !out.timedOut && !out.spawnError
+    ? { patch: out.stdout, truncated: false }
+    : null;
 }

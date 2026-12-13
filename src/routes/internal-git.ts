@@ -12,7 +12,7 @@ import {
   getUpstreamWorkflowFiles,
   branchExistsOnOrigin,
 } from "../services/git-diff.js";
-import { workflowChangeStillMatches } from "../services/git-workflow-approval.js";
+import { workflowChangeStillMatches, workflowDiffAt } from "../services/git-workflow-approval.js";
 import {
   getCommitDetail,
   getCommitFileDiff,
@@ -242,6 +242,22 @@ export function registerGitRoutes(app: FastifyInstance): void {
       if (resolvedCwd === null) return;
       if (!isGitRepo(resolvedCwd)) return { covers: false };
       return { covers: await workflowChangeStillMatches(resolvedCwd, approved, head) };
+    },
+  );
+
+  // The `.github/workflows` patch of a held commit, for the operator to read
+  // before approving (git-workflow-approval.ts's workflowDiffAt).
+  app.get<{ Querystring: { cwd?: string; head?: string } }>(
+    "/internal/git-workflow-diff",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, head } = request.query;
+      if (!cwd) return reply.badRequest("cwd query param is required");
+      if (!head || !isValidSha(head)) return reply.badRequest("head must be a commit SHA");
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      if (!isGitRepo(resolvedCwd)) return { patch: null };
+      return (await workflowDiffAt(resolvedCwd, head)) ?? { patch: null };
     },
   );
 
