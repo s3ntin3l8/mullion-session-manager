@@ -471,7 +471,7 @@ async function attemptReturnPrCommentsToWorker(
   // would be skipped for good. The approve gate below holds the task too, so
   // an earlier hold (a parked conflict) keeps its place on the card here.
   if (result.truncated) {
-    if (task.mergeError === null) holdForUnreadComments(app, task.id);
+    if (task.mergeError === null) holdForUnreadComments(app, task);
     return false;
   }
 

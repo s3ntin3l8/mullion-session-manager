@@ -92,12 +92,38 @@ describe("incomplete review comments", () => {
     await reconcileTasks(app);
 
     expect(m.mockMergePullRequest).not.toHaveBeenCalled();
+    // Still armed, so the reason is not replaced by the check hold next sweep.
+    expect(await getTask(app, taskId)).toMatchObject({
+      needsHumanReason: REASON,
+      mergeOverrideHeadSha: mockPr({}).headSha,
+    });
+    await app.close();
+  });
+
+  it("says why when the read fails under an armed override", async () => {
+    const app = await openApp();
+    const { taskId } = await createDoneTaskWithPendingMerge(app);
+    await setTask(app, taskId, { mergeOverrideHeadSha: mockPr({}).headSha });
+    arrange(false);
+    m.mockFetchPullRequestReviewThreads.mockRejectedValue(new Error("boom"));
+
+    await reconcileTasks(app);
+
+    expect(await getTask(app, taskId)).toMatchObject({
+      mergeError: expect.stringContaining("Couldn't read"),
+      mergeOverrideHeadSha: mockPr({}).headSha,
+    });
     await app.close();
   });
 
   it("keeps an existing hold on the card when the comments are read too early", async () => {
     const app = await openApp();
-    const { taskId } = await createAutoApproveCandidate(app, { lastReviewVerdict: null });
+    const { taskId } = await createAutoApproveCandidate(app, {
+      lastReviewVerdict: null,
+      // Without these the PR-comment pass returns before it reads anything.
+      worktreePath: "/tmp",
+      agentCommand: "claude",
+    });
     await setTask(app, taskId, { mergeError: "parked", needsHumanReason: "rebase-exhausted" });
     arrange(true);
 

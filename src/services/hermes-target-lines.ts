@@ -27,8 +27,8 @@ export function buildRelayTargetLines(
   } = {},
 ): string {
   const target = kind === "issue" ? `issue #${number}` : `pr #${number}`;
-  // Same wording as the shared workflow's build_msg(), so both entry points
-  // instruct the reviewer identically. An issue triage has no commit or range.
+  // Meant to read like the shared workflow's build_msg() (s3ntin3l8/.github),
+  // which lives outside this repo. An issue triage has no commit or range.
   let commit = "";
   const { headSha, baseSha, freshSession, history: earlier = HISTORY_UNAVAILABLE } = range;
   if (kind !== "issue" && headSha) {

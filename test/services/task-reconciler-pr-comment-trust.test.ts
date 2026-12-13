@@ -68,6 +68,7 @@ async function tick(
   threads: ReturnType<typeof comment>[],
   task: Record<string, unknown> = {},
   reviewerBotLogin?: string,
+  truncated = false,
 ) {
   m.mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
   m.mockResolveGitHubToken.mockResolvedValue("tok");
@@ -76,7 +77,7 @@ async function tick(
   m.mockResolveMullionReviewLogins.mockResolvedValue(new Set(["mullion-bot"]));
   m.mockFetchPullRequestReviewThreads.mockResolvedValue({
     viewerLogin: "mullion-bot",
-    truncated: false,
+    truncated,
     threads,
   });
   const app = await openApp();
@@ -120,6 +121,13 @@ describe("PR review comment trust", () => {
       expect(row.lastAutoReturnReason).toBeNull();
     },
   );
+
+  it("starts no round and keeps the cursor when not every comment was read", async () => {
+    const { row, returned } = await tick([comment(maintainer, TRUSTED_TEXT)], {}, undefined, true);
+    expect(returned).toBe(false);
+    expect(row.lastPrReviewCommentAt).toBeNull();
+    expect(row.needsHumanReason).toBe("review-comments-incomplete");
+  });
 
   it("treats a comment with no association as unverified", async () => {
     const { returned } = await tick([comment(["someone", "User", undefined], UNTRUSTED_TEXT)]);

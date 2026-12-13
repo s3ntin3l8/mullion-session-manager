@@ -1414,7 +1414,8 @@ Review threads and their comments are read page by page, up to 40 requests per
 pull request. If that is not enough, the task is **not auto-approved or
 auto-merged** and its card says so: check the comments on the pull request and
 merge it there ("Merge anyway" does not skip this). A read that fails holds the
-task until a later attempt succeeds. The PR view's
+task until a later attempt succeeds. While more comments exist than can be
+read, new ones are not sent back to the worker either. The PR view's
 hand-off prompt reads a bounded newest window and says when it is incomplete.
 
 A reviewer that starts a new session on a follow-up round gets the earlier

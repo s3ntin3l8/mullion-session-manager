@@ -13,11 +13,26 @@ import { clearMergeNeedsHumanReason, recordMergeError } from "./task-merge-human
 const INCOMPLETE = "review-comments-incomplete";
 const READ_FAILED = "Couldn't read the PR's review comments — retrying";
 
+type Task = typeof tasks.$inferSelect;
+
+/** `recordMergeError`, keeping an armed "Merge anyway": it disarms one, and
+ * the unreadable comments say nothing about the checks the human waved past.
+ * Without this the next sweep would put the check hold back over this reason. */
+function hold(app: FastifyInstance, task: Task, message: string, reason?: typeof INCOMPLETE) {
+  recordMergeError(app, task.id, message, reason);
+  if (task.mergeOverrideHeadSha === null) return;
+  app.db
+    .update(tasks)
+    .set({ mergeOverrideHeadSha: task.mergeOverrideHeadSha })
+    .where(eq(tasks.id, task.id))
+    .run();
+}
+
 /** Puts the reason on the task card. */
-export function holdForUnreadComments(app: FastifyInstance, taskId: number): void {
-  recordMergeError(
+export function holdForUnreadComments(app: FastifyInstance, task: Task): void {
+  hold(
     app,
-    taskId,
+    task,
     "Too many review comments to read them all — not approving or merging automatically",
     INCOMPLETE,
   );
@@ -30,7 +45,7 @@ export function holdForUnreadComments(app: FastifyInstance, taskId: number): voi
  */
 export async function allReviewCommentsRead(
   app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
+  task: Task,
   project: typeof projects.$inferSelect,
 ): Promise<boolean> {
   if (task.prNumber === null) return true;
@@ -46,16 +61,13 @@ export async function allReviewCommentsRead(
       task.prNumber,
     );
     if (truncated) {
-      holdForUnreadComments(app, task.id);
+      holdForUnreadComments(app, task);
       return false;
     }
   } catch (err) {
     app.log.warn({ err, taskId: task.id }, "task reconcile: could not read PR review comments");
-    // A known "too many to read" stays the better explanation. Recording an
-    // error would also disarm a "Merge anyway", which a later read can honour.
-    if (task.needsHumanReason !== INCOMPLETE && task.mergeOverrideHeadSha === null) {
-      recordMergeError(app, task.id, READ_FAILED);
-    }
+    // A known "too many to read" stays the better explanation.
+    if (task.needsHumanReason !== INCOMPLETE) hold(app, task, READ_FAILED);
     return false;
   }
   app.db

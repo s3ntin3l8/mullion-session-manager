@@ -1364,7 +1364,9 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   (#2904), is set when a non-Actions status stayed pending past
   `COVERAGE_STATUS_STALL_MS` on a green head and the coverage re-uploads ran
   out of budget — see "A stuck non-Actions status gets its coverage re-uploaded"
-  above. Unlike the review-loop reasons they are set together with `mergeError`,
+  above. A fourth, `review-comments-incomplete`, is set when not all of the
+  PR's review comments could be read (`task-review-comments-gate.ts`). Unlike the
+  review-loop reasons they are set together with `mergeError`,
   on `reviewing` and `done` tasks alike, and do not touch
   `autoReturnCapAnnouncedAt`; never over an existing review-loop reason.
   `recordMergeError` clears them whenever it records a different error, and
