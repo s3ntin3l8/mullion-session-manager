@@ -101,9 +101,10 @@ your scene's shots under `docs/audit/assets/<that AUDIT value>/`.
 
 - Run `make visual-check ROUTES=<scenes>` with the scenes the issue's
   **Visual expectations** names (plus the ones sharing a component you
-  changed), never a full run. `REPEAT=2` only when you changed the demo, a
-  scene or `visual/hooks.mjs`. Don't rerun after a rebase that didn't touch
-  your screens.
+  changed), never a full run. `none` is not a scene name: then run only the
+  scenes sharing a component you changed, and skip the run if there are none.
+  `REPEAT=2` only when you changed the demo, a scene or `visual/hooks.mjs`.
+  Don't rerun after a rebase that didn't touch your screens.
 - Open the head and diff PNG of every changed shot and hold them against the
   expectations: a scene that changed but wasn't expected is a regression
   until you can say why it's right (fix it, or a `Decision:` line with the

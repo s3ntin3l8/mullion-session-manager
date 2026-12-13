@@ -176,10 +176,10 @@ list as a marker on its own line outside any code fence:
 The watcher card shows the backlog, dropped events and restart count; every other scene stays identical.
 ```
 
-The shared visual check reads that marker from the PR body or the issue the PR
-closes and splits its PR comment into changed as expected, changed but not
-expected, and expected but unchanged; the worker checks its renders against the
-same list. Where the repo has turned on the check's narrow PR mode, the marker
+The shared visual check reads that marker from the PR body, and only when the
+body has none from the issue the PR closes. It splits its PR comment into
+changed as expected, changed but not expected, and expected but unchanged; the
+worker checks its renders against the same list. Where the repo has turned on the check's narrow PR mode, the marker
 also decides what a PR renders: the listed scenes plus the repo's smoke set.
 With no marker every scene renders (slow but safe); `none` renders only the
 smoke set.
@@ -187,8 +187,9 @@ smoke set.
 - **Check the names before filing.** Each one is a scene `name` from
   `visual/scenes.json` on the default branch, for example
   `gh api repos/{owner}/{repo}/contents/visual/scenes.json -H 'Accept: application/vnd.github.raw' | jq -r '.scenes[].name'`.
-  A scene the issue asks to add goes in the list under its new name. An unknown
-  name makes the check fall back to rendering every scene.
+  A scene the issue asks to add goes in the list under its new name. With narrow
+  mode on, an unknown name makes the check fall back to rendering every scene;
+  without it, the PR comment reports it as expected but not rendered.
 - **When in doubt, list the scene.** A changed scene that was left out isn't
   rendered on the PR and only shows up as drift on the default branch after the
   merge.
