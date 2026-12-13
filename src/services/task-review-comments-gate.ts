@@ -33,7 +33,7 @@ export function holdForUnreadComments(app: FastifyInstance, task: Task): void {
   hold(
     app,
     task,
-    "Too many review comments to read them all — not approving or merging automatically",
+    "Too many review comments to read them all — not approving, merging or returning them to the worker automatically",
     INCOMPLETE,
   );
 }

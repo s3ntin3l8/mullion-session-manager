@@ -127,7 +127,7 @@ export function needsHumanText(
     case "ci-status-stalled":
       return "a CI status stayed pending after green CI — a Codecov-side stall; re-run the coverage upload";
     case "review-comments-incomplete":
-      return "too many review comments to read them all, so not approved or merged automatically — check them on the PR and merge it there";
+      return "too many review comments to read them all, so not approved, merged or returned to the worker automatically — check them on the PR and merge it there";
     // #3234 — the provider quota resets beyond the park limit, so the worker
     // was stopped rather than held for days; the card adds the reset time.
     case "rate-limited":
