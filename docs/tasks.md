@@ -1408,7 +1408,18 @@ user account only the bare one. An organization member whose membership is
 private can read as unverified to a GitHub App; add their login the same way.
 
 Adding a login does not replay comments older than one a task has already
-been sent. Unlike issue comments, review threads are read as one bounded page.
+been sent.
+
+Review threads and their comments are read page by page, up to 40 requests per
+pull request. If that is not enough, the task is **not auto-approved or
+auto-merged** and its card says so: check the comments on the pull request and
+merge it there (or use "Merge anyway" where it is offered). A read that fails
+holds the task the same way until a later attempt succeeds. The PR view's
+hand-off prompt reads a bounded newest window and says when it is incomplete.
+
+A reviewer that starts a new session on a follow-up round gets the earlier
+reviews and comments in its prompt, filtered by the same rule and bounded in
+size, and is told not to fetch comments itself.
 
 No separate control for dependency-aware claiming (`#667`) — a
 zero-dependency issue costs nothing extra to begin with, so there's

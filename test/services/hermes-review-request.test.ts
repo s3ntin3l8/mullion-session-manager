@@ -263,6 +263,9 @@ describe("hermes review relay", () => {
       expect(inputs[0]).toContain("Earlier rounds are in the history of this session");
       expect(inputs[1]).toContain("the range base123..abc1234");
       expect(inputs[1]).toContain("This is a NEW session");
+      expect(inputs[0]).not.toContain("could not be read");
+      // No GitHub account is connected here, so the history says it is missing.
+      expect(inputs[1]).toContain("could not be read");
     });
 
     it("gives up when every session is refused by the stuck session", async () => {

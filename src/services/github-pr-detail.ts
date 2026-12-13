@@ -112,6 +112,9 @@ export interface PrDetail {
   /** The same server-computed status the PR list carries (epic #1965, A2). */
   reviewSummary: ReviewSummary;
   reviews: PrDetailReview[];
+  /** True when `reviews`, `threads` or a thread's comments hold only part of
+   * what the PR has (the query's page bounds). */
+  feedbackIncomplete?: boolean;
   threads: PrDetailThread[];
   comments: PrDetailComment[];
   /** The head commit's rollup state, which includes checks that are not Actions runs. */
@@ -186,6 +189,7 @@ interface GqlPr {
   latestReviews: { nodes: Array<GqlLatestReviewNode | null> | null } | null;
   latestOpinionatedReviews: { nodes: Array<GqlLatestReviewNode | null> | null } | null;
   reviews: {
+    totalCount?: number;
     nodes: Array<{
       author: GqlAuthor | null;
       authorAssociation?: string;
@@ -205,6 +209,7 @@ interface GqlPr {
       path: string | null;
       line: number | null;
       comments: {
+        totalCount?: number;
         nodes: Array<{
           author: GqlAuthor | null;
           authorAssociation?: string;
@@ -237,8 +242,8 @@ const QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
       reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
       ${OPINIONATED_REVIEWS_SELECTION}
       ${latestReviewsSelection()}
-      reviews(last: 50) { nodes { author { login __typename } authorAssociation state bodyHTML submittedAt comments { totalCount } } }
-      reviewThreads(last: 50) { totalCount nodes { id isResolved isOutdated path line comments(first: 30) { nodes { author { login __typename } authorAssociation bodyHTML createdAt } } } }
+      reviews(last: 50) { totalCount nodes { author { login __typename } authorAssociation state bodyHTML submittedAt comments { totalCount } } }
+      reviewThreads(last: 50) { totalCount nodes { id isResolved isOutdated path line comments(first: 30) { totalCount nodes { author { login __typename } authorAssociation bodyHTML createdAt } } } }
       comments(last: 50) { nodes { author { login } bodyHTML createdAt } }
     }
   }
@@ -447,6 +452,10 @@ export async function getPrDetail(
   const threads = (pr.reviewThreads?.nodes ?? []).filter(present);
   const threadsShownInFull =
     threads.length > 0 && (pr.reviewThreads?.totalCount ?? threads.length) <= threads.length;
+  const feedbackIncomplete =
+    [pr.reviews, pr.reviewThreads, ...threads.map((t) => t.comments)].some(
+      (c) => (c?.totalCount ?? 0) > (c?.nodes?.length ?? 0),
+    );
   const latestReviews = pr.latestReviews?.nodes ?? [];
   const opinionated = pr.latestOpinionatedReviews?.nodes ?? [];
 
@@ -509,6 +518,7 @@ export async function getPrDetail(
         bodyHtml: r.bodyHTML,
         createdAt: r.submittedAt ?? pr.createdAt,
       })),
+    feedbackIncomplete,
     threads: threads.map((t) => ({
       id: t.id,
       isResolved: t.isResolved,

@@ -291,3 +291,14 @@ describe("buildHandoffPrompt — unverified authors", () => {
     expect(text).not.toContain("UNTRUSTED");
   });
 });
+
+describe("buildHandoffPrompt with a partial list", () => {
+  it.each([{ feedbackIncomplete: true }, { partial: true }])(
+    "says the list is incomplete (%o) and never that nothing is outstanding",
+    (flag) => {
+      const text = buildHandoffPrompt({ ...pr, threads: [], reviews: [], ...flag }, [], none);
+      expect(text).toContain("this list is INCOMPLETE");
+      expect(text).not.toContain("nothing outstanding");
+    },
+  );
+});

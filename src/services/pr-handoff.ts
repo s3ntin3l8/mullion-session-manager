@@ -62,6 +62,8 @@ export function buildHandoffPrompt(
     | "mergeable"
     | "threads"
     | "reviews"
+    | "feedbackIncomplete"
+    | "partial"
   >,
   failingChecks: string[],
   trustedLogins: ReadonlySet<string>,
@@ -149,8 +151,16 @@ export function buildHandoffPrompt(
       "",
     );
   }
+  // `partial` is the answer GitHub gave without any reviews or threads.
+  const incomplete = pr.feedbackIncomplete === true || pr.partial === true;
+  if (incomplete) {
+    lines.push(
+      "[Mullion: this list is INCOMPLETE. Not all of the PR's reviews and threads could be read, so tell the user to check the PR for the rest.]",
+      "",
+    );
+  }
   const nothing = open.length === 0 && changes.length === 0 && failingChecks.length === 0;
-  if (nothing && !conflicting && omitted === 0) {
+  if (nothing && !conflicting && omitted === 0 && !incomplete) {
     lines.push("There is nothing outstanding — check the PR for anything left to do.", "");
   }
   lines.push(

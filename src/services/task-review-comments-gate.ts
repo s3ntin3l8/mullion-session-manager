@@ -1,0 +1,62 @@
+// Holds auto-approve and auto-merge on a task whose pull request's review
+// comments were not all read: a comment that was never read cannot count as
+// "nothing to address".
+
+import { and, eq } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import { tasks, type projects } from "../db/schema.js";
+import { resolveGitHubToken } from "./github-integration.js";
+import { fetchPullRequestReviewThreads } from "./github-write.js";
+import { resolveRepoRef } from "./host-git.js";
+import { recordMergeError } from "./task-merge-human.js";
+
+const INCOMPLETE = "review-comments-incomplete";
+
+/** Puts the reason on the task card. */
+export function holdForUnreadComments(app: FastifyInstance, taskId: number): void {
+  recordMergeError(
+    app,
+    taskId,
+    "Too many review comments to read them all — not approving or merging automatically",
+    INCOMPLETE,
+  );
+}
+
+/**
+ * True when every review thread and comment on the task's PR could be read.
+ * Otherwise records why on the task and returns false. A task with no PR has
+ * nothing to read.
+ */
+export async function allReviewCommentsRead(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+): Promise<boolean> {
+  if (task.prNumber === null) return true;
+  try {
+    const repoRef = await resolveRepoRef(app, project);
+    const token = repoRef && (await resolveGitHubToken(app, repoRef, "write"));
+    // Without a repo or token neither an approve nor a merge can go through.
+    if (!repoRef || !token) return false;
+    const { truncated } = await fetchPullRequestReviewThreads(
+      token,
+      repoRef.owner,
+      repoRef.repo,
+      task.prNumber,
+    );
+    if (truncated) {
+      holdForUnreadComments(app, task.id);
+      return false;
+    }
+  } catch (err) {
+    app.log.warn({ err, taskId: task.id }, "task reconcile: could not read PR review comments");
+    recordMergeError(app, task.id, "Couldn't read the PR's review comments — retrying");
+    return false;
+  }
+  app.db
+    .update(tasks)
+    .set({ mergeError: null, needsHumanReason: null })
+    .where(and(eq(tasks.id, task.id), eq(tasks.needsHumanReason, INCOMPLETE)))
+    .run();
+  return true;
+}

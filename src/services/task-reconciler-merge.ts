@@ -26,6 +26,7 @@ import {
   updatePullRequestBranch,
   deleteRemoteBranch,
 } from "./github-write.js";
+import { allReviewCommentsRead } from "./task-review-comments-gate.js";
 import { isRedCheckConclusion, GitHubApiError } from "./github.js";
 import { isGitHubRateLimited } from "./github-fetch.js";
 import { flagClosedUnmergedDoneTask } from "./task-pr-closed.js";
@@ -227,6 +228,9 @@ async function attemptMerge(
         return;
       }
       case "clean": {
+        // "Merge anyway" on this head is a human's own decision.
+        const overridden = task.mergeOverrideHeadSha === pr.headSha;
+        if (!overridden && !(await allReviewCommentsRead(app, task, project))) return;
         await mergePullRequest(token, repoRef.owner, repoRef.repo, task.prNumber, {
           sha: pr.headSha,
           commitTitle: pr.title,

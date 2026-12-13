@@ -1,0 +1,211 @@
+// A pull request's earlier reviews and comments, read by Mullion and inlined in
+// the prompt of a reviewer that starts in a new session. Only text from trusted
+// authors (task-trust.ts) is passed on, and the reviewer is told not to fetch
+// comments itself.
+
+import type { FastifyInstance } from "fastify";
+import { resolveGitHubToken } from "./github-integration.js";
+import { githubGraphQL } from "./github-graphql.js";
+import { fetchPullRequestReviewThreads } from "./github-review-threads.js";
+import { getStoredSettings } from "./settings.js";
+import { resolveTrustedPrLogins } from "./task-trust.js";
+import { isTrustedPrAuthor, type PrAuthor } from "./trusted-author.js";
+
+/** Characters of one entry's text, and of all entries together. */
+export const MAX_HISTORY_ENTRY_CHARS = 2_000;
+export const MAX_HISTORY_CHARS = 20_000;
+/** Pages of 100 read for reviews and for conversation comments, each. */
+const MAX_PAGES = 10;
+const MAX_CACHED = 100;
+
+/** Said when nothing could be read. */
+export const HISTORY_UNAVAILABLE =
+  "[Mullion: the earlier reviews and comments could not be read. Do not fetch them yourself. " +
+  "Review the range without them, and say in your review that earlier findings were not checked.]";
+
+interface Entry {
+  at: string;
+  text: string;
+}
+
+interface Node extends PrAuthorNode {
+  body: string;
+  createdAt: string;
+  state?: string;
+}
+
+interface PrAuthorNode {
+  author: { login: string; __typename?: string } | null;
+  authorAssociation?: string;
+}
+
+interface Connection {
+  pageInfo?: { hasPreviousPage: boolean; startCursor: string | null };
+  nodes: Node[];
+}
+
+const toAuthor = (n: PrAuthorNode): PrAuthor => ({
+  author: n.author?.login ?? null,
+  authorType: n.author?.__typename,
+  authorAssociation: n.authorAssociation,
+});
+
+/** Newest page first, so a cap drops the oldest. */
+async function readConnection(
+  token: string,
+  owner: string,
+  repo: string,
+  number: number,
+  field: "reviews" | "comments",
+): Promise<{ nodes: Node[]; complete: boolean }> {
+  const state = field === "reviews" ? "state" : "";
+  const query = `query($owner: String!, $repo: String!, $number: Int!, $before: String) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $number) {
+        ${field}(last: 100, before: $before) {
+          pageInfo { hasPreviousPage startCursor }
+          nodes { author { login __typename } authorAssociation body createdAt ${state} }
+        }
+      }
+    }
+  }`;
+  const nodes: Node[] = [];
+  let before: string | null = null;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const data: { repository: { pullRequest: Record<string, Connection> | null } | null } =
+      await githubGraphQL(token, query, { owner, repo, number, before });
+    const connection: Connection | undefined = data.repository?.pullRequest?.[field];
+    if (!connection) throw new Error(`no ${field} in GitHub's answer`);
+    nodes.push(...connection.nodes);
+    if (!connection.pageInfo?.hasPreviousPage) return { nodes, complete: true };
+    before = connection.pageInfo.startCursor;
+  }
+  return { nodes, complete: false };
+}
+
+function clip(body: string): string {
+  const text = body.trim();
+  const cut =
+    text.length > MAX_HISTORY_ENTRY_CHARS ? `${text.slice(0, MAX_HISTORY_ENTRY_CHARS)}…` : text;
+  return cut.replace(/\n/g, "\n  ");
+}
+
+async function read(
+  app: FastifyInstance,
+  owner: string,
+  repo: string,
+  number: number,
+): Promise<{ text: string; complete: boolean }> {
+  const token = await resolveGitHubToken(app, { owner, repo }, "write");
+  if (!token) return { text: HISTORY_UNAVAILABLE, complete: false };
+  const reviews = await readConnection(token, owner, repo, number, "reviews");
+  const comments = await readConnection(token, owner, repo, number, "comments");
+  const threads = await fetchPullRequestReviewThreads(token, owner, repo, number);
+  const trustedLogins = await resolveTrustedPrLogins(app);
+
+  let omitted = 0;
+  let omittedBots = 0;
+  const trusted = (author: PrAuthor): boolean => {
+    if (isTrustedPrAuthor(author, trustedLogins)) return true;
+    omitted++;
+    if (author.authorType === "Bot") omittedBots++;
+    return false;
+  };
+  const entries: Entry[] = [];
+  for (const r of reviews.nodes) {
+    if (r.state === "PENDING" || !r.body.trim() || !trusted(toAuthor(r))) continue;
+    const who = r.author?.login ?? "unknown";
+    entries.push({ at: r.createdAt, text: `Review (${r.state}) by ${who}:\n  ${clip(r.body)}` });
+  }
+  for (const c of comments.nodes) {
+    if (!trusted(toAuthor(c))) continue;
+    const who = c.author?.login ?? "unknown";
+    entries.push({ at: c.createdAt, text: `Comment by ${who}:\n  ${clip(c.body)}` });
+  }
+  for (const thread of threads.threads) {
+    const heard = thread.comments.filter((c) => trusted(c));
+    if (heard.length === 0) continue;
+    const { path, line } = heard[0];
+    const where = path ? `${path}${line ? `:${line}` : ""}` : "(general)";
+    const state = thread.isResolved ? "resolved" : "unresolved";
+    const replies = heard.map((c) => `${c.author ?? "unknown"}: ${clip(c.body)}`).join("\n  ");
+    entries.push({
+      at: heard[heard.length - 1].createdAt,
+      text: `Review thread on ${where} (${state}):\n  ${replies}`,
+    });
+  }
+
+  // Keep the newest entries that fit, then show them oldest first.
+  entries.sort((a, b) => b.at.localeCompare(a.at));
+  const kept: Entry[] = [];
+  let size = 0;
+  for (const entry of entries) {
+    const text = entry.text.slice(0, MAX_HISTORY_CHARS);
+    if (size + text.length > MAX_HISTORY_CHARS) break;
+    size += text.length;
+    kept.push({ at: entry.at, text });
+  }
+  kept.reverse();
+
+  const complete = reviews.complete && comments.complete && !threads.truncated;
+  const notes: string[] = [];
+  if (!complete) {
+    notes.push(
+      "this history is INCOMPLETE, the pull request has more than could be read; say so in your review",
+    );
+  }
+  if (entries.length > kept.length) {
+    notes.push(`${entries.length - kept.length} older entries left out to keep this short`);
+  }
+  if (omitted > 0) notes.push(`${omitted} from unverified authors omitted`);
+  if (omittedBots > 0 && getStoredSettings(app.db).reviewRelay.reviewerBotLogin === "") {
+    notes.push(
+      "no review bot login is configured, so earlier bot reviews may be among those omitted",
+    );
+  }
+  const body = kept.length
+    ? kept.map((e) => e.text).join("\n\n")
+    : "No earlier reviews or comments from trusted authors were found.";
+  const footer = notes.length ? `\n[Mullion: ${notes.join("; ")}.]` : "";
+  return {
+    text: `--- Earlier reviews and comments ---\n${body}${footer}\n--- End of history ---`,
+    complete,
+  };
+}
+
+// Hermes compares a request's body with the one first sent under the same
+// idempotency key, so a repeat must carry the same history.
+const sent = new Map<string, string>();
+
+export function resetReviewHistoryCache(): void {
+  sent.clear();
+}
+
+/**
+ * The history block for a prompt. Never throws: a failed read says so in the
+ * prompt. `key` is the dispatch's idempotency key.
+ */
+export async function loadReviewHistory(
+  app: FastifyInstance,
+  owner: string,
+  repo: string,
+  number: number,
+  key: string,
+): Promise<string> {
+  const cached = sent.get(key);
+  if (cached !== undefined) return cached;
+  try {
+    const { text, complete } = await read(app, owner, repo, number);
+    if (complete) {
+      if (sent.size >= MAX_CACHED) {
+        const oldest = sent.keys().next().value;
+        if (oldest !== undefined) sent.delete(oldest);
+      }
+      sent.set(key, text);
+    }
+    return text;
+  } catch (err) {
+    app.log.warn({ err, owner, repo, prNumber: number }, "review history could not be read");
+    return HISTORY_UNAVAILABLE;
+  }
+}
