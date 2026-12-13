@@ -19,7 +19,8 @@ on:
 jobs:
   prune:
     # A closed-PR run from a fork, or one Dependabot itself triggered, gets a read-only token; the weekly run
-    # covers it. The pull request that added this file is skipped, so a dry run came before the first deletion.
+    # covers it. The pull request that added this file is skipped, so a dry run came before the first deletion
+    # (the head-branch clause only ever mattered for that one merge and can go with the next edit here).
     if: >-
       ${{ github.event_name != 'pull_request' ||
       (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' &&

@@ -51,6 +51,8 @@ repo is live on the next run:
   - `codeql` needs `security-events: write`
   - `release-please` needs `contents: write` + `pull-requests: write`
   - `build-tarball` needs `contents: write` (to upload gh release assets)
+  - `actions-cache-prune` needs `actions: write` (to delete caches) +
+    `pull-requests: read` (to tell which pull requests are closed)
   - `visual-refresh` needs `contents: write` +
     `pull-requests: write` + `actions: write`. `actions: write` is the unusual
     one: the callee pushes with `GITHUB_TOKEN` and then approves the pushed
