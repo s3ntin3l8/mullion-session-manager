@@ -161,10 +161,12 @@ ROUTES=…` and record the routes, what changed and the axe delta on a
 `Decision:` line" — Mullion copies those lines into the PR description.
 
 **Say which screens should change, in a repo with a visual check** (it has
-`visual/scenes.json`; skip this everywhere else). Give a UI issue a
-`## Visual expectations` section: the scenes (names from `visual/scenes.json`)
-the change should move and what should be visible there, with the list as a
-marker on its own line outside any code fence:
+`visual/scenes.json`; skip this everywhere else). There, **every** issue that
+can change code gets the marker, not only UI issues, whether or not Task Master
+picks it up: the list of scenes, or `none` for a change that should move no
+screen (backend-only, CI, docs). Put it in a `## Visual expectations` section:
+the scenes the change should move and what should be visible there, with the
+list as a marker on its own line outside any code fence:
 
 ```markdown
 ## Visual expectations
@@ -174,11 +176,23 @@ marker on its own line outside any code fence:
 The watcher card shows the backlog, dropped events and restart count; every other scene stays identical.
 ```
 
-Write `none` for a change that should move no screen. The shared visual check
-reads that marker from the issue the PR closes and splits its PR comment into
+The shared visual check reads that marker from the PR body, and only when the
+body has none from the issue the PR closes. It splits its PR comment into
 changed as expected, changed but not expected, and expected but unchanged; the
-worker checks its renders against the same list. A new scene the issue asks
-for goes in the list too.
+worker checks its renders against the same list. Where the repo has turned on the check's narrow PR mode, the marker
+also decides what a PR renders: the listed scenes plus the repo's smoke set.
+With no marker every scene renders (slow but safe); `none` renders only the
+smoke set.
+
+- **Check the names before filing.** Each one is a scene `name` from
+  `visual/scenes.json` on the default branch, for example
+  `gh api repos/{owner}/{repo}/contents/visual/scenes.json -H 'Accept: application/vnd.github.raw' | jq -r '.scenes[].name'`.
+  A scene the issue asks to add goes in the list under its new name. With narrow
+  mode on, an unknown name makes the check fall back to rendering every scene;
+  without it, the PR comment reports it as expected but not rendered.
+- **When in doubt, list the scene.** A changed scene that was left out isn't
+  rendered on the PR and only shows up as drift on the default branch after the
+  merge.
 
 **Name the producer and the consumer of anything new.** A new field, flag,
 option, capability or exported helper in Scope says who sets it and who reads
