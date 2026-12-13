@@ -345,6 +345,30 @@ exit 1
     expect(first).not.toBe(decoy);
   });
 
+  it("skips the rebuild when the job's node is a symlink chain past the resolver's cap", async () => {
+    const fixture = makeFixture();
+    // Twenty hops still exec (the kernel follows them) but canonical_path
+    // gives up at 16, which is what makes the guard skip instead of rebuilding
+    // for a node it could not prove. Deleting that guard runs npm.
+    let link = path.join(fixture.bin, "node");
+    for (let hop = 1; hop <= 20; hop++) {
+      const next = path.join(fixture.bin, `node.hop${hop}`);
+      fs.symlinkSync(link, next);
+      link = next;
+    }
+    const { stderr, nodeLog, npmLog } = await runLauncher(fixture, {
+      mode: "abi",
+      nodeBin: link,
+    });
+
+    expect(preflightLines(nodeLog)).toHaveLength(1);
+    expect(npmLog).toBe("");
+    expect(stderr).toContain(`mullion: npm would not run under ${link}`);
+    expect(stderr).toContain("scripts/macos-app-wrapper.sh build");
+    expect(nodeLog).toContain("EXEC agent=Studio Mac token=a$b`c`d");
+    expect(markerLines(fixture.home)).toEqual([`${fs.realpathSync(fixture.release)}\t127`]);
+  });
+
   it("forgets the marker when the rebuild makes the addons load, so a later regression retries", async () => {
     const fixture = makeFixture();
     const healed = await runLauncher(fixture, { mode: "abi-once" });

@@ -276,6 +276,10 @@ forget_rebuild_marker() {
 # Canonical path, following symlinks. macOS has no `readlink -f`. Used to
 # check that the `node` npm will invoke is `$MULLION_NODE_BIN` even when that
 # binary is named `mullion-node` and the PATH entry is a symlink to it.
+# Sixteen hops is a cap, not an unfinished loop: a cycle or a longer chain
+# returns 1 so the caller skips the rebuild instead of guessing which node
+# it reached. A chain that long still execs — the kernel follows it — so
+# without this the guard below cannot tell the two apart.
 canonical_path() {
   _cp=$1
   _cp_n=0
