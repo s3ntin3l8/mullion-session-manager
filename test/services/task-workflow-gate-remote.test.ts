@@ -5,9 +5,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // because this one needs getRemoteHostClient mocked.
 const mockResolveGitDiffStats = vi.fn();
 const mockWorkflowApprovalCovers = vi.fn();
+const mockWorkflowDiff = vi.fn();
 vi.mock("../../src/services/remote-host-client.js", () => ({
   getRemoteHostClient: () => ({
-    git: { diffStats: mockResolveGitDiffStats, workflowApprovalCovers: mockWorkflowApprovalCovers },
+    git: {
+      diffStats: mockResolveGitDiffStats,
+      workflowApprovalCovers: mockWorkflowApprovalCovers,
+      workflowDiff: mockWorkflowDiff,
+    },
   }),
 }));
 vi.mock("../../src/services/host-git.js", () => ({
@@ -16,7 +21,8 @@ vi.mock("../../src/services/host-git.js", () => ({
     .mockResolvedValue({ ok: true, value: { value: [{ sha: "a".repeat(40) }] } }),
 }));
 
-const { evaluateWorkflowGate } = await import("../../src/services/task-workflow-gate.js");
+const { evaluateWorkflowGate, readWorkflowDiff } =
+  await import("../../src/services/task-workflow-gate.js");
 
 const task = { id: 1, worktreePath: "/remote/wt", workflowApprovedSha: null } as never;
 const approvedTask = {
@@ -271,5 +277,20 @@ describe("evaluateWorkflowGate on a remote host", () => {
       });
       expect((await evaluateWorkflowGate({} as never, task, "remote-1")).kind).toBe("held");
     });
+  });
+});
+
+describe("readWorkflowDiff on a remote host", () => {
+  const app = { log: { warn: vi.fn() } } as never;
+  const read = () => readWorkflowDiff(app, "/remote/wt", "remote-1", "a".repeat(40));
+
+  it("returns the host's patch, and null when it has none or cannot be asked", async () => {
+    mockWorkflowDiff.mockResolvedValueOnce({ patch: "+name: ci" });
+    expect(await read()).toBe("+name: ci");
+    mockWorkflowDiff.mockResolvedValueOnce({ patch: null });
+    expect(await read()).toBeNull();
+    // An agent build without the route answers 404.
+    mockWorkflowDiff.mockRejectedValueOnce(new Error("404"));
+    expect(await read()).toBeNull();
   });
 });

@@ -1,0 +1,48 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { WorkflowChangeApproval } from "./WorkflowChangeApproval.js";
+import { api, ApiError } from "./api/index.js";
+import type { Task } from "./api/index.js";
+
+const sha = "a".repeat(40);
+const task = {
+  id: 7,
+  workflowChange: JSON.stringify({ sha, files: [".github/workflows/ci.yml"] }),
+} as Task;
+
+const toggle = () => fireEvent.click(screen.getByRole("button", { name: /diff$/ }));
+
+describe("WorkflowChangeApproval diff", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("loads the held commit's patch only when asked, and hides it again", async () => {
+    const get = vi.spyOn(api, "getWorkflowDiff").mockResolvedValue({ patch: "+name: ci\n" });
+    render(<WorkflowChangeApproval task={task} />);
+    expect(get).not.toHaveBeenCalled();
+
+    toggle();
+    expect(await screen.findByText("+name: ci")).toBeTruthy();
+    expect(get).toHaveBeenCalledWith(7, sha);
+
+    toggle();
+    expect(screen.queryByText("+name: ci")).toBeNull();
+  });
+
+  it("says so when the commit differs in no workflow file", async () => {
+    vi.spyOn(api, "getWorkflowDiff").mockResolvedValue({ patch: "" });
+    render(<WorkflowChangeApproval task={task} />);
+    toggle();
+    expect(await screen.findByText(/No difference from the default branch/)).toBeTruthy();
+  });
+
+  it("shows why the diff could not be loaded", async () => {
+    vi.spyOn(api, "getWorkflowDiff").mockRejectedValue(new ApiError("host unreachable", 502));
+    render(<WorkflowChangeApproval task={task} />);
+    toggle();
+    expect(await screen.findByText("host unreachable")).toBeTruthy();
+  });
+});

@@ -5,8 +5,6 @@ import {
   mockTaskPromoteFactory,
   taskPromoteMocks,
   fakeSessionBackend,
-  git,
-  gitOutput,
   createGitRepo,
   createGitRepoWithRemote,
   connectPat,
@@ -19,9 +17,6 @@ import {
   setupTasksRouteTestLifecycle,
   type TestApp,
 } from "../helpers/tasks-routes-harness.js";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
 import { spawn as childProcessSpawn } from "node:child_process";
 import { tasks, sessions } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
@@ -117,70 +112,6 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
       message: expect.stringContaining("ci.yml"),
     });
     expect((await taskJson(app, task.id)).status).toBe("reviewing");
-  });
-
-  describe("POST /api/tasks/:id/approve-workflow-change", () => {
-    const SHA = "a".repeat(40);
-    const post = (app: TestApp, id: number, body: unknown) =>
-      POST(app, `/api/tasks/${id}/approve-workflow-change`, body as object);
-
-    it("rejects a body whose sha is not a full commit id", async () => {
-      const { app, task } = await appWithReviewingTask();
-      expect((await post(app, task.id, { sha: "abc" })).statusCode).toBe(400);
-      expect((await post(app, task.id, {})).statusCode).toBe(400);
-    });
-
-    it("404s for an unknown task", async () => {
-      const app = await buildTestApp();
-      expect((await post(app, 999999, { sha: SHA })).statusCode).toBe(404);
-    });
-
-    it("409s when no workflow change is waiting", async () => {
-      const { app, task } = await appWithReviewingTask();
-      const res = await post(app, task.id, { sha: SHA });
-      expect(res.statusCode).toBe(409);
-      expect(res.json().message).toContain("No workflow change");
-    });
-
-    it("approves the head commit the operator was shown, and refuses once the branch moves", async () => {
-      const { app, task } = await appWithReviewingTask();
-
-      const wt = fs.mkdtempSync(path.join(os.tmpdir(), "approve-wf-wt-"));
-      git(wt, ["init", "-b", "main"]);
-      fs.writeFileSync(path.join(wt, "a.txt"), "a\n");
-      git(wt, ["add", "-A"]);
-      git(wt, ["commit", "-m", "initial", "--no-verify"]);
-      git(wt, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
-      git(wt, ["checkout", "-b", "mullion/task-wf"]);
-      fs.mkdirSync(path.join(wt, ".github", "workflows"), { recursive: true });
-      fs.writeFileSync(path.join(wt, ".github", "workflows", "ci.yml"), "name: ci\n");
-      git(wt, ["add", "-A"]);
-      git(wt, ["commit", "-m", "touch ci", "--no-verify"]);
-      const head = gitOutput(wt, ["rev-parse", "HEAD"]).trim();
-
-      app.db
-        .update(tasks)
-        .set({
-          worktreePath: wt,
-          workflowChange: JSON.stringify({ sha: head, files: [".github/workflows/ci.yml"] }),
-        })
-        .where(eq(tasks.id, task.id))
-        .run();
-
-      // A sha other than the current head is refused as stale.
-      const stale = await post(app, task.id, { sha: SHA });
-      expect(stale.statusCode).toBe(409);
-      expect(stale.json()).toMatchObject({ code: "workflow-change-stale" });
-
-      const ok = await post(app, task.id, { sha: head });
-      expect(ok.statusCode).toBe(200);
-      expect(ok.json()).toEqual({ ok: true, sha: head });
-      const row = await readTaskRow(app, task.id);
-      expect(row.workflowApprovedSha).toBe(head);
-      expect(row.workflowChange).toBeNull();
-
-      fs.rmSync(wt, { recursive: true, force: true });
-    });
   });
 
   for (const [title, reason, expectedStatus, detail] of [

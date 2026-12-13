@@ -452,6 +452,17 @@ export function createGitClient({ request }: GitClientDeps) {
       );
     },
 
+    /** The `.github/workflows` patch at `headSha`, read strictly on the host.
+     * The host fetches first, hence the longer timeout. An older agent 404s
+     * (throws). */
+    workflowDiff(cwd: string, headSha: string): Promise<{ patch: string | null }> {
+      return request(
+        `/internal/git-workflow-diff${q(cwd)}&head=${encodeURIComponent(headSha)}`,
+        undefined,
+        GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS,
+      );
+    },
+
     /** Per-file unified diff (issue #262) for a remote-hosted session's cwd —
      * runs `git diff [base]...HEAD -- <path>` on this agent's filesystem.
      * Returns `{ patch }` where `patch` is the raw unified diff text or null. */

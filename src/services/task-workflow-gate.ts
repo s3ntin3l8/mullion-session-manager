@@ -24,7 +24,7 @@ import {
   branchExistsOnOrigin,
   getUpstreamWorkflowFiles,
 } from "./git-diff.js";
-import { workflowChangeStillMatches } from "./git-workflow-approval.js";
+import { workflowChangeStillMatches, workflowDiffAt } from "./git-workflow-approval.js";
 import { resolveCommitSha } from "./git-refs.js";
 import { resolveHostGitLog } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -209,6 +209,25 @@ async function approvalStillCovers(
     return res?.covers === true;
   } catch {
     return false;
+  }
+}
+
+/** The workflow patch of the held commit `sha`, from the host that owns the
+ * worktree, or null when it could not be read (including an agent build
+ * without the route). */
+export async function readWorkflowDiff(
+  app: FastifyInstance,
+  cwd: string,
+  hostId: string,
+  sha: string,
+): Promise<string | null> {
+  if (hostId === LOCAL_HOST_ID) return workflowDiffAt(cwd, sha);
+  try {
+    const res = await getRemoteHostClient(app, hostId).git.workflowDiff(cwd, sha);
+    return typeof res?.patch === "string" ? res.patch : null;
+  } catch (err) {
+    app.log.warn({ err, cwd, hostId }, "workflow gate: reading the held diff failed");
+    return null;
   }
 }
 
