@@ -468,9 +468,10 @@ async function attemptReturnPrCommentsToWorker(
     return false;
   }
   // No round and no cursor advance on a partial read: an unread older comment
-  // would be skipped for good. The approve gate below holds the task too.
+  // would be skipped for good. The approve gate below holds the task too, so
+  // an earlier hold (a parked conflict) keeps its place on the card here.
   if (result.truncated) {
-    holdForUnreadComments(app, task.id);
+    if (task.mergeError === null) holdForUnreadComments(app, task.id);
     return false;
   }
 

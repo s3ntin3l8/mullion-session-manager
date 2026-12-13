@@ -2,15 +2,16 @@
 // comments were not all read: a comment that was never read cannot count as
 // "nothing to address".
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks, type projects } from "../db/schema.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { fetchPullRequestReviewThreads } from "./github-write.js";
 import { resolveRepoRef } from "./host-git.js";
-import { recordMergeError } from "./task-merge-human.js";
+import { clearMergeNeedsHumanReason, recordMergeError } from "./task-merge-human.js";
 
 const INCOMPLETE = "review-comments-incomplete";
+const READ_FAILED = "Couldn't read the PR's review comments — retrying";
 
 /** Puts the reason on the task card. */
 export function holdForUnreadComments(app: FastifyInstance, taskId: number): void {
@@ -50,13 +51,22 @@ export async function allReviewCommentsRead(
     }
   } catch (err) {
     app.log.warn({ err, taskId: task.id }, "task reconcile: could not read PR review comments");
-    recordMergeError(app, task.id, "Couldn't read the PR's review comments — retrying");
+    // A known "too many to read" stays the better explanation. Recording an
+    // error would also disarm a "Merge anyway", which a later read can honour.
+    if (task.needsHumanReason !== INCOMPLETE && task.mergeOverrideHeadSha === null) {
+      recordMergeError(app, task.id, READ_FAILED);
+    }
     return false;
   }
   app.db
     .update(tasks)
-    .set({ mergeError: null, needsHumanReason: null })
-    .where(and(eq(tasks.id, task.id), eq(tasks.needsHumanReason, INCOMPLETE)))
+    .set({ mergeError: null, needsHumanReason: clearMergeNeedsHumanReason })
+    .where(
+      and(
+        eq(tasks.id, task.id),
+        or(eq(tasks.needsHumanReason, INCOMPLETE), eq(tasks.mergeError, READ_FAILED)),
+      ),
+    )
     .run();
   return true;
 }

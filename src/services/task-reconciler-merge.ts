@@ -228,9 +228,9 @@ async function attemptMerge(
         return;
       }
       case "clean": {
-        // "Merge anyway" on this head is a human's own decision.
-        const overridden = task.mergeOverrideHeadSha === pr.headSha;
-        if (!overridden && !(await allReviewCommentsRead(app, task, project))) return;
+        // "Merge anyway" answers a check hold, not unread comments, so it
+        // does not skip this.
+        if (!(await allReviewCommentsRead(app, task, project))) return;
         await mergePullRequest(token, repoRef.owner, repoRef.repo, task.prNumber, {
           sha: pr.headSha,
           commitTitle: pr.title,

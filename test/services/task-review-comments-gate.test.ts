@@ -5,6 +5,7 @@ import {
   reconcilerMocks as m,
   setupReconcilerTestLifecycle,
   getTask,
+  setTask,
   openApp,
   createAutoApproveCandidate,
   createDoneTaskWithPendingMerge,
@@ -26,6 +27,7 @@ vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(i
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
+const { resetAutoApproveBackoff } = await import("../../src/services/task-reconciler-shared.js");
 setupReconcilerTestLifecycle("task-review-comments-gate");
 
 const REASON = "review-comments-incomplete";
@@ -54,8 +56,6 @@ describe("incomplete review comments", () => {
       needsHumanReason: REASON,
     });
 
-    const { resetAutoApproveBackoff } =
-      await import("../../src/services/task-reconciler-shared.js");
     resetAutoApproveBackoff(taskId);
     arrange(false);
     await reconcileTasks(app);
@@ -71,7 +71,42 @@ describe("incomplete review comments", () => {
 
     await reconcileTasks(app);
 
-    expect((await getTask(app, taskId)).status).toBe("reviewing");
+    expect(await getTask(app, taskId)).toMatchObject({
+      status: "reviewing",
+      mergeError: expect.stringContaining("Couldn't read"),
+    });
+
+    resetAutoApproveBackoff(taskId);
+    arrange(false);
+    await reconcileTasks(app);
+    expect((await getTask(app, taskId)).mergeError).toBeNull();
+    await app.close();
+  });
+
+  it('holds the merge even after "Merge anyway"', async () => {
+    const app = await openApp();
+    const { taskId } = await createDoneTaskWithPendingMerge(app);
+    await setTask(app, taskId, { mergeOverrideHeadSha: mockPr({}).headSha });
+    arrange(true);
+
+    await reconcileTasks(app);
+
+    expect(m.mockMergePullRequest).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("keeps an existing hold on the card when the comments are read too early", async () => {
+    const app = await openApp();
+    const { taskId } = await createAutoApproveCandidate(app, { lastReviewVerdict: null });
+    await setTask(app, taskId, { mergeError: "parked", needsHumanReason: "rebase-exhausted" });
+    arrange(true);
+
+    await reconcileTasks(app);
+
+    expect(await getTask(app, taskId)).toMatchObject({
+      mergeError: "parked",
+      needsHumanReason: "rebase-exhausted",
+    });
     await app.close();
   });
 

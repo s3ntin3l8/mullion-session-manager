@@ -40,7 +40,9 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
   // The `blocked` arm reads GraphQL; reject so nothing reaches the network (the
   // sweep falls back to the generic message, which is all these tests need).
   getPullRequestReviewDecision: vi.fn().mockRejectedValue(new Error("no graphql in tests")),
-  fetchPullRequestReviewThreads: vi.fn().mockRejectedValue(new Error("no graphql in tests")),
+  fetchPullRequestReviewThreads: vi
+    .fn()
+    .mockResolvedValue({ viewerLogin: null, threads: [], truncated: false }),
 }));
 vi.mock("../../src/services/github.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

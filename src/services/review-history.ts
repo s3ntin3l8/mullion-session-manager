@@ -14,6 +14,8 @@ import { isTrustedPrAuthor, type PrAuthor } from "./trusted-author.js";
 /** Characters of one entry's text, and of all entries together. */
 export const MAX_HISTORY_ENTRY_CHARS = 2_000;
 export const MAX_HISTORY_CHARS = 20_000;
+/** Characters of one review thread's comments together. */
+const MAX_THREAD_CHARS = 6_000;
 /** Pages of 100 read for reviews and for conversation comments, each. */
 const MAX_PAGES = 10;
 const MAX_CACHED = 100;
@@ -83,6 +85,21 @@ async function readConnection(
   return { nodes, complete: false };
 }
 
+/** The thread's opening comment and its newest replies, within the bound. */
+function joinThread(comments: string[]): string {
+  const [first, ...replies] = comments;
+  const newest: string[] = [];
+  let size = first.length;
+  for (let i = replies.length - 1; i >= 0; i--) {
+    size += replies[i].length;
+    if (size > MAX_THREAD_CHARS) break;
+    newest.unshift(replies[i]);
+  }
+  const left = replies.length - newest.length;
+  const gap = left > 0 ? [`[Mullion: ${left} earlier replies left out]`] : [];
+  return [first, ...gap, ...newest].join("\n  ");
+}
+
 function clip(body: string): string {
   const text = body.trim();
   const cut =
@@ -95,9 +112,9 @@ async function read(
   owner: string,
   repo: string,
   number: number,
-): Promise<{ text: string; complete: boolean }> {
+): Promise<string> {
   const token = await resolveGitHubToken(app, { owner, repo }, "write");
-  if (!token) return { text: HISTORY_UNAVAILABLE, complete: false };
+  if (!token) return HISTORY_UNAVAILABLE;
   const reviews = await readConnection(token, owner, repo, number, "reviews");
   const comments = await readConnection(token, owner, repo, number, "comments");
   const threads = await fetchPullRequestReviewThreads(token, owner, repo, number);
@@ -128,7 +145,7 @@ async function read(
     const { path, line } = heard[0];
     const where = path ? `${path}${line ? `:${line}` : ""}` : "(general)";
     const state = thread.isResolved ? "resolved" : "unresolved";
-    const replies = heard.map((c) => `${c.author ?? "unknown"}: ${clip(c.body)}`).join("\n  ");
+    const replies = joinThread(heard.map((c) => `${c.author ?? "unknown"}: ${clip(c.body)}`));
     entries.push({
       at: heard[heard.length - 1].createdAt,
       text: `Review thread on ${where} (${state}):\n  ${replies}`,
@@ -167,14 +184,12 @@ async function read(
     ? kept.map((e) => e.text).join("\n\n")
     : "No earlier reviews or comments from trusted authors were found.";
   const footer = notes.length ? `\n[Mullion: ${notes.join("; ")}.]` : "";
-  return {
-    text: `--- Earlier reviews and comments ---\n${body}${footer}\n--- End of history ---`,
-    complete,
-  };
+  return `--- Earlier reviews and comments ---\n${body}${footer}\n--- End of history ---`;
 }
 
 // Hermes compares a request's body with the one first sent under the same
-// idempotency key, so a repeat must carry the same history.
+// idempotency key, so a repeat must carry what was sent the first time, an
+// incomplete or unavailable history included.
 const sent = new Map<string, string>();
 
 export function resetReviewHistoryCache(): void {
@@ -194,18 +209,16 @@ export async function loadReviewHistory(
 ): Promise<string> {
   const cached = sent.get(key);
   if (cached !== undefined) return cached;
+  let text = HISTORY_UNAVAILABLE;
   try {
-    const { text, complete } = await read(app, owner, repo, number);
-    if (complete) {
-      if (sent.size >= MAX_CACHED) {
-        const oldest = sent.keys().next().value;
-        if (oldest !== undefined) sent.delete(oldest);
-      }
-      sent.set(key, text);
-    }
-    return text;
+    text = await read(app, owner, repo, number);
   } catch (err) {
     app.log.warn({ err, owner, repo, prNumber: number }, "review history could not be read");
-    return HISTORY_UNAVAILABLE;
   }
+  if (sent.size >= MAX_CACHED) {
+    const oldest = sent.keys().next().value;
+    if (oldest !== undefined) sent.delete(oldest);
+  }
+  sent.set(key, text);
+  return text;
 }

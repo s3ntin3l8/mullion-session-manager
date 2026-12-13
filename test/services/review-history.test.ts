@@ -139,6 +139,44 @@ describe("loadReviewHistory", () => {
     expect(text).toContain("older entries left out");
   });
 
+  it("keeps a long thread's opening comment and newest replies", async () => {
+    answer([]);
+    threads.mockResolvedValue({
+      viewerLogin: null,
+      truncated: false,
+      threads: [
+        {
+          id: "T",
+          isResolved: false,
+          comments: Array.from({ length: 12 }, (_, i) => ({
+            author: "maintainer",
+            authorType: "User",
+            authorAssociation: "OWNER",
+            body: `reply-${i} ${"x".repeat(1900)}`,
+            createdAt: "2026-01-02",
+            path: "src/x.ts",
+            line: 3,
+          })),
+        },
+      ],
+    });
+
+    const text = await load();
+
+    expect(text).toContain("reply-0 ");
+    expect(text).toContain("reply-11 ");
+    expect(text).not.toContain("reply-1 ");
+    expect(text).toContain("earlier replies left out");
+  });
+
+  it("repeats an unavailable history for the same dispatch key", async () => {
+    gql.mockRejectedValueOnce(new Error("boom"));
+    await load("same");
+    answer([], [node(owner, "later")]);
+
+    expect(await load("same")).toBe(HISTORY_UNAVAILABLE);
+  });
+
   it("says it is incomplete when there was more than could be read", async () => {
     answer([], [node(owner, "note")], true);
 
