@@ -15,7 +15,7 @@
   "cacheKeyFiles": ["package-lock.json", "frontend/package-lock.json"],
   "baseHarness": ["scripts/demo", "scripts/git-env.mjs"],
   "clock": "2026-10-01T09:00:00Z",
-  "workers": 6,
+  "workers": 8,
   "scenes": [
     {
       "name": "dashboard",
