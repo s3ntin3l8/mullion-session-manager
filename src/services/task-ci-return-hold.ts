@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
 import type { projects } from "../db/schema.js";
 import type { GitHubRepoRef } from "./git-remote.js";
@@ -18,6 +18,7 @@ import { readPrCheckRuns } from "./pr-check-runs.js";
 import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { postReviewFindingsComment } from "./task-github-sync.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
+import { isApprovingVerdict } from "./task-prompt.js";
 
 // A red check on a head the worker was ALREADY sent back for means it came back
 // without pushing: what is red is usually not the code (a lost runner, an
@@ -130,8 +131,14 @@ function alertTitles(checks: { name: string; detail?: string }[]): string {
 /**
  * Park a task whose only red checks are code-scanning ones. The worker is never
  * sent back for them: it cannot dismiss an alert, and an alert already open on
- * the base branch cannot be fixed from the PR. Always returns true, as
- * `holdRedCiWithoutProgress` does: nothing else may act on the task this tick.
+ * the base branch cannot be fixed from the PR.
+ *
+ * Returns whether this call took the task. Once it is parked the answer is
+ * false, so the rest of the sweep (PR comments, the auto-rebase of a conflicted
+ * head) still runs; the approve gate keeps holding the red check.
+ *
+ * A round-cap stamp on an APPROVED task is taken over: the board hides the cap
+ * text behind the approval, which would leave no reason shown at all.
  */
 export async function holdCodeScanningAlerts(
   app: FastifyInstance,
@@ -139,9 +146,11 @@ export async function holdCodeScanningAlerts(
   project: typeof projects.$inferSelect,
   current: { headSha: string; repoRef: GitHubRepoRef; mergeableState?: string },
   checks: { name: string; detail?: string }[],
-): Promise<true> {
-  if (task.autoReturnCapAnnouncedAt !== null) return true;
+): Promise<boolean> {
+  const overCap = task.needsHumanReason === "cap" && isApprovingVerdict(task.lastReviewVerdict);
+  if (task.autoReturnCapAnnouncedAt !== null && !overCap) return false;
   await parkRedCiForHuman(app, task, project, {
+    overCap,
     reason: "code-scanning-alerts",
     headSha: current.headSha,
     redChecks: checks,
@@ -179,6 +188,8 @@ async function parkRedCiForHuman(
     /** `code-scanning-alerts` only: the checks' own titles and the PR's alert list. */
     alertTitle?: string;
     alertsUrl?: string;
+    /** `code-scanning-alerts` only: replace an approved task's round-cap stamp. */
+    overCap?: boolean;
   },
 ): Promise<void> {
   const names = park.redChecks.map((c) => c.name).join(", ");
@@ -195,7 +206,9 @@ async function parkRedCiForHuman(
       and(
         eq(tasks.id, task.id),
         eq(tasks.status, "reviewing"),
-        isNull(tasks.autoReturnCapAnnouncedAt),
+        park.overCap
+          ? or(isNull(tasks.autoReturnCapAnnouncedAt), eq(tasks.needsHumanReason, "cap"))
+          : isNull(tasks.autoReturnCapAnnouncedAt),
       ),
     )
     .run();
@@ -393,7 +406,11 @@ export async function holdCancelledCi(
   current: { headSha: string; repoRef: GitHubRepoRef; mergeableState?: string },
   cancelledChecks: { name: string; url?: string }[],
 ): Promise<void> {
-  if (task.autoReturnCapAnnouncedAt !== null) return;
+  // A code-scanning park does not own a cancelled check beside it: without its
+  // re-run that park could never lift. (The park CAS below is then a no-op.)
+  if (task.autoReturnCapAnnouncedAt !== null && task.needsHumanReason !== "code-scanning-alerts") {
+    return;
+  }
   const lastRerunAt = ciRerunRequestedAt.get(task.id);
   if (lastRerunAt !== undefined && Date.now() - lastRerunAt < CI_RERUN_SETTLE_MS) return;
 

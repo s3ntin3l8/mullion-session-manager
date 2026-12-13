@@ -1126,6 +1126,58 @@ describe("a red non-Actions check beside green Actions runs", () => {
     },
   );
 
+  it("takes over an approved task's round-cap stamp, so a reason is shown", async () => {
+    const { app, taskId } = await redHead([codeScanning("failure")]);
+    await setTask(app, taskId, {
+      autoReturnCapAnnouncedAt: new Date(),
+      needsHumanReason: "cap",
+      lastReviewVerdict: "clean",
+    });
+    expect((await tick(app, taskId)).needsHumanReason).toBe("code-scanning-alerts");
+  });
+
+  it("still hands a new PR comment to the worker once the alerts are parked", async () => {
+    const { app, taskId } = await redHead([codeScanning("failure")]);
+    await tick(app, taskId);
+    mockFetchPullRequestReviewThreads.mockResolvedValue({
+      viewerLogin: "mullion-bot[bot]",
+      truncated: false,
+      threads: [
+        {
+          isResolved: false,
+          comments: [
+            {
+              author: "octocat",
+              authorType: "User",
+              authorAssociation: "COLLABORATOR",
+              reviewState: null,
+              body: "Fix this.",
+              path: "a.ts",
+              line: 1,
+              createdAt: "2026-08-20T10:00:00Z",
+            },
+          ],
+        },
+      ],
+    });
+    resetAutoApproveBackoff(taskId);
+    const row = await tick(app, taskId);
+    expect(row.status).toBe("in_progress");
+    expect(row.lastAutoReturnReason).toBe("pr-comment");
+  });
+
+  it("re-runs a cancelled check beside the parked alerts, so the park can lift", async () => {
+    mockRerunFailedJobs.mockClear();
+    mockRerunFailedJobs.mockResolvedValue(true);
+    const cancelled = { name: "build", conclusion: "cancelled", url: actionsUrl(7) };
+    const { app, taskId } = await redHead([codeScanning("failure"), cancelled]);
+    await setTask(app, taskId, { lastReviewVerdict: "clean" });
+    await tick(app, taskId);
+    resetAutoApproveBackoff(taskId);
+    await tick(app, taskId);
+    expect(mockRerunFailedJobs).toHaveBeenCalled();
+  });
+
   it("returns the worker once for another app's red check, then parks on the same head", async () => {
     const { app, taskId } = await redHead([external]);
     const returned = await tick(app, taskId);
