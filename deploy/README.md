@@ -874,6 +874,22 @@ gui/$UID <plist>` + `launchctl enable`. The job is booted out first (that is
   `scripts/run-with-env.sh`, which PARSES the install's `.env` (parsing, not
   sourcing — `EnvironmentFile=` never executes the file) and `exec`s node.
   Your `.env` stays live-editable: edit it and restart the job.
+- **Native modules.** `better-sqlite3` and `node-pty` (and any other package
+  that ships a `build/Release/*.node`) are compiled by `npm ci` for the node
+  that ran it. A later major upgrade of that node — `brew upgrade node`, on
+  an install whose job runs Homebrew's node directly — leaves those addons on
+  the old ABI. The next start then dies with `ERR_DLOPEN_FAILED`, and
+  launchd's `KeepAlive` restarts the crash forever.
+  Before `exec`, `scripts/run-with-env.sh` loads every such addon in one node
+  process. On an ABI mismatch (`ERR_DLOPEN_FAILED` or `NODE_MODULE_VERSION`)
+  it runs `npm rebuild` for the packages it found, with a 5 minute timeout,
+  **once** per release directory and Node ABI. The attempt is recorded in
+  `<install root>/native-module-rebuild`, so a failed rebuild is not repeated
+  on the next restart; a later release, or a different ABI, tries again. A
+  healthy load, any other preflight error, and a failed rebuild all still
+  `exec` the server — the preflight never stops a server that would have
+  started. The `.env` is still parsed, never sourced
+  ([#4012](https://github.com/s3ntin3l8/mullion-session-manager/issues/4012)).
 - **The label.** `com.mullion.primary` / `com.mullion.agent` is what the
   self-update restarts. It is written into the job's `MULLION_SERVICE_UNIT`,
   so renaming the job does not need a script edit.
