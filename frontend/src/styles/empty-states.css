@@ -713,6 +713,12 @@
   max-height: 50vh;
   overflow: auto;
 }
+/* Wrapped, never scrolled sideways: the end of a long command must not sit
+   out of sight on a screen someone approves from. */
+.task-detail-workflow-diff .session-diff-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .task-detail-actions {
   display: flex;
   align-items: center;
