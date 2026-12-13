@@ -3,7 +3,7 @@
   "demo": {
     "start": "make demo",
     "url": "http://127.0.0.1:3957",
-    "startTimeoutSec": 301,
+    "startTimeoutSec": 302,
     "env": {
       "MULLION_DEMO_HOLD": "1",
       "MULLION_DEMO_THEME": "system",
