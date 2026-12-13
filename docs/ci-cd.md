@@ -54,8 +54,8 @@ repo is live on the next run:
   - `actions-cache-prune` needs `actions: write` (to delete caches) +
     `pull-requests: read` (to tell which pull requests are closed)
   - `visual-refresh` needs `contents: write` +
-    `pull-requests: write` + `actions: write`. `actions: write` is the unusual
-    one: the callee pushes with `GITHUB_TOKEN` and then approves the pushed
+    `pull-requests: write` + `actions: write`. `actions: write` is unusual:
+    this callee pushes with `GITHUB_TOKEN` and then approves the pushed
     commit's held `pull_request` runs itself (see the `strict` note below), so a
     caller copied from the list above without it fails at startup. This repo's
     `visual-refresh.yml` calls the shared `visual-refresh` once for the README and
