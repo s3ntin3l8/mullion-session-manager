@@ -257,7 +257,7 @@ export function registerGitRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       if (!isGitRepo(resolvedCwd)) return { patch: null };
-      return { patch: await workflowDiffAt(resolvedCwd, head) };
+      return (await workflowDiffAt(resolvedCwd, head)) ?? { patch: null };
     },
   );
 

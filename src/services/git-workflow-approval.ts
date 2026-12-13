@@ -15,8 +15,12 @@ const execFileAsync = promisify(execFile);
 const WORKFLOW_DIR = ".github/workflows";
 const STRICT_GIT_TIMEOUT_MS = 10_000;
 const WORKFLOW_DIFF_MAX_BYTES = 1024 * 1024;
-const WORKFLOW_DIFF_TRUNCATED_MARKER =
-  "\n\n[diff truncated: exceeds 1 MiB, the rest is not shown. Review the commit itself before approving]\n";
+
+export interface WorkflowDiff {
+  patch: string;
+  /** The patch passed the size cap: the rest is not in `patch`. */
+  truncated: boolean;
+}
 
 /** A read-only git call, or null on any failure. Replace refs, grafts and the
  * commit-graph file are switched off: each lets a local `.git` change which
@@ -116,7 +120,7 @@ export async function workflowChangeStillMatches(
  * in its `.git` or `.gitattributes` may run a program or hide content: no
  * external or textconv drivers, and every file is shown as text.
  */
-export async function workflowDiffAt(cwd: string, headSha: string): Promise<string | null> {
+export async function workflowDiffAt(cwd: string, headSha: string): Promise<WorkflowDiff | null> {
   await fetchOriginForGate(cwd);
   const base = getDefaultBaseRef(cwd, { fresh: true });
   if (base === null) return null;
@@ -130,6 +134,9 @@ export async function workflowDiffAt(cwd: string, headSha: string): Promise<stri
       "--no-color",
       "--no-renames",
       "--no-relative",
+      // Cancels a configured diff.orderFile, which would let the worktree pick
+      // the file that falls past the size cap.
+      "-O/dev/null",
       "--unified=3",
       "--src-prefix=a/",
       "--dst-prefix=b/",
@@ -143,6 +150,8 @@ export async function workflowDiffAt(cwd: string, headSha: string): Promise<stri
     timeoutMs: STRICT_GIT_TIMEOUT_MS,
     maxStdoutBytes: WORKFLOW_DIFF_MAX_BYTES,
   });
-  if (out.overflowed) return out.stdout + WORKFLOW_DIFF_TRUNCATED_MARKER;
-  return out.code === 0 && !out.timedOut && !out.spawnError ? out.stdout : null;
+  if (out.overflowed) return { patch: out.stdout, truncated: true };
+  return out.code === 0 && !out.timedOut && !out.spawnError
+    ? { patch: out.stdout, truncated: false }
+    : null;
 }

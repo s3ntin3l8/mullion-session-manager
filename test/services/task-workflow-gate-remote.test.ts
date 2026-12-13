@@ -286,7 +286,7 @@ describe("readWorkflowDiff on a remote host", () => {
 
   it("returns the host's patch, and null when it has none or cannot be asked", async () => {
     mockWorkflowDiff.mockResolvedValueOnce({ patch: "+name: ci" });
-    expect(await read()).toBe("+name: ci");
+    expect(await read()).toEqual({ patch: "+name: ci", truncated: false });
     mockWorkflowDiff.mockResolvedValueOnce({ patch: null });
     expect(await read()).toBeNull();
     // An agent build without the route answers 404.

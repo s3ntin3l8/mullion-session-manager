@@ -24,7 +24,11 @@ import {
   branchExistsOnOrigin,
   getUpstreamWorkflowFiles,
 } from "./git-diff.js";
-import { workflowChangeStillMatches, workflowDiffAt } from "./git-workflow-approval.js";
+import {
+  workflowChangeStillMatches,
+  workflowDiffAt,
+  type WorkflowDiff,
+} from "./git-workflow-approval.js";
 import { resolveCommitSha } from "./git-refs.js";
 import { resolveHostGitLog } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -220,11 +224,13 @@ export async function readWorkflowDiff(
   cwd: string,
   hostId: string,
   sha: string,
-): Promise<string | null> {
+): Promise<WorkflowDiff | null> {
   if (hostId === LOCAL_HOST_ID) return workflowDiffAt(cwd, sha);
   try {
     const res = await getRemoteHostClient(app, hostId).git.workflowDiff(cwd, sha);
-    return typeof res?.patch === "string" ? res.patch : null;
+    return typeof res?.patch === "string"
+      ? { patch: res.patch, truncated: res.truncated === true }
+      : null;
   } catch (err) {
     app.log.warn({ err, cwd, hostId }, "workflow gate: reading the held diff failed");
     return null;

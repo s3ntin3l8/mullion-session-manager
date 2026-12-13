@@ -9,11 +9,17 @@ import { parseWorkflowChange } from "./workflowChange.js";
 // The patch is mounted only while shown, and keyed on the sha by its parent, so
 // a newly held commit never renders the previous one's diff.
 function WorkflowDiff({ taskId, sha }: { taskId: number; sha: string }) {
-  const [state, setState] = useState<{ patch?: string; error?: string }>({});
+  const refreshTasks = useDashboardStore((s) => s.refreshTasks);
+  const [state, setState] = useState<{ patch?: string; truncated?: boolean; error?: string }>({});
   useAsyncData(
     () => api.getWorkflowDiff(taskId, sha),
-    (r) => setState({ patch: r.patch }),
-    (err) => setState({ error: err instanceof ApiError ? err.message : "Failed to load the diff" }),
+    (r) => setState(r),
+    (err) => {
+      // The held commit moved on: the refresh brings the new one, which
+      // remounts this with its patch.
+      if (err instanceof ApiError && err.statusCode === 409) void refreshTasks();
+      setState({ error: err instanceof ApiError ? err.message : "Failed to load the diff" });
+    },
     [taskId, sha],
   );
 
@@ -27,13 +33,21 @@ function WorkflowDiff({ taskId, sha }: { taskId: number; sha: string }) {
     );
   }
   return (
-    <div className="session-file-change-diff task-detail-workflow-diff">
-      {parseUnifiedDiff(state.patch).map((line, i) => (
-        <span key={i} className={`session-diff-line session-diff-${line.type}`}>
-          {line.text}
+    <>
+      {state.truncated && (
+        <span className="task-detail-error" role="alert">
+          Only part of this diff is shown: it is over 1 MiB. Review the commit itself before
+          approving.
         </span>
-      ))}
-    </div>
+      )}
+      <div className="session-file-change-diff task-detail-workflow-diff">
+        {parseUnifiedDiff(state.patch).map((line, i) => (
+          <span key={i} className={`session-diff-line session-diff-${line.type}`}>
+            {line.text}
+          </span>
+        ))}
+      </div>
+    </>
   );
 }
 

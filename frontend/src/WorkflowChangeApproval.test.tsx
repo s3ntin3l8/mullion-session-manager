@@ -20,7 +20,10 @@ describe("WorkflowChangeApproval diff", () => {
   });
 
   it("loads the held commit's patch only when asked, and hides it again", async () => {
-    const get = vi.spyOn(api, "getWorkflowDiff").mockResolvedValue({ patch: "+name: ci\n" });
+    const get = vi.spyOn(api, "getWorkflowDiff").mockResolvedValue({
+      patch: "+name: ci\n",
+      truncated: false,
+    });
     render(<WorkflowChangeApproval task={task} />);
     expect(get).not.toHaveBeenCalled();
 
@@ -33,10 +36,17 @@ describe("WorkflowChangeApproval diff", () => {
   });
 
   it("says so when the commit differs in no workflow file", async () => {
-    vi.spyOn(api, "getWorkflowDiff").mockResolvedValue({ patch: "" });
+    vi.spyOn(api, "getWorkflowDiff").mockResolvedValue({ patch: "", truncated: false });
     render(<WorkflowChangeApproval task={task} />);
     toggle();
     expect(await screen.findByText(/No difference from the default branch/)).toBeTruthy();
+  });
+
+  it("warns when only part of the patch is shown", async () => {
+    vi.spyOn(api, "getWorkflowDiff").mockResolvedValue({ patch: "+name: ci\n", truncated: true });
+    render(<WorkflowChangeApproval task={task} />);
+    toggle();
+    expect((await screen.findByRole("alert")).textContent).toContain("Only part of this diff");
   });
 
   it("shows why the diff could not be loaded", async () => {

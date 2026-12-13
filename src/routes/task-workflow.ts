@@ -31,16 +31,16 @@ export async function taskWorkflowRoute(app: FastifyInstance) {
         return reply.conflict("No workflow change is waiting for approval on this task");
       }
       if (held.sha === "" || request.query.sha !== held.sha) {
-        return reply.conflict("The branch changed since this view was loaded — reopen the task");
+        return reply.conflict("The branch changed since this view was loaded");
       }
       const hostId = resolveTaskWorkerHost(app, existing, project);
-      const patch = await readWorkflowDiff(app, existing.worktreePath, hostId, held.sha);
-      if (patch === null) {
+      const diff = await readWorkflowDiff(app, existing.worktreePath, hostId, held.sha);
+      if (diff === null) {
         return reply.badGateway(
           "Could not read the diff on the task's host (update the host agent if this persists)",
         );
       }
-      return { patch };
+      return diff;
     },
   );
 

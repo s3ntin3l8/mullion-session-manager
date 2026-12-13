@@ -141,7 +141,9 @@ export const tasksApi = {
   // head commit the drawer showed; the server refuses (409
   // `workflow-change-stale`) if the branch has moved since.
   getWorkflowDiff: (id: number, sha: string) =>
-    request<{ patch: string }>(`/api/tasks/${id}/workflow-diff?sha=${encodeURIComponent(sha)}`),
+    request<{ patch: string; truncated: boolean }>(
+      `/api/tasks/${id}/workflow-diff?sha=${encodeURIComponent(sha)}`,
+    ),
   approveWorkflowChange: (id: number, sha: string) =>
     request<{ ok: true; sha: string }>(`/api/tasks/${id}/approve-workflow-change`, {
       method: "POST",

@@ -455,7 +455,10 @@ export function createGitClient({ request }: GitClientDeps) {
     /** The `.github/workflows` patch at `headSha`, read strictly on the host.
      * The host fetches first, hence the longer timeout. An older agent 404s
      * (throws). */
-    workflowDiff(cwd: string, headSha: string): Promise<{ patch: string | null }> {
+    workflowDiff(
+      cwd: string,
+      headSha: string,
+    ): Promise<{ patch: string | null; truncated?: boolean }> {
       return request(
         `/internal/git-workflow-diff${q(cwd)}&head=${encodeURIComponent(headSha)}`,
         undefined,

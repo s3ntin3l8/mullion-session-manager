@@ -146,6 +146,7 @@ describe("workflow-change approval routes", () => {
       git(wt, ["config", "diff.external", "echo forged"]);
       const benign = commit(wt, FILE, "name: benign\n");
       git(wt, ["replace", held, benign]);
+      git(wt, ["config", "diff.orderFile", "/nonexistent-order-file"]);
 
       const res = await diff(app, task.id, held);
       expect(res.json().patch).toContain("+name: held");
@@ -163,7 +164,7 @@ describe("workflow-change approval routes", () => {
         .run();
 
       const res = await diff(app, task.id, big);
-      expect(res.json().patch).toContain("[diff truncated");
+      expect(res.json().truncated).toBe(true);
       fs.rmSync(wt, { recursive: true, force: true });
     });
 
