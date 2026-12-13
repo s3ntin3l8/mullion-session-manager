@@ -1785,6 +1785,9 @@
     grid-column: 1 / -1;
     grid-row: 2;
   }
+  .storage-option-setting:empty {
+    display: none;
+  }
 }
 .storage-details {
   margin-top: 16px;

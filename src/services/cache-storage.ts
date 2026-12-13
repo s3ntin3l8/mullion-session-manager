@@ -487,8 +487,10 @@ async function measureByAge(
   for (const name of await fs.readdir(full).catch(() => [] as string[])) {
     const target = path.join(full, name);
     try {
-      const ageMs = now - (await fs.lstat(target)).mtimeMs;
-      entries.push({ ageMs, bytes: await entrySize(target) });
+      const st = await fs.lstat(target);
+      // entrySize's sum, from the lstat already in hand.
+      const bytes = diskBytes(st) + (st.isDirectory() ? await dirSize(target) : 0);
+      entries.push({ ageMs: now - st.mtimeMs, bytes });
     } catch {
       // gone since the listing: neither counts nor frees anything
     }

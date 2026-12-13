@@ -210,8 +210,11 @@ in `cache-storage.ts`; every other id is relative to `~/.cache` or the home
 directory). It resolves to `<cwd>/.turbo/cache` for each project on the local
 host (`projects` rows only) and for each real directory directly under that
 project's `.wt/`; paths come from those rows, never from the request. Other
-hosts' checkouts are not reached. The inventory sums the bytes and lists them per
-checkout (`breakdown`). Pruning is age-based: entries last modified more than
+hosts' checkouts are not reached. The inventory lists them per
+checkout (`breakdown`): `totalBytes` is the whole directory, `bytes` what the
+saved age limit would free, and `byAge` that figure for every limit Settings
+offers (`TURBO_AGE_CHOICES_DAYS`) plus the saved one, so picking a limit updates
+the estimate without re-measuring. Pruning is age-based: entries last modified more than
 `diskCleanup.turboMaxAgeDays` ago (default 7; `0` = clear all) go, except any
 modified within the last 10 minutes (`IN_USE_GRACE_MS`), so a running `turbo`
 build is not broken. Only the children of `.turbo/cache` are removed, never
