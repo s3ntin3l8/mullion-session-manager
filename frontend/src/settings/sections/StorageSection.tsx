@@ -495,16 +495,19 @@ export function StorageSection() {
           : failed(data),
       )
     : null;
-  const artifactsRow = tierRow(
-    "Build output in kept worktrees",
-    probes.worktreeArtifacts,
-    (data) => {
-      const ticked = data.byType.filter((t) =>
-        selectedOptIns.includes(WORKTREE_ARTIFACT_OPT_INS[t.id]),
-      );
-      return ticked.length > 0 ? { bytes: ticked.reduce((sum, t) => sum + t.bytes, 0) } : null;
-    },
+  // Gated before tierRow like androidRow: a pending or failed probe would
+  // otherwise list a source the cleanup won't touch when nothing is ticked.
+  const artifactsOptedIn = WORKTREE_ARTIFACT_IDS.some((id) =>
+    selectedOptIns.includes(WORKTREE_ARTIFACT_OPT_INS[id]),
   );
+  const artifactsRow = !artifactsOptedIn
+    ? null
+    : tierRow("Build output in kept worktrees", probes.worktreeArtifacts, (data) => {
+        const ticked = data.byType.filter((t) =>
+          selectedOptIns.includes(WORKTREE_ARTIFACT_OPT_INS[t.id]),
+        );
+        return ticked.length > 0 ? { bytes: ticked.reduce((sum, t) => sum + t.bytes, 0) } : null;
+      });
   const present = (rows: Array<TierRow | null>) =>
     rows.filter((row): row is TierRow => row !== null);
 
@@ -519,7 +522,7 @@ export function StorageSection() {
       worktreeArtifacts &&
       (worktreeArtifacts.worktrees.length > 0 || worktreeArtifacts.byType.some((t) => t.bytes > 0)),
     ) ||
-    WORKTREE_ARTIFACT_IDS.some((id) => selectedOptIns.includes(WORKTREE_ARTIFACT_OPT_INS[id]));
+    artifactsOptedIn;
   const hasManual =
     Boolean(worktrees?.available && orphanedWorktrees.length > 0) ||
     keptSessionWorktrees(sessions).length > 0;

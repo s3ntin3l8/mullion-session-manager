@@ -438,12 +438,12 @@ export async function inspectCacheStorage(
   for (const entry of PROJECT_CACHE_DIRS) {
     const breakdown: NonNullable<CacheDirStatus["breakdown"]> = [];
     for (const { project, full } of await projectCacheRoots(entry, options)) {
-      const byAge = await bytesByAge(full, limits, options);
+      const { totalBytes, byAge } = await measureByAge(full, limits, options);
       breakdown.push({
         project,
         path: full,
         bytes: byAge.find((a) => a.maxAgeDays === saved)?.bytes ?? 0,
-        totalBytes: await dirSize(full),
+        totalBytes,
         byAge,
       });
     }
@@ -473,31 +473,35 @@ function projectCacheMaxAgeDays(options: CacheStorageOptions): number {
 }
 
 /**
- * What `pruneProjectCache` would free in one cache directory at each age
- * limit: the entries past the limit and outside the in-use grace window.
+ * One walk of a project cache directory: its whole size (what `dirSize`
+ * reports) and what `pruneProjectCache` would free at each age limit, the
+ * entries past the limit and outside the in-use grace window.
  */
-async function bytesByAge(
+async function measureByAge(
   full: string,
   limits: readonly number[],
   options: CacheStorageOptions,
-): Promise<CacheAgeBytes[]> {
+): Promise<{ totalBytes: number; byAge: CacheAgeBytes[] }> {
   const now = options.now ?? Date.now();
   const entries: Array<{ ageMs: number; bytes: number }> = [];
   for (const name of await fs.readdir(full).catch(() => [] as string[])) {
     const target = path.join(full, name);
     try {
       const ageMs = now - (await fs.lstat(target)).mtimeMs;
-      if (ageMs >= IN_USE_GRACE_MS) entries.push({ ageMs, bytes: await entrySize(target) });
+      entries.push({ ageMs, bytes: await entrySize(target) });
     } catch {
-      // gone since the listing: frees nothing
+      // gone since the listing: neither counts nor frees anything
     }
   }
-  return limits.map((maxAgeDays) => ({
-    maxAgeDays,
-    bytes: entries
-      .filter((e) => e.ageMs >= maxAgeDays * DAY_MS)
-      .reduce((sum, e) => sum + e.bytes, 0),
-  }));
+  return {
+    totalBytes: entries.reduce((sum, e) => sum + e.bytes, 0),
+    byAge: limits.map((maxAgeDays) => ({
+      maxAgeDays,
+      bytes: entries
+        .filter((e) => e.ageMs >= IN_USE_GRACE_MS && e.ageMs >= maxAgeDays * DAY_MS)
+        .reduce((sum, e) => sum + e.bytes, 0),
+    })),
+  };
 }
 
 // Removes the entries of each project's cache that are older than the age limit
