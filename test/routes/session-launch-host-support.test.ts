@@ -249,6 +249,8 @@ describe("launch gating on negotiated agent support (issue #2569)", () => {
     const newPeer = await addHost("auto-new", 4);
     negotiate(oldPeer, legacy);
     negotiate(newPeer, modern());
+    // The local host competes on its real load; keep it out of the way.
+    vi.spyOn(os, "loadavg").mockReturnValue([1000, 1000, 1000]);
     const projectId = await mappedProject("auto-model", [oldPeer, newPeer], "auto");
     installFakeBackends();
 
