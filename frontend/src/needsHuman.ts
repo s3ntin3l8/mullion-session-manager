@@ -18,6 +18,7 @@ export type NeedsHumanReason =
   | "ci-unfixable"
   | "ci-still-red"
   | "ci-cancelled"
+  | "code-scanning-alerts"
   | "review-inconclusive"
   | "rate-limited"
   | "worker-not-started"
@@ -25,14 +26,20 @@ export type NeedsHumanReason =
   | "head-diverged";
 
 /** The review-loop reasons that name a parked CI check — red, or (#3604
- * `ci-cancelled`) cancelled and not re-run (`ciHoldNote` carries the check
- * names and, for `ci-unfixable`, the worker's reason). Unlike the round-cap
+ * `ci-cancelled`) cancelled and not re-run, or a code-scanning check with alerts
+ * (`ciHoldNote` carries the check names and, for `ci-unfixable`, the worker's
+ * reason; for `code-scanning-alerts`, the checks' titles). Unlike the round-cap
  * reasons they are shown even while the task still holds an approval, which is
  * exactly when they happen (a CI fix keeps the approval). */
 export function isCiHoldReason(
   reason: NeedsHumanReason | null | undefined,
-): reason is "ci-unfixable" | "ci-still-red" | "ci-cancelled" {
-  return reason === "ci-unfixable" || reason === "ci-still-red" || reason === "ci-cancelled";
+): reason is "ci-unfixable" | "ci-still-red" | "ci-cancelled" | "code-scanning-alerts" {
+  return (
+    reason === "ci-unfixable" ||
+    reason === "ci-still-red" ||
+    reason === "ci-cancelled" ||
+    reason === "code-scanning-alerts"
+  );
 }
 
 /** The card-sized stand-in for a `ciHoldNote`: the failing check's name when
@@ -57,8 +64,20 @@ export const CI_HOLD_HINT =
 export const CI_CANCELLED_HINT =
   "Re-run the cancelled check on GitHub; the task approves itself once it passes. Pushing a new commit also re-arms the task.";
 
+/** What a human can do about code-scanning alerts: Mullion's worker cannot
+ * dismiss them. */
+export const CODE_SCANNING_HINT =
+  "Triage them on GitHub (fix, or dismiss as false positive), then re-run the check.";
+
+/** The PR's open code-scanning alerts, derived from its URL; null without one. */
+export function codeScanningAlertsUrl(prUrl: string | null | undefined): string | null {
+  const m = safeGithubUrl(prUrl)?.match(/^(.+)\/pull\/(\d+)\/?$/);
+  return m ? `${m[1]}/security/code-scanning?query=pr%3A${m[2]}+is%3Aopen` : null;
+}
+
 /** The hint for a parked CI check, by reason. */
 export function ciHoldHint(reason: NeedsHumanReason | null | undefined): string {
+  if (reason === "code-scanning-alerts") return CODE_SCANNING_HINT;
   return reason === "ci-cancelled" ? CI_CANCELLED_HINT : CI_HOLD_HINT;
 }
 
@@ -106,6 +125,10 @@ export function needsHumanText(
       return note
         ? `a CI check was cancelled and has not passed since: ${note}`
         : "a CI check was cancelled and has not passed since";
+    case "code-scanning-alerts":
+      return note
+        ? `code scanning reported new alerts on this PR: ${note}`
+        : "code scanning reported new alerts on this PR";
     case "review-inconclusive":
       return "the review ended without a verdict twice — retry the review or review by hand";
     case "no-progress":

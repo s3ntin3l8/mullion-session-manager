@@ -17,6 +17,7 @@ import { prStatuses, prTriadItems, type PrStatusInput } from "../github/prPhase.
 import { parseReviewRounds } from "../lib/reviewRounds.js";
 import {
   ciHoldHint,
+  codeScanningAlertsUrl,
   isCiHoldReason,
   isMergeNeedsHumanReason,
   needsHumanText,
@@ -218,6 +219,7 @@ export function TaskDetailView({
     docked ? onBack() : goSidebarBack({ kind: "task", taskId: task.id }, onBack);
   const syncError = visibleTaskSyncError(task);
   const capAnnounced = typeof task.autoReturnCapAnnouncedAt === "string";
+  const alertsUrl = codeScanningAlertsUrl(task.prUrl);
 
   const projectName = projects.find((p) => p.id === task.projectId)?.name ?? task.projectName;
   const worker =
@@ -320,6 +322,11 @@ export function TaskDetailView({
         <HumanCallout testId="ci-hold-needs-human">
           {`Needs a human: ${needsHumanText(task.needsHumanReason, task.ciHoldNote)}`}
           <div>{ciHoldHint(task.needsHumanReason)}</div>
+          {task.needsHumanReason === "code-scanning-alerts" && alertsUrl && (
+            <a className="sb-link" href={alertsUrl} target="_blank" rel="noreferrer">
+              Open this PR's alerts
+            </a>
+          )}
         </HumanCallout>
       )}
 

@@ -3016,7 +3016,9 @@ unavailable" flag is no longer set; a value left by an earlier version is
 cleared on the next tick.) The trigger is a red Actions run (the coarse
 `fetchRunsForHead` status) **or** GitHub's `unstable` merge state — the cheap
 signal for a red check from another app, which never turns the Actions status
-red. Either way the task's check runs are then read
+red — **or** a finished green aggregate (`success`, or an answered `null`: no
+workflow runs) beside a red check (`#4001`, below). In each case the task's
+check runs are then read
 (`fetchCheckRunsForHead`, `github.ts`, `GET /commits/{sha}/check-runs`) and
 the worker is returned if one has a red conclusion
 (`isRedCheckConclusion`: anything other than `success`, `skipped`,
@@ -3054,11 +3056,32 @@ section: GitHub runs no workflows on a conflicting PR, so an empty checks list
 there is a symptom of the conflict, not a green CI. A task that is already `done` and waiting on a
 merge cannot be returned; its `mergeError` names the red checks instead.
 
-**`mergeableState === "blocked"` was considered and rejected** for the same
-reason the original #755 design doc already ruled it out: this repo (like
-most with `required_conversation_resolution` on) can read `"blocked"` with
-perfectly green CI whenever Mullion's own review agent has left an
-unresolved inline PR comment thread — a false positive unrelated to CI.
+**`mergeableState === "blocked"` is still not a trigger**, for the reason the
+original #755 design doc ruled it out: this repo (like most with
+`required_conversation_resolution` on) can read `"blocked"` with perfectly green
+CI whenever Mullion's own review agent has left an unresolved inline PR comment
+thread. But a red **required** check from another app also reads `blocked` (and
+`draft` on a draft PR), never `unstable`, so such a task sat approved in
+`reviewing` with nothing acting on it (`#4001`). The check runs are the trigger
+instead, whatever the merge state: with a green aggregate, a red **latest** run
+of any check name (`latestCheckRunsByName`) opens the path. An `in_progress`
+aggregate, an unanswered runs lookup and an unanswered check-run lookup still
+stand it down.
+
+**Code-scanning checks go to a human, not the worker (`#4001`).** A check run
+posted by `github-advanced-security` (GitHub's `CodeQL` check and one per other
+SARIF tool; `github-code-scanning` is accepted too — the `Analyze` jobs of a
+CodeQL workflow are ordinary `github-actions` checks) is left out of every CI
+return: a worker cannot dismiss alerts, and alerts already open on the base
+branch cannot be fixed from the PR. When such checks are all that is red,
+`holdCodeScanningAlerts` parks the task at once (no round spent, no seedable
+worker needed): `needsHumanReason: "code-scanning-alerts"`, `ciHoldNote` as
+`<check names> — <output titles>` (flattened, redacted, capped), and one PR
+comment linking `/security/code-scanning?query=pr%3A<n>+is%3Aopen`. With another
+red check or failed workflow beside it, the worker is returned for that one
+only, and the alerts park once they are all that is left. Any other red
+non-Actions check takes the ordinary path: one return for the head, then
+`ci-still-red`, since there is no Actions run to re-run.
 
 Shares `tasks.autoReturnRounds`/`maxAutoReturnRounds` — the same counter and
 cap every other auto-return trigger uses (`reason: "ci"`). Once the cap is
@@ -3149,8 +3172,9 @@ naming the checks (and, from GitHub's `mergeable_state`, whether any is required
 `unstable` means none is, `blocked` means one is). A human push moves the head,
 and `reannounceCappedTasksAfterHumanPush` re-arms the task. A re-run that passes
 lifts the park instead: `releaseGreenRedCiPark` (called in `attemptAutoApprove`,
-ahead of the verdict gates) clears a `ci-unfixable` or `ci-still-red` park once
-the Actions aggregate is `success` and every check run on the parked head
+ahead of the verdict gates) clears a `ci-unfixable`, `ci-still-red` or
+`code-scanning-alerts` park once the Actions aggregate is `success` (or an
+answered `null`) and the latest run of every check name on the parked head
 (`lastReviewedHeadSha`) has finished passing (`isPassingCheckConclusion`; pending
 or cancelled is not an answer yet). It resets `ciRerunCount`, since the green
 head disproves the "re-runs did not clear it" premise, and the inconclusive-review

@@ -126,6 +126,20 @@ describe("TaskDetailView needs a human", () => {
     expect(screen.queryByTestId("ci-hold-needs-human")).toBeNull();
   });
 
+  it("links a code-scanning park to the PR's open alerts", () => {
+    const t = task({
+      ...parked,
+      needsHumanReason: "code-scanning-alerts",
+      prUrl: "https://github.com/o/r/pull/7",
+    });
+    setTasks([t]);
+    renderDetail(t.id);
+    expect(screen.getByRole("link", { name: "Open this PR's alerts" })).toHaveAttribute(
+      "href",
+      "https://github.com/o/r/security/code-scanning?query=pr%3A7+is%3Aopen",
+    );
+  });
+
   it.each([
     ["rebase-exhausted", /Needs a human: auto-rebase gave up, the PR still conflicts with main/],
     ["blocked-threads", /Needs a human: merge blocked on unresolved review conversations/],

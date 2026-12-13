@@ -1363,6 +1363,9 @@ export const tasks = sqliteTable(
         // #3604 — a required check was CANCELLED on the head (not red), and
         // re-running its Actions run did not clear it.
         "ci-cancelled",
+        // A code-scanning check is red on the head: only a human can triage
+        // the alerts. A review-loop reason, parked like `ci-still-red`.
+        "code-scanning-alerts",
         // The review ended without a verdict even after its one automatic
         // re-arm (`flagExhaustedInconclusiveReviews`); set with the announce
         // stamp, cleared by Retry review, a human push or a later verdict.
@@ -1390,6 +1393,7 @@ export const tasks = sqliteTable(
     // `ci-unfixable`, the worker's sanitised reason. `ci-cancelled` (#3604) is
     // the same park for a check whose latest run was CANCELLED, after re-runs of
     // the run that owns it did not clear it; `ciHoldNote` names the checks.
+    // `code-scanning-alerts`'s note names the checks and their output titles.
     ciHoldNote: text("ci_hold_note"),
     // The PR head a human chose "Merge anyway" on while only NON-required checks
     // were red. `attemptMerge`'s `unstable` arm merges only while this equals the
