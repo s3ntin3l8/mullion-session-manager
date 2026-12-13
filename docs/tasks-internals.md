@@ -3081,7 +3081,12 @@ comment linking `/security/code-scanning?query=pr%3A<n>+is%3Aopen`. With another
 red check or failed workflow beside it, the worker is returned for that one
 only, and the alerts park once they are all that is left (a `ci-still-red` park
 on such a head names both). A code-scanning check never reopens a `done` task
-for a post-approve CI fix either. Any other red
+for a post-approve CI fix either. Unlike the same-head hold, this park takes only the tick
+that sets it: later ticks fall through, so a conflicted head is still
+auto-rebased and a new PR comment still reaches the worker. It replaces an
+approved task's round-cap stamp (the board hides that text behind the
+approval), and a cancelled check beside the alerts is still re-run
+(`holdCancelledCi`), so the park can lift. Any other red
 non-Actions check takes the ordinary path: one return for the head, then
 `ci-still-red`, since there is no Actions run to re-run.
 
