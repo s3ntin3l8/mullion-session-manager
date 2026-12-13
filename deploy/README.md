@@ -874,6 +874,35 @@ gui/$UID <plist>` + `launchctl enable`. The job is booted out first (that is
   `scripts/run-with-env.sh`, which PARSES the install's `.env` (parsing, not
   sourcing — `EnvironmentFile=` never executes the file) and `exec`s node.
   Your `.env` stays live-editable: edit it and restart the job.
+- **Native modules.** Before `exec`, `scripts/run-with-env.sh` loads every native
+  addon the release ships, the same way the server does (`require` of the
+  package). The list is discovered, not hard-coded: a `.node` file directly in
+  `<package>/build/Release`, or one or two levels under `<package>/prebuilds`
+  (including `@scope/<package>`). A file nested further (node-pty's
+  `prebuilds/win32-x64/conpty/conpty.node`) or kept elsewhere (`lib/*.node`, a
+  `lightningcss.*.node` beside the package) is not rebuilt. `better-sqlite3`
+  and `node-pty` ship N-API prebuilds,
+  which stay valid across Node majors — `brew upgrade node` does not by
+  itself make them fail to load. A source build left under `build/Release`, a
+  binary for another architecture, or a future addon that is not N-API can
+  still fail with `ERR_DLOPEN_FAILED`. On that error (or `NODE_MODULE_VERSION`
+  in the message) the launcher runs `npm rebuild` for those packages under
+  `$MULLION_NODE_BIN`, with a 5 minute timeout (a non-numeric or zero timeout
+  is ignored and the 5 minutes apply). The default install's binary is
+  `Mullion Server.app/Contents/MacOS/mullion-node`, and that directory has
+  neither `node` nor `npm`, so the rebuild puts a `node` symlink to
+  `$MULLION_NODE_BIN` first on PATH; `npm` itself stays the one the job
+  already finds, unless one sits beside the binary. If the node `npm` would
+  run is still not `$MULLION_NODE_BIN`, the rebuild is skipped rather than
+  compiling for a different ABI — run `scripts/macos-app-wrapper.sh build`,
+  then delete the marker below to retry. A rebuild that
+  does not make the addons load is recorded in
+  `<install root>/native-module-rebuild` and not repeated for that release
+  directory and Node ABI; delete that file to retry. A rebuild that fixes the
+  load is not recorded, so a later regression tries again. A healthy load, any
+  other preflight error, and a failed rebuild all still `exec` the server.
+  The `.env` is still parsed, never sourced
+  ([#4012](https://github.com/s3ntin3l8/mullion-session-manager/issues/4012)).
 - **The label.** `com.mullion.primary` / `com.mullion.agent` is what the
   self-update restarts. It is written into the job's `MULLION_SERVICE_UNIT`,
   so renaming the job does not need a script edit.
