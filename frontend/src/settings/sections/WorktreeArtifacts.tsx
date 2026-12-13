@@ -6,6 +6,7 @@ import {
 import { Toggle, TextInput } from "../../ui/primitives.js";
 import { formatBytes } from "../../formatBytes.js";
 import { useDashboardStore } from "../../store/index.js";
+import { CleanupOptionGroup, CleanupOptionRow } from "./CleanupOptionRow.js";
 
 // Issue #3949 — rebuildable build output inside worktrees that are kept
 // (a live session, an open task, a merged branch still open). Whole-worktree
@@ -46,19 +47,20 @@ export function WorktreeArtifacts({
   if (shown.length === 0 && worktrees.length === 0) return null;
   return (
     <div data-testid="worktree-artifacts">
-      <div className="storage-subhead">
-        Build output in kept worktrees
-        {status && status.totalBytes > 0 && ` · ${formatBytes(status.totalBytes)}`}
-      </div>
-      <div className="settings-info-table">
+      <CleanupOptionGroup
+        title={`Build output in kept worktrees${
+          status && status.totalBytes > 0 ? ` · ${formatBytes(status.totalBytes)}` : ""
+        }`}
+      >
         {shown.map((id) => {
           const optIn = WORKTREE_ARTIFACT_OPT_INS[id];
           const on = optIns.includes(optIn);
           return (
-            <div key={id} className="settings-info-row">
-              <span className="settings-info-key">{LABEL[id]}</span>
-              <span className="settings-info-value">
-                {formatBytes(bytesOf(id))}{" "}
+            <CleanupOptionRow
+              key={id}
+              label={LABEL[id]}
+              size={formatBytes(bytesOf(id))}
+              control={
                 <Toggle
                   size="small"
                   on={on}
@@ -73,48 +75,59 @@ export function WorktreeArtifacts({
                     })
                   }
                 />
-              </span>
-            </div>
+              }
+            />
           );
         })}
-        <div className="settings-info-row">
-          <span className="settings-info-key">Idle for at least (days)</span>
-          <span className="settings-info-value">
-            <TextInput
-              small
-              type="number"
-              min={1}
-              max={365}
-              aria-label="Days a worktree must be idle before its build output is removed"
-              value={settings.diskCleanup.worktreeArtifactIdleDays}
-              onChange={(event) => {
-                const days = Math.round(Number(event.target.value));
-                if (Number.isFinite(days) && days >= 1 && days <= 365) {
-                  updateSettings({ diskCleanup: { worktreeArtifactIdleDays: days } });
-                }
-              }}
-            />
-          </span>
-        </div>
-      </div>
-      {worktrees.length > 0 && (
-        <ul className="settings-footer-note" data-testid="worktree-artifacts-list">
-          {worktrees.map((worktree) => (
-            <li key={worktree.path}>
-              {worktree.projectName} / {worktree.slug} · {REASON_LABEL[worktree.reason]} ·{" "}
-              {worktree.dirs
-                .map((d) => `${LABEL[d.id].split(" ")[0]} ${formatBytes(d.bytes)}`)
-                .join(", ")}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="settings-footer-note">
-        Only directories git ignores are removed, and only from worktrees that no session, task or
-        process is using and nothing has touched in the last 10 minutes: idle ones, or ones whose
-        branch is merged or gone. The checkout and its tracked files are never touched, and the
-        output is rebuilt by the next build or install. Aggressive cleanup only.
-      </div>
+        <CleanupOptionRow
+          label="Idle for at least"
+          note={
+            <>
+              Only directories git ignores go, from worktrees nothing has used or touched in the
+              last 10 minutes: idle this long, or whose branch is merged or gone. Tracked files are
+              never touched; the next build or install rebuilds the output.
+            </>
+          }
+          setting={
+            <span className="storage-option-days">
+              <TextInput
+                small
+                type="number"
+                min={1}
+                max={365}
+                aria-label="Days a worktree must be idle before its build output is removed"
+                value={settings.diskCleanup.worktreeArtifactIdleDays}
+                onChange={(event) => {
+                  const days = Math.round(Number(event.target.value));
+                  if (Number.isFinite(days) && days >= 1 && days <= 365) {
+                    updateSettings({ diskCleanup: { worktreeArtifactIdleDays: days } });
+                  }
+                }}
+              />{" "}
+              days
+            </span>
+          }
+          detailsLabel={`${String(worktrees.length)} ${worktrees.length === 1 ? "worktree" : "worktrees"}`}
+          details={
+            worktrees.length > 0 && (
+              <ul className="storage-option-list" data-testid="worktree-artifacts-list">
+                {worktrees.map((worktree) => (
+                  <li key={worktree.path}>
+                    <span title={worktree.path}>
+                      {worktree.projectName} / {worktree.slug} · {REASON_LABEL[worktree.reason]}
+                    </span>
+                    <span>
+                      {worktree.dirs
+                        .map((d) => `${LABEL[d.id].split(" ")[0]} ${formatBytes(d.bytes)}`)
+                        .join(", ")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        />
+      </CleanupOptionGroup>
     </div>
   );
 }

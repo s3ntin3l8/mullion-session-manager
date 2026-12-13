@@ -94,6 +94,30 @@ describe("Settings -> Storage -> build output in kept worktrees", () => {
     );
   });
 
+  it("counts only the ticked types in the aggressive tier's estimate", async () => {
+    arrange(["worktree-node-modules"]);
+    const { container } = render(<StorageSection />);
+    await screen.findByTestId("worktree-artifacts");
+    const tier = container.querySelector(".storage-tier.aggressive")!;
+    await waitFor(() => expect(tier.textContent).toContain("Build output in kept worktrees"));
+    expect(tier.textContent).toContain("1.0 GiB");
+    expect(tier.textContent).not.toContain("8.0 GiB");
+  });
+
+  it("leaves the tier row out while nothing is ticked, even while measuring", async () => {
+    arrange();
+    vi.spyOn(api, "getWorktreeArtifacts").mockResolvedValue({
+      state: "measuring",
+      measuredAt: null,
+      startedAt: new Date().toISOString(),
+    } as never);
+    const { container } = render(<StorageSection />);
+    await screen.findByText("Aggressive cleanup…");
+    await waitFor(() => expect(api.getWorktreeArtifacts).toHaveBeenCalled());
+    const tier = container.querySelector(".storage-tier.aggressive")!;
+    expect(tier.textContent).not.toContain("Build output in kept worktrees");
+  });
+
   it("shows nothing when there is no build output and nothing opted in", async () => {
     setup();
     render(<StorageSection />);

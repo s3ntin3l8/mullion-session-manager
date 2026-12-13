@@ -108,8 +108,36 @@ describe("the Turborepo cache as a project-local build cache", () => {
         ["proj", other],
       ].sort(),
     );
-    expect(turbo?.bytes).toBe(turbo?.breakdown?.reduce((n, b) => n + b.bytes, 0));
-    expect(turbo?.bytes).toBeGreaterThanOrEqual(4096 + 8192);
+    expect(turbo?.totalBytes).toBe(turbo?.breakdown?.reduce((n, b) => n + b.totalBytes, 0));
+    expect(turbo?.totalBytes).toBeGreaterThanOrEqual(4096 + 8192);
+    // Every entry is brand new, so the saved 7-day limit would free nothing.
+    expect(turbo?.bytes).toBe(0);
+  });
+
+  it("estimates what each age limit would free, not the whole directory", async () => {
+    const app = await buildTestApp();
+    app.db.insert(projects).values({ name: "proj", cwd: root }).run();
+    const main = path.join(root, ".turbo", "cache");
+    await entry(main, "old.tar.zst", 64 * 1024, 30 * DAY);
+    await entry(main, "week.tar.zst", 64 * 1024, 8 * DAY);
+    await entry(main, "fresh.tar.zst", 64 * 1024, 2 * DAY);
+    await entry(main, "building.tar.zst", 64 * 1024, 60 * 1000);
+    await optIn(app, ["turbo"], 10);
+
+    const res = await app.inject({ method: "GET", url: "/api/storage/caches?refresh=1" });
+    const turbo = res.json<CacheStorageStatus>().caches.find((c) => c.id === "turbo")!;
+    const at = (days: number) => turbo.byAge?.find((a) => a.maxAgeDays === days)?.bytes ?? -1;
+    // The saved limit (10) is reported alongside the offered ones.
+    expect(turbo.byAge?.map((a) => a.maxAgeDays)).toEqual([0, 1, 3, 7, 10, 14, 30, 90]);
+    expect(turbo.bytes).toBe(at(10));
+    expect(turbo.breakdown?.[0]?.bytes).toBe(at(10));
+    // Each step frees one more 64 KiB entry; the in-use one is never counted.
+    expect(at(90)).toBe(0);
+    expect(at(14)).toBeGreaterThanOrEqual(64 * 1024);
+    expect(at(7)).toBeGreaterThan(at(14));
+    expect(at(1)).toBeGreaterThan(at(7));
+    expect(at(0)).toBe(at(1));
+    expect(turbo.totalBytes).toBeGreaterThan(at(0));
   });
 
   it("prunes by age: an old entry goes, a fresh one stays, in the project and its worktree", async () => {
@@ -121,7 +149,7 @@ describe("the Turborepo cache as a project-local build cache", () => {
     const freshMain = await entry(main, "fresh.tar.zst", 100, 1 * DAY);
     const oldWt = await entry(wt, "old.tar.zst", 100, 30 * DAY);
     const recent = await entry(wt, "building.tar.zst", 100, 60 * 1000);
-    await optIn(app, ["turbo"]);
+    await optIn(app, ["turbo"], 7);
 
     const job = await cleanup(app, ["turbo"]);
     expect(job.steps.find((s) => s.source === "caches")?.state).toBe("done");

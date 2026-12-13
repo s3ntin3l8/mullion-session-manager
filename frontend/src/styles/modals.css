@@ -1670,6 +1670,125 @@
   display: flex;
   gap: 6px;
 }
+/* Settings → Storage's "Aggressive cleanup options": one grid for every
+   opt-in (volumes, images, caches, build output), so each row's label, own
+   setting, size and toggle sit in the same columns. */
+.storage-options {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+.storage-option-group {
+  border: 1px solid var(--border-soft);
+  border-radius: 11px;
+  overflow: hidden;
+}
+.storage-option-group-title {
+  padding: 8px 14px;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+  font-weight: 700;
+  background: var(--field);
+}
+.storage-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 6.5rem 2.75rem;
+  column-gap: 14px;
+  align-items: center;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-soft);
+}
+.storage-option-group-title + .storage-option {
+  border-top: 0;
+}
+.storage-option-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 0.78125rem;
+}
+.storage-option-note {
+  font-size: 0.71875rem;
+  color: var(--dim);
+}
+.storage-option-size {
+  font-family: "Geist Mono", monospace;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.storage-option-control {
+  display: flex;
+  justify-content: flex-end;
+}
+.storage-option-days {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.storage-option-days input {
+  width: 4.5rem;
+}
+.storage-option-details {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+}
+.storage-option-details summary {
+  cursor: pointer;
+  font-size: 0.71875rem;
+  color: var(--muted);
+}
+.storage-option-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.storage-option-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 0.71875rem;
+  color: var(--muted);
+}
+.storage-option-list li > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.storage-option-list li > :last-child {
+  flex-shrink: 0;
+  font-family: "Geist Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+.storage-options-note {
+  margin: 0;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-soft);
+}
+@media (max-width: 560px) {
+  .storage-option {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    row-gap: 6px;
+  }
+  .storage-option-setting {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .storage-option-setting:empty {
+    display: none;
+  }
+}
 .storage-details {
   margin-top: 16px;
 }
