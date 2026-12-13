@@ -317,8 +317,10 @@ jobs:
         # (A prebuilt mcr.microsoft.com/playwright container would also avoid
         # apt, but `npm ci` compiles node-pty from source on Linux and the
         # image has no toolchain, so it would need apt for that instead.)
-        # `--only-shell`: every launch here is headless, which runs the headless
-        # shell; the full Chromium build would be downloaded and cached unused.
+        # `--only-shell`: BrowserManager (`src/services/browser-manager.ts`)
+        # launches with `headless: true` and no `channel`, which runs the
+        # headless shell; the full Chromium build would be cached unused. A test
+        # that needs headed Chromium or a `channel` needs it installed here.
         run: npx playwright install --only-shell chromium
       # Install the pinned opencode (v2) the
       # `test/e2e/opencode-v2-contract.e2e.test.ts` contract test asserts
