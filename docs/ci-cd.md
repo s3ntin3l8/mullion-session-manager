@@ -94,7 +94,8 @@ gate). This repo's own `.secrets.baseline` is verified clean, so
   `coverage-fail-under: 70`, `test-shards: 2`. Skips format-check in CI
   (root-level `make format-check` hook covers it).
 - **`test-e2e`**: Custom job — checkout, `npm ci`,
-  `npx playwright install chromium` (cached; no `--with-deps`, so no apt), then installs a **pinned,
+  `npx playwright install --only-shell chromium` (cached under the Playwright
+  version; no `--with-deps`, so no apt), then installs a **pinned,
   integrity-checked `opencode` binary** (currently `2.0.29`) via a
   dedicated `test/e2e/opencode/` workspace with its own `package-lock.json`
   — `npm ci` there enforces the lockfile's integrity hash, so a registry
@@ -241,6 +242,13 @@ gate). This repo's own `.secrets.baseline` is verified clean, so
   never cancelled by a later push. Cancelling leaves `cancelled` checks on
   the _old_ head SHA, which branch protection does not evaluate — the
   newest run for the current head SHA always completes.
+- **Actions cache size**: `actions-cache-prune.yml` calls the shared
+  workflow of the same name weekly and when a pull request closes, to stay
+  under GitHub's 10 GB limit. It deletes closed pull requests' caches, entries
+  unused for 7 days, and all but the newest 3 per ref of the Playwright,
+  npm and CodeQL TRAP prefixes. `visual-kit-base-` is deliberately not
+  trimmed by count: an open pull request looks up its merge base's render.
+  Running it by hand is a dry run unless `dry-run` is unticked.
 - **Action pinning**: this repo's own workflows pin every first-party action
   by SHA (`actions/checkout@3d3c42e…`, `actions/setup-node@949feb24…`,
   `actions/cache@55cc8345…`), matching the shared workflow's own convention.

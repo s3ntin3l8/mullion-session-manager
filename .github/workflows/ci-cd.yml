@@ -272,7 +272,7 @@ jobs:
   test-e2e:
     runs-on: ubuntu-latest
     # 15. A normal run is ~1 minute. The slowest legitimate step is a cold
-    # Chromium download (every lockfile change misses the cache), which the
+    # Chromium download (every Playwright version bump misses the cache), which the
     # install step caps at 10 minutes on its own. It used to be 25 (2026-10-22 CI audit) to absorb a stalled
     # apt mirror in `playwright install --with-deps` (632s and 509s runs,
     # one fetching 25.9 MB at 43.1 kB/s) — apt no longer runs here, see the
@@ -288,23 +288,23 @@ jobs:
           cache: "npm"
       - name: Install dependencies
         run: npm ci
-      # Caches the downloaded Chromium binary — keyed off a hash of the
-      # whole root package-lock.json (the pinned `playwright` version lives
-      # in there, so a version bump invalidates the cache automatically),
-      # not restricted to just the playwright entry: hashFiles() can't hash
-      # a sub-field, only whole files. No restore-keys fallback, so an
-      # unrelated dependency bump costs a full re-download rather than
-      # silently reusing a stale browser build under a partial-match key.
+      # Keyed on the installed Playwright version alone, which is what decides the
+      # browser build: keying on the lockfile saved a new ~300 MB entry on every
+      # unrelated dependency bump (#4024). No restore-keys fallback, so a version
+      # bump downloads afresh rather than reusing a stale build.
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright/package.json").version')" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - name: Install Playwright Chromium
         # A tripwire: a stalled browser download on a cache miss fails THIS
         # step by name instead of spending the whole job's budget. 10, not
-        # tighter: a cold miss pulls ~260 MB (Chromium + headless shell), and
-        # a slow-but-progressing download must not newly fail.
+        # tighter: a cold miss still pulls the headless shell and ffmpeg, and a
+        # slow-but-progressing download must not newly fail.
         timeout-minutes: 10
         # No `--with-deps`: it unconditionally runs `apt-get update` +
         # `install`, and apt was the variable part of this job (a run that
@@ -317,7 +317,9 @@ jobs:
         # (A prebuilt mcr.microsoft.com/playwright container would also avoid
         # apt, but `npm ci` compiles node-pty from source on Linux and the
         # image has no toolchain, so it would need apt for that instead.)
-        run: npx playwright install chromium
+        # `--only-shell`: every launch here is headless, which runs the headless
+        # shell; the full Chromium build would be downloaded and cached unused.
+        run: npx playwright install --only-shell chromium
       # Install the pinned opencode (v2) the
       # `test/e2e/opencode-v2-contract.e2e.test.ts` contract test asserts
       # against: `--standalone`, `OPENCODE_CONFIG_CONTENT` layering

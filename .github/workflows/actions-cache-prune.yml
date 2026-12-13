@@ -1,0 +1,40 @@
+name: Actions cache prune
+
+# Keeps the repository under GitHub's 10 GB Actions-cache limit, past which GitHub evicts least recently used
+# entries, the visual check's base renders included (#4024). The rules (closed pull requests, entries unused for
+# 7 days, all but the newest `keep` per prefix and ref) live in s3ntin3l8/.github's actions-cache-prune.yml.
+# A manual dispatch is a dry run unless `dry-run` is unticked; the weekly and pull-request runs delete.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Only log what would be deleted"
+        type: boolean
+        default: true
+
+jobs:
+  prune:
+    # A closed-PR run from a fork, or one Dependabot itself triggered, gets a read-only token; the weekly run
+    # covers it. The pull request that added this file is skipped, so a dry run came before the first deletion.
+    if: >-
+      ${{ github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.head.ref != 'ci-actions-cache-prune') }}
+    permissions:
+      actions: write
+      pull-requests: read
+    uses: s3ntin3l8/.github/.github/workflows/actions-cache-prune.yml@main
+    with:
+      # Superseded browser, lockfile and CodeQL TRAP revisions. Not `visual-kit-base-`: those are small, and an
+      # open pull request looks for its merge base's (the closed-PR and 7-day rules still apply to them).
+      prune-prefixes: |
+        playwright-chromium-
+        node-cache-Linux-x64-npm-
+        node-cache-Windows-x64-npm-
+        codeql-trap-
+      keep: 3
+      dry-run: ${{ inputs.dry-run || false }}
