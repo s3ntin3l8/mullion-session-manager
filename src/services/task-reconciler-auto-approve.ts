@@ -52,9 +52,14 @@ import { deriveTaskBranchName } from "./git-worktree.js";
 import { resolveGitHubToken, resolveMullionReviewLogins } from "./github-integration.js";
 import { getPullRequestByNumber, fetchPullRequestReviewThreads } from "./github-write.js";
 import { isTrustedPrAuthor, logIgnoredPrComments, resolveTrustedPrLogins } from "./task-trust.js";
-import { isRedCheckConclusion, actionsRunIdFromCheckUrl } from "./github.js";
+import { isRedCheckConclusion, actionsRunIdFromCheckUrl, latestCheckRunsByName } from "./github.js";
 import { isGitHubRateLimited } from "./github-fetch.js";
-import { holdRedCiWithoutProgress, releaseGreenRedCiPark } from "./task-ci-return-hold.js";
+import {
+  holdCodeScanningAlerts,
+  holdRedCiWithoutProgress,
+  isCodeScanningCheck,
+  releaseGreenRedCiPark,
+} from "./task-ci-return-hold.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { ciAllowsAutoApprovalOrRecover, LOST_RUN_WORKFLOWS } from "./task-ci-approval-gate.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
@@ -197,9 +202,13 @@ async function attemptReturnRedCiToWorker(
       "task reconcile: the PR is `unstable` but the Actions runs lookup did not answer, so the red-CI return stands down (it would risk pushing while Actions is mid-run); a failing non-Actions check will not return the worker until the lookup answers",
     );
   }
-  if (current.status !== "failure" && !unstableOnly) return false;
-  if (task.worktreePath === null || task.agentCommand === null) return false;
-  if (!commandSupportsSeed(task.agentCommand)) return false;
+  // A green aggregate (or an answered `null`: no workflow runs) can sit beside
+  // a red required check from another app, which reads `blocked` (`draft` on a
+  // draft PR), never `unstable`, so the merge state cannot be the trigger here.
+  // The check runs are read instead.
+  const settledGreen =
+    current.status === "success" || (current.status === null && current.runsAnswered);
+  if (current.status !== "failure" && !unstableOnly && !settledGreen) return false;
 
   const token = await resolveGitHubToken(app, current.repoRef, "read");
   if (!token) return false;
@@ -221,10 +230,17 @@ async function attemptReturnRedCiToWorker(
   ));
   if (!checkRuns.ok) return false;
   const allCheckRuns = checkRuns.runs;
+  const latestRuns = latestCheckRunsByName(allCheckRuns);
+  // Opened by the green aggregate alone, only the latest run of each name is
+  // red: that is what GitHub's merge gate reads.
+  const consideredRuns = current.status === "failure" || unstableOnly ? allCheckRuns : latestRuns;
   // `isRedCheckConclusion` is the one definition of "red" (a bare `failure`,
   // but also `timed_out` and `action_required`, which GitHub's merge gate
-  // blocks on just the same) — see its own doc comment.
-  const redChecks = allCheckRuns.filter((c) => isRedCheckConclusion(c.conclusion));
+  // blocks on just the same) — see its own doc comment. Code-scanning checks
+  // are never the worker's: they are left out of every return.
+  const redChecks = consideredRuns.filter(
+    (c) => isRedCheckConclusion(c.conclusion) && !isCodeScanningCheck(c),
+  );
   // On a workflow run, action_required can mean GitHub is waiting for
   // someone to approve the run. Leave it waiting without spending a round.
   const failedWorkflows =
@@ -237,7 +253,19 @@ async function attemptReturnRedCiToWorker(
         )
       : [];
   const workflowOnly = failedWorkflows.length > 0;
-  if (redChecks.length === 0 && !workflowOnly) return false;
+  const alerts = latestRuns.filter(
+    (c) => isRedCheckConclusion(c.conclusion) && isCodeScanningCheck(c),
+  );
+  if (redChecks.length === 0 && !workflowOnly) {
+    // Nothing for the worker. A red code-scanning check goes to a human — ahead
+    // of the seed guards, since no worker is needed for that. With another
+    // failure beside it the worker is returned for that one first, and the
+    // alerts park once they are all that is red.
+    if (alerts.length === 0) return false;
+    return holdCodeScanningAlerts(app, task, project, current, alerts);
+  }
+  if (task.worktreePath === null || task.agentCommand === null) return false;
+  if (!commandSupportsSeed(task.agentCommand)) return false;
   const failures = workflowOnly ? failedWorkflows : redChecks;
 
   // #1035 — BEFORE the auto-return-cap check: if the only failing required
@@ -257,7 +285,7 @@ async function attemptReturnRedCiToWorker(
       ).catch(() => null);
   if (
     pr !== null &&
-    (await attemptSelfHealPrTitle(app, task, current.repoRef, token, pr.title, allCheckRuns))
+    (await attemptSelfHealPrTitle(app, task, current.repoRef, token, pr.title, consideredRuns))
   ) {
     return true;
   }
@@ -290,7 +318,9 @@ async function attemptReturnRedCiToWorker(
         mergeableState: current.mergeableState,
         workflowOnly,
       },
-      failures,
+      // The alerts are named too: a park that outlives the other failure must
+      // still say what is holding the head.
+      [...failures, ...alerts],
     );
   }
 

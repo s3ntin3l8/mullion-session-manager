@@ -29,6 +29,7 @@ import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
+import { isCodeScanningCheck } from "./task-ci-return-hold.js";
 import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
@@ -41,7 +42,10 @@ export const MAX_POST_APPROVE_CI_FIXES = 2;
 
 export type PostApproveCiFixOutcome = "reopened" | "skipped";
 
-type PostApproveCiFixInput = { headSha: string; redChecks: { name: string }[] };
+type PostApproveCiFixInput = {
+  headSha: string;
+  redChecks: { name: string; app?: string | null }[];
+};
 
 /**
  * Put a `done` task whose PR is held by red non-required checks (`redChecks`,
@@ -57,7 +61,10 @@ export async function reopenForPostApproveRedCheck(
   current: PostApproveCiFixInput,
 ): Promise<PostApproveCiFixOutcome> {
   try {
-    return await reopen(app, task, project, current);
+    // A code-scanning check is never the worker's: reopening for one would only
+    // park the task again, and take "Merge anyway" away with it.
+    const redChecks = current.redChecks.filter((c) => !isCodeScanningCheck(c));
+    return await reopen(app, task, project, { ...current, redChecks });
   } catch (err) {
     app.log.warn(
       { err, taskId: task.id, headSha: current.headSha },

@@ -771,6 +771,14 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   re-arms the task. The simplest way out of a flake: re-run the failed check on
   GitHub. Once every check on that commit passes, the park lifts on its own and
   the task carries on (re-review if its review was cut short, then auto-approve).
+- `code-scanning-alerts` — code scanning (the `CodeQL` check, or another SARIF
+  tool's) is red on the PR, and nothing else is. The card names the check and the
+  task detail links the PR's open alerts. The worker is not sent back: it cannot
+  dismiss alerts, and alerts already open on the base branch cannot be fixed from
+  the PR. Triage them on GitHub (fix, or dismiss as false positive), then re-run
+  the check: once every check on that commit passes, the park lifts and the task
+  auto-approves on the approval it already has. A new commit also re-arms the
+  task.
 - `ci-cancelled` — a CI check was cancelled (typically by a newer run
   in the same concurrency group) and never ran again (GitHub will not merge the
   commit while a cancelled check is required), and re-running its Actions run
@@ -1714,7 +1722,9 @@ extensive design comments.
   (`maxAutoReturnRounds`) is not already spent — once it is, the task stays in
   Reviewing with one PR comment naming the failing check(s), and "Merge anyway"
   is the override when only non-required checks are red. A check that is only _pending_ never returns the worker, and
-  neither does a red check while the head's Actions runs are still going. The
+  neither does a red check while the head's Actions runs are still going. A
+  code-scanning check never returns the worker (see `code-scanning-alerts` under
+  "Needs a human"). The
   worker is also not sent back twice for the same commit: if the check is still
   red and the head has not moved, Mullion re-runs the failed jobs itself and, if
   that does not clear it, parks the task as "CI still red after the worker and two

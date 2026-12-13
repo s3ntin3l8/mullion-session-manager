@@ -1079,3 +1079,202 @@ describe("red CI on a head the worker was already returned for", () => {
     expect(row.ciRerunCount).toBe(0);
   });
 });
+
+// A green Actions aggregate beside a red required check from another app
+// (#4001): GitHub reads `blocked` (`draft` on a draft PR), never `unstable`.
+describe("a red non-Actions check beside green Actions runs", () => {
+  const codeScanning = (conclusion: string) => ({
+    name: "CodeQL",
+    conclusion,
+    app: "github-advanced-security",
+    detail: "26 new alerts including 13 high severity security vulnerabilities",
+  });
+  const external = { name: "ci/external", conclusion: "failure", app: "some-status-app" };
+
+  async function redHead(
+    checks: unknown[],
+    pr: Partial<Record<string, unknown>> = { mergeableState: "blocked" },
+    runs: unknown = ciRun("success"),
+  ) {
+    resetCiRerunSettleForTests();
+    const app = await openApp();
+    const created = await returnableCandidate(app);
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr(pr));
+    mockFetchRunsForHead.mockResolvedValue(runs);
+    mockFetchCheckRunsForHead.mockResolvedValue(checks);
+    mockCreatePullRequestReview.mockClear();
+    return { app, ...created };
+  }
+
+  const commentBody = () => mockCreatePullRequestReview.mock.calls[0]?.[4]?.body as string;
+
+  it.each(["blocked", "draft"])(
+    "parks a red code-scanning check without returning the worker (%s)",
+    async (mergeableState) => {
+      const { app, taskId } = await redHead([codeScanning("failure")], { mergeableState });
+      await tick(app, taskId);
+      resetAutoApproveBackoff(taskId);
+      const row = await tick(app, taskId);
+      expect(row.status).toBe("reviewing");
+      expect(row.autoReturnRounds).toBe(0);
+      expect(row.needsHumanReason).toBe("code-scanning-alerts");
+      expect(row.ciHoldNote).toBe(
+        "CodeQL — 26 new alerts including 13 high severity security vulnerabilities",
+      );
+      expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
+      expect(commentBody()).toContain("/o/r/security/code-scanning?query=pr%3A");
+    },
+  );
+
+  it("prefixes each alert title with its check when two code-scanning checks are red", async () => {
+    const snyk = { ...codeScanning("failure"), name: "Snyk", detail: "2 new alerts" };
+    const { app, taskId } = await redHead([codeScanning("failure"), snyk]);
+    const row = await tick(app, taskId);
+    expect(row.needsHumanReason).toBe("code-scanning-alerts");
+    expect(row.ciHoldNote).toBe(
+      `CodeQL, Snyk — CodeQL: ${codeScanning("failure").detail}; Snyk: 2 new alerts`,
+    );
+  });
+
+  it("takes over an approved task's round-cap stamp, so a reason is shown", async () => {
+    const { app, taskId } = await redHead([codeScanning("failure")]);
+    await setTask(app, taskId, {
+      autoReturnCapAnnouncedAt: new Date(),
+      needsHumanReason: "cap",
+      lastReviewVerdict: "clean",
+    });
+    expect((await tick(app, taskId)).needsHumanReason).toBe("code-scanning-alerts");
+  });
+
+  it("still hands a new PR comment to the worker once the alerts are parked", async () => {
+    const { app, taskId } = await redHead([codeScanning("failure")]);
+    await tick(app, taskId);
+    mockFetchPullRequestReviewThreads.mockResolvedValue({
+      viewerLogin: "mullion-bot[bot]",
+      truncated: false,
+      threads: [
+        {
+          isResolved: false,
+          comments: [
+            {
+              author: "octocat",
+              authorType: "User",
+              authorAssociation: "COLLABORATOR",
+              reviewState: null,
+              body: "Fix this.",
+              path: "a.ts",
+              line: 1,
+              createdAt: "2026-08-20T10:00:00Z",
+            },
+          ],
+        },
+      ],
+    });
+    resetAutoApproveBackoff(taskId);
+    const row = await tick(app, taskId);
+    expect(row.status).toBe("in_progress");
+    expect(row.lastAutoReturnReason).toBe("pr-comment");
+  });
+
+  it("re-runs a cancelled check beside the parked alerts, so the park can lift", async () => {
+    mockRerunFailedJobs.mockClear();
+    mockRerunFailedJobs.mockResolvedValue(true);
+    const cancelled = { name: "build", conclusion: "cancelled", url: actionsUrl(7) };
+    const { app, taskId } = await redHead([codeScanning("failure"), cancelled]);
+    await setTask(app, taskId, { lastReviewVerdict: "clean" });
+    await tick(app, taskId);
+    resetAutoApproveBackoff(taskId);
+    await tick(app, taskId);
+    expect(mockRerunFailedJobs).toHaveBeenCalled();
+  });
+
+  it("returns the worker once for another app's red check, then parks on the same head", async () => {
+    const { app, taskId } = await redHead([external]);
+    const returned = await tick(app, taskId);
+    expect(returned.status).toBe("in_progress");
+    await setTask(app, taskId, { status: "reviewing" });
+    resetAutoApproveBackoff(taskId);
+    const parked = await tick(app, taskId);
+    expect(parked.status).toBe("reviewing");
+    expect(parked.needsHumanReason).toBe("ci-still-red");
+    expect(parked.ciHoldNote).toBe("ci/external");
+  });
+
+  it("returns the worker for the other failure only, leaving the alerts for a human", async () => {
+    const prompt = vi.spyOn(taskPrompt, "buildCiFailurePrompt");
+    const { app, taskId } = await redHead([codeScanning("failure"), external]);
+    expect((await tick(app, taskId)).status).toBe("in_progress");
+    expect(prompt.mock.calls[0]?.[0].failingChecks?.map((c) => c.name)).toEqual(["ci/external"]);
+    prompt.mockRestore();
+  });
+
+  it("lifts the park once the latest run of every check passes, then approves", async () => {
+    const { app, taskId } = await redHead([codeScanning("failure")]);
+    await tick(app, taskId);
+    // Re-run on the same head: the superseded red run stays listed after it.
+    mockFetchCheckRunsForHead.mockResolvedValue([codeScanning("success"), codeScanning("failure")]);
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "draft" }));
+    mockPromoteTaskToPR.mockResolvedValueOnce({ ok: true, prUrl: "https://x/pr", prNumber: 9 });
+    resetAutoApproveBackoff(taskId);
+    await tick(app, taskId);
+    resetAutoApproveBackoff(taskId);
+    const row = await tick(app, taskId);
+    expect(row.needsHumanReason).toBeNull();
+    expect(row.ciHoldNote).toBeNull();
+    expect(row.status).toBe("done");
+  });
+
+  it("keeps the park while another check on the head is not passing", async () => {
+    const { app, taskId } = await redHead([codeScanning("failure")]);
+    await tick(app, taskId);
+    mockFetchCheckRunsForHead.mockResolvedValue([
+      codeScanning("success"),
+      { ...external, conclusion: null },
+    ]);
+    resetAutoApproveBackoff(taskId);
+    expect((await tick(app, taskId)).needsHumanReason).toBe("code-scanning-alerts");
+  });
+
+  it("neither returns nor parks while Actions runs are in progress", async () => {
+    const { app, taskId } = await redHead(
+      [codeScanning("failure"), external],
+      { mergeableState: "blocked" },
+      [workflowRun("CI", null, { status: "in_progress" })],
+    );
+    const row = await tick(app, taskId);
+    expect(row.status).toBe("reviewing");
+    expect(row.needsHumanReason).toBeNull();
+    expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
+  });
+
+  it.each(["runs", "check runs"])(
+    "neither returns nor parks when the %s lookup did not answer",
+    async (lookup) => {
+      const { app, taskId } = await redHead([codeScanning("failure"), external]);
+      if (lookup === "runs") runsLookup.failed = true;
+      else mockFetchCheckRunsForHead.mockRejectedValue(new Error("HTTP 502"));
+      const row = await tick(app, taskId);
+      expect(row.autoReturnRounds).toBe(0);
+      expect(row.needsHumanReason).toBeNull();
+      expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
+    },
+  );
+
+  it("names the alerts when the other red check parks the head", async () => {
+    const { app, taskId } = await redHead([codeScanning("failure"), external]);
+    await tick(app, taskId);
+    await setTask(app, taskId, { status: "reviewing" });
+    resetAutoApproveBackoff(taskId);
+    const parked = await tick(app, taskId);
+    expect(parked.needsHumanReason).toBe("ci-still-red");
+    expect(parked.ciHoldNote).toBe("ci/external, CodeQL");
+  });
+
+  it("ignores a red run a later passing run of the same name superseded", async () => {
+    const { app, taskId } = await redHead([codeScanning("success"), codeScanning("failure")]);
+    const row = await tick(app, taskId);
+    expect(row.autoReturnRounds).toBe(0);
+    expect(row.needsHumanReason).toBeNull();
+    expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
+  });
+});

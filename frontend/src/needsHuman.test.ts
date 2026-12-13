@@ -3,6 +3,7 @@ import {
   CI_CANCELLED_HINT,
   CI_HOLD_HINT,
   ciHoldHint,
+  codeScanningAlertsUrl,
   ciHoldNoteSummary,
   isCiHoldReason,
   isMergeNeedsHumanReason,
@@ -194,5 +195,28 @@ describe("the card-sized CI-hold note", () => {
       "a CI check can't be fixed from this PR",
     );
     expect(needsHumanText("cap", "x", "short")).toBe("round cap reached");
+  });
+});
+
+describe("code-scanning-alerts", () => {
+  it("names the alerts, what to do, and where", () => {
+    expect(isCiHoldReason("code-scanning-alerts")).toBe(true);
+    expect(needsHumanText("code-scanning-alerts", null)).toBe(
+      "code scanning reported new alerts on this PR",
+    );
+    expect(needsHumanText("code-scanning-alerts", "CodeQL — 26 new alerts", "short")).toBe(
+      "code scanning reported new alerts on this PR (CodeQL)",
+    );
+    expect(needsHumanText("code-scanning-alerts", "CodeQL — 26 new alerts")).toBe(
+      "code scanning reported new alerts on this PR: CodeQL — 26 new alerts",
+    );
+    expect(ciHoldHint("code-scanning-alerts")).toBe(
+      "Triage them on GitHub (fix, or dismiss as false positive), then re-run the check.",
+    );
+    expect(codeScanningAlertsUrl("https://github.com/o/r/pull/7")).toBe(
+      "https://github.com/o/r/security/code-scanning?query=pr%3A7+is%3Aopen",
+    );
+    expect(codeScanningAlertsUrl("https://example.com/o/r/pull/7")).toBeNull();
+    expect(codeScanningAlertsUrl(null)).toBeNull();
   });
 });
