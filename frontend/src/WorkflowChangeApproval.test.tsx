@@ -42,6 +42,16 @@ describe("WorkflowChangeApproval diff", () => {
     expect(await screen.findByText(/No difference from the default branch/)).toBeTruthy();
   });
 
+  it("spells out characters that would disguise a line", async () => {
+    vi.spyOn(api, "getWorkflowDiff").mockResolvedValue({
+      patch: "+run: \u202Eevil\u200B\n",
+      truncated: false,
+    });
+    render(<WorkflowChangeApproval task={task} />);
+    toggle();
+    expect(await screen.findByText("+run: <U+202E>evil<U+200B>")).toBeTruthy();
+  });
+
   it("warns when only part of the patch is shown", async () => {
     vi.spyOn(api, "getWorkflowDiff").mockResolvedValue({ patch: "+name: ci\n", truncated: true });
     render(<WorkflowChangeApproval task={task} />);

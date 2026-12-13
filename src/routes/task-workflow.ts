@@ -37,7 +37,7 @@ export async function taskWorkflowRoute(app: FastifyInstance) {
       const diff = await readWorkflowDiff(app, existing.worktreePath, hostId, held.sha);
       if (diff === null) {
         return reply.badGateway(
-          "Could not read the diff on the task's host (update the host agent if this persists)",
+          "Could not read the diff from the task's worktree (for a remote host, check it is reachable and its agent is up to date)",
         );
       }
       return diff;

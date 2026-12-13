@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api, ApiError } from "./api/index.js";
 import type { Task } from "./api/index.js";
 import { parseUnifiedDiff } from "./diffUtils.js";
@@ -6,11 +6,23 @@ import { useAsyncData } from "./hooks/useAsyncData.js";
 import { useDashboardStore } from "./store/index.js";
 import { parseWorkflowChange } from "./workflowChange.js";
 
+// Bidi controls and zero-width characters can make a line read differently from
+// what runs, so they are shown as their code point instead.
+const HIDDEN_CHARS = /[\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+
+function revealHidden(text: string): string {
+  return text.replace(
+    HIDDEN_CHARS,
+    (c) => `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}>`,
+  );
+}
+
 // The patch is mounted only while shown, and keyed on the sha by its parent, so
 // a newly held commit never renders the previous one's diff.
 function WorkflowDiff({ taskId, sha }: { taskId: number; sha: string }) {
   const refreshTasks = useDashboardStore((s) => s.refreshTasks);
   const [state, setState] = useState<{ patch?: string; truncated?: boolean; error?: string }>({});
+  const lines = useMemo(() => parseUnifiedDiff(revealHidden(state.patch ?? "")), [state.patch]);
   useAsyncData(
     () => api.getWorkflowDiff(taskId, sha),
     (r) => setState(r),
@@ -41,7 +53,7 @@ function WorkflowDiff({ taskId, sha }: { taskId: number; sha: string }) {
         </span>
       )}
       <div className="session-file-change-diff task-detail-workflow-diff">
-        {parseUnifiedDiff(state.patch).map((line, i) => (
+        {lines.map((line, i) => (
           <span key={i} className={`session-diff-line session-diff-${line.type}`}>
             {line.text}
           </span>

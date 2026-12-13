@@ -150,7 +150,10 @@ export async function workflowDiffAt(cwd: string, headSha: string): Promise<Work
     timeoutMs: STRICT_GIT_TIMEOUT_MS,
     maxStdoutBytes: WORKFLOW_DIFF_MAX_BYTES,
   });
-  if (out.overflowed) return { patch: out.stdout, truncated: true };
+  // Cut at the last whole line: half a line can read as a different command.
+  if (out.overflowed) {
+    return { patch: out.stdout.slice(0, out.stdout.lastIndexOf("\n") + 1), truncated: true };
+  }
   return out.code === 0 && !out.timedOut && !out.spawnError
     ? { patch: out.stdout, truncated: false }
     : null;

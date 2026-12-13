@@ -165,6 +165,7 @@ describe("workflow-change approval routes", () => {
 
       const res = await diff(app, task.id, big);
       expect(res.json().truncated).toBe(true);
+      expect(res.json().patch.endsWith("\n")).toBe(true);
       fs.rmSync(wt, { recursive: true, force: true });
     });
 
