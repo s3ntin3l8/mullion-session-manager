@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.80](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.79...v0.3.80) (2026-12-13)
+
+
+### Bug Fixes
+
+* **tasks:** only pass trusted authors' review comments to workers ([#4000](https://github.com/s3ntin3l8/mullion-session-manager/issues/4000)) ([6576d91](https://github.com/s3ntin3l8/mullion-session-manager/commit/6576d91c646a6f5fc7bb09ba57d53fb8bb17b61b))
+* **tasks:** read all review comments and pass review history to reviewers ([#4003](https://github.com/s3ntin3l8/mullion-session-manager/issues/4003)) ([d344dd8](https://github.com/s3ntin3l8/mullion-session-manager/commit/d344dd8ded5e92c7d7c8bf7ac056188a8d0f50ea))
+
 ## [0.3.79](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.78...v0.3.79) (2026-12-11)
 
 
