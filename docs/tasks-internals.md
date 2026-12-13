@@ -3079,7 +3079,9 @@ worker needed): `needsHumanReason: "code-scanning-alerts"`, `ciHoldNote` as
 `<check names> — <output titles>` (flattened, redacted, capped), and one PR
 comment linking `/security/code-scanning?query=pr%3A<n>+is%3Aopen`. With another
 red check or failed workflow beside it, the worker is returned for that one
-only, and the alerts park once they are all that is left. Any other red
+only, and the alerts park once they are all that is left (a `ci-still-red` park
+on such a head names both). A code-scanning check never reopens a `done` task
+for a post-approve CI fix either. Any other red
 non-Actions check takes the ordinary path: one return for the head, then
 `ci-still-red`, since there is no Actions run to re-run.
 

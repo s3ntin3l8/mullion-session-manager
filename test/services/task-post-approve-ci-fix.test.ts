@@ -258,6 +258,20 @@ describe("a done task held by a non-required check that first ran after approve"
     await app.close();
   });
 
+  it("does not reopen for a code-scanning check, which no worker can clear", async () => {
+    const { app, task, getTask } = await setup("p-post-approve-code-scanning");
+    const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
+
+    const outcome = await reopenForPostApproveRedCheck(app, task, project, {
+      headSha: HEAD,
+      redChecks: [{ name: "CodeQL", app: "github-advanced-security" }],
+    });
+
+    expect(outcome).toBe("skipped");
+    expect(getTask().status).toBe("done");
+    await app.close();
+  });
+
   it("does not reopen twice for the same head", async () => {
     const { app, task, getTask } = await setup("p-post-approve-same-head", {
       task: { postApproveCiFixHeadSha: HEAD, postApproveCiFixAttempts: 1 },

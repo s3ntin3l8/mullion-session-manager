@@ -1112,8 +1112,9 @@ describe("a red non-Actions check beside green Actions runs", () => {
     "parks a red code-scanning check without returning the worker (%s)",
     async (mergeableState) => {
       const { app, taskId } = await redHead([codeScanning("failure")], { mergeableState });
+      await tick(app, taskId);
+      resetAutoApproveBackoff(taskId);
       const row = await tick(app, taskId);
-      await reconcileTasks(app);
       expect(row.status).toBe("reviewing");
       expect(row.autoReturnRounds).toBe(0);
       expect(row.needsHumanReason).toBe("code-scanning-alerts");
@@ -1182,6 +1183,29 @@ describe("a red non-Actions check beside green Actions runs", () => {
     expect(row.status).toBe("reviewing");
     expect(row.needsHumanReason).toBeNull();
     expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
+  });
+
+  it.each(["runs", "check runs"])(
+    "neither returns nor parks when the %s lookup did not answer",
+    async (lookup) => {
+      const { app, taskId } = await redHead([codeScanning("failure"), external]);
+      if (lookup === "runs") runsLookup.failed = true;
+      else mockFetchCheckRunsForHead.mockRejectedValue(new Error("HTTP 502"));
+      const row = await tick(app, taskId);
+      expect(row.autoReturnRounds).toBe(0);
+      expect(row.needsHumanReason).toBeNull();
+      expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
+    },
+  );
+
+  it("names the alerts when the other red check parks the head", async () => {
+    const { app, taskId } = await redHead([codeScanning("failure"), external]);
+    await tick(app, taskId);
+    await setTask(app, taskId, { status: "reviewing" });
+    resetAutoApproveBackoff(taskId);
+    const parked = await tick(app, taskId);
+    expect(parked.needsHumanReason).toBe("ci-still-red");
+    expect(parked.ciHoldNote).toBe("ci/external, CodeQL");
   });
 
   it("ignores a red run a later passing run of the same name superseded", async () => {

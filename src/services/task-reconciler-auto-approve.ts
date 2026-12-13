@@ -253,14 +253,14 @@ async function attemptReturnRedCiToWorker(
         )
       : [];
   const workflowOnly = failedWorkflows.length > 0;
+  const alerts = latestRuns.filter(
+    (c) => isRedCheckConclusion(c.conclusion) && isCodeScanningCheck(c),
+  );
   if (redChecks.length === 0 && !workflowOnly) {
     // Nothing for the worker. A red code-scanning check goes to a human — ahead
     // of the seed guards, since no worker is needed for that. With another
     // failure beside it the worker is returned for that one first, and the
     // alerts park once they are all that is red.
-    const alerts = latestRuns.filter(
-      (c) => isRedCheckConclusion(c.conclusion) && isCodeScanningCheck(c),
-    );
     if (alerts.length === 0) return false;
     return holdCodeScanningAlerts(app, task, project, current, alerts);
   }
@@ -318,7 +318,9 @@ async function attemptReturnRedCiToWorker(
         mergeableState: current.mergeableState,
         workflowOnly,
       },
-      failures,
+      // The alerts are named too: a park that outlives the other failure must
+      // still say what is holding the head.
+      [...failures, ...alerts],
     );
   }
 
