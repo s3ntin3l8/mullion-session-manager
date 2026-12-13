@@ -874,21 +874,23 @@ gui/$UID <plist>` + `launchctl enable`. The job is booted out first (that is
   `scripts/run-with-env.sh`, which PARSES the install's `.env` (parsing, not
   sourcing — `EnvironmentFile=` never executes the file) and `exec`s node.
   Your `.env` stays live-editable: edit it and restart the job.
-- **Native modules.** `better-sqlite3` and `node-pty` (and any other package
-  that ships a `build/Release/*.node`) are compiled by `npm ci` for the node
-  that ran it. A later major upgrade of that node — `brew upgrade node`, on
-  an install whose job runs Homebrew's node directly — leaves those addons on
-  the old ABI. The next start then dies with `ERR_DLOPEN_FAILED`, and
-  launchd's `KeepAlive` restarts the crash forever.
-  Before `exec`, `scripts/run-with-env.sh` loads every such addon in one node
-  process. On an ABI mismatch (`ERR_DLOPEN_FAILED` or `NODE_MODULE_VERSION`)
-  it runs `npm rebuild` for the packages it found, with a 5 minute timeout,
-  **once** per release directory and Node ABI. The attempt is recorded in
-  `<install root>/native-module-rebuild`, so a failed rebuild is not repeated
-  on the next restart; a later release, or a different ABI, tries again. A
-  healthy load, any other preflight error, and a failed rebuild all still
-  `exec` the server — the preflight never stops a server that would have
-  started. The `.env` is still parsed, never sourced
+- **Native modules.** Before `exec`, `scripts/run-with-env.sh` loads every native
+  addon the release ships, the same way the server does (`require` of the
+  package). The list is discovered, not hard-coded: a `.node` file in
+  `<package>/build/Release` or `<package>/prebuilds` (including
+  `@scope/<package>`). `better-sqlite3` and `node-pty` ship N-API prebuilds,
+  which stay valid across Node majors — `brew upgrade node` does not by
+  itself make them fail to load. A source build left under `build/Release`, a
+  binary for another architecture, or a future addon that is not N-API can
+  still fail with `ERR_DLOPEN_FAILED`. On that error (or `NODE_MODULE_VERSION`
+  in the message) the launcher runs `npm rebuild` for those packages, with the
+  `npm` next to `$MULLION_NODE_BIN` and a 5 minute timeout. A rebuild that
+  does not make the addons load is recorded in
+  `<install root>/native-module-rebuild` and not repeated for that release
+  directory and Node ABI; delete that file to retry. A rebuild that fixes the
+  load is not recorded, so a later regression tries again. A healthy load, any
+  other preflight error, and a failed rebuild all still `exec` the server.
+  The `.env` is still parsed, never sourced
   ([#4012](https://github.com/s3ntin3l8/mullion-session-manager/issues/4012)).
 - **The label.** `com.mullion.primary` / `com.mullion.agent` is what the
   self-update restarts. It is written into the job's `MULLION_SERVICE_UNIT`,

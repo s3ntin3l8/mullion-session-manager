@@ -1,8 +1,10 @@
 // scripts/run-with-env.sh — the launchd launcher's native-module preflight
-// (issue #4012). A Homebrew node major upgrade leaves better-sqlite3 and
-// node-pty compiled for the old ABI; launchd's KeepAlive would restart that
-// crash forever. The launcher rebuilds those packages once per release
-// directory and Node ABI, and still execs the server when it cannot heal.
+// (issue #4012). better-sqlite3 and node-pty ship N-API prebuilds, so a Node
+// major upgrade does not by itself invalidate them; a source build, a binary
+// for another architecture, or a future addon that is not N-API can still
+// fail dlopen. The launcher rebuilds those packages once per release
+// directory and Node ABI when that happens, and still execs the server when
+// it cannot heal.
 //
 // The .env is still PARSED, not sourced — the same contract as
 // test/scripts/install-launchd.test.ts, re-checked here because the preflight
@@ -32,6 +34,7 @@ interface Fixture {
   home: string;
   release: string;
   bin: string;
+  other: string;
 }
 
 const roots: string[] = [];
@@ -42,17 +45,20 @@ function writeAddon(release: string, parts: string[], file: string): void {
   fs.writeFileSync(path.join(dir, file), "");
 }
 
-// The release's node_modules, shaped the way `npm ci` leaves it: two real
-// addons, a scoped one, and a `.node` that is NOT under build/Release (the
-// preflight must ignore that one — the list is the find, not a hard-coded
-// pair of package names).
+// What a macOS `npm ci` actually ships, plus one source build, plus two files
+// the discovery must ignore: a `.node` outside prebuilds/build/Release, and a
+// `build/Release` nested deeper than the package (node-gyp fixtures).
 function seedRelease(release: string): void {
   fs.mkdirSync(release, { recursive: true });
-  writeAddon(release, ["better-sqlite3", "build", "Release"], "better_sqlite3.node");
-  writeAddon(release, ["node-pty", "build", "Release"], "pty.node");
-  writeAddon(release, ["@scope", "native", "build", "Release"], "native.node");
+  writeAddon(release, ["better-sqlite3", "prebuilds", "darwin-arm64"], "better_sqlite3.node");
+  writeAddon(release, ["node-pty", "prebuilds", "darwin-arm64"], "pty.node");
+  writeAddon(release, ["@scope", "native", "prebuilds", "linux-x64"], "native.node");
+  writeAddon(release, ["some-nan-addon", "build", "Release"], "addon.node");
   writeAddon(release, ["decoy", "lib"], "decoy.node");
+  writeAddon(release, ["node-gyp", "test", "fixtures", "build", "Release"], "fixture.node");
 }
+
+const REBUILD = "rebuild @scope/native better-sqlite3 node-pty some-nan-addon";
 
 function makeFixture(): Fixture {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-run-with-env-"));
@@ -60,8 +66,10 @@ function makeFixture(): Fixture {
   const home = path.join(root, "home");
   const release = path.join(root, "releases", "1.2.3");
   const bin = path.join(root, "bin");
+  const other = path.join(root, "other");
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(bin, { recursive: true });
+  fs.mkdirSync(other, { recursive: true });
   seedRelease(release);
   fs.writeFileSync(
     path.join(home, ".env"),
@@ -87,6 +95,17 @@ case "$mode" in
     echo "Error: was compiled against a different Node.js version using NODE_MODULE_VERSION 115. ERR_DLOPEN_FAILED" >&2
     exit 1
     ;;
+  abi-once)
+    n=0
+    [ -f "$NODE_COUNT" ] && n=$(cat "$NODE_COUNT")
+    n=$((n + 1))
+    printf '%s\\n' "$n" > "$NODE_COUNT"
+    if [ "$n" -eq 1 ]; then
+      echo "Error: ERR_DLOPEN_FAILED" >&2
+      exit 1
+    fi
+    exit 0
+    ;;
   other)
     echo "Error: Cannot find module './missing'" >&2
     exit 1
@@ -95,16 +114,39 @@ esac
 exit 0
 `,
   );
+  // The npm that belongs next to MULLION_NODE_BIN. PATH is arranged so a
+  // different npm comes first; the rebuild must not pick that one.
   writeShim(
     bin,
     "npm",
     `#!/bin/sh
+# The marker is written before npm runs, so a kill during the rebuild is
+# already recorded. Moving that write to after the rebuild fails this check.
+if [ ! -s "$MULLION_HOME/native-module-rebuild" ]; then
+  echo "marker missing while npm is running" >> "$NPM_LOG"
+  exit 3
+fi
+printf 'PATH=%s\\n' "$PATH" >> "$NPM_LOG"
 printf '%s\\n' "$*" >> "$NPM_LOG"
+if [ -n "\${NPM_SLEEP:-}" ]; then
+  trap '' TERM
+  # A grandchild that also ignores TERM. Only a process-group SIGKILL stops it.
+  sh -c 'printf "%s\\n" "$$" > "$NPM_CHILD_PID"; trap "" TERM; exec sleep "$NPM_SLEEP"' &
+  sleep "$NPM_SLEEP"
+fi
 code=$(cat "$NPM_EXIT" 2>/dev/null || echo 0)
 exit "$code"
 `,
   );
-  return { root, home, release, bin };
+  writeShim(
+    other,
+    "npm",
+    `#!/bin/sh
+echo WRONG >> "$NPM_LOG"
+exit 0
+`,
+  );
+  return { root, home, release, bin, other };
 }
 
 afterEach(() => {
@@ -120,23 +162,39 @@ interface RunResult {
 
 async function runLauncher(
   fixture: Fixture,
-  options: { cwd?: string; mode?: string; npmExit?: string; abi?: string } = {},
+  options: {
+    cwd?: string;
+    mode?: string;
+    npmExit?: string;
+    abi?: string;
+    sleepSeconds?: string;
+    timeoutSeconds?: string;
+  } = {},
 ): Promise<RunResult> {
   const nodeLog = path.join(fixture.bin, "node.log");
   const npmLog = path.join(fixture.bin, "npm.log");
+  const childPid = path.join(fixture.bin, "npm-child.pid");
   fs.writeFileSync(path.join(fixture.bin, "node.mode"), options.mode ?? "ok");
   fs.writeFileSync(path.join(fixture.bin, "npm.exit"), options.npmExit ?? "0");
   const { stdout, stderr } = await execFileAsync("sh", [LAUNCHER], {
     cwd: options.cwd ?? fixture.release,
     env: {
-      PATH: `${fixture.bin}:${process.env.PATH ?? ""}`,
+      // `other` is first, and its npm is the wrong one. The rebuild has to
+      // prepend dirname($MULLION_NODE_BIN) or it compiles with that npm.
+      PATH: `${fixture.other}:${fixture.bin}:${process.env.PATH ?? ""}`,
       HOME: fixture.home,
       MULLION_HOME: fixture.home,
       MULLION_NODE_BIN: path.join(fixture.bin, "node"),
       NODE_LOG: nodeLog,
       NODE_MODE: path.join(fixture.bin, "node.mode"),
+      NODE_COUNT: path.join(fixture.bin, "node.count"),
       NPM_LOG: npmLog,
       NPM_EXIT: path.join(fixture.bin, "npm.exit"),
+      NPM_CHILD_PID: childPid,
+      ...(options.sleepSeconds ? { NPM_SLEEP: options.sleepSeconds } : {}),
+      ...(options.timeoutSeconds
+        ? { MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS: options.timeoutSeconds }
+        : {}),
       FAKE_NODE_ABI: options.abi ?? "127",
     },
   });
@@ -150,6 +208,10 @@ async function runLauncher(
 
 function preflightLines(nodeLog: string): string[] {
   return nodeLog.split("\n").filter((line) => line.includes("--input-type=commonjs"));
+}
+
+function rebuildCommands(npmLog: string): string[] {
+  return npmLog.split("\n").filter((line) => line.startsWith("rebuild "));
 }
 
 function markerLines(home: string): string[] {
@@ -168,11 +230,14 @@ describeWhereShRuns("scripts/run-with-env.sh native-module preflight", () => {
 
     const preflight = preflightLines(nodeLog);
     expect(preflight).toHaveLength(1);
-    expect(preflight[0]).toContain("better_sqlite3.node");
-    expect(preflight[0]).toContain("pty.node");
-    expect(preflight[0]).toContain(`${path.sep}@scope${path.sep}native${path.sep}`);
-    // Not under build/Release, so it is not an addon the server loads.
-    expect(preflight[0]).not.toContain("decoy.node");
+    expect(preflight[0]).toContain(" better-sqlite3");
+    expect(preflight[0]).toContain(" node-pty");
+    expect(preflight[0]).toContain(" @scope/native");
+    expect(preflight[0]).toContain(" some-nan-addon");
+    // Not a package addon, and not a fixture nested under the package.
+    expect(preflight[0]).not.toContain("decoy");
+    expect(preflight[0]).not.toContain("node-gyp");
+    expect(preflight[0]).not.toContain("fixture");
     // The ABI (`node -p process.versions.modules`) is only asked for when a
     // rebuild is on the table. Match the invocation, not the substring: the
     // discovered package `node-pty` contains `-p`.
@@ -190,14 +255,33 @@ describeWhereShRuns("scripts/run-with-env.sh native-module preflight", () => {
     // The load is tried, the addons are rebuilt, the load is tried again.
     expect(preflightLines(nodeLog)).toHaveLength(2);
     expect(nodeLog).toMatch(/^-p /m);
-    expect(npmLog.trim()).toBe("rebuild @scope/native better-sqlite3 node-pty");
+    expect(rebuildCommands(npmLog)).toEqual([REBUILD]);
+    expect(npmLog).not.toContain("WRONG");
+    expect(npmLog).not.toContain("marker missing");
+    const pathLine = npmLog.split("\n").find((line) => line.startsWith("PATH="));
+    expect(pathLine?.slice("PATH=".length).split(":")[0]).toBe(fixture.bin);
     expect(stderr).toContain(
-      "mullion: native modules were built for a different Node.js ABI; rebuilding: @scope/native better-sqlite3 node-pty",
+      `mullion: native modules failed to load for this Node; rebuilding: ${REBUILD.slice("rebuild ".length)}`,
     );
-    expect(stderr).toContain("mullion: native module rebuild succeeded");
-    // The second load still fails in this fixture (the fake node stays on the
-    // ABI error). That must not stop the server.
+    // npm exited 0, but the fake node stays on the ABI error, so the rebuild
+    // did not heal the load. That must not stop the server, and the pair
+    // stays recorded so KeepAlive does not try again.
+    expect(stderr).toContain("mullion: the rebuild did not fix the addons");
+    expect(stderr).toContain(`delete ${path.join(fixture.home, "native-module-rebuild")} to retry`);
+    expect(stderr).not.toContain("mullion: native module rebuild succeeded");
     expect(nodeLog).toContain("EXEC agent=Studio Mac token=a$b`c`d");
+    expect(markerLines(fixture.home)).toEqual([`${fs.realpathSync(fixture.release)}\t127`]);
+  });
+
+  it("forgets the marker when the rebuild makes the addons load, so a later regression retries", async () => {
+    const fixture = makeFixture();
+    const healed = await runLauncher(fixture, { mode: "abi-once" });
+    expect(healed.stderr).toContain("mullion: native module rebuild succeeded");
+    expect(healed.nodeLog).toContain("EXEC agent=Studio Mac token=a$b`c`d");
+    expect(markerLines(fixture.home)).toEqual([]);
+
+    const again = await runLauncher(fixture, { mode: "abi" });
+    expect(rebuildCommands(again.npmLog)).toHaveLength(2);
     expect(markerLines(fixture.home)).toEqual([`${fs.realpathSync(fixture.release)}\t127`]);
   });
 
@@ -205,10 +289,8 @@ describeWhereShRuns("scripts/run-with-env.sh native-module preflight", () => {
     const fixture = makeFixture();
     const first = await runLauncher(fixture, { mode: "abi", npmExit: "1" });
 
-    expect(first.npmLog.trim()).toBe("rebuild @scope/native better-sqlite3 node-pty");
-    expect(first.stderr).toContain(
-      "mullion: native module rebuild failed; starting the server anyway",
-    );
+    expect(rebuildCommands(first.npmLog)).toEqual([REBUILD]);
+    expect(first.stderr).toContain("mullion: the rebuild did not fix the addons");
     expect(first.nodeLog).toContain("EXEC agent=Studio Mac token=a$b`c`d");
 
     // KeepAlive's next start: same release (including through the `current`
@@ -216,7 +298,7 @@ describeWhereShRuns("scripts/run-with-env.sh native-module preflight", () => {
     const current = path.join(fixture.root, "current");
     fs.symlinkSync(fixture.release, current);
     const second = await runLauncher(fixture, { mode: "abi", npmExit: "1", cwd: current });
-    expect(second.npmLog.trim()).toBe(first.npmLog.trim());
+    expect(rebuildCommands(second.npmLog)).toEqual(rebuildCommands(first.npmLog));
     expect(second.stderr).toContain(
       "mullion: native module rebuild already attempted for this release and Node ABI; not retrying",
     );
@@ -227,15 +309,12 @@ describeWhereShRuns("scripts/run-with-env.sh native-module preflight", () => {
 
     // A different ABI, and a different release directory, each get one try.
     const third = await runLauncher(fixture, { mode: "abi", npmExit: "1", abi: "130" });
-    expect(third.npmLog.trim().split("\n")).toEqual([
-      "rebuild @scope/native better-sqlite3 node-pty",
-      "rebuild @scope/native better-sqlite3 node-pty",
-    ]);
+    expect(rebuildCommands(third.npmLog)).toEqual([REBUILD, REBUILD]);
 
     const next = path.join(fixture.root, "releases", "1.2.4");
     seedRelease(next);
     const fourth = await runLauncher(fixture, { mode: "abi", npmExit: "1", cwd: next });
-    expect(fourth.npmLog.trim().split("\n")).toHaveLength(3);
+    expect(rebuildCommands(fourth.npmLog)).toHaveLength(3);
     expect(markerLines(fixture.home)).toEqual([
       `${fs.realpathSync(fixture.release)}\t127`,
       `${fs.realpathSync(fixture.release)}\t130`,
@@ -253,5 +332,35 @@ describeWhereShRuns("scripts/run-with-env.sh native-module preflight", () => {
     expect(stderr).not.toMatch(/rebuilding/);
     expect(nodeLog).toContain("EXEC agent=Studio Mac token=a$b`c`d");
     expect(markerLines(fixture.home)).toEqual([]);
+  });
+
+  it("records the attempt before npm runs, and a rebuild that ignores SIGTERM is still killed", async () => {
+    const fixture = makeFixture();
+    const started = Date.now();
+    const first = await runLauncher(fixture, {
+      mode: "abi",
+      sleepSeconds: "30",
+      timeoutSeconds: "1",
+    });
+    const elapsed = Date.now() - started;
+    // 1s budget + 2s grace, not the 30s sleep. A marker written only after
+    // npm returns never gets here: the shim exits 3 immediately, and the
+    // "marker missing" line is how that shows up.
+    expect(elapsed).toBeLessThan(12_000);
+    expect(first.npmLog).not.toContain("marker missing");
+    expect(rebuildCommands(first.npmLog)).toEqual([REBUILD]);
+    expect(first.stderr).toContain("mullion: the rebuild did not fix the addons");
+    expect(first.nodeLog).toContain("EXEC agent=Studio Mac token=a$b`c`d");
+    expect(markerLines(fixture.home)).toEqual([`${fs.realpathSync(fixture.release)}\t127`]);
+    const childPid = fs.readFileSync(path.join(fixture.bin, "npm-child.pid"), "utf8").trim();
+    expect(() => process.kill(Number(childPid), 0)).toThrow();
+
+    const second = await runLauncher(fixture, {
+      mode: "abi",
+      sleepSeconds: "30",
+      timeoutSeconds: "1",
+    });
+    expect(rebuildCommands(second.npmLog)).toEqual([REBUILD]);
+    expect(second.stderr).toContain("not retrying");
   });
 });

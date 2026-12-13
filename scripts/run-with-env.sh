@@ -74,26 +74,84 @@ if [ -z "${MULLION_LOG_FILE+x}" ]; then
   export MULLION_LOG_FILE
 fi
 
-# Before that exec, load every native addon this release ships. `npm ci`
-# compiles them for whichever node ran it; a later major node upgrade
-# (Homebrew's `brew upgrade node`, on the installs whose job runs that node
-# directly) leaves the `.node` files on the old ABI, and the server dies on
-# `ERR_DLOPEN_FAILED`. launchd's KeepAlive would restart that crash forever.
-# Rebuild once per (release directory, Node ABI) instead (issue #4012). The
-# `.env` parsing above is untouched: it is still parsed, never sourced.
+# Before that exec, load every native addon this release ships, the same way
+# the server does (`require` of the package). A stock macOS install has no
+# `build/Release`: better-sqlite3 and node-pty ship N-API prebuilds, which a
+# Node major upgrade does not invalidate. A source build left under
+# `build/Release`, a binary for another architecture, or an addon that is not
+# N-API can still fail dlopen. On `ERR_DLOPEN_FAILED` / `NODE_MODULE_VERSION`
+# the script runs `npm rebuild` once for this release directory and this Node
+# ABI (issue #4012). A rebuild that does not make the addons load is recorded
+# and not repeated; delete `$MULLION_HOME/native-module-rebuild` to retry. A
+# rebuild that fixes the load is forgotten, so a later regression tries again.
+# The `.env` parsing above is untouched: it is still parsed, never sourced.
 #
-# The list is discovered, not hard-coded: every `build/Release/*.node` under
-# `node_modules` (better-sqlite3 and node-pty today, plus anything added
-# later). The success path is one node process. A failure that is not an ABI
-# mismatch, a rebuild that fails, and a rebuild that was already attempted
-# all fall through to the same `exec` — this preflight must never be the
-# reason a server does not start.
+# The success path is one node process. A failure that is not an ABI mismatch,
+# a rebuild that fails, and a rebuild that was already attempted all fall
+# through to the same `exec` — this preflight must never be the reason a
+# server does not start.
 
-# How long `npm rebuild` may run before it is killed. Compiling the native
-# addons is the slow part; past this, launchd would be stuck not restarting.
-NATIVE_REBUILD_TIMEOUT_SECONDS=300
+# How long `npm rebuild` may run before it is signalled. Tests shrink it via
+# MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS. Past the budget the process group is
+# SIGTERMed and, if it ignores that, SIGKILLed — so the cap bounds startup
+# even when npm leaves node-gyp running.
+if [ -n "${MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS:-}" ]; then
+  NATIVE_REBUILD_TIMEOUT_SECONDS=$MULLION_NATIVE_REBUILD_TIMEOUT_SECONDS
+else
+  NATIVE_REBUILD_TIMEOUT_SECONDS=300
+fi
+NATIVE_REBUILD_KILL_GRACE_SECONDS=2
 
-# Load the discovered addons. Returns 0 when they load (or there is nothing
+# Package name for one `.node` path relative to its innermost node_modules,
+# or nothing if the file is not an addon the server would load. Only a
+# package's own `build/Release/*.node` or `prebuilds/**/*.node` counts — a
+# fixture nested deeper (node-gyp's own tests are shaped like that) does not.
+addon_package_name() {
+  _old_ifs=$IFS
+  set -f
+  IFS=/
+  # shellcheck disable=SC2086 # split on the slashes just set
+  set -- $1
+  IFS=$_old_ifs
+  set +f
+  if [ "$1" != "${1#@}" ]; then
+    case "$3" in
+      build) [ "$#" -eq 5 ] && [ "$4" = "Release" ] || return 1 ;;
+      prebuilds) [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || return 1 ;;
+      *) return 1 ;;
+    esac
+    printf '%s/%s\n' "$1" "$2"
+    return 0
+  fi
+  case "$2" in
+    build) [ "$#" -eq 4 ] && [ "$3" = "Release" ] || return 1 ;;
+    prebuilds) [ "$#" -eq 3 ] || [ "$#" -eq 4 ] || return 1 ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "$1"
+}
+
+# Package names for `npm rebuild` / `require`, one per line, sorted.
+native_package_names() {
+  _addon_list=$(mktemp "${TMPDIR:-/tmp}/mullion-native-list.XXXXXX") || return 0
+  find "$PWD/node_modules" -name '*.node' -type f >"$_addon_list" 2>/dev/null || true
+  while IFS= read -r _node_file || [ -n "$_node_file" ]; do
+    [ -n "$_node_file" ] || continue
+    _rel=$_node_file
+    while :
+    do
+      case "$_rel" in
+        */node_modules/*) _rel=${_rel#*/node_modules/} ;;
+        *) break ;;
+      esac
+    done
+    _name=$(addon_package_name "$_rel") || continue
+    printf '%s\n' "$_name"
+  done <"$_addon_list" | LC_ALL=C sort -u
+  rm -f "$_addon_list"
+}
+
+# Load the discovered packages. Returns 0 when they load (or there is nothing
 # to load). Returns 1 on any failure, with the child's stderr in
 # `_preflight_output` and copied to this script's stderr.
 preflight_native_modules() {
@@ -101,24 +159,24 @@ preflight_native_modules() {
   if [ ! -d node_modules ]; then
     return 0
   fi
-  _preflight_list=$(mktemp "${TMPDIR:-/tmp}/mullion-native-list.XXXXXX") || return 0
-  find "$PWD/node_modules" -name '*.node' -path '*/build/Release/*' -type f >"$_preflight_list" 2>/dev/null || true
-  if [ ! -s "$_preflight_list" ]; then
-    rm -f "$_preflight_list"
+  _preflight_pkgs=$(mktemp "${TMPDIR:-/tmp}/mullion-native-pkgs.XXXXXX") || return 0
+  native_package_names >"$_preflight_pkgs" || true
+  if [ ! -s "$_preflight_pkgs" ]; then
+    rm -f "$_preflight_pkgs"
     return 0
   fi
   # Positional parameters here belong to the function, not the script.
   set --
-  while IFS= read -r _preflight_file || [ -n "$_preflight_file" ]; do
-    [ -n "$_preflight_file" ] || continue
-    set -- "$@" "$_preflight_file"
-  done <"$_preflight_list"
-  rm -f "$_preflight_list"
+  while IFS= read -r _preflight_pkg || [ -n "$_preflight_pkg" ]; do
+    [ -n "$_preflight_pkg" ] || continue
+    set -- "$@" "$_preflight_pkg"
+  done <"$_preflight_pkgs"
+  rm -f "$_preflight_pkgs"
   _preflight_err=$(mktemp "${TMPDIR:-/tmp}/mullion-native-err.XXXXXX") || return 0
   # `--input-type=commonjs` so `require` works when the release's package.json
-  # says `"type": "module"`. One process loads every addon.
+  # says `"type": "module"`. One process loads every package.
   _preflight_status=0
-  "$MULLION_NODE_BIN" --input-type=commonjs -e 'for (const file of process.argv.slice(1)) require(file);' -- "$@" 2>"$_preflight_err" || _preflight_status=$?
+  "$MULLION_NODE_BIN" --input-type=commonjs -e 'for (const name of process.argv.slice(1)) require(name);' -- "$@" 2>"$_preflight_err" || _preflight_status=$?
   if [ "$_preflight_status" -eq 0 ]; then
     rm -f "$_preflight_err"
     return 0
@@ -129,8 +187,8 @@ preflight_native_modules() {
   return 1
 }
 
-# True when the preflight output is the ABI mismatch node reports for a
-# `.node` file compiled for a different NODE_MODULE_VERSION.
+# True when the preflight output is the dlopen failure node reports for a
+# `.node` file that cannot be mapped into this process.
 preflight_is_abi_mismatch() {
   case "$_preflight_output" in
     *ERR_DLOPEN_FAILED* | *NODE_MODULE_VERSION*) return 0 ;;
@@ -138,32 +196,34 @@ preflight_is_abi_mismatch() {
   esac
 }
 
-# Package names for `npm rebuild`, from the addon paths. `build/Release` sits
-# directly under the package (or under `@scope/<name>`).
-native_package_names() {
-  find "$PWD/node_modules" -name '*.node' -path '*/build/Release/*' -type f 2>/dev/null |
-    while IFS= read -r _node_file || [ -n "$_node_file" ]; do
-      [ -n "$_node_file" ] || continue
-      _pkg_dir=$(dirname "$_node_file")
-      _pkg_dir=$(dirname "$_pkg_dir")
-      _pkg_dir=$(dirname "$_pkg_dir")
-      _parent=$(basename "$(dirname "$_pkg_dir")")
-      _base=$(basename "$_pkg_dir")
-      case "$_parent" in
-        @*) printf '%s/%s\n' "$_parent" "$_base" ;;
-        *) printf '%s\n' "$_base" ;;
-      esac
-    done | LC_ALL=C sort -u
+# Signal the rebuild's process group when it was started with setsid, else
+# the process itself. Called from the watchdog subshell; the pid and the
+# group flag are the parent's, copied at fork.
+signal_rebuild() {
+  if [ "${_to_group:-0}" = 1 ]; then
+    kill -"$1" -"$_to_pid" 2>/dev/null || kill -"$1" "$_to_pid" 2>/dev/null || true
+  else
+    pkill -P "$_to_pid" 2>/dev/null || true
+    kill -"$1" "$_to_pid" 2>/dev/null || true
+  fi
 }
 
-# POSIX `timeout`. GNU coreutils' is not on macOS, and scripts/portable.sh is
-# bash, which this `sh` script cannot source. Kills the command's children
-# too, so a timed-out `npm rebuild` does not leave node-gyp running.
+# POSIX `timeout` that actually bounds the wait. GNU coreutils' is not on
+# macOS, and scripts/portable.sh is bash, which this `sh` script cannot
+# source. `perl -e setsid` (macOS and Linux both ship perl) makes the command
+# a process-group leader, so the final SIGKILL reaches node-gyp too; a command
+# that ignores SIGTERM does not keep `wait` blocked for the whole sleep.
 run_with_timeout() {
   _to_seconds=$1
   shift
   _to_marker=$(mktemp "${TMPDIR:-/tmp}/mullion-timeout.XXXXXX") || return 1
-  "$@" &
+  if command -v perl >/dev/null 2>&1; then
+    perl -e 'use POSIX qw(setsid); setsid(); exec @ARGV or exit 127' -- "$@" &
+    _to_group=1
+  else
+    "$@" &
+    _to_group=0
+  fi
   _to_pid=$!
   (
     _to_waited=0
@@ -172,8 +232,15 @@ run_with_timeout() {
       _to_waited=$((_to_waited + 1))
     done
     if [ -e "$_to_marker" ] && kill -0 "$_to_pid" 2>/dev/null; then
-      pkill -P "$_to_pid" 2>/dev/null || true
-      kill -TERM "$_to_pid" 2>/dev/null || true
+      signal_rebuild TERM
+      _to_grace=0
+      while [ "$_to_grace" -lt "$NATIVE_REBUILD_KILL_GRACE_SECONDS" ] && kill -0 "$_to_pid" 2>/dev/null; do
+        sleep 1
+        _to_grace=$((_to_grace + 1))
+      done
+      if kill -0 "$_to_pid" 2>/dev/null; then
+        signal_rebuild KILL
+      fi
     fi
   ) >/dev/null 2>&1 &
   _to_watchdog=$!
@@ -186,21 +253,31 @@ run_with_timeout() {
   return "$_to_status"
 }
 
+# Drop this release+ABI from the marker. A rebuild that made the addons load
+# must not block a later regression of the same pair.
+forget_rebuild_marker() {
+  [ -n "${_rebuild_marker:-}" ] && [ -f "$_rebuild_marker" ] || return 0
+  _rebuild_tmp=$(mktemp "${TMPDIR:-/tmp}/mullion-native-marker.XXXXXX") || return 0
+  grep -F -x -v "$_rebuild_line" "$_rebuild_marker" >"$_rebuild_tmp" || true
+  mv "$_rebuild_tmp" "$_rebuild_marker"
+}
+
 # Rebuild the discovered packages once for this release directory and this
-# Node ABI. The marker is written BEFORE the rebuild, so a rebuild that is
-# killed (or that fails) is not repeated on the next KeepAlive restart.
-# Returns 0 when a rebuild was attempted, 1 when it was skipped.
+# Node ABI. The marker line is written BEFORE `npm rebuild`, so a rebuild
+# that is killed is not repeated on the next KeepAlive restart. Returns 0
+# when a rebuild was attempted, 1 when it was skipped. The caller drops the
+# line again if the second preflight loads.
 rebuild_native_modules() {
   _rebuild_release=$(pwd -P) || return 1
   _rebuild_abi=$("$MULLION_NODE_BIN" -p "process.versions.modules" 2>/dev/null | tr -d '[:space:]') || _rebuild_abi=""
   if [ -z "${MULLION_HOME:-}" ]; then
-    echo "mullion: native modules do not match this Node ABI, but MULLION_HOME is unset; not rebuilding" >&2
+    echo "mullion: native modules failed to load for this Node, but MULLION_HOME is unset; not rebuilding" >&2
     return 1
   fi
   _rebuild_marker="$MULLION_HOME/native-module-rebuild"
   _rebuild_line=$(printf '%s\t%s' "$_rebuild_release" "$_rebuild_abi")
   if [ -f "$_rebuild_marker" ] && grep -F -x -q "$_rebuild_line" "$_rebuild_marker"; then
-    echo "mullion: native module rebuild already attempted for this release and Node ABI; not retrying" >&2
+    echo "mullion: native module rebuild already attempted for this release and Node ABI; not retrying (delete $_rebuild_marker to retry)" >&2
     return 1
   fi
   if ! printf '%s\n' "$_rebuild_line" >>"$_rebuild_marker"; then
@@ -222,21 +299,30 @@ rebuild_native_modules() {
     echo "mullion: native module rebuild failed; starting the server anyway" >&2
     return 0
   fi
-  printf 'mullion: native modules were built for a different Node.js ABI; rebuilding: %s\n' "$*" >&2
-  if run_with_timeout "$NATIVE_REBUILD_TIMEOUT_SECONDS" npm rebuild "$@"; then
-    echo "mullion: native module rebuild succeeded" >&2
-  else
-    echo "mullion: native module rebuild failed; starting the server anyway" >&2
-  fi
+  printf 'mullion: native modules failed to load for this Node; rebuilding: %s\n' "$*" >&2
+  # npm's shebang is `#!/usr/bin/env node`. The job's PATH can put a different
+  # node first than `$MULLION_NODE_BIN` (install.sh and self-update.sh prepend
+  # the same way). Save and restore so the server does not inherit the prefix.
+  _rebuild_saved_path=$PATH
+  PATH="$(dirname "$MULLION_NODE_BIN"):$PATH"
+  export PATH
+  run_with_timeout "$NATIVE_REBUILD_TIMEOUT_SECONDS" npm rebuild "$@" || true
+  PATH=$_rebuild_saved_path
+  export PATH
   return 0
 }
 
 if ! preflight_native_modules; then
   if preflight_is_abi_mismatch && rebuild_native_modules; then
-    # The rebuild either fixed the addons or it did not. Either way the
-    # server still starts below; this second load is what a healthy rebuild
-    # proves, and its failure must not stop the exec.
-    preflight_native_modules || true
+    # The marker already records the attempt. A second load that works drops
+    # it, so the pair is not blocklisted after a heal; a second load that
+    # still fails keeps it, which is what stops the KeepAlive loop.
+    if preflight_native_modules; then
+      forget_rebuild_marker
+      echo "mullion: native module rebuild succeeded" >&2
+    else
+      echo "mullion: the rebuild did not fix the addons; not retrying for this release and Node ABI (delete $_rebuild_marker to retry)" >&2
+    fi
   fi
 fi
 
