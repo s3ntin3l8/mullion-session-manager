@@ -452,10 +452,9 @@ export async function getPrDetail(
   const threads = (pr.reviewThreads?.nodes ?? []).filter(present);
   const threadsShownInFull =
     threads.length > 0 && (pr.reviewThreads?.totalCount ?? threads.length) <= threads.length;
-  const feedbackIncomplete =
-    [pr.reviews, pr.reviewThreads, ...threads.map((t) => t.comments)].some(
-      (c) => (c?.totalCount ?? 0) > (c?.nodes?.length ?? 0),
-    );
+  const feedbackIncomplete = [pr.reviews, pr.reviewThreads, ...threads.map((t) => t.comments)].some(
+    (c) => (c?.totalCount ?? 0) > (c?.nodes?.length ?? 0),
+  );
   const latestReviews = pr.latestReviews?.nodes ?? [];
   const opinionated = pr.latestOpinionatedReviews?.nodes ?? [];
 
