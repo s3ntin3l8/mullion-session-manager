@@ -3,7 +3,7 @@
   "demo": {
     "start": "make demo",
     "url": "http://127.0.0.1:3957",
-    "startTimeoutSec": 302,
+    "startTimeoutSec": 303,
     "env": {
       "MULLION_DEMO_HOLD": "1",
       "MULLION_DEMO_THEME": "system",
@@ -15,7 +15,7 @@
   "cacheKeyFiles": ["package-lock.json", "frontend/package-lock.json"],
   "baseHarness": ["scripts/demo", "scripts/git-env.mjs"],
   "clock": "2026-10-01T09:00:00Z",
-  "workers": 8,
+  "workers": 3,
   "scenes": [
     {
       "name": "dashboard",
