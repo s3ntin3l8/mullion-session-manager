@@ -123,9 +123,11 @@ surface the issue ruled out.
 ## Visual changes, in a repo with a visual check
 
 Only when the repo has `visual/scenes.json`. Don't render anything yourself:
-the worker rendered the scenes it touched, and CI renders every scene tagged
-`check` (an `audit`-only scene is not rendered in CI, so for one of those the
-worker's `Decision:` line is the only evidence). Hold
+the worker rendered the scenes it touched, and CI renders the scenes tagged
+`check`. That is all of them, unless the repo narrowed its PR checks: then only
+those the `visual-expect` marker names plus a smoke set, and the report says so.
+For a scene CI did not render (left out that way, or `audit`-only), the worker's
+`Decision:` line is the only evidence. Hold
 what you can see against the issue's **Visual expectations**:
 
 - The worker's `Decision:` lines name the scenes it checked and what changed.

@@ -12,6 +12,11 @@
 
 <!-- Rationale for non-obvious choices, e.g. filesystem over DB, synchronous vs async, etc. -->
 
+<!--
+Visual expectation: a PR that can change code states one, here or in the issue it closes. Add an HTML comment that
+starts with "visual-expect:" and lists scene names from visual/scenes.json, or "none". See CONTRIBUTING.md.
+-->
+
 ## Test plan / Verification
 
 - [ ] `make lint`

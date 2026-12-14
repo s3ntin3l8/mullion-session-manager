@@ -53,5 +53,19 @@ jobs:
       pages: true
       node-version: "26"
       timeout-minutes: 45
-      # A main run judges drift (the PR it merged was health-gated already): the health gate is for pull requests.
-      health-gate: ${{ github.event_name != 'push' }}
+      # On pull requests and on main: a narrowed pull request only health-checks the scenes it rendered, so the main run
+      # (every scene, against the parent) is what catches a new console error or axe node on the others.
+      health-gate: true
+      # A pull request renders only the scenes its `visual-expect` marker names (PR body, else the closing issue) plus
+      # the smoke set below. It renders every scene without a marker, with a name that is not a check scene, when it
+      # changes the render harness, or from a fork. A push to main still renders everything, and drift-check there
+      # flags what a narrowed check missed.
+      narrow-prs: true
+      # The smoke set, comma-separated scene names from visual/scenes.json (not paths: every scene's path is `/`):
+      #   dashboard     the app shell: toolbar, project sidebar, right rail, an open terminal
+      #   kanban        the main list view: the tasks board, the densest shared list and card styles
+      #   tasks-detail  one detail view, in the right sidebar
+      #   tasks-phone   one phone scene: the phone shell, bottom bar and a list
+      # `dashboard` is the only `serial` one, and the first in file order, so it sees the same demo state narrowed as in
+      # the full base render. Do not add a later serial scene (CONTRIBUTING.md, "Narrowed pull requests").
+      smoke-routes: "dashboard,kanban,tasks-detail,tasks-phone"
