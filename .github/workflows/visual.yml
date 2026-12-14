@@ -64,5 +64,7 @@ jobs:
       #   dashboard     the app shell: toolbar, project sidebar, right rail, an open terminal
       #   kanban        the main list view: the tasks board, the densest shared list and card styles
       #   tasks-detail  one detail view, in the right sidebar
-      #   session-list  the phone shell (phone and mobile viewports): the session list and bottom bar
-      smoke-routes: "dashboard,kanban,tasks-detail,session-list"
+      #   tasks-phone   one phone scene: the phone shell, bottom bar and a list
+      # `dashboard` is the only `serial` one, and the first in file order, so it sees the same demo state narrowed as in
+      # the full base render. Do not add a later serial scene (CONTRIBUTING.md, "Narrowed pull requests").
+      smoke-routes: "dashboard,kanban,tasks-detail,tasks-phone"

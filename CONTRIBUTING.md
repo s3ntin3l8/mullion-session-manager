@@ -148,7 +148,10 @@ These scheduled and on-demand workflows keep the images current without a local 
   (`smoke-routes` in `.github/workflows/visual.yml`, chosen there with the reason for each). It renders every scene when
   there is no marker, when a name in it is not a scene tagged `check`, when the pull request changes the render harness
   (`visual/scenes.json`, the hooks, `visual/Dockerfile`, or a `baseHarness`/`cacheKeyFiles` path), or comes from a fork.
-  A scene left out is still checked after the merge, by the drift check below.
+  A scene left out is still checked after the merge, by the drift check below. One catch: the cached base comes from a
+  full render, where every earlier `serial` scene had already run. A `serial` scene that reads what those wrote (the
+  notifications, the session list's chips) can therefore show as changed in a narrowed check with no change to it. Name
+  the earlier `serial` scenes in the marker too, or leave the marker off to render everything.
 - **Base cache:** every push to `main` renders that commit once and caches it as the base, and a pull request whose
   merge base is cached renders only its own side. That run also checks the commit against its parent: a changed scene that the merged PR neither showed in its visual check nor declared in `visual-expect` is drift, flagged by a red `drift` check on the commit and a comment on the PR (shots that a renderer bump, a commit changing `visual/Dockerfile`, moves are reported, not judged). Every report from a branch in this repository is published on its GitHub Pages site (`pr-<n>/`, `main/`), and the PR comment shows the changed shots with a link to it.
 - **Parallel scenes:** `"workers": 3` in `visual/scenes.json` renders three shots at once against the one demo, for
