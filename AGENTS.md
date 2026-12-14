@@ -126,12 +126,12 @@ How this repo applies the conventions above — facts and commands, not rules.
   an HTML comment, `<!-- visual-expect: scene-a, scene-b -->`, naming the
   scenes (from `visual/scenes.json`, names checked against it) that should
   move, or `none` if no screen should. A PR renders only those scenes plus the
-  smoke set in `.github/workflows/visual.yml`; without a marker (or with a
-  name that is not a check scene, a change to the render harness, or from a
-  fork) it renders every scene. The first marker wins, the PR body before the closing issue, so
-  don't quote an example marker ahead of the real one. The merge
-  base decides every verdict (nothing is committed as a reference shot), and
-  the drift check on `main` flags a change no PR showed. Details:
+  smoke set in `.github/workflows/visual.yml`. It renders every scene when
+  there is no marker, a name is not a check scene, the PR changes the render
+  harness, or it comes from a fork. The first marker wins, the PR body before
+  the closing issue, so don't quote an example marker ahead of the real one.
+  The merge base decides every verdict (nothing is committed as a reference
+  shot), and the drift check on `main` flags a change no PR showed. Details:
   `CONTRIBUTING.md`, "Demo instance and screenshots".
 - **Spikes must be fully isolated from the host's real agent state.** A probe
   that points an agent CLI at a copy or symlink farm of its real data directory

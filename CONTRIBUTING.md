@@ -108,7 +108,8 @@ how the CI runner provides both.
 In CI the check also publishes `visual / health`, a separate, non-required check that goes red when a PR adds
 a console error or a serious/critical axe node to any compared shot. Pixel differences stay advisory in the
 sticky comment. A narrowed pull request (below) only health-checks the scenes it rendered, so the gate also runs on
-every push to `main`, which renders all of them and compares with the parent commit. It also fails when the run produced no report at all (the demo did not start) or the report has
+every push to `main`, which renders all of them and compares with the parent commit (except when the parent's render is
+no longer cached: that run compares the commit with itself, says so, and neither drift nor health judges it). It also fails when the run produced no report at all (the demo did not start) or the report has
 no health verdict, so read the run log before assuming a console error. Locally, `HEALTH_GATE=1 make visual-check`
 exits non-zero on a real health finding.
 
