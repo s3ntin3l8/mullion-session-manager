@@ -107,7 +107,8 @@ how the CI runner provides both.
 
 In CI the check also publishes `visual / health`, a separate, non-required check that goes red when a PR adds
 a console error or a serious/critical axe node to any compared shot. Pixel differences stay advisory in the
-sticky comment. It also fails when the run produced no report at all (the demo did not start) or the report has
+sticky comment. A narrowed pull request (below) only health-checks the scenes it rendered, so the gate also runs on
+every push to `main`, which renders all of them and compares with the parent commit. It also fails when the run produced no report at all (the demo did not start) or the report has
 no health verdict, so read the run log before assuming a console error. Locally, `HEALTH_GATE=1 make visual-check`
 exits non-zero on a real health finding.
 
@@ -148,7 +149,8 @@ These scheduled and on-demand workflows keep the images current without a local 
   (`smoke-routes` in `.github/workflows/visual.yml`, chosen there with the reason for each). It renders every scene when
   there is no marker, when a name in it is not a scene tagged `check`, when the pull request changes the render harness
   (`visual/scenes.json`, the hooks, `visual/Dockerfile`, or a `baseHarness`/`cacheKeyFiles` path), or comes from a fork.
-  A scene left out is still checked after the merge, by the drift check below. One catch: the cached base comes from a
+  A scene left out is still checked after the merge: its pixels by the drift check below, its console errors and axe
+  nodes by `visual / health` on `main`. One catch: the cached base comes from a
   full render, where every earlier `serial` scene had already run. A `serial` scene that reads what those wrote (the
   notifications, the session list's chips) can therefore show as changed in a narrowed check with no change to it. Name
   the earlier `serial` scenes in the marker too, or leave the marker off to render everything.

@@ -127,8 +127,8 @@ How this repo applies the conventions above — facts and commands, not rules.
   scenes (from `visual/scenes.json`, names checked against it) that should
   move, or `none` if no screen should. A PR renders only those scenes plus the
   smoke set in `.github/workflows/visual.yml`; without a marker (or with a
-  name that is not a check scene, or a change to the render harness) it renders
-  every scene. The first marker wins, the PR body before the closing issue, so
+  name that is not a check scene, a change to the render harness, or from a
+  fork) it renders every scene. The first marker wins, the PR body before the closing issue, so
   don't quote an example marker ahead of the real one. The merge
   base decides every verdict (nothing is committed as a reference shot), and
   the drift check on `main` flags a change no PR showed. Details:
