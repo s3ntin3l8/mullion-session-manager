@@ -152,3 +152,5 @@ git-safe: ## Make this clone safe for concurrent agents (turns git's auto-gc off
 
 git-doctor: ## Report git object damage in a clone; APPLY=1 repairs it, DIR=<path> names another clone
 	node --import tsx scripts/git-doctor.mjs $(if $(filter 1 yes true,$(APPLY)),--apply) $(if $(filter 1 yes true,$(FORCE)),--force) $(if $(DIR),$(DIR),.)
+
+# Throwaway: measures a narrowed visual check. Never merged.
