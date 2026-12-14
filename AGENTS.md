@@ -121,8 +121,15 @@ How this repo applies the conventions above — facts and commands, not rules.
   `scripts/demo/` and posts a before/after report (advisory, not a required
   check). Run it yourself (`make visual-check ROUTES=<scene>`, needs Docker)
   when you are iterating on a screen, and put a "Visual check" section in a UI
-  PR's description: which scenes changed and whether that was intended, with
-  a `<!-- visual-expect: scene-a, scene-b -->` marker naming them. The merge
+  PR's description: which scenes changed and whether that was intended.
+  **Every PR or issue that can change code carries a `visual-expect` marker**:
+  an HTML comment, `<!-- visual-expect: scene-a, scene-b -->`, naming the
+  scenes (from `visual/scenes.json`, names checked against it) that should
+  move, or `none` if no screen should. A PR renders only those scenes plus the
+  smoke set in `.github/workflows/visual.yml`; without a marker (or with a
+  name that is not a check scene, or a change to the render harness) it renders
+  every scene. The first marker wins, the PR body before the closing issue, so
+  don't quote an example marker ahead of the real one. The merge
   base decides every verdict (nothing is committed as a reference shot), and
   the drift check on `main` flags a change no PR showed. Details:
   `CONTRIBUTING.md`, "Demo instance and screenshots".

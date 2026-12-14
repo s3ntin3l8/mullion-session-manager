@@ -55,3 +55,14 @@ jobs:
       timeout-minutes: 45
       # A main run judges drift (the PR it merged was health-gated already): the health gate is for pull requests.
       health-gate: ${{ github.event_name != 'push' }}
+      # A pull request renders only the scenes its `visual-expect` marker names (PR body, else the closing issue) plus
+      # the smoke set below. It renders every scene without a marker, with a name that is not a check scene, when it
+      # changes the render harness, or from a fork. A push to main still renders everything, and drift-check there
+      # flags what a narrowed check missed.
+      narrow-prs: true
+      # The smoke set, comma-separated scene names from visual/scenes.json (not paths: every scene's path is `/`):
+      #   dashboard     the app shell: toolbar, project sidebar, right rail, an open terminal
+      #   kanban        the main list view: the tasks board, the densest shared list and card styles
+      #   tasks-detail  one detail view, in the right sidebar
+      #   session-list  the phone shell (phone and mobile viewports): the session list and bottom bar
+      smoke-routes: "dashboard,kanban,tasks-detail,session-list"

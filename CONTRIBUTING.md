@@ -139,9 +139,16 @@ These scheduled and on-demand workflows keep the images current without a local 
   Each refresh also puts this command in the bot pull request's description (the shared workflow's `footer` input) so
   it is easy to remember. If a refresh is already running, the new one waits behind it, but GitHub keeps only one
   waiting run per group: a second comment while one waits replaces it, so comment once and wait for that run.
-- **Expected changes:** put `<!-- visual-expect: scene-a, scene-b -->` (scene names from `visual/scenes.json`) in the
-  pull request description or in the issue it closes. The visual-check comment then sorts the changed scenes into
+- **Expected changes:** every pull request or issue that can change code carries a
+  `<!-- visual-expect: scene-a, scene-b -->` marker (scene names from `visual/scenes.json`, or `none` if no screen should
+  move) in the pull request description or in the issue it closes. The first marker wins, the description before the
+  issue. The visual-check comment then sorts the changed scenes into
   expected, unexpected and expected-but-unchanged; an unexpected change needs a reason in the pull request or a fix.
+- **Narrowed pull requests:** a pull request's check renders only the scenes its marker names plus the smoke set
+  (`smoke-routes` in `.github/workflows/visual.yml`, chosen there with the reason for each). It renders every scene when
+  there is no marker, when a name in it is not a scene tagged `check`, when the pull request changes the render harness
+  (`visual/scenes.json`, the hooks, `visual/Dockerfile`, or a `baseHarness`/`cacheKeyFiles` path), or comes from a fork.
+  A scene left out is still checked after the merge, by the drift check below.
 - **Base cache:** every push to `main` renders that commit once and caches it as the base, and a pull request whose
   merge base is cached renders only its own side. That run also checks the commit against its parent: a changed scene that the merged PR neither showed in its visual check nor declared in `visual-expect` is drift, flagged by a red `drift` check on the commit and a comment on the PR (shots that a renderer bump, a commit changing `visual/Dockerfile`, moves are reported, not judged). Every report from a branch in this repository is published on its GitHub Pages site (`pr-<n>/`, `main/`), and the PR comment shows the changed shots with a link to it.
 - **Parallel scenes:** `"workers": 3` in `visual/scenes.json` renders three shots at once against the one demo, for
