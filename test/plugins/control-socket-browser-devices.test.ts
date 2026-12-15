@@ -27,9 +27,14 @@ vi.mock("node:child_process", async (importOriginal) =>
   mockControlSocketChildProcess(await importOriginal<typeof ChildProcess>()),
 );
 vi.mock("playwright", () => createControlSocketPlaywrightMock());
+vi.mock("../../src/services/avd-manager.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  listAvds: vi.fn(),
+}));
 
 const { buildApp } = await import("../../src/app.js");
 const { devices } = await import("../../src/db/schema.js");
+const { listAvds } = await import("../../src/services/avd-manager.js");
 
 describe("browser and device ops (Phase 4, #189)", () => {
   let app: Awaited<ReturnType<typeof buildApp>> | null = null;
@@ -248,11 +253,14 @@ describe("browser and device ops (Phase 4, #189)", () => {
       originalPlatform = process.platform;
       Object.defineProperty(process, "platform", { value: "linux", configurable: true });
       process.env.DEVICE_ENABLED = "true";
+      process.env.DEVICE_AVDMANAGER_PATH = "/opt/sdk/avdmanager";
+      vi.mocked(listAvds).mockReset().mockResolvedValue(["dev35"]);
     });
     afterEach(() => {
       if (app) app.db.delete(devices).run();
       Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
       delete process.env.DEVICE_ENABLED;
+      delete process.env.DEVICE_AVDMANAGER_PATH;
     });
 
     async function createRealDevice(): Promise<number> {

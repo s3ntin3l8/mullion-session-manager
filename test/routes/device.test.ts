@@ -10,6 +10,7 @@ import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { devices } from "../../src/db/schema.js";
+import { listAvds } from "../../src/services/avd-manager.js";
 import { eq } from "drizzle-orm";
 import { attachSocketToDevice } from "../../src/routes/device.js";
 import type { AttachDeviceParams } from "../../src/routes/device.js";
@@ -22,6 +23,11 @@ vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return mockChildProcessSpawn(actual);
+});
+
+vi.mock("../../src/services/avd-manager.js", async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, unknown>;
+  return { ...actual, listAvds: vi.fn() };
 });
 
 class MockWebSocket extends EventEmitter {
@@ -76,6 +82,7 @@ describe("device route (/ws/device/:deviceId)", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
     delete process.env.DEVICE_ENABLED;
+    delete process.env.DEVICE_AVDMANAGER_PATH;
   });
 
   describe("preValidation guards", () => {
@@ -104,6 +111,8 @@ describe("device route (/ws/device/:deviceId)", () => {
 
     it("rejects with 400 when device is killed", async () => {
       process.env.DEVICE_ENABLED = "true";
+      process.env.DEVICE_AVDMANAGER_PATH = "/opt/sdk/avdmanager";
+      vi.mocked(listAvds).mockResolvedValueOnce(["dev35"]);
       const app = await buildTestAppOnPlatform("linux");
       const created = await app.inject({
         method: "POST",
@@ -990,6 +999,8 @@ describe("device route (/ws/device/:deviceId)", () => {
   describe("real WebSocket upgrade handling", () => {
     it("connects to /ws/device/:id over WebSocket and executes upgrade handler", async () => {
       process.env.DEVICE_ENABLED = "true";
+      process.env.DEVICE_AVDMANAGER_PATH = "/opt/sdk/avdmanager";
+      vi.mocked(listAvds).mockResolvedValueOnce(["dev35"]);
       const app = await buildTestAppOnPlatform("linux");
       const created = await app.inject({
         method: "POST",
@@ -1011,6 +1022,8 @@ describe("device route (/ws/device/:deviceId)", () => {
 
     it("closes socket if row is killed before upgrade handler runs", async () => {
       process.env.DEVICE_ENABLED = "true";
+      process.env.DEVICE_AVDMANAGER_PATH = "/opt/sdk/avdmanager";
+      vi.mocked(listAvds).mockResolvedValueOnce(["dev35"]);
       const app = await buildTestAppOnPlatform("linux");
       const created = await app.inject({
         method: "POST",

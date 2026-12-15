@@ -10,6 +10,7 @@ import fs from "node:fs";
 import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { listDeviceRows } from "../../src/services/device-store.js";
+import { listAvds } from "../../src/services/avd-manager.js";
 
 // `devices.platform` / `devices.udid` through the REST API (#3202): an Android
 // device reads back as such, each platform takes only its own fields, and iOS
@@ -19,6 +20,10 @@ vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return mockChildProcessSpawn(actual);
+});
+vi.mock("../../src/services/avd-manager.js", async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, unknown>;
+  return { ...actual, listAvds: vi.fn() };
 });
 
 const tmpDb = path.join(os.tmpdir(), `devices-platform-test-${process.pid}.db`);
@@ -32,6 +37,8 @@ describe("devices platform and udid (#3202)", () => {
     Object.defineProperty(process, "platform", { value: "linux", configurable: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.DEVICE_ENABLED = "true";
+    process.env.DEVICE_AVDMANAGER_PATH = "/opt/sdk/avdmanager";
+    vi.mocked(listAvds).mockReset().mockResolvedValue(["dev35"]);
   });
   afterEach(() => {
     Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
@@ -39,6 +46,7 @@ describe("devices platform and udid (#3202)", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
     delete process.env.DEVICE_ENABLED;
+    delete process.env.DEVICE_AVDMANAGER_PATH;
   });
 
   const create = (app: App, payload: Record<string, unknown>) =>

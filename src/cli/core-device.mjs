@@ -43,6 +43,11 @@ const deviceCommands = {
   },
   async create(client, args) {
     const avdName = requireOne(args, "avd name");
+    if (avdName.startsWith("--")) {
+      throw new CliUsageError(
+        `Unexpected flag "${avdName}": expected \`mullion device create <avd-name> [--project <id>] [--name <label>]\`. For iOS simulators, use POST /api/devices (or control-socket \`device.create\`) with \`{ platform: "ios", udid: "<udid>" }\`.`,
+      );
+    }
     const { flags } = extractFlags(args.slice(1), { project: "string", name: "string" });
     const body = { avdName };
     if (flags.project !== undefined) body.projectId = flags.project;
