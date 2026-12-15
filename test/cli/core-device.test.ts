@@ -65,6 +65,31 @@ describe("runCommand", () => {
       });
       const bad = await runCommand(["device", "create"], { client: fakeClient(), io: fakeIo() });
       expect(bad).toBe(2);
+
+      const flagIo = fakeIo();
+      const flagClient = fakeClient();
+      const flagCode = await runCommand(
+        ["device", "create", "--platform", "ios", "--sim", "9C248150-1111"],
+        { client: flagClient, io: flagIo },
+      );
+      expect(flagCode).toBe(2);
+      expect(flagClient.request).not.toHaveBeenCalled();
+      const errOut = flagIo.stderr.write.mock.calls.map(([c]) => String(c)).join("");
+      expect(errOut).toContain("device create <avd-name>");
+      expect(errOut).toContain('platform: "ios"');
+      expect(errOut).toContain("udid");
+
+      const orderIo = fakeIo();
+      const orderClient = fakeClient();
+      const orderCode = await runCommand(["device", "create", "--project", "1", "dev35"], {
+        client: orderClient,
+        io: orderIo,
+      });
+      expect(orderCode).toBe(2);
+      expect(orderClient.request).not.toHaveBeenCalled();
+      const orderErr = orderIo.stderr.write.mock.calls.map(([c]) => String(c)).join("");
+      expect(orderErr).toContain("put <avd-name> before --project");
+      expect(orderErr).not.toContain("Unexpected flag");
     });
 
     it("device pair validates args and passes pairingAddress and code", async () => {

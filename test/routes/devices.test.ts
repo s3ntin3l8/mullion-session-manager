@@ -13,6 +13,7 @@ import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { makePng } from "../helpers/png.js";
 import { devices } from "../../src/db/schema.js";
+import { listAvds } from "../../src/services/avd-manager.js";
 import { REVERSE_REMOVE_TIMEOUT_MS } from "../../src/services/device-manager.js";
 import type { Device } from "../../src/services/device-manager.js";
 
@@ -30,6 +31,11 @@ vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return mockChildProcessSpawn(actual);
+});
+
+vi.mock("../../src/services/avd-manager.js", async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, unknown>;
+  return { ...actual, listAvds: vi.fn() };
 });
 
 const tmpDb = path.join(os.tmpdir(), `devices-test-${process.pid}.db`);
@@ -94,6 +100,7 @@ describe("devices routes", () => {
   });
   beforeEach(() => {
     process.env.DATABASE_URL = `file:${tmpDb}`;
+    vi.mocked(listAvds).mockReset().mockResolvedValue(["dev35"]);
   });
 
   afterEach(() => {
@@ -101,6 +108,7 @@ describe("devices routes", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
     delete process.env.DEVICE_ENABLED;
+    delete process.env.DEVICE_AVDMANAGER_PATH;
   });
 
   describe("with DEVICE_ENABLED unset (default off)", () => {
@@ -204,6 +212,7 @@ describe("devices routes", () => {
   describe("with DEVICE_ENABLED=true", () => {
     beforeEach(() => {
       process.env.DEVICE_ENABLED = "true";
+      process.env.DEVICE_AVDMANAGER_PATH = "/opt/sdk/avdmanager";
     });
 
     it("POST /api/devices creates a row and returns 201 with the expected shape", async () => {

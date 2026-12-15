@@ -821,8 +821,8 @@ only the primary's own kinds.
 POST) and dispatch through `getAvdHost` (`src/services/avd-host.ts`) to the
 agent's `/internal/avds`, `/internal/system-images`, and
 `/internal/device-profiles` routes (`src/routes/internal-avds.ts`);
-`POST /api/devices` (`kind: "emulator"`) validates `avdName` against a remote
-host's AVD list before inserting a row ([#3272](https://github.com/s3ntin3l8/mullion-session-manager/issues/3272)).
+`POST /api/devices` (`kind: "emulator"`) validates `avdName` against the target
+host's AVD list (local and remote) before inserting a row ([#3272](https://github.com/s3ntin3l8/mullion-session-manager/issues/3272), [#3968](https://github.com/s3ntin3l8/mullion-session-manager/issues/3968)).
 `GET /api/system-images/available`, `GET /api/sdk-licenses/status`,
 `/ws/system-image-install`, and `/ws/sdk-licenses` also accept an optional
 `hostId` query parameter and dispatch/proxy to the agent's
@@ -974,7 +974,11 @@ mullion device clipboard set <id> <text...> [--paste]
 
 `pair`/`connect` are two separate steps because Android's Wireless debugging
 screen shows two separate addresses — a one-time pairing address/code, and a
-longer-lived connect address — and they're not the same port. `pair` doesn't
+longer-lived connect address — and they're not the same port. `create` is
+Android-only (`<avdName>` cannot start with `-` — the CLI catches `--` locally
+and the API rejects any leading `-`; for iOS simulators, use
+`POST /api/devices` or control-socket `device.create` with
+`{ platform: "ios", udid }`). `pair` doesn't
 create a device row (see the `devices` table bullet above); `connect` does,
 and is the `kind: "physical"` counterpart to `create`. `pair-and-connect`
 (added in issue #1378) collapses both steps into one CLI call and is the
@@ -1094,7 +1098,10 @@ Every device carries a `platform` (`"android"`, the default, or `"ios"`) and a
 `udid` (an iOS Simulator's identifier, null for Android); `kind`, `avdName`,
 `serial` and `port` stay Android-shaped. `POST /api/devices` takes each
 platform's own fields only: a non-null `udid` is refused for an Android device, and
-`kind: "physical"`, `avdName` and `address` are refused for an iOS one. For
+`kind: "physical"`, `avdName` and `address` are refused for an iOS one. For `platform: "android"` (`kind: "emulator"`), `POST /api/devices` rejects any
+`avdName` starting with `-` before host lookup and checks that `avdName`
+exists in the target host's AVD list (`getAvdHost(app, hostId).listAvds()`,
+both local and remote). For
 `platform: "ios"`, `POST /api/devices` checks that the target host reports
 `"ios"` in its `platforms` (and that the `udid` exists in that host's
 `/api/simulators` / `/internal/simulators` list), and rejects a duplicate

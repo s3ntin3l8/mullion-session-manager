@@ -9,6 +9,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
+import { listAvds } from "../../src/services/avd-manager.js";
 import { DeviceActionError } from "../../src/services/device-drivers/types.js";
 import type {
   DeviceActionName,
@@ -27,6 +28,11 @@ vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return mockChildProcessSpawn(actual);
+});
+
+vi.mock("../../src/services/avd-manager.js", async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, unknown>;
+  return { ...actual, listAvds: vi.fn() };
 });
 
 const tmpDb = path.join(os.tmpdir(), `devices-driver-seam-test-${process.pid}.db`);
@@ -71,6 +77,8 @@ describe("POST /api/devices/:id/action through the DeviceDriver seam", () => {
     Object.defineProperty(process, "platform", { value: "linux", configurable: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.DEVICE_ENABLED = "true";
+    process.env.DEVICE_AVDMANAGER_PATH = "/opt/sdk/avdmanager";
+    vi.mocked(listAvds).mockReset().mockResolvedValue(["dev35"]);
   });
   afterEach(() => {
     Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
@@ -78,6 +86,7 @@ describe("POST /api/devices/:id/action through the DeviceDriver seam", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
     delete process.env.DEVICE_ENABLED;
+    delete process.env.DEVICE_AVDMANAGER_PATH;
   });
 
   async function createDevice(app: Awaited<ReturnType<typeof buildTestAppOnPlatform>>) {

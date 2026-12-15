@@ -356,7 +356,10 @@ sessionId), not scoped to any project or session.
 
 - `device list`
 - `device create <avdName> [--project <id>] [--name <label>]` — spawn a new
-  emulator instance.
+  Android emulator instance (`<avdName>` must exist on the target host and
+  cannot start with `-` — the CLI catches `--` locally and the API rejects any
+  leading `-`; for iOS simulators, use `POST /api/devices` or
+  control-socket `device.create` with `{ platform: "ios", udid }`).
 - `device pair <pairingAddress> <code> [--host <hostId>]` — one-time `adb pair` against a phone's
   Wireless debugging pairing address/code (Android 11+). Doesn't create a
   device row; the adb server remembers the pairing across Mullion restarts.

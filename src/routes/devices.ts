@@ -316,6 +316,9 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
         return reply.badRequest("udid is required for an ios device");
       }
     }
+    if (typeof avdName === "string" && avdName.startsWith("-")) {
+      return reply.badRequest(`Invalid avdName "${avdName}": a device name is not a CLI flag`);
+    }
     const hostId = resolvePlacementHostId(app, requestedHostId, projectId);
     if (hostId === null) return reply.badRequest(`Unknown host ${requestedHostId}`);
     const host = getDeviceHost(app, hostId);
@@ -404,18 +407,20 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
     }
     if (!avdName) return reply.badRequest("avdName is required");
 
-    if (!host.isLocal) {
-      try {
-        const avds = await getAvdHost(app, hostId).listAvds();
-        if (!avds.includes(avdName)) {
-          return reply.badRequest(`AVD "${avdName}" was not found on host ${hostId}`);
-        }
-      } catch (err) {
-        if (err instanceof HostRequestError && err.statusCode === 404) {
-          return reply.badRequest(`Host ${hostId} does not report AVDs — update its agent.`);
-        }
-        return replyDeviceError(reply, host, err, "checking the host's AVDs");
+    try {
+      const avds = await getAvdHost(app, hostId).listAvds();
+      if (!avds.includes(avdName)) {
+        return reply.badRequest(`AVD "${avdName}" was not found on host ${hostId}`);
       }
+    } catch (err) {
+      if (host.isLocal) {
+        const detail = err instanceof Error ? err.message : String(err);
+        return reply.badRequest(`Cannot check AVD "${avdName}" on host ${hostId}: ${detail}`);
+      }
+      if (err instanceof HostRequestError && err.statusCode === 404) {
+        return reply.badRequest(`Host ${hostId} does not report AVDs — update its agent.`);
+      }
+      return replyDeviceError(reply, host, err, "checking the host's AVDs");
     }
 
     const row = insertDevice(app, {
