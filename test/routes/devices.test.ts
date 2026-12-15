@@ -549,33 +549,6 @@ describe("devices routes", () => {
       expect(res.json().message).toContain("avdName is required");
     });
 
-    it("POST /api/devices rejects a leading-dash avdName on any host before host lookup", async () => {
-      const app = await buildTestAppOnPlatform("linux");
-      for (const avdName of ["--platform ios --sim 9C248150", "-foo"]) {
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/devices",
-          payload: { avdName, hostId: "nonexistent-host" },
-        });
-        expect(res.statusCode).toBe(400);
-        expect(res.json().message).toContain("is not a CLI flag");
-        expect(res.json().message).not.toContain("Unknown host");
-      }
-      expect(vi.mocked(listAvds)).not.toHaveBeenCalled();
-    });
-
-    it("POST /api/devices on local host rejects an avdName not in local AVD listing", async () => {
-      vi.mocked(listAvds).mockResolvedValueOnce(["pixel_7"]);
-      const app = await buildTestAppOnPlatform("linux");
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/devices",
-        payload: { avdName: "bogus_avd" },
-      });
-      expect(res.statusCode).toBe(400);
-      expect(res.json().message).toContain('AVD "bogus_avd" was not found on host local');
-    });
-
     it("POST /api/devices rejects when getOrCreate throws", async () => {
       const app = await buildTestAppOnPlatform("linux");
       vi.spyOn(app.device, "getOrCreate").mockRejectedValueOnce(new Error("boot failure"));

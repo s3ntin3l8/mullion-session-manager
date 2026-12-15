@@ -413,7 +413,11 @@ export async function devicesRoute(app: FastifyInstance): Promise<void> {
         return reply.badRequest(`AVD "${avdName}" was not found on host ${hostId}`);
       }
     } catch (err) {
-      if (!host.isLocal && err instanceof HostRequestError && err.statusCode === 404) {
+      if (host.isLocal) {
+        const detail = err instanceof Error ? err.message : String(err);
+        return reply.badRequest(`Cannot check AVD "${avdName}" on host ${hostId}: ${detail}`);
+      }
+      if (err instanceof HostRequestError && err.statusCode === 404) {
         return reply.badRequest(`Host ${hostId} does not report AVDs — update its agent.`);
       }
       return replyDeviceError(reply, host, err, "checking the host's AVDs");

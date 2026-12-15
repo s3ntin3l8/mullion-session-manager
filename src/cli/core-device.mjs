@@ -44,6 +44,12 @@ const deviceCommands = {
   async create(client, args) {
     const avdName = requireOne(args, "avd name");
     if (avdName.startsWith("--")) {
+      const flagName = avdName.slice(2).split("=")[0];
+      if (flagName === "project" || flagName === "name") {
+        throw new CliUsageError(
+          `avd name is required (put <avd-name> before --${flagName}): expected \`mullion device create <avd-name> [--project <id>] [--name <label>]\`.`,
+        );
+      }
       throw new CliUsageError(
         `Unexpected flag "${avdName}": expected \`mullion device create <avd-name> [--project <id>] [--name <label>]\`. For iOS simulators, use POST /api/devices (or control-socket \`device.create\`) with \`{ platform: "ios", udid: "<udid>" }\`.`,
       );

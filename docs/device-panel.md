@@ -821,8 +821,8 @@ only the primary's own kinds.
 POST) and dispatch through `getAvdHost` (`src/services/avd-host.ts`) to the
 agent's `/internal/avds`, `/internal/system-images`, and
 `/internal/device-profiles` routes (`src/routes/internal-avds.ts`);
-`POST /api/devices` (`kind: "emulator"`) validates `avdName` against a remote
-host's AVD list before inserting a row ([#3272](https://github.com/s3ntin3l8/mullion-session-manager/issues/3272)).
+`POST /api/devices` (`kind: "emulator"`) validates `avdName` against the target
+host's AVD list (local and remote) before inserting a row ([#3272](https://github.com/s3ntin3l8/mullion-session-manager/issues/3272), [#3968](https://github.com/s3ntin3l8/mullion-session-manager/issues/3968)).
 `GET /api/system-images/available`, `GET /api/sdk-licenses/status`,
 `/ws/system-image-install`, and `/ws/sdk-licenses` also accept an optional
 `hostId` query parameter and dispatch/proxy to the agent's
@@ -975,7 +975,8 @@ mullion device clipboard set <id> <text...> [--paste]
 `pair`/`connect` are two separate steps because Android's Wireless debugging
 screen shows two separate addresses — a one-time pairing address/code, and a
 longer-lived connect address — and they're not the same port. `create` is
-Android-only (`<avdName>` cannot start with `--`; for iOS simulators, use
+Android-only (`<avdName>` cannot start with `-` — the CLI catches `--` locally
+and the API rejects any leading `-`; for iOS simulators, use
 `POST /api/devices` or control-socket `device.create` with
 `{ platform: "ios", udid }`). `pair` doesn't
 create a device row (see the `devices` table bullet above); `connect` does,
