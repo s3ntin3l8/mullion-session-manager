@@ -1,0 +1,851 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { withCurrentReviewAgent } from "./settings/agentOptions.js";
+import { api, ApiError, LOCAL_HOST_ID, MAX_HOST_CWDS, normalizeAgentId } from "./api/index.js";
+import type {
+  Host,
+  HostCheckoutSuggestion,
+  HostCwdsMeta,
+  Launcher,
+  PlacementConstraints,
+  PlacementMode,
+  PlacementPreview,
+  PreProvision,
+} from "./api/index.js";
+import type { PlacementCapability, PlacementPlatform } from "../../src/shared/constants.js";
+import { isAbsoluteHostPath } from "../../src/shared/host-path.js";
+import { useAsyncData } from "./hooks/useAsyncData.js";
+import { useDashboardStore } from "./store/index.js";
+import {
+  fromName,
+  normalizeHostPaths,
+  sameHostPaths,
+  sameIds,
+  slugifyProjectName,
+  trailingSegment,
+} from "./createProjectModalUtils.js";
+import { COARSE_POINTER_QUERY } from "./lib/layoutTier.js";
+
+// Empty string represents "unset" (fall through to the next precedence
+// tier) in the Dropdown below, which is string-only — converted to/from
+// `null` at the CreateProjectModal boundary.
+export const UNSET_AGENT = "";
+
+// The one 400 `code` (see project-dir.ts / projects.ts) that unlocks the
+// "Create folder" affordance below — every other code (parent missing, path
+// is a file, symlink, permission denied, remote-host-unsupported) is a dead
+// end shown as plain error text, deliberately: offering to build a
+// directory tree for a typo'd path is exactly what leaf-only creation is
+// meant to prevent.
+export const CREATE_DIR_CODE = "PROJECT_DIR_MISSING";
+
+// Issue #2231 — the repo already has a project (409). Offers attaching this
+// checkout to it, or retrying with `allowDuplicate`.
+export const DUPLICATE_CODE = "DUPLICATE_PROJECT";
+
+export interface CreateProjectModalProps {
+  onClose: () => void;
+  // `hostId` is only ever passed to `onCreate` in "create" mode (see the
+  // host selector below) — a project's host can't change after creation
+  // (issue #26: cwd is host-specific), so "edit" callers ignore it.
+  // `devServerUrl` is the reverse: only ever meaningful in "edit" mode (see
+  // the field below) — `null` clears a previously-set value, `undefined`
+  // (create mode) means "not applicable, ignore this argument".
+  //
+  // A single options object rather than positional params: `createDir`/
+  // `gitInit` (confirm-first directory creation) made an already-six-deep
+  // positional list untenable.
+  onCreate: (values: {
+    name: string;
+    cwd: string;
+    hostId?: string;
+    devServerUrl?: string | null;
+    // Phase 6 Task Master (6.5/#218) — agent-selection precedence tiers 2
+    // (defaultAgent) and the review agent's only tier (defaultReviewAgent).
+    // Edit mode only, same "not applicable in create mode" framing as
+    // devServerUrl above.
+    defaultAgent?: string | null;
+    defaultReviewAgent?: string | null;
+    // Merge-on-approve / auto-approve — per-project only, no install-wide
+    // tier, same edit-mode-only framing as the two fields above. `null`/
+    // `false` both mean off; the modal always sends a plain boolean.
+    mergeOnApprove?: boolean | null;
+    autoApprove?: boolean | null;
+    pushTaskBranchOnFailure?: boolean;
+    // #2110 — a "coordinator" project: its sessions may start child sessions
+    // in other projects. Per-project, edit-mode only, off by default.
+    allowCrossProjectSpawn?: boolean | null;
+    // #2123 / #2124 — which projects a coordinator reaches (empty = all) and
+    // whether this project takes children from other projects' coordinators.
+    crossProjectTargets?: number[] | null;
+    acceptsChildrenFrom?: "any" | "listed" | "none" | null;
+    acceptsChildrenFromList?: number[] | null;
+    // #2270 — whether other projects' coordinators may message a running session here.
+    acceptsMessagesFrom?: "any" | "listed" | "none" | null;
+    acceptsMessagesFromList?: number[] | null;
+    // #756 — per-project override of the auto-return round cap. `null`
+    // means "use the install default" — the modal sends `null` when the
+    // field is left blank, never `0` (the API rejects a cap below 1).
+    maxAutoReturnRounds?: number | null;
+    // #761 — per-project only, no install-wide tier, same edit-mode-only
+    // framing as mergeOnApprove/autoApprove above.
+    conventionalCommitTitles?: boolean | null;
+    // #744 — per-project only, no install-wide tier, same posture as
+    // conventionalCommitTitles above.
+    autoTagRelease?: boolean | null;
+    // Confirm-first directory creation — only ever sent once the user has
+    // clicked "Create folder" below, in response to a PROJECT_DIR_MISSING
+    // rejection. `gitInit` only has an effect when `createDir` is also set.
+    createDir?: boolean;
+    gitInit?: boolean;
+    // Issue #2231 — set on the retry after a 409 DUPLICATE_PROJECT.
+    allowDuplicate?: boolean;
+    // Issue #1726 / roadmap 8.12 — the placement mode. Sent in BOTH modes:
+    // on create it rides the same opts bag as createDir/gitInit, and on
+    // edit it is a plain patch field. `undefined` means "not applicable"
+    // (the create path passes it through, the edit path patches it).
+    placement?: PlacementMode;
+    // Issue #1951 follow-up — where this project's checkout lives on OTHER
+    // hosts (`projects.hostCwds`). Edit mode only, and only present when the
+    // map actually changed: the API's PATCH REPLACES the whole map, so
+    // `undefined` ("leave it alone") must stay distinguishable from `{}`
+    // ("it lives nowhere else").
+    hostCwds?: Record<string, string>;
+    // Issue #2241 — the placement steering flags. Edit mode only, and only
+    // present when they changed (a PATCH replaces them wholesale).
+    placementConstraints?: PlacementConstraints;
+    // Checkouts to clone ahead of the first placement. Edit mode only, and
+    // only present when changed.
+    preProvision?: PreProvision;
+  }) => Promise<{ dirCreated?: boolean; gitInitialized?: boolean } | undefined>;
+  // Phase 4d: this same modal doubles as "Edit project" (kebab menu on a
+  // project row), pre-filled with the project's current name/cwd — a
+  // project has no edit surface otherwise. `onCreate` still fires with
+  // (name, cwd) either way; the caller decides create vs. update.
+  mode?: "create" | "edit";
+  initialName?: string;
+  initialPath?: string;
+  // Issue #28 — pre-fills the dev-server field, edit mode only (a brand-new
+  // project has nothing running yet to point this at).
+  initialDevServerUrl?: string | null;
+  // Issue #28 phase 7 — a port the backend spotted in a running dock
+  // session's own startup banner. Only ever offered as a one-click
+  // suggestion (see the button below); never written into `devServerUrl`
+  // without the user clicking it, even when this prop changes underneath
+  // an already-open modal.
+  detectedDevServerPort?: string | null;
+  // Registered hosts (issue #26) — the selector only renders in "create"
+  // mode, and only once a remote host actually exists, so a single-host
+  // deployment sees no extra UI at all.
+  hosts?: Host[];
+  // Phase 6 Task Master (6.5/#218) — edit mode only. `projectId` is needed
+  // to fetch this project's own detected agent launchers for the two
+  // dropdowns below; a brand-new project has no launchers detected yet.
+  projectId?: number;
+  initialDefaultAgent?: string | null;
+  initialDefaultReviewAgent?: string | null;
+  initialMergeOnApprove?: boolean | null;
+  initialAutoApprove?: boolean | null;
+  initialPushTaskBranchOnFailure?: boolean;
+  initialAllowCrossProjectSpawn?: boolean | null;
+  initialCrossProjectTargets?: number[] | null;
+  initialAcceptsChildrenFrom?: "any" | "listed" | "none" | null;
+  initialAcceptsChildrenFromList?: number[] | null;
+  initialAcceptsMessagesFrom?: "any" | "listed" | "none" | null;
+  initialAcceptsMessagesFromList?: number[] | null;
+  initialMaxAutoReturnRounds?: number | null;
+  initialConventionalCommitTitles?: boolean | null;
+  initialAutoTagRelease?: boolean | null;
+  // Issue #1726 / roadmap 8.12 — the project's placement mode. Defaults to
+  // "pinned", which is every existing project's mode (and the column's
+  // default), so a project opened without this prop behaves exactly as
+  // before.
+  initialPlacement?: PlacementMode;
+  // Issue #2241 — the project's steering flags. Absent = none (any platform,
+  // no burst hosts).
+  initialPlacementConstraints?: PlacementConstraints;
+  // Which hosts get a Mullion-managed clone ahead of the first placement.
+  initialPreProvision?: PreProvision;
+  // Issue #1951 follow-up — edit mode only. The project's own host (its path
+  // is `initialPath`, so it never gets a row of its own) and the per-host
+  // paths it already has on others.
+  projectHostId?: string;
+  initialHostCwds?: Record<string, string>;
+  // Issue #2090 — which of those paths were auto-detected (not yet saved by
+  // an operator): they carry an "auto-detected" badge, and saving the dialog
+  // acknowledges them.
+  initialHostCwdsMeta?: HostCwdsMeta;
+  // #3071 — "embedded": the form fills the surface it is rendered in (the
+  // New session launcher's body) with a Back control, instead of opening a
+  // dialog over it. `onClose` is then "back".
+  surface?: "modal" | "embedded";
+  // #3244 — content shown first in the form's body, above its fields (the
+  // launcher's "Choose from N discovered repositories" row).
+  lead?: ReactNode;
+}
+
+export function useCreateProjectModalForm({
+  onClose,
+  onCreate,
+  mode = "create",
+  initialName = "",
+  initialPath = "",
+  hosts = [],
+  projectId,
+  initialDefaultAgent = null,
+  initialDefaultReviewAgent = null,
+  initialMergeOnApprove = null,
+  initialAutoApprove = null,
+  initialPushTaskBranchOnFailure = false,
+  initialAllowCrossProjectSpawn = null,
+  initialCrossProjectTargets = null,
+  initialAcceptsChildrenFrom = null,
+  initialAcceptsChildrenFromList = null,
+  initialAcceptsMessagesFrom = null,
+  initialAcceptsMessagesFromList = null,
+  initialMaxAutoReturnRounds = null,
+  initialConventionalCommitTitles = null,
+  initialAutoTagRelease = null,
+  initialPlacement = "pinned",
+  initialPlacementConstraints,
+  initialPreProvision = "none",
+  projectHostId = LOCAL_HOST_ID,
+  initialHostCwds = {},
+  initialHostCwdsMeta,
+}: CreateProjectModalProps) {
+  const [path, setPath] = useState(initialPath);
+  const [pickerPath, setPickerPath] = useState<string | null>(null);
+  const projectRoot = useDashboardStore((s) => s.settings?.projectRoots[0]);
+  // Issue #2901 — has the user taken the path into their own hands? Until
+  // they do, the Display name drives it (see `handleNameInput`). The autofill
+  // itself never sets this: it is the NAME that moved the path, not the user.
+  const [pathEdited, setPathEdited] = useState(false);
+  const [name, setName] = useState(initialName);
+  const [namePlaceholder, setNamePlaceholder] = useState("my-project");
+  const [hostId, setHostId] = useState(LOCAL_HOST_ID);
+  // Issue #1726 / roadmap 8.12 — the placement mode ("pinned" | "auto") and
+  // the LIVE preview of where a new session would land. The preview is a
+  // now-reading, not a promise: load moves between the preview and the
+  // spawn, which is why the UI says "right now".
+  const [placement, setPlacement] = useState<PlacementMode>(initialPlacement);
+  // Issue #2241 — the steering flags being edited. An empty platform set = any.
+  const [flagPlatforms, setFlagPlatforms] = useState<PlacementPlatform[]>(
+    initialPlacementConstraints?.platform ?? [],
+  );
+  const [flagAllowBurst, setFlagAllowBurst] = useState(
+    initialPlacementConstraints?.allowBurst ?? false,
+  );
+  const [flagCapabilities, setFlagCapabilities] = useState<PlacementCapability[]>(
+    initialPlacementConstraints?.capabilities ?? [],
+  );
+  const [preProvision, setPreProvision] = useState<PreProvision>(initialPreProvision);
+  const [preview, setPreview] = useState<PlacementPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  // Issue #1951 follow-up — the per-host paths being edited, keyed by host id.
+  const [hostPaths, setHostPaths] = useState<Record<string, string>>(initialHostCwds);
+  // Issue #2090 — clones of this project the primary found on the other hosts.
+  // Purely advisory: a failed or slow lookup just means no "Detected" line.
+  const [hostSuggestions, setHostSuggestions] = useState<HostCheckoutSuggestion[]>([]);
+  const [defaultAgent, setDefaultAgent] = useState(initialDefaultAgent ?? UNSET_AGENT);
+  const [defaultReviewAgent, setDefaultReviewAgent] = useState(
+    initialDefaultReviewAgent ?? UNSET_AGENT,
+  );
+  const [mergeOnApprove, setMergeOnApprove] = useState(initialMergeOnApprove ?? false);
+  const [autoApprove, setAutoApprove] = useState(initialAutoApprove ?? false);
+  const [pushTaskBranchOnFailure, setPushTaskBranchOnFailure] = useState(
+    initialPushTaskBranchOnFailure,
+  );
+  const [allowCrossProjectSpawn, setAllowCrossProjectSpawn] = useState(
+    initialAllowCrossProjectSpawn ?? false,
+  );
+  const [crossProjectTargets, setCrossProjectTargets] = useState<number[]>(
+    initialCrossProjectTargets ?? [],
+  );
+  const [acceptsChildrenFrom, setAcceptsChildrenFrom] = useState<"any" | "listed" | "none">(
+    initialAcceptsChildrenFrom ?? "any",
+  );
+  const [acceptsChildrenFromList, setAcceptsChildrenFromList] = useState<number[]>(
+    initialAcceptsChildrenFromList ?? [],
+  );
+  const [acceptsMessagesFrom, setAcceptsMessagesFrom] = useState<"any" | "listed" | "none">(
+    initialAcceptsMessagesFrom ?? "none",
+  );
+  const [acceptsMessagesFromList, setAcceptsMessagesFromList] = useState<number[]>(
+    initialAcceptsMessagesFromList ?? [],
+  );
+  // The other projects, for the pickers. The store is the one list of them.
+  const allProjects = useDashboardStore((s) => s.projects);
+  const otherProjects = useMemo(
+    () =>
+      allProjects
+        .filter((p) => p.id !== projectId)
+        .map((p) => ({ id: p.id, name: p.name }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [allProjects, projectId],
+  );
+  // String state, not number — an empty field means "use the install
+  // default" (sent as `null`, never `0`/NaN), and a controlled number
+  // input can't natively represent "no value typed yet" the way a string
+  // one can.
+  const [maxAutoReturnRounds, setMaxAutoReturnRounds] = useState(
+    initialMaxAutoReturnRounds !== null && initialMaxAutoReturnRounds !== 0
+      ? String(initialMaxAutoReturnRounds)
+      : "",
+  );
+  // 0 means unlimited, which an empty field cannot say (empty = inherit), so
+  // unlimited is its own checkbox rather than a magic number to type.
+  const [unlimitedRounds, setUnlimitedRounds] = useState(initialMaxAutoReturnRounds === 0);
+  const [conventionalCommitTitles, setConventionalCommitTitles] = useState(
+    initialConventionalCommitTitles ?? false,
+  );
+  const [autoTagRelease, setAutoTagRelease] = useState(initialAutoTagRelease ?? false);
+  const [agentLaunchers, setAgentLaunchers] = useState<Launcher[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<{
+    message: string;
+    code?: string;
+    existingProjectId?: number;
+    existingName?: string;
+    existingHostId?: string;
+  } | null>(null);
+  // The error block sits right under the path field, far above the Save
+  // button on a tall edit form (Dev server and the rest are below it), so a
+  // failed save used to look like nothing happened (issue #2082). Bring it
+  // into view whenever a new error is set.
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
+  // Only rendered inside the PROJECT_DIR_MISSING confirm block below — it's
+  // the only moment it has any effect, and a permanently-visible checkbox
+  // that usually does nothing invites "why didn't it init?" reports.
+  const [gitInit, setGitInit] = useState(false);
+  // Distinct from `error`: the project WAS created successfully, but the
+  // git-init the user asked for as part of that failed — a non-blocking
+  // notice, not a rejected submit.
+  const [gitInitFailed, setGitInitFailed] = useState(false);
+  // Hermes review, PR #477 — a failed fetch used to leave both dropdowns
+  // silently showing only "Use global default"/"None" with no indication
+  // anything went wrong, and (independently) a saved defaultAgent that
+  // wasn't among the currently-detected launchers had no matching <option>
+  // at all — the <select> would then display its first option while state
+  // still held the real, different value, misleading the user into thinking
+  // "Use global default" was already selected.
+  const [launchersLoadError, setLaunchersLoadError] = useState(false);
+  const [launchersRetryToken, setLaunchersRetryToken] = useState(0);
+  // Issue #1034 — the manual re-check affordance for release-please
+  // detection. Distinct from `submitting` (the full save-submit spinner)
+  // because the re-check is its own round-trip and can race with other
+  // edits; a separate boolean keeps the Re-check button disabled until the
+  // round trip resolves, without also blocking the rest of the modal.
+  const [recheckInFlight, setRecheckInFlight] = useState(false);
+  const [recheckError, setRecheckError] = useState<string | null>(null);
+  const isEdit = mode === "edit";
+  const pathInputRef = useRef<HTMLInputElement>(null);
+  // #3287 — on a touch device, focusing the path field as Add project opens
+  // brings the on-screen keyboard up at once and scrolls the form to the
+  // field, past whatever leads it (the launcher's discovered-repositories
+  // row). Decided once, as the form opens: a pointer change while it is open
+  // must not pull focus into the field.
+  const [coarseAtOpen] = useState(() => window.matchMedia(COARSE_POINTER_QUERY).matches);
+  const remoteHosts = hosts.filter((h) => h.id !== LOCAL_HOST_ID);
+  // Every registered host the project is NOT pinned to: those are the ones it
+  // may also live on. (A remote-hosted project can also live on this machine.)
+  const hostPathRows = hosts.filter((h) => h.id !== projectHostId);
+  // Issue #2090 — ask the primary where this project already has a clone on the
+  // other hosts, once the dialog is open on an existing project. Advisory only,
+  // so a failure is silent.
+  const lookupSuggestions = isEdit && projectId !== undefined && hostPathRows.length > 0;
+  useEffect(() => {
+    if (!lookupSuggestions || projectId === undefined) return;
+    let cancelled = false;
+    api
+      .getHostSuggestions(projectId)
+      .then((res) => {
+        if (!cancelled) setHostSuggestions(res.hosts);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [lookupSuggestions, projectId]);
+  const autoDetectedHostIds = new Set(initialHostCwdsMeta?.auto ?? []);
+  // The host's name for the preview line — the local host is "this machine"
+  // in the UI (its API row is named "Local").
+  const previewHostName = (id: string) =>
+    id === LOCAL_HOST_ID ? "this machine" : (hosts.find((h) => h.id === id)?.name ?? id);
+  // #741 — the install-wide review-agent default this project's own unset
+  // option falls through to (TaskMasterSection's Default review agent),
+  // shown in the "Use global default (…)" label below.
+  const relaySettings = useDashboardStore((s) => s.settings?.reviewRelay);
+  const globalDefaultReviewAgent =
+    useDashboardStore((s) => s.settings?.taskMaster?.defaultReviewAgent) || "none";
+
+  useAsyncData(
+    () => {
+      // Guarded by `enabled` below — `projectId` is always defined here.
+      if (projectId === undefined) return Promise.reject(new Error("unreachable: no projectId"));
+      return api.listProjectActions(projectId);
+    },
+    (launchers) => setAgentLaunchers(launchers.filter((l) => l.kind === "agent")),
+    () => setLaunchersLoadError(true),
+    [isEdit, projectId, launchersRetryToken],
+    {
+      enabled: isEdit && projectId !== undefined,
+      // Clears a stale error from a previous fetch/retry before this one
+      // resolves — same "reset then fetch" shape as SkillsPanel.tsx's own
+      // fetchSkills effect.
+      onStart: () => setLaunchersLoadError(false),
+    },
+  );
+
+  // The placement PREVIEW — issue #1726 / roadmap 8.12.
+  //
+  // One question, two shapes: a project that exists is asked about by its
+  // id, and a project that does not exist yet (this modal, in create mode) is
+  // asked about with the would-be host and mode. Both go to the server's
+  // ONE decision function, so the answer is what would actually happen.
+  //
+  // The mode asked about is the one the user PICKED, never the project's
+  // stored one: turning the mode ON is the whole point of this control, so
+  // asking the stored mode would answer the opposite of the question.
+  useAsyncData(
+    () => {
+      if (isEdit && projectId !== undefined) return api.getPlacementPreview(projectId, placement);
+      // Create mode: the host the project would be pinned to. The preview
+      // only cares about the mode in this path, but the host travels along
+      // so the server can fall back to it.
+      return api.previewPlacement({ hostId, placement });
+    },
+    (result) => {
+      setPreview(result);
+      setPreviewError(null);
+    },
+    () => {
+      setPreview(null);
+      setPreviewError("could not read the placement preview");
+    },
+    [placement, isEdit, projectId, hostId],
+    {
+      enabled: placement === "auto",
+      onStart: () => setPreviewError(null),
+    },
+  );
+
+  // Deduped by the bare agent name (KNOWN_AGENTS-shaped) — a project can
+  // define its own launcher with the same underlying binary as a detected
+  // one (e.g. a custom .crs/actions.json override), and defaultAgent stores
+  // only the bare name, not a launcher id.
+  const agentOptions = Array.from(
+    new Map(agentLaunchers.map((l) => [normalizeAgentId(l.id), l.title])).entries(),
+  ).map(([value, label]) => ({ value, label }));
+
+  // Ensures the <select>'s current value always has a matching <option> —
+  // otherwise a saved value the fetch above didn't happen to return (a
+  // detection miss, a load failure, or an agent since uninstalled) makes the
+  // browser silently fall back to displaying the first option while state
+  // still holds the real value underneath.
+  function optionsWithCurrentValue(
+    options: { value: string; label: string }[],
+    current: string,
+  ): { value: string; label: string }[] {
+    if (current === UNSET_AGENT || options.some((o) => o.value === current)) return options;
+    return withCurrentReviewAgent(options, current);
+  }
+
+  // Writes a path into the field, with the same bookkeeping a typed path
+  // gets: the Display name's placeholder follows the path's trailing segment,
+  // and a stale error / "Create folder" confirmation never survives a new
+  // path.
+  const applyPath = (value: string) => {
+    setPath(value);
+    setNamePlaceholder(trailingSegment(value));
+    // A stale "Create folder" affordance (or git-init-failed notice) must
+    // never apply to a newly typed path.
+    setError(null);
+    setGitInitFailed(false);
+    setGitInit(false);
+  };
+
+  // A path the USER typed (or picked with Browse…): from here on the path is
+  // theirs, and the Display name never touches it again (issue #2901).
+  const handlePathInput = (value: string) => {
+    setPathEdited(true);
+    applyPath(value);
+  };
+
+  // Issue #2901 — the Display name fills the path in: with the base project
+  // folder prefilled, typing a name makes the path "<base>/<name>", so the
+  // user does not retype the folder they already picked. The result is shown
+  // in the path field itself, and can be overwritten there at any time.
+  const handleNameInput = (value: string) => {
+    setName(value);
+    // Editing a project renames it; it never moves its checkout.
+    if (isEdit) return;
+    // The user took the path over — it is theirs now.
+    if (pathEdited) return;
+    // `initialPath` is this machine's base project folder (the user's
+    // `projectRoots`); it says nothing about where a checkout lives on
+    // another host.
+    if (hostId !== LOCAL_HOST_ID) return;
+    const base = initialPath.replace(/\/+$/, "");
+    if (!base) return;
+    const slug = slugifyProjectName(value);
+    applyPath(slug ? `${base}/${slug}` : base);
+  };
+
+  const browseHostId = isEdit ? projectHostId : hostId;
+  const browse = () => setPickerPath(path.trim() || projectRoot?.trim() || "~");
+  const closePicker = () => {
+    setPickerPath(null);
+    pathInputRef.current?.focus();
+  };
+
+  const confirm = async (opts?: { createDir?: boolean; allowDuplicate?: boolean }) => {
+    if (submitting) return;
+    // A path the Display name generated ("<base>/<slug>": never hand-edited, and
+    // no longer the bare base) is created on add; a typed or picked path never is
+    // without the explicit "Create folder" confirmation.
+    const createDir = opts?.createDir || fromName(path, initialPath, isEdit || pathEdited, hostId);
+    const trimmedPath = path.trim();
+    if (!trimmedPath) {
+      // Say why nothing was saved, rather than only moving focus (#2082).
+      setError({ message: "Repository path is required." });
+      pathInputRef.current?.focus();
+      return;
+    }
+    const finalName = name.trim() || trailingSegment(trimmedPath);
+    // Issue #1951 follow-up — only hosts that still exist are sent (the API
+    // refuses the whole PATCH on an unknown host id), and only when the map
+    // really changed, because PATCH replaces it.
+    const knownHostIds = new Set(hostPathRows.map((h) => h.id));
+    const editedHostPaths = normalizeHostPaths(
+      Object.fromEntries(
+        Object.entries(hostPaths).filter(([hostKey]) => knownHostIds.has(hostKey)),
+      ),
+    );
+    if (isEdit) {
+      const relative = Object.entries(editedHostPaths).find(([, v]) => !isAbsoluteHostPath(v));
+      if (relative) {
+        setError({
+          message: `The path on ${previewHostName(relative[0])} must be absolute (start with "/" or a drive letter like "D:\\").`,
+        });
+        return;
+      }
+      if (Object.keys(editedHostPaths).length > MAX_HOST_CWDS) {
+        setError({ message: `A project can list at most ${MAX_HOST_CWDS} other hosts.` });
+        return;
+      }
+      if (
+        acceptsMessagesFrom === "listed" &&
+        !acceptsMessagesFromList.some((id) => otherProjects.some((p) => p.id === id))
+      ) {
+        setError({
+          message: 'Pick at least one project to accept messages from, or choose "None".',
+        });
+        return;
+      }
+      if (
+        acceptsChildrenFrom === "listed" &&
+        !acceptsChildrenFromList.some((id) => otherProjects.some((p) => p.id === id))
+      ) {
+        setError({
+          message: 'Pick at least one project to accept children from, or choose "None".',
+        });
+        return;
+      }
+    }
+    // `hosts` starts empty in the store and stays empty when the host list
+    // fails to load. Then NO entry is "known", every stored path would be
+    // dropped as belonging to a vanished host, and a plain rename would PATCH
+    // `hostCwds: {}` and silently wipe the map — with the rows hidden, so the
+    // user never sees it. Without a host list there is nothing to compare
+    // against: leave the map alone.
+    //
+    // Issue #2090 — an auto-detected path is acknowledged by SAVING the map, so
+    // while any is still flagged the map is sent even when nothing was edited.
+    const hostCwdsChanged =
+      isEdit &&
+      hosts.length > 0 &&
+      // Only a flag for a host this dialog actually shows counts: one for a host
+      // that was deleted (or that the project moved off) would otherwise send the
+      // map on an unedited save, and every mapped host missing from the host list
+      // reads as removed and declined.
+      ([...autoDetectedHostIds].some((id) => knownHostIds.has(id)) ||
+        !sameHostPaths(editedHostPaths, normalizeHostPaths(initialHostCwds)));
+    // Issue #2241 — only a changed set of flags is sent.
+    const flagsChanged =
+      flagAllowBurst !== (initialPlacementConstraints?.allowBurst ?? false) ||
+      flagPlatforms.join(",") !== (initialPlacementConstraints?.platform ?? []).join(",") ||
+      flagCapabilities.join(",") !== (initialPlacementConstraints?.capabilities ?? []).join(",");
+    const preProvisionChanged =
+      JSON.stringify(preProvision) !== JSON.stringify(initialPreProvision);
+    setSubmitting(true);
+    setError(null);
+    try {
+      // Issue #2090 — PATCH replaces the whole map, and the dialog's copy is as
+      // old as the moment it was opened. If the auto-detect sweep has added a
+      // host since, that host is missing from what we are about to send and the
+      // server would read it as REMOVED (and decline it). So before sending,
+      // read the project again and keep any host it gained that the user did not
+      // set themselves. A failed read just falls back to the dialog's own map.
+      let hostCwdsToSend: Record<string, string> | undefined = hostCwdsChanged
+        ? editedHostPaths
+        : undefined;
+      if (hostCwdsToSend && projectId !== undefined) {
+        try {
+          const latest = await api.getProject(projectId);
+          for (const [hostKey, latestPath] of Object.entries(latest?.hostCwds ?? {})) {
+            if (
+              latestPath &&
+              knownHostIds.has(hostKey) &&
+              initialHostCwds[hostKey] === undefined &&
+              !editedHostPaths[hostKey]
+            ) {
+              hostCwdsToSend = { ...hostCwdsToSend, [hostKey]: latestPath };
+            }
+          }
+        } catch {
+          // keep the dialog's own map
+        }
+      }
+      const result = await onCreate({
+        name: finalName,
+        cwd: trimmedPath,
+        hostId: isEdit ? undefined : hostId,
+        defaultAgent: isEdit ? (defaultAgent === UNSET_AGENT ? null : defaultAgent) : undefined,
+        defaultReviewAgent: isEdit
+          ? defaultReviewAgent === UNSET_AGENT
+            ? null
+            : defaultReviewAgent
+          : undefined,
+        mergeOnApprove: isEdit ? mergeOnApprove : undefined,
+        autoApprove: isEdit ? autoApprove : undefined,
+        pushTaskBranchOnFailure: isEdit ? pushTaskBranchOnFailure : undefined,
+        allowCrossProjectSpawn: isEdit ? allowCrossProjectSpawn : undefined,
+        // Sent only when changed, so saving an unrelated field never rewrites them. An
+        // empty target selection means "every project" (null on the wire).
+        crossProjectTargets:
+          isEdit &&
+          allowCrossProjectSpawn &&
+          !sameIds(crossProjectTargets, initialCrossProjectTargets)
+            ? crossProjectTargets
+            : undefined,
+        acceptsChildrenFrom:
+          isEdit && acceptsChildrenFrom !== (initialAcceptsChildrenFrom ?? "any")
+            ? acceptsChildrenFrom
+            : undefined,
+        acceptsChildrenFromList:
+          isEdit &&
+          acceptsChildrenFrom === "listed" &&
+          !sameIds(acceptsChildrenFromList, initialAcceptsChildrenFromList)
+            ? acceptsChildrenFromList
+            : undefined,
+        acceptsMessagesFrom:
+          isEdit && acceptsMessagesFrom !== (initialAcceptsMessagesFrom ?? "none")
+            ? acceptsMessagesFrom
+            : undefined,
+        acceptsMessagesFromList:
+          isEdit &&
+          acceptsMessagesFrom === "listed" &&
+          !sameIds(acceptsMessagesFromList, initialAcceptsMessagesFromList)
+            ? acceptsMessagesFromList
+            : undefined,
+        maxAutoReturnRounds: isEdit
+          ? unlimitedRounds
+            ? 0
+            : maxAutoReturnRounds.trim() === ""
+              ? null
+              : Number(maxAutoReturnRounds)
+          : undefined,
+        conventionalCommitTitles: isEdit ? conventionalCommitTitles : undefined,
+        autoTagRelease: isEdit ? autoTagRelease : undefined,
+        // Issue #1726 / roadmap 8.12 — the placement mode rides along in
+        // both modes: on create it goes in the same opts bag as
+        // createDir/gitInit, on edit it is a plain patch field.
+        placement,
+        ...(hostCwdsToSend ? { hostCwds: hostCwdsToSend } : {}),
+        ...(isEdit && flagsChanged
+          ? {
+              placementConstraints: {
+                platform: flagPlatforms,
+                allowBurst: flagAllowBurst,
+                capabilities: flagCapabilities,
+              },
+            }
+          : {}),
+        ...(isEdit && preProvisionChanged ? { preProvision } : {}),
+        ...(createDir ? { createDir: true, gitInit } : {}),
+        ...(opts?.allowDuplicate ? { allowDuplicate: true } : {}),
+      });
+      // `gitInitialized: false` alone is ambiguous — it also means "never
+      // attempted" (the directory already existed, e.g. a concurrent
+      // create between the initial 400 and this retry, so the backend
+      // skips git init entirely). `dirCreated` disambiguates: git init only
+      // ever runs when this request actually created the directory, so
+      // `dirCreated && gitInitialized === false` is specifically "attempted
+      // and failed".
+      if (createDir && gitInit && result?.dirCreated && result.gitInitialized === false) {
+        setSubmitting(false);
+        setGitInitFailed(true);
+        return;
+      }
+      // Reset before onClose rather than relying on the parent to unmount
+      // this component synchronously — it usually does, but nothing here
+      // should depend on that to avoid a stuck disabled button.
+      setSubmitting(false);
+      onClose();
+    } catch (err) {
+      setSubmitting(false);
+      setError({
+        message: err instanceof ApiError ? err.message : "Could not add project",
+        code: err instanceof ApiError ? err.code : undefined,
+        ...(err instanceof ApiError && err.code === DUPLICATE_CODE
+          ? {
+              existingProjectId: err.body?.existingProjectId as number | undefined,
+              existingName: err.body?.existingName as string | undefined,
+              existingHostId: err.body?.existingHostId as string | undefined,
+            }
+          : {}),
+      });
+    }
+  };
+
+  // Issue #2231 — "Add as checkout of <project>": record this path under the
+  // existing project's host instead of creating a second project. Create mode
+  // only, and only for a remote-or-other host than the project's own — the
+  // server refuses the project's own host and says so.
+  const attachToExisting = async () => {
+    if (submitting || error?.existingProjectId === undefined) return;
+    setSubmitting(true);
+    try {
+      await api.attachHostCheckout(error.existingProjectId, hostId, path.trim());
+      void useDashboardStore
+        .getState()
+        .refreshProjects()
+        .catch(() => {});
+      setSubmitting(false);
+      onClose();
+    } catch (err) {
+      setSubmitting(false);
+      setError({ message: err instanceof ApiError ? err.message : "Could not add checkout" });
+    }
+  };
+
+  // Issue #1034 — manual re-check of release-please detection. Edit-mode
+  // only: there's no project row to re-check before the project exists.
+  // Refetches the project list on success so the sidebar/GitHubPanel see
+  // the new `conventionalCommitTitles` value without needing a separate
+  // store-update call from this component (the sidebar's own edit-modal
+  // caller already does this through updateProject's refreshProjects
+  // fire-and-forget; a direct call here covers the case where the user
+  // opens the modal from elsewhere — Settings, the kebab menu, etc.).
+  const handleRecheck = async () => {
+    if (projectId === undefined) return;
+    setRecheckInFlight(true);
+    setRecheckError(null);
+    try {
+      await api.recheckReleasePlease(projectId);
+      void useDashboardStore
+        .getState()
+        .refreshProjects()
+        .catch(() => {});
+    } catch (err) {
+      console.debug("[CreateProjectModal] release-please recheck failed", err);
+      setRecheckError(
+        err instanceof ApiError ? err.message : "Could not re-check release-please status",
+      );
+    } finally {
+      setRecheckInFlight(false);
+    }
+  };
+  return {
+    acceptsChildrenFrom,
+    acceptsChildrenFromList,
+    acceptsMessagesFrom,
+    acceptsMessagesFromList,
+    agentOptions,
+    allowCrossProjectSpawn,
+    attachToExisting,
+    autoApprove,
+    autoDetectedHostIds,
+    autoTagRelease,
+    browse,
+    browseHostId,
+    closePicker,
+    coarseAtOpen,
+    confirm,
+    conventionalCommitTitles,
+    crossProjectTargets,
+    defaultAgent,
+    defaultReviewAgent,
+    error,
+    errorRef,
+    flagAllowBurst,
+    flagCapabilities,
+    flagPlatforms,
+    gitInit,
+    gitInitFailed,
+    globalDefaultReviewAgent,
+    handleNameInput,
+    handlePathInput,
+    handleRecheck,
+    hostId,
+    hostPathRows,
+    hostPaths,
+    hostSuggestions,
+    hosts,
+    initialHostCwds,
+    isEdit,
+    launchersLoadError,
+    maxAutoReturnRounds,
+    mergeOnApprove,
+    name,
+    namePlaceholder,
+    optionsWithCurrentValue,
+    otherProjects,
+    path,
+    pathInputRef,
+    pickerPath,
+    placement,
+    preProvision,
+    preview,
+    previewError,
+    previewHostName,
+    projectHostId,
+    pushTaskBranchOnFailure,
+    recheckError,
+    recheckInFlight,
+    relaySettings,
+    remoteHosts,
+    setAcceptsChildrenFrom,
+    setAcceptsChildrenFromList,
+    setAcceptsMessagesFrom,
+    setAcceptsMessagesFromList,
+    setAllowCrossProjectSpawn,
+    setAutoApprove,
+    setAutoTagRelease,
+    setConventionalCommitTitles,
+    setCrossProjectTargets,
+    setDefaultAgent,
+    setDefaultReviewAgent,
+    setError,
+    setFlagAllowBurst,
+    setFlagCapabilities,
+    setFlagPlatforms,
+    setGitInit,
+    setHostId,
+    setHostPaths,
+    setLaunchersRetryToken,
+    setMaxAutoReturnRounds,
+    setMergeOnApprove,
+    setPickerPath,
+    setPlacement,
+    setPreProvision,
+    setPushTaskBranchOnFailure,
+    setUnlimitedRounds,
+    submitting,
+    unlimitedRounds,
+  };
+}
+
+export type CreateProjectModalFormState = ReturnType<typeof useCreateProjectModalForm>;
