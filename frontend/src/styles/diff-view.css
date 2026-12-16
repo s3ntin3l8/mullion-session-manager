@@ -13,12 +13,18 @@
 .session-diff-gutter {
   display: inline-flex;
   flex: none;
+  align-items: flex-start;
   gap: 0.75ch;
   padding: 0 8px 0 6px;
   color: var(--dim, #888);
   white-space: pre;
   user-select: none;
   -webkit-user-select: none;
+  /* File and hunk headers have no numbers, so both cells are empty. A flex
+     item with no text has no line box: the border box is 0px tall and
+     Playwright treats the gutter as hidden (the git-diff scene settles on
+     the first one). 1lh keeps that row the height of the text beside it. */
+  min-height: 1lh;
 }
 
 .session-diff-gutter-num {

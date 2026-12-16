@@ -398,6 +398,10 @@ describe("SessionRow row 4 — file changes (issue #177)", () => {
     expect(lines[6].querySelector(".session-diff-text")?.textContent).toBe("+added line");
     expect(lines[5].querySelector(".session-diff-gutter")).toHaveAttribute("aria-hidden", "true");
     expect(diffCss).toMatch(/\.session-diff-gutter\s*\{[^}]*user-select:\s*none/);
+    // An empty gutter (file/hunk header) is a flex item with no line box.
+    // Without a min-height its border box is 0px tall, so the first gutter
+    // in a patch is not visible to Playwright.
+    expect(diffCss).toMatch(/\.session-diff-gutter\s*\{[^}]*min-height:\s*1lh/);
 
     spy.mockRestore();
   });
