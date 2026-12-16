@@ -2550,3 +2550,17 @@ export const setupStamps = sqliteTable(
     uniqueIndex("setup_stamps_checkout_idx").on(table.projectId, table.hostId, table.cwd),
   ],
 );
+
+// #4004 — the history block sent under a Hermes idempotency key. Hermes
+// rejects a repeat whose body differs, and this block is part of that body.
+// The in-memory copy (review-history.ts) does not survive a restart or an
+// eviction, so the block that was sent is stored here. Old rows are dropped.
+export const reviewSentHistory = sqliteTable(
+  "review_sent_history",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    idempotencyKey: text("idempotency_key").notNull(),
+    history: text("history").notNull(),
+  },
+  (table) => [uniqueIndex("review_sent_history_key_unique").on(table.idempotencyKey)],
+);
