@@ -7,9 +7,12 @@ description: "Read this before filing ANY GitHub issue from a Mullion-hosted ses
 
 Applies to every issue you file from a Mullion-hosted session, whether or not
 it is meant for autonomous pickup: the title, epic and dependency sections
-below. The label, directive and worker-spec sections only matter in a project
-where Mullion's Task Master is enabled — if this repo doesn't have a
-background task watcher polling its issues, skip those. See
+below. The **Say which screens should change** rule, inside the worker-spec
+section, also applies without Task Master, in a repo that has a visual check
+(`visual/scenes.json`). The label, the directives, and the rest of the
+worker-spec only matter where Mullion's Task Master is enabled — if this repo
+doesn't have a background task watcher polling its issues, skip the Task
+Master machinery. See
 [`docs/tasks.md`](https://github.com/s3ntin3l8/mullion-session-manager/blob/main/docs/tasks.md)
 for the full system; this is just the "how do I write the issue" cheat
 sheet.
@@ -166,7 +169,14 @@ can change code gets the marker, not only UI issues, whether or not Task Master
 picks it up: the list of scenes, or `none` for a change that should move no
 screen (backend-only, CI, docs). Put it in a `## Visual expectations` section:
 the scenes the change should move and what should be visible there, with the
-list as a marker on its own line outside any code fence:
+list as a marker on its own line outside any code fence. Only the **first**
+marker in a body counts, including one sitting in prose, inline code, or a
+fenced example, and that is true of PR bodies as well as issue bodies: the
+shared check uses the first match only. A literal marker must never appear
+above the real one. In any prose or example that sits above the real marker,
+name it in words (say "the visual-expect HTML comment") instead of writing
+the literal comment. The fenced example below is that marker itself — do not
+copy it above another one.
 
 ```markdown
 ## Visual expectations
