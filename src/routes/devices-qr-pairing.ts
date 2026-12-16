@@ -39,7 +39,7 @@ function hostOps(app: FastifyInstance, host: DeviceHost): QrPairingHostOps<Devic
 // QR pairing sessions (#3745); the session logic is services/device-qr-pairing.ts.
 // Same host targeting as pair-and-connect: `hostId` pairs through an agent's
 // adb server and reads that agent's mDNS snapshot. Full-scope only through the
-// control socket (control-socket-ops.ts), like every other pairing op.
+// control socket (control-socket-ops-devices.ts), like every other pairing op.
 export async function devicesQrPairingRoute(app: FastifyInstance): Promise<void> {
   app.decorate("qrPairing", new QrPairingSessions<DeviceListItem>());
   app.addHook("onClose", async () => app.qrPairing.closeAll());

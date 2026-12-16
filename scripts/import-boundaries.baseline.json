@@ -12,14 +12,14 @@
   ],
   "inversions": [
     {
-      "from": "src/plugins/control-socket-ops.ts",
+      "from": "src/plugins/control-socket-ops-events.ts",
       "to": "src/routes/events.ts",
-      "note": "deliberate — the control socket re-enters the routes through app.inject(), by design (docs/architecture.md)."
+      "note": "deliberate — the control socket re-enters the routes through app.inject(), by design (docs/architecture.md). Moved with events.subscribe when OPS was split (issue #3889)."
     },
     {
-      "from": "src/plugins/control-socket-ops.ts",
+      "from": "src/plugins/control-socket-ops-sessions.ts",
       "to": "src/routes/terminal.ts",
-      "note": "deliberate — the control socket re-enters the routes through app.inject(), by design (docs/architecture.md)."
+      "note": "deliberate — the control socket re-enters the routes through app.inject(), by design (docs/architecture.md). Moved with sessions.attach when OPS was split (issue #3889)."
     },
     {
       "from": "src/services/session-env.ts",

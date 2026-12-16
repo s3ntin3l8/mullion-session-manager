@@ -354,7 +354,13 @@ describe("POST /api/tasks/:id/blocking-alerts/:alertNumber/dismiss", () => {
   });
 
   it("is human-only: no op, MCP tool or CLI command references blocking-alerts", () => {
-    const roots = ["src/plugins/control-socket-ops.ts", "src/mcp", "src/cli"];
+    const pluginDir = path.resolve("src/plugins");
+    const opTables = fs
+      .readdirSync(pluginDir)
+      .filter((name) => name.startsWith("control-socket-ops") && name.endsWith(".ts"))
+      .map((name) => path.join("src/plugins", name));
+    const roots = [...opTables, "src/mcp", "src/cli"];
+    expect(opTables.length).toBeGreaterThan(1);
     const files: string[] = [];
     const walk = (p: string) => {
       if (fs.statSync(p).isDirectory()) fs.readdirSync(p).forEach((f) => walk(path.join(p, f)));
