@@ -1114,9 +1114,10 @@ export function applySettingsPatch(
   // one sweep immediately against the just-persisted value rather than
   // waiting for its next fixed-cadence tick. This sweep's own onTick also
   // reconciles remote-event-subscriber.ts's per-host subscriptions (issue
-  // #213 hazard 6), so an eventPersistence flip opens/closes upstreams
-  // through this same call — no separate reconfigureRemoteEventSubscriptions()
-  // wiring needed here.
+  // #213 hazard 6), so an eventPersistence flip reconciles upstreams
+  // through this same call. Subscriptions stay open when persistence is
+  // off (#3984 — remote stop_failure events are still captured); the
+  // reconcile drops a host that was removed.
   if (
     next.sessions.eventRetentionDays !== previous.sessions.eventRetentionDays ||
     next.sessions.eventRetentionPerSession !== previous.sessions.eventRetentionPerSession ||

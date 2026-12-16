@@ -80,14 +80,19 @@ interface HostSubscription {
 export interface RemoteEventSubscriberHandle {
   /**
    * Reconciles open per-host subscriptions against the current `hosts`
-   * table and `sessions.eventPersistence` setting: opens one for every
-   * newly-enrolled non-local host, closes one for every host that's gone
-   * (deleted, or persistence just turned off), and leaves an already-open,
-   * still-desired subscription untouched — UNLESS its id is in
-   * `forceReconnect`, which tears it down and reopens it immediately even
-   * though it's still desired (a rotated token/baseUrl means the open
-   * socket is using stale credentials that only a fresh
-   * getRemoteHostClient() call would pick up).
+   * table and whether `sessions.eventPersistence` could be read: opens one
+   * for every newly-enrolled non-local host, closes one for every host
+   * that's gone, and leaves an already-open, still-desired subscription
+   * untouched — UNLESS its id is in `forceReconnect`, which tears it down
+   * and reopens it immediately even though it's still desired (a rotated
+   * token/baseUrl means the open socket is using stale credentials that
+   * only a fresh getRemoteHostClient() call would pick up).
+   *
+   * A confirmed `eventPersistence: false` does NOT close them (#3984).
+   * Remote stop_failure events only reach this process through these
+   * sockets, and those rows are stored either way so a rate-limited worker
+   * on another host can still be parked. An unconfirmed settings read
+   * still refuses to OPEN a new subscription.
    *
    * Idempotent and cheap to call often — from the boot `onReady` hook, from
    * every retention-sweep tick (the hazard-5 fallback, event-store.ts's
@@ -114,10 +119,6 @@ export interface RemoteEventSubscriberHandle {
 export function startRemoteEventSubscriber(
   app: FastifyInstance,
   onEvent: (event: NotificationEvent, sourceHostId: string) => void,
-  // Issue #2125 — upstreams stay open while somebody is listening live (a
-  // session-scope event stream), even with persistence off: the writer still drops
-  // the batch when persistence is off, so this only feeds the live listeners.
-  hasLiveDemand: () => boolean = () => false,
 ): RemoteEventSubscriberHandle {
   const subscriptions = new Map<string, HostSubscription>();
   let stopped = false;
@@ -269,12 +270,14 @@ export function startRemoteEventSubscriber(
 
   // Tri-state, not boolean: `null` means "couldn't confirm" (a transient
   // settings-read failure), distinct from a confirmed `false`. reconcile()
-  // treats these very differently (Hermes review, PR #564) — a confirmed
-  // `false` tears down every subscription (persistence is genuinely off),
-  // but `null` must NOT: event-store.ts's flush() can fail closed on one
-  // bounded batch with no lasting effect, while doing the same here would
-  // close every HEALTHY subscription fleet-wide on one blip, and the next
-  // reconcile() may be up to EVENT_RETENTION_SWEEP_INTERVAL_MS (1h) away.
+  // treats these differently (Hermes review, PR #564) — `null` must NOT
+  // open a new subscription and must NOT tear a healthy one down.
+  // event-store.ts's flush() can fail closed on one bounded batch with no
+  // lasting effect, while closing every subscription here would pause
+  // fleet-wide stop_failure capture for up to
+  // EVENT_RETENTION_SWEEP_INTERVAL_MS (1h). A confirmed `false` used to
+  // tear them down too; it no longer does (#3984), because that dropped
+  // the rate-limit reset for every remote worker on a default install.
   function readEventPersistence(): boolean | null {
     try {
       return getStoredSettings(app.db).sessions.eventPersistence;
@@ -291,11 +294,6 @@ export function startRemoteEventSubscriber(
     if (stopped) return;
 
     const persistence = readEventPersistence();
-    if (persistence === false && !hasLiveDemand()) {
-      for (const sub of subscriptions.values()) closeSubscription(sub);
-      subscriptions.clear();
-      return;
-    }
 
     const desiredIds = new Set(
       listHosts(app)
@@ -321,11 +319,10 @@ export function startRemoteEventSubscriber(
       }
     }
 
-    // Unconfirmed — never OPEN a subscription (new or force-reconnected) on
-    // an unverified "it might be on" guess; the removal pass above already
-    // ran, which is the asymmetry this function exists for. A forced host
-    // stays closed until a later reconcile() confirms persistence is on
-    // again — see this function's own doc comment.
+    // Unconfirmed — never OPEN a subscription (new or force-reconnected)
+    // when the settings read itself failed. The removal pass above already
+    // ran. A forced host stays closed until a later reconcile() can read
+    // the setting (either value opens; only an unconfirmed read refuses).
     if (persistence === null) return;
 
     for (const hostId of desiredIds) {

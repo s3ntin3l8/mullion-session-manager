@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
+import { handshake, openSession } from "../helpers/hooks-socket.js";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 
@@ -20,6 +21,7 @@ const { tasks, sessions, sessionEvents } = await import("../../src/db/schema.js"
 const { enqueueTask } = await import("../../src/services/task-claim.js");
 const { parkRateLimitedTask, PARKABLE_RATE_LIMIT_STATUSES } =
   await import("../../src/services/task-rate-limit-park.js");
+const { readRateLimitReset } = await import("../../src/services/rate-limit-reset.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const sessionLifecycle = await import("../../src/services/session-lifecycle.js");
 const githubSync = await import("../../src/services/task-github-sync.js");
@@ -159,6 +161,59 @@ describe("parkRateLimitedTask (#2940)", () => {
     expect(after.branchName).toBe("mullion/task-1-park-me");
     expect(after.worktreePath).toBe("/tmp/park-me");
     await app.close();
+  });
+
+  // #3984 — the reset used to be dropped because flush() writes nothing
+  // while event persistence is off (the default). This goes through the hook
+  // socket, not an inserted session_events row.
+  it("parks from a hook-delivered rate_limit stop_failure when event persistence is off", async () => {
+    const { app, projectId, session, task, load } = await setup("unused");
+    vi.spyOn(app.pty, "codexTranscriptPathSessions").mockReturnValue([]);
+    vi.spyOn(githubSync, "syncTaskTransition").mockResolvedValue(undefined);
+    const reset = new Date(Date.now() + 6 * 60 * 60 * 1000);
+    reset.setMilliseconds(0);
+    const details = `usage limit reached; try again at ${reset.toISOString()}`;
+    const pty = openSession(app, { id: String(session.id), command: "claude", projectId });
+    const socket = await handshake(app, pty.hookToken);
+    try {
+      socket.write(
+        `${JSON.stringify({
+          kind: "stop_failure",
+          error: "rate_limit",
+          errorType: "rate_limit",
+          errorDetails: details,
+        })}\n`,
+      );
+
+      const deadline = Date.now() + 12_000;
+      let row: { kind: string; payload: string | null } | undefined;
+      while (Date.now() < deadline) {
+        row = app.db
+          .select()
+          .from(sessionEvents)
+          .where(eq(sessionEvents.sessionId, session.id))
+          .all()
+          .find((event) => event.kind === "stop_failure");
+        if (row) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      expect(row?.kind).toBe("stop_failure");
+      const stored = app.db
+        .select()
+        .from(sessionEvents)
+        .where(eq(sessionEvents.sessionId, session.id))
+        .all();
+      expect(stored.every((event) => event.kind === "stop_failure")).toBe(true);
+
+      const read = readRateLimitReset(app, session.id);
+      expect(read.reset?.toISOString()).toBe(reset.toISOString());
+      expect(await parkRateLimitedTask(app, task, session.id, projectId)).toBe(true);
+      expect(load().status).toBe("ready");
+      expect(load().rateLimitUntil?.toISOString()).toBe(reset.toISOString());
+    } finally {
+      socket.destroy();
+      await app.close();
+    }
   });
 
   it("leaves the task in grace when the message has no future reset", async () => {

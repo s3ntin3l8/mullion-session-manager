@@ -15,7 +15,7 @@ export class RemoteEventBus {
   private readonly listeners = new Set<Listener>();
 
   /** `onDemandChange` runs when the bus goes from no listener to one or back, so the
-   * subscriber can open its upstreams on demand and close them when nobody listens. */
+   * subscriber can reconcile its upstreams. They stay open with no listener (#3984). */
   constructor(private readonly onDemandChange: () => void = () => {}) {}
 
   /** Registers `listener`; the returned function removes it. */

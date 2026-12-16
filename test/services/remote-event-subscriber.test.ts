@@ -175,39 +175,51 @@ describe("startRemoteEventSubscriber", () => {
     handle.stop();
   });
 
-  it("opens no subscriptions when sessions.eventPersistence is off, and closes any already open", () => {
+  // #3984 — persistence off used to close every upstream, so a remote
+  // worker's rate_limit stop_failure never reached the writer. Subscriptions
+  // stay up either way; the writer keeps only that kind when persistence is off.
+  it("stays subscribed when eventPersistence is off and still delivers a stop_failure (#3984)", () => {
+    getStoredSettingsMock.mockReturnValue({ sessions: { eventPersistence: false } });
     listHostsMock.mockReturnValue([fakeHost("remote-a")]);
     const socket = new MockSocket();
     openEventsStreamMock.mockReturnValue(socket);
-    const app = fakeApp();
+    const onEvent = vi.fn();
 
-    const handle = startRemoteEventSubscriber(app, vi.fn());
+    const handle = startRemoteEventSubscriber(fakeApp(), onEvent);
     handle.reconcile();
     expect(getRemoteHostClientMock).toHaveBeenCalledTimes(1);
+    socket.open();
 
-    getStoredSettingsMock.mockReturnValue({ sessions: { eventPersistence: false } });
+    const wireEvent = {
+      seq: 1,
+      sessionId: 5,
+      kind: "stop_failure",
+      ts: 1,
+      payload: { error: "rate_limit", errorDetails: "Resets in 5h" },
+    };
+    socket.emit("message", Buffer.from(JSON.stringify(wireEvent)), false);
+    expect(onEvent).toHaveBeenCalledWith(wireEvent, "remote-a");
+
     handle.reconcile();
-
-    expect(socket.closeSpy).toHaveBeenCalledTimes(1);
+    expect(socket.closeSpy).not.toHaveBeenCalled();
+    handle.stop();
   });
 
-  // Issue #2125 — a live listener (a session-scope event stream) keeps the upstreams
-  // open with persistence off; they close again once nobody listens.
-  it("keeps subscriptions open while there is live demand, even with persistence off (#2125)", () => {
+  // #2125 kept upstreams open for a live listener while persistence was off.
+  // #3984 keeps them open with no listener at all, so dropping demand must
+  // not close them.
+  it("does not close subscriptions when there is no live demand and persistence is off (#3984)", () => {
     getStoredSettingsMock.mockReturnValue({ sessions: { eventPersistence: false } });
     listHostsMock.mockReturnValue([fakeHost("remote-a")]);
     const socket = new MockSocket();
     openEventsStreamMock.mockReturnValue(socket);
-    let demand = true;
 
-    const handle = startRemoteEventSubscriber(fakeApp(), vi.fn(), () => demand);
+    const handle = startRemoteEventSubscriber(fakeApp(), vi.fn());
     handle.reconcile();
     expect(getRemoteHostClientMock).toHaveBeenCalledTimes(1);
-    expect(socket.closeSpy).not.toHaveBeenCalled();
-
-    demand = false;
     handle.reconcile();
-    expect(socket.closeSpy).toHaveBeenCalledTimes(1);
+    expect(socket.closeSpy).not.toHaveBeenCalled();
+    handle.stop();
   });
 
   it("refuses to open a NEW subscription when getStoredSettings fails (unconfirmed, not confirmed-off)", () => {
@@ -224,11 +236,11 @@ describe("startRemoteEventSubscriber", () => {
   });
 
   // Regression test (Hermes review, PR #564): a transient settings-read
-  // failure must NOT tear down every open subscription fleet-wide — only a
-  // CONFIRMED eventPersistence: false does that. The previous behavior
-  // treated a read failure identically to "off," which could pause
-  // fleet-wide capture for up to an hour (until the next fallback tick) on
-  // one blip.
+  // failure must NOT tear down every open subscription fleet-wide. A
+  // confirmed eventPersistence: false no longer does that either (#3984);
+  // only a removed host or stop() closes one. The previous behavior treated
+  // a read failure identically to "off," which could pause fleet-wide
+  // capture for up to an hour (until the next fallback tick) on one blip.
   it("leaves an already-open, healthy subscription alone when a later getStoredSettings call fails", () => {
     listHostsMock.mockReturnValue([fakeHost("remote-a")]);
     const socket = new MockSocket();
