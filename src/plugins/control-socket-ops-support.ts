@@ -96,7 +96,7 @@ export async function waitOutputFor(
   }
 }
 
-export type Resolver = DeclaredResolver;
+type Resolver = DeclaredResolver;
 
 /** Resolver wrapper: pins the target session (resolveTargetSessionId). */
 export const onSession = (fn: (id: string, ctx: OpContext) => Route | ReplyPayload): Resolver =>

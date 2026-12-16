@@ -27,7 +27,7 @@ import { replyWriteError } from "./project-github-writes.js";
 // #2999 — dismiss the code-scanning alert a done task's PR is blocked on.
 //
 // HUMAN-ONLY, dashboard REST only. There is deliberately no control-socket op
-// (src/plugins/control-socket-ops.ts), MCP tool (src/mcp/tools.mjs) or CLI
+// (src/plugins/control-socket-ops*.ts), MCP tool (src/mcp/tools.mjs) or CLI
 // command (src/cli/) for this: a dismissal is a judgement a person
 // makes, never something an agent (a worker, a reviewer, a hook) may do.
 // `test/routes/task-blocking-alert-dismiss.test.ts` fails if any of them ever
