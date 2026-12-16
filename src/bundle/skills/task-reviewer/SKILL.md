@@ -123,11 +123,12 @@ surface the issue ruled out.
 ## Visual changes, in a repo with a visual check
 
 Only when the repo has `visual/scenes.json`. Don't render anything yourself:
-the worker rendered the scenes it touched, and CI renders the scenes tagged
-`check`. That is all of them, unless the repo narrowed its PR checks: then only
-those the `visual-expect` marker names plus a smoke set, and the report says so.
-For a scene CI did not render (left out that way, or `audit`-only), the worker's
-`Decision:` line is the only evidence. Hold
+the worker rendered the scenes it touched. In a repo with narrow mode on, a PR
+renders only the scenes the `visual-expect` marker names plus a smoke set, and
+the report says so; with no marker it renders every scene tagged `check`. The
+scenes a narrowed PR did not render are checked for drift on the default
+branch after the merge. For a scene CI did not render (left out that way, or
+`audit`-only), the worker's `Decision:` line is the only evidence. Hold
 what you can see against the issue's **Visual expectations**:
 
 - The worker's `Decision:` lines name the scenes it checked and what changed.
@@ -138,8 +139,9 @@ what you can see against the issue's **Visual expectations**:
   findings with evidence; an item with no reason in a `Decision:` line is a
   warning. The "**Not this change:** … differ from their committed baseline"
   notice (stale baselines on the base branch) is not.
-- No Visual expectations in a UI issue is not the worker's fault; judge the
-  changes against the Scope instead.
+- A missing Visual expectations section in any issue that can change code, not
+  only a UI issue, is not the worker's fault; judge the changes against the
+  Scope instead.
 
 ## Report on the issue author's review focus
 

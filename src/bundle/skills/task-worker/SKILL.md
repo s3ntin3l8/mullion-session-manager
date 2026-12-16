@@ -91,10 +91,12 @@ time you're re-seeded spends effort without finding anything new.
 
 Only when the repo has `visual/scenes.json` (a `make visual-check` target).
 The check is the slowest thing in the pipeline, and CI runs it on each push
-anyway, so a local run is for the screens you changed. CI renders every scene
-tagged `check`, unless the repo narrowed its PR checks: then only the scenes
-the `visual-expect` marker names plus a smoke set. There, render locally any
-screen you may have changed that the marker doesn't name. A scene without the `check` tag (`audit`-only) is never rendered in
+anyway, so a local run is for the screens you changed. In a repo with narrow
+mode on, a PR renders only the scenes the `visual-expect` marker names plus a
+smoke set, and with no marker it renders every scene tagged `check`. The
+scenes a narrowed PR did not render are checked for drift on the default
+branch after the merge, so render locally any screen you may have changed that
+the marker doesn't name. A scene without the `check` tag (`audit`-only) is never rendered in
 CI, and `make visual-check` refuses it too (it only selects `check` scenes):
 if you touched one, render it with
 `make screenshots-audit AUDIT=YYYY-MM-<scope>-<topic>` (this tree only, no
