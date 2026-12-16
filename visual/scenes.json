@@ -90,9 +90,6 @@
           "click": "role=button[name=\"Collapse dock\"]"
         },
         {
-          "click": ".session-item:has-text(\"fake-agent.sh\")"
-        },
-        {
           "click": ".right-rail-btn[aria-label=\"Git\"], .right-rail-btn[aria-label^=\"Git, \"]"
         },
         {
