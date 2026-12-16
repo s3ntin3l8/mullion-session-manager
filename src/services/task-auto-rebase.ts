@@ -258,6 +258,7 @@ export async function settleRapidRebaseExit(
   const patch = {
     rebaseSpawnHeadSha: null,
     rebaseStartedAt: null,
+    rebasePushContainedBaseTip: null,
     rebaseAbortedAttempts: aborted,
     // Exhausted: the task needs a human, so no backoff hold (it would only
     // delay a reviewer for a task that is not going to retry).
@@ -366,6 +367,7 @@ async function holdRateLimitedRebase(
   const patch: Partial<typeof tasks.$inferSelect> = {
     rebaseSpawnHeadSha: null,
     rebaseStartedAt: null,
+    rebasePushContainedBaseTip: null,
     rebaseAbortedAttempts: aborted,
     // An expired reset names no live rate limit: nothing to say on the card.
     rateLimitMessage: expired ? null : message,
