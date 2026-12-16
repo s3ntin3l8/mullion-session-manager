@@ -3,7 +3,9 @@
 // authors (task-trust.ts) is passed on, and the reviewer is told not to fetch
 // comments itself.
 
+import { desc, eq, lt } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
+import { reviewSentHistory } from "../db/schema.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { githubGraphQL } from "./github-graphql.js";
 import { fetchPullRequestReviewThreads } from "./github-review-threads.js";
@@ -18,7 +20,13 @@ export const MAX_HISTORY_CHARS = 20_000;
 const MAX_THREAD_CHARS = 6_000;
 /** Pages of 100 read for reviews and for conversation comments, each. */
 const MAX_PAGES = 10;
+/** In-memory copies. An eviction of this map must still replay from the table. */
 const MAX_CACHED = 100;
+/**
+ * Persisted blocks. Larger than the memory map so a key the map has dropped
+ * is still replayed, and bounded so the table cannot grow without limit.
+ */
+export const MAX_STORED_REVIEW_HISTORY = 1_000;
 
 /** Said when nothing could be read. */
 export const HISTORY_UNAVAILABLE =
@@ -189,16 +197,76 @@ async function read(
 
 // Hermes compares a request's body with the one first sent under the same
 // idempotency key, so a repeat must carry what was sent the first time, an
-// incomplete or unavailable history included.
+// incomplete or unavailable history included. The map is the hot path. The
+// table is what a restart or an eviction still reads. Both callers
+// (hermes-review.ts, hermes-task-review.ts) go through `loadReviewHistory`.
 const sent = new Map<string, string>();
 
 export function resetReviewHistoryCache(): void {
   sent.clear();
 }
 
+function historyDb(app: FastifyInstance): FastifyInstance["db"] | null {
+  if (!("db" in app) || app.db == null) return null;
+  return app.db;
+}
+
+function cacheSent(key: string, text: string): void {
+  if (sent.size >= MAX_CACHED) {
+    const oldest = sent.keys().next().value;
+    if (oldest !== undefined) sent.delete(oldest);
+  }
+  sent.set(key, text);
+}
+
+/** The block stored for `key`, if the table has it. Never throws. */
+function readStored(app: FastifyInstance, key: string): string | undefined {
+  const db = historyDb(app);
+  if (!db) return undefined;
+  try {
+    const [row] = db
+      .select({ history: reviewSentHistory.history })
+      .from(reviewSentHistory)
+      .where(eq(reviewSentHistory.idempotencyKey, key))
+      .all();
+    return row?.history;
+  } catch (err) {
+    app.log.warn({ err, key }, "sent review history could not be read");
+    return undefined;
+  }
+}
+
+/** Records the block the first time `key` is sent, and drops rows past the cap. */
+function writeStored(app: FastifyInstance, key: string, text: string): void {
+  const db = historyDb(app);
+  if (!db) return;
+  try {
+    db.transaction((tx) => {
+      const inserted = tx
+        .insert(reviewSentHistory)
+        .values({ idempotencyKey: key, history: text })
+        .onConflictDoNothing({ target: reviewSentHistory.idempotencyKey })
+        .run();
+      if (inserted.changes === 0) return;
+      const [cutoff] = tx
+        .select({ id: reviewSentHistory.id })
+        .from(reviewSentHistory)
+        .orderBy(desc(reviewSentHistory.id))
+        .offset(MAX_STORED_REVIEW_HISTORY - 1)
+        .limit(1)
+        .all();
+      if (cutoff === undefined) return;
+      tx.delete(reviewSentHistory).where(lt(reviewSentHistory.id, cutoff.id)).run();
+    });
+  } catch (err) {
+    app.log.warn({ err, key }, "sent review history could not be stored");
+  }
+}
+
 /**
  * The history block for a prompt. Never throws: a failed read says so in the
- * prompt. `key` is the dispatch's idempotency key.
+ * prompt. `key` is the dispatch's idempotency key. A repeat of `key` returns
+ * the block first sent for it, including after the in-memory map was cleared.
  */
 export async function loadReviewHistory(
   app: FastifyInstance,
@@ -209,16 +277,18 @@ export async function loadReviewHistory(
 ): Promise<string> {
   const cached = sent.get(key);
   if (cached !== undefined) return cached;
+  const stored = readStored(app, key);
+  if (stored !== undefined) {
+    cacheSent(key, stored);
+    return stored;
+  }
   let text = HISTORY_UNAVAILABLE;
   try {
     text = await read(app, owner, repo, number);
   } catch (err) {
     app.log.warn({ err, owner, repo, prNumber: number }, "review history could not be read");
   }
-  if (sent.size >= MAX_CACHED) {
-    const oldest = sent.keys().next().value;
-    if (oldest !== undefined) sent.delete(oldest);
-  }
-  sent.set(key, text);
+  cacheSent(key, text);
+  writeStored(app, key, text);
   return text;
 }

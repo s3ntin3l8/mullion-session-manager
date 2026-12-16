@@ -1,6 +1,12 @@
 // The review history Mullion inlines for a new-session reviewer.
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } from "vitest";
 import type { FastifyInstance } from "fastify";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import path from "node:path";
+import * as schema from "../../src/db/schema.js";
+import { reviewSentHistory } from "../../src/db/schema.js";
 
 const gql = vi.fn();
 const threads = vi.fn();
@@ -24,8 +30,13 @@ vi.mock("../../src/services/settings.js", () => ({
   }),
 }));
 
-const { loadReviewHistory, resetReviewHistoryCache, MAX_HISTORY_CHARS, HISTORY_UNAVAILABLE } =
-  await import("../../src/services/review-history.js");
+const {
+  loadReviewHistory,
+  resetReviewHistoryCache,
+  MAX_HISTORY_CHARS,
+  MAX_STORED_REVIEW_HISTORY,
+  HISTORY_UNAVAILABLE,
+} = await import("../../src/services/review-history.js");
 const { buildRelayTargetLines } = await import("../../src/services/hermes-target-lines.js");
 
 const app = {
@@ -199,6 +210,75 @@ describe("loadReviewHistory", () => {
 
     expect(await load("same")).toBe(first);
     expect(await load("other")).toContain("second");
+  });
+});
+
+describe("persisted review history", () => {
+  let sqlite: Database.Database;
+  const db = () => drizzle(sqlite, { schema });
+
+  beforeAll(() => {
+    sqlite = new Database(":memory:");
+    sqlite.pragma("foreign_keys = ON");
+    migrate(db(), { migrationsFolder: path.resolve("drizzle") });
+  });
+
+  afterAll(() => {
+    sqlite.close();
+  });
+
+  beforeEach(() => {
+    Object.assign(app, { db: db() });
+    db().delete(reviewSentHistory).run();
+  });
+
+  afterEach(() => {
+    delete (app as { db?: unknown }).db;
+  });
+
+  /** The in-memory map holds 100; one past that evicts the oldest key. */
+  const MEMORY_CAP = 100;
+
+  it("replays the sent block after the in-memory cache is cleared", async () => {
+    answer([], [node(owner, "first-comment")]);
+    const first = await load("persist");
+    resetReviewHistoryCache();
+    answer([], [node(owner, "second-comment")]);
+
+    expect(await load("persist")).toBe(first);
+    expect(await load("persist-other")).toContain("second-comment");
+    expect(await load("persist-other")).not.toContain("first-comment");
+  });
+
+  it("replays a key the in-memory map has evicted", async () => {
+    answer([], [node(owner, "original")]);
+    const first = await load("evicted");
+    answer([], [node(owner, "later")]);
+    for (let i = 0; i < MEMORY_CAP; i++) await load(`pad-${i}`);
+
+    expect(await load("evicted")).toBe(first);
+  });
+
+  it("drops the oldest stored block past the cap", async () => {
+    db().insert(reviewSentHistory).values({ idempotencyKey: "old", history: "OLD-TEXT" }).run();
+    const rows: { idempotencyKey: string; history: string }[] = [];
+    for (let i = 1; i < MAX_STORED_REVIEW_HISTORY; i++) {
+      rows.push({ idempotencyKey: `k${i}`, history: "kept" });
+      if (rows.length === 100) {
+        db().insert(reviewSentHistory).values(rows).run();
+        rows.length = 0;
+      }
+    }
+    if (rows.length > 0) db().insert(reviewSentHistory).values(rows).run();
+    answer([], [node(owner, "NEW")]);
+    await load("fresh");
+    resetReviewHistoryCache();
+
+    // Reloading the pruned key stores it again and drops the new oldest, so
+    // check a kept row first.
+    expect(await load("k1")).toBe("kept");
+    expect(await load("old")).toContain("NEW");
+    expect(await load("old")).not.toContain("OLD-TEXT");
   });
 });
 
