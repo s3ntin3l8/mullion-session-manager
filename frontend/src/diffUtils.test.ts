@@ -70,6 +70,27 @@ describe("parseUnifiedDiff", () => {
     ]);
   });
 
+  it("numbers a hunk line that looks like a file header", () => {
+    const patch = [
+      "@@ -1,3 +1,3 @@",
+      " keep",
+      "--- a comment",
+      "-kept",
+      "+++ b/thing",
+      "+added",
+      " tail",
+    ].join("\n");
+    expect(parseUnifiedDiff(patch)).toEqual([
+      { type: "hunk", text: "@@ -1,3 +1,3 @@" },
+      { type: "context", text: " keep", oldLine: 1, newLine: 1 },
+      { type: "del", text: "--- a comment", oldLine: 2 },
+      { type: "del", text: "-kept", oldLine: 3 },
+      { type: "add", text: "+++ b/thing", newLine: 2 },
+      { type: "add", text: "+added", newLine: 3 },
+      { type: "context", text: " tail", oldLine: 4, newLine: 4 },
+    ]);
+  });
+
   it("returns empty array for empty input", () => {
     expect(parseUnifiedDiff("")).toEqual([]);
   });

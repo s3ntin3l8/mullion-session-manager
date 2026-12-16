@@ -30,9 +30,11 @@ interface HunkCursor {
   active: boolean;
 }
 
-function classify(raw: string): DiffLine["type"] {
-  if (raw.startsWith("+")) return raw.startsWith("+++ ") ? "file" : "add";
-  if (raw.startsWith("-")) return raw.startsWith("--- ") ? "file" : "del";
+function classify(raw: string, inHunk: boolean): DiffLine["type"] {
+  // A content line can itself start with "+++ " / "--- " (a deleted drizzle
+  // comment is "--- ..."). Those are file headers only before a hunk starts.
+  if (raw.startsWith("+")) return !inHunk && raw.startsWith("+++ ") ? "file" : "add";
+  if (raw.startsWith("-")) return !inHunk && raw.startsWith("--- ") ? "file" : "del";
   if (raw.startsWith("@@")) return "hunk";
   if (raw.startsWith("diff --git")) return "file";
   return "context";
@@ -43,7 +45,7 @@ function isUnnumberedMarker(raw: string): boolean {
 }
 
 function withLineNumbers(raw: string, cursor: HunkCursor): DiffLine {
-  const type = classify(raw);
+  const type = classify(raw, cursor.active);
   if (type === "hunk") {
     const header = HUNK_HEADER.exec(raw);
     if (header) {
@@ -55,10 +57,7 @@ function withLineNumbers(raw: string, cursor: HunkCursor): DiffLine {
     }
     return { type, text: raw };
   }
-  // A new file header ends the previous file's hunk. `+++`/`---` stay
-  // unnumbered too, but they precede the hunk they belong to, so they must
-  // not clear a hunk that has already started (a content line can itself
-  // begin with "+++ " / "--- " and is classified as a file header today).
+  // A new file header ends the previous file's hunk.
   if (raw.startsWith("diff --git")) {
     cursor.active = false;
     return { type, text: raw };
