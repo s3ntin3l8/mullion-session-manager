@@ -29,6 +29,7 @@ import {
   resolveCommitSha,
   isPlainBranchName,
 } from "../services/git-refs.js";
+import { headContainsFetchedBase } from "../services/task-rebase-ancestry.js";
 import { runGitFetch } from "../services/git-fetch.js";
 import { inspectGitClone, planRepair, repairGitClone } from "../services/git-doctor.js";
 import { isCloneBusy, markCloneBusy, releaseClone } from "../services/git-clone-busy.js";
@@ -581,17 +582,21 @@ export function registerGitRoutes(app: FastifyInstance): void {
   // first, so this is not a free call. Mirrors that function's own
   // never-throws contract: a non-repo cwd resolves `{ baseRef: "HEAD", sha:
   // null }`, exactly the local last-resort fallback, not an error.
-  app.get<{ Querystring: { cwd?: string } }>(
+  // `head`, when present, also answers whether that commit contains the
+  // fetched tip (`contained`); a failed fetch or ancestry check is null.
+  app.get<{ Querystring: { cwd?: string; head?: string } }>(
     "/internal/git-base-ref",
     INTERNAL_RATE_LIMIT,
     async (request, reply) => {
-      const { cwd } = request.query;
+      const { cwd, head } = request.query;
       if (!cwd) return reply.badRequest("cwd query param is required");
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
-      const { ref: baseRef, fetched } = await resolveDefaultBaseRefWithFetch(resolvedCwd);
-      const sha = await resolveCommitSha(resolvedCwd, baseRef);
-      return { baseRef, sha, fetched };
+      const base = await resolveDefaultBaseRefWithFetch(resolvedCwd);
+      const sha = await resolveCommitSha(resolvedCwd, base.ref);
+      if (head === undefined) return { baseRef: base.ref, sha, fetched: base.fetched };
+      const contained = await headContainsFetchedBase(resolvedCwd, head, base);
+      return { baseRef: base.ref, sha, fetched: base.fetched, contained };
     },
   );
 

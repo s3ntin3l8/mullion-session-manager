@@ -147,7 +147,7 @@ describe("a first auto-rebase attempt and the task's idle original worker", () =
     const terminate = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
     app.db
       .update(tasks)
-      .set({ modelOverride: "claude-opus-5-5" })
+      .set({ modelOverride: "claude-opus-5-5", rebasePushContainedBaseTip: true })
       .where(eq(tasks.id, task.id))
       .run();
     const create = vi.spyOn(lifecycle, "createSessionRecord").mockImplementation(async () => {
@@ -171,6 +171,7 @@ describe("a first auto-rebase attempt and the task's idle original worker", () =
     expect(oldRow.status).toBe("killed");
     const row = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
     expect(row.rebaseAttempts).toBe(1);
+    expect(row.rebasePushContainedBaseTip).toBeNull();
     expect(row.sessionId).not.toBe(worker.id);
     await app.close();
   });

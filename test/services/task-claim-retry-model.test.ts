@@ -107,6 +107,7 @@ describe("retryTask task-level model (#2491)", () => {
           modelOverride: "claude-opus-4-5",
           model: "stale",
           rebaseAttempts: 2,
+          rebasePushContainedBaseTip: true,
         })
         .where(eq(tasks.id, row.id))
         .run();
@@ -121,6 +122,7 @@ describe("retryTask task-level model (#2491)", () => {
       modelOverride: "claude-opus-4-5",
       // A human retry gets a fresh auto-rebase budget.
       rebaseAttempts: 0,
+      rebasePushContainedBaseTip: null,
     });
 
     // A bare retry after the project default agent moved to another family

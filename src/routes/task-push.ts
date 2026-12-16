@@ -19,6 +19,7 @@ import { findPushableTaskBySession, getProjectById } from "../services/task-stor
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
 import { openDraftPRForTask } from "../services/task-promote.js";
+import { recordRebasePushAncestry } from "../services/task-rebase-ancestry.js";
 
 // Statuses a worker session can still be pushing in: a review-fix or CI-fix
 // round (back in `in_progress`), and the auto-rebase worker, which runs against
@@ -73,13 +74,14 @@ export async function taskPushRoute(app: FastifyInstance) {
       const project = getProjectById(app, task.projectId);
       if (!project) return reply.notFound("Project not found");
 
-      const outcome = await openDraftPRForTask(
-        app,
-        task,
-        project,
-        resolveTaskWorkerHost(app, task, project),
-      );
-      if (outcome.ok) return { ok: true, prUrl: outcome.prUrl, prNumber: outcome.prNumber };
+      const hostId = resolveTaskWorkerHost(app, task, project);
+      const outcome = await openDraftPRForTask(app, task, project, hostId);
+      if (outcome.ok) {
+        // A rebase attempt records whether this head contained the base tip
+        // now, before main can move again. Review-fix pushes no-op inside.
+        await recordRebasePushAncestry(app, task, hostId);
+        return { ok: true, prUrl: outcome.prUrl, prNumber: outcome.prNumber };
+      }
       const guidance =
         GUIDANCE[outcome.reason] ?? "End your turn and report the detail in your summary.";
       // `message` is what the control socket (and so the CLI and MCP tool)

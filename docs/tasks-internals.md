@@ -2494,23 +2494,36 @@ the task's branch to fix the conflict instead of just backing off:
   `rateLimitMaxParkHours`; both reviewer gates honour `rapidExitRetryAfter`, so
   a days-long hold would starve them. The give-up then names the provider's
   rate limit.
-- **A rebase that landed a mergeable head is refunded when main outruns it.**
+- **A rebase that landed on the default branch's tip is refunded when main outruns it.**
   On a busy repo each rebase can make the PR mergeable only for the next merge
   to `main` to re-conflict it, and two such attempts would otherwise exhaust
-  `MAX_REBASE_ATTEMPTS`. When a finished (non-rapid) worker has moved the PR
-  head off `rebaseSpawnHeadSha` and GitHub reports the PR `mergeable` and not
-  `dirty`, `settleRapidRebaseExit` refunds the attempt and counts it in
-  `rebaseOutrunCount`, capped at `MAX_REBASE_OUTRUNS` (5) per task; past the cap
-  the normal give-up applies. A head that is still `dirty` leaves the attempt
-  counted. An unreadable or still-computing (`mergeable === null`) read is
-  undetermined: the attempt marker is kept and a later tick reads again, so a
-  flaky GET never costs the refund. On a `reviewing` task the auto-rebase
-  hold-back (`rebaseStartedAt`) is kept too, since every later judge is gated on
-  it (`settleRapidRebaseExit` returns `"undetermined"` and the caller skips
-  `clearRebaseHoldIfWorkerFinished`). It is judged best effort, on the first tick
-  that reads a settled PR after the worker finishes: the merge sweep (a `done`
-  task, on its retry backoff) and the auto-approve tick (a `reviewing` task, when
-  the PR reads mergeable) both run it before main can re-conflict the PR.
+  `MAX_REBASE_ATTEMPTS`. When a rebase worker's branch is pushed
+  (`POST /api/sessions/:id/task-push`, and `pushFinishedRebases` when the sweep
+  pushes for a worker that did not), Mullion fetches the default branch on the
+  worker's host and records whether that pushed head contained the tip
+  (`tasks.rebasePushContainedBaseTip`, `src/services/task-rebase-ancestry.ts`).
+  A fetch or ancestry check that cannot run records unknown (`null`), never
+  true. A push that left conflicts unresolved, or whose base moved before the
+  push, records false, and that attempt is counted: it does not fall through
+  to the mergeable read. For a finished, non-rapid attempt whose recorded fact
+  is true, `settleRapidRebaseExit` refunds the attempt (`rebaseAttempts - 1`,
+  `rebaseOutrunCount + 1`) even when the PR now reads conflicting or cannot be
+  read at all. The refund is capped at `MAX_REBASE_OUTRUNS` (5) per task and
+  happens once per attempt: the same write clears `rebaseSpawnHeadSha` and the
+  fact. A push the server did not record (fact unknown, including every row
+  from before the column) keeps the older check: the PR head must have moved
+  off `rebaseSpawnHeadSha` and GitHub must report it `mergeable` and not
+  `dirty`. A head that is still `dirty` with an unknown fact leaves the
+  attempt counted. An unreadable or still-computing (`mergeable === null`)
+  read of an unknown fact is undetermined: the attempt marker is kept and a
+  later tick reads again, so a flaky GET never costs that refund. The fact is
+  cleared when a new attempt is spawned and wherever `rebaseAttempts` is
+  reset. On a `reviewing` task the auto-rebase hold-back (`rebaseStartedAt`)
+  is kept too when the read is undetermined, since every later judge is gated
+  on it (`settleRapidRebaseExit` returns `"undetermined"` and the caller skips
+  `clearRebaseHoldIfWorkerFinished`). It is judged on the merge sweep (a
+  `done` task, including a tick whose PR read fails or comes back conflicting)
+  and the auto-approve tick (a `reviewing` task).
 
 **A red non-required check that first ran after approve.** A task's PR stays
 draft until approve, so a check that skips draft PRs (a visual or screenshot

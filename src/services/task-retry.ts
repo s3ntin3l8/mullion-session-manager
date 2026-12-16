@@ -97,6 +97,8 @@ export async function enqueueRetry(
       // rebase this time: a spent auto-rebase budget must not outlive it
       // (same reasoning as the Reject route in routes/tasks.ts).
       rebaseAttempts: 0,
+      // A fresh budget starts with no push-time ancestry fact.
+      rebasePushContainedBaseTip: null,
       // Spelled out so the reset below never reads as a queued resume.
       resumeQueued: hasBranch,
       // Clear the prior attempt's leftovers so the retry carries no old

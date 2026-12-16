@@ -21,6 +21,8 @@ export type RebaseOpts = {
   aborted?: number;
   outruns?: number;
   headAtSpawn?: string | null;
+  /** Push-time ancestry fact. Omitted leaves it unknown (null). */
+  contained?: boolean | null;
 };
 
 export function rebaseFixture(m: { repo: Mock; token: Mock; getPr: Mock; resume: Mock }) {
@@ -100,6 +102,7 @@ export function rebaseFixture(m: { repo: Mock; token: Mock; getPr: Mock; resume:
       rebaseAttempts: opts.attempts ?? 1,
       rebaseAbortedAttempts: opts.aborted ?? 0,
       rebaseOutrunCount: opts.outruns ?? 0,
+      rebasePushContainedBaseTip: opts.contained ?? null,
       rebaseStartedAt: spawnedAt,
       rebaseSpawnHeadSha: opts.headAtSpawn === undefined ? "sha-head" : opts.headAtSpawn,
     });
