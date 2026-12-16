@@ -5,6 +5,7 @@ import { useDashboardStore } from "./store/index.js";
 import { pullReasonMessage } from "./git/gitReasons.js";
 import { HostPullControls } from "./git/HostPullControls.js";
 import { parseUnifiedDiff, type DiffLine } from "./diffUtils.js";
+import { DiffView } from "./DiffView.js";
 import { useAsyncData } from "./hooks/useAsyncData.js";
 import { Dropdown } from "./ui/primitives.js";
 import { ErrorText } from "./ui/ErrorText.js";
@@ -85,11 +86,7 @@ export function ProjectFileDiff({ projectId, filePath, sessionId }: ProjectFileD
 
   return (
     <div className="session-file-change-diff">
-      {diffLines.map((line, i) => (
-        <span key={i} className={`session-diff-line session-diff-${line.type}`}>
-          {line.text}
-        </span>
-      ))}
+      <DiffView lines={diffLines} />
     </div>
   );
 }

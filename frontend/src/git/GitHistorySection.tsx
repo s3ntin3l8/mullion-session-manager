@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/index.js";
 import type { GitCommitDetail, PrPhase, GitLogCommit, HistoryScope } from "../api/types.js";
 import { parseUnifiedDiff, type DiffLine } from "../diffUtils.js";
+import { DiffView } from "../DiffView.js";
 import { formatRelativeAge } from "../relativeTime.js";
 import { useDashboardStore } from "../store/index.js";
 import { ErrorText } from "../ui/ErrorText.js";
@@ -113,11 +114,7 @@ function CommitFiles({ projectId, sha, cwd }: { projectId: number; sha: string; 
             <div className="session-file-change-diff">
               {diff === undefined && <span className="session-diff-spinner">…</span>}
               {diff === null && <span className="session-diff-empty">No diff</span>}
-              {diff?.map((line, i) => (
-                <span key={i} className={`session-diff-line session-diff-${line.type}`}>
-                  {line.text}
-                </span>
-              ))}
+              {diff != null && <DiffView lines={diff} />}
             </div>
           )}
         </div>

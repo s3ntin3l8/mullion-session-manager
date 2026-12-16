@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { api, ApiError } from "./api/index.js";
 import type { Task } from "./api/index.js";
 import { parseUnifiedDiff } from "./diffUtils.js";
+import { DiffView } from "./DiffView.js";
 import { useAsyncData } from "./hooks/useAsyncData.js";
 import { useDashboardStore } from "./store/index.js";
 import { parseWorkflowChange } from "./workflowChange.js";
@@ -53,11 +54,7 @@ function WorkflowDiff({ taskId, sha }: { taskId: number; sha: string }) {
         </span>
       )}
       <div className="session-file-change-diff task-detail-workflow-diff">
-        {lines.map((line, i) => (
-          <span key={i} className={`session-diff-line session-diff-${line.type}`}>
-            {line.text}
-          </span>
-        ))}
+        <DiffView lines={lines} />
       </div>
     </>
   );

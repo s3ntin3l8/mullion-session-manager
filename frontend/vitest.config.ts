@@ -66,7 +66,8 @@ export default defineConfig({
     // launchers/LauncherProjects.test.tsx; tablet.css: the browser toolbars'
     // coarse touch floor, styles/tablet.browserToolbar.test.ts; dock.css and
     // empty-states.css: the Dock header's one row and the browser toolbar's
-    // icon buttons, dock/DockHeaderAndRow.test.tsx).
+    // icon buttons, dock/DockHeaderAndRow.test.tsx; diff-view.css: the diff
+    // gutter is user-select: none, session-row/FileChanges.test.tsx).
     css: {
       include: [
         /styles\/tokens\.css/,
@@ -84,6 +85,7 @@ export default defineConfig({
         /styles\/tablet\.css/,
         /styles\/dock\.css/,
         /styles\/empty-states\.css/,
+        /styles\/diff-view\.css/,
       ],
     },
     maxWorkers,

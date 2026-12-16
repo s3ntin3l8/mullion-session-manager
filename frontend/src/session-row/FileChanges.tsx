@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api/index.js";
 import { parseUnifiedDiff, type DiffLine } from "../diffUtils.js";
+import { DiffView } from "../DiffView.js";
 import { useAsyncData } from "../hooks/useAsyncData.js";
 import {
   fileChangeDotClass,
@@ -49,11 +50,7 @@ function SessionFileDiff({ sessionId, filePath }: SessionFileDiffProps) {
 
   return (
     <div className="session-file-change-diff" onClick={(e) => e.stopPropagation()}>
-      {diffLines.map((line, i) => (
-        <span key={i} className={`session-diff-line session-diff-${line.type}`}>
-          {line.text}
-        </span>
-      ))}
+      <DiffView lines={diffLines} />
     </div>
   );
 }
