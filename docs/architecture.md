@@ -845,10 +845,11 @@ pinned to the active workspace (`workspace_pinned_projects`, one row per
 workspace and project with a `position`, carried on each workspace as
 `pinnedProjectIds` and replaced through `PATCH /api/workspaces/:id`), then the
 Dock's localStorage pins (`scopedProjectIds` in `dock/dockHelpers.ts`, #3537).
-The right sidebar's project picker uses the same list. The Dock's own columns
-leave the workspace pins out (`dockColumnProjectIds`). The pins sit beside the
-layout, not inside it, so `workspaces.layout` stays an opaque blob. Either
-side's delete cascades the pin, and a project merge moves it to the survivor.
+The right sidebar's project picker and the Dock's columns use the same list
+(#4014). A workspace-pinned Dock section has no remove control, even when the
+project is also Dock-pinned. The pins sit beside the layout, not inside it,
+so `workspaces.layout` stays an opaque blob. Either side's delete cascades
+the pin, and a project merge moves it to the survivor.
 
 The project tree renders plainly (one `ProjectSection` per project) until it
 holds more than 20 sessions or more than 30 projects (the workspace's own plus

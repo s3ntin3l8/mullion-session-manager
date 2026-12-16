@@ -3,6 +3,7 @@ import { useDashboardStore } from "./store/index.js";
 import type { Session } from "./api/index.js";
 import { ChevronDownIcon, DockIcon } from "./ui/icons.js";
 import { useDragResize } from "./hooks/useDragResize.js";
+import { useActiveWorkspacePinnedIds } from "./hooks/useWorkspacePinnedProjects.js";
 import {
   STORAGE_KEYS,
   readBool,
@@ -14,7 +15,7 @@ import {
 } from "./lib/persistedState.js";
 import {
   clamp,
-  dockColumnProjectIds,
+  scopedProjectIds,
   dockLogPaneComfortHeightPx,
   dockMonitorMinHeightPx,
   dockMonitorMinWidthPx,
@@ -127,14 +128,15 @@ function readPinnedRow(workspaceId: number | null): PersistedPin {
 // kind:"dock" (sessions.ts) that this component keeps out of the normal
 // per-project session inventory.
 //
-// One rail section per project — auto-derived from whichever projects have
-// a session tiled in the active workspace (workspaceProjectIds, computed in
-// App.tsx from the live dockview panels), plus any manually pinned via
-// "+ Add project" for a project not currently in the workspace. There's no
-// workspace<->project link in the DB, so the auto set is purely derived at
-// render time, not persisted; only the manual additions and the dock's own
-// region height are (localStorage, same pattern as the existing collapse
-// flag below).
+// One rail section per project. While a workspace is active the sections are
+// whichever projects have a session tiled in it (workspaceProjectIds, computed
+// in App.tsx from the live dockview panels), then the projects pinned to that
+// workspace (server-side; useActiveWorkspacePinnedIds), then any "+ Add
+// project" pin not already in that set. The tiled set is derived at render
+// time. Workspace pins live on the workspace; the "+ Add project" pins and
+// the dock's own region height are localStorage (same pattern as the collapse
+// flag below). `null` workspaceProjectIds is unscoped — every project — not
+// an empty workspace.
 //
 // Unified-rail dock rework (.claude/plans/we-have-an-unintended-jaunty-globe.md)
 // — this used to render one FULL `.dock-column` (its own rail AND its own
@@ -184,6 +186,10 @@ export function Dock({
   const projects = useDashboardStore((s) => s.projects);
   const sessions = useDashboardStore((s) => s.sessions);
   const activeWorkspaceId = useDashboardStore((s) => s.activeWorkspaceId);
+  // #4014 — a workspace pin gives the project a Dock section, same order as
+  // the sidebar. The selector returns a stable empty array when there is
+  // nothing pinned, so an unrelated store write does not rebuild columnIds.
+  const workspacePinnedIds = useActiveWorkspacePinnedIds();
   // Unified-rail dock rework — `logPaneMinWidth`/`logPaneMinHeight` used to
   // be computed per column (DockColumn's own `settings` subscription); now
   // there's one shared pane, so Dock computes them once and passes them
@@ -307,20 +313,18 @@ export function Dock({
     });
   };
 
-  // Workspace-derived projects first (in their existing order), then any
-  // manually-pinned project not already in that set — dropping ids for
-  // projects that no longer exist (e.g. deleted since the id was pinned).
-  // dockColumnProjectIds is that rule; the sidebar builds on the same helper
-  // (scopedProjectIds), so a pin cannot stay in this rail and vanish from the
-  // project tree. The sidebar also lists the workspace's own pins (#3537);
-  // those never add a column here.
+  // Tiled projects first (in their existing order), then the active
+  // workspace's pins, then any "+ Add project" pin not already in that set —
+  // dropping ids for projects that no longer exist. scopedProjectIds is that
+  // rule, the same one the sidebar's tree uses, so a pin cannot stay in this
+  // rail and vanish from the project tree (or the reverse).
   // `null` is unscoped, the same as the sidebar: every project, not "nothing
   // tiled". Collapsing it to `[]` here is what printed the empty copy while
   // the tree still listed everything.
   const columnIds = useMemo(() => {
     if (workspaceProjectIds == null) return projects.map((project) => project.id);
-    return dockColumnProjectIds(workspaceProjectIds, manualIds, projects);
-  }, [workspaceProjectIds, manualIds, projects]);
+    return scopedProjectIds(workspaceProjectIds, workspacePinnedIds, manualIds, projects);
+  }, [workspaceProjectIds, workspacePinnedIds, manualIds, projects]);
 
   // Pure derivation, never written back — see `activeProjectIdRaw`'s own
   // doc comment above for why a project temporarily dropping out of
@@ -342,12 +346,16 @@ export function Dock({
     if (!manualIds.includes(id)) persistManual([...manualIds, id]);
   };
   const removeColumn = (id: number) => persistManual(manualIds.filter((x) => x !== id));
-  // A project section only gets a remove-x when it's pinned AND not also
-  // derived from the workspace — otherwise it would just reappear on the
-  // next render. While the scope is unknown every project is shown, so a
-  // remove would look like it did nothing.
+  // A section gets a remove-× only for a "+ Add project" pin that is neither
+  // tiled nor pinned to the workspace. Removing the Dock pin of a tiled
+  // project would just reappear; removing it from a workspace pin would leave
+  // the section there. While the scope is unknown every project is shown, so
+  // a remove would look like it did nothing.
   const manualOnly = (id: number) =>
-    workspaceProjectIds != null && manualIds.includes(id) && !workspaceProjectIds.includes(id);
+    workspaceProjectIds != null &&
+    manualIds.includes(id) &&
+    !workspaceProjectIds.includes(id) &&
+    !workspacePinnedIds.includes(id);
 
   const liveCount = sessions.filter(
     (s) =>

@@ -2413,11 +2413,11 @@ export const workspacePendingOpens = sqliteTable(
   ],
 );
 
-// #3537 — projects pinned to a workspace: the sidebar tree and the right
-// sidebar's project picker keep listing them while that workspace is active,
-// even with nothing of theirs tiled. Per workspace and server-side, unlike
-// the Dock's "+ Add project" pins (global, per-browser localStorage), and
-// they never add Dock columns. Stored beside the layout, not inside it:
+// #3537 — projects pinned to a workspace. While that workspace is active the
+// sidebar tree, the right sidebar's project picker, and the Dock (#4014) keep
+// listing them, even with nothing of theirs tiled. Per workspace and
+// server-side, unlike the Dock's "+ Add project" pins (global, per-browser
+// localStorage). Stored beside the layout, not inside it:
 // `workspaces.layout` stays an opaque blob. Either side's delete removes the
 // pin; project-merge.ts re-points pins onto the surviving project.
 export const workspacePinnedProjects = sqliteTable(

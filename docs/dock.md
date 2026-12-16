@@ -705,7 +705,7 @@ out the dock's own width — that's what this design replaces.
 | **Collapse/expand the Dock**                | Click the chevron button (collapsed header shows live monitor count)                                                                   |
 | **Collapse/expand a project's section**     | Click the chevron on that project's own rail header                                                                                    |
 | **Pin a project into the dock**             | Use the "+ Add project" dropdown in the Dock header                                                                                    |
-| **Remove a pinned project**                 | Click the "x" on a manually pinned section (not shown for workspace-derived ones)                                                      |
+| **Remove a pinned project**                 | Click the "×" on a "+ Add project" section that is neither tiled nor pinned to the workspace                                           |
 | **Open GitHub (sidebar view)**              | Click the GitHub status glance on a project's own header row                                                                           |
 | **Open browser preview**                    | Click the browser URL row in a project's section                                                                                       |
 | **Check/pull a Docker service**             | Click the ⋯ menu on a discovered Docker monitor                                                                                        |
@@ -715,9 +715,12 @@ out the dock's own width — that's what this design replaces.
 | **Resize the two log panes**                | Drag the divider between the primary and pinned log panes (`col-resize` cursor), or focus it and use ←/→ (16px), Home (min), End (max) |
 
 A project pinned to a _workspace_ from the sidebar's "⋯" menu
-([`workspaces.md`](workspaces.md#pinning-a-project-to-a-workspace)) stays in
-the sidebar tree and right-sidebar picker but never gets a Dock column. Only
-the "+ Add project" pins above add columns.
+([`workspaces.md`](workspaces.md#pinning-a-project-to-a-workspace)) gets a Dock
+section while that workspace is active, even with nothing of it tiled — the
+same order as the sidebar: tiled projects, then workspace pins, then "+ Add
+project" pins. The section has no remove "×", including when the project is
+also Dock-pinned. Unpinning removes the section unless the project is still
+tiled or Dock-pinned. Other workspaces are unaffected.
 
 Dock state persists to `localStorage`: collapsed state, region height,
 manually pinned project IDs, rail width, each project's own selected rail

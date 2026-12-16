@@ -699,12 +699,11 @@ export function dockLogPaneComfortHeightPx(fontSize: number, padding: number): n
   return terminalContentHeightPx(COMFORT_LOG_ROWS, fontSize, padding);
 }
 
-// Issue #1877 — Dock membership is the projects tiled into the active
-// workspace PLUS any "+ Add project" pin (`STORAGE_KEYS.dockManualProjects`).
-// These helpers are that rule. Dock.tsx's column list and the
-// sidebar's project tree both call them, so a pin cannot stay in the Dock
-// and disappear from the sidebar, and neither tree can grow its own copy
-// of the union.
+// Issue #1877 — "+ Add project" pins (`STORAGE_KEYS.dockManualProjects`).
+// Dock.tsx and the sidebar both read them here, then scopedProjectIds unions
+// them after the tiled ids and the workspace's own pins (#4014), so a pin
+// cannot stay in the Dock and disappear from the sidebar, and neither surface
+// grows its own copy of the union.
 //
 // `readDockManualProjectIds` caches the parsed array while the stored
 // string is unchanged. `useSyncExternalStore` compares snapshots with
@@ -791,11 +790,10 @@ export function dockColumnProjectIds(
 }
 
 /**
- * #3537 — the projects the sidebar tree and the right sidebar's picker list
- * in a workspace: the tiled (workspace-derived) ids first, then the active
- * workspace's own pins, then the global Dock pins, de-duplicated, dropping
- * ids whose project no longer exists. The Dock's columns deliberately do not
- * use this: workspace pins never add a Dock column (dockColumnProjectIds).
+ * The projects a workspace lists — sidebar tree, right-sidebar picker, and
+ * Dock columns (#4014) — in that order: tiled (workspace-derived) ids, then
+ * the active workspace's own pins (#3537), then the global "+ Add project"
+ * pins, de-duplicated, dropping ids whose project no longer exists.
  */
 export function scopedProjectIds(
   workspaceProjectIds: readonly number[],

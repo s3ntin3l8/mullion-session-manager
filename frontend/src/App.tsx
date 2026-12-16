@@ -1035,19 +1035,19 @@ export function App() {
   // the PREVIOUS workspace until some unrelated cause (usually the next 4s
   // sessions poll) bumped panelsVersion for its own reasons. Deduped,
   // first-seen order kept so the Dock's columns don't reshuffle on every
-  // render. There's no workspace<->project link in the DB (workspaces.layout
-  // is an opaque dockview blob) — this is what makes a "per-workspace dock"
-  // possible without a schema change.
+  // render. The tiled set is not stored (workspaces.layout is an opaque
+  // dockview blob) — that is what makes a "per-workspace dock" possible
+  // without putting sessions into the schema. Workspace pins are a separate
+  // table and are not part of this memo.
   //
   // The walk itself lives in workspaceProjectIdsFromPanels so there is one
   // loop, not a second copy (issue #1877). What the sidebar and the Dock
   // actually receive is the readiness gate below — this memo is the known
-  // set, and it is not handed through while it is still unknowable. Manual
-  // "+ Add project" pins are NOT folded in here: the Dock still has to tell
-  // a pin-only column from a tiled one (its remove button). The sidebar
-  // unions those pins itself, plus the workspace's own pins (#3537), through
-  // scopedProjectIds, which builds on the dockColumnProjectIds helper the
-  // Dock's columns use.
+  // set, and it is not handed through while it is still unknowable. "+ Add
+  // project" pins and workspace pins are NOT folded in here: the Dock still
+  // has to tell a Dock-pin-only column (its remove button) from one that is
+  // tiled or pinned to the workspace. Both surfaces union those on through
+  // scopedProjectIds (#3537, #4014).
   //
   // Hermes review, PR #727 — deliberately walks ALL panels, not
   // `mobilePanels` (which is tiled-only). `<Dock>` below renders on desktop
