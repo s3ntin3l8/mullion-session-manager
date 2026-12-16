@@ -2285,8 +2285,10 @@ export const groups = sqliteTable("groups", {
 // src/services/pty-manager.ts), mirrored to disk by src/plugins/event-store.ts
 // so a session's notification history survives past its in-memory ring
 // buffer (EVENTS_MAX = 100, FIFO-evicted) and process restarts. Opt-in via
-// settings.sessions.eventPersistence (default off) — this table can be
-// completely empty on a deployment that never turned it on.
+// settings.sessions.eventPersistence (default off) — except `stop_failure`
+// rows, which are stored either way so a rate-limit park can read the
+// provider reset (#3984). Every other kind stays unstored while the setting
+// is off. The retention sweeps still apply to whatever was stored.
 //
 // Issue #213 cross-host capture: as of remote-event-subscriber.ts, this table
 // also holds events from every enrolled agent host, not just sessions this

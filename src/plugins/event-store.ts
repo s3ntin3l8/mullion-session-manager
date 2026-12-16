@@ -47,8 +47,9 @@ export const eventStorePlugin = fp(async (app: FastifyInstance) => {
   // subscription this plugin opens.)
   // Issue #2125 — the live feed of remote hosts' events for session-scope event
   // streams. Null on an agent, which has no remote hosts to hear from.
-  // Listeners coming and going open and close the remote upstreams (see
-  // startRemoteEventSubscriber's hasLiveDemand), through this late-bound reference.
+  // Listener changes reconcile the upstream set. The set stays open when
+  // event persistence is off (#3984): a remote stop_failure still has to
+  // arrive so a rate-limited worker can be parked.
   let reconcileRemote: () => void = () => {};
   const remoteEventBus =
     app.config.MULLION_ROLE === "primary" ? new RemoteEventBus(() => reconcileRemote()) : null;
@@ -63,14 +64,10 @@ export const eventStorePlugin = fp(async (app: FastifyInstance) => {
   // onReady runNow() further down), that safety depended on call-order
   // reasoning a reader would have to re-derive. Declaring in dependency
   // order removes the TDZ entirely (Hermes review, PR #564).
-  const remoteSubscriber = startRemoteEventSubscriber(
-    app,
-    (event, sourceHostId) => {
-      writer.pushEvent(event, sourceHostId);
-      publishVerifiedRemoteEvent(app, remoteEventBus, event, sourceHostId);
-    },
-    () => (remoteEventBus?.size ?? 0) > 0,
-  );
+  const remoteSubscriber = startRemoteEventSubscriber(app, (event, sourceHostId) => {
+    writer.pushEvent(event, sourceHostId);
+    publishVerifiedRemoteEvent(app, remoteEventBus, event, sourceHostId);
+  });
   reconcileRemote = () => remoteSubscriber.reconcile();
   const retention = startEventRetentionSweep(app, {
     // Hazard 5 fallback: reconcile the remote-subscription set on the same
@@ -91,8 +88,9 @@ export const eventStorePlugin = fp(async (app: FastifyInstance) => {
   // persisted (the settings route always writes before calling this, so
   // the fresh getStoredSettings read inside the sweep already sees the new
   // value). The sweep's own onTick above means an eventPersistence toggle
-  // reaches remoteSubscriber.reconcile() through this same call, closing or
-  // opening upstreams immediately (hazard 6) with no separate wiring needed.
+  // reaches remoteSubscriber.reconcile() through this same call. The
+  // upstreams stay open either way (#3984); the reconcile still drops a
+  // host that was removed.
   app.decorate("reconfigureEventRetention", () => {
     retention.runNow().catch((err: unknown) => {
       app.log.error({ err }, "session_events retention sweep failed");

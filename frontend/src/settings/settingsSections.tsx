@@ -293,7 +293,7 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
   { section: "sessions", text: "max child sessions per parent spawn cap" },
   { section: "sessions", text: "auto reconcile interval" },
   { section: "sessions", text: "stale error busy timeout" },
-  { section: "sessions", text: "event history persistence retention days cap" },
+  { section: "sessions", text: "event history persistence retention days cap rate limit" },
   { section: "launchers", text: "detected clis shells agents refresh" },
   { section: "launchers", text: "ai agents skip permissions status show hide" },
   { section: "launchers", text: "default shell" },

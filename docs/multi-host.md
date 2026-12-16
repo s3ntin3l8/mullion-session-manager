@@ -2193,10 +2193,11 @@ re-checks its session every 30 seconds and ends, with a `closed` frame carrying 
 the session is gone or hosted elsewhere; a relay drop ends it with the usual `relay-disconnected`.
 `attach` to a session on the agent host goes agent → primary → agent (the primary proxies it back),
 which is fine for a status peek, not for a latency-sensitive terminal. An event stream replays
-what the primary persisted for the session and its children (up to 100 events each; empty unless
-`sessions.eventPersistence` is on), then follows the live feed the primary receives from the
-hosts (it opens its event connections to the hosts while such a stream is open, whatever that
-setting says; nothing is persisted when it is off). Events the primary received a moment before the
+what the primary persisted for the session and its children (up to 100 events each; the history
+query is empty unless `sessions.eventPersistence` is on), then follows the live feed the primary
+receives from the hosts. Those event connections stay open even when persistence is off, so a
+remote worker's `stop_failure` is still stored (a rate-limit park reads it); every other kind is
+not. Events the primary received a moment before the
 stream opened but has not yet written to its store (up to about 30 seconds) are in neither the
 replay nor the live feed. A remote host's event is only passed on if the session it names really
 lives on that host, the same rule that guards persisting it. The relay works on Linux, macOS and Windows agents (on Windows the agent serves it as a named pipe,

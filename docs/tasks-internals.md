@@ -3356,7 +3356,9 @@ not during it.
 Parking until the provider's reset is `parkRateLimitedTask`
 (`task-rate-limit-park.ts`): when the latest `stop_failure` that states a reset
 names a future one, the worker is killed and the task goes `ready` with
-`rateLimitUntil` set. The reset text comes from that event's human-readable
+`rateLimitUntil` set. Those `stop_failure` rows are stored even when
+`sessions.eventPersistence` is off (the default); every other kind is not.
+The reset text comes from that event's human-readable
 field — for Claude Code that is `errorDetails`, not the `"rate_limit"`
 classification token in `error`. Codex's "try again at …", agy's "Resets in …",
 and Claude Code's "resets 1:40pm (Europe/Berlin)" are each parsed relative to

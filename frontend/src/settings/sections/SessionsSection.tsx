@@ -196,10 +196,7 @@ export function SessionsSection() {
       </Row>
       <Row
         label="Persist session event history"
-        desc={
-          "Save session events so the timeline survives a restart. Only events" +
-          " from now on are recorded."
-        }
+        desc="Save session events so the timeline survives a restart. Only events from now on are recorded. Limit events are kept either way, so a task can be parked until the provider reset."
       >
         <Toggle
           on={s.eventPersistence}

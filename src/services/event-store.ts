@@ -190,7 +190,10 @@ export function filterHostOwnership(
  * value — that setting is only consulted inside the flush itself, right
  * before the actual DB write, so toggling it never leaves an unbounded
  * buffer: the debounce/ceiling timers keep flushing (and clearing) the
- * buffer either way, they just sometimes discard instead of writing.
+ * buffer either way. With persistence off, only `stop_failure` rows are
+ * written (a rate-limit park reads the reset from them, #3984); every
+ * other kind is discarded. The retention sweep still applies to whatever
+ * was stored.
  *
  * Best-effort by contract: this is opportunistic persistence sitting behind
  * the live in-memory ring buffer, which must keep working regardless — a
@@ -242,8 +245,19 @@ export function startEventWriter(app: FastifyInstance): EventWriter {
       );
       return;
     }
-    if (!persistenceEnabled) return;
+    if (!persistenceEnabled) {
+      // #3984 — history persistence stays default-off, but a rate-limit
+      // park reads the provider reset from stop_failure rows. Keep only
+      // that kind; everything else is still dropped.
+      const limits = batch.filter((item) => item.event.kind === "stop_failure");
+      if (limits.length === 0) return;
+      persist(limits);
+      return;
+    }
+    persist(batch);
+  }
 
+  function persist(batch: BufferedEvent[]): void {
     // filterHostOwnership issues its own DB query (Hermes review, PR #564)
     // that isn't covered by the insert try/catch below, and a timer-invoked
     // flush() has no other caller to catch an escaping throw — this whole

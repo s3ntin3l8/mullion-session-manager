@@ -92,12 +92,31 @@ describe("startEventWriter", () => {
     expect(app.pty.onEvent).toHaveBeenCalledTimes(1);
   });
 
-  it("does not write when eventPersistence is off, even after the debounce fires", () => {
+  it("does not write a non-stop_failure when eventPersistence is off, even after the debounce fires", () => {
     const { app, emit } = fakeApp({ eventPersistence: false, eventRetentionDays: 30 });
     startEventWriter(app);
     emit(makeEvent());
     vi.advanceTimersByTime(EVENT_FLUSH_DEBOUNCE_MS);
     expect(mockInsertSessionEvents).not.toHaveBeenCalled();
+  });
+
+  // #3984 — a rate-limit park reads the reset from stop_failure rows. Those
+  // are stored even when history persistence is off (the default). Every
+  // other kind in the same batch stays unstored.
+  it("writes only stop_failure events when eventPersistence is off", () => {
+    const { app, emit } = fakeApp({ eventPersistence: false, eventRetentionDays: 30 });
+    startEventWriter(app);
+    const failure = makeEvent({
+      seq: 2,
+      kind: "stop_failure",
+      payload: { error: "rate_limit", errorDetails: "try again at later" },
+    });
+    emit(makeEvent({ seq: 1, kind: "status_change" }));
+    emit(failure);
+    emit(makeEvent({ seq: 3, kind: "attention" }));
+    vi.advanceTimersByTime(EVENT_FLUSH_DEBOUNCE_MS);
+    expect(mockInsertSessionEvents).toHaveBeenCalledTimes(1);
+    expect(mockInsertSessionEvents).toHaveBeenCalledWith(app.db, [failure]);
   });
 
   it("batches buffered events and writes them once the debounce fires when persistence is on", () => {
