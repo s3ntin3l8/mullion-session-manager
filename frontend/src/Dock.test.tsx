@@ -15,7 +15,7 @@ import userEvent from "@testing-library/user-event";
 import { Dock } from "./Dock.js";
 import { useDashboardStore } from "./store/index.js";
 import { jsonResponse } from "./test/jsonResponse.js";
-import { makeProject } from "./test/fixtures.js";
+import { makeProject, makeWorkspace } from "./test/fixtures.js";
 import { mockFetch } from "./test/mockFetch.js";
 import { resetStore } from "./test/resetStore.js";
 
@@ -35,6 +35,8 @@ vi.mock("./TerminalPane.js", () => ({
 const PROJECT = makeProject({ id: 1, name: "mullion", cwd: "/home/x/mullion" });
 
 const PROJECT_2 = makeProject({ id: 2, name: "widgets", cwd: "/home/x/widgets" });
+
+const PROJECT_3 = makeProject({ id: 3, name: "gamma", cwd: "/home/x/gamma" });
 
 // Per-project fixtures the fetch mock below serves, keyed by project id —
 // defaults to an empty dock + a 204 (no GitHub integration) for any id not
@@ -200,6 +202,87 @@ describe("Dock", () => {
       expect(document.querySelector(".dock")).toBeInTheDocument();
       expect(document.querySelectorAll(".dock-group")).toHaveLength(0);
       expect(screen.queryByText("mullion")).not.toBeInTheDocument();
+    });
+  });
+
+  // #4014 — a workspace pin is a Dock section, in the same order the sidebar
+  // already uses. The helper's own unit tests do not render <Dock>.
+  describe("workspace pins", () => {
+    const sectionNames = () =>
+      [...document.querySelectorAll(".dock-group-name")].map((el) => el.textContent);
+
+    function activate(id: number, pins: { id: number; pinnedProjectIds: number[] }[]) {
+      useDashboardStore.setState({
+        activeWorkspaceId: id,
+        workspaces: pins.map((pin) =>
+          makeWorkspace({ id: pin.id, pinnedProjectIds: pin.pinnedProjectIds }),
+        ),
+      });
+    }
+
+    it("shows a pinned section when nothing is tiled, not the empty copy", async () => {
+      useDashboardStore.setState({ projects: [PROJECT, PROJECT_2], sessions: [] });
+      activate(7, [{ id: 7, pinnedProjectIds: [2] }]);
+      render(<Dock workspaceProjectIds={[]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+
+      expect(
+        await screen.findByText("widgets", { selector: ".dock-group-name" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("No projects tiled in this workspace yet")).not.toBeInTheDocument();
+      expect(document.querySelector(".dock-column-remove")).not.toBeInTheDocument();
+    });
+
+    it("does not show a project pinned only to another workspace", () => {
+      useDashboardStore.setState({ projects: [PROJECT, PROJECT_2], sessions: [] });
+      activate(7, [
+        { id: 7, pinnedProjectIds: [] },
+        { id: 8, pinnedProjectIds: [2] },
+      ]);
+      render(<Dock workspaceProjectIds={[]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+
+      expect(screen.getByText("No projects tiled in this workspace yet")).toBeInTheDocument();
+      expect(
+        screen.queryByText("widgets", { selector: ".dock-group-name" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("adds the section when the project is pinned while mounted, and drops it on unpin", async () => {
+      useDashboardStore.setState({ projects: [PROJECT, PROJECT_2], sessions: [] });
+      activate(7, [{ id: 7, pinnedProjectIds: [] }]);
+      render(<Dock workspaceProjectIds={[]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+
+      expect(screen.getByText("No projects tiled in this workspace yet")).toBeInTheDocument();
+
+      activate(7, [{ id: 7, pinnedProjectIds: [2] }]);
+      expect(
+        await screen.findByText("widgets", { selector: ".dock-group-name" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("No projects tiled in this workspace yet")).not.toBeInTheDocument();
+
+      activate(7, [{ id: 7, pinnedProjectIds: [] }]);
+      await waitFor(() =>
+        expect(
+          screen.queryByText("widgets", { selector: ".dock-group-name" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(screen.getByText("No projects tiled in this workspace yet")).toBeInTheDocument();
+    });
+
+    it("orders tiled projects, then workspace pins, then Dock pins, and keeps the × off a workspace pin", async () => {
+      // 2 is both workspace-pinned and Dock-pinned; only the Dock-only pin (3) removes.
+      localStorage.setItem("crs.dockManualProjects", "[2, 3]");
+      useDashboardStore.setState({
+        projects: [PROJECT, PROJECT_2, PROJECT_3],
+        sessions: [],
+      });
+      activate(7, [{ id: 7, pinnedProjectIds: [1, 2] }]);
+      render(<Dock workspaceProjectIds={[1]} onOpenGitHub={vi.fn()} onOpenBrowser={vi.fn()} />);
+
+      await screen.findByText("gamma", { selector: ".dock-group-name" });
+      expect(sectionNames()).toEqual(["mullion", "widgets", "gamma"]);
+      const remove = document.querySelector(".dock-column-remove");
+      expect(document.querySelectorAll(".dock-column-remove")).toHaveLength(1);
+      expect(remove?.closest(".dock-group")).toHaveTextContent("gamma");
     });
   });
 

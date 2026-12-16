@@ -125,8 +125,9 @@ export interface SidebarProps {
   // no workspaces, and desktop until that set is actually knowable (the
   // layout restored and GET /api/sessions resolved). An empty array is a
   // real workspace with nothing tiled into it yet. The workspace's own pins
-  // (#3537) and manual Dock pins are not in this array; the tree unions them
-  // itself via scopedProjectIds. Dock.tsx's columns take the Dock pins only.
+  // (#3537) and manual Dock pins are not in this array; the tree and the Dock
+  // both union them on via scopedProjectIds (tiled, then workspace pins, then
+  // Dock pins).
   workspaceProjectIds?: number[] | null;
   // Terminal panes already in that same layout. null means "don't mark"
   // (phone, or a caller that isn't workspace-scoped). Activating one of
@@ -272,8 +273,8 @@ export function Sidebar({
   // manual Dock pins are not in the array; scopedProjectIds unions them on
   // (workspace pins first), so a project pinned with nothing tiled still
   // appears here, sessions and all. A project the dashboard knows about that
-  // is neither tiled nor pinned is not in this list. Unlike the Dock's
-  // columns, which leave workspace pins out.
+  // is neither tiled nor pinned is not in this list. The Dock's columns use
+  // the same union (#4014).
   const manualProjectIds = useSyncExternalStore(
     subscribeDockManualProjectIds,
     readDockManualProjectIds,

@@ -111,8 +111,8 @@ export function DockProjectGroup({
   onManagePreviews?: (projectId: number) => void;
   // Issue #2069 — "Open holder" on a port-in-use row.
   onOpenSession?: (session: Session) => void;
-  // Present only for a manually-pinned project not also derived from the
-  // workspace — see Dock's manualOnly().
+  // Present only for a "+ Add project" pin that is neither tiled nor pinned
+  // to the workspace — see Dock's manualOnly().
   onRemove?: () => void;
 }) {
   const prsRefreshTrigger = useDashboardStore((s) => s.prsRefreshTriggerByProject[projectId] ?? 0);

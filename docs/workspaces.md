@@ -31,8 +31,8 @@ open in this workspace has live child sessions stays in the tree, listing just
 those children, until they end or the coordinator's pane closes
 (see "Across projects" under [Dispatching a child session to another host](multi-host.md#dispatching-a-child-session-to-another-host)).
 
-**Pin the project to the workspace** to keep it in both places, even with
-nothing of it open:
+**Pin the project to the workspace** to keep it in the tree, the picker, and
+the Dock, even with nothing of it open:
 
 - In the tree, open the project's "⋯" menu and choose **Pin to this
   workspace**. This works on a project under "Other projects" too.
@@ -43,20 +43,20 @@ A pinned project shows a small pin next to its name. Choose **Unpin from this
 workspace** from the same menus to remove the pin. Pinned projects come after
 the projects with open sessions, in the order you pinned them. A workspace
 with nothing open but with pins lists the pinned projects instead of an empty
-tree.
+tree, and the Dock shows their sections instead of its empty-workspace line.
 
 A workspace pin is not a Dock pin:
 
-|                    | Workspace pin                             | Dock pin ("+ Add project")              |
-| ------------------ | ----------------------------------------- | --------------------------------------- |
-| Where it applies   | This workspace only                       | Every workspace                         |
-| Where it is stored | On the server: every browser and device   | In this browser only                    |
-| What it adds       | The sidebar tree and right-sidebar picker | A Dock column, plus the tree and picker |
+|                    | Workspace pin                                                         | Dock pin ("+ Add project")                          |
+| ------------------ | --------------------------------------------------------------------- | --------------------------------------------------- |
+| Where it applies   | This workspace only                                                   | Every workspace                                     |
+| Where it is stored | On the server: every browser and device                               | In this browser only                                |
+| What it adds       | The sidebar tree, the right-sidebar picker, and a Dock section (no ×) | A Dock section (with a ×), plus the tree and picker |
 
-Workspace pins never add a Dock column. Deleting the workspace or the project
-removes its pins. The phone shows every project and has no pin option, but it
-uses the pins: its New session launcher preselects a workspace the chosen
-project is pinned to, and the active workspace for a project pinned nowhere.
+Deleting the workspace or the project removes its pins. The phone shows every
+project and has no pin option, but it uses the pins: its New session launcher
+preselects a workspace the chosen project is pinned to, and the active
+workspace for a project pinned nowhere.
 A project pinned to the active workspace stays there. One pinned to several
 others goes to one of them, which need not be the first the row lists. Picking a
 workspace in the launcher's Workspace row overrides that for the launch.

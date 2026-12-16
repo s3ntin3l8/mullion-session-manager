@@ -469,18 +469,13 @@ export function panelSessionId(panel: IDockviewPanel): number | undefined {
 }
 
 /**
- * Issue #1877 — the Dock's definition of which projects belong to the
- * active workspace. There is no workspace↔project row in the database
- * (Dock.tsx's header); a project is in the workspace when one of its
- * sessions is open in the live dockview layout. App.tsx's
- * `workspaceProjectIds` memo is this function. The Dock and the sidebar
- * both start from that one array. A manually pinned project (the Dock's
- * "+ Add project" list) is unioned on afterwards by `dockColumnProjectIds`
- * (dockHelpers.ts), which is the membership the Dock renders; the sidebar
- * adds the workspace's own pins (#3537) through `scopedProjectIds` —
- * folding the pins into this walk would hide the distinction the Dock's
- * remove button depends on (a pin-only column versus one that is also
- * tiled).
+ * Issue #1877 — which projects have a session open in the active workspace.
+ * App.tsx's `workspaceProjectIds` memo is this function. The Dock and the
+ * sidebar both start from that one array. Workspace pins and "+ Add project"
+ * pins are unioned on afterwards by `scopedProjectIds` (dockHelpers.ts) — the
+ * membership both surfaces render (#3537, #4014). Folding the pins into this
+ * walk would hide the distinction the Dock's remove button depends on (a
+ * Dock-pin-only column versus one that is tiled or pinned to the workspace).
  *
  * Walks every panel, not only tiled ones: a project whose only open
  * session is a floating peek still belongs here (the same reason App.tsx
