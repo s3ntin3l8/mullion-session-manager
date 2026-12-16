@@ -1627,6 +1627,17 @@ export const tasks = sqliteTable(
     // Rebase attempts refunded because the worker landed a mergeable head that
     // main then outran. Capped (MAX_REBASE_OUTRUNS) so the refund cannot loop.
     rebaseOutrunCount: integer("rebase_outrun_count").notNull().default(0),
+    // Whether the head a rebase worker pushed contained the default branch's
+    // tip at that moment: the base is fetched first, then an ancestry check
+    // on the worker's host (task-rebase-ancestry.ts). True: the push was a
+    // clean rebase onto the then-current tip, so settleRapidRebaseExit
+    // refunds the finished attempt even when the PR later reads conflicting
+    // or cannot be read. False: the push did not contain the tip (conflicts
+    // left unresolved, or the base moved before the push). Null: unknown —
+    // every row from before this column, and a fetch or ancestry check that
+    // could not run (fail open: never recorded as true). Cleared when a new
+    // attempt is spawned and wherever rebaseAttempts is reset.
+    rebasePushContainedBaseTip: integer("rebase_push_contained_base_tip", { mode: "boolean" }),
     // The PR head a red-CI auto-return last sent to the worker. A red check on
     // this SAME head means the worker came back without pushing a fix (a lost
     // runner or abandoned job is not something code can change), so Mullion

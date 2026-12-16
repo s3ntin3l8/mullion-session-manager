@@ -137,6 +137,8 @@ export async function beginRejectSpell(
       // a spent auto-rebase budget must not outlive that, or the next
       // conflict could never be auto-rebased again.
       rebaseAttempts: 0,
+      // A fresh budget starts with no push-time ancestry fact.
+      rebasePushContainedBaseTip: null,
       // A human sent it back: whatever approval a suggestions round was
       // carrying no longer covers the work, so the next finish re-reviews.
       approvalCarriedAt: null,

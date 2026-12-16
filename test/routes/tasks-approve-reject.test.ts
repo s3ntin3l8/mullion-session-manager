@@ -736,6 +736,7 @@ describe("POST /api/tasks/:id/reject — rebase budget", () => {
       title: "rebase budget spent",
       status: "reviewing",
       rebaseAttempts: 2,
+      rebasePushContainedBaseTip: true,
       mergeError: "Conflicts with main — auto-rebase gave up after 2 attempt(s)",
       needsHumanReason: "rebase-exhausted",
     });
@@ -748,6 +749,7 @@ describe("POST /api/tasks/:id/reject — rebase budget", () => {
       rebaseAttempts: 0,
       needsHumanReason: null,
     });
+    expect((await readTaskRow(app, row.id)).rebasePushContainedBaseTip).toBeNull();
   });
 
   it("leaves a failed review-post marker for the sweep, which drops it once the task is in_progress", async () => {

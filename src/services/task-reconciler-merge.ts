@@ -384,6 +384,17 @@ async function attemptMerge(
     // prevent. Indefinite retry at a ceiling-bounded interval is this
     // sweep's whole posture.
   } catch (err) {
+    // A failed PR read must still judge a rebase whose push was recorded as
+    // clean: that refund does not depend on GitHub. A throw here must not
+    // hide the merge error below.
+    try {
+      await settleRapidRebaseExit(app, task, project);
+    } catch (settleErr) {
+      app.log.warn(
+        { err: settleErr, taskId: task.id },
+        "task reconcile: could not judge the rebase attempt after a failed merge read",
+      );
+    }
     // Covers a merge/update-branch call itself failing — including a 405
     // ("not mergeable") or 409 (head-SHA moved) racing this same read, both
     // ordinary expected outcomes here, not alarms; err.message already

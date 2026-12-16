@@ -16,6 +16,7 @@ import { resolveCommitSha } from "./git-refs.js";
 import { operationInProgress } from "./git-branch-ops.js";
 import { CLOCK_SKEW_TOLERANCE_MS, REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { openDraftPRForTask } from "./task-promote.js";
+import { recordRebasePushAncestry } from "./task-rebase-ancestry.js";
 import { recordMergeError } from "./task-merge-human.js";
 import { promptLiveTaskWorker } from "./task-reseed.js";
 import { readPrHeadSha } from "./worker-rapid-exit.js";
@@ -151,6 +152,7 @@ async function sweepTask(app: FastifyInstance, task: TaskRow, project: ProjectRo
 
   const outcome = await openDraftPRForTask(app, task, project, hostId);
   if (outcome.ok) {
+    await recordRebasePushAncestry(app, task, hostId);
     state.settled = true;
     return;
   }

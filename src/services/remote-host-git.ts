@@ -620,9 +620,23 @@ export function createGitClient({ request }: GitClientDeps) {
      * origin` first, hence the raised timeout — see the constant's own
      * comment. Never throws for a git-level failure: a non-repo cwd resolves
      * `{ baseRef: "HEAD", sha: null }`, the same last-resort fallback the
-     * local path produces. */
-    baseRef(cwd: string): Promise<{ baseRef: string; sha: string | null; fetched?: boolean }> {
-      return request(`/internal/git-base-ref${q(cwd)}`, undefined, GIT_BASE_REF_REQUEST_TIMEOUT_MS);
+     * local path produces. `headSha`, when set, also asks whether that commit
+     * contains the fetched tip (`contained`); an older agent omits it. */
+    baseRef(
+      cwd: string,
+      headSha?: string,
+    ): Promise<{
+      baseRef: string;
+      sha: string | null;
+      fetched?: boolean;
+      contained?: boolean | null;
+    }> {
+      const head = headSha === undefined ? "" : `&head=${encodeURIComponent(headSha)}`;
+      return request(
+        `/internal/git-base-ref${q(cwd)}${head}`,
+        undefined,
+        GIT_BASE_REF_REQUEST_TIMEOUT_MS,
+      );
     },
 
     compareBranchToCommit(cwd: string, branch: string, sha: string): Promise<BranchHeadComparison> {

@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `rebase_push_contained_base_tip` integer;
