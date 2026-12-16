@@ -25,6 +25,7 @@ import {
   type GitFileDiffResponse,
 } from "../api/index.js";
 import { makeSession, makeProject } from "../test/fixtures.js";
+import diffCss from "../styles/diff-view.css?raw";
 
 let events: Record<number, NotificationEvent[]>;
 let sessionGitStatuses: Record<number, GitStatus | null>;
@@ -385,6 +386,18 @@ describe("SessionRow row 4 — file changes (issue #177)", () => {
     expect(lines[4].classList.contains("session-diff-context")).toBe(true);
     expect(lines[5].classList.contains("session-diff-del")).toBe(true);
     expect(lines[6].classList.contains("session-diff-add")).toBe(true);
+    // Gutter numbers are not part of the selectable patch text (FileChanges is
+    // one DiffView caller). Additions show only the new line, deletions only
+    // the old one; user-select: none is on the gutter.
+    const gutter = (line: Element) =>
+      [...line.querySelectorAll(".session-diff-gutter-num")].map((el) => el.textContent);
+    expect(gutter(lines[3])).toEqual(["", ""]);
+    expect(gutter(lines[4])).toEqual(["1", "1"]);
+    expect(gutter(lines[5])).toEqual(["2", ""]);
+    expect(gutter(lines[6])).toEqual(["", "2"]);
+    expect(lines[6].querySelector(".session-diff-text")?.textContent).toBe("+added line");
+    expect(lines[5].querySelector(".session-diff-gutter")).toHaveAttribute("aria-hidden", "true");
+    expect(diffCss).toMatch(/\.session-diff-gutter\s*\{[^}]*user-select:\s*none/);
 
     spy.mockRestore();
   });

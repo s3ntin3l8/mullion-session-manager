@@ -8,6 +8,7 @@ import type {
 } from "./api/projects.js";
 import { isGenerateJobRunning } from "./api/projects.js";
 import { parseUnifiedDiff } from "./diffUtils.js";
+import { DiffView } from "./DiffView.js";
 import { EmptyStateNote } from "./ui/EmptyState.js";
 import { FileTextIcon } from "./ui/icons.js";
 import { useDashboardStore } from "./store/index.js";
@@ -899,12 +900,7 @@ export function ProjectSetupPanel({ params }: { params: ProjectSetupPanelParams 
           <EmptyStateNote>No changes to show.</EmptyStateNote>
         ) : (
           <div className="session-file-change-diff" style={{ maxHeight: "none" }}>
-            {diffLines.map((line, i) => (
-              <span key={i} className={`session-diff-line session-diff-${line.type}`}>
-                {line.text}
-                {"\n"}
-              </span>
-            ))}
+            <DiffView lines={diffLines} trailingNewline />
           </div>
         )}
       </div>

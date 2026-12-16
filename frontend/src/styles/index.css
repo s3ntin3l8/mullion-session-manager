@@ -56,3 +56,7 @@
 /* New section — appended last (#3015): the shared press, overlay and
    material rules, which must sit above every component rule they refine. */
 @import "./motion.css";
+/* New section — appended last so it cannot reorder any earlier rule (#3980).
+   Overrides .session-diff-line's display/padding from sidebar.css; the
+   workflow diff's more specific white-space rule in empty-states.css still wins. */
+@import "./diff-view.css";
