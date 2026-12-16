@@ -66,6 +66,6 @@ jobs:
       #   kanban        the main list view: the tasks board, the densest shared list and card styles
       #   tasks-detail  one detail view, in the right sidebar
       #   tasks-phone   one phone scene: the phone shell, bottom bar and a list
-      # `dashboard` is the only `serial` one, and the first in file order, so it sees the same demo state narrowed as in
-      # the full base render. Do not add a later serial scene (CONTRIBUTING.md, "Narrowed pull requests").
+      # A later serial smoke scene no longer risks a false change. Avoid adding one because it makes every narrowed
+      # run longer — all serial check scenes before it run too.
       smoke-routes: "dashboard,kanban,tasks-detail,tasks-phone"
