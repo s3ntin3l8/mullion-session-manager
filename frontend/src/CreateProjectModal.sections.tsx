@@ -5,7 +5,7 @@ import { BotIcon, FolderIcon, HostsIcon } from "./ui/icons.js";
 import { LOCAL_HOST_ID } from "./api/index.js";
 import { PLACEMENT_CAPABILITIES, PLACEMENT_PLATFORMS } from "../../src/shared/constants.js";
 import { Dropdown, TextInput } from "./ui/primitives.js";
-import { CAPABILITY_LABELS, PLATFORM_LABELS } from "./createProjectModalUtils.js";
+import { CAPABILITY_LABELS, PLATFORM_LABELS, fromName } from "./createProjectModalUtils.js";
 import { BrowseButton, FolderPicker } from "./FolderPicker.js";
 import { hostOptionLabel } from "./hostStatus.js";
 import {
@@ -346,10 +346,12 @@ function CreateProjectModalPathFields({
   handleNameInput,
   handlePathInput,
   hostId,
+  initialPath,
   isEdit,
   name,
   namePlaceholder,
   path,
+  pathEdited,
   pathInputRef,
   pickerPath,
   setGitInit,
@@ -374,6 +376,13 @@ function CreateProjectModalPathFields({
           <BrowseButton remote={browseHostId !== LOCAL_HOST_ID} onClick={browse} />
         </span>
       </label>
+
+      {!isEdit && fromName(path, initialPath, pathEdited, hostId) && (
+        <label className="create-modal-dir-confirm-checkbox">
+          <input type="checkbox" checked={gitInit} onChange={(e) => setGitInit(e.target.checked)} />
+          Initialize a git repository
+        </label>
+      )}
 
       {pickerPath !== null && (
         <FolderPicker
