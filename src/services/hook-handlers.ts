@@ -361,8 +361,9 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       const extras: Record<string, unknown> = { phase: progress.phase };
       if (progress.lastAssistantMessage !== undefined) {
         extras.lastAssistantMessage = progress.lastAssistantMessage;
-        // Rich statuses — kept across turns, not just this event's extras;
-        // see SessionInfo.lastAssistantMessage's doc comment.
+        // Rich statuses — latched on the session, not just this event's
+        // extras, and cleared when the next turn begins; see
+        // SessionInfo.lastAssistantMessage's doc comment.
         ctx.lastAssistantMessage = progress.lastAssistantMessage;
       } else if (progress.phase !== "done" && ctx.lastTurnEndedAt !== null) {
         // Issue #3970 — work resuming after a turn end (an adapter that sends

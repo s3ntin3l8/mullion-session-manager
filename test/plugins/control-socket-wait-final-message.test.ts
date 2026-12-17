@@ -78,6 +78,20 @@ describe("sessions.wait: the child's final message (#3970)", () => {
     socket.destroy();
   });
 
+  it("omits the message from a matching wait when the new turn ends without text", async () => {
+    const { childId, socket, session } = await agentChild();
+    session.emitHookEvent({ kind: "progress", phase: "done", lastAssistantMessage: "turn one" });
+    session.emitHookEvent({ kind: "turn_start" });
+    session.emitHookEvent({ kind: "progress", phase: "done" });
+    const reply = await ask(socket, "sessions.wait", { sessionId: childId, timeoutMs: 5000 });
+    expect(reply.ok).toBe(true);
+    const result = reply.result as Record<string, unknown>;
+    expect(result.timedOut).toBe(false);
+    expect(result.severity).toBe("done");
+    expect(result).not.toHaveProperty("lastAssistantMessage");
+    socket.destroy();
+  });
+
   it("clears the message when work resumes via a plain progress hook", async () => {
     const { session } = await agentChild();
     session.emitHookEvent({ kind: "progress", phase: "done", lastAssistantMessage: "old" });

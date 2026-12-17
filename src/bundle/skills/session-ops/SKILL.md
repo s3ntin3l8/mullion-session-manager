@@ -84,7 +84,10 @@ To block until a child needs you — instead of polling — use
 child finishes its turn, asks for permission/a plan decision/an answer, errors,
 or exits (or on timeout, `timedOut: true` — just call it again). Pass the
 previous result's `eventSeq` as `--after-seq`/`afterSeq` to ignore a status
-you've already seen. In Claude Code, prefer one long wait (the MCP tool's
+you've already seen. When the child is done or gone, the result also carries
+`lastAssistantMessage` (its final message of the turn, capped at 8 KiB, with
+`truncated: true` if cut; absent when the new turn ended without text), so for
+a short answer you need no transcript read. In Claude Code, prefer one long wait (the MCP tool's
 default there is 15 minutes): a tool call still running after two minutes
 moves to the background and you are told when it settles, so you can keep
 working meanwhile. Where Claude Code runs the wait as an MCP task, it moves to
