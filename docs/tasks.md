@@ -943,7 +943,10 @@ non-Abandon-path task) are not gated either way.
   (issue #2292 — see "Merging two projects" below): another task owns the
   issue now, so retrying it would start a duplicate worker. A task the
   user merely archived is still retryable, and the retry un-hides it
-  (issue #1015).
+  (issue #1015). A relabel that revives a label-lost task un-hides it too,
+  and the watcher sync clears `archivedAt` on any archived `backlog`/`ready`
+  task (Archive only accepts `done`/`failed`, so that state is a leftover);
+  the task card shows Unarchive for any archived task.
 - **Re-review** (`reviewing`, no status change) — `POST
 /api/tasks/:id/re-review`, to run the review again on the current branch
   **without sending anything to the worker** — for a task stuck on

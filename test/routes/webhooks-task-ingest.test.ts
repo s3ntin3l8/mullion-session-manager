@@ -249,6 +249,81 @@ describe("webhook routes", () => {
       expect(task.failureReason).toBeNull();
     });
 
+    describe("archivedAt on a re-sighting", () => {
+      const sight = async (
+        slug: string,
+        issueNumber: number,
+        row: Partial<typeof tasks.$inferInsert>,
+      ) => {
+        const cwd = createMatchingGitRepo("acme", slug);
+        const app = await buildTestApp();
+        const [project] = app.db
+          .insert(projects)
+          .values({ name: `webhook-${slug}`, cwd })
+          .returning()
+          .all();
+        app.db
+          .insert(tasks)
+          .values({
+            projectId: project.id,
+            issueNumber,
+            title: "Archived",
+            status: "backlog",
+            archivedAt: new Date(),
+            ...row,
+          })
+          .run();
+        const res = await deliver(
+          app,
+          "issues",
+          issuesPayload({
+            repository: { full_name: `acme/${slug}`, open_issues_count: 1 },
+            issue: {
+              number: issueNumber,
+              title: "Archived",
+              body: null,
+              html_url: `https://github.com/acme/${slug}/issues/${issueNumber}`,
+              author_association: "OWNER",
+              labels: [{ name: "mullion-task" }],
+            },
+          }),
+        );
+        expect(res.statusCode).toBe(200);
+        const [task] = app.db
+          .select()
+          .from(tasks)
+          .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, issueNumber)))
+          .all();
+        return task;
+      };
+
+      it("un-archives a label-lost failed task the relabel revives", async () => {
+        const task = await sight("widgets-unarchive-relabel", 60, {
+          status: "failed",
+          failureReason: "GitHub issue lost its tracking label",
+          completedAt: new Date(),
+        });
+        expect(task.status).toBe("ready");
+        expect(task.archivedAt).toBeNull();
+      });
+
+      it("repairs an archived backlog task left behind by an earlier relabel", async () => {
+        const task = await sight("widgets-unarchive-repair", 61, { status: "backlog" });
+        expect(task.status).toBe("backlog");
+        expect(task.archivedAt).toBeNull();
+      });
+
+      it("leaves a deliberately archived failed task archived", async () => {
+        const task = await sight("widgets-unarchive-keep", 62, {
+          status: "failed",
+          failureReason: "session exited",
+          completedAt: new Date(),
+        });
+        expect(task.status).toBe("failed");
+        expect(task.archivedAt).not.toBeNull();
+      });
+    });
+
     it("promotes a Manual: true backlog task to ready when a delivery removes the directive", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-manual-removed");
       const app = await buildTestApp();
