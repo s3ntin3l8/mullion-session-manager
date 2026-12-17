@@ -30,6 +30,7 @@ function makeQueue(over: {
   check?: (m: QueuedMessage) => Promise<TargetReadiness>;
   deliver?: (m: QueuedMessage) => Promise<DeliverOutcome>;
   onChange?: (m: QueuedMessage) => void;
+  onError?: (err: unknown) => void;
 }) {
   const clock = over.clock ?? { now: 1_000_000 };
   const queue = new SessionMessageQueue({
@@ -37,6 +38,7 @@ function makeQueue(over: {
     check: over.check ?? (async () => ({ state: "ready" })),
     deliver: over.deliver ?? (async () => ({ ok: true })),
     onChange: over.onChange,
+    onError: over.onError,
     now: () => clock.now,
     tickMs: 10,
   });
@@ -461,5 +463,19 @@ describe("message framing (#2270)", () => {
     expect([...label].length).toBeLessThan(100);
     expect(provenanceLabel("  \n ")).toBe('project "?"');
     expect(provenanceLabel("😀".repeat(100))).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
+  });
+
+  it("reports a failing background tick instead of leaving an unhandled rejection", async () => {
+    const db = memoryDb();
+    const onError = vi.fn();
+    const { queue } = makeQueue({ db, onError });
+    const boom = new Error("SQLITE_BUSY");
+    vi.spyOn(db, "delete").mockImplementation(() => {
+      throw boom;
+    });
+    send(queue);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onError).toHaveBeenCalledWith(boom);
+    queue.stop();
   });
 });

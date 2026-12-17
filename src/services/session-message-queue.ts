@@ -53,6 +53,8 @@ export interface MessageQueueDeps {
   deliver: (message: QueuedMessage) => Promise<DeliverOutcome>;
   /** Called whenever a message reaches a final status (audit, wakes waiters). */
   onChange?: (message: QueuedMessage) => void;
+  /** Called when a background tick fails (a database error); never rethrown. */
+  onError?: (err: unknown) => void;
   now?: () => number;
   tickMs?: number;
 }
@@ -161,7 +163,7 @@ export class SessionMessageQueue {
     this.db.insert(sessionMessages).values(row).run();
     this.arm();
     // Try straight away: an idle target should not wait a whole tick.
-    void this.tick();
+    this.tickInBackground();
     return toMessage(row);
   }
 
@@ -234,6 +236,18 @@ export class SessionMessageQueue {
     });
     this.inflight = pass;
     return pass;
+  }
+
+  /** A tick nobody awaits: a failure (SQLITE_BUSY, IO) must be reported, not left as an
+   * unhandled rejection that would take the process down. The next tick retries. */
+  private tickInBackground(): void {
+    this.tick().catch((err: unknown) => {
+      try {
+        this.deps.onError?.(err);
+      } catch {
+        // Reporting must never throw either.
+      }
+    });
   }
 
   private hasQueued(): boolean {
@@ -345,7 +359,7 @@ export class SessionMessageQueue {
 
   private arm(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.tick(), this.tickMs);
+    this.timer = setInterval(() => this.tickInBackground(), this.tickMs);
     this.timer.unref();
   }
 

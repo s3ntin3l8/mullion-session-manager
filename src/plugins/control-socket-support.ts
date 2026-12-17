@@ -520,6 +520,7 @@ export function messageState(app: FastifyInstance): MessageState {
   if (existing) return existing;
   const queue = new SessionMessageQueue({
     db: app.db,
+    onError: (err) => app.log.error({ err }, "session message queue tick failed"),
     // Re-decided at delivery time: consent can be revoked, the sender can die, the
     // target can finish or start a turn in the meantime.
     check: async (message): Promise<TargetReadiness> => {
