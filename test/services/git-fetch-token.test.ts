@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 
 const calls: unknown[][] = [];
 vi.mock("../../src/services/git-run.js", () => ({
+  GIT_FETCH_TIMEOUT_MS: 300_000,
   runGitCommand: async (...args: unknown[]) => {
     calls.push(args);
     return { ok: false, detail: "fatal: boom [redacted]" };

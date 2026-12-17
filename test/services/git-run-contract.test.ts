@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
+import type * as FetchOrphans from "../../src/services/git-fetch-orphans.js";
 import {
   GIT_NO_AUTO_GC,
   GIT_STRICT_HISTORY,
@@ -73,6 +74,14 @@ vi.mock("node:child_process", async (importOriginal) => {
     }),
   };
 });
+
+// A fetch registers an orphan-cleanup window (real git, real processes) before it
+// spawns; this suite's fake children cannot have one. git-fetch-orphans.test.ts
+// covers the window itself.
+vi.mock("../../src/services/git-fetch-orphans.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof FetchOrphans>()),
+  openFetchWindow: async () => null,
+}));
 
 const { getCommitLog } = await import("../../src/services/git-log.js");
 const { listWorktrees } = await import("../../src/services/git-refs.js");
@@ -246,9 +255,11 @@ const cases: Case[] = [
     name: "git-fetch (runGitFetch, no token)",
     run: () => runGitFetch(dir),
     argv: () => ["-C", dir, "fetch", "--quiet", "--prune"],
-    options: () => ({ env: gitEnv(), stdio: "ignore", timeout: 30_000 }),
-    timeoutMs: 30_000,
-    policy: "native",
+    // A fetch is detached (its own group) and has no native `timeout`: a timeout
+    // stops the whole group and waits for the exit (issue #4061).
+    options: () => ({ env: gitEnv(), stdio: "ignore", detached: true }),
+    timeoutMs: 300_000,
+    policy: "await-close-escalate",
     onSpawnError: { success: false, error: SPAWN_ERROR.message },
   },
   {
@@ -267,7 +278,7 @@ const cases: Case[] = [
     options: () => ({ stdio: STDOUT_STDERR, env: gitEnv(), detached: true }),
     timeoutMs: 7_000,
     policy: "settle-sigkill",
-    onTimeout: { ok: false, detail: "git fetch timed out" },
+    onTimeout: { ok: false, detail: "git fetch timed out", timedOut: true },
     onSpawnError: { ok: false, detail: `git fetch failed to start: ${SPAWN_ERROR.message}` },
   },
   {

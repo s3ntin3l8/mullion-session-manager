@@ -8,6 +8,7 @@
 // modules that run on a remote agent depend on that.
 import { spawn as spawnChild, type StdioOptions } from "node:child_process";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { fetchCwd, groupAlive, openFetchWindow } from "./git-fetch-orphans.js";
 
 /** Strips every given secret from `text`, in order — used for both the raw
  * token and the base64-encoded `http.extraHeader` value derived from it
@@ -135,7 +136,33 @@ function stdioFor(capture: NonNullable<GitInvocation["capture"]>, input: boolean
   return [stdin, "pipe", capture === "stdout" ? "ignore" : "pipe"];
 }
 
-function spawnOnce(inv: GitInvocation): Promise<GitOutcome> {
+/** A fetch is spawned in its own process group, so a timeout can stop git's
+ * index-pack and transport children too, and its partial `tmp_pack_*` is removed
+ * once they are really gone (git-fetch-orphans.ts, issue #4061). */
+async function spawnOnce(inv: GitInvocation): Promise<GitOutcome> {
+  const argv = [
+    ...(inv.globalArgs ?? []),
+    ...(inv.cwd === null ? [] : ["-C", inv.cwd]),
+    ...inv.args,
+  ];
+  const dir = fetchCwd(argv, null);
+  const env = { ...(inv.env ?? gitEnv()), ...inv.extraEnv };
+  const win = dir === null || process.platform === "win32" ? null : await openFetchWindow(dir, env);
+  try {
+    return await spawnRaw(inv, dir !== null, win);
+  } catch (err) {
+    win?.end({ failed: false, pid: null }); // spawn threw: never leave the window open
+    throw err;
+  }
+}
+
+function spawnRaw(
+  inv: GitInvocation,
+  fetching: boolean,
+  win: Awaited<ReturnType<typeof openFetchWindow>>,
+): Promise<GitOutcome> {
+  // Process groups are POSIX: elsewhere a fetch keeps the plain policy.
+  if (process.platform === "win32") fetching = false;
   return new Promise((resolve) => {
     const policy = inv.onTimeout ?? "settle-then-escalate";
     const stdio = stdioFor(inv.capture ?? "stdout+stderr", inv.input !== undefined);
@@ -154,9 +181,22 @@ function spawnOnce(inv: GitInvocation): Promise<GitOutcome> {
     const child = spawnChild("git", [...GIT_NO_AUTO_GC, ...argv], {
       stdio,
       env: { ...(inv.env ?? gitEnv()), ...inv.extraEnv },
-      ...(policy === "native" ? { timeout: inv.timeoutMs } : {}),
-      ...(policy === "kill-group" ? { detached: true } : {}),
+      ...(policy === "native" && !fetching ? { timeout: inv.timeoutMs } : {}),
+      ...(policy === "kill-group" || fetching ? { detached: true } : {}),
     });
+    // A fetch's signals go to its whole group: SIGTERM to the parent alone leaves
+    // the stalled transport (and index-pack) running with the partial pack open.
+    const signal = (sig: NodeJS.Signals) => {
+      if (!fetching || !child.pid) {
+        child.kill(sig);
+        return;
+      }
+      try {
+        process.kill(-child.pid, sig);
+      } catch {
+        // group already gone
+      }
+    };
 
     const onStdout = (chunk: Buffer) => {
       if (inv.maxStdoutBytes !== undefined) {
@@ -186,12 +226,20 @@ function spawnOnce(inv: GitInvocation): Promise<GitOutcome> {
     // `child.killed` only says a signal was SENT, so exitCode/signalCode is
     // what tells whether the process actually died.
     const terminate = () => {
-      if (policy === "await-close-escalate") child.kill("SIGTERM");
+      if (fetching) signal("SIGTERM");
+      else if (policy === "await-close-escalate") child.kill("SIGTERM");
       else child.kill(); // SIGTERM
       killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        // A fetch's group can outlive its parent; signal it only while it still exists
+        // (a gone group's id may already belong to someone else).
+        if (
+          fetching && child.pid
+            ? groupAlive(child.pid)
+            : child.exitCode === null && child.signalCode === null
+        )
+          signal("SIGKILL");
       }, GIT_KILL_ESCALATION_MS);
-      if (policy === "await-close-escalate") killTimer.unref?.();
+      if (policy === "await-close-escalate" || fetching) killTimer.unref?.();
     };
 
     const finish = (
@@ -215,7 +263,7 @@ function spawnOnce(inv: GitInvocation): Promise<GitOutcome> {
     };
 
     const timer =
-      policy === "native"
+      policy === "native" && !fetching
         ? null
         : setTimeout(() => {
             timedOut = true;
@@ -237,10 +285,17 @@ function spawnOnce(inv: GitInvocation): Promise<GitOutcome> {
 
     child.on("error", (err: Error) => {
       clearKillTimer();
+      win?.end({ failed: false, pid: null });
       finish({ code: null, spawnError: err });
     });
+    // 'exit', not 'close': the call may have resolved already, and the group wait
+    // in the window is what knows when the children are gone.
+    child.on("exit", (code: number | null) => {
+      win?.end({ failed: timedOut || code !== 0, pid: child.pid ?? null });
+    });
     child.on("close", (code: number | null) => {
-      clearKillTimer();
+      // A fetch keeps its escalation: the group may outlive the parent.
+      if (!fetching) clearKillTimer();
       finish({ code });
     });
 
@@ -286,11 +341,14 @@ export async function runGitStdout(inv: GitInvocation): Promise<string | null> {
  */
 export async function runGitSuccess(
   inv: GitInvocation,
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; timedOut?: true }> {
   const out = await runGit(inv);
   if (out.spawnError) return { success: false, error: out.spawnError.message };
   if (out.code === 0) return { success: true };
-  return { success: false, error: `git ${inv.args[0]} exited with code ${out.code}` };
+  const error = out.timedOut
+    ? `git ${inv.args[0]} timed out`
+    : `git ${inv.args[0]} exited with code ${out.code}`;
+  return { success: false, error, ...(out.timedOut ? { timedOut: true as const } : {}) };
 }
 
 /** Runs one git subcommand against `cwd` with the shared credential header,
@@ -307,7 +365,7 @@ export async function runGitCommand(
   token: string,
   encodedCredential: string,
   timeoutMs: number,
-): Promise<{ ok: true; stdout: string } | { ok: false; detail: string }> {
+): Promise<{ ok: true; stdout: string } | { ok: false; detail: string; timedOut?: true }> {
   const out = await runGit({
     cwd,
     args: [...(headerValue === null ? [] : ["-c", `http.extraHeader=${headerValue}`]), ...args],
@@ -324,7 +382,7 @@ export async function runGitCommand(
       ),
     };
   }
-  if (out.timedOut) return { ok: false, detail: `git ${args[0]} timed out` };
+  if (out.timedOut) return { ok: false, detail: `git ${args[0]} timed out`, timedOut: true };
   if (out.code === 0) return { ok: true, stdout: out.stdout };
   return {
     ok: false,
@@ -340,3 +398,8 @@ export async function runGitCommand(
  * in git-clone.ts, so remote-host-client.ts can derive its request timeout from
  * it without importing the service (and its host-registry dependency). */
 export const GIT_CLONE_TIMEOUT_MS = 10 * 60_000;
+
+/** One background or manual `git fetch` — generous: a force-pushed history of
+ * hundreds of MB must be able to finish (issue #4061; 30 s never let it). Lives
+ * here so remote-host-git.ts derives its request timeout from it. */
+export const GIT_FETCH_TIMEOUT_MS = 5 * 60_000;

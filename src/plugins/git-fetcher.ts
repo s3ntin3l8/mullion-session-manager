@@ -8,12 +8,52 @@ import { isHostTransientError } from "../services/remote-host-errors.js";
 import { getStoredSettings } from "../services/settings.js";
 import { runGitFetch } from "../services/git-fetch.js";
 import { isCloneBusy, markCloneBusy, releaseClone } from "../services/git-clone-busy.js";
+import {
+  clearFetchBackoff,
+  isFetchBackedOff,
+  recordFetchSuccess,
+  recordFetchTimeout,
+} from "../services/git-fetch-backoff.js";
 import { parseHostCwds } from "../services/placement.js";
 import { parseHostCwdsMeta } from "../services/host-cwds-meta.js";
 import { resolveRepoRef } from "../services/host-git.js";
 import { resolveGitHubToken } from "../services/github-integration.js";
 
 let fetchTimer: ReturnType<typeof setInterval> | undefined;
+
+/** At most this many clones are fetched at once, across overlapping ticks too, so one
+ * slow clone holds one slot. A project that finds no free slot waits for the next tick. */
+const MAX_PARALLEL_FETCHES = 4;
+let activeFetches = 0;
+/** Projects with a fetch task running: a tick never starts a second on top of it. */
+const running = new Set<number>();
+
+type FetchResult = { success: boolean; error?: string; skipped?: boolean; timedOut?: boolean };
+
+/** Logs and backs off a timed-out fetch, resets the backoff on success. A
+ * `skipped` result (the clone was busy) is neither. */
+function settleResult(
+  app: FastifyInstance,
+  where: { projectId: number; hostId: string; cwd: string },
+  result: FetchResult,
+  failMsg: string,
+): void {
+  if (result.skipped) return;
+  if (result.success) {
+    recordFetchSuccess(where.hostId, where.cwd);
+  } else if (result.timedOut) {
+    const retryInMs = recordFetchTimeout(where.hostId, where.cwd);
+    app.log.warn(
+      { projectId: where.projectId, hostId: where.hostId, retryInMs },
+      "git fetch timed out; retrying later with backoff",
+    );
+  } else {
+    app.log.warn(
+      { projectId: where.projectId, hostId: where.hostId, error: result.error },
+      failMsg,
+    );
+  }
+}
 
 async function sweep(app: FastifyInstance) {
   const settings = getStoredSettings(app.db);
@@ -25,40 +65,56 @@ async function sweep(app: FastifyInstance) {
     .where(sql`${projects.autoFetch} IS NOT false`)
     .all();
 
-  for (const project of projectRows) {
-    const shouldFetch =
-      project.autoFetch === true || (project.autoFetch === null && intervalSeconds > 0);
-    if (!shouldFetch) continue;
-
-    // The clone is the resource, not the project — and the repair (issue
-    // #1896) claims the same clone through the same registry, so a sweep
-    // can never land inside a repair's fetch window.
-    if (isCloneBusy(project.hostId, project.cwd)) {
-      await fetchManagedCheckouts(app, project);
-      continue;
+  const queue = projectRows.filter(
+    (p) => p.autoFetch === true || (p.autoFetch === null && intervalSeconds > 0),
+  );
+  const tasks: Promise<void>[] = [];
+  // Tasks are not awaited one after another: a clone that needs minutes must not
+  // hold up the other projects. A project still being fetched is skipped.
+  const worker = async () => {
+    for (let p = queue.shift(); p; p = queue.shift()) {
+      if (running.has(p.id)) continue;
+      if (activeFetches >= MAX_PARALLEL_FETCHES) return;
+      running.add(p.id);
+      activeFetches++;
+      try {
+        await fetchProject(app, p);
+      } catch (err) {
+        app.log.error({ err, projectId: p.id }, "git fetch sweep failed for project");
+      } finally {
+        running.delete(p.id);
+        activeFetches--;
+      }
     }
+  };
+  // Counted once: each worker() shifts the queue as it starts, so a loop bound that
+  // re-reads queue.length would start too few workers.
+  const workers = Math.min(MAX_PARALLEL_FETCHES, queue.length);
+  for (let i = 0; i < workers; i++) tasks.push(worker());
+  await Promise.all(tasks);
+}
 
+async function fetchProject(app: FastifyInstance, project: typeof projects.$inferSelect) {
+  // The clone is the resource, not the project — and the repair (issue
+  // #1896) claims the same clone through the same registry, so a sweep
+  // can never land inside a repair's fetch window.
+  if (!isCloneBusy(project.hostId, project.cwd) && !isFetchBackedOff(project.hostId, project.cwd)) {
     markCloneBusy(project.hostId, project.cwd);
     try {
+      const where = { projectId: project.id, hostId: project.hostId, cwd: project.cwd };
       if (project.hostId === LOCAL_HOST_ID) {
-        const result = await runGitFetch(project.cwd);
-        if (!result.success) {
-          app.log.warn(
-            { projectId: project.id, hostId: project.hostId, error: result.error },
-            "git fetch failed",
-          );
-        }
+        settleResult(app, where, await runGitFetch(project.cwd), "git fetch failed");
       } else {
         const client = getRemoteHostClient(app, project.hostId);
-        await client.git.fetch(project.cwd);
+        settleResult(app, where, await client.git.fetch(project.cwd), "git fetch failed");
       }
     } catch (err) {
       app.log.warn({ err, projectId: project.id, hostId: project.hostId }, "git fetch failed");
     } finally {
       releaseClone(project.hostId, project.cwd);
     }
-    await fetchManagedCheckouts(app, project);
   }
+  await fetchManagedCheckouts(app, project);
 }
 
 /** Fetches the Mullion-managed checkouts of `project` on its OTHER hosts.
@@ -98,7 +154,7 @@ async function fetchManagedCheckouts(
         continue;
       }
     }
-    if (isCloneBusy(hostId, cwd)) continue;
+    if (isCloneBusy(hostId, cwd) || isFetchBackedOff(hostId, cwd)) continue;
     markCloneBusy(hostId, cwd);
     try {
       const t = await readToken();
@@ -106,12 +162,12 @@ async function fetchManagedCheckouts(
         hostId === LOCAL_HOST_ID
           ? await runGitFetch(cwd, t)
           : await getRemoteHostClient(app, hostId).git.fetch(cwd, t);
-      if (!result.success && !("skipped" in result && result.skipped)) {
-        app.log.warn(
-          { projectId: project.id, hostId, error: result.error },
-          "git fetch failed (managed checkout)",
-        );
-      }
+      settleResult(
+        app,
+        { projectId: project.id, hostId, cwd },
+        result,
+        "git fetch failed (managed checkout)",
+      );
     } catch (err) {
       if (isHostTransientError(err)) {
         app.log.debug(
@@ -152,6 +208,7 @@ export const gitFetcherPlugin = fp(async (app: FastifyInstance) => {
 
   app.addHook("onClose", () => {
     if (fetchTimer) clearInterval(fetchTimer);
+    clearFetchBackoff();
   });
 });
 
