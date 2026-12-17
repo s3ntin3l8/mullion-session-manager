@@ -267,6 +267,7 @@ function withAutoReturnCapped<
 interface ListTasksQuery {
   status?: string;
   projectId?: string;
+  archived?: boolean;
 }
 
 const listTasksSchema = {
@@ -276,6 +277,7 @@ const listTasksSchema = {
     properties: {
       status: { type: "string", enum: [...TASK_STATUSES] },
       projectId: { type: "string", pattern: "^[0-9]+$" },
+      archived: { type: "boolean" },
     },
   },
 };
@@ -289,6 +291,7 @@ export async function tasksRoute(app: FastifyInstance) {
         status: request.query.status,
         projectId:
           request.query.projectId !== undefined ? Number(request.query.projectId) : undefined,
+        archived: request.query.archived,
       });
       const taskMaster = resolveTaskMasterConfig(app);
       const installCap = taskMaster.maxAutoReturnRounds;

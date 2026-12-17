@@ -32,6 +32,10 @@ export function formatError(err, client) {
         return (
           `${err.message} (connected via ${via}). ` +
           "This operation is operator-only: a session never holds full scope. " +
+          "If you are the operator and this shell is one Mullion started, run " +
+          "`export MULLION_AUTH_TOKEN=<token>` (the CLI prefers it over the session token; " +
+          "`mullion config` then shows the scope) or run the command from a terminal outside " +
+          'Mullion (docs/cli.md, "Running mullion from your own shell"). ' +
           "Of the reads that reach beyond your own session, only `session list`, " +
           "`task list` and `task get` work; they cover other projects only when this " +
           "project is a coordinator and the target project accepts it, and a project " +

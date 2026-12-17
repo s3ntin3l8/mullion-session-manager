@@ -42,6 +42,19 @@ describe("mullion task list / get (issue #3165)", () => {
     expect(io.written.join("")).toBe("1\tready\tFirst task\n2\tin_progress\tSecond task\n");
   });
 
+  it("task list --archived sends archived:true and marks archived rows", async () => {
+    const rows = [
+      { id: 7, status: "done", title: "Old", archivedAt: 1 },
+      { id: 8, status: "done", title: "New", archivedAt: null },
+    ];
+    const client = fakeClient({ request: vi.fn(async () => rows) });
+    const io = fakeIo();
+    const code = await runCommand(["task", "list", "--archived"], { client, io });
+    expect(code).toBe(0);
+    expect(client.request).toHaveBeenCalledWith("tasks.list", { archived: true });
+    expect(io.written.join("")).toBe("7\tdone\tOld\tarchived\n8\tdone\tNew\n");
+  });
+
   it("task list forwards --status and --project and supports --json", async () => {
     const tasks = [{ id: 5, status: "ready", title: "Filtered" }];
     const client = fakeClient({ request: vi.fn(async () => tasks) });

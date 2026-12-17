@@ -22,12 +22,17 @@ export const listTasks = {
     properties: {
       status: { type: "string", description: "Filter to tasks with this status." },
       projectId: { type: "string", description: "Filter to tasks of this project." },
+      archived: {
+        type: "boolean",
+        description: "true: only archived tasks; false: only unarchived. Omit for both.",
+      },
     },
   },
   async handler(args, client) {
     const result = await client.listTasks({
       status: args?.status,
       projectId: args?.projectId,
+      archived: args?.archived,
     });
     return JSON.stringify(result);
   },
