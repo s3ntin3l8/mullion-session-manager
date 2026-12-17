@@ -806,5 +806,7 @@ export const codexAdapter: HookAgentAdapter = {
   initialPromptArgs: (prompt) => `-- ${shellQuote(prompt)}`,
   // sessions.prompt: paste-then-Enter into the running TUI (see standardPromptFraming).
   submitPrompt: standardPromptFraming,
+  // sessions.interrupt: Esc cancels the running turn in this TUI.
+  interruptSequence: "\u001b",
   transcriptFormat: "codex",
 };

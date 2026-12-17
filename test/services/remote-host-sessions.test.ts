@@ -177,6 +177,15 @@ describe("RemoteHostClient", () => {
     );
   });
 
+  it("posts an interrupt to /internal/sessions/:id/interrupt", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { interrupted: true }));
+    await expect(client().sessions.interrupt("7")).resolves.toEqual({ interrupted: true });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://example.invalid:1234/internal/sessions/7/interrupt",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
   it("resolvePrompt surfaces the agent's 422 refusal body as a HostRequestError (issue #1951)", async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ status: 501, error: "no framing" }), { status: 422 }),

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const clientMock = vi.hoisted(() => ({
   prompt: vi.fn(),
+  interrupt: vi.fn(),
   transcript: vi.fn(),
   subagentTranscript: vi.fn(),
   waitOutput: vi.fn(),
@@ -382,5 +383,35 @@ describe("RemoteBackend.getSubagentTranscript", () => {
       ok: false,
       status: 502,
     });
+  });
+});
+
+describe("RemoteBackend.interrupt", () => {
+  beforeEach(() => {
+    clientMock.interrupt.mockReset();
+  });
+
+  it("reports success when the agent interrupts", async () => {
+    clientMock.interrupt.mockResolvedValue({ interrupted: true });
+    await expect(backend().interrupt("5")).resolves.toEqual({ ok: true });
+    expect(clientMock.interrupt).toHaveBeenCalledWith("5");
+  });
+
+  it("passes through the status and message of an agent's 422 refusal", async () => {
+    clientMock.interrupt.mockRejectedValue(
+      new HostRequestError("mac-1", 422, JSON.stringify({ status: 501, error: "no sequence" })),
+    );
+    await expect(backend().interrupt("5")).resolves.toEqual({
+      ok: false,
+      status: 501,
+      error: "no sequence",
+    });
+  });
+
+  it("reports an agent too old to have the route as a 501 'unsupported'", async () => {
+    clientMock.interrupt.mockRejectedValue(new HostRequestError("mac-1", 404, "Not Found"));
+    const out = await backend().interrupt("5");
+    expect(out).toMatchObject({ ok: false, status: 501 });
+    expect(out.ok === false && out.error).toMatch(/does not support session-interrupt.*Update/);
   });
 });

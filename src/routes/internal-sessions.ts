@@ -15,6 +15,7 @@ import {
   REMOTE_WAIT_CHUNK_MS,
   resolveWaitStartOffset,
 } from "../services/session-prompt.js";
+import { deliverInterrupt } from "../services/session-interrupt.js";
 import {
   rememberSessionBrowserTarget,
   sessionBrowserTarget,
@@ -685,6 +686,26 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       // `afterSeq` (issue #1962): the event head right after the turn began,
       // which arms the primary's "a new turn started" guard for `wait`.
       return { outputOffset: delivery.outputOffset, afterSeq: delivery.afterSeq };
+    },
+  );
+
+  // The agent-side half of `sessions.interrupt` for a child whose PTY lives on
+  // THIS host. The primary has already refused a blocked/gone child from its
+  // derived status; this runs the delivery against the local PtyManager
+  // (services/session-interrupt.ts). A refusal is HTTP 422 `{status, error}`,
+  // like the prompt route above.
+  app.post<{ Params: { id: string } }>(
+    "/internal/sessions/:id/interrupt",
+    { ...INTERNAL_RATE_LIMIT, schema: { params: SESSION_ID_PARAMS_SCHEMA } },
+    async (request, reply) => {
+      const delivery = await deliverInterrupt(app, request.params.id, {
+        notRunning: "the session is not running on its host",
+      });
+      if (!delivery.ok) {
+        reply.code(422);
+        return { status: delivery.status, error: delivery.error };
+      }
+      return { interrupted: true };
     },
   );
 

@@ -133,6 +133,16 @@ export function getAdapterPromptFraming(
 }
 
 /**
+ * The raw bytes that cancel the current turn of the agent `command` resolves
+ * to (sessions.interrupt), or `null` when its adapter declares none (or no
+ * adapter matches). Same pure lookup shape as getAdapterPromptFraming.
+ */
+export function getAdapterInterruptSequence(command: string): string | null {
+  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  return adapter?.interruptSequence ?? null;
+}
+
+/**
  * Issue #2268 — the transcript file format of the agent that `command` resolves
  * to, or `null` when its adapter reports none (or no adapter matches). Pure
  * lookup, the sanctioned way for session-transcript.ts to branch on the agent

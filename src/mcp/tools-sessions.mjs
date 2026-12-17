@@ -590,6 +590,32 @@ const killChildSession = {
   },
 };
 
+const interruptChildSession = {
+  name: "interrupt_child_session",
+  description:
+    "Cancel a child session's CURRENT turn (like pressing Esc in its terminal) without killing it, " +
+    "so you keep its context and can redirect it with prompt_session. Session scope may only name " +
+    "its own children. Supported for Claude Code and Codex children (others: 501). Refused with 409 " +
+    "when the child is blocked on a permission/plan/question dialog (Esc would answer it — resolve " +
+    "that first) or gone. After a successful interrupt the child no longer counts as mid-turn, so " +
+    "a following prompt_session with `wait` is accepted. Does not steer: send the new instruction " +
+    "with prompt_session afterwards.",
+  inputSchema: {
+    type: "object",
+    required: ["sessionId"],
+    properties: {
+      sessionId: { type: "string", description: "The child session id to interrupt." },
+    },
+  },
+  async handler(args, client) {
+    if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
+      throw new Error("sessionId is required");
+    }
+    await client.interruptChildSession(args.sessionId);
+    return JSON.stringify({ interrupted: args.sessionId });
+  },
+};
+
 const getScrollback = {
   name: "get_scrollback",
   description:
@@ -682,7 +708,11 @@ const getSessionTranscript = {
   },
 };
 
+/** The tools that act on a child the caller spawned (kill / interrupt it). */
+const CHILD_CONTROL_TOOLS = [killChildSession, interruptChildSession];
+
 export {
+  CHILD_CONTROL_TOOLS,
   listSessions,
   spawnChildSession,
   listSpawnTargets,
@@ -694,6 +724,7 @@ export {
   messageSession,
   getMessageStatus,
   killChildSession,
+  interruptChildSession,
   getScrollback,
   getSessionTranscript,
 };

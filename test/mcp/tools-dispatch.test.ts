@@ -55,6 +55,7 @@ const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> 
   message_session: { args: { sessionId: "5", text: "hi" }, reaches: "op:sessions.message" },
   get_message_status: { args: { messageId: "m1" }, reaches: "op:sessions.message_status" },
   kill_child_session: { args: { sessionId: "5" }, reaches: "op:sessions.kill" },
+  interrupt_child_session: { args: { sessionId: "5" }, reaches: "op:sessions.interrupt" },
   stop_dock_session: { args: { dockControlId: "dev" }, reaches: "op:docks.stop" },
   get_dock_config: { args: {}, reaches: "op:projects.get_dock_config" },
   set_dock_config: { args: {}, reaches: "op:projects.set_dock_config" },

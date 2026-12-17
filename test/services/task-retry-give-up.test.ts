@@ -131,6 +131,7 @@ function fakeSessionBackend(): SessionBackend {
     acknowledgeAttention: vi.fn().mockResolvedValue(false),
     prompt: vi.fn().mockResolvedValue({ ok: true, outputOffset: 0 }),
     waitOutput: vi.fn().mockResolvedValue({ notRunning: true }),
+    interrupt: vi.fn().mockResolvedValue({ ok: true }),
     createWorktree: vi.fn().mockResolvedValue(null),
     checkoutBranchWorktree: vi.fn().mockResolvedValue(null),
     removeWorktree: vi.fn().mockResolvedValue(false),

@@ -111,6 +111,7 @@ MCP tools. It is **never** enough for **full-scope** ops:
 | `session wait` / `wait_for_session`                                                                      | session: children only; full: any                                         |
 | `session wait-output` / `wait_for_output`                                                                | session: children only; full: any                                         |
 | `session prompt` / `prompt_session`                                                                      | session: children only; full: any                                         |
+| `session interrupt <child>` / `interrupt_child_session`                                                  | session: children only; full: any                                         |
 | `session message` / `message_session`                                                                    | session only; coordinator + consent                                       |
 | `session kill <child>` / `kill_child_session`                                                            | session: children only; full: any                                         |
 | `attach` stream frames — `input`/`resize`/`detach`                                                       | full or session                                                           |
