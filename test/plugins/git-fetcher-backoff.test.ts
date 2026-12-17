@@ -82,8 +82,12 @@ describe("gitFetcherPlugin: timeouts", () => {
         : Promise.resolve({ success: true });
     const { app } = await setup(["/tmp", "/var"]);
     app.reconfigureGitFetcher(1);
-    await waitUntil(() => calls.includes("/var"));
-    await new Promise((r) => setTimeout(r, 2500));
+    // Both start in the FIRST tick: /var must not wait for /tmp, nor for a later tick.
+    await waitUntil(() => calls.includes("/tmp"));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(calls).toContain("/var");
+    expect(calls).toHaveLength(2);
+    await new Promise((r) => setTimeout(r, 2100));
     expect(calls.filter((c) => c === "/tmp")).toHaveLength(1);
     expect(calls.filter((c) => c === "/var").length).toBeGreaterThan(1);
     release({ success: true });

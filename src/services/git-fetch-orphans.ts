@@ -118,7 +118,7 @@ async function openFiles(files: string[], env: NodeJS.ProcessEnv): Promise<Set<s
     }
     return held;
   } catch {
-    // No /proc (macOS): ask lsof; if that is missing too, only stability protects.
+    // No /proc (macOS): ask lsof; if it cannot answer, nothing is removed (below).
   }
   // lsof exits 1 when nothing matched; a missing binary or a timeout is "could not
   // ask", and then nothing is removed (fail closed).

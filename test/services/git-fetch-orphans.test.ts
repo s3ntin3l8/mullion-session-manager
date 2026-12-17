@@ -111,25 +111,40 @@ describe("a fetch that times out", () => {
     expect(tmpPacks()).toEqual(["tmp_pack_BEFORE"]);
   });
 
-  it("keeps a tmp_pack another process still has open", async () => {
-    const fh = fs.openSync(path.join(packDir, "tmp_pack_OTHER"), "w");
+  // Files another process creates WHILE our fetch runs are not in the baseline, so
+  // only the open-file and stability checks can save them.
+  const fetchWithMidFlight = async (midFlight: () => void) => {
+    const running = fetchOnce("settle-then-escalate");
+    const deadline = Date.now() + 10_000;
+    while (seen.size === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    midFlight();
+    await running;
+    await whenFetchCleanupIdle();
+  };
+
+  it("keeps a tmp_pack another process created mid-fetch and still has open", async () => {
+    let fh = -1;
     try {
-      await fetchOnce("settle-then-escalate");
-      await whenFetchCleanupIdle();
-      expect(tmpPacks()).toEqual(["tmp_pack_OTHER"]);
+      // Never written to: unchanged over the settle interval, so only the open check applies.
+      await fetchWithMidFlight(() => {
+        fh = fs.openSync(path.join(packDir, "tmp_pack_OTHER"), "w");
+      });
+      expect(tmpPacks().filter((n) => n === "tmp_pack_OTHER")).toEqual(["tmp_pack_OTHER"]);
     } finally {
-      fs.closeSync(fh);
+      if (fh >= 0) fs.closeSync(fh);
     }
   });
 
-  it("keeps a tmp_pack that is still growing after the fetch exited", async () => {
-    const other = path.join(packDir, "tmp_pack_GROWING");
-    fs.writeFileSync(other, "x");
-    const grow = setInterval(() => fs.appendFileSync(other, "x"), 10);
+  it("keeps a tmp_pack another process created mid-fetch and is still growing", async () => {
+    let grow: NodeJS.Timeout | undefined;
     try {
-      await fetchOnce("settle-then-escalate");
-      await whenFetchCleanupIdle();
-      expect(tmpPacks()).toEqual(["tmp_pack_GROWING"]);
+      // Opened and closed on every append, so the open check never sees it.
+      await fetchWithMidFlight(() => {
+        const other = path.join(packDir, "tmp_pack_GROWING");
+        fs.writeFileSync(other, "x");
+        grow = setInterval(() => fs.appendFileSync(other, "x"), 5);
+      });
+      expect(tmpPacks().filter((n) => n === "tmp_pack_GROWING")).toEqual(["tmp_pack_GROWING"]);
     } finally {
       clearInterval(grow);
     }

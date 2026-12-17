@@ -21,8 +21,10 @@ import { resolveGitHubToken } from "../services/github-integration.js";
 
 let fetchTimer: ReturnType<typeof setInterval> | undefined;
 
-/** At most this many clones are fetched at once, so one slow clone holds one slot. */
+/** At most this many clones are fetched at once, across overlapping ticks too, so one
+ * slow clone holds one slot. A project that finds no free slot waits for the next tick. */
 const MAX_PARALLEL_FETCHES = 4;
+let activeFetches = 0;
 /** Projects with a fetch task running: a tick never starts a second on top of it. */
 const running = new Set<number>();
 
@@ -72,17 +74,23 @@ async function sweep(app: FastifyInstance) {
   const worker = async () => {
     for (let p = queue.shift(); p; p = queue.shift()) {
       if (running.has(p.id)) continue;
+      if (activeFetches >= MAX_PARALLEL_FETCHES) return;
       running.add(p.id);
+      activeFetches++;
       try {
         await fetchProject(app, p);
       } catch (err) {
         app.log.error({ err, projectId: p.id }, "git fetch sweep failed for project");
       } finally {
         running.delete(p.id);
+        activeFetches--;
       }
     }
   };
-  for (let i = 0; i < Math.min(MAX_PARALLEL_FETCHES, queue.length); i++) tasks.push(worker());
+  // Counted once: each worker() shifts the queue as it starts, so a loop bound that
+  // re-reads queue.length would start too few workers.
+  const workers = Math.min(MAX_PARALLEL_FETCHES, queue.length);
+  for (let i = 0; i < workers; i++) tasks.push(worker());
   await Promise.all(tasks);
 }
 
