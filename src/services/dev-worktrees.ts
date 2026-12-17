@@ -30,6 +30,10 @@ import type {
   DevWorktreeStatus,
   OrphanRecovery,
 } from "../shared/types.js";
+
+/** This fetch only freshens refs before the prune check: a hanging remote must not
+ * stall the cleanup job for the full background-fetch budget. */
+const BEST_EFFORT_FETCH_MS = 30_000;
 export type {
   RemoveOrphanResult,
   DevWorktreeKind,
@@ -693,7 +697,9 @@ export async function pruneDevWorktrees(
         // Best effort: offline just means refs stay as of the last fetch, which
         // can only hide a stale worktree, never invent one. Gathered after, so
         // the branches it reads include what the fetch just learned.
-        await (options.fetch ?? runGitFetch)(project.cwd).catch(() => undefined);
+        await (options.fetch ?? ((cwd) => runGitFetch(cwd, undefined, BEST_EFFORT_FETCH_MS)))(
+          project.cwd,
+        ).catch(() => undefined);
         const gathered = await gather(project);
         if (!gathered) continue;
         for (const located of gathered.located) {

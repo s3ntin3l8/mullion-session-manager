@@ -12,6 +12,7 @@ import { isSafeAbsolutePath } from "./safe-path.js";
 export async function runGitFetch(
   cwd: string,
   token?: string,
+  timeoutMs: number = GIT_FETCH_TIMEOUT_MS,
 ): Promise<{ success: boolean; error?: string; timedOut?: true }> {
   if (!isSafeAbsolutePath(cwd)) {
     return { success: false, error: "cwd must be an absolute path with no '..' segments" };
@@ -27,7 +28,7 @@ export async function runGitFetch(
       `AUTHORIZATION: basic ${encodedCredential}`,
       token,
       encodedCredential,
-      GIT_FETCH_TIMEOUT_MS,
+      timeoutMs,
     );
     return result.ok
       ? { success: true }
@@ -40,7 +41,7 @@ export async function runGitFetch(
   return runGitSuccess({
     cwd,
     args: ["fetch", "--quiet", "--prune"],
-    timeoutMs: GIT_FETCH_TIMEOUT_MS,
+    timeoutMs,
     onTimeout: "native",
     capture: "none",
   });

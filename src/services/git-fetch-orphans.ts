@@ -120,8 +120,16 @@ async function openFiles(files: string[], env: NodeJS.ProcessEnv): Promise<Set<s
   } catch {
     // No /proc (macOS): ask lsof; if that is missing too, only stability protects.
   }
-  const out = await probe("lsof", ["-Fn", "--", ...files], process.cwd(), env);
-  for (const line of out?.split("\n") ?? []) if (line.startsWith("n")) held.add(line.slice(1));
+  // lsof exits 1 when nothing matched; a missing binary or a timeout is "could not
+  // ask", and then nothing is removed (fail closed).
+  const out = await new Promise<string | null>((resolve) => {
+    execFile("lsof", ["-Fn", "--", ...files], { env, timeout: 5_000 }, (err, stdout) => {
+      const code = (err as { code?: unknown } | null)?.code;
+      resolve(!err || code === 1 ? stdout : null);
+    });
+  });
+  if (out === null) return new Set(files);
+  for (const line of out.split("\n")) if (line.startsWith("n")) held.add(line.slice(1));
   return held;
 }
 

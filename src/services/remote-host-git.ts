@@ -49,11 +49,11 @@ export interface GitClientDeps {
 /** git-clone.ts's GIT_CLONE_TIMEOUT_MS is 10 min (one `git clone`), plus the
  * round-trip and the post-clone branch lookup. */
 const GIT_CLONE_REQUEST_TIMEOUT_MS = GIT_CLONE_TIMEOUT_MS + 60_000;
-/** git-status.ts's GIT_TIMEOUT_MS is 5s (one `git status`). */
 /** git-run.ts's GIT_FETCH_TIMEOUT_MS is 5 min (one `git fetch`), plus the round-trip
  * and the cleanup of a killed fetch's partial pack. Without it the 5 s default gave
  * up long before a large fetch finished (issue #4061). */
 const GIT_FETCH_REQUEST_TIMEOUT_MS = GIT_FETCH_TIMEOUT_MS + 30_000;
+/** git-status.ts's GIT_TIMEOUT_MS is 5s (one `git status`). */
 const GIT_STATUS_FRESH_REQUEST_TIMEOUT_MS = 10_000;
 // A `fetch=1` diff-stats read runs `git fetch origin` on the agent first
 // (60 s there), so it needs more room than an ordinary read.

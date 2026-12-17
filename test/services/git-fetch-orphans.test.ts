@@ -34,7 +34,7 @@ let sent = 0;
 p.stdout.on("data", (c) => {
   process.stdout.write(c);
   sent += c.length;
-  if (sent > 1_000_000) { p.stdout.pause(); setTimeout(() => process.exit(0), 20_000); }
+  if (sent > 1_000_000) { p.stdout.pause(); setTimeout(() => process.exit(0), Number(process.env.SHIM_STALL_MS ?? 20_000)); }
 });
 p.on("exit", () => { if (sent <= 1_000_000) process.exit(0); });
 `;
@@ -75,6 +75,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete process.env.SHIM_STALL_MS;
   clearInterval(poll);
   setOrphanSettleMsForTests(null);
   fs.rmSync(root, { recursive: true, force: true });
@@ -134,16 +135,46 @@ describe("a fetch that times out", () => {
     }
   });
 
-  it("also cleans up a fetch that fails without timing out", async () => {
-    git(clone, "config", "remote.origin.uploadpack", "false");
-    fs.writeFileSync(path.join(packDir, "tmp_pack_BEFORE"), "x");
-    const out = await runGit({
-      cwd: clone,
-      args: ["fetch", "--quiet", "origin"],
-      timeoutMs: 30_000,
-    });
-    await whenFetchCleanupIdle();
-    expect(out.code).not.toBe(0);
-    expect(tmpPacks()).toEqual(["tmp_pack_BEFORE"]);
-  });
+  // A fetch that fails (not times out) with a partial pack on disk: its index-pack is
+  // killed from outside. Linux only: the child is found through /proc.
+  it.skipIf(process.platform !== "linux")(
+    "also cleans up a fetch that fails without timing out",
+    async () => {
+      fs.writeFileSync(path.join(packDir, "tmp_pack_BEFORE"), "x");
+      // The killed index-pack leaves the stalled shim behind for a moment; keep that short.
+      process.env.SHIM_STALL_MS = "1500";
+      const running = runGit({
+        cwd: clone,
+        args: ["fetch", "--quiet", "origin"],
+        timeoutMs: 60_000,
+        capture: "none",
+      });
+      const indexPackPids = () =>
+        fs
+          .readdirSync("/proc")
+          .filter((n) => /^\d+$/.test(n))
+          .filter((pid) => {
+            try {
+              const argv = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+              return (
+                argv.includes("index-pack") && fs.realpathSync(`/proc/${pid}/cwd`).startsWith(root)
+              );
+            } catch {
+              return false;
+            }
+          })
+          .map(Number);
+      const deadline = Date.now() + 20_000;
+      while (indexPackPids().length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      for (const pid of indexPackPids()) process.kill(pid, "SIGKILL");
+      const out = await running;
+      await whenFetchCleanupIdle();
+      expect(out.timedOut).toBe(false);
+      expect(out.code).not.toBe(0);
+      expect([...seen].length).toBeGreaterThan(0);
+      expect(tmpPacks()).toEqual(["tmp_pack_BEFORE"]);
+    },
+  );
 });
