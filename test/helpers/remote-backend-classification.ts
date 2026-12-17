@@ -5,7 +5,7 @@
 
 /** Mutating, and answers an unknown outcome as a VALUE: a refusal carrying the
  * "MAY HAVE BEEN DELIVERED" error (see session-backend-remote-control.test.ts). */
-export const MUTATING_AS_VALUE = ["prompt"];
+export const MUTATING_AS_VALUE = ["prompt", "interrupt"];
 
 export const READ_ONLY = [
   "liveStatus",

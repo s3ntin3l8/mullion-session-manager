@@ -408,6 +408,15 @@ describe("RemoteBackend.interrupt", () => {
     });
   });
 
+  it("reports a lost channel as possibly delivered, so the caller does not blindly resend Esc", async () => {
+    clientMock.interrupt.mockRejectedValue(
+      new HostOutcomeUnknownError("mac-1", new Error("channel closed")),
+    );
+    const out = await backend().interrupt("5");
+    expect(out).toMatchObject({ ok: false, status: 502 });
+    expect(out.ok === false && out.error).toMatch(/MAY HAVE BEEN DELIVERED/);
+  });
+
   it("reports an agent too old to have the route as a 501 'unsupported'", async () => {
     clientMock.interrupt.mockRejectedValue(new HostRequestError("mac-1", 404, "Not Found"));
     const out = await backend().interrupt("5");
