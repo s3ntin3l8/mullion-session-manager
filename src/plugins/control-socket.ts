@@ -104,9 +104,11 @@ function writeFrame(
   // BEFORE this frame is past the hard ceiling. Judging after the write would
   // also drop a healthy reader for one big reply (an unfiltered `tasks.list`
   // is tens of MiB), which then sees "connection closed" (#4069).
-  const backlog = socket.writableLength;
+  if (socket.writableLength > WRITE_HARD_CEILING_BYTES) {
+    socket.destroy();
+    return;
+  }
   socket.write(`${JSON.stringify(message)}\n`);
-  if (backlog > WRITE_HARD_CEILING_BYTES) socket.destroy();
 }
 
 /**

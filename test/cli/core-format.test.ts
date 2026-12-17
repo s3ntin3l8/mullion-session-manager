@@ -17,7 +17,7 @@ describe("formatError", () => {
     expect(msg).toContain("coordinator");
     expect(msg).not.toContain("set MULLION_AUTH_TOKEN");
     expect(msg).toContain("export MULLION_AUTH_TOKEN=<token>");
-    expect(msg).toContain("OIDC");
+    expect(msg).not.toContain(".env");
   });
 
   it("prints a session-scope target mismatch as-is, without the operator-only preamble", () => {
