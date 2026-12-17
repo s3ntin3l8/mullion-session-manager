@@ -105,6 +105,21 @@ describe("parent→child ops: sessions.interrupt", () => {
     socket.destroy();
   });
 
+  it("waits for a prompt that is mid-delivery: Esc never lands between its body and its Enter", async () => {
+    app = await buildApp();
+    await app.ready();
+    const { childId, pty, socket } = await agentChild();
+    pty.writeSpy.mockClear();
+    const prompting = ask(socket, "sessions.prompt", { sessionId: childId, text: "go" });
+    await vi.waitFor(() => expect(writes(pty).length).toBeGreaterThan(0)); // body typed, Enter pending
+    const interrupted = await ask(socket, "sessions.interrupt", { sessionId: childId });
+    await prompting;
+    expect(interrupted).toMatchObject({ ok: true });
+    expect(writes(pty).at(-2)).toBe("\r");
+    expect(writes(pty).at(-1)).toBe(ESC);
+    socket.destroy();
+  });
+
   it("session scope may only interrupt its own children — not itself, a stranger, or nothing", async () => {
     app = await buildApp();
     await app.ready();

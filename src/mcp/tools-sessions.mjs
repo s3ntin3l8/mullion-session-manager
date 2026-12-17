@@ -596,9 +596,10 @@ const interruptChildSession = {
     "Cancel a child session's CURRENT turn (like pressing Esc in its terminal) without killing it, " +
     "so you keep its context and can redirect it with prompt_session. Session scope may only name " +
     "its own children. Supported for Claude Code and Codex children (others: 501). Refused with 409 " +
-    "when the child is blocked on a permission/plan/question dialog (Esc would answer it — resolve " +
-    "that first) or gone. After a successful interrupt the child no longer counts as mid-turn, so " +
-    "a following prompt_session with `wait` is accepted. Does not steer: send the new instruction " +
+    "when the child is reported blocked on a permission/plan/question dialog (Esc would answer it — " +
+    "resolve that first; a dialog no hook reported, such as a startup trust prompt, is not detected) " +
+    "or gone. After a successful interrupt the prompted turn no longer counts as in flight, so " +
+    "a following prompt_session with `wait` is accepted unless the child is still visibly busy. Does not steer: send the new instruction " +
     "with prompt_session afterwards.",
   inputSchema: {
     type: "object",

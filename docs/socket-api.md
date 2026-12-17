@@ -593,16 +593,19 @@ moment can read as a double-Esc to the TUI, which Claude Code uses for its rewin
   Esc (`0x1b`) for **Claude Code and Codex** only. opencode, agy, plain shells and unknown CLIs get
   `501`. The sequence is written raw, through the same path as `sessions.prompt`, so it never reads
   as the human acknowledging the child's attention. Both CLIs document Esc as their cancel key in the TUI, but neither's `--help` lists key bindings and the sequence is covered by tests against a fake PTY, **not** yet against each live TUI — re-verify when a CLI changes its input handling.
-- **Refuses rather than guesses.** `409 agent_blocked` if the child is on a permission / plan /
-  question / review-gate dialog — Esc would _answer_ it (deny or dismiss), so resolve that first;
+- **Refuses rather than guesses.** `409 agent_blocked` if the child is _reported_ on a permission / plan /
+  question / review-gate dialog (from its hooks: a dialog no hook reported, such as a startup trust
+  prompt, or one left unanswered past the stale-latch TTL, is not detected) — Esc would _answer_ it (deny or dismiss), so resolve that first;
   `409 agent_gone` if it has exited or has no live process; `403`/`404` for a session that is not the
   caller's child (the same authority as `sessions.prompt`); `503` if the bytes could not be written
   (backpressure). The check runs under the per-session prompt lock, so it cannot land between a
   prompt's pasted body and its Enter.
 - **The turn is ended locally.** An interrupted turn fires no turn-end hook, so a prompted turn
   would otherwise count as in flight until a timeout and a `sessions.prompt` with `wait` would be
-  refused as `agent_busy`. A successful interrupt clears that, so the follow-up prompt + `wait` is
-  accepted at once.
+  refused as `agent_busy`. A successful interrupt clears that; the follow-up prompt + `wait` is then
+  refused only if the child is still visibly busy (it may redraw for a moment after Esc), in which
+  case retry. The agent-side route of a remote child does no dialog check of its own: the primary's
+  check precedes the proxied call.
 - **A child on another host** is interrupted **on that host** (`POST /internal/sessions/:id/interrupt`,
   under the `session-control` capability): the primary keeps the blocked/gone gate, then proxies.
   An agent build too old to have the route answers `501` ("update it").
