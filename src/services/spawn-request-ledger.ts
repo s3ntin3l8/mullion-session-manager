@@ -44,7 +44,9 @@ function replayed<R extends LedgerReply>(reply: R): R {
         : reply.result;
     return { ...reply, result };
   }
-  return { ...reply, reused: true };
+  // Only a remembered failure (the outcome-unknown 503) is a replay; a failure
+  // handed to a concurrent waiter was forgotten and a later retry runs fresh.
+  return isRemembered(reply) ? { ...reply, reused: true } : reply;
 }
 
 export class SpawnRequestLedger {

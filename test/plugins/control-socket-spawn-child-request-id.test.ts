@@ -100,6 +100,21 @@ describe("sessions.spawn_child requestId (#3976)", () => {
     socket.destroy();
   });
 
+  it("a concurrent waiter on a failing create gets the failure, not a reused replay", async () => {
+    const { socket, spawnPosts } = await setup();
+    const replies = collectFrames(socket);
+    for (const id of [1, 2]) {
+      socket.write(
+        `${JSON.stringify({ id, op: "sessions.spawn_child", body: { command: "bash", requestId: "cf", cwd: "/definitely/not/inside" } })}\n`,
+      );
+    }
+    await waitUntil(() => replies.length >= 2);
+    expect(replies.every((r) => r.ok === false)).toBe(true);
+    expect(replies.some((r) => r.reused)).toBe(false);
+    expect(spawnPosts()).toBe(1);
+    socket.destroy();
+  });
+
   it("rejects the same id with a different command or initialPrompt", async () => {
     const { socket, spawnPosts, call } = await setup();
     await call({ command: "bash", requestId: "m", seedPrompt: "a" });
@@ -135,6 +150,7 @@ describe("sessions.spawn_child requestId (#3976)", () => {
     }) as never);
     const first = await call({ command: "bash", requestId: "u" });
     expect(first).toMatchObject({ ok: false, status: 503, sessionId: 77 });
+    expect(first.error).toContain("(session 77)");
     const retry = await call({ command: "bash", requestId: "u" });
     expect(retry).toMatchObject({ ok: false, status: 503, sessionId: 77, reused: true });
     expect(spawnPosts()).toBe(1);

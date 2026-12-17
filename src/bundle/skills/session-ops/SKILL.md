@@ -20,6 +20,11 @@ if overridden, must stay inside the project directory or be another registered
 git worktree of the project's repo (`git worktree list`, e.g. a sibling
 `repo-pr408` checkout); any other outside path is rejected.
 
+To retry a spawn safely, set `requestId` (CLI `--request-id`; 1-128 characters)
+and reuse it on the retry: within 10 minutes you get the first child back with
+`reused: true` instead of a second child, and an outcome-unknown 503 replays with its
+`sessionId`. The same id with a different `command` or `initialPrompt` is a 409.
+
 To spawn in a **different project**, your own project has to be a coordinator
 (a human turns on "This project coordinates" in Edit project; it is off by
 default). Then `mullion project targets` (MCP `list_spawn_targets`) lists the
