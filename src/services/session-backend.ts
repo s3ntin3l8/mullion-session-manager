@@ -338,7 +338,9 @@ export interface SessionBackend {
   prompt(id: string, opts: { text: string; submit: boolean }): Promise<PromptOutcome>;
   // `sessions.interrupt` against the session's own host: cancels its current
   // turn (services/session-interrupt.ts). A refusal is a value, like prompt's;
-  // an agent too old to have the route is a 501.
+  // an agent too old to have the route is a 501. The implementations do NO
+  // blocked/gone dialog gate of their own: callers must gate first (the
+  // control-socket op does) or Esc would answer a pending permission dialog.
   interrupt(id: string): Promise<InterruptOutcome>;
   // Issue #1951 — `sessions.wait_for_output` against the session's own host.
   // A remote host is waited on in bounded chunks (the request client has no

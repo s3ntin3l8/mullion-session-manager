@@ -2505,7 +2505,9 @@ export class SessionRuntime {
    */
   endAgentTurn(): void {
     this.agentPromptAt = null;
-    this.activityStreakStart = null;
+    // Re-anchor rather than null: a null start with lastActivityAt still set would never
+    // re-arm while output keeps arriving inside STREAK_GAP_MS (onData only starts a streak after a gap).
+    this.activityStreakStart = Date.now();
   }
 
   /** Whether the current activity streak has spanned at least SUSTAIN_MS (see onData's streak tracking). */

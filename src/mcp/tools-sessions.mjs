@@ -613,7 +613,7 @@ const interruptChildSession = {
       throw new Error("sessionId is required");
     }
     await client.interruptChildSession(args.sessionId);
-    return JSON.stringify({ interrupted: args.sessionId });
+    return JSON.stringify({ interrupted: true });
   },
 };
 

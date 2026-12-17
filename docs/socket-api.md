@@ -415,7 +415,7 @@ optional `body.status` filter) with their derived `sessionStatus`; full scope
 names the parent via `body.sessionId`. `sessions.rename`, `attach`/`input`
 and `browser.*` remain self-only.
 
-§ `sessions.wait`, `sessions.wait_for_output` and `sessions.prompt` at session scope may target **a child
+§ `sessions.wait`, `sessions.wait_for_output`, `sessions.prompt` and `sessions.interrupt` at session scope may target **a child
 only** (waiting on yourself could only time out; prompting yourself is
 meaningless) — see below.
 
@@ -530,7 +530,7 @@ the prompt _was_ delivered either way).
   `MAX_WAITS_PER_CONNECTION`. A session with no live process on its host is
   `409 … not running`.
   A child that **survived a Mullion restart** (its scope is running, but nothing has attached since
-  the restart) is re-adopted on demand first (#2271): `sessions.prompt`, `sessions.wait`,
+  the restart) is re-adopted on demand first (#2271): `sessions.prompt`, `sessions.interrupt`, `sessions.wait`,
   `sessions.wait_for_output`, `sessions.get` and `sessions.children` all do it, so the child
   answers instead of reading as not running until a dashboard client attaches. Only a scope that is
   verifiably alive is adopted; a dead one is still `409 … not running` and is never respawned, and a
@@ -596,7 +596,7 @@ moment can read as a double-Esc to the TUI, which Claude Code uses for its rewin
 - **Refuses rather than guesses.** `409 agent_blocked` if the child is _reported_ on a permission / plan /
   question / review-gate dialog (from its hooks: a dialog no hook reported, such as a startup trust
   prompt, or one left unanswered past the stale-latch TTL, is not detected) — Esc would _answer_ it (deny or dismiss), so resolve that first;
-  `409 agent_gone` if it has exited or has no live process; `403`/`404` for a session that is not the
+  `409 agent_gone` if it has exited, `409 … not running` if it has no live process on its host; `403`/`404` for a session that is not the
   caller's child (the same authority as `sessions.prompt`); `503` if the bytes could not be written
   (backpressure). The check runs under the per-session prompt lock, so it cannot land between a
   prompt's pasted body and its Enter.

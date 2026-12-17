@@ -143,6 +143,31 @@ describe("PtyManager", () => {
       }
     });
 
+    it("re-enters working after endAgentTurn() when output keeps flowing (no wedged streak)", async () => {
+      const session = await spawnSession(manager);
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const start = Date.now();
+        vi.setSystemTime(start);
+        fakePtyChildren[0].emitData("a");
+        vi.setSystemTime(start + 1200);
+        fakePtyChildren[0].emitData("b");
+        expect(session.toInfo().activity).toBe("working");
+
+        session.endAgentTurn();
+        expect(session.toInfo().activity).toBe("idle");
+
+        vi.setSystemTime(start + 2400);
+        fakePtyChildren[0].emitData("c");
+        vi.setSystemTime(start + 3600);
+        fakePtyChildren[0].emitData("d");
+        expect(session.toInfo().activity).toBe("working");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("accepts a caller-supplied idle threshold (Settings -> Notifications & status)", async () => {
       const session = await spawnSession(manager);
 
