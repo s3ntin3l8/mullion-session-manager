@@ -12,6 +12,7 @@ import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 
 export type RecreatedWorktree = {
   path: string;
@@ -62,13 +63,21 @@ export async function discardRecreatedWorktree(
   logLabel: string,
 ): Promise<void> {
   const [now] = app.db
-    .select({ status: tasks.status })
+    .select({ status: tasks.status, rebaseStartedAt: tasks.rebaseStartedAt })
     .from(tasks)
     .where(eq(tasks.id, task.id))
     .all();
   // A merge/archive loser is still `done`; a concurrent reopen winner has left
   // `done` (reviewing, or in_progress once a send-back's reject spell began).
   if (now && now.status !== "done") return;
+  // An auto-rebase that claimed the task meanwhile is also `done` and is using
+  // this same derived path: leave it.
+  if (
+    now?.rebaseStartedAt &&
+    Date.now() - now.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
+  ) {
+    return;
+  }
   await forceRemoveCheckout(app, project.id, recreated.hostId, recreated.path, recreated.cwd).catch(
     (err) => {
       app.log.warn(

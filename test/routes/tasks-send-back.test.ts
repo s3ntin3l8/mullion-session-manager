@@ -157,6 +157,24 @@ describe("POST /api/tasks/:id/reject on an approved, unmerged task", () => {
     expect(row.mergedAt).not.toBeNull();
   });
 
+  it("loses to an auto-rebase that claims the task while the worktree is recreated", async () => {
+    const { app, task, resume } = await approvedTask();
+    resume.mockImplementation(async () => {
+      app.db.update(tasks).set({ rebaseStartedAt: new Date() }).where(eq(tasks.id, task.id)).run();
+      return { path: "/tmp/rebase-wt", branch: "mullion/task-send-back" };
+    });
+    mockForceRemove.mockClear();
+
+    const res = await POST(app, `/api/tasks/${task.id}/reject`, { feedback: "x" });
+
+    expect(res.statusCode).toBe(409);
+    const row = await readTaskRow(app, task.id);
+    expect(row.status).toBe("done");
+    expect(row.rebaseStartedAt).not.toBeNull();
+    // Only the stale-path removal before the recreate: the rebase's worktree is kept.
+    expect(mockForceRemove).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses a merged task", async () => {
     await expectRefused({ mergedAt: new Date() }, /merged/);
   });

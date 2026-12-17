@@ -246,9 +246,12 @@ export type SendBackResult =
  */
 export async function reopenApprovedTaskForReject(
   app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
+  loaded: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect | null,
 ): Promise<SendBackResult> {
+  // The caller loaded the row before awaiting the worker's state: re-read it so
+  // the guards below see an auto-rebase or merge that landed in between.
+  const task = getTaskById(app, loaded.id) ?? loaded;
   if (task.mergedAt !== null) return { ok: false, reason: "Cannot send back a merged task" };
   if (!project) return { ok: false, reason: "The task's project no longer exists" };
   if (!task.agentCommand || !commandSupportsSeed(task.agentCommand)) {

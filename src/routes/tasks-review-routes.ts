@@ -216,7 +216,8 @@ export function registerTaskReviewRoutes(
       const { updated, prepared } = await beginRejectSpell(app, target, project, feedback, {
         whenUnmerged: sendBack,
       });
-      if (!updated) return reply.conflict("Task was no longer in reviewing by the time this ran");
+      if (!updated)
+        return reply.conflict("Task was merged or is no longer in reviewing by the time this ran");
       recordTaskTransition(app, {
         taskId,
         projectId: updated.projectId,
