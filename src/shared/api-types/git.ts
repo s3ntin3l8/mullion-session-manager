@@ -187,6 +187,14 @@ export interface CloneHealth {
   /** True when `git fsck` did not finish — the check's verdict is UNKNOWN,
    * which is NOT the same as "damaged". */
   timedOut: boolean;
+  /** From `git count-objects -v`. Optional: an older agent omits them. */
+  packCount?: number;
+  packSizeBytes?: number;
+  garbageCount?: number;
+  garbageSizeBytes?: number;
+  /** Set when garbage (`tmp_pack_*` files) or superseded packs have grown
+   * large. A finding about disk use, NOT damage: it never affects `healthy`. */
+  storageFinding?: string | null;
 }
 
 /** What the repair would do — computed from reads only, so showing it

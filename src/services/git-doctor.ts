@@ -355,6 +355,95 @@ async function rebuildIndex(
   }
 }
 
+/** Garbage above this is reported as a finding. */
+const GARBAGE_FINDING_BYTES = 1024 ** 3;
+/** Packs are a finding only when BOTH exceed these. */
+const PACK_FINDING_COUNT = 50;
+const PACK_FINDING_BYTES = 5 * 1024 ** 3;
+/** A `tmp_pack_*` younger than this may still be written by a running git. */
+const TMP_PACK_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+
+interface ObjectStorage {
+  packCount: number;
+  packSizeBytes: number;
+  garbageCount: number;
+  garbageSizeBytes: number;
+}
+
+function formatBytes(bytes: number): string {
+  const gb = bytes / 1024 ** 3;
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+}
+
+/** Pack and garbage numbers from `git count-objects -v` (sizes are KiB). */
+async function objectStorage(cwd: string): Promise<ObjectStorage | null> {
+  const raw = await gitTry(["-C", cwd, "count-objects", "-v"]);
+  if (raw === null) return null;
+  const n = (key: string): number => {
+    const m = new RegExp(`^${key}: (\\d+)$`, "m").exec(raw);
+    return m ? Number(m[1]) : 0;
+  };
+  return {
+    packCount: n("packs"),
+    packSizeBytes: n("size-pack") * 1024,
+    garbageCount: n("garbage"),
+    garbageSizeBytes: n("size-garbage") * 1024,
+  };
+}
+
+/** The disk-growth finding, or null below the thresholds. Never "damage". */
+export function storageFindingFor(s: ObjectStorage): string | null {
+  const parts: string[] = [];
+  if (s.garbageSizeBytes > GARBAGE_FINDING_BYTES) {
+    parts.push(
+      `${s.garbageCount} orphaned temporary file(s) in objects/pack take ${formatBytes(s.garbageSizeBytes)}` +
+        " (left by fetches that were killed); `make git-doctor APPLY=1` removes the ones older than 24 hours",
+    );
+  }
+  if (s.packCount > PACK_FINDING_COUNT && s.packSizeBytes > PACK_FINDING_BYTES) {
+    parts.push(
+      `${s.packCount} packs take ${formatBytes(s.packSizeBytes)}, many probably superseded;` +
+        " run `git gc` by hand when no agent is pushing to reclaim them",
+    );
+  }
+  return parts.length ? `Disk use is growing: ${parts.join("; ")}.` : null;
+}
+
+/**
+ * Removes `tmp_pack_*` files in `<git dir>/objects/pack` that were not
+ * modified in the last 24 hours (a younger one may be a running fetch's).
+ * Regular files only; symlinks are never followed. Returns what was freed.
+ */
+export function removeStaleTmpPacks(
+  common: string,
+  now = Date.now(),
+): { removed: number; freedBytes: number } {
+  const dir = path.join(common, "objects", "pack");
+  let removed = 0;
+  let freedBytes = 0;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return { removed, freedBytes };
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.startsWith("tmp_pack_")) continue;
+    const abs = path.join(dir, entry.name);
+    try {
+      const st = fs.lstatSync(abs);
+      if (!st.isFile() || now - st.mtimeMs < TMP_PACK_MIN_AGE_MS) continue;
+      fs.unlinkSync(abs);
+      removed += 1;
+      freedBytes += st.size;
+    } catch {
+      // gone already, or not ours to remove: skip it
+    }
+  }
+  return { removed, freedBytes };
+}
+
 /**
  * The READ-ONLY half: what is wrong with this clone, if anything.
  *
@@ -381,7 +470,10 @@ export async function inspectGitClone(
   const zeroByteObjects = zeroByte.filter(isLooseObjectPath);
   const otherZeroByteFiles = zeroByte.filter((rel) => !isLooseObjectPath(rel));
   const fsck = await fsckErrors(cwd, opts.fsckTimeoutMs);
+  const storage = await objectStorage(cwd);
   return {
+    ...(storage ?? {}),
+    storageFinding: storage ? storageFindingFor(storage) : null,
     gitDir: common,
     zeroByteObjects,
     otherZeroByteFiles,
@@ -646,6 +738,24 @@ export async function runGitDoctor(
 
   log("git-doctor: do not run this while another agent is committing in this clone.");
   log(`git-doctor: git dir: ${common}`);
+
+  const storage = await objectStorage(cwd);
+  if (storage) {
+    log("");
+    log(
+      `Packs: ${storage.packCount} (${formatBytes(storage.packSizeBytes)}); ` +
+        `garbage: ${storage.garbageCount} file(s) (${formatBytes(storage.garbageSizeBytes)})`,
+    );
+    const finding = storageFindingFor(storage);
+    if (finding) log(finding);
+  }
+  if (opts.apply) {
+    const freed = removeStaleTmpPacks(common);
+    log(
+      `git-doctor: removed ${freed.removed} stale tmp_pack_* file(s) older than 24 hours,` +
+        ` freed ${freed.freedBytes} bytes (${formatBytes(freed.freedBytes)}). No git gc or prune was run.`,
+    );
+  }
 
   const zeroByte = findZeroByteFiles(objectsDir);
   const loose = zeroByte.filter(isLooseObjectPath);

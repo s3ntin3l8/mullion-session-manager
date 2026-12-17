@@ -10,6 +10,7 @@ import {
   isLooseObjectPath,
   repairGitClone,
   runGitDoctor,
+  storageFindingFor,
   shaOfLoosePath,
 } from "../../src/services/git-doctor.js";
 
@@ -685,5 +686,59 @@ describe("git-doctor — repairGitClone directly", () => {
     } finally {
       fs.rmSync(linked, { recursive: true, force: true });
     }
+  });
+});
+
+describe("pack and temp-file growth", () => {
+  const packDir = () => path.join(repo, ".git", "objects", "pack");
+  function tmpPack(name: string, bytes: number, ageHours: number) {
+    fs.mkdirSync(packDir(), { recursive: true });
+    const file = path.join(packDir(), name);
+    fs.writeFileSync(file, Buffer.alloc(bytes));
+    const t = new Date(Date.now() - ageHours * 3600_000);
+    fs.utimesSync(file, t, t);
+    return file;
+  }
+
+  it("reports pack and garbage numbers without marking the clone damaged", async () => {
+    tmpPack("tmp_pack_old", 4096, 48);
+    const health = await inspectGitClone(repo);
+    expect(health.garbageCount).toBe(1);
+    expect(health.garbageSizeBytes).toBeGreaterThan(0);
+    expect(health.packCount).toBeGreaterThanOrEqual(0);
+    expect(health.storageFinding).toBeNull();
+    expect(health.healthy).toBe(true);
+    expect(fs.existsSync(path.join(packDir(), "tmp_pack_old"))).toBe(true);
+  });
+
+  it("reports the numbers in the CLI output and keeps the file without APPLY", async () => {
+    const old = tmpPack("tmp_pack_old", 4096, 48);
+    const run = await doctor();
+    expect(run.stdout).toMatch(/Packs: \d+ .*garbage: 1 file/);
+    expect(fs.existsSync(old)).toBe(true);
+  });
+
+  it("removes an old tmp_pack with APPLY, keeps a recent one, and runs no gc", async () => {
+    const old = tmpPack("tmp_pack_old", 4096, 48);
+    const recent = tmpPack("tmp_pack_recent", 4096, 1);
+    const other = tmpPack("pack-keep.keep", 10, 100);
+    const run = await doctor({ apply: true });
+    expect(fs.existsSync(old)).toBe(false);
+    expect(fs.existsSync(recent)).toBe(true);
+    expect(fs.existsSync(other)).toBe(true);
+    expect(run.stdout).toMatch(/removed 1 stale tmp_pack_\* file\(s\).*freed 4096 bytes/);
+    expect(run.status).toBe(0);
+  });
+
+  it("words the finding only above the thresholds", () => {
+    const base = { packCount: 3, packSizeBytes: 1e6, garbageCount: 0, garbageSizeBytes: 0 };
+    expect(storageFindingFor(base)).toBeNull();
+    expect(storageFindingFor({ ...base, packCount: 142, packSizeBytes: 4e9 })).toBeNull();
+    expect(
+      storageFindingFor({ ...base, garbageCount: 90, garbageSizeBytes: 11.8 * 1024 ** 3 }),
+    ).toMatch(/90 orphaned.*11\.8 GB/);
+    expect(storageFindingFor({ ...base, packCount: 142, packSizeBytes: 40 * 1024 ** 3 })).toMatch(
+      /142 packs.*40\.0 GB.*git gc.*no agent is pushing/,
+    );
   });
 });
