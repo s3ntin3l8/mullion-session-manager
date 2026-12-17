@@ -209,6 +209,7 @@ describe("a task's Capability: requirement (#3151)", () => {
         const detail = getTask(app, task.id).failureReason ?? "";
         expect(detail).toContain("No space left on device");
         expect(detail).toContain("could not fetch origin on host");
+        expect(detail).toContain("fetch-error-detail-linux");
       } finally {
         await app.close();
       }

@@ -3,7 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { resolveDefaultBaseRefWithFetch } from "../../src/services/git-refs.js";
+import {
+  resolveDefaultBaseRefWithFetch,
+  summarizeFetchFailure,
+} from "../../src/services/git-refs.js";
 import { gitEnv } from "../../src/services/git-env.js";
 
 function git(cwd: string, args: string[]): string {
@@ -81,14 +84,40 @@ describe("resolveDefaultBaseRefWithFetch's fetch of origin", () => {
     expect(result.fetchError!.length).toBeGreaterThan(0);
     expect(result.fetchError!.length).toBeLessThanOrEqual(200);
   });
+});
 
-  it("redacts URL userinfo in the reason", async () => {
+describe("summarizeFetchFailure", () => {
+  const outcome = (over: Partial<Parameters<typeof summarizeFetchFailure>[0]>) => ({
+    stderr: "",
+    code: 128,
+    timedOut: false,
+    spawnError: null,
+    ...over,
+  });
+
+  it("redacts URL userinfo from the last stderr line", () => {
     const secret = ["s3", "cret"].join("");
-    git(clone, ["remote", "set-url", "origin", `http://user:${secret}@127.0.0.1:1/x.git`]);
+    const text = summarizeFetchFailure(
+      outcome({
+        stderr: `warning: x\nfatal: unable to access 'http://user:${secret}@host/x.git/'\n`,
+      }),
+      30_000,
+    );
+    expect(text).toContain("unable to access");
+    expect(text).not.toContain(secret);
+    expect(text).toContain("[redacted]@host");
+  });
 
-    const result = await resolveDefaultBaseRefWithFetch(clone);
+  it("names the timeout when git was killed", () => {
+    expect(summarizeFetchFailure(outcome({ timedOut: true, code: null }), 30_000)).toBe(
+      "timed out after 30 s",
+    );
+  });
 
-    expect(result.fetched).toBe(false);
-    expect(result.fetchError).not.toContain(secret);
+  it("caps the length and falls back to the exit code on empty stderr", () => {
+    expect(summarizeFetchFailure(outcome({ stderr: "x".repeat(500) }), 30_000).length).toBe(200);
+    expect(summarizeFetchFailure(outcome({ code: 1 }), 30_000)).toBe(
+      "git fetch exited with code 1",
+    );
   });
 });

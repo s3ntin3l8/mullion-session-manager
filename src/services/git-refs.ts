@@ -262,7 +262,7 @@ function redactUserinfo(text: string): string {
 }
 
 /** The last non-empty stderr line, userinfo-redacted and length-capped. */
-function summarizeFetchFailure(
+export function summarizeFetchFailure(
   out: { stderr: string; code: number | null; timedOut: boolean; spawnError: Error | null },
   timeoutMs: number,
 ): string {

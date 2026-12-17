@@ -164,6 +164,11 @@ async function blockedHold(
   return null;
 }
 
+/** A host's display name for a card, its id when none is known. */
+function hostLabel(app: FastifyInstance, hostId: string): string {
+  return getHostRow(app, hostId)?.name || hostId;
+}
+
 /**
  * Task-claim queueing (rate-limit-storm fix) — the half of the old
  * `claimTask` that actually spawns a worker: reservation (now JUST the
@@ -197,11 +202,6 @@ async function blockedHold(
  * failing dispatch, so this doesn't retry the identical failure in a tight
  * loop — see that module's own doc comment.
  */
-/** A host's display name for a card, its id when none is known. */
-function hostLabel(app: FastifyInstance, hostId: string): string {
-  return getHostRow(app, hostId)?.name || hostId;
-}
-
 export async function dispatchClaimedTask(
   app: FastifyInstance,
   taskId: number,

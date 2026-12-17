@@ -25,6 +25,7 @@ import type {
 import type { DeleteBranchResult } from "./git-branch-delete.js";
 import type { PushResult, ComparedPush } from "./git-push.js";
 import { toGitStatusFailure, type GitStatusResult } from "./git-status.js";
+import { FETCH_ORIGIN_TIMEOUT_MS } from "./git-refs.js";
 import { GIT_CLONE_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS } from "./git-run.js";
 import { LOCKFILE_LIST_TIMEOUT_MS, type TrackedLockfileList } from "./tracked-lockfiles.js";
 
@@ -55,9 +56,11 @@ const GIT_CLONE_REQUEST_TIMEOUT_MS = GIT_CLONE_TIMEOUT_MS + 60_000;
 const GIT_FETCH_REQUEST_TIMEOUT_MS = GIT_FETCH_TIMEOUT_MS + 30_000;
 /** git-status.ts's GIT_TIMEOUT_MS is 5s (one `git status`). */
 const GIT_STATUS_FRESH_REQUEST_TIMEOUT_MS = 10_000;
-// A `fetch=1` diff-stats read runs `git fetch origin` on the agent first
-// (60 s there), so it needs more room than an ordinary read.
-const GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS = 90_000;
+// A `fetch=1` diff-stats read runs `fetchOriginForGate` on the agent first. Its
+// worst case: up to 4 default-branch lookups (10 s each), a 60 s fetch of the
+// default branch, the 60 s full-fetch fallback and the 10 s origin probe
+// (~170 s), plus the diff itself and kill grace.
+const GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS = 200_000;
 // Issue #1851 — the health check runs `git fsck --connectivity-only`; the
 // doctor's per-call budget is 30s, so 2x plus round-trip headroom.
 const GIT_HEALTH_REQUEST_TIMEOUT_MS = 75_000;
@@ -87,11 +90,12 @@ const GIT_REBASE_REQUEST_TIMEOUT_MS = 150_000;
  * push-failed/host-unreachable on a remote push that's still legitimately
  * running. */
 const GIT_PUSH_REQUEST_TIMEOUT_MS = 140_000;
-/** The route's worst case: two 30 s fetches (the default branch only, then the
- * full fallback), plus up to 8 sequential 10 s git calls around them (repo
- * probe, two default-branch lookups of up to 3 calls each, the origin probe,
- * and resolveCommitSha), plus the kill grace of each. */
-const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 180_000;
+/** The route's worst case: two fetches of FETCH_ORIGIN_TIMEOUT_MS (the default
+ * branch only, then the full fallback), plus up to 11 sequential 10 s git
+ * calls around them (repo probe, three default-branch lookups of up to 4
+ * calls each, the origin probe, resolveCommitSha and the head= ancestry
+ * check), plus the kill grace of each. */
+const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 2 * FETCH_ORIGIN_TIMEOUT_MS + 11 * 10_000 + 40_000;
 // Branch, tree and ancestry lookups can each take up to 10 seconds.
 const GIT_COMPARE_REQUEST_TIMEOUT_MS = 65_000;
 
