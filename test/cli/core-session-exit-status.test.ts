@@ -12,14 +12,14 @@ describe("session --exit-status (issue #3989)", () => {
     expect(await code(["session", "wait", "7"], { status: "failed", timedOut: true })).toBe(0);
   });
 
-  it("maps session wait outcomes", async () => {
+  it("maps session wait outcomes from severity, not status", async () => {
     const flag = ["session", "wait", "7", "--exit-status"];
-    expect(await code(flag, { status: "done", severity: "idle" })).toBe(0);
-    expect(await code(flag, { status: "failed", severity: "error" })).toBe(3);
-    expect(await code(flag, { status: "running", severity: "blocked" })).toBe(4);
-    expect(await code(flag, { status: "running", severity: "waiting" })).toBe(4);
-    expect(await code(flag, { status: "running", timedOut: true })).toBe(5);
-    expect(await code(flag, { status: "gone", severity: "error" })).toBe(6);
+    expect(await code(flag, { status: "finished", severity: "done" })).toBe(0);
+    expect(await code(flag, { status: "api_error", severity: "failed" })).toBe(3);
+    expect(await code(flag, { status: "awaiting_permission", severity: "blocked" })).toBe(4);
+    expect(await code(flag, { status: "needs_input", severity: "waiting" })).toBe(4);
+    expect(await code(flag, { status: "working", severity: "busy", timedOut: true })).toBe(5);
+    expect(await code(flag, { status: "exited", severity: "gone" })).toBe(6);
   });
 
   it("maps session wait-output outcomes", async () => {
@@ -31,11 +31,24 @@ describe("session --exit-status (issue #3989)", () => {
 
   it("maps the nested wait on session prompt --wait", async () => {
     const flag = ["session", "prompt", "7", "go", "--wait", "--exit-status"];
-    expect(await code(flag, { delivered: true, wait: { status: "done" } })).toBe(0);
-    expect(await code(flag, { delivered: true, wait: { status: "failed" } })).toBe(3);
-    expect(await code(flag, { delivered: true, wait: { severity: "waiting" } })).toBe(4);
-    expect(await code(flag, { delivered: true, wait: { timedOut: true } })).toBe(5);
-    expect(await code(flag, { delivered: true, wait: { status: "gone" } })).toBe(6);
+    expect(
+      await code(flag, { delivered: true, wait: { status: "finished", severity: "done" } }),
+    ).toBe(0);
+    expect(
+      await code(flag, { delivered: true, wait: { status: "api_error", severity: "failed" } }),
+    ).toBe(3);
+    expect(
+      await code(flag, { delivered: true, wait: { status: "needs_input", severity: "waiting" } }),
+    ).toBe(4);
+    expect(await code(flag, { delivered: true, wait: { status: "working", timedOut: true } })).toBe(
+      5,
+    );
+    expect(
+      await code(flag, { delivered: true, wait: { status: "exited", severity: "gone" } }),
+    ).toBe(6);
+    expect(
+      await code(flag, { delivered: true, wait: { error: "timed out internally", status: 500 } }),
+    ).toBe(1);
   });
 
   it("rejects --exit-status on prompt without --wait", async () => {

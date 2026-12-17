@@ -113,9 +113,16 @@ function exitStatusOf(result, { output = false } = {}) {
     if (result?.gone === true) return 6;
     return 0;
   }
-  if (result?.status === "gone") return 6;
+  // A delivered prompt whose nested wait failed: `{error, status}` with a
+  // numeric status and no severity (docs/socket-api.md). That is a failed
+  // request, exit 1, not a successful wait.
+  if (result?.error) return 1;
+  // `sessions.wait` reports SessionStatus in `status` (`exited`, `api_error`,
+  // `finished`, ...) and SessionSeverity in `severity`. gone/failed/blocked/
+  // waiting are severities, not statuses.
+  if (result?.severity === "gone") return 6;
+  if (result?.severity === "failed") return 3;
   if (result?.severity === "blocked" || result?.severity === "waiting") return 4;
-  if (result?.status === "failed") return 3;
   return 0;
 }
 
