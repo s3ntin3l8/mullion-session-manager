@@ -460,6 +460,14 @@ describe("git-doctor's timeout", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(fsck.killSpy.mock.calls).toEqual([["SIGTERM"]]);
     fsck.emit("close", null);
+    await vi.advanceTimersByTimeAsync(0);
+    // The storage numbers come after fsck: answer count-objects.
+    expect(calls[2].argv).toContain("count-objects");
+    calls[2].child.stdout.emit(
+      "data",
+      Buffer.from("packs: 0\nsize-pack: 0\ngarbage: 0\nsize-garbage: 0\n"),
+    );
+    calls[2].child.emit("close", 0);
     const health = await result;
     expect(health).toMatchObject({
       gitDir: path.join(dir, ".git"),

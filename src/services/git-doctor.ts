@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { openFiles } from "./git-fetch-orphans.js";
 import { runGit as runGitContract, type GitResult } from "./git-run.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "../shared/types.js";
 
@@ -397,8 +398,9 @@ export function storageFindingFor(s: ObjectStorage): string | null {
   const parts: string[] = [];
   if (s.garbageSizeBytes > GARBAGE_FINDING_BYTES) {
     parts.push(
-      `${s.garbageCount} orphaned temporary file(s) in objects/pack take ${formatBytes(s.garbageSizeBytes)}` +
-        " (left by fetches that were killed); `make git-doctor APPLY=1` removes the ones older than 24 hours",
+      `${s.garbageCount} unreferenced file(s) in objects/pack take ${formatBytes(s.garbageSizeBytes)}` +
+        " (mostly temporary files left by killed fetches); `make git-doctor APPLY=1` removes only" +
+        " the tmp_pack_* files that are older than 24 hours and not open in any process",
     );
   }
   if (s.packCount > PACK_FINDING_COUNT && s.packSizeBytes > PACK_FINDING_BYTES) {
@@ -412,13 +414,14 @@ export function storageFindingFor(s: ObjectStorage): string | null {
 
 /**
  * Removes `tmp_pack_*` files in `<git dir>/objects/pack` that were not
- * modified in the last 24 hours (a younger one may be a running fetch's).
- * Regular files only; symlinks are never followed. Returns what was freed.
+ * modified in the last 24 hours, are not open in any process (a stalled or
+ * suspended fetch may still hold one) and belong to this user. Regular files
+ * only; symlinks are never followed. Returns what was freed.
  */
-export function removeStaleTmpPacks(
+export async function removeStaleTmpPacks(
   common: string,
   now = Date.now(),
-): { removed: number; freedBytes: number } {
+): Promise<{ removed: number; freedBytes: number }> {
   const dir = path.join(common, "objects", "pack");
   let removed = 0;
   let freedBytes = 0;
@@ -428,15 +431,32 @@ export function removeStaleTmpPacks(
   } catch {
     return { removed, freedBytes };
   }
+  const uid = process.getuid?.();
+  const candidates: { abs: string; size: number }[] = [];
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.startsWith("tmp_pack_")) continue;
     const abs = path.join(dir, entry.name);
     try {
       const st = fs.lstatSync(abs);
       if (!st.isFile() || now - st.mtimeMs < TMP_PACK_MIN_AGE_MS) continue;
-      fs.unlinkSync(abs);
+      if (uid !== undefined && st.uid !== uid) continue;
+      candidates.push({ abs, size: st.size });
+    } catch {
+      // gone already: skip it
+    }
+  }
+  if (candidates.length === 0) return { removed, freedBytes };
+  // Fails closed: when nothing can say what is open, everything counts as held.
+  const held = await openFiles(
+    candidates.map((c) => c.abs),
+    process.env,
+  );
+  for (const c of candidates) {
+    if (held.has(c.abs)) continue;
+    try {
+      fs.unlinkSync(c.abs);
       removed += 1;
-      freedBytes += st.size;
+      freedBytes += c.size;
     } catch {
       // gone already, or not ours to remove: skip it
     }
@@ -750,9 +770,9 @@ export async function runGitDoctor(
     if (finding) log(finding);
   }
   if (opts.apply) {
-    const freed = removeStaleTmpPacks(common);
+    const freed = await removeStaleTmpPacks(common);
     log(
-      `git-doctor: removed ${freed.removed} stale tmp_pack_* file(s) older than 24 hours,` +
+      `git-doctor: removed ${freed.removed} stale tmp_pack_* file(s) older than 24 hours and not open,` +
         ` freed ${freed.freedBytes} bytes (${formatBytes(freed.freedBytes)}). No git gc or prune was run.`,
     );
   }

@@ -339,13 +339,13 @@ it (how many zero-byte objects, how many `git fsck` errors).
 Mullion turns git's automatic gc off, so a clone that is fetched often can
 grow without bound. The health check (and `make git-doctor`) therefore also
 reports, from `git count-objects -v`, the pack count and size and the garbage
-(`tmp_pack_*` files left by killed fetches) count and size. When garbage exceeds
+(mostly `tmp_pack_*` files left by killed fetches) count and size. When garbage exceeds
 1 GB, or packs exceed both 50 in number and 5 GB, it adds a finding saying how
 much space is involved. That finding is not damage: the clone stays "healthy".
 Superseded packs are reclaimed by hand: run `git gc` when no agent is pushing.
 `make git-doctor APPLY=1` also removes `tmp_pack_*` files in `objects/pack` not
-modified in the last 24 hours (a younger one may belong to a running fetch) and
-reports the bytes freed. It never runs `git gc` or `git prune`.
+modified in the last 24 hours, not open in any process and owned by the same
+user (other garbage, such as `tmp_idx_*`, is left alone) and reports the bytes freed. It never runs `git gc` or `git prune`.
 
 ### Repairing it from the panel
 

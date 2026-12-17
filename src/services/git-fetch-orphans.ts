@@ -96,7 +96,7 @@ export function groupAlive(pid: number): boolean {
 }
 
 /** Absolute paths among `files` that some process has open. */
-async function openFiles(files: string[], env: NodeJS.ProcessEnv): Promise<Set<string>> {
+export async function openFiles(files: string[], env: NodeJS.ProcessEnv): Promise<Set<string>> {
   const held = new Set<string>();
   const want = new Set(files);
   try {

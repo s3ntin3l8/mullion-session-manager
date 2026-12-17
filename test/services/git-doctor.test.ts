@@ -730,13 +730,25 @@ describe("pack and temp-file growth", () => {
     expect(run.status).toBe(0);
   });
 
+  it("keeps an old tmp_pack that a process still has open", async () => {
+    const held = tmpPack("tmp_pack_held", 4096, 48);
+    const fd = fs.openSync(held, "r");
+    try {
+      const run = await doctor({ apply: true });
+      expect(fs.existsSync(held)).toBe(true);
+      expect(run.stdout).toMatch(/removed 0 stale tmp_pack_\* file\(s\)/);
+    } finally {
+      fs.closeSync(fd);
+    }
+  });
+
   it("words the finding only above the thresholds", () => {
     const base = { packCount: 3, packSizeBytes: 1e6, garbageCount: 0, garbageSizeBytes: 0 };
     expect(storageFindingFor(base)).toBeNull();
     expect(storageFindingFor({ ...base, packCount: 142, packSizeBytes: 4e9 })).toBeNull();
     expect(
       storageFindingFor({ ...base, garbageCount: 90, garbageSizeBytes: 11.8 * 1024 ** 3 }),
-    ).toMatch(/90 orphaned.*11\.8 GB/);
+    ).toMatch(/90 unreferenced.*11\.8 GB/);
     expect(storageFindingFor({ ...base, packCount: 142, packSizeBytes: 40 * 1024 ** 3 })).toMatch(
       /142 packs.*40\.0 GB.*git gc.*no agent is pushing/,
     );
