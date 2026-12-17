@@ -161,7 +161,7 @@ split across two cells.
 | `sessions.wait_for_output`  | full, session§  | — (server-side wait over the child's PTY output)                                                          | `session wait-output`                                                         | `wait_for_output`                                     |
 | `sessions.prompt`           | full, session§  | — (types into the child's PTY)                                                                            | `session prompt`                                                              | `prompt_session`                                      |
 | `sessions.message`          | session         | — (queued, then typed into the target)                                                                    | `session message`                                                             | `message_session`                                     |
-| `sessions.message_status`   | session         | — (the primary's in-memory queue)                                                                         | `session message-status`                                                      | `get_message_status`                                  |
+| `sessions.message_status`   | session         | — (the primary's durable queue)                                                                           | `session message-status`                                                      | `get_message_status`                                  |
 | `sessions.kill`             | full, session‡  | `DELETE /api/sessions/:id`                                                                                | `session kill` (alias `kill`); `dock stop <sessionId>`                        | `stop_dock_session` (sessionId), `kill_child_session` |
 | `sessions.rename`           | full, session   | `PATCH /api/sessions/:id`                                                                                 | `session rename`                                                              | —                                                     |
 | `sessions.scrollback`       | full, session   | `GET /api/sessions/:id/scrollback[?mode=rendered]`                                                        | `session logs [--text]` (alias `logs`)                                        | `get_scrollback`                                      |
@@ -740,9 +740,14 @@ Reply: `202 { messageId, status: "queued", targetSessionId, createdAt, expiresAt
 `wait: true` the reply is held (counting against the per-connection wait limit) until it is `200`
 with `status` `delivered`, `refused` (with `reason`) or `expired`. **`sessions.message_status`**
 `{ messageId }` returns the same object later; only the sender can read it, and an unknown id,
-someone else's, and a message the primary has forgotten are all `404`. The queue lives in the
-primary's memory: a restart loses queued messages and statuses, and finished ones are forgotten an
-hour later. Each message is audited: a `sessions.message` log line, and `message_sent` /
+someone else's, and a message the primary has forgotten are all `404`. The queue is **durable**
+(the `session_messages` table): a queued message survives a primary restart or redeploy and is
+delivered afterwards, still subject to its `expiresAt` and the same delivery-time checks. A message
+that was already being typed when the primary died (`delivering`) is **refused** with a reason after
+the restart and never typed a second time. Finished messages are forgotten an hour later (at most
+500 are kept). The queue also carries `human` and `system` messages, a `notBefore` time, `cancelled`
+status and per-source caps (8 waiting per target per source; 7 days maximum TTL for them, 60 minutes
+for agents); the only producer today is `sessions.message`, so those are not reachable from a socket. Each message is audited: a `sessions.message` log line, and `message_sent` /
 `message_received` events on the two sessions' event history (for sessions this primary hosts).
 Works the same from a session on an agent host, through the control relay, and to a target on one.
 

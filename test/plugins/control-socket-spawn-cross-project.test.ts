@@ -30,7 +30,7 @@ vi.mock("node:child_process", async (importOriginal) =>
 );
 
 const { buildApp } = await import("../../src/app.js");
-const { sessions } = await import("../../src/db/schema.js");
+const { sessions, sessionMessages } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 describe("session lifecycle ops: cross-project spawn (#2110)", () => {
@@ -232,6 +232,40 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
       // Back to the default and it spawns again.
       await patchProject(target, { acceptsChildrenFrom: "any" });
       expect((await spawn(hookToken, { project: target })).status).toBe(201);
+    });
+
+    it("persists a queued message in session_messages, readable through message_status (#3969)", async () => {
+      app = await buildApp();
+      await app.ready();
+      const { sender, target, targetProject } = await messagePair();
+      await patchProject(targetProject, { acceptsMessagesFrom: "any" });
+      const accepted = await message(sender.hookToken, {
+        sessionId: target.sessionId,
+        text: "durable note",
+      });
+      expect(accepted.status).toBe(202);
+      const { messageId } = accepted.result as { messageId: string };
+      // The message is a row, so a new queue on the same database (a restart) sees it.
+      const rows = app!.db
+        .select()
+        .from(sessionMessages)
+        .where(eq(sessionMessages.id, messageId))
+        .all();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        source: "agent",
+        fromSessionId: sender.sessionId,
+        targetSessionId: target.sessionId,
+        text: "durable note",
+      });
+      const socket = await sessionScopeSocket(app!, sender.hookToken);
+      socket.write(
+        `${JSON.stringify({ id: 1, op: "sessions.message_status", body: { messageId } })}\n`,
+      );
+      const status = await waitForReply(socket);
+      socket.destroy();
+      expect(status.ok).toBe(true);
+      expect(status.result).toMatchObject({ messageId, targetSessionId: target.sessionId });
     });
 
     it("a 'listed' target accepts only the projects on its list (#2124)", async () => {
