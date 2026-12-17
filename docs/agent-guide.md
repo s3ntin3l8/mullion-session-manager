@@ -118,7 +118,7 @@ MCP tools. It is **never** enough for **full-scope** ops:
 | `session list`                                                                                           | full or session; other projects only for a coordinator the target accepts |
 | `session create`                                                                                         | **full only**                                                             |
 | `session spawn-child` / `spawn_child_session`                                                            | full or session                                                           |
-| `show-html` / `show_html`                                                                                | session only; your own session; static HTML, max 512 KiB                  |
+| `show-html` / `show_html`                                                                                | full or session; your own session; static HTML, max 512 KiB               |
 | `models.list` / `mullion models` / `list_spawn_models`                                                   | full or session; the primary host's CLIs                                  |
 | `project actions`                                                                                        | full or session                                                           |
 | `project targets` / `list_spawn_targets`                                                                 | full or session; coordinators only                                        |
@@ -599,7 +599,7 @@ static HTML file and run `mullion show-html chart.html --title "Login attempts"`
 (MCP: `show_html {title, html}`). The dashboard shows a chip, "from this session",
 that opens the item in a pane when clicked; it never takes focus. The page is
 rendered in a sandbox: **static HTML, CSS and inline SVG only**. No `<script>`, event
-handlers, forms, links that navigate, or external images, fonts and stylesheets
+handlers, forms, or external images, fonts and stylesheets
 (inline them as `data:` URIs). Max 512 KiB; the latest 10 items per session are
 kept, and they go away with the session. It only ever writes your own session's items.
 

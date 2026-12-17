@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runCommand } from "../../src/cli/core.mjs";
+import { MullionSocketError } from "../../src/cli/client.mjs";
 import { fakeClient, fakeIo } from "../helpers/cli-core-fakes.js";
 
 let dir: string;
@@ -23,6 +24,28 @@ describe("mullion show-html", () => {
       html: "<svg/>",
     });
     expect(Buffer.concat(io.written).toString()).toContain('"Chart" (item 2)');
+  });
+
+  it("retries with MULLION_SESSION_ID when a full-scope connection has no pinned session", async () => {
+    const file = path.join(dir, "chart.html");
+    fs.writeFileSync(file, "<svg/>");
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(new MullionSocketError(400, "'sessionId' is required"))
+      .mockResolvedValueOnce({ id: 2, title: "Chart" });
+    const io = fakeIo();
+    io.env = { MULLION_SESSION_ID: "42" };
+    expect(
+      await runCommand(["show-html", file, "--title", "Chart"], {
+        client: fakeClient({ request }),
+        io,
+      }),
+    ).toBe(0);
+    expect(request).toHaveBeenLastCalledWith("sessions.show_html", {
+      title: "Chart",
+      html: "<svg/>",
+      sessionId: "42",
+    });
   });
 
   it("refuses a missing title, a missing file and an oversize file before any request", async () => {

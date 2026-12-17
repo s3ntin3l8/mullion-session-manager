@@ -5,13 +5,13 @@
 // the connection's pinned session, there is no --session override.
 
 import fs from "node:fs";
-import { CliUsageError } from "./core-common.mjs";
+import { CliUsageError, requestOwnSessionFallback } from "./core-common.mjs";
 import { extractFlags } from "./core-flags.mjs";
 
 /** Mirrors HTML_ITEM_MAX_BYTES in src/services/session-html-items.ts. */
 export const SHOW_HTML_MAX_BYTES = 512 * 1024;
 
-export async function runShowHtml(client, args) {
+export async function runShowHtml(client, args, _opts, io = { env: process.env }) {
   const { flags, rest } = extractFlags(args, { title: "string" });
   if (rest.length !== 1) throw new CliUsageError("usage: mullion show-html <file> --title <title>");
   if (flags.title === undefined || flags.title.trim() === "") {
@@ -26,6 +26,14 @@ export async function runShowHtml(client, args) {
   if (Buffer.byteLength(html, "utf8") > SHOW_HTML_MAX_BYTES) {
     throw new CliUsageError(`${rest[0]} is larger than 512 KiB`);
   }
-  const result = await client.request("sessions.show_html", { title: flags.title, html });
+  const body = { title: flags.title, html };
+  const result = await requestOwnSessionFallback(
+    client,
+    "sessions.show_html",
+    body,
+    io,
+    "'sessionId' is required",
+    (sessionId) => ({ ...body, sessionId }),
+  );
   return { text: `shown in the dashboard: "${result.title}" (item ${result.id})` };
 }

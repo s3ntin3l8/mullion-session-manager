@@ -34,14 +34,24 @@ async function call(conn: Record<string, unknown>, body: Record<string, unknown>
 }
 
 describe("sessions.show_html", () => {
-  it("is session scope only", () => {
-    expect(htmlOps["sessions.show_html"].scopes).toEqual(["session"]);
+  it("is reachable at full scope too (auth-disabled primary)", () => {
+    expect(htmlOps["sessions.show_html"].scopes).toEqual(["full", "session"]);
   });
 
   it("writes the caller's own session", async () => {
     const reply = await call({ scope: "session", sessionId: "7" }, { title: "T", html: "<b/>" });
     expect(reply).toMatchObject({ ok: true, result: { sessionId: 7, id: 1, title: "T" } });
     expect(fs.existsSync(path.join(dir, "7.show-html", "1.html"))).toBe(true);
+  });
+
+  it("at full scope writes the named session, and needs one", async () => {
+    const named = await call(
+      { scope: "full", sessionId: null },
+      { sessionId: "7", title: "T", html: "<b/>" },
+    );
+    expect(named).toMatchObject({ ok: true, result: { sessionId: 7 } });
+    const unnamed = await call({ scope: "full", sessionId: null }, { title: "T", html: "<b/>" });
+    expect(unnamed).toMatchObject({ ok: false, status: 400 });
   });
 
   it("refuses to write another session", async () => {

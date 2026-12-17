@@ -51,7 +51,7 @@ export function HtmlItemPane({ params }: { params: HtmlItemPaneParams }) {
     <iframe
       title={loaded.item.title}
       sandbox=""
-      srcDoc={loaded.item.html}
+      srcDoc={SEAL + loaded.item.html}
       referrerPolicy="no-referrer"
       style={{
         display: "block",
@@ -64,3 +64,11 @@ export function HtmlItemPane({ params }: { params: HtmlItemPaneParams }) {
     />
   );
 }
+
+// The srcdoc frame inherits the dashboard's CSP, which lets stylesheets and
+// fonts load from any https origin. This meta policy (first in the document, so
+// it covers everything after it) seals the frame to inline styles and data:
+// images/fonts. The doctype keeps the prepended meta from forcing quirks mode.
+const SEAL =
+  '<!doctype html><meta http-equiv="Content-Security-Policy" ' +
+  "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:\">";

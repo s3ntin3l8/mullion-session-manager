@@ -117,7 +117,7 @@ the revision every one of those five CLIs can speak.
 `show_html {title, html}` is an ordinary `tools/call` whose `html` argument can be
 up to 512 KiB (checked in bytes of UTF-8, in the tool, the CLI and the op). It needs
 neither elicitation nor a task: the call returns once the primary has stored the item
-(`sessions.show_html` on the control socket, session scope only, always the calling
+(`sessions.show_html` on the control socket, full or session scope, always the calling
 session). The text is stored, never interpreted or served as a document; the dashboard
 renders it in an `<iframe sandbox="" srcDoc>`, so the tool description tells the agent
 to send static HTML, CSS and inline SVG only. The control socket's 2 MiB line cap

@@ -1,8 +1,10 @@
 /**
  * `sessions.show_html` — an agent puts a static chart or mockup in a dashboard
- * pane. Session scope ONLY, and always the caller's own session: the target is
- * resolved by `resolveTargetSessionId`, so a body `sessionId` naming another
- * session is a 403, and the write goes to the session the connection is pinned
+ * pane, always for the caller's own session: the target is resolved by
+ * `resolveTargetSessionId`. At session scope a body `sessionId` naming another
+ * session is a 403; full scope (an auth-disabled primary gives every local
+ * connection full scope) must name the session, which the clients fill in from
+ * `MULLION_SESSION_ID`, and the write goes to the session the connection is pinned
  * to (a relayed remote-host session is pinned to its primary-side id).
  *
  * The HTML is stored, never interpreted: see services/session-html-items.ts
@@ -18,7 +20,7 @@ import { addHtmlItem, HtmlItemError } from "../services/session-html-items.js";
 
 export const htmlOps: Record<string, OpSpec> = {
   "sessions.show_html": {
-    scopes: ["session"],
+    scopes: ["full", "session"],
     handler: async ({ app, conn, body, reply }) => {
       const target = resolveTargetSessionId(conn, body);
       if (!target.ok) {

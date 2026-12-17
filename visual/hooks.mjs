@@ -147,6 +147,15 @@ export async function beforeScene({ context, page, scene, cfg }) {
     );
   }
   const demoUrl = cfg.demo.url;
+  // The demo seeds one `show_html` item for the "html-pane" scene. Its chip is
+  // fixed on every page, so the other scenes are told there is nothing new.
+  if (scene.name !== "html-pane") {
+    await context.route(
+      (url) => url.pathname === "/api/html-items",
+      (route) =>
+        route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.fallback(),
+    );
+  }
   // The layout a scene saves (an open pane, say) is stored server-side in its
   // workspace, so a scene reusing another's workspace would start from that
   // instead of a fresh one. A serial scene renders alone (visual-kit "workers"),

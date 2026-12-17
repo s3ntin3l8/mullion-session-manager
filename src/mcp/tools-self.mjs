@@ -90,9 +90,10 @@ const showHtml = {
   description:
     "Show a chart, diagram or UI mockup to the human in a pane of the Mullion dashboard, " +
     "instead of describing it in text. STATIC HTML, CSS and inline SVG ONLY: the page is " +
-    "rendered in a sandbox with no scripts, no network, no forms and no navigation, so a " +
-    "<script>, an event handler, a form or a link does nothing, and external images, fonts " +
-    "and stylesheets do not load (inline everything). Max 512 KiB. Only the calling " +
+    "rendered in a sandbox with no scripts, no forms and a locked-down content policy, so a " +
+    "<script>, an event handler or a form does nothing, external images, fonts and " +
+    "stylesheets do not load (inline everything; data: URIs are fine), and links are not " +
+    "meant to be used. Max 512 KiB. Only the calling " +
     "session's own dashboard entry is written; the latest 10 items per session are kept. " +
     "Each call adds a new item and the dashboard shows a badge; it does not take focus.",
   inputSchema: {

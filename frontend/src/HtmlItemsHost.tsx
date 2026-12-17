@@ -5,6 +5,7 @@ import type { HtmlItemsSummary } from "./api/htmlItems.js";
 import { openHtmlItemPanel } from "./htmlItemPanels.js";
 import { foldSummary, loadSeen, saveSeen, type UnseenItems } from "./htmlItemsSeen.js";
 import type { LayoutContext } from "./lib/layoutTier.js";
+import { sessionDisplayTitle, selectSessionTitleContexts } from "./lib/sessionDisplay.js";
 import { useDashboardStore } from "./store/index.js";
 
 const POLL_MS = 5000;
@@ -22,6 +23,7 @@ export function HtmlItemsHost({
   const [seen] = useState(loadSeen);
   const [unseen, setUnseen] = useState<UnseenItems>(new Map());
   const sessions = useDashboardStore((s) => s.sessions);
+  const titleContexts = useDashboardStore(selectSessionTitleContexts);
 
   useEffect(() => {
     let stopped = false;
@@ -76,7 +78,9 @@ export function HtmlItemsHost({
     >
       {[...unseen.values()].map((row) => {
         const session = sessions.find((s) => s.id === row.sessionId);
-        const label = session?.name || `Session ${row.sessionId}`;
+        const label = session
+          ? sessionDisplayTitle(session, titleContexts.get(session.id))
+          : `Session ${row.sessionId}`;
         return (
           <div key={row.sessionId} className="html-item-chip" style={chipStyle}>
             <button

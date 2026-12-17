@@ -27,7 +27,11 @@ describe("HtmlItemPane", () => {
     const frame = await screen.findByTitle("Chart");
     // An empty sandbox attribute: no scripts, no same origin, no forms, no navigation.
     expect(frame.getAttribute("sandbox")).toBe("");
-    expect(frame.getAttribute("srcdoc")).toBe("<script>alert(1)</script><svg/>");
+    const srcdoc = frame.getAttribute("srcdoc") ?? "";
+    expect(srcdoc.endsWith("<script>alert(1)</script><svg/>")).toBe(true);
+    // The frame is sealed to inline styles and data: media.
+    expect(srcdoc).toContain("Content-Security-Policy");
+    expect(srcdoc).toContain("default-src 'none'");
     expect(frame.getAttribute("src")).toBeNull();
     expect(String(fetchMock.mock.calls[0][0])).toBe("/api/sessions/7/html-items/3");
   });
