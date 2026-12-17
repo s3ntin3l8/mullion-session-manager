@@ -62,12 +62,18 @@ const SESSION_SPAWN_CHILD_SPEC = {
 };
 const SESSION_KILL_SPEC = { cascade: "string" };
 const SESSION_CHILDREN_SPEC = { status: "string" };
-const SESSION_WAIT_SPEC = { until: "string", timeout: "string", "after-seq": "string" };
+const SESSION_WAIT_SPEC = {
+  until: "string",
+  timeout: "string",
+  "after-seq": "string",
+  "exit-status": "boolean",
+};
 const SESSION_WAIT_OUTPUT_SPEC = {
   regex: "boolean",
   timeout: "string",
   "after-offset": "string",
   "after-seq": "string",
+  "exit-status": "boolean",
 };
 // Issue #2270 — `session message <id> <text...> [--wait] [--ttl <seconds>]`.
 const SESSION_MESSAGE_SPEC = { wait: "boolean", ttl: "number" };
@@ -77,6 +83,7 @@ const SESSION_PROMPT_SPEC = {
   "no-submit": "boolean",
   until: "string",
   timeout: "string",
+  "exit-status": "boolean",
 };
 
 /** Renders a `sessions.transcript` page for the terminal: one block per entry,
@@ -94,6 +101,37 @@ function formatTranscript(id, result) {
   );
   return blocks.join("\n\n");
 }
+
+/**
+ * Opt-in process status for `session wait`, `session wait-output` and
+ * `session prompt --wait` (issue #3989). Without `--exit-status` the process
+ * still exits 0. `prompt`'s wait fields live on `result.wait`.
+ */
+function exitStatusOf(result, { output = false } = {}) {
+  if (result?.timedOut === true) return 5;
+  if (output) {
+    if (result?.gone === true) return 6;
+    return 0;
+  }
+  // A delivered prompt whose nested wait failed: `{error, status}` with a
+  // numeric status and no severity (docs/socket-api.md). That is a failed
+  // request, exit 1, not a successful wait.
+  if (result?.error) return 1;
+  // `sessions.wait` reports SessionStatus in `status` (`exited`, `api_error`,
+  // `finished`, ...) and SessionSeverity in `severity`. gone/failed/blocked/
+  // waiting are severities, not statuses.
+  if (result?.severity === "gone") return 6;
+  if (result?.severity === "failed") return 3;
+  if (result?.severity === "blocked" || result?.severity === "waiting") return 4;
+  return 0;
+}
+
+function finishWait(result, flags, { output = false, nested = false } = {}) {
+  if (flags["exit-status"] !== true) return { json: result };
+  const subject = nested ? (result?.wait ?? {}) : result;
+  return { json: result, exitCode: exitStatusOf(subject, { output }) };
+}
+
 const sessionCommands = {
   async list(client, args) {
     const { flags } = extractFlags(args, SESSION_LIST_SPEC);
@@ -164,7 +202,7 @@ const sessionCommands = {
     const result = await client.request("sessions.wait", body, {
       timeoutMs: (body.timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS) + WAIT_SOCKET_SLACK_MS,
     });
-    return { json: result };
+    return finishWait(result, flags);
   },
   // Server-side wait for a child to print some text. `<text>` is the remaining
   // positionals joined by spaces (a literal substring unless --regex). With
@@ -197,7 +235,7 @@ const sessionCommands = {
     const result = await client.request("sessions.wait_for_output", body, {
       timeoutMs: (body.timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS) + WAIT_SOCKET_SLACK_MS,
     });
-    return { json: result };
+    return finishWait(result, flags, { output: true });
   },
   // Types a prompt into a running CHILD agent (Claude Code, Codex, opencode)
   // and, with --wait, blocks until its turn ends. `<text>` is the remaining
@@ -220,6 +258,9 @@ const sessionCommands = {
     if (!waiting && (flags.until !== undefined || flags.timeout !== undefined)) {
       throw new CliUsageError("--until/--timeout only apply together with --wait");
     }
+    if (!waiting && flags["exit-status"] === true) {
+      throw new CliUsageError("--exit-status only applies together with --wait");
+    }
     if (waiting && flags["no-submit"] === true) {
       throw new CliUsageError("--wait cannot be combined with --no-submit");
     }
@@ -233,7 +274,7 @@ const sessionCommands = {
       body,
       socketTimeoutMs !== undefined ? { timeoutMs: socketTimeoutMs } : undefined,
     );
-    return { json: result };
+    return finishWait(result, flags, { nested: true });
   },
   // Issue #2270 — hand a note to a RUNNING top-level session in another project. The
   // text is queued and typed into the target once it is idle (framed with its source),

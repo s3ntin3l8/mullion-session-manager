@@ -140,7 +140,7 @@ export const COMMANDS = {
 export const USAGE = `Usage: mullion <command> [args] [flags]
 
 Commands:
-  session list|get|children|wait|prompt|message|message-status|create|spawn-child|kill|rename|logs|transcript|exec
+  session list|get|children|wait|prompt|message|message-status|create|spawn-child|kill|rename|logs|transcript|exec (--exit-status on wait / wait-output / prompt --wait)
   session logs <id> [--text]   terminal output only: for a full-screen agent CLI (Claude Code,
                                Codex) it keeps no history, so use "session transcript <id>"
                                to read what the agent did or said
@@ -230,7 +230,7 @@ export async function runCommand(argv, { client, io }) {
       const text = outcome?.text ?? JSON.stringify(outcome?.json ?? outcome, null, 2);
       if (!globalOpts.quiet) io.stdout.write(`${text}\n`);
     }
-    return 0;
+    return typeof outcome?.exitCode === "number" ? outcome.exitCode : 0;
   } catch (err) {
     if (err instanceof CliUsageError) {
       io.stderr.write(`${err.message}\n`);
