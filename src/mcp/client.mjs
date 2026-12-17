@@ -643,6 +643,12 @@ export class MullionClient {
     }
   }
 
+  /** Shows static HTML in a dashboard pane for the calling session
+   * (`sessions.show_html`; session scope only, always the caller's own session). */
+  showHtml(title, html) {
+    return this.controlRequest("sessions.show_html", { title, html });
+  }
+
   /** Issue #3977 — models the primary host's CLIs can spawn a child with. */
   async listSpawnModels(agent) {
     const body = {};

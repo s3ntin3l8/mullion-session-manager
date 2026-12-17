@@ -29,7 +29,7 @@ import { FILE_TOOLS } from "./file-tools.mjs";
 import { listTasks, getTask, retryTask, startTask, closeTask, archiveTask } from "./task-tools.mjs";
 import { useDevice } from "./device-use.mjs";
 import { useBrowser, browserAction } from "./browser-tools.mjs";
-import { promoteToWorktree, reportStatus } from "./tools-self.mjs";
+import { SELF_TOOLS } from "./tools-self.mjs";
 import {
   listSessions,
   spawnChildSession,
@@ -146,8 +146,7 @@ const {
 } = createDockTools({ normalizeWaitArgs, waitDefaultNote, waitTimeoutProp: WAIT_TIMEOUT_PROP });
 
 export const TOOLS = [
-  promoteToWorktree,
-  reportStatus,
+  ...SELF_TOOLS,
   useBrowser,
   browserAction,
   listDevices,

@@ -83,4 +83,45 @@ const reportStatus = {
   },
 };
 
-export { promoteToWorktree, reportStatus };
+const SHOW_HTML_MAX_BYTES = 512 * 1024;
+
+const showHtml = {
+  name: "show_html",
+  description:
+    "Show a chart, diagram or UI mockup to the human in a pane of the Mullion dashboard, " +
+    "instead of describing it in text. STATIC HTML, CSS and inline SVG ONLY: the page is " +
+    "rendered in a sandbox with no scripts, no network, no forms and no navigation, so a " +
+    "<script>, an event handler, a form or a link does nothing, and external images, fonts " +
+    "and stylesheets do not load (inline everything). Max 512 KiB. Only the calling " +
+    "session's own dashboard entry is written; the latest 10 items per session are kept. " +
+    "Each call adds a new item and the dashboard shows a badge; it does not take focus.",
+  inputSchema: {
+    type: "object",
+    required: ["title", "html"],
+    properties: {
+      title: { type: "string", description: "Short label shown on the pane tab (max 120 chars)." },
+      html: {
+        type: "string",
+        description:
+          "A complete static HTML document or fragment: HTML, CSS (a <style> element is fine) " +
+          "and inline SVG. No scripts or external resources. Max 512 KiB.",
+      },
+    },
+  },
+  async handler(args, client) {
+    const title = typeof args?.title === "string" ? args.title : "";
+    const html = typeof args?.html === "string" ? args.html : "";
+    if (title.trim() === "") throw new Error("title must be a non-empty string");
+    if (html === "") throw new Error("html must be a non-empty string");
+    if (Buffer.byteLength(html, "utf8") > SHOW_HTML_MAX_BYTES) {
+      throw new Error("html is larger than 512 KiB");
+    }
+    const item = await client.showHtml(title, html);
+    return `shown in the dashboard: "${item.title}" (item ${item.id})`;
+  },
+};
+
+/** The tools a session uses on itself, in the order the server advertises them. */
+const SELF_TOOLS = [promoteToWorktree, reportStatus, showHtml];
+
+export { promoteToWorktree, reportStatus, showHtml, SELF_TOOLS };

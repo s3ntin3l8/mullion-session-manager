@@ -8,6 +8,7 @@ import { untrackSessionGithubAuth } from "./session-github-auth.js";
 import { closeSessionBrowserBindings } from "./session-browsers.js";
 import { dropPendingOpensForSession } from "./workspace-pending-opens.js";
 import { resolveSessionHostId } from "./session-live-info.js";
+import { removeSessionHtmlItems } from "./session-html-items.js";
 
 // Shared by DELETE /api/sessions/:id and POST /api/sessions/:id/promote (the
 // latter kills the source session after the new worktree session is up).
@@ -144,6 +145,10 @@ export async function killSession(
       "session terminate: host call failed, marking killed anyway",
     );
   }
+
+  // `show_html` items live on the primary even for a remote-host session, so
+  // the host's own terminate() never removes them.
+  await removeSessionHtmlItems(app.pty.sessionsDir, String(sessionId));
 
   // #182 — "session close kills associated browser instances."
   closeSessionBrowserBindings(app, sessionId);
