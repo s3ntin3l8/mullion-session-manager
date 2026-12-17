@@ -5,7 +5,7 @@ import { BotIcon, FolderIcon, HostsIcon } from "./ui/icons.js";
 import { LOCAL_HOST_ID } from "./api/index.js";
 import { PLACEMENT_CAPABILITIES, PLACEMENT_PLATFORMS } from "../../src/shared/constants.js";
 import { Dropdown, TextInput } from "./ui/primitives.js";
-import { CAPABILITY_LABELS, PLATFORM_LABELS, fromName } from "./createProjectModalUtils.js";
+import { CAPABILITY_LABELS, PLATFORM_LABELS } from "./createProjectModalUtils.js";
 import { BrowseButton, FolderPicker } from "./FolderPicker.js";
 import { hostOptionLabel } from "./hostStatus.js";
 import {
@@ -343,15 +343,15 @@ function CreateProjectModalPathFields({
   errorRef,
   gitInit,
   gitInitFailed,
+  gitInitSkipped,
   handleNameInput,
   handlePathInput,
-  hostId,
-  initialPath,
   isEdit,
   name,
+  nameMade,
+  namePathExists,
   namePlaceholder,
   path,
-  pathEdited,
   pathInputRef,
   pickerPath,
   setGitInit,
@@ -377,7 +377,7 @@ function CreateProjectModalPathFields({
         </span>
       </label>
 
-      {!isEdit && fromName(path, initialPath, pathEdited, hostId) && (
+      {nameMade && !namePathExists && (
         <label className="create-modal-dir-confirm-checkbox">
           <input type="checkbox" checked={gitInit} onChange={(e) => setGitInit(e.target.checked)} />
           Initialize a git repository
@@ -451,6 +451,11 @@ function CreateProjectModalPathFields({
         <span className="create-modal-field-hint error">
           {isEdit ? "Project updated" : "Project added"}, but `git init` failed — you can initialize
           it manually later.
+        </span>
+      )}
+      {gitInitSkipped && (
+        <span className="create-modal-field-hint error">
+          Project added. The folder already existed, so a git repository was not initialized.
         </span>
       )}
 
