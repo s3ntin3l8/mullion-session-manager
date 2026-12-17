@@ -825,7 +825,7 @@ export class Session extends SessionRuntime {
       compactAt: this.compactAt,
       subagentCount: this.subagentCount,
       subagentCountAt: this.subagentCountAt,
-      subagents: Array.from(this.subagents.values()),
+      subagents: this.publicSubagents(),
       elicitationState: this.elicitationState,
       elicitationServer: this.elicitationServer,
       elicitationAt: this.elicitationAt,

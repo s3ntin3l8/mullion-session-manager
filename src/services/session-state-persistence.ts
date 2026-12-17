@@ -28,6 +28,7 @@ import type { TerminalModeTracker, StoredTermModes } from "./terminal-mode-track
 import { advanceAttention } from "./attention-detect.js";
 import { filterOutstandingBackgroundTasks } from "./background-tasks.js";
 import { SessionStateFile, stateFilePath } from "./session-state-file.js";
+import type { TrackedSubagent } from "./subagent-transcripts.js";
 import { readHostBootId } from "./host-boot-id.js";
 import { clampTerminalSize } from "./terminal-size.js";
 
@@ -54,7 +55,6 @@ export type StoredStateFields = Pick<
   | "attentionKind"
   | "compactState"
   | "subagentCount"
-  | "subagents"
   | "elicitationState"
   | "elicitationServer"
   | "questionState"
@@ -66,6 +66,9 @@ export type StoredStateFields = Pick<
   | "currentTodo"
   | "backgroundTasks"
 > & {
+  // Issue #3996 — the registry entries WITH their server-side transcript path
+  // (`SessionInfo.subagents` carries only `hasTranscript`).
+  subagents: TrackedSubagent[];
   termModes?: StoredTermModes;
   // Issue #1734 — Codex's session rollout file path, as reported by the
   // `SessionStart` hook's `transcript_path`. Deliberately NOT part of the

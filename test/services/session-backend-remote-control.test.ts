@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const clientMock = vi.hoisted(() => ({
   prompt: vi.fn(),
   transcript: vi.fn(),
+  subagentTranscript: vi.fn(),
   waitOutput: vi.fn(),
   liveStatus: vi.fn(),
   compareWorktreePaths: vi.fn(),
@@ -349,6 +350,37 @@ describe("RemoteBackend.getTranscript", () => {
       ok: false,
       status: 502,
       error: expect.stringContaining("unreachable"),
+    });
+  });
+});
+
+// Issue #3996 — a subagent's transcript against a session on another host.
+describe("RemoteBackend.getSubagentTranscript", () => {
+  const query = { afterSeq: 0, limit: 10, fullTools: false };
+  beforeEach(() => clientMock.subagentTranscript.mockReset());
+
+  it("returns the agent's page, and a refusal as a value", async () => {
+    const page = { ok: true, entries: [], nextSeq: 999, more: false };
+    clientMock.subagentTranscript.mockResolvedValueOnce(page);
+    expect(await backend().getSubagentTranscript("5", "a1", query)).toEqual(page);
+    expect(clientMock.subagentTranscript).toHaveBeenCalledWith("5", "a1", query);
+  });
+
+  it("reports an agent that predates the route as not supported", async () => {
+    clientMock.subagentTranscript.mockRejectedValueOnce(new HostRequestError("mac-1", 404, ""));
+    expect(await backend().getSubagentTranscript("5", "a1", query)).toMatchObject({
+      ok: false,
+      status: 501,
+    });
+  });
+
+  it("reports an unreachable host", async () => {
+    clientMock.subagentTranscript.mockRejectedValueOnce(
+      new HostUnreachableError("mac-1", new Error("down")),
+    );
+    expect(await backend().getSubagentTranscript("5", "a1", query)).toMatchObject({
+      ok: false,
+      status: 502,
     });
   });
 });

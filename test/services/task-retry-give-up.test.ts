@@ -121,6 +121,9 @@ function fakeSessionBackend(): SessionBackend {
     getScrollback: vi.fn().mockResolvedValue(Buffer.alloc(0)),
     getRenderedScrollback: vi.fn().mockResolvedValue(""),
     getTranscript: vi.fn().mockResolvedValue({ ok: false, status: 404, error: "not running" }),
+    getSubagentTranscript: vi
+      .fn()
+      .mockResolvedValue({ ok: false, status: 404, error: "not running" }),
     listSessionProcesses: vi.fn().mockResolvedValue([]),
     uploadImage: vi.fn().mockResolvedValue({ path: "/remote/upload" }),
     uploadFile: vi.fn().mockResolvedValue({ path: "/remote/upload.bin" }),

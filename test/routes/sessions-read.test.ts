@@ -91,6 +91,47 @@ describe("sessions route: reading a session's row, transcript and scrollback", (
       });
   });
 
+  describe("GET /api/sessions/:id/subagents/:agentId/transcript (issue #3996)", () => {
+    it("404s an unknown session and 400s a bad query", async () => {
+      const app = await buildTestApp();
+      expect((await GET(app, "/api/sessions/999999/subagents/a/transcript")).statusCode).toBe(404);
+      expect(
+        (await GET(app, "/api/sessions/999999/subagents/a/transcript?limit=9999")).statusCode,
+      ).toBe(400);
+    });
+
+    it("passes the agent id and query to the host's backend and relays its answer", async () => {
+      const { app, sessionId } = await withSession();
+      const getSubagentTranscript = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, entries: [], nextSeq: 1999, more: false })
+        .mockResolvedValueOnce({ ok: false, status: 404, error: "unknown subagent" })
+        .mockRejectedValueOnce(new Error("host down"));
+      const sessionBackendModule = await import("../../src/services/session-backend.js");
+      const spy = vi
+        .spyOn(sessionBackendModule, "resolveBackend")
+        .mockReturnValue(fakeSessionBackend({ getSubagentTranscript }));
+
+      const page = await GET(
+        app,
+        `/api/sessions/${sessionId}/subagents/abc/transcript?afterSeq=5&limit=7&tools=1`,
+      );
+      expect(page.statusCode).toBe(200);
+      expect(page.json()).toEqual({ ok: true, entries: [], nextSeq: 1999, more: false });
+      expect(getSubagentTranscript).toHaveBeenCalledWith(String(sessionId), "abc", {
+        afterSeq: 5,
+        limit: 7,
+        fullTools: true,
+      });
+      const refused = await GET(app, `/api/sessions/${sessionId}/subagents/abc/transcript`);
+      expect(refused.statusCode).toBe(404);
+      expect(refused.json()).toEqual({ error: "unknown subagent" });
+      const down = await GET(app, `/api/sessions/${sessionId}/subagents/abc/transcript`);
+      expect(down.statusCode).toBe(503);
+      spy.mockRestore();
+    });
+  });
+
   describe("GET /api/sessions/:id/transcript (issue #2268)", () => {
     it("404s an unknown session and 400s a bad query", async () => {
       const app = await buildTestApp();

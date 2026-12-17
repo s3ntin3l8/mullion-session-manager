@@ -434,6 +434,10 @@ export interface SubagentHookMessage {
   agentType?: string;
   agentId?: string;
   summary?: string;
+  /** Issue #3996 — Claude Code's `agent_transcript_path`: the subagent's own
+   * transcript file. UNTRUSTED like every path on this channel; it is only ever
+   * opened through `openInsideRoots`, and never sent to a client. */
+  transcriptPath?: string;
   backgroundTasks?: BackgroundTask[];
 }
 
@@ -977,6 +981,12 @@ function validateSubagent(payload: Record<string, unknown>): ParseHookMessageRes
       return { ok: false, error: "subagent requires 'summary' to be a string when present" };
     }
     result.summary = payload.summary;
+  }
+  if (payload.transcriptPath !== undefined) {
+    if (!isString(payload.transcriptPath)) {
+      return { ok: false, error: "subagent requires 'transcriptPath' to be a string when present" };
+    }
+    if (payload.transcriptPath.length > 0) result.transcriptPath = payload.transcriptPath;
   }
   if (payload.backgroundTasks !== undefined) {
     const tasks = validateBackgroundTasksField("subagent", payload.backgroundTasks);

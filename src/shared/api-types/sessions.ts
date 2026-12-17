@@ -34,6 +34,10 @@ export interface SubagentInfo {
    * NOT every hook message involving it (e.g. its own SubagentStart/Stop
    * aren't counted here). */
   eventCount: number;
+  /** Issue #3996 — whether this subagent's own transcript can be read from
+   * `GET /api/sessions/:id/subagents/:agentId/transcript`. The file's path stays
+   * on the server. Always set by this build; absent from an older remote agent. */
+  hasTranscript?: boolean;
 }
 
 export interface BackgroundTask {

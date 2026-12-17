@@ -715,9 +715,18 @@ export function mapClaudeCodePostCompact() {
 
 export function mapClaudeCodeSubagentStart(payload) {
   const agentType = typeof payload?.agent_type === "string" ? payload.agent_type : undefined;
-  return agentType
-    ? { kind: "subagent", state: "started", agentType }
-    : { kind: "subagent", state: "started" };
+  const result = { kind: "subagent", state: "started" };
+  if (agentType) result.agentType = agentType;
+  return withSubagentTranscriptPath(payload, result);
+}
+
+// Issue #3996 — Claude Code's SubagentStop input carries `agent_transcript_path`,
+// the subagent's own JSONL file (distinct from the session's `transcript_path`).
+// SubagentStart is not documented to carry it; read it there defensively too.
+function withSubagentTranscriptPath(payload, message) {
+  const file = payload?.agent_transcript_path;
+  if (typeof file === "string" && file.length > 0) message.transcriptPath = file;
+  return message;
 }
 
 // Phase 5 (Track A) — `summary` carries SubagentStop's own last_assistant_message
@@ -742,7 +751,7 @@ export function mapClaudeCodeSubagentStop(payload) {
   if (payload && Array.isArray(payload.background_tasks)) {
     result.backgroundTasks = payload.background_tasks;
   }
-  return result;
+  return withSubagentTranscriptPath(payload, result);
 }
 
 // PermissionDenied fires "when a tool call is denied by the auto mode

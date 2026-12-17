@@ -226,8 +226,42 @@ describe("Session state file persistence (issue #323)", () => {
         fileChanges: 3,
         toolFailures: 0,
         eventCount: 3,
+        hasTranscript: false,
       },
     ]);
+  });
+
+  // Issue #3996 — the subagent's transcript path survives a restart on the server
+  // side, and never reaches the client-facing info.
+  it("restores a subagent's transcript path without exposing it", () => {
+    const state = {
+      v: 1,
+      launchedAtVersion: "0.0.0-test",
+      state: {
+        subagentCount: 0,
+        subagents: [
+          {
+            agentId: "sub-2",
+            agentType: null,
+            startedAt: 1,
+            endedAt: 2,
+            summary: null,
+            fileChanges: 0,
+            toolFailures: 0,
+            eventCount: 0,
+            transcriptPath: "/p/agent-sub-2.jsonl",
+          },
+        ],
+      },
+    };
+    fs.writeFileSync(stateFilePath("2"), JSON.stringify(state));
+    const session = makeSession("2");
+    const info = session.toInfo();
+    expect(info.subagents).toHaveLength(1);
+    expect(info.subagents[0]!.hasTranscript).toBe(true);
+    expect(JSON.stringify(info)).not.toContain("agent-sub-2");
+    expect(session.getSubagentTranscriptSource("sub-2")).toBeDefined();
+    expect(session.getSubagentTranscriptSource("nope")).toBeUndefined();
   });
 
   // Issue: opencode/Claude Code TUI sessions became unscrollable/frozen

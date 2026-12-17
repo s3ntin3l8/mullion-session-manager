@@ -6,6 +6,7 @@ import {
   DEFAULT_LIMIT as DEFAULT_TRANSCRIPT_LIMIT,
   readSessionTranscript,
 } from "../services/session-transcript.js";
+import { readSubagentTranscript } from "../services/subagent-transcripts.js";
 import { expandHome } from "../services/project-config.js";
 import { setSessionPalette } from "../services/terminal-query-reply.js";
 import { compileOutputMatcher, waitForOutput } from "../services/output-wait.js";
@@ -543,6 +544,38 @@ export function registerSessionRoutes(app: FastifyInstance): void {
     },
     async (request) =>
       readSessionTranscript(app.pty.get(request.params.id), {
+        afterSeq: request.query.afterSeq ?? 0,
+        limit: request.query.limit ?? DEFAULT_TRANSCRIPT_LIMIT,
+        fullTools: request.query.tools === "1",
+      }),
+  );
+
+  // Issue #3996 — the same for one of the session's subagents.
+  app.get<{
+    Params: { id: string; agentId: string };
+    Querystring: { afterSeq?: number; limit?: number; tools?: string };
+  }>(
+    "/internal/sessions/:id/subagents/:agentId/transcript",
+    {
+      ...INTERNAL_RATE_LIMIT,
+      schema: {
+        params: {
+          ...SESSION_ID_PARAMS_SCHEMA,
+          properties: { ...SESSION_ID_PARAMS_SCHEMA.properties, agentId: { type: "string" } },
+          required: [...SESSION_ID_PARAMS_SCHEMA.required, "agentId"],
+        },
+        querystring: {
+          type: "object",
+          properties: {
+            afterSeq: { type: "integer", minimum: 0 },
+            limit: { type: "integer", minimum: 1, maximum: 500 },
+            tools: { type: "string", enum: ["0", "1"] },
+          },
+        },
+      },
+    },
+    async (request) =>
+      readSubagentTranscript(app.pty.get(request.params.id), request.params.agentId, {
         afterSeq: request.query.afterSeq ?? 0,
         limit: request.query.limit ?? DEFAULT_TRANSCRIPT_LIMIT,
         fullTools: request.query.tools === "1",

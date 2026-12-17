@@ -22,6 +22,8 @@ export const AGENT_OPERATIONS = [
   "sessions",
   "session-control",
   "session-transcript",
+  // Issue #3996: `GET /internal/sessions/:id/subagents/:agentId/transcript`.
+  "session-subagent-transcript",
   "git",
   "git-worktrees",
   "project-files",
@@ -131,6 +133,7 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "browser-targets",
   "browser-endpoints",
   "browser-files",
+  "session-subagent-transcript",
 ]);
 
 /**
