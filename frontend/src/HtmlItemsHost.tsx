@@ -121,7 +121,7 @@ const chipStyle = {
   background: "var(--surface)",
   color: "var(--fg)",
   boxShadow: "0 2px 8px rgba(0,0,0,.35)",
-  fontSize: 13,
+  fontSize: "0.8125rem",
 } as const;
 
 const buttonStyle = {
