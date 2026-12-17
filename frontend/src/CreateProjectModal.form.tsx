@@ -324,7 +324,9 @@ export function useCreateProjectModalForm({
   // notice, not a rejected submit.
   const [gitInitFailed, setGitInitFailed] = useState(false);
   const [gitInitSkipped, setGitInitSkipped] = useState(false);
-  const [namePathExists, setNamePathExists] = useState(false);
+  const [namePathProbe, setNamePathProbe] = useState<{ path: string; exists: boolean } | null>(
+    null,
+  );
   // Hermes review, PR #477 — a failed fetch used to leave both dropdowns
   // silently showing only "Use global default"/"None" with no indication
   // anything went wrong, and (independently) a saved defaultAgent that
@@ -496,11 +498,9 @@ export function useCreateProjectModalForm({
   };
 
   const nameMade = !isEdit && fromName(path, initialPath, isEdit || pathEdited, hostId);
+  const namePathExists = nameMade && namePathProbe?.path === path && namePathProbe.exists;
   useEffect(() => {
-    if (!nameMade) {
-      setNamePathExists(false);
-      return;
-    }
+    if (!nameMade) return;
     const slash = path.lastIndexOf("/");
     const parent = slash > 0 ? path.slice(0, slash) : "/";
     const segment = path.slice(slash + 1);
@@ -509,10 +509,13 @@ export function useCreateProjectModalForm({
       .listDirectories(parent)
       .then((listing) => {
         if (cancelled) return;
-        setNamePathExists((listing?.directories ?? []).some((entry) => entry.name === segment));
+        setNamePathProbe({
+          path,
+          exists: (listing?.directories ?? []).some((entry) => entry.name === segment),
+        });
       })
       .catch(() => {
-        if (!cancelled) setNamePathExists(false);
+        if (!cancelled) setNamePathProbe({ path, exists: false });
       });
     return () => {
       cancelled = true;

@@ -346,6 +346,7 @@ function CreateProjectModalPathFields({
   gitInitSkipped,
   handleNameInput,
   handlePathInput,
+  hostId,
   isEdit,
   name,
   nameMade,

@@ -993,8 +993,9 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
     await user.click(await screen.findByRole("checkbox", { name: /initialize a git repository/i }));
     await user.click(screen.getByRole("button", { name: "Create folder and add project" }));
 
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(await screen.findByText(/already existed/i)).toBeInTheDocument();
     expect(screen.queryByText(/git init.*failed/i)).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("disables the submit button while the request is in flight", async () => {
