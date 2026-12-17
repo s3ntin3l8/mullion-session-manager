@@ -17,7 +17,7 @@
 // auto-return via reseedTaskIfSessionExited (task-reseed.ts), so the paths
 // can't drift apart.
 import type { FastifyInstance } from "fastify";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { sessions, tasks as tasksTable } from "../db/schema.js";
 import type { projects, tasks } from "../db/schema.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
@@ -90,6 +90,10 @@ export async function beginRejectSpell(
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect | null,
   feedback: string | null,
+  // Send-back only: the row was just reopened from `done`, so a merge landing
+  // before this write must win (the write then loses and the row stays
+  // `reviewing`, where the merged-reviewing machinery ends it).
+  opts: { whenUnmerged?: boolean } = {},
 ) {
   // #3807 — this is a new spell, same as claimedAt below, but
   // lastAutoReturnReason is left as it is (a seeded round stays seeded).
@@ -150,7 +154,7 @@ export async function beginRejectSpell(
       // and preamble along with the feedback that failureReason held.
       resumeSeedPrompt: seed,
     },
-    { whenStatus: "reviewing" },
+    { whenStatus: "reviewing", whenUnmerged: opts.whenUnmerged },
   );
   return { updated, prepared: { options: promptOptions, seed } };
 }
@@ -284,7 +288,17 @@ export async function reopenApprovedTaskForReject(
       branchName: worktree.branch,
     })
     .where(
-      and(eq(tasksTable.id, task.id), eq(tasksTable.status, "done"), isNull(tasksTable.mergedAt)),
+      and(
+        eq(tasksTable.id, task.id),
+        eq(tasksTable.status, "done"),
+        isNull(tasksTable.mergedAt),
+        // An auto-rebase whose final CAS landed after the check above owns the
+        // worktree: lose to it rather than clear its marker and race it.
+        or(
+          isNull(tasksTable.rebaseStartedAt),
+          lt(tasksTable.rebaseStartedAt, new Date(Date.now() - REBASE_ATTEMPT_STALE_MS)),
+        ),
+      ),
     )
     .run();
   if (updated.changes === 0) {

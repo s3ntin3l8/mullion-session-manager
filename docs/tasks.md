@@ -828,8 +828,8 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   landed. The issue stays open (a comment says why, and `mullion-done` is
   removed). Reopen the PR and use **Merge now** (a hand-merge is noticed within
   hours even without a webhook), or, if the work is abandoned, close the issue and
-  archive the task. Give up does not apply to a `done` task (Reject does: it sends the PR's task back to its worker). Only a merge
-  clears this reason.
+  archive the task. Give up does not apply to a `done` task (Reject does: it sends the PR's task back to its worker, and clears the
+  hold as it starts a new round). Landing the work still needs the PR reopened.
 - `ci-status-stalled` — a check from another CI provider (Codecov's
   `codecov/patch`) stayed `pending` for over half an hour on a head whose own
   checks are all green, and Mullion's two attempts at re-uploading the coverage

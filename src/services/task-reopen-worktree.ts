@@ -66,7 +66,9 @@ export async function discardRecreatedWorktree(
     .from(tasks)
     .where(eq(tasks.id, task.id))
     .all();
-  if (now?.status === "reviewing") return;
+  // A merge/archive loser is still `done`; a concurrent reopen winner has left
+  // `done` (reviewing, or in_progress once a send-back's reject spell began).
+  if (now && now.status !== "done") return;
   await forceRemoveCheckout(app, project.id, recreated.hostId, recreated.path, recreated.cwd).catch(
     (err) => {
       app.log.warn(

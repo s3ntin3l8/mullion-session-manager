@@ -12,7 +12,7 @@ import {
 } from "../helpers/tasks-routes-harness.js";
 import { createTaskGitRepo } from "../helpers/task-retry-fixture.js";
 import type { SessionBackend } from "../../src/services/session-backend.js";
-import { sessions } from "../../src/db/schema.js";
+import { sessions, tasks } from "../../src/db/schema.js";
 import { registerTaskTransitionListener } from "../../src/services/task-state.js";
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
@@ -74,7 +74,15 @@ describe("POST /api/tasks/:id/reject on an approved, unmerged task", () => {
 
   // Transitions are broadcast, not stored: collect them from the listener seam.
   const seen: { taskId: number; edge: string }[] = [];
-  registerTaskTransitionListener((_app, t) => {
+  let onTransition:
+    | ((
+        app: Parameters<Parameters<typeof registerTaskTransitionListener>[0]>[0],
+        taskId: number,
+        edge: string,
+      ) => void)
+    | null = null;
+  registerTaskTransitionListener((app, t) => {
+    onTransition?.(app, t.taskId, `${t.from}->${t.to}`);
     seen.push({ taskId: t.taskId, edge: `${t.from}->${t.to}:${t.via}` });
   });
   function transitions(_app: unknown, taskId: number) {
@@ -129,6 +137,25 @@ describe("POST /api/tasks/:id/reject on an approved, unmerged task", () => {
     expect(await readTaskRow(app, task.id)).toEqual(before);
     expect(transitions(app, task.id)).toEqual([]);
   }
+
+  it("loses to a merge that lands between the reopen and the reject write", async () => {
+    const { app, task } = await approvedTask();
+    onTransition = (a, id, edge) => {
+      if (id === task.id && edge === "done->reviewing") {
+        a.db.update(tasks).set({ mergedAt: new Date() }).where(eq(tasks.id, id)).run();
+      }
+    };
+    onTestFinished(() => {
+      onTransition = null;
+    });
+
+    const res = await POST(app, `/api/tasks/${task.id}/reject`, { feedback: "x" });
+
+    expect(res.statusCode).toBe(409);
+    const row = await readTaskRow(app, task.id);
+    expect(row.status).toBe("reviewing");
+    expect(row.mergedAt).not.toBeNull();
+  });
 
   it("refuses a merged task", async () => {
     await expectRefused({ mergedAt: new Date() }, /merged/);

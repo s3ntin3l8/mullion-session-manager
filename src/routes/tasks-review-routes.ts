@@ -213,7 +213,9 @@ export function registerTaskReviewRoutes(
         if (!reopened.ok) return reply.conflict(reopened.reason);
         target = reopened.task;
       }
-      const { updated, prepared } = await beginRejectSpell(app, target, project, feedback);
+      const { updated, prepared } = await beginRejectSpell(app, target, project, feedback, {
+        whenUnmerged: sendBack,
+      });
       if (!updated) return reply.conflict("Task was no longer in reviewing by the time this ran");
       recordTaskTransition(app, {
         taskId,

@@ -287,18 +287,20 @@ export function insertTask(app: FastifyInstance, values: NewTask): TaskRow | und
 
 /**
  * Update a task and return the new row (undefined when no row matched). With
- * `whenStatus` the write is a compare-and-set on the task's current status.
+ * `whenStatus` the write is a compare-and-set on the task's current status;
+ * with `whenUnmerged` it also requires `mergedAt IS NULL`.
  */
 export function updateTask(
   app: FastifyInstance,
   taskId: number,
   patch: TaskPatch,
-  opts: { whenStatus?: TaskRow["status"] } = {},
+  opts: { whenStatus?: TaskRow["status"]; whenUnmerged?: boolean } = {},
 ): TaskRow | undefined {
-  const where =
-    opts.whenStatus === undefined
-      ? eq(tasks.id, taskId)
-      : and(eq(tasks.id, taskId), eq(tasks.status, opts.whenStatus));
+  const where = and(
+    eq(tasks.id, taskId),
+    opts.whenStatus === undefined ? undefined : eq(tasks.status, opts.whenStatus),
+    opts.whenUnmerged ? isNull(tasks.mergedAt) : undefined,
+  );
   const [updated] = app.db.update(tasks).set(patch).where(where).returning().all();
   return updated;
 }
