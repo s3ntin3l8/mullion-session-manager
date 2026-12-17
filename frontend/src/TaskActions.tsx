@@ -542,12 +542,16 @@ function TrackingEpicApprovalConfirm({
 // inside the single `.task-detail-actions` below, never as a sibling block
 // (the GitHub strip gives every actions block `flex: 1`).
 function TaskMergeStatus({ task, trailing }: { task: Task; trailing?: ReactNode }) {
-  const { taskMasterEnabled, mergeTask } = useDashboardStore();
+  const { taskMasterEnabled, mergeTask, rejectTask } = useDashboardStore();
   const mergeOnApprove = useDashboardStore(
     (s) => s.projects?.find((p) => p.id === task.projectId)?.mergeOnApprove,
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // "Send back": the same feedback input and confirm/cancel pair Reject uses
+  // while a task is reviewing, for an approved task still waiting on its merge.
+  const [sendingBack, setSendingBack] = useState(false);
+  const [feedback, setFeedback] = useState("");
 
   const pending = task.mergeRequestedAt !== null;
   // Hermes review, PR #769 — POST /api/tasks/:id/merge is gated on
@@ -566,6 +570,49 @@ function TaskMergeStatus({ task, trailing }: { task: Task; trailing?: ReactNode 
   // A confirmed merge wins over any stale merge state still on the row: no
   // "needs merge", no error, no button to merge it again.
   const merged = task.mergedAt !== null;
+
+  if (sendingBack && !merged) {
+    return (
+      <div className="task-detail-actions">
+        <span className="task-detail-hint">{REJECT_HINT}</span>
+        <TextInput
+          small
+          className="notif-gate-deny-reason"
+          placeholder="Feedback for the agent (optional)"
+          value={feedback}
+          onChange={(e) => setFeedback(e.target.value)}
+          autoFocus
+        />
+        <button
+          className="notif-gate-btn notif-gate-deny-confirm"
+          disabled={submitting}
+          onClick={async () => {
+            setSubmitting(true);
+            setError(null);
+            try {
+              await rejectTask(task.id, feedback.trim() || undefined);
+              setSendingBack(false);
+              setFeedback("");
+            } catch (err) {
+              setError(err instanceof ApiError ? err.message : "Failed to send the task back");
+            } finally {
+              setSubmitting(false);
+            }
+          }}
+        >
+          Send back
+        </button>
+        <button
+          className="notif-gate-btn"
+          disabled={submitting}
+          onClick={() => setSendingBack(false)}
+        >
+          Cancel
+        </button>
+        {error && <span className="task-detail-error">{error}</span>}
+      </div>
+    );
+  }
 
   return (
     <div className="task-detail-actions">
@@ -617,6 +664,16 @@ function TaskMergeStatus({ task, trailing }: { task: Task; trailing?: ReactNode 
           }}
         >
           {pending ? "Retry merge" : "Merge now"}
+        </button>
+      )}
+      {!merged && (
+        <button
+          className="notif-gate-btn"
+          disabled={submitting}
+          title="Send the approved task back to its agent with feedback. The merge request is dropped and the change is reviewed again."
+          onClick={() => setSendingBack(true)}
+        >
+          Send back
         </button>
       )}
       {!merged && task.mergeOverridable && (

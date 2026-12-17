@@ -11,7 +11,11 @@ import { canTransition, recordTaskTransition } from "../services/task-state.js";
 import { syncTaskTransition, postTrackingEpicWarning } from "../services/task-github-sync.js";
 import { closeDraftPRForTask } from "../services/task-promote.js";
 import { approveTask, cleanupTaskWorktree, cleanupTaskSessions } from "../services/task-approve.js";
-import { beginRejectSpell, deliverRejectFeedback } from "../services/task-reject.js";
+import {
+  beginRejectSpell,
+  deliverRejectFeedback,
+  reopenApprovedTaskForReject,
+} from "../services/task-reject.js";
 import { readLiveWorkerState } from "../services/task-reseed.js";
 import { killSession } from "../services/session-lifecycle.js";
 import * as mergeHuman from "../services/task-merge-human.js";
@@ -179,7 +183,10 @@ export function registerTaskReviewRoutes(
       // (claimed -> in_progress is a legal edge on its own), which would
       // let this pass for a task that was never in review and then fall
       // through to a misleading "no longer in reviewing" 409 below.
-      if (existing.status !== "reviewing") {
+      // An approved task still waiting on its merge ("Send back") is the one
+      // other case: it is put back into reviewing first, below.
+      const sendBack = existing.status === "done" && existing.prNumber !== null;
+      if (existing.status !== "reviewing" && !sendBack) {
         return reply.conflict(`Cannot reject a task in status "${existing.status}"`);
       }
       // A worker blocked on a dialog can't take the feedback: Enter would
@@ -200,7 +207,13 @@ export function registerTaskReviewRoutes(
       }
       const project = getProjectOr404(existing.projectId);
       const feedback = request.body.feedback ?? null;
-      const { updated, prepared } = await beginRejectSpell(app, existing, project, feedback);
+      let target = existing;
+      if (sendBack) {
+        const reopened = await reopenApprovedTaskForReject(app, existing, project);
+        if (!reopened.ok) return reply.conflict(reopened.reason);
+        target = reopened.task;
+      }
+      const { updated, prepared } = await beginRejectSpell(app, target, project, feedback);
       if (!updated) return reply.conflict("Task was no longer in reviewing by the time this ran");
       recordTaskTransition(app, {
         taskId,

@@ -828,7 +828,7 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   landed. The issue stays open (a comment says why, and `mullion-done` is
   removed). Reopen the PR and use **Merge now** (a hand-merge is noticed within
   hours even without a webhook), or, if the work is abandoned, close the issue and
-  archive the task. Reject and Give up do not apply to a `done` task. Only a merge
+  archive the task. Give up does not apply to a `done` task (Reject does: it sends the PR's task back to its worker). Only a merge
   clears this reason.
 - `ci-status-stalled` — a check from another CI provider (Codecov's
   `codecov/patch`) stayed `pending` for over half an hour on a head whose own
@@ -933,7 +933,17 @@ non-Abandon-path task) are not gated either way.
   session are left alone by default (the agent may still be watching); if
   the session already exited, a fresh one is re-seeded in the **same**
   worktree. Unlike an automatic auto-return round, Reject never spends
-  `tasks.autoReturnRounds`.
+  `tasks.autoReturnRounds`. Reject also works on an **approved, unmerged** task
+  (`done` with a PR that has not merged; the task detail calls it "Send back"):
+  the merge request is dropped (`mergeRequestedAt`/`mergeError` cleared, and
+  re-armed by the next approve), the worktree approve removed is recreated on
+  the worker's host, and the task goes `done → reviewing → in_progress` with the
+  feedback delivered to a fresh re-seed (the approving worker has usually
+  exited). It is a human action: not gated on `project.autoApprove`, and it
+  spends neither `autoReturnRounds` nor `postApproveCiFixAttempts`. It 409s,
+  changing nothing, for a merged task, while a live auto-rebase owns the
+  worktree, when the worktree cannot be recreated, or when the task's agent
+  takes no seed prompt.
 - **Retry** (`failed → claimed → in_progress`) — queues a resume of a failed task's preserved
   branch into a fresh worktree and spawns a new worker; see "Lifecycle"
   above for its own reservation mechanics. Only available when the task

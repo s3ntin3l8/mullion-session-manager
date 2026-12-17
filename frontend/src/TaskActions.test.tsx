@@ -268,3 +268,34 @@ describe("TaskActions on a proposal", () => {
     expect(await screen.findByText(/issue changed/)).toBeInTheDocument();
   });
 });
+
+describe("TaskActions Send back on an approved task", () => {
+  const approved = { id: 21, status: "done", prNumber: 5, mergedAt: null } as const;
+
+  it("shows Send back for an unmerged task with a PR, and not for a merged one", () => {
+    const { unmount } = render(<TaskActions task={makeTask(approved)} />);
+    expect(screen.getByRole("button", { name: "Send back" })).toBeInTheDocument();
+    unmount();
+    render(<TaskActions task={makeTask({ ...approved, mergedAt: "2026-11-16T10:00:00.000Z" })} />);
+    expect(screen.queryByRole("button", { name: "Send back" })).not.toBeInTheDocument();
+  });
+
+  it("sends the typed feedback through rejectTask", async () => {
+    const user = userEvent.setup();
+    rejectTask.mockResolvedValue(undefined);
+    render(<TaskActions task={makeTask(approved)} />);
+    await user.click(screen.getByRole("button", { name: "Send back" }));
+    await user.type(screen.getByPlaceholderText("Feedback for the agent (optional)"), "fix X");
+    await user.click(screen.getByRole("button", { name: "Send back" }));
+    expect(rejectTask).toHaveBeenCalledWith(21, "fix X");
+  });
+
+  it("shows the server's 409 message inline", async () => {
+    const user = userEvent.setup();
+    rejectTask.mockRejectedValueOnce(new ApiError("An auto-rebase is running", 409));
+    render(<TaskActions task={makeTask(approved)} />);
+    await user.click(screen.getByRole("button", { name: "Send back" }));
+    await user.click(screen.getByRole("button", { name: "Send back" }));
+    expect(await screen.findByText(/auto-rebase is running/)).toBeInTheDocument();
+  });
+});
