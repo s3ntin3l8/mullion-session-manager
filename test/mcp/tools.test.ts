@@ -82,6 +82,7 @@ describe("TOOLS registry (issue #271, #134 part 2)", () => {
       "switch_dock_branch",
       "spawn_child_session",
       "list_spawn_targets",
+      "list_spawn_models",
       "list_child_sessions",
       "wait_for_session",
       "wait_for_output",

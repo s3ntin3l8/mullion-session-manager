@@ -7,26 +7,16 @@ import { useEffect, useState } from "react";
 import { api } from "../api/index.js";
 import { commandToBinary } from "../cliLogos.js";
 import type { ModelOption } from "../settings/ModelPicker.js";
+import { CLAUDE_MODELS, CLAUDE_SMALL_MODELS } from "../../../src/shared/claude-models.js";
+
+export type { ClaudeModelOption } from "../../../src/shared/claude-models.js";
+export { CLAUDE_MODELS, CLAUDE_SMALL_MODELS };
+// Claude has no `models` command. These are the shared alias lists
+// (src/shared/claude-models.ts); a full model id goes through Custom….
 
 export type ModelCli = "claude-code" | "codex" | "agy" | "opencode" | "mcode";
 
 export type CatalogStatus = "loading" | "ready" | "error";
-
-// Claude has no `models` command, so this is a fixed alias list. `opusplan`
-// (Opus for planning, Sonnet for execution) is a Claude Code alias like the
-// others; the `[1m]` variants select the 1M-token context window. Anything
-// else — a full model ID — goes through Custom….
-export const CLAUDE_MODELS: ModelOption[] = [
-  { value: "fable" },
-  { value: "opus" },
-  { value: "sonnet" },
-  { value: "haiku" },
-  { value: "opusplan", label: "opusplan — Opus plans, Sonnet executes" },
-  { value: "fable[1m]" },
-  { value: "opus[1m]" },
-  { value: "sonnet[1m]" },
-  { value: "opusplan[1m]" },
-];
 
 // Claude Code's Task tool takes a per-call `model` that is an enum of exactly
 // these four aliases (a full id or a `[1m]` variant is rejected), so the Delegate
@@ -36,12 +26,6 @@ export const CLAUDE_DELEGATE_MODELS: ModelOption[] = [
   { value: "opus" },
   { value: "sonnet" },
   { value: "haiku" },
-];
-
-// Full model ids only (anything else goes through Custom…). Empty = Claude
-// Code's own default, which is the safe choice when unsure.
-export const CLAUDE_SMALL_MODELS: ModelOption[] = [
-  { value: "claude-haiku-5-5", label: "claude-haiku-5-5 — Haiku 5.5" },
 ];
 
 // Fallback for when `codex debug models` yields nothing (codex missing, or its

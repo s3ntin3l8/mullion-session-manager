@@ -87,6 +87,7 @@ mullion history [--session <id>] [--kind <k>] [--since <ms>] [--until <ms>]
 mullion notify --message "..." [--title "..."]
 mullion status <working|done|needs_input> [--message "..."]   # --message ignored for working
 mullion mcp
+mullion models [--agent <claude|codex|opencode|agy|mcode>]
 mullion config
 ```
 
@@ -778,6 +779,10 @@ socket-wide posture from `docs/socket-api.md`.
   socket is reachable, and the resolved scope (`full`/`session`) determined
   by probing a full-scope-only op. Useful for debugging the [scope
   trap](#authentication-and-scope) below.
+
+## Models
+
+`mullion models [--agent <claude|codex|opencode|agy|mcode>]` prints the models the **primary** host's CLIs can be spawned with (`model` / `smallModel` on `spawn_child_session`). Claude's list is static; the others come from the same catalogs as Settings. A CLI that is not installed is a row with `error` set, not a failed command. This does not describe a remote agent host. The MCP tool is `list_spawn_models`.
 
 ## Authentication and scope
 

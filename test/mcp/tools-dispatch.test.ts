@@ -44,6 +44,7 @@ const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> 
   switch_dock_branch: { args: { dockControlId: "dev" }, reaches: "op:docks.switch" },
   spawn_child_session: { args: { command: "bash" }, reaches: "op:sessions.spawn_child" },
   list_spawn_targets: { args: {}, reaches: "op:projects.spawn_targets" },
+  list_spawn_models: { args: {}, reaches: "op:models.list" },
   list_child_sessions: { args: {}, reaches: "op:sessions.children" },
   wait_for_session: { args: { sessionId: "5" }, reaches: "op:sessions.wait" },
   wait_for_output: {

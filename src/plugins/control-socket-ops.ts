@@ -13,6 +13,7 @@ import { deviceOps } from "./control-socket-ops-devices.js";
 import { projectOps } from "./control-socket-ops-projects.js";
 import { dockOps } from "./control-socket-ops-dock.js";
 import { hostOps } from "./control-socket-ops-host.js";
+import { modelOps } from "./control-socket-ops-models.js";
 
 export { routeOp, pinned, unscoped, owned, type DeclaredResolver } from "./control-socket-core.js";
 
@@ -33,4 +34,5 @@ export const OPS: Record<string, OpSpec> = {
   ...projectOps,
   ...dockOps,
   ...hostOps,
+  ...modelOps,
 };
