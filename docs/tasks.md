@@ -946,7 +946,7 @@ non-Abandon-path task) are not gated either way.
   (issue #1015). A relabel that revives a label-lost task un-hides it too,
   and the watcher sync clears `archivedAt` on any archived `backlog`/`ready`
   task (Archive only accepts `done`/`failed`, so that state is a leftover);
-  the task card shows Unarchive for any archived task.
+  the task card shows Unarchive for any archived task, and a manual Claim of an archived `ready` task un-archives it (auto-claim and merge-superseded copies still refuse).
 - **Re-review** (`reviewing`, no status change) — `POST
 /api/tasks/:id/re-review`, to run the review again on the current branch
   **without sending anything to the worker** — for a task stuck on
