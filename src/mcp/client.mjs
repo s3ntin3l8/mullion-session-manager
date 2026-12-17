@@ -815,8 +815,9 @@ export class MullionClient {
   }
 
   /** Lists Task Master tasks, optionally filtered by status or projectId (#3165). */
-  listTasks({ status, projectId } = {}) {
+  listTasks({ status, projectId, archived } = {}) {
     const body = {};
+    if (archived !== undefined) body.archived = archived;
     if (status !== undefined) body.status = status;
     if (projectId !== undefined) body.projectId = projectId;
     return this.controlRequest("tasks.list", body);

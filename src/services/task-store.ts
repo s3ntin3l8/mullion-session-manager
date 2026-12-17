@@ -239,9 +239,11 @@ const taskRowQuery = (app: FastifyInstance) =>
 /** GET /api/tasks rows: board order within each status, optionally filtered. */
 export function listTaskRows(
   app: FastifyInstance,
-  filter: { status?: string; projectId?: number },
+  filter: { status?: string; projectId?: number; archived?: boolean },
 ) {
   const filters: SQL[] = [];
+  if (filter.archived !== undefined)
+    filters.push(filter.archived ? isNotNull(tasks.archivedAt) : isNull(tasks.archivedAt));
   if (filter.status !== undefined)
     filters.push(eq(tasks.status, filter.status as TaskRow["status"]));
   if (filter.projectId !== undefined) filters.push(eq(tasks.projectId, filter.projectId));

@@ -68,7 +68,7 @@ mullion review status [--pr <n>] [--repo <owner/name>] [--branch <b>]
 mullion review wait [<runId>] [--pr <n>] [--repo <owner/name>] [--branch <b>] [--timeout <s>]
 mullion review stop <runId>
 mullion preview create|get|delete|list
-mullion task list [--status <s>] [--project <id>]
+mullion task list [--status <s>] [--project <id>] [--archived]
 mullion task get <id>
 mullion task retry <id> [--agent <a>] [--review-agent <r>]
 mullion task start <id> [--agent <a>] [--review-agent <r>]
@@ -280,8 +280,8 @@ $M browser screenshot $S --out /tmp/shot.png
 
 ### task
 
-- `task list [--status <s>] [--project <id>]` — lists Task Master tasks, one
-  line per task (`id`, `status`, `title`). Read-only; works from a session for your own project, and for other projects only when yours is a coordinator they accept (`agentCommand` omitted).
+- `task list [--status <s>] [--project <id>] [--archived]` — lists Task Master tasks, one
+  line per task (`id`, `status`, `title`, plus `archived` for an archived one); `--archived` lists only archived tasks. Read-only; works from a session for your own project, and for other projects only when yours is a coordinator they accept (`agentCommand` omitted).
 - `task get <id>` — fetches one task by id; default rendering is the task
   JSON (identical with or without `--json`). Same visibility as `task list`; an unreachable task answers like a missing one.
 - `task retry <id> [--agent <a>] [--review-agent <r>]` — retries a `failed`
@@ -817,3 +817,22 @@ outside a session (session env only ever carries MULLION_HOOK_TOKEN).
 
 `mullion config` reports the resolved scope directly rather than making you
 find this out by trial and error.
+
+### Running `mullion` from your own shell
+
+An operator who wants full scope needs `MULLION_AUTH_TOKEN`, the static token in
+the install's `.env` (see [`docs/auth.md`](auth.md)):
+
+- **A terminal outside Mullion:** `export MULLION_AUTH_TOKEN=<token>`. With
+  authentication disabled the `0600` socket alone grants full scope.
+- **A shell Mullion started (a session):** its env carries only
+  `MULLION_HOOK_TOKEN`, so it is session scope. Exporting `MULLION_AUTH_TOKEN`
+  yourself in that shell gives it full scope (the CLI prefers it), and so does
+  anything that runs in it, so do this in a plain shell, not one an agent is
+  using. `mullion config` shows the scope.
+- **An OIDC-only install** has no static token, so no shell can reach full scope:
+  add `MULLION_AUTH_TOKEN` to the `.env` (it coexists with OIDC) or use the web UI.
+
+`mullion task list` prints every task, archived ones included (marked
+`archived`); `--archived` lists only those, and `--status` and `--project`
+narrow it further.

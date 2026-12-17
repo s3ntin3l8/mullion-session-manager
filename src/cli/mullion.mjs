@@ -65,6 +65,13 @@ async function runMcp() {
   process.exit(code);
 }
 
+/** Exits once stdout and stderr have flushed. A pipe write is asynchronous, so
+ * a bare process.exit() cut a large reply (`task list | …`) off at the 64 KiB
+ * pipe buffer (#4069). */
+function exitAfterDrain(code) {
+  process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   const { rest, socket } = parseGlobalFlags(argv);
@@ -75,10 +82,10 @@ async function main() {
   }
   const client = new MullionSocketClient({ socketPath: socket });
   const code = await runCommand(argv, { client, io: buildIo() });
-  process.exit(code);
+  exitAfterDrain(code);
 }
 
 main().catch((err) => {
   process.stderr.write(`${err instanceof Error ? err.stack : String(err)}\n`);
-  process.exit(1);
+  exitAfterDrain(1);
 });

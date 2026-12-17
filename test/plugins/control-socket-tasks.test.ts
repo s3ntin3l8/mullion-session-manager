@@ -79,6 +79,39 @@ describe("tasks.list and tasks.get control-socket ops (#3165)", () => {
     expect(filtered[0]).toMatchObject({ id: t1.id, status: "ready", title: "Ready A" });
   });
 
+  it("tasks.list filters by archived (#4069)", async () => {
+    app = await buildTestApp();
+    await app.ready();
+    const projectId = createProject("proj-archived-filter");
+    const mk = (n: number) =>
+      insertTask(app!, {
+        projectId,
+        issueNumber: n,
+        title: `T${n}`,
+        body: "",
+        htmlUrl: `https://github.com/o/r/issues/${n}`,
+        status: "done",
+      })!;
+    const kept = mk(301);
+    const archived = mk(302);
+    app.db.update(tasks).set({ archivedAt: new Date() }).where(eq(tasks.id, archived.id)).run();
+
+    const { conn, frames } = makeConnectionState("full");
+    const idsFor = async (id: number, archivedFilter?: boolean) => {
+      const body = {
+        projectId: String(projectId),
+        ...(archivedFilter === undefined ? {} : { archived: archivedFilter }),
+      };
+      await dispatch(app!, conn, { id, op: "tasks.list", body });
+      return (frames.find((f) => f.id === id)!.result as Array<{ id: number }>)
+        .map((t) => t.id)
+        .sort();
+    };
+    expect(await idsFor(1, true)).toEqual([archived.id]);
+    expect(await idsFor(2, false)).toEqual([kept.id]);
+    expect(await idsFor(3)).toEqual([kept.id, archived.id].sort());
+  });
+
   it("tasks.list session scope: a caller whose session is not active gets 403", async () => {
     app = await buildTestApp();
     await app.ready();

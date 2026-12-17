@@ -2,7 +2,7 @@
  * CLI handlers for `mullion task ...` (#3165, #3173, #2102).
  */
 
-const TASK_LIST_SPEC = { status: "string", project: "string" };
+const TASK_LIST_SPEC = { status: "string", project: "string", archived: "boolean" };
 const TASK_LAUNCH_SPEC = { agent: "string", "review-agent": "string" };
 const TASK_CLOSE_SPEC = { reason: "string" };
 
@@ -30,11 +30,14 @@ export function createTaskCommands({ extractFlags, requireOne, taskPushTimeoutMs
       const body = {};
       if (flags.status !== undefined) body.status = flags.status;
       if (flags.project !== undefined) body.projectId = flags.project;
+      if (flags.archived) body.archived = true;
       const result = await client.request("tasks.list", body);
       return {
         json: result,
         text: Array.isArray(result)
-          ? result.map((t) => `${t.id}\t${t.status}\t${t.title}`).join("\n")
+          ? result
+              .map((t) => `${t.id}\t${t.status}\t${t.title}${t.archivedAt ? "\tarchived" : ""}`)
+              .join("\n")
           : String(result),
       };
     },

@@ -47,6 +47,11 @@ handshake at **full scope**, including yours — the scope table above doesn't
 apply at all. Don't assume you're scope-limited just because you're "inside
 a session."
 
+A human operator who needs full scope sets `MULLION_AUTH_TOKEN` (the static
+token in the install's `.env`; an OIDC-only install has none) in a plain
+shell. An agent never has it, so on a 403 stop and tell the human instead
+of looking for a token.
+
 Run `mullion config` to see the resolved socket path, your session id, and
 your **resolved scope** (`full`/`session`) — the fastest way to confirm
 which mode you're actually in before building a script around an
