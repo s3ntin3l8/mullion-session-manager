@@ -146,6 +146,8 @@ async function removeOrphans(dir: string, baseline: Set<string>, env: NodeJS.Pro
   const held = await openFiles(stable, env);
   for (const f of stable) {
     if (held.has(f)) continue;
+    // Belt and braces: only a tmp_pack_* directly inside the resolved pack dir.
+    if (path.dirname(f) !== dir || !path.basename(f).startsWith(PREFIX)) continue;
     try {
       fs.unlinkSync(f);
     } catch {
