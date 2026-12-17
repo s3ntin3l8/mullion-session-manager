@@ -66,6 +66,7 @@ describe("TOOLS registry (issue #271, #134 part 2)", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "promote_to_worktree",
       "report_status",
+      "show_html",
       "use_browser",
       "browser_action",
       "list_devices",

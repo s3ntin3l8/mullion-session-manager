@@ -25,6 +25,7 @@ import * as toolsModule from "../../src/mcp/tools.mjs";
 const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> = {
   promote_to_worktree: { args: { summary: "s" }, reaches: "kind:promote_request" },
   report_status: { args: { state: "done" }, reaches: "kind:progress" },
+  show_html: { args: { title: "t", html: "<p>x</p>" }, reaches: "op:sessions.show_html" },
   use_browser: { args: { action: "snapshot" }, reaches: "kind:browser_action" },
   browser_action: { args: { action: "snapshot" }, reaches: "kind:browser_action" },
   list_devices: { args: {}, reaches: "op:device.list" },
