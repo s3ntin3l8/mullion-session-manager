@@ -18,6 +18,7 @@ describe("git.branchPull", () => {
       "/internal/git-branch-pull",
       {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ cwd: "/x/y", branch: "feature", expectedWorktree: "/x/y/.wt/f" }),
       },
       expect.any(Number),

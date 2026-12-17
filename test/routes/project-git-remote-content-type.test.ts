@@ -25,7 +25,6 @@ describe("remote-hosted project git writes send a JSON content-type", () => {
     for (const [route, reply] of [
       ["/internal/git-pull", { pulled: false, reason: "already-up-to-date" }],
       ["/internal/git-checkout", { ok: true }],
-      ["/internal/git-rebase", { ok: true }],
     ] as const) {
       agent.post(route, async (req) => {
         (bodies[route] ??= []).push(req.body);
