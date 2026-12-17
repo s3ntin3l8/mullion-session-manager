@@ -522,6 +522,24 @@ export async function seedDemo({
     {},
     { exitAfter: true },
   );
+  // A parent with two live children, for the session-kill-cascade scene: its
+  // kill controls offer "this session only" and "with its children".
+  const splitParent = await session(
+    auroraProject.id,
+    "Split the auth refactor",
+    ["Claude Code v2.1.0", "", "> Split the auth refactor across two agents", ""],
+    {},
+    { idle: true },
+  );
+  for (const name of ["Refactor token storage", "Refactor login form"]) {
+    await session(
+      auroraProject.id,
+      name,
+      ["Claude Code v2.1.0", "", `> ${name}`, ""],
+      { parentSessionId: splitParent.id },
+      { idle: true },
+    );
+  }
   // The link to the PR comes from the session's liveBranch, which only an agent
   // hook sets (here: the PostToolUse a real agent sends after `git worktree
   // add`), not from the worktree existing.

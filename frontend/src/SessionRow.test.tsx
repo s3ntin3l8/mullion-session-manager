@@ -784,6 +784,38 @@ describe("SessionRow", () => {
       expect(onEnd).toHaveBeenCalledTimes(1);
     });
 
+    it("offers a second control that ends the session with its children", async () => {
+      sessions = [SESSION, makeSession({ id: 43, parentSessionId: SESSION.id, status: "active" })];
+      const onEnd = vi.fn();
+      const user = userEvent.setup();
+      render(<SessionRow session={SESSION} project={PROJECT} onOpen={vi.fn()} onEnd={onEnd} />);
+      const both = screen.getByTitle("End this session and its 1 running child session");
+      await user.click(both);
+      expect(onEnd).not.toHaveBeenCalled();
+      await user.click(both);
+      expect(onEnd).toHaveBeenCalledTimes(1);
+      expect(onEnd).toHaveBeenCalledWith("kill");
+    });
+
+    it("keeps the plain end control a detach (no cascade argument)", async () => {
+      sessions = [SESSION, makeSession({ id: 43, parentSessionId: SESSION.id, status: "active" })];
+      const onEnd = vi.fn();
+      const user = userEvent.setup();
+      render(<SessionRow session={SESSION} project={PROJECT} onOpen={vi.fn()} onEnd={onEnd} />);
+      const only = screen.getByTitle(
+        "End this session — 1 running child session will keep running independently",
+      );
+      await user.click(only);
+      await user.click(only);
+      expect(onEnd).toHaveBeenCalledWith();
+    });
+
+    it("has no cascade control without live children", () => {
+      sessions = [SESSION];
+      render(<SessionRow session={SESSION} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />);
+      expect(screen.queryByTitle(/and its \d+ running child/)).toBeNull();
+    });
+
     it("pluralizes the child count in the title", () => {
       sessions = [
         SESSION,

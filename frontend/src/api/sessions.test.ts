@@ -74,3 +74,23 @@ describe("sessionsApi create/promote carry the dashboard's palette (#2528)", () 
     expect("palette" in lastBody()).toBe(false);
   });
 });
+
+describe("sessionsApi.deleteSession", () => {
+  const fetchMock = vi.fn();
+  beforeEach(() => {
+    fetchMock.mockReset().mockImplementation(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  const lastCall = () => fetchMock.mock.calls.at(-1) as [string, RequestInit];
+
+  it("sends a bare DELETE by default (the server detaches children)", async () => {
+    await sessionsApi.deleteSession(7);
+    expect(lastCall()[0]).toMatch(/\/api\/sessions\/7$/);
+    expect(lastCall()[1].method).toBe("DELETE");
+  });
+
+  it("passes cascade=kill so the children end with the session", async () => {
+    await sessionsApi.deleteSession(7, "kill");
+    expect(lastCall()[0]).toMatch(/\/api\/sessions\/7\?cascade=kill$/);
+  });
+});

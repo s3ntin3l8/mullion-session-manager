@@ -69,10 +69,12 @@ let mutedSessionIds: number[] = [];
 // app-wide failure channel (store/slices/toasts.ts).
 const deleteSession = vi.fn();
 const reportError = vi.fn();
+// Extra store sessions (children of `session`) for the cascade-kill tests.
+let extraSessions: Session[] = [];
 
 function storeState() {
   return {
-    sessions: [session],
+    sessions: [session, ...extraSessions],
     projects,
     deleteSession,
     theme: "dark",
@@ -175,6 +177,7 @@ beforeEach(() => {
   promoteSessionMock = vi.fn();
   requestSplit.mockClear();
   toggleSessionMute.mockClear();
+  extraSessions = [];
   deleteSession.mockReset();
   deleteSession.mockResolvedValue(undefined);
   reportError.mockClear();
@@ -1230,5 +1233,80 @@ describe("PaneActionsMenu -> touch sheet (#3054)", () => {
     await user.click(trigger);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("menu")).toHaveClass("pane-tab-overflow-menu");
+  });
+});
+
+// Killing a session that has live children offers two separately armed
+// choices: this session only (children detach — the API default) or it and
+// its children (`cascade=kill`).
+describe("kill with live children", () => {
+  const renderMenu = async () => {
+    extraSessions = [
+      { ...BASE_SESSION, id: 2, parentSessionId: session.id, status: "active" },
+      { ...BASE_SESSION, id: 3, parentSessionId: session.id, status: "active" },
+    ];
+    const user = userEvent.setup();
+    const api = makeApi();
+    render(
+      <PaneActionsMenu
+        api={api}
+        params={{ sessionId: session.id }}
+        containerApi={CONTAINER_API}
+        onRename={vi.fn()}
+        triggerClassName="pane-tab-btn"
+      />,
+    );
+    await user.click(screen.getByTitle("More…"));
+    return { user, api };
+  };
+
+  it("offers both choices, each armed on its own", async () => {
+    const { user } = await renderMenu();
+    await user.click(screen.getByText("Kill this session only (2 children keep running)"));
+    expect(deleteSession).not.toHaveBeenCalled();
+    // Arming one choice leaves the other un-armed.
+    expect(screen.getByText("Click again to kill")).toBeInTheDocument();
+    expect(screen.getByText("Kill with 2 children")).toBeInTheDocument();
+  });
+
+  it("kills this session only, without a cascade", async () => {
+    const { user, api } = await renderMenu();
+    await user.click(screen.getByText("Kill this session only (2 children keep running)"));
+    await user.click(screen.getByText("Click again to kill"));
+    expect(api.close).toHaveBeenCalledTimes(1);
+    expect(deleteSession).toHaveBeenCalledTimes(1);
+    expect(deleteSession).toHaveBeenCalledWith(session.id);
+  });
+
+  it("kills the session with its children via cascade=kill", async () => {
+    const { user, api } = await renderMenu();
+    await user.click(screen.getByText("Kill with 2 children"));
+    expect(deleteSession).not.toHaveBeenCalled();
+    await user.click(screen.getByText("Click again to kill all"));
+    expect(api.close).toHaveBeenCalledTimes(1);
+    expect(deleteSession).toHaveBeenCalledWith(session.id, "kill");
+  });
+
+  it("does not fire the other choice when the second click lands on it", async () => {
+    const { user } = await renderMenu();
+    await user.click(screen.getByText("Kill with 2 children"));
+    await user.click(screen.getByText("Kill this session only (2 children keep running)"));
+    expect(deleteSession).not.toHaveBeenCalled();
+  });
+
+  it("offers a single kill item when there are no live children", async () => {
+    const user = userEvent.setup();
+    render(
+      <PaneActionsMenu
+        api={makeApi()}
+        params={{ sessionId: session.id }}
+        containerApi={CONTAINER_API}
+        onRename={vi.fn()}
+        triggerClassName="pane-tab-btn"
+      />,
+    );
+    await user.click(screen.getByTitle("More…"));
+    expect(screen.getByText("Kill session")).toBeInTheDocument();
+    expect(screen.queryByText(/Kill with/)).toBeNull();
   });
 });

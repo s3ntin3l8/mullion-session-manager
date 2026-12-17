@@ -206,6 +206,21 @@ show it. The workspace you were in is left as it was. The choice holds for
 that one launch: closing the launcher without starting a session changes
 nothing, and the next open starts on the active workspace again.
 
+## Killing a session that has children
+
+A session that spawned child sessions (`parentSessionId`) can be killed two ways,
+matching `DELETE /api/sessions/:id?cascade=detach|kill`. While the session has
+**live** children, both kill controls — the pane's `⋯` menu and the sidebar row —
+offer both, each armed and confirmed on its own (arming one does not arm the
+other, and the "Confirm before kill" setting does not skip the confirm step):
+
+- **Kill this session only** (the API's default, `cascade=detach`): the children
+  keep running, unparented.
+- **Kill with N children** (`cascade=kill`): the children end with it.
+
+With no live children there is a single kill control and the request carries no
+`cascade`.
+
 ## Surviving a restart, and a reboot
 
 A session is a `dtach` master inside a transient `systemd --user` scope, so it

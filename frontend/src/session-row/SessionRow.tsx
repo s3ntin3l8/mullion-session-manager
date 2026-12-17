@@ -115,7 +115,9 @@ export function SessionRow({
   // returns nothing (a test mock, or any future caller) degrades to
   // exactly today's silent-success behavior instead of throwing on
   // `.catch` of a non-Promise.
-  onEnd: () => void | Promise<void>;
+  // `"kill"` is the "end it with its children" choice; no argument is the plain
+  // end (children detach).
+  onEnd: (cascade?: "kill") => void | Promise<void>;
   // A caller with room to always show git details can skip the
   // collapse-by-default toggle this row uses everywhere else (the sidebar's
   // own narrow, scrollable tree) — originally added for issue #211's
@@ -313,9 +315,9 @@ export function SessionRow({
       })
       .finally(() => setRestoring(false));
   };
-  const handleEnd = () => {
+  const handleEnd = (cascade?: "kill") => {
     setEndError(null);
-    Promise.resolve(onEnd()).catch((err: unknown) => {
+    Promise.resolve(cascade ? onEnd(cascade) : onEnd()).catch((err: unknown) => {
       console.debug("[Sidebar] end session failed", err);
       setEndError(err instanceof Error ? err.message : "Failed to end session — try again.");
     });
@@ -650,7 +652,8 @@ export function SessionRow({
           }}
           childCount={childCount}
           confirmBeforeKill={confirmBeforeKill}
-          onConfirmEnd={handleEnd}
+          onConfirmEnd={() => handleEnd()}
+          onConfirmEndWithChildren={() => handleEnd("kill")}
         />
         {/* Sidebar declutter — replaces the old always-on eventLine (the
           latest describable NotificationEvent, however stale/content-free)

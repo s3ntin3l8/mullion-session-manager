@@ -88,6 +88,8 @@ export interface PaneActionsMenuProps {
   onClose?: () => void;
 }
 
+type KillChoice = "detach" | "kill";
+
 export function PaneActionsMenu({
   api,
   params,
@@ -148,7 +150,9 @@ export function PaneActionsMenu({
   // after a reposition (issue #1399), not only when the menu first opens.
   const [repositionTick, setRepositionTick] = useState(0);
   const [promoteOpen, setPromoteOpen] = useState(false);
-  const [killArmed, setKillArmed] = useState(false);
+  // Which kill choice is armed: with live children there are two, each armed
+  // (and confirmed) on its own so a click meant for one never fires the other.
+  const [killArmed, setKillArmed] = useState<KillChoice | null>(null);
   // Ticks 3 -> 2 -> 1 in the "3s"-style hint below rather than sitting
   // static for the whole arm window — matches KebabMenu's countdown.
   const [killSecondsLeft, setKillSecondsLeft] = useState(KILL_ARM_SECONDS);
@@ -267,7 +271,7 @@ export function PaneActionsMenu({
     action();
   };
 
-  const armOrKill = () => {
+  const armOrKill = (choice: KillChoice = "detach") => {
     if (!session) return;
     // Settings -> Session management's "Confirm before kill" toggle — off
     // means the first click kills immediately, skipping the arm step below.
@@ -275,9 +279,9 @@ export function PaneActionsMenu({
     // children: ending it always defaults to detach (never a silent
     // cascade-kill — see killSession), but that consequence still needs an
     // explicit confirm even with the global setting off.
-    if (killArmed || (!confirmBeforeKill && childCount === 0)) {
+    if (killArmed === choice || (!confirmBeforeKill && childCount === 0)) {
       if (armTimer.current) clearInterval(armTimer.current);
-      setKillArmed(false);
+      setKillArmed(null);
       // api.close() below tears down this whole pane — nothing left to
       // restore focus to on this side, and the trap's own restore would
       // otherwise try to focus the (about-to-be-removed) overflow toggle
@@ -285,7 +289,9 @@ export function PaneActionsMenu({
       suppressRestore();
       setOverflowOpen(false);
       api.close();
-      void deleteSession(session.id).catch((err) => {
+      void (
+        choice === "kill" ? deleteSession(session.id, "kill") : deleteSession(session.id)
+      ).catch((err) => {
         // The pane is already closed by this point, so the ONLY place the
         // failure can surface is outside it — the console was the only
         // place it surfaced, which made a failed kill completely silent
@@ -295,7 +301,7 @@ export function PaneActionsMenu({
         useDashboardStore.getState().reportError("Could not kill the session.", describeError(err));
       });
     } else {
-      setKillArmed(true);
+      setKillArmed(choice);
       killSecondsRef.current = KILL_ARM_SECONDS;
       setKillSecondsLeft(KILL_ARM_SECONDS);
       if (armTimer.current) clearInterval(armTimer.current);
@@ -303,7 +309,7 @@ export function PaneActionsMenu({
         killSecondsRef.current -= 1;
         if (killSecondsRef.current <= 0) {
           if (armTimer.current) clearInterval(armTimer.current);
-          setKillArmed(false);
+          setKillArmed(null);
           setKillSecondsLeft(KILL_ARM_SECONDS);
         } else {
           setKillSecondsLeft(killSecondsRef.current);
@@ -638,9 +644,9 @@ export function PaneActionsMenu({
       )}
       {session && (
         <button
-          className={`pane-tab-overflow-item danger${killArmed ? " armed" : ""}`}
+          className={`pane-tab-overflow-item danger${killArmed === "detach" ? " armed" : ""}`}
           role="menuitem"
-          onClick={armOrKill}
+          onClick={() => armOrKill("detach")}
           title={
             childCount > 0
               ? `${childCount} running child session${childCount === 1 ? "" : "s"} will keep running independently`
@@ -649,13 +655,33 @@ export function PaneActionsMenu({
         >
           <KillIcon size={14} />
           <span style={{ flex: 1 }}>
-            {killArmed
+            {killArmed === "detach"
               ? "Click again to kill"
               : childCount > 0
-                ? `Kill session (${childCount} child${childCount === 1 ? "" : "ren"} will detach)`
+                ? `Kill this session only (${childCount} child${childCount === 1 ? "" : "ren"} keep running)`
                 : "Kill session"}
           </span>
-          {killArmed && (
+          {killArmed === "detach" && (
+            <span className="pane-tab-overflow-hint" style={{ color: "var(--o)" }}>
+              {killSecondsLeft}s
+            </span>
+          )}
+        </button>
+      )}
+      {session && childCount > 0 && (
+        <button
+          className={`pane-tab-overflow-item danger${killArmed === "kill" ? " armed" : ""}`}
+          role="menuitem"
+          onClick={() => armOrKill("kill")}
+          title={`Ends this session and its ${childCount} running child session${childCount === 1 ? "" : "s"}`}
+        >
+          <KillIcon size={14} />
+          <span style={{ flex: 1 }}>
+            {killArmed === "kill"
+              ? "Click again to kill all"
+              : `Kill with ${childCount} child${childCount === 1 ? "" : "ren"}`}
+          </span>
+          {killArmed === "kill" && (
             <span className="pane-tab-overflow-hint" style={{ color: "var(--o)" }}>
               {killSecondsLeft}s
             </span>

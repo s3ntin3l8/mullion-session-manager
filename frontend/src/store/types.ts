@@ -265,7 +265,7 @@ export interface SessionsSlice {
     },
   ) => Promise<Session>;
   renameSession: (id: number, name: string) => Promise<void>;
-  deleteSession: (id: number) => Promise<void>;
+  deleteSession: (id: number, cascade?: "kill" | "detach") => Promise<void>;
   promoteSession: (
     id: number,
     opts: { baseRef: string; branchName?: string; seedPrompt?: string },
