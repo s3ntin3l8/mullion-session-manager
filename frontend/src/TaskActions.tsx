@@ -250,16 +250,21 @@ export function TaskActions({
         >
           Claim
         </button>
-        {secondary(
-          <button
-            className="notif-gate-btn"
-            disabled={submitting}
-            onClick={() => void moveStatus("backlog")}
-          >
-            Move to Backlog
-          </button>,
-        )}
-        {archive}
+        {/* One secondary() so the overflow menu is a single popover. */}
+        {secondary((close) => (
+          <>
+            <button
+              className="notif-gate-btn"
+              disabled={submitting}
+              onClick={() => void moveStatus("backlog")}
+            >
+              Move to Backlog
+            </button>
+            {task.archivedAt !== null && (
+              <ArchiveTaskAction taskId={task.id} archivedAt={task.archivedAt} onDone={close} />
+            )}
+          </>
+        ))}
         {disabledHint && <span className="task-detail-hint">{disabledHint}</span>}
         {error && <span className="task-detail-error">{error}</span>}
       </div>

@@ -125,6 +125,22 @@ describe("TaskActions' Archive", () => {
     },
   );
 
+  it("folds Unarchive into the single overflow menu of an archived ready task", async () => {
+    const user = userEvent.setup();
+    const unarchiveTask = vi.fn().mockResolvedValue(undefined);
+    useDashboardStore.setState({ unarchiveTask });
+    render(
+      <TaskActions
+        task={makeTask({ id: 13, status: "ready", archivedAt: "2026-12-16T19:12:00Z" })}
+        overflow
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "More task actions" }));
+    expect(screen.getByRole("button", { name: "Move to Backlog" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Unarchive" }));
+    expect(unarchiveTask).toHaveBeenCalledWith(13);
+  });
+
   it.each(["backlog", "ready"] as const)("offers no Archive on an unarchived %s task", (status) => {
     render(<TaskActions task={makeTask({ id: 12, status, archivedAt: null })} />);
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();

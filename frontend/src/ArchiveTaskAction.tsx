@@ -4,9 +4,10 @@ import { useDashboardStore } from "./store/index.js";
 
 // #1015 (archive) — no confirm step, unlike a delete: archiving is reversible
 // (Unarchive clears only archivedAt, see api/tasks.ts's own doc comment).
-// Rendered by TaskActions for done/failed tasks only, the same restriction as
-// the server (routes/tasks.ts's POST/DELETE /api/tasks/:id/archive): archiving
-// an in_progress/reviewing task would hide it while its worker still runs.
+// Rendered by TaskActions for done/failed tasks (Archive or Unarchive) and for
+// any archived task (Unarchive only). The server's POST refuses archiving an
+// unfinished task (routes/tasks.ts's POST /api/tasks/:id/archive): it would
+// hide a task while its worker still runs; DELETE accepts any status.
 export function ArchiveTaskAction({
   taskId,
   archivedAt,
