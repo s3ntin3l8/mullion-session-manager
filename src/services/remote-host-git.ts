@@ -25,6 +25,7 @@ import type {
 import type { DeleteBranchResult } from "./git-branch-delete.js";
 import type { PushResult, ComparedPush } from "./git-push.js";
 import { toGitStatusFailure, type GitStatusResult } from "./git-status.js";
+import { FETCH_ORIGIN_TIMEOUT_MS } from "./git-refs.js";
 import { GIT_CLONE_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS } from "./git-run.js";
 import { LOCKFILE_LIST_TIMEOUT_MS, type TrackedLockfileList } from "./tracked-lockfiles.js";
 
@@ -55,9 +56,13 @@ const GIT_CLONE_REQUEST_TIMEOUT_MS = GIT_CLONE_TIMEOUT_MS + 60_000;
 const GIT_FETCH_REQUEST_TIMEOUT_MS = GIT_FETCH_TIMEOUT_MS + 30_000;
 /** git-status.ts's GIT_TIMEOUT_MS is 5s (one `git status`). */
 const GIT_STATUS_FRESH_REQUEST_TIMEOUT_MS = 10_000;
-// A `fetch=1` diff-stats read runs `git fetch origin` on the agent first
-// (60 s there), so it needs more room than an ordinary read.
-const GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS = 90_000;
+// A `fetch=1` diff-stats read runs `fetchOriginForGate` on the agent first. Its
+// worst case: up to 4 default-branch lookups (10 s each), a 60 s fetch of the
+// default branch, the 60 s full-fallback fetch and the 10 s origin probe
+// (~170 s). After it the route still runs two fresh numstat calls (2 x 5 s),
+// `branchExistsOnOrigin`'s `ls-remote` (60 s) and the upstream workflow-files
+// read (5 s): ~245 s in all, plus kill grace.
+const GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS = 260_000;
 // Issue #1851 — the health check runs `git fsck --connectivity-only`; the
 // doctor's per-call budget is 30s, so 2x plus round-trip headroom.
 const GIT_HEALTH_REQUEST_TIMEOUT_MS = 75_000;
@@ -87,10 +92,12 @@ const GIT_REBASE_REQUEST_TIMEOUT_MS = 150_000;
  * push-failed/host-unreachable on a remote push that's still legitimately
  * running. */
 const GIT_PUSH_REQUEST_TIMEOUT_MS = 140_000;
-/** git-refs.ts's GIT_TIMEOUT_MS is 10s, and resolveDefaultBaseRef can run up
- * to 4 sequential git calls (fetch, symbolic-ref, 2x rev-parse candidates)
- * before this route's own resolveCommitSha adds a 5th. */
-const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 60_000;
+/** The route's worst case: two fetches of FETCH_ORIGIN_TIMEOUT_MS (the default
+ * branch only, then the full fallback), plus up to 13 sequential 10 s git
+ * calls around them (repo probe, two default-branch lookups of up to 4
+ * calls each, the origin probe, two resolveCommitSha calls and the head=
+ * ancestry check: 13), plus the kill grace of each. */
+const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 2 * FETCH_ORIGIN_TIMEOUT_MS + 13 * 10_000 + 40_000;
 // Branch, tree and ancestry lookups can each take up to 10 seconds.
 const GIT_COMPARE_REQUEST_TIMEOUT_MS = 65_000;
 
@@ -632,6 +639,8 @@ export function createGitClient({ request }: GitClientDeps) {
       baseRef: string;
       sha: string | null;
       fetched?: boolean;
+      /** Why the fetch failed; an older agent omits it. */
+      fetchError?: string;
       contained?: boolean | null;
     }> {
       const head = headSha === undefined ? "" : `&head=${encodeURIComponent(headSha)}`;

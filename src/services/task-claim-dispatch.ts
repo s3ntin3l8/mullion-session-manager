@@ -41,6 +41,7 @@ import {
 } from "./session-backend.js";
 import { clearOrphanedCheckout } from "./checkout-removal.js";
 import { ensureRemoteHostProtocols } from "./host-agents.js";
+import { getHostRow } from "./host-registry.js";
 import { resolveHostBaseRef, resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { dependencyGate, parseBlockedBy, refreshTaskBlockers } from "./task-dependencies.js";
@@ -161,6 +162,11 @@ async function blockedHold(
     });
   }
   return null;
+}
+
+/** A host's display name for a card, its id when none is known. */
+function hostLabel(app: FastifyInstance, hostId: string): string {
+  return getHostRow(app, hostId)?.name || hostId;
 }
 
 /**
@@ -638,7 +644,8 @@ export async function dispatchClaimedTask(
     // and the SHA below may be arbitrarily stale — release and let the
     // dispatch backoff retry rather than cut the worktree from it.
     if (baseRefResult.value.fetched === false) {
-      const detail = `could not fetch origin on host ${placement.hostId}: the base ref may be stale`;
+      const { fetchError } = baseRefResult.value;
+      const detail = `could not fetch origin on host ${hostLabel(app, placement.hostId)}: the base ref may be stale${fetchError ? ` (${fetchError})` : ""}`;
       await release(detail);
       return { ok: false, reason: "worktree-failed", detail };
     }

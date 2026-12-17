@@ -140,6 +140,36 @@ describe("internal routes: task master proxy and task artifacts", () => {
       await app.close();
     });
 
+    it("GET /internal/git-base-ref says why when origin is unreachable", async () => {
+      const { execFileSync } = await import("node:child_process");
+      const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-base-ref-unreach-"));
+      const cwd = path.join(repoRoot, "real-repo");
+      fs.mkdirSync(cwd, { recursive: true });
+      const run = (args: string[]) =>
+        execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() });
+      run(["init", "-b", "main"]);
+      fs.writeFileSync(path.join(cwd, "a.txt"), "a");
+      run(["add", "-A"]);
+      run(["commit", "-m", "initial", "--no-verify"]);
+      run(["remote", "add", "origin", path.join(repoRoot, "gone.git")]);
+
+      const previousRoots = process.env.PROJECTS_ROOTS;
+      process.env.PROJECTS_ROOTS = repoRoot;
+      const app = await buildApp();
+
+      const res = await app.inject({
+        method: "GET",
+        url: `/internal/git-base-ref?cwd=${encodeURIComponent(cwd)}`,
+        headers: agentAuth(app),
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ fetched: false, fetchError: expect.any(String) });
+
+      process.env.PROJECTS_ROOTS = previousRoots;
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+      await app.close();
+    });
+
     it("GET /internal/git-base-ref resolves { baseRef: 'HEAD', sha: null } for a non-repo cwd — the same last-resort fallback the local path uses", async () => {
       const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-base-ref-not-a-repo-"));
       const previousRoots = process.env.PROJECTS_ROOTS;

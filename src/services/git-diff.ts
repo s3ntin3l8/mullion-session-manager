@@ -1,7 +1,13 @@
 import { spawn as spawnChild, spawnSync } from "node:child_process";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
-import { isAncestorOf, isPlainBranchName, resolveCommitSha, resolveTreeSha } from "./git-refs.js";
+import {
+  fetchOriginDefaultBranch,
+  isAncestorOf,
+  isPlainBranchName,
+  resolveCommitSha,
+  resolveTreeSha,
+} from "./git-refs.js";
 import { isGitRepo } from "./git-status.js";
 import { GIT_KILL_ESCALATION_MS, runGitStdout } from "./git-run.js";
 // GitDiffStats now physically lives in src/shared/types.ts (hand-mirrored
@@ -101,20 +107,7 @@ const FETCH_ORIGIN_TIMEOUT_MS = 60_000;
  * reads as fetched. Never throws. */
 export async function fetchOriginForGate(cwd: string): Promise<boolean> {
   if (!isGitRepo(cwd)) return true;
-  const fetched = await runGitStdout({
-    cwd,
-    args: ["fetch", "origin", "--quiet"],
-    timeoutMs: FETCH_ORIGIN_TIMEOUT_MS,
-    capture: "stdout",
-  });
-  if (fetched !== null) return true;
-  const originUrl = await runGitStdout({
-    cwd,
-    args: ["config", "--get", "remote.origin.url"],
-    timeoutMs: GIT_TIMEOUT_MS,
-    capture: "stdout",
-  });
-  return originUrl === null;
+  return (await fetchOriginDefaultBranch(cwd, FETCH_ORIGIN_TIMEOUT_MS)).fetched;
 }
 
 /** Whether `branch` already exists on `origin`, asked of the remote itself
