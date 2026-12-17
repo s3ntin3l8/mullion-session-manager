@@ -422,7 +422,14 @@ export async function removeStaleTmpPacks(
   common: string,
   now = Date.now(),
 ): Promise<{ removed: number; freedBytes: number }> {
-  const dir = path.join(common, "objects", "pack");
+  let dir = path.join(common, "objects", "pack");
+  // /proc and lsof report canonical paths, so a clone reached through a
+  // symlink must be matched by its real path or an open file looks closed.
+  try {
+    dir = fs.realpathSync(dir);
+  } catch {
+    // unreadable below: the readdir returns nothing
+  }
   let removed = 0;
   let freedBytes = 0;
   let entries: fs.Dirent[];

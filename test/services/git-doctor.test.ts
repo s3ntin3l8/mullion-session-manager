@@ -9,6 +9,7 @@ import {
   inspectGitClone,
   isLooseObjectPath,
   repairGitClone,
+  removeStaleTmpPacks,
   runGitDoctor,
   storageFindingFor,
   shaOfLoosePath,
@@ -739,6 +740,21 @@ describe("pack and temp-file growth", () => {
       expect(run.stdout).toMatch(/removed 0 stale tmp_pack_\* file\(s\)/);
     } finally {
       fs.closeSync(fd);
+    }
+  });
+
+  it("keeps an open tmp_pack when the clone is reached through a symlink", async () => {
+    const held = tmpPack("tmp_pack_held_link", 4096, 48);
+    const link = `${repo}-link`;
+    fs.symlinkSync(repo, link);
+    const fd = fs.openSync(held, "r");
+    try {
+      const res = await removeStaleTmpPacks(path.join(link, ".git"));
+      expect(res.removed).toBe(0);
+      expect(fs.existsSync(held)).toBe(true);
+    } finally {
+      fs.closeSync(fd);
+      fs.rmSync(link, { force: true });
     }
   });
 
