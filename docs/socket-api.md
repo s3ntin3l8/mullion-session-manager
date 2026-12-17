@@ -419,6 +419,12 @@ severities — `done`, `blocked`, `waiting`, `failed`, `gone`, `busy`,
 needing attention), `timeoutMs` (default 600000, max 3600000) and `afterSeq`.
 The reply is `{status, severity, detail, timedOut, eventSeq}`; on a timeout
 `timedOut` is `true` and the status fields are the last observed values.
+When the match has severity `done` or `gone` and the child reported a final
+message, the reply also carries `lastAssistantMessage` (the child's last
+assistant message, cut to 8 KiB of UTF-8) and `truncated` (`true` if it was
+cut); both are absent otherwise, on a timeout, and for CLIs whose hooks report
+no message (agy). The value is cleared when a new turn begins, so it never
+describes an earlier turn. It works the same for a child on another host.
 `afterSeq` is the stale-latch guard: a match only counts once the session has
 emitted an event with `seq` different from `afterSeq`, i.e. a newer one — pass
 a previous reply's `eventSeq` to mean "something newer than what I've seen". A

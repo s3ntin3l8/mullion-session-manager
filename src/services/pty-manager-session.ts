@@ -2098,6 +2098,10 @@ export class SessionRuntime {
     // doc comment.
     let changed = this.attention.lastTurnEndedAt !== null;
     this.attention.lastTurnEndedAt = null;
+    // Issue #3970 — the previous turn's final message must not read as the new
+    // turn's answer (sessions.wait returns it on a done match).
+    if (this.lastAssistantMessage !== null) changed = true;
+    this.lastAssistantMessage = null;
     // Issue #1735 — the "the work is done" stamp belongs to the PREVIOUS
     // turn, exactly like `lastTurnEndedAt` above. Leaving it behind would
     // keep the reconciler's worker->review gate open during the NEW turn —

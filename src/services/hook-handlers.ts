@@ -364,6 +364,10 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         // Rich statuses — kept across turns, not just this event's extras;
         // see SessionInfo.lastAssistantMessage's doc comment.
         ctx.lastAssistantMessage = progress.lastAssistantMessage;
+      } else if (progress.phase !== "done" && ctx.lastTurnEndedAt !== null) {
+        // Issue #3970 — work resuming after a turn end (an adapter that sends
+        // no turn_start) starts a new turn: drop the previous turn's message.
+        ctx.lastAssistantMessage = null;
       }
       // Issue #428 — present-only update: a message with no
       // `backgroundTasks` field (e.g. Claude Code's `idle_prompt`
@@ -963,6 +967,8 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       ctx.errorAt = null;
       ctx.errorDetail = null;
       ctx.lastTurnEndedAt = null;
+      // Issue #3970 — the previous turn's final message is superseded.
+      ctx.lastAssistantMessage = null;
       // Issue #1735 — the "the work is done" signal is released with the
       // "a turn ended" one: a new turn means the previous turn's end is no
       // longer the current answer.
