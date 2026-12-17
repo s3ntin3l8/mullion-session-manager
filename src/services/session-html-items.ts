@@ -46,7 +46,23 @@ export function isHtmlItemId(value: string): boolean {
 
 /** `<sessionsDir>/<id>.show-html`, or null for an id that is not a plain integer. */
 export function htmlItemsDir(sessionsDir: string, sessionId: string): string | null {
-  return SESSION_ID_RE.test(sessionId) ? path.join(sessionsDir, `${sessionId}${DIR_SUFFIX}`) : null;
+  if (!SESSION_ID_RE.test(sessionId)) return null;
+  return containedPath(sessionsDir, `${sessionId}${DIR_SUFFIX}`);
+}
+
+/** `<base>/<name>` resolved, or null unless it stays strictly inside `base`.
+ * The explicit containment check is the path-traversal guard for every file
+ * this module touches; the id regexes alone are not relied on. */
+function containedPath(base: string, name: string): string | null {
+  const root = path.resolve(base);
+  const full = path.resolve(root, name);
+  return full.startsWith(root + path.sep) ? full : null;
+}
+
+function itemFile(dir: string, id: number | string, ext: "json" | "html"): string {
+  const full = containedPath(dir, `${id}.${ext}`);
+  if (full === null) throw new HtmlItemError(400, "invalid item id");
+  return full;
 }
 
 // One writer per session at a time, so two concurrent `show_html` calls never
@@ -79,7 +95,7 @@ async function listIds(dir: string): Promise<number[]> {
 async function readMeta(dir: string, id: number): Promise<HtmlItemMeta | null> {
   try {
     const parsed = JSON.parse(
-      await fsPromises.readFile(path.join(dir, `${id}.json`), "utf8"),
+      await fsPromises.readFile(itemFile(dir, id, "json"), "utf8"),
     ) as Partial<HtmlItemMeta> | null;
     if (
       !parsed ||
@@ -136,12 +152,12 @@ export async function addHtmlItem(
     const id = (ids.at(-1) ?? 0) + 1;
     const meta: HtmlItemMeta = { id, title, createdAt: Date.now(), bytes };
     // Body first: a listing that sees the metadata can always read the body.
-    await writeAtomic(path.join(dir, `${id}.html`), html);
-    await writeAtomic(path.join(dir, `${id}.json`), JSON.stringify(meta));
+    await writeAtomic(itemFile(dir, id, "html"), html);
+    await writeAtomic(itemFile(dir, id, "json"), JSON.stringify(meta));
     const all = [...ids, id];
     for (const old of all.slice(0, Math.max(0, all.length - HTML_ITEMS_KEPT))) {
-      await fsPromises.rm(path.join(dir, `${old}.json`), { force: true });
-      await fsPromises.rm(path.join(dir, `${old}.html`), { force: true });
+      await fsPromises.rm(itemFile(dir, old, "json"), { force: true });
+      await fsPromises.rm(itemFile(dir, old, "html"), { force: true });
     }
     return meta;
   });
@@ -174,7 +190,7 @@ export async function getHtmlItem(
   const meta = await readMeta(dir, Number(itemId));
   if (!meta) return null;
   try {
-    const html = await fsPromises.readFile(path.join(dir, `${meta.id}.html`), "utf8");
+    const html = await fsPromises.readFile(itemFile(dir, meta.id, "html"), "utf8");
     return { ...meta, html };
   } catch {
     return null;
