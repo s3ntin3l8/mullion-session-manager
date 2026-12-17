@@ -117,6 +117,7 @@ MCP tools. It is **never** enough for **full-scope** ops:
 | `session list`                                                                                           | full or session; other projects only for a coordinator the target accepts |
 | `session create`                                                                                         | **full only**                                                             |
 | `session spawn-child` / `spawn_child_session`                                                            | full or session                                                           |
+| `models.list` / `mullion models` / `list_spawn_models`                                                   | full or session; the primary host's CLIs                                  |
 | `project actions`                                                                                        | full or session                                                           |
 | `project targets` / `list_spawn_targets`                                                                 | full or session; coordinators only                                        |
 | `project list`, `project dock`                                                                           | **full only**                                                             |
@@ -424,7 +425,9 @@ host before assuming it stalled on a permission prompt nobody is watching.
 **Model overrides.** `model` (MCP) / `--model` (CLI) sets the child's model:
 opencode's own `provider/model` string, or the bare `--model` value for a
 Claude Code, Codex, or agy command — an invalid value is rejected rather
-than silently ignored. Omit it and set `parentSessionId` to inherit the
+than silently ignored. Discover the values this primary host can actually
+spawn with `list_spawn_models` (MCP) or `mullion models` (`models.list`);
+a missing CLI is an `error` on that row, not a failed call. Omit `model` and set `parentSessionId` to inherit the
 parent session's own model instead, but that inheritance is opencode-only;
 it's ignored for any other command. `smallModel` is
 the child's lightweight model, and its shape differs per CLI. For opencode

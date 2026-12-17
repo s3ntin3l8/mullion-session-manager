@@ -87,6 +87,7 @@ mullion history [--session <id>] [--kind <k>] [--since <ms>] [--until <ms>]
 mullion notify --message "..." [--title "..."]
 mullion status <working|done|needs_input> [--message "..."]   # --message ignored for working
 mullion mcp
+mullion models [--agent <claude|codex|opencode|agy|mcode>]
 mullion config
 ```
 

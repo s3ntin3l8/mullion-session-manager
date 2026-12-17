@@ -11,15 +11,12 @@ import { CLAUDE_MODELS, CLAUDE_SMALL_MODELS } from "../../../src/shared/claude-m
 
 export type { ClaudeModelOption } from "../../../src/shared/claude-models.js";
 export { CLAUDE_MODELS, CLAUDE_SMALL_MODELS };
+// Claude has no `models` command. These are the shared alias lists
+// (src/shared/claude-models.ts); a full model id goes through Custom….
 
 export type ModelCli = "claude-code" | "codex" | "agy" | "opencode" | "mcode";
 
 export type CatalogStatus = "loading" | "ready" | "error";
-
-// Claude has no `models` command, so this is the shared alias list
-// (src/shared/claude-models.ts). `opusplan` is a Claude Code alias; the
-// `[1m]` variants select the 1M-token context window. Anything else — a full
-// model ID — goes through Custom….
 
 // Claude Code's Task tool takes a per-call `model` that is an enum of exactly
 // these four aliases (a full id or a `[1m]` variant is rejected), so the Delegate
@@ -30,9 +27,6 @@ export const CLAUDE_DELEGATE_MODELS: ModelOption[] = [
   { value: "sonnet" },
   { value: "haiku" },
 ];
-
-// Full model ids only (anything else goes through Custom…). Empty = Claude
-// Code's own default, which is the safe choice when unsure.
 
 // Fallback for when `codex debug models` yields nothing (codex missing, or its
 // output format changed). It's a snapshot and will age; the live catalog wins
