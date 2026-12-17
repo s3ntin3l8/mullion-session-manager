@@ -557,7 +557,7 @@ export function createGitClient({ request }: GitClientDeps) {
     repair(cwd: string, opts: { confirm?: boolean } = {}): Promise<RepairPlan | RepairOutcome> {
       return request(
         "/internal/git-repair",
-        { method: "POST", body: JSON.stringify({ cwd, confirm: opts.confirm === true }) },
+        jsonPost({ cwd, confirm: opts.confirm === true }),
         GIT_REPAIR_REQUEST_TIMEOUT_MS,
       );
     },
@@ -566,10 +566,7 @@ export function createGitClient({ request }: GitClientDeps) {
      * Returns `{ pulled: boolean, reason?, detail? }` matching runGitPull's
      * GitPullResult shape. */
     pull(cwd: string): Promise<GitPullResult> {
-      return request("/internal/git-pull", {
-        method: "POST",
-        body: JSON.stringify({ cwd }),
-      });
+      return request("/internal/git-pull", jsonPost({ cwd }));
     },
 
     /** The guarded checkout / create / rebase on this agent's filesystem
@@ -579,7 +576,7 @@ export function createGitClient({ request }: GitClientDeps) {
     checkout(cwd: string, branch: string): Promise<GitBranchOpResult> {
       return request(
         "/internal/git-checkout",
-        { method: "POST", body: JSON.stringify({ cwd, branch }) },
+        jsonPost({ cwd, branch }),
         GIT_BRANCH_OP_REQUEST_TIMEOUT_MS,
       );
     },
@@ -592,7 +589,7 @@ export function createGitClient({ request }: GitClientDeps) {
     ): Promise<GitBranchOpResult> {
       return request(
         "/internal/git-branch-create",
-        { method: "POST", body: JSON.stringify({ cwd, name, startPoint, checkout }) },
+        jsonPost({ cwd, name, startPoint, checkout }),
         GIT_BRANCH_OP_REQUEST_TIMEOUT_MS,
       );
     },
@@ -600,7 +597,7 @@ export function createGitClient({ request }: GitClientDeps) {
     rebase(cwd: string, onto?: string): Promise<GitBranchOpResult> {
       return request(
         "/internal/git-rebase",
-        { method: "POST", body: JSON.stringify({ cwd, onto }) },
+        jsonPost({ cwd, onto }),
         GIT_REBASE_REQUEST_TIMEOUT_MS,
       );
     },
@@ -614,7 +611,7 @@ export function createGitClient({ request }: GitClientDeps) {
     ): Promise<GitBranchOpResult> {
       return request(
         "/internal/git-branch-pull",
-        { method: "POST", body: JSON.stringify({ cwd, branch, expectedWorktree }) },
+        jsonPost({ cwd, branch, expectedWorktree }),
         // A fetch and a fast-forward merge: the rebase's budget, not a checkout's.
         GIT_REBASE_REQUEST_TIMEOUT_MS,
       );

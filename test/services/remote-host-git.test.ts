@@ -759,3 +759,29 @@ describe("RemoteHostClient", () => {
     });
   });
 });
+
+describe("git facet POST requests", () => {
+  it("send content-type: application/json on every POST method", async () => {
+    const { createGitClient } = await import("../../src/services/remote-host-git.js");
+    const posts: Array<{ path: string; init: RequestInit }> = [];
+    const git = createGitClient({
+      request: ((path: string, init?: RequestInit) => {
+        if (init?.method === "POST") posts.push({ path, init });
+        return Promise.resolve({});
+      }) as never,
+    });
+    // Sweep every method of the facet, so a new POST method that forgets the
+    // header fails here without being listed by hand.
+    for (const fn of Object.values(git) as Array<(...a: unknown[]) => unknown>) {
+      try {
+        await fn("/x", "b", "c", "d");
+      } catch {
+        // dummy arguments may not suit a method; only the requests it made matter
+      }
+    }
+    expect(posts.length).toBeGreaterThanOrEqual(6);
+    for (const { path, init } of posts) {
+      expect(new Headers(init.headers).get("content-type"), path).toBe("application/json");
+    }
+  });
+});
