@@ -226,4 +226,18 @@ describe("demo fixture routes", () => {
     expect(res.statusCode).toBe(404);
     await app.close();
   });
+
+  it("seed one show_html item for a session", async () => {
+    process.env.MULLION_DEMO = "true";
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/demo/fixtures/html-item",
+      payload: { sessionId: 4242 },
+    });
+    expect(res.statusCode).toBe(201);
+    const list = await app.inject("/api/sessions/4242/html-items");
+    expect(list.json()).toMatchObject([{ id: 1, title: "Login attempts per minute" }]);
+    await app.close();
+  });
 });

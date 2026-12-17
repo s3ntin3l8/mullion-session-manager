@@ -401,13 +401,19 @@ export async function seedDemo({
   await writeFile(ordersScriptPath, agentTranscriptScript({ lines: ORDERS_TRANSCRIPT }), {
     mode: 0o755,
   });
-  await api("/api/sessions", {
+  const authSession = await api("/api/sessions", {
     method: "POST",
     body: JSON.stringify({
       projectId: auroraProject.id,
       command: authScriptPath,
       name: "Add login rate limiting",
     }),
+  });
+  // An agent chart (`show_html`) for that session: the dashboard announces it
+  // with a chip and the "html-pane" scene opens it.
+  await api("/api/demo/fixtures/html-item", {
+    method: "POST",
+    body: JSON.stringify({ sessionId: authSession.id }),
   });
   await api("/api/sessions", {
     method: "POST",

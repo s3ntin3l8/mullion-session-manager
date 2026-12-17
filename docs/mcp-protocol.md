@@ -112,6 +112,17 @@ and mcode (a host-global plugin). See [`agent-hooks.md`](agent-hooks.md).
 2025-11-25 was the latest revision when the server was written. It is still
 the revision every one of those five CLIs can speak.
 
+### A large, untrusted argument: `show_html`
+
+`show_html {title, html}` is an ordinary `tools/call` whose `html` argument can be
+up to 512 KiB (checked in bytes of UTF-8, in the tool, the CLI and the op). It needs
+neither elicitation nor a task: the call returns once the primary has stored the item
+(`sessions.show_html` on the control socket, session scope only, always the calling
+session). The text is stored, never interpreted or served as a document; the dashboard
+renders it in an `<iframe sandbox="" srcDoc>`, so the tool description tells the agent
+to send static HTML, CSS and inline SVG only. The control socket's 2 MiB line cap
+leaves room for a 512 KiB body after JSON escaping.
+
 ## The 2026-07-28 revision in one paragraph
 
 Revision 2026-07-28 ([lifecycle](https://modelcontextprotocol.io/specification/2026-07-28/basic/lifecycle),

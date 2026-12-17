@@ -16,6 +16,9 @@
 // (`removeSessionHtmlItems`, from terminate and from killSession).
 import fsPromises from "node:fs/promises";
 import path from "node:path";
+import type { HtmlItem, HtmlItemMeta, HtmlItemsSummary } from "../shared/types.js";
+
+export type { HtmlItem, HtmlItemMeta, HtmlItemsSummary };
 
 /** Largest accepted body, in bytes of UTF-8. */
 export const HTML_ITEM_MAX_BYTES = 512 * 1024;
@@ -27,25 +30,6 @@ export const HTML_ITEMS_KEPT = 10;
 const ITEM_ID_RE = /^[1-9]\d{0,9}$/;
 const SESSION_ID_RE = /^[1-9]\d{0,14}$/;
 const DIR_SUFFIX = ".show-html";
-
-export interface HtmlItemMeta {
-  id: number;
-  title: string;
-  createdAt: number;
-  bytes: number;
-}
-
-export interface HtmlItem extends HtmlItemMeta {
-  html: string;
-}
-
-export interface HtmlItemsSummary {
-  sessionId: number;
-  count: number;
-  latestId: number;
-  latestTitle: string;
-  latestAt: number;
-}
 
 export class HtmlItemError extends Error {
   constructor(

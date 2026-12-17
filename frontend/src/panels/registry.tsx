@@ -10,6 +10,8 @@ import type { BrowserHostComponent, BrowserHostParams } from "../BrowserPaneHost
 import type { FileEditorPanelParams } from "../FileEditorPanel.js";
 import type { ExternalFilePanelParams } from "../ExternalFilePanel.js";
 import type { DevicePaneParams } from "../DevicePane.js";
+import { HtmlItemPane } from "../HtmlItemPane.js";
+import type { HtmlItemPaneParams } from "../HtmlItemPane.js";
 import { SessionTimeline } from "../SessionTimeline.js";
 import type { SessionTimelineParams } from "../SessionTimeline.js";
 import { TasksPanelRedirect } from "../TasksPanelRedirect.js";
@@ -488,6 +490,7 @@ function makeBrowserWrapper(component: BrowserHostComponent) {
     );
   };
 }
+const HtmlItemPaneWrapper = makePanelWrapper<HtmlItemPaneParams>(HtmlItemPane);
 const BrowserPanelWrapper = makeBrowserWrapper("browser");
 const BrowserPaneWrapper = makeBrowserWrapper("browserPane");
 
@@ -660,6 +663,7 @@ export const components = {
   browser: BrowserPanelWrapper,
   browserPane: BrowserPaneWrapper,
   device: DevicePaneWrapper,
+  "html-item": HtmlItemPaneWrapper,
   timeline: SessionTimelineWrapper,
   tasks: TasksPanelRedirectWrapper,
   "task-detail": TaskDetailRedirectWrapper,

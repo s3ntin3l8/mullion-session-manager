@@ -438,3 +438,25 @@ export interface TaskPlacementPreview {
    */
   wouldWait?: boolean;
 }
+
+// `show_html` (services/session-html-items.ts): what an agent shows in a dashboard pane.
+export interface HtmlItemMeta {
+  id: number;
+  title: string;
+  createdAt: number;
+  /** UTF-8 size of the body. */
+  bytes: number;
+}
+
+export interface HtmlItem extends HtmlItemMeta {
+  html: string;
+}
+
+/** One row per session that has items: what the dashboard polls. */
+export interface HtmlItemsSummary {
+  sessionId: number;
+  count: number;
+  latestId: number;
+  latestTitle: string;
+  latestAt: number;
+}
