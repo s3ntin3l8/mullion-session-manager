@@ -656,6 +656,9 @@ export function upsertIssueTask(
         failureReason: null,
         failureDiagnostics: null,
         completedAt: null,
+        // Like a retry (task-retry.ts): a task the user archived while it was
+        // failed comes back visible, not hidden on the backlog.
+        archivedAt: null,
         ...(isProposal
           ? { proposalState: "proposed" satisfies ProposalState, approvedBodySha: null }
           : {}),
@@ -681,6 +684,26 @@ export function upsertIssueTask(
       });
     }
   }
+
+  // Repair: Archive only accepts done/failed, so an archived backlog/ready task
+  // is a leftover (e.g. a relabel revived it before it cleared archivedAt) and
+  // would stay hidden with no Unarchive. A deliberately archived done/failed
+  // task is untouched. Decision: every other path that sets backlog/ready
+  // (demotions above, task-dispatch, task-start-fresh, task-rate-limit-park)
+  // moves a task that is not finished, so it cannot be archived; the sweep
+  // here covers any that slipped through.
+  app.db
+    .update(tasks)
+    .set({ archivedAt: null })
+    .where(
+      and(
+        eq(tasks.projectId, projectId),
+        eq(tasks.issueNumber, issue.number),
+        inArray(tasks.status, ["backlog", "ready"] satisfies TaskStatus[]),
+        isNotNull(tasks.archivedAt),
+      ),
+    )
+    .run();
 }
 
 // Stagger initial fetches so N projects don't all hit GitHub at once — same

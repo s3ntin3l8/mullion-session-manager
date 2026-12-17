@@ -93,8 +93,11 @@ export async function enqueueTask(
   }
 
   // An archived task is off the board for good (a merged-away project's
-  // superseded copy, say) — claiming it would start a duplicate worker.
-  if (task.archivedAt) {
+  // superseded copy, say) — claiming it would start a duplicate worker. A
+  // human's explicit Claim of an archived task that no merge superseded is the
+  // exception: it un-archives it (the reservation below clears archivedAt).
+  const unarchiveOnClaim = opts.auto !== true && task.supersededAt === null;
+  if (task.archivedAt && !unarchiveOnClaim) {
     return { ok: false, reason: "archived", detail: "Task is archived and cannot be claimed" };
   }
 
@@ -181,7 +184,8 @@ export async function enqueueTask(
 
   const reserved = app.db.transaction((tx) => {
     const [current] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
-    if (current?.archivedAt) return { reserved: false as const, archived: true as const };
+    if (current?.archivedAt && !unarchiveOnClaim)
+      return { reserved: false as const, archived: true as const };
     if (!current || current.status !== "ready") {
       return { reserved: false as const, currentStatus: current?.status };
     }
@@ -195,6 +199,7 @@ export async function enqueueTask(
       rateLimitUntil: null,
       rateLimitMessage: null,
       failureReason: null,
+      archivedAt: null,
       dispatchFailingSince: null,
       dispatchHeld: false,
       // Issue #3194 — a fresh claim is not waiting for any host: the markers
@@ -213,7 +218,13 @@ export async function enqueueTask(
     Object.assign(patch, agentChangeModelPatch);
     tx.update(tasks)
       .set(patch)
-      .where(and(eq(tasks.id, taskId), eq(tasks.status, "ready"), isNull(tasks.archivedAt)))
+      .where(
+        and(
+          eq(tasks.id, taskId),
+          eq(tasks.status, "ready"),
+          ...(unarchiveOnClaim ? [] : [isNull(tasks.archivedAt)]),
+        ),
+      )
       .run();
     return { reserved: true as const };
   });

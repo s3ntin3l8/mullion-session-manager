@@ -141,9 +141,23 @@ describe("POST /api/tasks/:id/claim (issue #216)", () => {
     expect((await claim(app, task.id)).statusCode).toBe(409);
   });
 
-  it("409s when the task is archived", async () => {
-    const { app, task } = await claimSetup(44);
+  it("un-archives an archived ready task on a manual claim", async () => {
+    const { app, task } = await claimSetup(45);
     app.db.update(tasks).set({ archivedAt: new Date() }).where(eq(tasks.id, task.id)).run();
+
+    const res = await claim(app, task.id);
+    expect(res.statusCode).toBe(202);
+    const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+    expect(row.archivedAt).toBeNull();
+  });
+
+  it("409s when the task is archived and superseded", async () => {
+    const { app, task } = await claimSetup(44);
+    app.db
+      .update(tasks)
+      .set({ archivedAt: new Date(), supersededAt: new Date() })
+      .where(eq(tasks.id, task.id))
+      .run();
 
     const res = await claim(app, task.id);
     expect(res.statusCode).toBe(409);

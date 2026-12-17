@@ -187,6 +187,18 @@ export function TaskActions({
     }
   };
 
+  // #1015 — Archive/Unarchive for a finished task, beside its primary action
+  // (same done/failed restriction as the server).
+  // An archived task of any other status (a relabel once revived a failed,
+  // archived task to backlog) shows Unarchive too; Archive itself stays
+  // finished-only.
+  const archive =
+    task.status === "done" || task.status === "failed" || task.archivedAt !== null
+      ? secondary((close) => (
+          <ArchiveTaskAction taskId={task.id} archivedAt={task.archivedAt} onDone={close} />
+        ))
+      : null;
+
   if (task.status === "backlog" && task.proposalState === "proposed") {
     return (
       <div className="task-detail-actions">
@@ -222,6 +234,7 @@ export function TaskActions({
         >
           Move to Ready
         </button>
+        {archive}
         {error && <span className="task-detail-error">{error}</span>}
       </div>
     );
@@ -237,29 +250,26 @@ export function TaskActions({
         >
           Claim
         </button>
-        {secondary(
-          <button
-            className="notif-gate-btn"
-            disabled={submitting}
-            onClick={() => void moveStatus("backlog")}
-          >
-            Move to Backlog
-          </button>,
-        )}
+        {/* One secondary() so the overflow menu is a single popover. */}
+        {secondary((close) => (
+          <>
+            <button
+              className="notif-gate-btn"
+              disabled={submitting}
+              onClick={() => void moveStatus("backlog")}
+            >
+              Move to Backlog
+            </button>
+            {task.archivedAt !== null && (
+              <ArchiveTaskAction taskId={task.id} archivedAt={task.archivedAt} onDone={close} />
+            )}
+          </>
+        ))}
         {disabledHint && <span className="task-detail-hint">{disabledHint}</span>}
         {error && <span className="task-detail-error">{error}</span>}
       </div>
     );
   }
-
-  // #1015 — Archive/Unarchive for a finished task, beside its primary action
-  // (same done/failed restriction as the server).
-  const archive =
-    task.status === "done" || task.status === "failed"
-      ? secondary((close) => (
-          <ArchiveTaskAction taskId={task.id} archivedAt={task.archivedAt} onDone={close} />
-        ))
-      : null;
 
   // #483 — resumes on the preserved mullion/task-<id> branch rather than
   // starting over. Gated like Claim, since it also spawns a session.

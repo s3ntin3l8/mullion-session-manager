@@ -943,7 +943,10 @@ non-Abandon-path task) are not gated either way.
   (issue #2292 — see "Merging two projects" below): another task owns the
   issue now, so retrying it would start a duplicate worker. A task the
   user merely archived is still retryable, and the retry un-hides it
-  (issue #1015).
+  (issue #1015). A relabel that revives a label-lost task un-hides it too,
+  and the watcher sync clears `archivedAt` on any archived `backlog`/`ready`
+  task (Archive only accepts `done`/`failed`, so that state is a leftover);
+  the task detail's actions show Unarchive for any archived task, and a manual Claim of an archived `ready` task un-archives it (auto-claim and merge-superseded copies still refuse).
 - **Re-review** (`reviewing`, no status change) — `POST
 /api/tasks/:id/re-review`, to run the review again on the current branch
   **without sending anything to the worker** — for a task stuck on
@@ -1031,7 +1034,7 @@ The task board is told with an `ingested` event per moved task, so it refetches.
 `tasks.supersededAt` — a durable fact, not a view state: another task owns the issue now, so
 this copy must never start a worker of its own. Three things follow:
 
-- it is never **claimed** — an archived task is not claimable at all (issue #2291), and the
+- it is never **claimed** — a superseded copy is refused while archived (issue #2291; a manual Claim of any other archived `ready` task un-archives it), and the
   auto-claim sweep skips archived rows;
 - it is never **retried** — `POST /api/tasks/:id/retry` answers **409** for it, because a retry
   resumes the copy's preserved branch and would spawn a second worker for work the surviving
