@@ -8,7 +8,7 @@
 // modules that run on a remote agent depend on that.
 import { spawn as spawnChild, type StdioOptions } from "node:child_process";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
-import { fetchCwd, openFetchWindow } from "./git-fetch-orphans.js";
+import { fetchCwd, groupAlive, openFetchWindow } from "./git-fetch-orphans.js";
 
 /** Strips every given secret from `text`, in order — used for both the raw
  * token and the base64-encoded `http.extraHeader` value derived from it
@@ -147,8 +147,13 @@ async function spawnOnce(inv: GitInvocation): Promise<GitOutcome> {
   ];
   const dir = fetchCwd(argv, null);
   const env = { ...(inv.env ?? gitEnv()), ...inv.extraEnv };
-  const win = dir === null ? null : await openFetchWindow(dir, env);
-  return spawnRaw(inv, dir !== null, win);
+  const win = dir === null || process.platform === "win32" ? null : await openFetchWindow(dir, env);
+  try {
+    return await spawnRaw(inv, dir !== null, win);
+  } catch (err) {
+    win?.end({ failed: false, pid: null }); // spawn threw: never leave the window open
+    throw err;
+  }
 }
 
 function spawnRaw(
@@ -225,8 +230,14 @@ function spawnRaw(
       else if (policy === "await-close-escalate") child.kill("SIGTERM");
       else child.kill(); // SIGTERM
       killTimer = setTimeout(() => {
-        // A fetch's group can outlive its parent, so it is always signalled.
-        if (fetching || (child.exitCode === null && child.signalCode === null)) signal("SIGKILL");
+        // A fetch's group can outlive its parent; signal it only while it still exists
+        // (a gone group's id may already belong to someone else).
+        if (
+          fetching && child.pid
+            ? groupAlive(child.pid)
+            : child.exitCode === null && child.signalCode === null
+        )
+          signal("SIGKILL");
       }, GIT_KILL_ESCALATION_MS);
       if (policy === "await-close-escalate" || fetching) killTimer.unref?.();
     };

@@ -86,7 +86,7 @@ const sleep = (ms: number) =>
     setTimeout(r, ms).unref();
   });
 
-function groupAlive(pid: number): boolean {
+export function groupAlive(pid: number): boolean {
   try {
     process.kill(-pid, 0);
     return true;
@@ -129,6 +129,8 @@ async function removeOrphans(dir: string, baseline: Set<string>, env: NodeJS.Pro
   const stat = (f: string) => {
     try {
       const s = fs.statSync(f);
+      // A file of another uid is another user's git: never ours to remove.
+      if (process.getuid && s.uid !== process.getuid()) return null;
       return `${s.ino}:${s.size}:${s.mtimeMs}`;
     } catch {
       return null;
