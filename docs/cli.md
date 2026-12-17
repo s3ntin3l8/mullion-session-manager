@@ -778,6 +778,10 @@ socket-wide posture from `docs/socket-api.md`.
   by probing a full-scope-only op. Useful for debugging the [scope
   trap](#authentication-and-scope) below.
 
+## Models
+
+`mullion models [--agent <claude|codex|opencode|agy|mcode>]` prints the models the **primary** host's CLIs can be spawned with (`model` / `smallModel` on `spawn_child_session`). Claude's list is static; the others come from the same catalogs as Settings. A CLI that is not installed is a row with `error` set, not a failed command. This does not describe a remote agent host. The MCP tool is `list_spawn_models`.
+
 ## Authentication and scope
 
 See [`docs/agent-guide.md`](agent-guide.md) for the same scope model written

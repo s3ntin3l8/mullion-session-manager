@@ -223,6 +223,28 @@ const listSpawnTargets = {
   },
 };
 
+const listSpawnModels = {
+  name: "list_spawn_models",
+  description:
+    "List the models this session can pass as model or smallModel to spawn_child_session. " +
+    "The lists describe the primary host's CLIs, not a remote agent host. An agent whose CLI " +
+    "is missing is reported with error set, and the call still succeeds. Optional agent " +
+    "filter: claude, codex, opencode, agy or mcode.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      agent: {
+        type: "string",
+        description: "Return only this agent's catalog. Omit to list every spawn agent.",
+      },
+    },
+  },
+  async handler(args, client) {
+    const result = await client.listSpawnModels(args?.agent);
+    return JSON.stringify(result);
+  },
+};
+
 const listChildSessions = {
   name: "list_child_sessions",
   description:
@@ -647,6 +669,7 @@ export {
   listSessions,
   spawnChildSession,
   listSpawnTargets,
+  listSpawnModels,
   listChildSessions,
   waitForSession,
   waitForOutput,

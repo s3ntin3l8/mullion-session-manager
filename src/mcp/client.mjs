@@ -641,6 +641,13 @@ export class MullionClient {
     }
   }
 
+  /** Issue #3977 — models the primary host's CLIs can spawn a child with. */
+  async listSpawnModels(agent) {
+    const body = {};
+    if (agent !== undefined) body.agent = agent;
+    return this.controlRequest("models.list", body);
+  }
+
   /** The calling session's children (or `sessionId`'s, at full scope). Same
    * own-session fallback as getScrollback below. */
   async listChildSessions(sessionId) {

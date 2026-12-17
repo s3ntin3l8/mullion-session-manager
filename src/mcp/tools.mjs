@@ -34,6 +34,7 @@ import {
   listSessions,
   spawnChildSession,
   listSpawnTargets,
+  listSpawnModels,
   listChildSessions,
   waitForSession,
   waitForOutput,
@@ -133,12 +134,7 @@ export function serverInstructions(env = process.env) {
 // request_review / review_status / wait_for_review / stop_review (always the caller's own
 // session's PR and runs) are reachable at session scope too.
 
-/** A tool's description as `tools/list` shows it to `host`: a tool whose
- * wording depends on the client defines `descriptionFor(host)`; `description`
- * stays the host-less form. */
-export function toolDescription(tool, host) {
-  return typeof tool.descriptionFor === "function" ? tool.descriptionFor(host) : tool.description;
-}
+export { toolDescription } from "./tools-description.mjs";
 
 const {
   startDockSession,
@@ -168,6 +164,7 @@ export const TOOLS = [
   switchDockBranch,
   spawnChildSession,
   listSpawnTargets,
+  listSpawnModels,
   listChildSessions,
   waitForSession,
   waitForOutput,

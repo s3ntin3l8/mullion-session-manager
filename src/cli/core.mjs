@@ -26,6 +26,7 @@ import { runConfig } from "./core-config.mjs";
 import { runReview } from "./core-review.mjs";
 import { runStatus } from "./core-status.mjs";
 import { runTriage } from "./core-triage.mjs";
+import { runModels } from "./core-models.mjs";
 import { sessionCommands } from "./core-session.mjs";
 import { taskCommands } from "./core-task.mjs";
 import { writeScreenshot } from "./screenshot-output.mjs";
@@ -71,6 +72,7 @@ const STANDALONE_COMMANDS = new Set([
   "history",
   "review",
   "triage",
+  "models",
 ]);
 const NOUNS = new Set([
   "session",
@@ -135,6 +137,7 @@ export const COMMANDS = {
   triage: runTriage,
   config: runConfig,
   history: runHistory,
+  models: runModels,
 };
 
 export const USAGE = `Usage: mullion <command> [args] [flags]
@@ -180,6 +183,7 @@ Commands:
   triage stop <runId>
   mcp
   config
+  models [--agent <claude|codex|opencode|agy|mcode>]   primary host's spawn models
 
 Aliases: ps -> session list, kill -> session kill, logs -> session logs, exec -> session exec
 
