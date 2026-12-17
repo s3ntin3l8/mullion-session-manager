@@ -427,6 +427,11 @@ function CloneHealthNotes({
           )}
         </div>
       )}
+      {h?.storageFinding && (
+        <div className="sc-note" role="status">
+          {h.storageFinding}
+        </div>
+      )}
       {/* The plan is on screen before the button is armed (#1896). */}
       {repairPlan && !repairOutcome && (
         <div className="sc-note">

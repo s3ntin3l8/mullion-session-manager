@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { openFiles } from "./git-fetch-orphans.js";
 import { runGit as runGitContract, type GitResult } from "./git-run.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "../shared/types.js";
 
@@ -355,6 +356,121 @@ async function rebuildIndex(
   }
 }
 
+/** Garbage above this is reported as a finding. */
+const GARBAGE_FINDING_BYTES = 1024 ** 3;
+/** Packs are a finding only when BOTH exceed these. */
+const PACK_FINDING_COUNT = 50;
+const PACK_FINDING_BYTES = 5 * 1024 ** 3;
+/** A `tmp_pack_*` younger than this may still be written by a running git. */
+const TMP_PACK_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+
+interface ObjectStorage {
+  packCount: number;
+  packSizeBytes: number;
+  garbageCount: number;
+  garbageSizeBytes: number;
+}
+
+function formatBytes(bytes: number): string {
+  const gb = bytes / 1024 ** 3;
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+}
+
+/** Pack and garbage numbers from `git count-objects -v` (sizes are KiB). */
+async function objectStorage(cwd: string): Promise<ObjectStorage | null> {
+  const raw = await gitTry(["-C", cwd, "count-objects", "-v"]);
+  if (raw === null) return null;
+  const n = (key: string): number => {
+    const m = new RegExp(`^${key}: (\\d+)$`, "m").exec(raw);
+    return m ? Number(m[1]) : 0;
+  };
+  return {
+    packCount: n("packs"),
+    packSizeBytes: n("size-pack") * 1024,
+    garbageCount: n("garbage"),
+    garbageSizeBytes: n("size-garbage") * 1024,
+  };
+}
+
+/** The disk-growth finding, or null below the thresholds. Never "damage". */
+export function storageFindingFor(s: ObjectStorage): string | null {
+  const parts: string[] = [];
+  if (s.garbageSizeBytes > GARBAGE_FINDING_BYTES) {
+    parts.push(
+      `${s.garbageCount} unreferenced file(s) in objects/pack take ${formatBytes(s.garbageSizeBytes)}` +
+        " (mostly temporary files left by killed fetches); `make git-doctor APPLY=1` removes only" +
+        " the tmp_pack_* files that are older than 24 hours and not open in any process",
+    );
+  }
+  if (s.packCount > PACK_FINDING_COUNT && s.packSizeBytes > PACK_FINDING_BYTES) {
+    parts.push(
+      `${s.packCount} packs take ${formatBytes(s.packSizeBytes)}, many probably superseded;` +
+        " run `git gc` by hand when no agent is pushing to reclaim them",
+    );
+  }
+  return parts.length ? `Disk use is growing: ${parts.join("; ")}.` : null;
+}
+
+/**
+ * Removes `tmp_pack_*` files in `<git dir>/objects/pack` that were not
+ * modified in the last 24 hours, are not open in any process (a stalled or
+ * suspended fetch may still hold one) and belong to this user. Regular files
+ * only; symlinks are never followed. Returns what was freed.
+ */
+export async function removeStaleTmpPacks(
+  common: string,
+  now = Date.now(),
+): Promise<{ removed: number; freedBytes: number }> {
+  let dir = path.join(common, "objects", "pack");
+  // /proc and lsof report canonical paths, so a clone reached through a
+  // symlink must be matched by its real path or an open file looks closed.
+  try {
+    dir = fs.realpathSync(dir);
+  } catch {
+    // unreadable below: the readdir returns nothing
+  }
+  let removed = 0;
+  let freedBytes = 0;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return { removed, freedBytes };
+  }
+  const uid = process.getuid?.();
+  const candidates: { abs: string; size: number }[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.startsWith("tmp_pack_")) continue;
+    const abs = path.join(dir, entry.name);
+    try {
+      const st = fs.lstatSync(abs);
+      if (!st.isFile() || now - st.mtimeMs < TMP_PACK_MIN_AGE_MS) continue;
+      if (uid !== undefined && st.uid !== uid) continue;
+      candidates.push({ abs, size: st.size });
+    } catch {
+      // gone already: skip it
+    }
+  }
+  if (candidates.length === 0) return { removed, freedBytes };
+  // Fails closed: when nothing can say what is open, everything counts as held.
+  const held = await openFiles(
+    candidates.map((c) => c.abs),
+    process.env,
+  );
+  for (const c of candidates) {
+    if (held.has(c.abs)) continue;
+    try {
+      fs.unlinkSync(c.abs);
+      removed += 1;
+      freedBytes += c.size;
+    } catch {
+      // gone already, or not ours to remove: skip it
+    }
+  }
+  return { removed, freedBytes };
+}
+
 /**
  * The READ-ONLY half: what is wrong with this clone, if anything.
  *
@@ -381,7 +497,10 @@ export async function inspectGitClone(
   const zeroByteObjects = zeroByte.filter(isLooseObjectPath);
   const otherZeroByteFiles = zeroByte.filter((rel) => !isLooseObjectPath(rel));
   const fsck = await fsckErrors(cwd, opts.fsckTimeoutMs);
+  const storage = await objectStorage(cwd);
   return {
+    ...(storage ?? {}),
+    storageFinding: storage ? storageFindingFor(storage) : null,
     gitDir: common,
     zeroByteObjects,
     otherZeroByteFiles,
@@ -646,6 +765,24 @@ export async function runGitDoctor(
 
   log("git-doctor: do not run this while another agent is committing in this clone.");
   log(`git-doctor: git dir: ${common}`);
+
+  const storage = await objectStorage(cwd);
+  if (storage) {
+    log("");
+    log(
+      `Packs: ${storage.packCount} (${formatBytes(storage.packSizeBytes)}); ` +
+        `garbage: ${storage.garbageCount} file(s) (${formatBytes(storage.garbageSizeBytes)})`,
+    );
+    const finding = storageFindingFor(storage);
+    if (finding) log(finding);
+  }
+  if (opts.apply) {
+    const freed = await removeStaleTmpPacks(common);
+    log(
+      `git-doctor: removed ${freed.removed} stale tmp_pack_* file(s) older than 24 hours and not open,` +
+        ` freed ${freed.freedBytes} bytes (${formatBytes(freed.freedBytes)}). No git gc or prune was run.`,
+    );
+  }
 
   const zeroByte = findZeroByteFiles(objectsDir);
   const loose = zeroByte.filter(isLooseObjectPath);

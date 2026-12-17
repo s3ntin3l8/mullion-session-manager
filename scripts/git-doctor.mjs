@@ -13,7 +13,9 @@
 //
 // The repair moves every zero-byte loose object out of the way (never deletes
 // it), restores the refs from the remote, and rebuilds the affected worktree
-// indexes. The procedure was validated by hand on a damaged clone.
+// indexes. The procedure was validated by hand on a damaged clone. --apply
+// also deletes stale `tmp_pack_*` files (older than 24 hours, not open in any
+// process) from objects/pack and reports the bytes freed.
 //
 // The logic lives in src/services/git-doctor.ts, so the app can offer the
 // read-only half as a project action; this file is the CLI over it.
@@ -96,7 +98,9 @@ if (args.includes("--help") || args.includes("-h")) {
     "Usage: node scripts/git-doctor.mjs [--apply] [--force] [path]\n\n" +
       "  (no flags)  report damage; never mutates anything\n" +
       "  --apply     repair: quarantine the zero-byte objects, restore the refs,\n" +
-      "              rebuild the affected worktree indexes\n" +
+      "              rebuild the affected worktree indexes, and remove stale tmp_pack_*\n" +
+      "              files (older than 24 hours, not open) from objects/pack, reporting\n" +
+      "              the bytes freed (never runs git gc or git prune)\n" +
       "  --force     rebuild the indexes even when there is staged work\n" +
       "  path        the clone to work on (default: the current directory)\n\n" +
       "In a checkout, run it through tsx: `node --import tsx scripts/git-doctor.mjs`\n" +
