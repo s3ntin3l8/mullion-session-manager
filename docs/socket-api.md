@@ -628,6 +628,16 @@ would let an already-compromised or merely misbehaving subprocess grant
 itself a less visible or differently-configured session than its own. Full
 scope keeps both, matching `sessions.create`'s own behavior for that scope.
 
+**`requestId` makes a spawn safe to retry (issue #3976).** `sessions.spawn_child` takes an
+optional `body.requestId` (a string of 1-128 characters, else `400`; it is never forwarded to
+`POST /api/sessions`). The same (parent, `requestId`) within 10 minutes returns the first
+child's reply with `reused: true` in its `result` and creates nothing; a retry that arrives while
+the first create is still running awaits it. A failed create is not remembered, so its retry
+creates normally. If the first create ended `outcome-unknown` (a `503`), the retry returns that
+same `503` with `reused: true` and the kept session's `sessionId` (also named in `error`), not a
+new child. Reusing the id with a different `command` or `seedPrompt` is a `409`. The ledger is
+in memory: it is lost on a server restart.
+
 **`skipPermissions` IS forwarded at session scope (issue #1733), but it can
 only ever NARROW.** The parent's own posture is the ceiling: leave the field
 out and the child inherits the parent's value exactly; pass `true` and the

@@ -50,6 +50,7 @@ export const SESSION_SPAWN_CHILD_FIELDS: readonly string[] = [
   "targetHostId",
   "targetPlatform",
   "isolate",
+  "requestId",
 ];
 
 /**

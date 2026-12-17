@@ -572,6 +572,7 @@ export class MullionClient {
     model,
     smallModel,
     open,
+    requestId,
   } = {}) {
     const body = { command };
     if (name !== undefined) body.name = name;
@@ -602,6 +603,7 @@ export class MullionClient {
     if (model !== undefined) body.model = model;
     if (smallModel !== undefined) body.smallModel = smallModel;
     if (open !== undefined) body.open = open;
+    if (requestId !== undefined) body.requestId = requestId;
     try {
       return await this.controlRequest("sessions.spawn_child", body);
     } catch (err) {

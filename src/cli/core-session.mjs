@@ -59,6 +59,7 @@ const SESSION_SPAWN_CHILD_SPEC = {
   // spawn_child_session's own description for why prompt text belongs
   // here, not appended to `--command`.
   "initial-prompt": "string",
+  "request-id": "string",
 };
 const SESSION_KILL_SPEC = { cascade: "string" };
 const SESSION_CHILDREN_SPEC = { status: "string" };
@@ -365,6 +366,7 @@ const sessionCommands = {
     if (flags.kind !== undefined) body.kind = flags.kind;
     if (flags["skip-permissions"] === true) body.skipPermissions = true;
     if (flags["initial-prompt"] !== undefined) body.seedPrompt = flags["initial-prompt"];
+    if (flags["request-id"] !== undefined) body.requestId = flags["request-id"];
     if (flags.open !== undefined) {
       if (flags.open !== "right" && flags.open !== "below") {
         throw new CliUsageError("--open must be 'right' or 'below'");
