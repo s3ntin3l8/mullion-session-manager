@@ -658,7 +658,7 @@ export function PaneActionsMenu({
             {killArmed === "detach"
               ? "Click again to kill"
               : childCount > 0
-                ? `Kill this session only (${childCount} child${childCount === 1 ? "" : "ren"} keep running)`
+                ? `Kill this session only (${childCount} child${childCount === 1 ? " keeps" : "ren keep"} running)`
                 : "Kill session"}
           </span>
           {killArmed === "detach" && (

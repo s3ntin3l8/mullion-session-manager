@@ -119,18 +119,14 @@ export function AdhocLane({
                         // P9 — not `void`-discarded: SessionRow (nested inside
                         // LaneCard) catches a rejection here and surfaces it
                         // inline, same as Sidebar.tsx's two identical onEnd
-                        // call sites. LaneCard's own `onEnd: () => void` prop
-                        // type doesn't need widening — TS's void-return
-                        // bivariance already accepts this function's real
-                        // Promise return value, and SessionRow's
-                        // `Promise.resolve(onEnd())` sees the actual returned
-                        // promise at runtime.
-                        onEnd={() =>
-                          useDashboardStore
-                            .getState()
-                            .deleteSession(session.id)
-                            .then(() => onSessionEnded(session))
-                        }
+                        // call sites. `"kill"` is the "end it with its
+                        // children" choice; no argument is the plain end.
+                        onEnd={(cascade) => {
+                          const { deleteSession } = useDashboardStore.getState();
+                          return (
+                            cascade ? deleteSession(session.id, cascade) : deleteSession(session.id)
+                          ).then(() => onSessionEnded(session));
+                        }}
                         onDragBegin={() => setDraggingSessionId(session.id)}
                         onDragFinish={() => setDraggingSessionId(null)}
                         onReorder={(draggedId) => {

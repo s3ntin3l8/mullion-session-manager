@@ -25,7 +25,7 @@ export function LaneCard({
   project: Project;
   acceptsDrop: boolean;
   onOpen: () => void;
-  onEnd: () => void;
+  onEnd: (cascade?: "kill") => void | Promise<void>;
   onDragBegin: () => void;
   onDragFinish: () => void;
   onReorder: (draggedId: number) => void;
