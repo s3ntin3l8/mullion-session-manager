@@ -1,7 +1,5 @@
-import { runGitCommand, runGitSuccess } from "./git-run.js";
+import { GIT_FETCH_TIMEOUT_MS, runGitCommand, runGitSuccess } from "./git-run.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
-
-const FETCH_TIMEOUT_MS = 30_000;
 
 // B9 — every other git helper in this file's sibling group (git-status.ts,
 // git-refs.ts, git-worktree.ts, git-branch-delete.ts, git-ignore.ts,
@@ -14,7 +12,7 @@ const FETCH_TIMEOUT_MS = 30_000;
 export async function runGitFetch(
   cwd: string,
   token?: string,
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; timedOut?: true }> {
   if (!isSafeAbsolutePath(cwd)) {
     return { success: false, error: "cwd must be an absolute path with no '..' segments" };
   }
@@ -29,14 +27,20 @@ export async function runGitFetch(
       `AUTHORIZATION: basic ${encodedCredential}`,
       token,
       encodedCredential,
-      FETCH_TIMEOUT_MS,
+      GIT_FETCH_TIMEOUT_MS,
     );
-    return result.ok ? { success: true } : { success: false, error: result.detail };
+    return result.ok
+      ? { success: true }
+      : {
+          success: false,
+          error: result.detail,
+          ...(result.timedOut ? { timedOut: true as const } : {}),
+        };
   }
   return runGitSuccess({
     cwd,
     args: ["fetch", "--quiet", "--prune"],
-    timeoutMs: FETCH_TIMEOUT_MS,
+    timeoutMs: GIT_FETCH_TIMEOUT_MS,
     onTimeout: "native",
     capture: "none",
   });

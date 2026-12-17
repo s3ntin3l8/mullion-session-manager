@@ -22,6 +22,7 @@
 // module boundary for no reason or make
 // projects.ts -> project-git-writes.ts -> projects.ts an import cycle.
 
+import { recordFetchSuccess } from "../services/git-fetch-backoff.js";
 import { removeListedCheckout } from "../services/checkout-removal.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
@@ -322,11 +323,15 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       markCloneBusy(project.hostId, project.cwd);
       try {
         if (project.hostId === LOCAL_HOST_ID) {
-          return await runGitFetch(project.cwd);
+          const result = await runGitFetch(project.cwd);
+          if (result.success) recordFetchSuccess(project.hostId, project.cwd);
+          return result;
         }
 
         try {
-          return await getRemoteHostClient(app, project.hostId).git.fetch(project.cwd);
+          const result = await getRemoteHostClient(app, project.hostId).git.fetch(project.cwd);
+          if (result.success) recordFetchSuccess(project.hostId, project.cwd);
+          return result;
         } catch (err) {
           if (replyUnsupportedOnAgent(err, request.query.sessionId, project.hostId, reply))
             return reply;
